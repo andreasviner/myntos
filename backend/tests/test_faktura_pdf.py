@@ -446,6 +446,129 @@ def test_embedded_company_logo_produces_valid_xref_and_stream_lengths() -> None:
     assert pdf.render(issued(), logo=logo) == raw
 
 
+# One text-show operator as ``_Page.text`` writes it: font, size, x, y, string.
+TEXT_OP = re.compile(rb"BT /(F\d) ([\d.]+) Tf 1 0 0 1 ([\d.]+) ([\d.]+) Tm \((.*?)\) Tj ET")
+IMAGE_OP = re.compile(rb"q ([\d.]+) 0 0 ([\d.]+) ([\d.]+) ([\d.]+) cm /Im1 Do Q")
+STROKE_OP = re.compile(rb"q [\d.]+ G [\d.]+ w ([\d.]+) ([\d.]+) m ([\d.]+) ([\d.]+) l S Q")
+
+
+def _jpeg_logo(width_px: int, height_px: int, *, layout: Any | None = None) -> Any:
+    from io import BytesIO
+
+    from PIL import Image
+
+    from myntos.domain.faktura.logo import LogoImage, LogoLayout
+
+    buf = BytesIO()
+    Image.new("RGB", (width_px, height_px), color=(11, 122, 97)).save(buf, format="JPEG")
+    return LogoImage(
+        jpeg_bytes=buf.getvalue(),
+        width_px=width_px,
+        height_px=height_px,
+        layout=layout or LogoLayout.SIDE_BY_SIDE,
+    )
+
+
+def _first_page(raw: bytes) -> bytes:
+    """Page 1's content stream. With a logo, the JPEG's stream comes first in the file."""
+    streams: list[bytes] = re.findall(rb"stream\n(.*?)\nendstream", raw, re.DOTALL)
+    return next(stream for stream in streams if b" Tj ET" in stream)
+
+
+def test_with_a_logo_the_name_stands_beside_it_after_a_rule_not_under_it() -> None:
+    """A customer took their logo off because the name sat under it like a second letterhead."""
+    page = _first_page(pdf.render(issued(), logo=_jpeg_logo(180, 60)))
+    width, height, x, y = (float(v) for v in IMAGE_OP.search(page).groups())  # type: ignore[union-attr]
+    names = [m for m in TEXT_OP.finditer(page) if m.group(5) == b"Nordmann Consulting AS"]
+    assert len(names) == 1
+    font, size, name_x, name_y = names[0].group(1, 2, 3, 4)
+    assert font == pdf.BOLD.encode()
+    assert float(size) < 15, "smaller than the letterhead size it has without a logo"
+    assert float(name_x) > x + width, "to the right of the logo"
+    assert y < float(name_y) < y + height, "on the logo's row"
+
+    verticals = [
+        tuple(float(v) for v in m.groups())
+        for m in STROKE_OP.finditer(page)
+        if m.group(1) == m.group(3)
+    ]
+    assert len(verticals) == 1
+    rule_x, rule_top, _, rule_bottom = verticals[0]
+    assert x + width < rule_x < float(name_x), "the rule stands between logo and name"
+    assert rule_bottom <= y and rule_top >= y + height, "as tall as the logo"
+
+
+def test_a_long_name_beside_a_logo_wraps_whole_and_stays_clear_of_the_title_block() -> None:
+    name = "Nordre Jæren Landbruksmaskiner og Reservedeler AS"
+    page = _first_page(pdf.render(issued(seller_name=name), logo=_jpeg_logo(480, 120)))
+    label = next(m for m in TEXT_OP.finditer(page) if m.group(5) == b"Nr.")
+    meta_left = float(label.group(3))
+    name_size = pdf._MASTHEAD_NAME_SIZE
+    lines = [
+        m
+        for m in TEXT_OP.finditer(page)
+        if m.group(1) == pdf.BOLD.encode() and float(m.group(2)) == name_size
+    ]
+    assert len(lines) > 1
+    assert b" ".join(m.group(5) for m in lines) == name.encode("cp1252"), "nothing dropped"
+    for m in lines:
+        right_edge = float(m.group(3)) + pdf.text_width(
+            m.group(5).decode("cp1252"), name_size, bold=True
+        )
+        assert right_edge < meta_left
+
+
+def test_without_a_logo_the_name_is_the_letterhead_as_before() -> None:
+    page = _first_page(pdf.render(issued()))
+    name = next(m for m in TEXT_OP.finditer(page) if m.group(5) == b"Nordmann Consulting AS")
+    assert name.group(2, 3, 4) == (b"15", b"48", b"790")
+    assert not any(m.group(1) == m.group(3) for m in STROKE_OP.finditer(page))
+
+
+def test_stacked_logo_layout_places_full_size_name_below_logo_without_divider() -> None:
+    from myntos.domain.faktura.logo import LogoLayout
+
+    raw = pdf.render(issued(), logo=_jpeg_logo(180, 60, layout=LogoLayout.STACKED))
+    _assert_valid_pdf_structure(raw)
+    page = _first_page(raw)
+    _w, _h, img_x, img_y = (float(v) for v in IMAGE_OP.search(page).groups())  # type: ignore[union-attr]
+    name = next(m for m in TEXT_OP.finditer(page) if m.group(5) == b"Nordmann Consulting AS")
+    assert name.group(1) == pdf.BOLD.encode()
+    assert float(name.group(2)) == 15.0
+    assert float(name.group(3)) == img_x
+    assert float(name.group(4)) < img_y, "name sits below the logo"
+    assert not any(m.group(1) == m.group(3) for m in STROKE_OP.finditer(page))
+
+
+def test_compact_name_logo_layout_shows_only_logo_at_top_and_legal_name_in_footer() -> None:
+    from myntos.domain.faktura.logo import LogoLayout
+
+    raw = pdf.render(issued(), logo=_jpeg_logo(320, 80, layout=LogoLayout.COMPACT_NAME))
+    _assert_valid_pdf_structure(raw)
+    page = _first_page(raw)
+    width, _height, img_x, img_y = (float(v) for v in IMAGE_OP.search(page).groups())  # type: ignore[union-attr]
+    # Wider than the standard 132 pt box because only the logo stands at the top.
+    assert width > pdf._LOGO_MAX_WIDTH
+    names = [m for m in TEXT_OP.finditer(page) if m.group(5) == b"Nordmann Consulting AS"]
+    assert len(names) == 1
+    assert float(names[0].group(3)) == img_x
+    assert float(names[0].group(4)) < pdf.MARGIN, "legal name moves cleanly to the page footer"
+    assert float(names[0].group(4)) < img_y
+    assert not any(m.group(1) == m.group(3) for m in STROKE_OP.finditer(page))
+
+
+def test_none_logo_layout_omits_image_object_and_renders_text_letterhead() -> None:
+    from myntos.domain.faktura.logo import LogoLayout
+
+    raw = pdf.render(issued(), logo=_jpeg_logo(180, 60, layout=LogoLayout.NONE))
+    _assert_valid_pdf_structure(raw)
+    assert b"/Subtype /Image" not in raw
+    assert b"/Im1 Do" not in raw
+    page = _first_page(raw)
+    name = next(m for m in TEXT_OP.finditer(page) if m.group(5) == b"Nordmann Consulting AS")
+    assert name.group(2, 3, 4) == (b"15", b"48", b"790")
+
+
 def test_attachment_filenames_rendered_in_norwegian_and_english_pdf_footer() -> None:
     """Finding 5: outgoing PDF lists attached supporting filenames without breaking layout."""
     nb_raw = pdf.render(issued(), attachment_names=("togbillett.pdf", "timeliste.xlsx"))
@@ -608,3 +731,103 @@ def test_short_multiline_note_stays_on_page_1_and_preserves_blank_paragraph_gap(
         by_text["Uke 1: Oppstart og kartlegging."] - by_text["Uke 2: Leveranse og overlevering."]
         == 22.0
     )
+
+
+def test_draft_pdf_shows_kid_and_unset_issue_fields_as_utkast_or_draft() -> None:
+    """Draft previews show ``utkast``/``draft`` for auto-KID, unset issue date, and FX rate."""
+    draft_nb = make_document(
+        payment_reference=None,
+        payment_reference_auto=True,
+        issue_date=None,
+        currency_code="EUR",
+        exchange_rate=None,
+    )
+    nb_raw = pdf.render(draft_nb)
+    _assert_valid_pdf_structure(nb_raw)
+    nb_streams = content_streams(nb_raw)
+    assert b"(Nr.)" in nb_streams
+    assert b"(KID)" in nb_streams
+    assert b"(Fakturadato)" in nb_streams
+    assert b"(Valutakurs)" in nb_streams
+    assert b"KID utkast" in nb_streams
+    # Header has bold "utkast" for Nr., Fakturadato, KID, and Valutakurs.
+    bold_drafts = [
+        m
+        for m in TEXT_OP.finditer(nb_streams)
+        if m.group(1) == pdf.BOLD.encode() and m.group(5) == b"utkast"
+    ]
+    assert len(bold_drafts) == 4
+
+    # English draft uses "draft" instead of "utkast".
+    draft_en = make_document(
+        language="en",
+        payment_reference=None,
+        payment_reference_auto=True,
+        issue_date=None,
+    )
+    en_streams = content_streams(pdf.render(draft_en))
+    assert b"(KID)" in en_streams
+    assert b"KID draft" in en_streams
+
+    # Turning KID off omits KID completely on the draft PDF.
+    no_kid = make_document(payment_reference=None, payment_reference_auto=False)
+    no_kid_streams = content_streams(pdf.render(no_kid))
+    assert b"(KID)" not in no_kid_streams
+    assert b"KID utkast" not in no_kid_streams
+
+    # A manual KID on a draft prints the chosen KID directly.
+    manual_kid = make_document(payment_reference="2026121349", payment_reference_auto=False)
+    manual_streams = content_streams(pdf.render(manual_kid))
+    assert b"(2026121349)" in manual_streams
+    assert b"KID 2026121349" in manual_streams
+
+
+def test_all_five_pdf_styles_render_valid_distinct_pdfs_with_logo_and_notes() -> None:
+    """Every visual style produces valid xrefs/streams, preserves § 5-1 text, and paginates."""
+    from myntos.domain.faktura.models import PdfStyle
+
+    rendered_by_style: dict[str, bytes] = {}
+    long_note = "\n".join(
+        f"Linje {i}: Detaljert beskrivelse av utført arbeid." for i in range(1, 45)
+    )
+
+    for style in PdfStyle:
+        doc = issued(
+            pdf_style=style.value,
+            payment_reference="2026121349",
+            seller_in_foretaksregisteret=True,
+            seller_iban="NO9386011117947",
+            seller_bic="DNBANOKK",
+            note="Takk for oppdraget.",
+            lines=[
+                make_line(1, description="Rådgivning", unit_price="1000.00"),
+                make_line(2, description="Oppsett", unit_price="500.00", discount_rate="0.10"),
+            ],
+        )
+        raw = pdf.render(doc, logo=_jpeg_logo(180, 60), attachment_names=("vedlegg.pdf",))
+        _assert_valid_pdf_structure(raw)
+        rendered_by_style[style.value] = raw
+
+        streams = content_streams(raw)
+        assert b"Nordmann Consulting AS" in streams
+        assert b"Org.nr. 910000004 MVA" in streams
+        assert b"Foretaksregisteret" in streams
+        assert b"2026121349" in streams
+        assert b"15062033158" in streams
+        assert b"DNBANOKK" in streams
+        assert b"Vedlegg: vedlegg.pdf" in streams
+
+        if style is PdfStyle.KLASSISK:
+            assert b"/BaseFont /Times-Roman" in raw
+            assert b"/BaseFont /Times-Bold" in raw
+        else:
+            assert b"/BaseFont /Helvetica" in raw
+            assert b"/BaseFont /Helvetica-Bold" in raw
+
+        # Multi-page overflow notes must also stay structurally valid in every style.
+        multi = pdf.render(issued(pdf_style=style.value, note=long_note))
+        _assert_valid_pdf_structure(multi)
+        assert int(re.search(rb"/Count (\d+)", multi).group(1)) >= 2  # type: ignore[union-attr]
+
+    # Every preset produces genuinely distinct PDF output.
+    assert len(set(rendered_by_style.values())) == len(PdfStyle)

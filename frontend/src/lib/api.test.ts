@@ -198,6 +198,26 @@ describe('watching a bilag being read', () => {
     expect(suggestion.description).toBe('Faktura 1075, Kjøp av ett batteri.');
   });
 
+  it('delivers live status frames with step counts as they arrive', async () => {
+    const { api } = await streaming([
+      'event: dokumenter\ndata: [{"filename":"a.png","content_type":"image/png","chars":10}]\n\n',
+      'event: status\ndata: {"fase":"analyserer_bilder","melding":"Analyserer bilde 1/3 …","steg":0,"totalt":3}\n\n',
+      'event: status\ndata: {"fase":"analyserer_bilder","melding":"Analyserer bilde 2/3 …","steg":1,"totalt":3}\n\n',
+      'event: forslag\ndata: {"description":"OK"}\n\n',
+    ]);
+    const statuses: Array<{ fase: string; melding: string; steg?: number; totalt?: number }> = [];
+
+    const suggestion = await api.interpretDocumentStreaming(12, [], undefined, {
+      onStatus: (status) => void statuses.push(status),
+    });
+
+    expect(statuses).toEqual([
+      { fase: 'analyserer_bilder', melding: 'Analyserer bilde 1/3 …', steg: 0, totalt: 3 },
+      { fase: 'analyserer_bilder', melding: 'Analyserer bilde 2/3 …', steg: 1, totalt: 3 },
+    ]);
+    expect(suggestion.description).toBe('OK');
+  });
+
   it('refuses a stream that carries another company’s proposal', async () => {
     // The same wall as every other call. A streamed answer is still an answer.
     const { api } = await streaming([
@@ -366,15 +386,25 @@ describe('starting a federated flow', () => {
     expect(login.pathname).toBe('/api/v1/auth/bankid/start');
     expect(login.searchParams.get('redirect_to')).toBe('/');
     expect(login.searchParams.has('intent')).toBe(false);
+    expect(login.searchParams.get('lang')).toBe('nb');
 
     const signup = new URL(api.providerStartUrl('bankid', '/invitasjon/?token=a&b=c', 'signup'));
     expect(signup.searchParams.get('intent')).toBe('signup');
     expect(signup.searchParams.get('redirect_to')).toBe('/invitasjon/?token=a&b=c');
+    expect(signup.searchParams.get('lang')).toBe('nb');
 
     // Linking is for Google and Microsoft. BankID is switched to with
     // startBankidLink, which the backend wants the password for.
     const link = new URL(api.providerStartUrl('google', '/konto/', 'link'));
     expect(link.searchParams.get('intent')).toBe('link');
+    expect(link.searchParams.get('lang')).toBe('nb');
+
+    const { api: enApi } = await load({ 'myntos.lang': 'en' });
+    const enLogin = new URL(enApi.providerStartUrl('bankid', '/'));
+    expect(enLogin.searchParams.get('lang')).toBe('en');
+    const enSignup = new URL(enApi.providerStartUrl('google', '/registrer/', 'signup'));
+    expect(enSignup.searchParams.get('intent')).toBe('signup');
+    expect(enSignup.searchParams.get('lang')).toBe('en');
   });
 
   it('starts the switch to BankID as a POST carrying the password, outside every company', async () => {
@@ -1170,5 +1200,165 @@ describe('Kontohjelp query bounds and fallback behaviour', () => {
     expect(kontohjelpUrls).toHaveLength(2);
     expect(kontohjelpUrls[0]).toContain('/api/v1/companies/12/kontohjelp');
     expect(kontohjelpUrls[1]).toContain('/api/v1/kontohjelp');
+  });
+});
+
+describe('purpose-scoped ID-porten and Altinn systembruker API helpers', () => {
+  async function loadTyped(...responses: Response[]) {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        responses.shift() ?? new Response('{}', { status: 200 }),
+    );
+    vi.stubGlobal('window', { localStorage: fakeStorage(storedCompany(12)) });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+    return { api: await import('./api'), fetchMock };
+  }
+
+  it('encodes optional purpose on status and start URL and defaults purposes to []', async () => {
+    const { api, fetchMock } = await loadTyped(
+      new Response(JSON.stringify({ available: true, logged_in: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const status = await api.getGovernmentLoginStatus('mva');
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/skatt/status?purpose=mva');
+    expect(status.purposes).toEqual([]);
+
+    expect(api.governmentLoginStartUrl('/mva/#2026-1', 'mva')).toContain(
+      '/api/v1/skatt/idporten/start?redirect_to=%2Fmva%2F%232026-1&purpose=mva&lang=nb',
+    );
+    expect(api.governmentLoginStartUrl('/godkjenning/')).not.toContain('purpose=');
+    expect(new URL(api.governmentLoginStartUrl('/godkjenning/')).searchParams.get('lang')).toBe(
+      'nb',
+    );
+
+    vi.stubGlobal('window', { localStorage: fakeStorage({ ...storedCompany(12), 'myntos.lang': 'en' }) });
+    const enIdpUrl = new URL(api.governmentLoginStartUrl('/mva/#2026-1', 'mva'));
+    expect(enIdpUrl.searchParams.get('purpose')).toBe('mva');
+    expect(enIdpUrl.searchParams.get('lang')).toBe('en');
+  });
+
+  it('appends active UI language to payslipPdfUrl and localizes streaming fallback errors in English', async () => {
+    const { api: nbApi } = await load(storedCompany(12));
+    const nbPayslip = new URL(nbApi.payslipPdfUrl(12, 5, 99));
+    expect(nbPayslip.pathname).toBe('/api/v1/companies/12/lonn/kjoringer/5/lonnsslipp/99/pdf');
+    expect(nbPayslip.searchParams.get('lang')).toBe('nb');
+
+    const enStorage = { ...storedCompany(12), 'myntos.lang': 'en' };
+    const { api: enApi } = await load(enStorage);
+    const enPayslip = new URL(enApi.payslipPdfUrl(12, 5, 99));
+    expect(enPayslip.searchParams.get('lang')).toBe('en');
+
+    // Empty body on streaming responses and truncated streams produce English messages when EN is active.
+    const nullBodyFetch = vi.fn(async () => ({ ok: true, status: 200, body: null }) as unknown as Response);
+    vi.stubGlobal('window', { localStorage: fakeStorage(enStorage) });
+    vi.stubGlobal('fetch', nullBodyFetch);
+    vi.resetModules();
+    const streamApi = await import('./api');
+
+    await expect(streamApi.interpretDocumentStreaming(12, [], undefined)).rejects.toThrow(
+      'Could not read the response from the server.',
+    );
+    await expect(streamApi.streamRouteKiIntent(12, 'test', 'free')).rejects.toThrow(
+      'Could not read the response from the server.',
+    );
+    await expect(streamApi.streamKiChatMessage(12, 4, 'test', 'free')).rejects.toThrow(
+      'Could not read the response from the server.',
+    );
+
+    const truncatedFetch = vi.fn(
+      async () =>
+        new Response('event: status\ndata: {"fase":"tenker"}\n\n', {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    );
+    vi.stubGlobal('fetch', truncatedFetch);
+
+    await expect(streamApi.interpretDocumentStreaming(12, [], undefined)).rejects.toThrow(
+      'Reading was interrupted before the suggestion finished.',
+    );
+    await expect(streamApi.streamRouteKiIntent(12, 'test', 'free')).rejects.toThrow(
+      'The response was interrupted before it finished. Please try again.',
+    );
+    await expect(streamApi.streamKiChatMessage(12, 4, 'test', 'free')).rejects.toThrow(
+      'The response was interrupted before it finished. Please try again.',
+    );
+  });
+
+  it('sends resources and even_if_claimed options for systembruker create and refresh', async () => {
+    const reply = {
+      company_id: 12,
+      available: true,
+      approved: false,
+      system_id: '938193045_myntos',
+      system_user: null,
+      resource_labels: {},
+      default_resources: [],
+      company_verified: false,
+    };
+    const ok = () =>
+      new Response(JSON.stringify(reply), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    const { api, fetchMock } = await loadTyped(ok(), ok(), ok(), ok());
+
+    await api.createSystemUserRequest(12, {
+      resources: ['ske-innrapportering-aksjonaerregisteroppgave'],
+      even_if_claimed: true,
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      resources: ['ske-innrapportering-aksjonaerregisteroppgave'],
+      even_if_claimed: true,
+    });
+
+    await api.createSystemUserRequest(12, ['ske-frister']);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      resources: ['ske-frister'],
+    });
+
+    await api.refreshSystemUserStatus(12);
+    expect(fetchMock.mock.calls[2]?.[1]?.body).toBeUndefined();
+
+    await api.refreshSystemUserStatus(12, { even_if_claimed: true });
+    expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body))).toEqual({
+      even_if_claimed: true,
+    });
+  });
+
+  it('calls releaseUnconfirmedEmail and updateAccountEmail with the expected payloads', async () => {
+    const updatedUser = {
+      id: 7,
+      email: 'ekte@example.no',
+      full_name: 'Kari Nordmann',
+      email_verified: false,
+      email_released: false,
+      has_password: false,
+      providers: ['bankid'],
+    };
+    const { api, fetchMock } = await loadTyped(
+      new Response(null, { status: 204 }),
+      new Response(JSON.stringify(updatedUser), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await expect(api.releaseUnconfirmedEmail('tok-123')).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls[0]?.[0]).toContain('/api/v1/auth/email/release');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ token: 'tok-123' });
+
+    await expect(api.updateAccountEmail('ekte@example.no')).resolves.toEqual(updatedUser);
+    expect(fetchMock.mock.calls[1]?.[0]).toContain('/api/v1/account/email');
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      email: 'ekte@example.no',
+    });
   });
 });

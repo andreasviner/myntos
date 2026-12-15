@@ -121,7 +121,7 @@ voucher from the period (capped at five).
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «KI er slått av for dette selskapet.» inside «Gå dypere» | KI is switched off for this company | An administrator or owner can switch it on under «Innstillinger» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) |
+| «KI er slått av for dette selskapet.» inside «Gå dypere» | KI is switched off for this company | An administrator or owner can switch it on under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) |
 | No «Gå dypere» card, only «Tidligere analyser» | Their role is «Leser», which can read reports but not start new runs | Read the existing reports, or ask a colleague with write access to start one |
 | «Laget før N nye bilag» on an open report | New income or cost vouchers in that period were booked after the review ran | Press **«Lag ny»** on the bar to run a fresh KI-revisor review for that period |
 | «Løynd svarte ikke akkurat nå. Prøv igjen om litt.» | Løynd did not answer | Wait a moment and press «KI-revisor» again; vouchers already read are reused |

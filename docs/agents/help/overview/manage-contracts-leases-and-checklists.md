@@ -34,6 +34,9 @@ control checklists in three tabs.
    - Press «Ny avtale», enter «Avtaletittel», «Motpart», «Avtaletype»,
      «Startdato», optional «Sluttdato / fornyelsesdato (valgfritt)», and
      «Oppsigelsesfrist (dager)», then press «Lagre avtale».
+   - Press «Dokumenter» (or «Dokumenter (n)») on a contract row to view or
+     attach signed PDFs and other files filed under that contract via
+     «Dokumentarkiv» (`/dokumentarkiv/`).
 3. Under the «Utleieregister (husleie)» tab:
    - Press «Nytt leieforhold», pick «Leietaker (kunde)», fill in «Eiendom /
      adresse», «Lokale / enhet», «Månedlig husleie eks. mva. (NOK)»,
@@ -60,4 +63,5 @@ control checklists in three tabs.
 
 ## Related
 
+- [Keep agreements and other documents in the document archive](https://myntos.no/llms/help/overview/keep-documents-in-the-archive.md)
 - API skill: [myntos-avtaler](https://myntos.no/llms/skills/myntos-avtaler.md)

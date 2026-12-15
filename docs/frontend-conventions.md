@@ -55,10 +55,12 @@ A rule whose last part is a bare tag or attribute (`.filings > li`,
 is no class name to grep for.
 
 Two ways out, both in use. Anchor the rule on an element that *is* in the
-markup and reach the generated children with `:global()` (`/faktura/`'s line
-editor, the upload list on `/kontantstrom/`); or, for anything more than one
-page builds, put it in `BaseLayout` (the register's rows, the detail line and
-its files).
+markup and reach the generated children with `:global()` inside a scoped
+`<style>` (`/faktura/`'s line editor, the upload list on `/kontantstrom/`),
+never inside `<style is:global>`, where Astro does not rewrite `:global()` and
+ships it verbatim so browsers silently drop the rule (guarded by
+`pnpm check:seo`); or, for anything more than one page builds, put it in
+`BaseLayout` (the register's rows, the detail line and its files).
 
 **A colour that does not exist is not a fallback.** `border: 1px solid
 var(--line)` with no `--line` anywhere is not a thin grey line: a `var()` that
@@ -159,6 +161,14 @@ to "use the default".
   never build a path.
 - Every request is `credentials: 'include'` against another origin; writes carry
   the `Origin` header the backend's CSRF check requires.
+- **Always send `Accept-Language` for both `nb` and `en`.** `applyLanguageHeader()`
+  in `lib/i18n.ts` (across `frontend/`, `ansatt/`, and `timelister/`) and
+  `uploadWithProgress()`'s `XMLHttpRequest` must set `Accept-Language: nb`
+  explicitly when Norwegian is active, never omit it. Leaving the header off
+  lets a browser with an English OS/UI locale send `Accept-Language: en-US,…`,
+  which made the backend answer Norwegian pages with English API errors. Both
+  `nb` and `en` are CORS-safelisted values, so setting the header adds no
+  preflight requests.
 - `ApiError` carries the backend's own message. Show `error.message` when it is
   an `ApiError` and a written fallback otherwise, never a raw `String(error)`.
 - `error.isUnauthenticated` (401) is the ordinary answer for a visitor, not a
@@ -423,6 +433,29 @@ member's entries land on. `/kontoplan/` asks `canInCompany(company,
 the VAT code a category proposes follows that company's registration and a
 deactivated account's category is not offered.
 
+`/organisasjon/` groups company settings into five tabs (`Oppsett`,
+`Selskapet`, `Tilpasning`, `Tilgang`, `Tilkoblinger`) with an instant bilingual
+search bar at the end of the tab bar powered by `lib/orgsearch.ts`. The
+`Tilpasning` tab puts `Firmalogo` (upload/replace/remove + switcher preview) at
+the top, followed by `Fakturering og betaling` (`Fakturanummerering`, `KID og
+OCR på faktura`, `Automatisk purreplan`, and `Utseende på faktura-PDF` — which
+holds both the 5 invoice PDF styles and the 4 company-logo PDF header layouts,
+each with its own dedicated «Vis eksempel» modal and an «Endre logo» jump back
+to `#selskap-logo`) and `Funksjoner og tillegg`. Every row is a
+collapsed-by-default `<details class="org-acc">` showing live status pills so
+the tab stays scannable on one viewport; `scrollToOrgSubAnchor()` automatically
+opens the target `<details>` (or closest ancestor `<details>`) whenever a hash
+link, setup step, or search hit jumps directly to a setting.
+Keep `tabForOrgHash()` and `subAnchorIdForOrgHash()` backward-compatible for
+legacy fragments (`#ki`, `#efaktura`, `#enhetsregisteret`, `#logo`) and give
+every linked section a real matching `id` so `pnpm check:seo` stays green. Note
+that `BaseLayout.astro` styles generic inputs with
+`input:not([type='checkbox']):not([type='radio'])` (specificity `(0,2,1)`), so
+custom icon/pill inputs inside page stylesheets (such as `.org-search-input`)
+must qualify under a container + tag selector (for example
+`.org .org-search input.org-search-input`) so padding and radius are not
+overridden.
+
 ## Don't warn where you can decide
 
 A banner saying "this company is not VAT-registered" is not a substitute for
@@ -650,13 +683,35 @@ the FAQ. Content in a template is not part of the document until it is cloned,
 and it is never cloned for a visitor without a session, Google's renderer
 included. A script that reaches into such a view looks its elements up after
 the mount, not when the module loads (`VerifyEmailNotice` is the example).
+Signed-in users can still read the public front page at `/?forside=1` (and
+public anchors like `/#kronel`, decided by `lib/homeview.ts` and applied in
+`BaseLayout`'s head script as `data-home-view="public"`): `data-auth="inn"`
+stays intact so SEC-31 (no Google tag or consent banner for signed-in sessions)
+still holds, and the signed-in return bar («Offentlig forside. … Tilbake til
+oversikten →») ships in `<template id="public-home-banner-view">` so crawlers
+never see it in raw HTML. The same rule applies to the signed-in navigation
+menus (`APP_MODULE_GROUPS`), company switcher, and contextual help drawer on
+indexable public pages: `SignedInChromeTemplate.astro` wraps them in
+`<template data-auth-inn-template>` so crawlers do not receive ~65 links to
+`noindex` application routes on every sitemap URL, while returning signed-in
+visitors unwrap them synchronously in `myntosInlineHeader()` (or via
+`hydrateSignedInChrome()` in `applyChrome()` on fresh sessions). Indexable public reading pages (other than `/`,
+`/logg-inn/`, and `/registrer/`) also carry `data-public-page="true"` on
+`<html>` so `.footer-grid` stays visible for signed-in readers while working
+accounting screens keep the slim footer. Employee-only (`ansatt`) accounts that
+stay on public pages, `404.astro` (`[data-not-found]`), or `/konto/` receive
+`data-portal-only="true"` on `<html>` (via `lib/company.ts`) to hide
+`[data-books-only]` accounting chrome and surface `[data-portal-only-item]`
+portal return links without bounce loops.
 
 `pnpm check:seo`, run after `pnpm build` (and in CI), reads `dist/` the way such
 a crawler does and fails on: a public page without exactly one title,
 description, canonical and h1 outside a `<template>`; a title or description
 another public page also has; a sitemap that disagrees with the robots meta;
-an internal link or `#anchor` that leads nowhere; the overview's text in the
-front page's HTML; and a `Disallow` in `robots.txt`.
+an internal link or `#anchor` that leads nowhere; a public `<header>` linking
+to a `noindex` application page outside `<template>`; the overview's text in the
+front page's HTML; a `Disallow` in `robots.txt`; and any literal `:global(`
+selector leaked into built `_astro/*.css` bundles.
 
 The front page's title says what Myntos is and costs («Myntos: gratis
 regnskapsprogram for AS og små bedrifter»), with the name first for the brand
@@ -669,11 +724,13 @@ what the old `Disallow` lines did for `/kontantstrom/` and three others.
 The rest of what a crawler reads lives in `BaseLayout`'s head:
 
 - **Structured data** is one schema.org `@graph`: the organisation (with `sameAs` links to the public repository, Kronel and developer site), the site,
-  the application (with `offers` at 0 NOK and what is not built yet in its
-  description, because answer engines quote it) and a `WebPage` node per page.
-  A page adds its own nodes with the `schema` prop, built from the same data it
-  renders: the questions on `/priser/`, `/gratis-regnskapsprogram/` and
-  `/regnskapsprogram/*` as `FAQPage`, each moving guide as `BreadcrumbList` and
+  the application (localized to `nb-NO` on Norwegian pages and `en` on
+  `/about/`, with `offers` at 0 NOK, `disambiguatingDescription`, and what is
+  not built yet in its description, because answer engines quote it) and a
+  `WebPage` node per page. A page adds its own nodes with the `schema` prop,
+  built from the same data it renders: the questions on `/priser/`,
+  `/gratis-regnskapsprogram/`, `/regnskapsprogram/*` and `/kalkulator/*` as
+  `FAQPage` (plus `WebApplication` on `/kalkulator/*`), each moving guide as `BreadcrumbList` and
   `HowTo` from `data/flytting.ts`, each comparison on `/sammenlign/*` as
   `BreadcrumbList` from `data/sammenligning.ts`, `/bankpriser/` as `Dataset`
   (including `license`, enforced by `check:seo`) and `BreadcrumbList` from
@@ -754,23 +811,64 @@ English (`en`) with the `EN` / `NO` toggle in the header, `?lang=en`, or the
   `src/lib/i18n/en/common.ts`**, not only in one page bundle. Keeping
   `Innstillinger` solely in `company_admin_core.ts` previously left the
   `Innstillinger` tab untranslated on `/faktura/` (`invoicing_sales.ts`).
-- **Dynamic `<script>` copy:** `check:i18n` audits built static HTML and
-  attributes, so whenever you add or edit dynamic strings written from a
-  `<script>` block (`.textContent`, `setStatus`, `aria-label`, `title`,
-  `placeholder`, template literals), add matching exact entries or `patterns`
-  to the route's English bundle (or use `t(nb, en)`), and cover them in
-  `src/lib/i18n.test.ts`.
-- **API & portals:** `lib/api.ts` attaches `Accept-Language: en` only when
-  English is active (CORS-safelisted; Norwegian requests stay byte-identical),
-  and `ansatt/` and `timelister/` mirror the same runtime and `?lang=en`
-  cross-portal propagation. Any copy change in `ansatt/` or `timelister/` must
-  update `ansatt/src/lib/i18n.ts` or `timelister/src/lib/i18n.ts` in the same
-  change.
+- **API & portals:** `lib/api.ts`, `lib/api_portal.ts`, `uploadWithProgress()`
+  XHRs, and interactive API calls attach an explicit `Accept-Language: nb` or
+  `Accept-Language: en` header matching the active UI language (CORS-safelisted;
+  never omit it in Norwegian mode, or English-locale browsers send
+  `Accept-Language: en-US`). Direct browser navigations (OAuth start, ID-porten
+  start, payslip PDF links) carry `?lang=nb|en`, and `ansatt/` and `timelister/`
+  mirror the same runtime and cross-portal propagation. Any copy change in
+  `ansatt/` or `timelister/` must update `ansatt/src/lib/i18n.ts` or
+  `timelister/src/lib/i18n.ts` in the same change.
 - **Verification (mandatory, 100% strict):** Every change that adds a page or
   adds/edits Norwegian copy or help-article titles must register new routes in
   both `src/lib/i18n/en/routes.ts` and `scripts/check-i18n.mjs`, add English
   translations to `common.ts` / `pages/*.ts` (or portal `i18n.ts`), and pass:
   - `cd frontend && pnpm build && pnpm check:i18n --strict` (fails on any
-    missing or shared-missing string)
+    missing HTML string, shared-missing string, or untranslated `<script>` /
+    `src/lib/*.ts` DOM sink string)
   - `cd ansatt && pnpm build && pnpm check:i18n`
   - `cd timelister && pnpm build && pnpm check:i18n`
+
+### Dynamic `<script>` DOM strings and AST verification
+
+Dynamic UI text written from `<script>` blocks or `src/lib/*.ts` helpers used
+to slip into the English UI untranslated for four concrete reasons:
+
+1. **Static HTML audits skip `<script>`:** `extractStringsFromHtml()` ignores
+   `<script>` tags, so a button label or status message built at runtime (for
+   example `btn.textContent = 'Før forskuddstrekk'` or a local helper like
+   `bulkStat('Før arbeidsgiveravgift', ...)`) never appeared in `dist/client/*.html`.
+2. **Route-bundle isolation:** the runtime `MutationObserver` only translates
+   strings present in `EN_COMMON` plus the active route's `pages/*.ts` bundle.
+   Strings emitted by shared `src/lib/*.ts` modules loaded from `BaseLayout` or
+   multiple pages (`helpdrawer.ts`, `kiinput.ts`, `mottak.ts`, `charts.ts`,
+   `siteprefs.ts`, `bank_payments.ts`, `psd2_pay_flow.ts`) leaked Norwegian on
+   other routes whenever their translations lived only inside one page bundle.
+3. **Async `textContent +=` races:** appending a Norwegian sentence with
+   `el.textContent += ' ...'` inside a `.then()` runs after `MutationObserver`
+   has already translated the existing text to English, producing a mixed
+   English+Norwegian string that matches no dictionary key. Always assign the
+   complete string (`el.textContent = baseText + ' ...'`) or use `t(nb, en)`.
+4. **Reading already-translated DOM text:** interpolating `.textContent` read
+   back from a translated element (such as `.plan-name`, which is `'AI Start'`
+   in English mode) into a Norwegian template (`Kjøp ${name}`) fails any pattern
+   that only matches the Norwegian form (`KI Start`).
+
+To prevent regressions:
+
+- **Translate at the source or in the matching bundle:** either wrap dynamic
+  strings in `t(nb, en)` or add matching exact entries / `patterns` to the
+  route's `pages/*.ts` bundle (or `src/lib/i18n/en/common.ts` for any component,
+  layout, or `src/lib/*.ts` helper used across 2+ bundles), and cover new
+  patterns in `src/lib/i18n.test.ts`.
+- **Static AST enforcement:** `scripts/check-i18n.mjs` in `frontend/`,
+  `ansatt/`, and `timelister/` parses every `.astro` `<script>` block and
+  `src/lib/*.ts` file with TypeScript's AST, traces user-visible DOM sinks
+  (`.textContent`, `.innerText`, `.placeholder`, `.title`, `.ariaLabel`,
+  `.innerHTML`, `setAttribute`, `createTextNode`, `new Option`, `append` /
+  `replaceChildren`, `setStatus`, `window.confirm/alert/prompt`,
+  `createLoaderElement`, `createMascotElement`, local `const` string/lookup
+  bindings, and transitive local helper functions), skips `t(nb, en)` and
+  `isEnglish()` branches, and fails CI if any string or Norwegian template
+  literal is missing from its target bundle.

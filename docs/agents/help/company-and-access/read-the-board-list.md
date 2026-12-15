@@ -31,7 +31,7 @@ to.
 
 1. Open the company page: click the company's name at the top right and
    choose «Innstillinger for selskapet» (`https://myntos.no/organisasjon/`).
-2. Scroll to «Fra Enhetsregisteret», and the table «Roller». It has the
+2. On the «Selskapet» tab, scroll to «Fra Enhetsregisteret», and the table «Roller». It has the
    columns «Navn», «Roller» and «Merknad», with one row per person: someone
    who is both daglig leder and on the board is listed once with both roles.
 3. Read the «Merknad» column:

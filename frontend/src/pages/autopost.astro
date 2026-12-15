@@ -393,6 +393,11 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
           <tbody id="audit-tbody"></tbody>
         </table>
       </div>
+      <div class="audit-pager" id="audit-pager" hidden>
+        <button type="button" class="btn btn-ghost btn-small" id="audit-more-btn">
+          Vis flere
+        </button>
+      </div>
     </section>
   </div>
 </BaseLayout>
@@ -554,6 +559,12 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
     width: auto;
     flex: 1 1 14rem;
     min-width: 12rem;
+  }
+
+  .audit-pager {
+    display: flex;
+    justify-content: center;
+    margin-top: 0.75rem;
   }
 
   .summary-strip {
@@ -1182,9 +1193,26 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
     renderRules();
   }
 
-  async function refreshAudit(): Promise<void> {
+  const AUDIT_PAGE_SIZE = 200;
+  let auditHasMore = false;
+
+  async function refreshAudit(append = false): Promise<void> {
     if (company === undefined) return;
-    auditEntries = await listAutopostAuditLog(company.id, { limit: 200 });
+    const decisionVal = auditDecisionFilter.value;
+    const sourceVal = auditSourceFilter.value;
+    const offset = append ? auditEntries.length : 0;
+    const fetched = await listAutopostAuditLog(company.id, {
+      decision:
+        decisionVal === 'bokfort' || decisionVal === 'holdt_tilbake' || decisionVal === 'feilet'
+          ? decisionVal
+          : null,
+      sourceKind: sourceVal === 'ehf' || sourceVal === 'epost' ? sourceVal : null,
+      limit: AUDIT_PAGE_SIZE,
+      offset,
+    });
+    auditEntries = append ? [...auditEntries, ...fetched] : fetched;
+    auditHasMore = fetched.length >= AUDIT_PAGE_SIZE;
+    show(el('#audit-pager'), auditHasMore);
     renderAuditLog();
   }
 
@@ -1355,10 +1383,11 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
     }
   });
 
-  auditDecisionFilter.addEventListener('change', () => renderAuditLog());
-  auditSourceFilter.addEventListener('change', () => renderAuditLog());
+  auditDecisionFilter.addEventListener('change', () => void refreshAudit(false));
+  auditSourceFilter.addEventListener('change', () => void refreshAudit(false));
   auditSearchInput.addEventListener('input', () => renderAuditLog());
-  auditRefreshBtn.addEventListener('click', () => void refreshAudit());
+  auditRefreshBtn.addEventListener('click', () => void refreshAudit(false));
+  el('#audit-more-btn').addEventListener('click', () => void refreshAudit(true));
 
   async function loadPickers(activeCompany: Company): Promise<void> {
     try {
@@ -1442,6 +1471,8 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
       ]);
       rules = ruleList;
       auditEntries = audit;
+      auditHasMore = audit.length >= AUDIT_PAGE_SIZE;
+      show(el('#audit-pager'), auditHasMore);
       applySettingsToForm(settings);
       renderRules();
       renderPreview(preview);

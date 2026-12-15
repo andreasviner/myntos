@@ -17,8 +17,12 @@ term replaces the first at Skatteetaten. Mark them instead.
 
 - «Myntos sier at 1. termin ikke er sendt, men vi sendte den fra Tripletex»
 - «Hvorfor står gamle terminer som over fristen?»
+- «Hvorfor viser fjoråret Avvik mot Myntos eller Historisk avvik når året er avsluttet?»
+- «Hvorfor står bare noen av fjorårets mva-terminer som Betalt?»
+- «Hvordan lukker jeg alle mva-terminer for et tidligere år på en gang?»
 - «Hvordan sammenligner jeg mva-tallene i Myntos med det gamle programmet?»
 - "Myntos says my VAT return is overdue but I filed it from Fiken"
+- "Why do last year's VAT periods show Historical difference or missing Paid badges?"
 
 ## Before they start
 
@@ -27,7 +31,11 @@ term replaces the first at Skatteetaten. Mark them instead.
 
 ## Steps
 
-1. Open `https://myntos.no/mva/` and press «Se meldingen» on the term.
+1. Open `https://myntos.no/mva/` and press «Se meldingen» on the term. (If the
+   year has open ended periods, a banner at the top of the page also lets you
+   mark all ended periods in one click with «Merk alle avsluttede terminer» /
+   «Merk alle terminer i … som sendt fra annet program», or jump straight to
+   «Hent fra Altinn eller XML» and «Sjekk betalinger hos Skatteetaten».)
 2. If the old program's own VAT settlement came across with the SAF-T import,
    the page says so above the form: «Det forrige programmet førte et
    mva-oppgjør for terminen …», with the amounts, and whether they agree with
@@ -36,14 +44,60 @@ term replaces the first at Skatteetaten. Mark them instead.
 4. Under «Sendt dato», the day the old program filed it.
 5. Under «Beløp (valgfritt)», what it filed: positive owed, negative a refund.
    With an amount, Myntos compares its own figure with it.
-6. Press «Merk som sendt fra et annet program».
+6. If the period's vouchers are in Myntos and no imported SAF-T settlement
+   exists, leave «Bokfør også mva-oppgjøret i regnskapet» ticked so Myntos
+   closes the period's VAT accounts (`2700`/`2710`) onto `2740` in the same
+   step. Untick it if you only want to mark the filing status without posting a
+   settlement voucher.
+7. Press «Merk som sendt fra et annet program».
 
 The term then reads «Sendt fra et annet program», is no longer «Over fristen»,
 and cannot be checked or sent from Myntos. The term's card says whether
 Myntos comes to the same figure; less than a krone apart counts as the same,
 because some programs round to whole kroner. A difference marked «Avvik mot
 Myntos» means the two programs' books disagree on that term: look for
-vouchers that are missing or booked differently.
+vouchers that are missing or booked differently. When an amount or settlement
+voucher is recorded, Myntos also tracks whether the payment on `2740` has been
+booked and offers «Før betalingen» (or «Før tilbakebetalingen») directly on the
+term card.
+
+## Close off a whole previous year in one click
+
+If you imported a prior year or started fresh in a newer year and have several
+open ended periods in an earlier year:
+
+1. Open `https://myntos.no/mva/` and switch to the earlier year using the year
+   selector at the top right.
+2. In the banner above the table, press «Merk alle terminer i … som sendt fra
+   annet program» (or «Merk … avsluttede terminer som sendt fra annet program»).
+3. Confirm the dialog. Myntos marks every open ended period in that year as
+   «Sendt fra et annet program», links any imported SAF-T settlement vouchers
+   automatically, sends nothing to Skatteetaten, and posts no ledger vouchers.
+   Every marked period can still be undone individually with «Angre».
+
+## Closed years, «Historisk avvik», and «Betalt» badges
+
+When a financial year is closed in Myntos, `https://myntos.no/mva/` shows a
+notice at the top confirming that the year is closed and displays the live
+balance on `2740 Oppgjørskonto mva`. Below the table, «Om merker for tidligere
+år og annet program» explains what the badges mean:
+
+- **No impact on your accounts:** Filing, payment, and discrepancy badges on
+  periods marked «Sendt fra et annet program» are informational only and never
+  alter posted vouchers, closed balances, or the current year.
+- **Why «Historisk avvik» (or «Avvik mot Myntos») appears:** It compares what
+  the previous program filed against imported vouchers carrying a VAT code for
+  that period. It is not caused by missing payments; common causes in imported
+  years are manual year-end adjustments posted directly to `2700`/`2710`
+  without a VAT code, or late vouchers dated after the original filing. On a
+  closed year this badge is softened to «Historisk avvik».
+- **Why only some periods show «Betalt»:** Myntos matches «Betalt»
+  automatically only when a single payment voucher on account `2740` after the
+  period end matches the filed amount to the exact øre. If the previous program
+  split a payment, combined periods, rounded differently, or used another
+  account, «Betalt» does not appear even when VAT is paid. On a closed year (or
+  when `2740` is already `0,00 kr`), Myntos hides «Før betalingen» on
+  «Sendt fra et annet program» periods to prevent duplicate payment postings.
 
 ## Several at once, right after the import
 
@@ -71,9 +125,12 @@ term list, with two ways to reconcile and mark submitted periods:
    and Altinn Dialogporten receipts (when the company has an approved Altinn
    system user) and shows a table comparing «Altinn-status», «Beløp i Altinn»,
    and «Beløp i Myntos».
-4. If past submitted periods are still open in Myntos, press «Merk … terminer
-   som levert fra annet program» to mark them all in one click. Already-closed
-   periods are left untouched.
+4. If past submitted periods are still open in Myntos, keep «Bokfør også
+   mva-oppgjøret i regnskapet for nye terminer (lukker mva-kontoene)» ticked if
+   you want Myntos to close `2700`/`2710` onto `2740` for periods without an
+   imported SAF-T settlement, then press «Merk … terminer som levert fra annet
+   program» to mark them all in one click. Already-closed periods are left
+   untouched.
 
 ### Last opp mva-melding (XML) fra Altinn
 
@@ -82,11 +139,13 @@ Works even without Maskinporten or an Altinn system user:
 1. Under «Last opp mva-melding (XML) fra Altinn», choose the downloaded
    `mvaMeldingDto` file in «Mva-melding (XML)» (and optionally enter «Sendt
    dato (valgfritt)»).
-2. Press «Forhåndsvis XML mot regnskapet». Myntos verifies that the XML's
+2. Keep «Bokfør også mva-oppgjøret i regnskapet (lukker mva-kontoene for
+   terminen)» ticked if the period's vouchers are in Myntos and not yet settled.
+3. Press «Forhåndsvis XML mot regnskapet». Myntos verifies that the XML's
    organisation number matches the company and shows a line-by-line comparison
    per VAT code («Mva-kode», «Grunnlag i XML», «Mva i XML», «Mva i Myntos»,
    «Avvik»).
-3. Press «Merk termin som sendt fra annet program» to record the period with
+4. Press «Merk termin som sendt fra annet program» to record the period with
    the exact amount from the XML file.
 
 ## Undo

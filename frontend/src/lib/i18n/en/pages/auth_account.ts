@@ -2,7 +2,8 @@
  * English translations for authentication, registration, invitation, account
  * security (2FA / passkeys / BankID / sessions / erasure), and OAuth consent pages:
  * `/logg-inn/`, `/registrer/`, `/glemt-passord/`, `/nytt-passord/`, `/bekreft-epost/`,
- * `/bytt-til-epost/`, `/fullfor-registrering/`, `/invitasjon/`, `/konto/`, `/oauth-godkjenn/`.
+ * `/frigjor-epost/`, `/bytt-til-epost/`, `/fullfor-registrering/`, `/invitasjon/`,
+ * `/konto/`, `/oauth-godkjenn/`.
  */
 
 import type { PatternRule, TranslationBundle } from '../../types';
@@ -139,6 +140,10 @@ const PATTERNS: readonly PatternRule[] = [
     replace:
       'The link has been sent to $1. It is valid for 30 minutes. Until you set a password using the link, continue signing in with BankID as before.',
   },
+  {
+    pattern: /^E-postadressen er lagret\. Vi har sendt en bekreftelseslenke til (.+)\.$/,
+    replace: 'Email address saved. We have sent a confirmation link to $1.',
+  },
   // TOTP summary on /konto/
   {
     pattern:
@@ -233,6 +238,10 @@ const PATTERNS: readonly PatternRule[] = [
       return `You sign in with ${translated}.`;
     },
   },
+  {
+    pattern: /^Bekreft identiteten din for å koble (.+) til Myntos-kontoen\.$/,
+    replace: 'Verify your identity to link $1 to your Myntos account.',
+  },
 ];
 
 const bundle: TranslationBundle = {
@@ -254,6 +263,25 @@ const bundle: TranslationBundle = {
       'It may have already been used, expired, or been replaced by a newer one. If you are signed in, you can request a new link from the home page.',
     'Vi fikk ikke bekreftet adressen. Prøv å laste siden på nytt.':
       'We could not confirm the address. Try reloading the page.',
+
+    // --- /frigjor-epost/ ---
+    'Frigjør e-postadresse | Myntos': 'Release email address | Myntos',
+    'Frigjør e-postadressen': 'Release email address',
+    'Frigjør e-postadressen …': 'Releasing email address …',
+    'E-postadressen er frigjort': 'Email address released',
+    'Noen oppga e-postadressen din da de registrerte seg med BankID, uten å bekrefte den.':
+      'Someone entered your email address when registering with BankID, without confirming it.',
+    'Når du trykker på knappen under, løsnes e-postadressen din fra den ubekreftede kontoen, slik at du kan opprette din egen konto i Myntos.':
+      'When you press the button below, your email address is detached from the unconfirmed account so you can create your own Myntos account.',
+    'Dette gir ingen tilgang til den andre kontoen og sletter ingen data der. Var det ikke du som ba om denne lenken, kan du lukke siden uten å gjøre noe.':
+      'This grants no access to the other account and does not delete any of its data. If you did not request this link, you can close this page without doing anything.',
+    'E-postadressen din er løsnet fra den ubekreftede kontoen. Nå kan du opprette din egen konto i Myntos.':
+      'Your email address has been detached from the unconfirmed account. You can now create your own Myntos account.',
+    'Denne lenken virker ikke lenger. Den kan være brukt allerede, for gammel, eller så er e-postadressen allerede bekreftet.':
+      'This link no longer works. It may have already been used, expired, or the email address may already be confirmed.',
+    'Be om ny lenke': 'Request a new link',
+    'Vi fikk ikke frigjort e-postadressen. Prøv en gang til.':
+      'We could not release the email address. Please try again.',
 
     // --- /bytt-til-epost/ ---
     'Bytt til e-post | Myntos': 'Switch to email | Myntos',
@@ -380,6 +408,26 @@ const bundle: TranslationBundle = {
 
     // --- /konto/ ---
     'Din konto | Myntos': 'Your account | Myntos',
+    'Ingen bekreftet e-postadresse': 'No confirmed email address',
+    'Ingen bekreftet e-postadresse.': 'No confirmed email address.',
+    'Adressen som ble oppgitt ved registrering er frigjort fordi den ikke var bekreftet. Legg inn din egen e-postadresse under for å motta varsler og invitasjoner.':
+      'The address entered at registration has been released because it was not confirmed. Enter your own email address below to receive notifications and invitations.',
+    'E-postadressen': 'The email address',
+    'er ikke bekreftet ennå. Skrev du feil adresse ved registrering, kan du endre den under.':
+      'is not confirmed yet. If you typed the wrong address at registration, you can change it below.',
+    'er ikke bekreftet ennå.': 'is not confirmed yet.',
+    'Send bekreftelse på nytt': 'Resend confirmation',
+    'Vi sender en bekreftelseslenke til adressen du lagrer.':
+      'We will send a confirmation link to the address you save.',
+    'Lagre e-postadresse': 'Save email address',
+    'Legg inn en gyldig e-postadresse under «E-postadresse» over før du kan bytte til innlogging med e-post.':
+      'Enter a valid email address under "Email address" above before you can switch to email sign-in.',
+    'Ny bekreftelseslenke er sendt. Den forrige lenken virker ikke lenger.':
+      'A new confirmation link has been sent. The previous link no longer works.',
+    'Vi fikk ikke sendt e-posten.': 'We could not send the email.',
+    'Skriv inn en e-postadresse.': 'Enter an email address.',
+    'E-postadressen er lagret.': 'Email address saved.',
+    'Vi fikk ikke lagret e-postadressen.': 'We could not save the email address.',
     'Seksjoner for din konto': 'Account sections',
     'Sikkerhet og innlogging': 'Security & sign-in',
     'Enheter og økter': 'Devices & sessions',
@@ -600,6 +648,9 @@ const bundle: TranslationBundle = {
     // --- /logg-inn/ ---
     'Fortsett der du slapp.': 'Pick up where you left off.',
     'Opprett en konto med BankID': 'Create an account with BankID',
+    'Har du aldri opprettet en konto med BankID? Da kan du få frigjort en ubekreftet e-postadresse via':
+      'Never created an account with BankID? You can release an unconfirmed email address via',
+    'Glemt passord': 'Forgot password',
     ', eller logg inn under og bytt til BankID fra':
       ', or sign in below and switch to BankID from',
     'eller med e-post': 'or with email',
@@ -613,6 +664,7 @@ const bundle: TranslationBundle = {
     'Skriv inn engangskoden eller en gjenopprettingskode.':
       'Enter the one-time code or a recovery code.',
     'Vi fikk ikke bekreftet koden. Prøv igjen.': 'We could not verify the code. Please try again.',
+    'Du er allerede logget inn som': 'You are already signed in as',
 
     // --- /nytt-passord/ ---
     'Nytt passord | Myntos': 'New password | Myntos',
@@ -669,6 +721,8 @@ const bundle: TranslationBundle = {
     'Kunne ikke utstede OAuth-kode.': 'Could not issue OAuth code.',
     '– API avslått': '– API disabled',
     'Forespørselen mangler client_id.': 'The request is missing client_id.',
+    'Myntos støtter bare response_type=code (OAuth 2.1).':
+      'Myntos only supports response_type=code (OAuth 2.1).',
     'Forespørselen mangler redirect_uri.': 'The request is missing redirect_uri.',
     'Myntos krever OAuth 2.1 med PKCE S256 (code_challenge_method=S256).':
       'Myntos requires OAuth 2.1 with PKCE S256 (code_challenge_method=S256).',
@@ -685,12 +739,18 @@ const bundle: TranslationBundle = {
     'Fyll inn navn, e-postadresse og passord.': 'Enter your name, email address, and password.',
     'Fullfør sikkerhetskontrollen før du oppretter konto.':
       'Complete the security check before creating an account.',
+    'Vil du legge til et nytt selskap på den samme kontoen, gjør du det uten å opprette en ny bruker.':
+      'If you want to add a new company to the same account, do so without creating a new user.',
 
     // --- /registrert/ ---
     'Konto opprettet | Myntos': 'Account created | Myntos',
     'Kontoen din er opprettet': 'Your account has been created',
     'Sender deg videre til Myntos …': 'Redirecting you to Myntos …',
     'Gå til Myntos': 'Go to Myntos',
+
+    // --- /konto/ dynamic re-authentication prompts ---
+    'Skriv inn passordet ditt for å fortsette.': 'Enter your password to continue.',
+    'Skriv inn engangskoden din for å fortsette.': 'Enter your one-time code to continue.',
   },
   patterns: PATTERNS,
 };

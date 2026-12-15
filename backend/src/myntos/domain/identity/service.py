@@ -1015,7 +1015,7 @@ async def invite_member(
     which is not something anybody would have asked for out loud.
     """
     access.require_can_grant_role(actor.role, role)
-    normalised = normalise_email(email)
+    normalised = validate_email_address(email)
 
     validated_employee_id: int | None = None
     if employee_id is not None:
@@ -1252,6 +1252,36 @@ async def describe_invitation(db: AsyncSession, *, token: str) -> InvitationDesc
         inviter_name=inviter_name or None,
         full_name=invitation.full_name,
     )
+
+
+async def invitation_matches_email(
+    db: AsyncSession,
+    *,
+    token: str,
+    email: str,
+) -> bool:
+    """Return True iff ``token`` names a live pending invitation for ``email``.
+
+    Used by ``POST /auth/register`` to recognise invited signups that already
+    hold a single-use cryptographic token issued by a company admin for this
+    exact address, without consuming the token or leaking why a token failed.
+    """
+    cleaned_token = token.strip()
+    cleaned_email = normalise_email(email)
+    if not cleaned_token or not cleaned_email:
+        return False
+    invitation = await db.scalar(
+        select(OrganizationInvitation)
+        .join(Company, Company.id == OrganizationInvitation.company_id)
+        .where(OrganizationInvitation.token_hash == hash_token(cleaned_token))
+    )
+    if (
+        invitation is None
+        or invitation.accepted_at is not None
+        or as_utc(invitation.expires_at) <= utc_now()
+    ):
+        return False
+    return secrets.compare_digest(invitation.email, cleaned_email)
 
 
 async def accept_invitation(

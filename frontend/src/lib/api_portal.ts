@@ -617,6 +617,32 @@ export function exportInkassoBundle(
 
 // --- Public unauthenticated customer portal calls ---------------------------------------
 
+interface PublicValidationIssue {
+  loc?: unknown[];
+  msg?: string;
+}
+
+function publicErrorMessage(status: number, body: unknown): string {
+  if (typeof body === 'object' && body !== null && 'detail' in body) {
+    const detail = (body as { detail: unknown }).detail;
+    if (typeof detail === 'string' && detail.trim() !== '') return detail;
+    // FastAPI's own request validation answers with a list of issues.
+    if (Array.isArray(detail)) {
+      const messages = (detail as PublicValidationIssue[])
+        .map((issue) => (issue && typeof issue === 'object' ? issue.msg : undefined))
+        .filter((msg): msg is string => typeof msg === 'string' && msg.trim() !== '');
+      if (messages.length > 0) return messages.join('. ');
+    }
+  }
+  if (status >= 500) {
+    return t(
+      'Noe gikk galt hos oss. Prøv igjen om litt.',
+      'Something went wrong on our end. Please try again in a moment.',
+    );
+  }
+  return t(`Forespørselen feilet (${status}).`, `The request failed (${status}).`);
+}
+
 async function publicFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   const headers = applyLanguageHeader(init.headers);
@@ -645,10 +671,7 @@ async function publicFetch<T>(path: string, init: RequestInit = {}): Promise<T> 
     }
   }
   if (!response.ok) {
-    const detail =
-      typeof body === 'object' && body !== null && typeof (body as { detail?: unknown }).detail === 'string'
-        ? (body as { detail: string }).detail
-        : t(`Forespørselen feilet (${response.status}).`, `The request failed (${response.status}).`);
+    const detail = publicErrorMessage(response.status, body);
     const code =
       typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
         ? (body as { code: string }).code
@@ -691,16 +714,33 @@ export async function fetchPublicDocumentPdf(token: string): Promise<Blob> {
   try {
     response = await fetch(`${API_BASE_URL}/api/v1/vis-dokument/${encodeURIComponent(token)}/pdf`, {
       credentials: 'omit',
+      headers: applyLanguageHeader(),
     });
   } catch {
-    throw new ApiError(0, 'Fikk ikke kontakt med serveren.', 'network');
+    throw new ApiError(
+      0,
+      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+      'network',
+    );
   }
   if (!response.ok) {
-    const err = new ApiError(response.status, 'Kunne ikke laste ned PDF-dokumentet.', null);
+    const err = new ApiError(
+      response.status,
+      t('Kunne ikke laste ned PDF-dokumentet.', 'Could not download the PDF document.'),
+      null,
+    );
     if (response.status >= 500) reportClientError('api_unexpected_5xx', err);
     throw err;
   }
-  return response.blob();
+  const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/pdf') {
+    throw new ApiError(
+      502,
+      t('Uventet dokumentformat fra serveren.', 'Unexpected document format from the server.'),
+      null,
+    );
+  }
+  return new Blob([await response.arrayBuffer()], { type: 'application/pdf' });
 }
 
 export async function fetchPublicExtraAttachment(token: string, attachmentId: number): Promise<Blob> {
@@ -708,13 +748,24 @@ export async function fetchPublicExtraAttachment(token: string, attachmentId: nu
   try {
     response = await fetch(
       `${API_BASE_URL}/api/v1/vis-dokument/${encodeURIComponent(token)}/vedlegg/${attachmentId}`,
-      { credentials: 'omit' },
+      {
+        credentials: 'omit',
+        headers: applyLanguageHeader(),
+      },
     );
   } catch {
-    throw new ApiError(0, 'Fikk ikke kontakt med serveren.', 'network');
+    throw new ApiError(
+      0,
+      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+      'network',
+    );
   }
   if (!response.ok) {
-    const err = new ApiError(response.status, 'Kunne ikke laste ned vedlegget.', null);
+    const err = new ApiError(
+      response.status,
+      t('Kunne ikke laste ned vedlegget.', 'Could not download the attachment.'),
+      null,
+    );
     if (response.status >= 500) reportClientError('api_unexpected_5xx', err);
     throw err;
   }

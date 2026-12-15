@@ -112,6 +112,7 @@ export const APP_PATH_LABELS: Record<string, string> = {
   '/attestering/': 'Gå til Attestering',
   '/avstemming/': 'Gå til Avstemming',
   '/kontohjelp/': 'Åpne Kontohjelp',
+  '/kid-og-ocr/': 'OCR-avtale og KID i banken',
 };
 
 export const ROUTE_HELP_FALLBACK: Record<string, RouteHelpFallback> = {
@@ -395,6 +396,12 @@ export const ROUTE_HELP_FALLBACK: Record<string, RouteHelpFallback> = {
     pageTitle: 'Kontohjelp og regnskapsordbok',
     summary: 'Søk i vanlige bokføringssituasjoner, NS 4102-kontoplanen, ordboken og hjelpeartiklene.',
     suggestedQueries: ['programvare utland', 'overtidsmat', 'hjemmekontor', 'representasjon'],
+  },
+  '/kid-og-ocr/': {
+    route: '/kid-og-ocr/',
+    pageTitle: 'OCR-avtale og KID i banken',
+    summary: 'Veiledning for å bestille OCR-avtale i norske banker, velge KID-lengde og skru på KID i Myntos.',
+    suggestedQueries: ['bankgebyr', 'salgsinntekt', 'mva-oppgjør'],
   },
 };
 

@@ -258,8 +258,22 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
     pathname = '/';
   }
   const hashedAsset = isHashedAssetPath(pathname);
+  const shouldStrip = shouldStripGoogleTag(request);
+  // SEC-31: Never let conditional validators (`If-None-Match` / `If-Modified-Since`)
+  // produce a `304 Not Modified` from Cloudflare Assets when the request requires
+  // Google tag stripping, so a browser cannot revalidate a pre-login cached copy.
+  let assetRequest = request;
+  if (
+    shouldStrip &&
+    (request.headers.has('if-none-match') || request.headers.has('if-modified-since'))
+  ) {
+    const headers = new Headers(request.headers);
+    headers.delete('if-none-match');
+    headers.delete('if-modified-since');
+    assetRequest = new Request(request, { headers });
+  }
 
-  const assetResponse = await env.ASSETS.fetch(request);
+  const assetResponse = await env.ASSETS.fetch(assetRequest);
 
   if (assetResponse.status === 404) {
     void assetResponse.body?.cancel();
@@ -282,10 +296,14 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
 
   const contentType = assetResponse.headers.get('content-type') ?? '';
   const isHtml = contentType.toLowerCase().includes('text/html');
-  const strip = isHtml && assetResponse.status === 200 && shouldStripGoogleTag(request);
+  const strip = isHtml && assetResponse.status === 200 && shouldStrip;
 
   if (!strip || method === 'HEAD') {
-    const out = new Response(assetResponse.body, assetResponse);
+    const out = new Response(method === 'HEAD' ? null : assetResponse.body, assetResponse);
+    if (strip) {
+      out.headers.delete('content-length');
+      out.headers.delete('etag');
+    }
     applySecurityHeaders(out.headers, {
       status: out.status,
       isHtml,

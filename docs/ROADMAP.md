@@ -116,12 +116,11 @@ registration and access, which cannot be done from a repository.
             Skatteetaten resources, and MVA as the `merverdiavgift` access
             package. Production refused the MVA app as a resource
             (maskinporten.md, Systembruker)
-      - [ ] Our own company's systembruker. **UI + API built 2026-11-27**
+      - [x] Our own company's systembruker. **UI + API built 2026-11-27**
             (`domain/altinn/`, `api/v1/systembruker.py`, `/organisasjon/#altinn`):
-            any company admin can now create a systembruker request, follow
-            Altinn's `confirm_url`, and refresh status. Remaining: Lindeman
-            Technologies AS approves its own request in Altinn (production/TT02)
-            once deployed.
+            approved live in production for Lindeman Technologies AS (initially
+            covering RF-1086 and RR-0002; expandable to all recommended services
+            any time via «Avansert: endre tilganger for systembruker»).
       - [x] A new key on the **test** Maskinporten client `f8293b48`, done
             2026-11-25: its private key had been lost in the 2026-09-06
             rebuild. It issues tokens for all seven scopes, so TT02 can be used
@@ -187,8 +186,10 @@ registration and access, which cannot be done from a repository.
             `7af0f9b3` since 2026-11-21), paired with the read-only `revisor`
             role (`domain/identity/access.py`) and multi-client overview
             (`GET /api/v1/klienter`, `domain/klienter/service.py`), FEATURES.md 23
-      - [ ] **RF-1321**, payments to sole traders: granted, not ranked. Find
-            out whether the duty falls on Myntos's customers before building it
+      - [x] **RF-1321**, payments to sole traders (**built 2026-11-30**,
+            Wave 9 `domain/konsern/`, `/konsern/`, `FEATURES.md #62`):
+            RF-1321 summary and XML generation alongside group consolidation
+            and advanced AS tax schedules
 - [x] Altinn test platform: the Maskinporten-to-Altinn token exchange against
       `platform.tt02.altinn.no` works (verified 2026-08-23)
 - [x] A first real instance on both TT02 apps, **verified 2026-08-24**:
@@ -277,9 +278,14 @@ registration and access, which cannot be done from a repository.
       the other two open questions in
       [docs/integrations/bankid.md](integrations/bankid.md), when the agreement
       is ordered
-- [ ] Release an address squatted by a BankID signup: a reset no longer reaches
-      such an account, so the real owner of an unconfirmed address has no way to
-      free it
+- [x] Release an address squatted by a BankID signup:
+      `EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL` (`release_unconfirmed_email`,
+      zero migration), `POST /auth/email/release` (confirmed by explicit click on
+      `/frigjor-epost/`, replacing the unconfirmed email with a non-routable
+      `released-<id>-<hex>@released.invalid` placeholder without touching BankID
+      identity or books), and `PUT /account/email` on `/konto/` so the BankID
+      user can enter their real address; see
+      [docs/integrations/bankid.md](integrations/bankid.md)
 - [ ] Turn BankID on: an Idura sandbox tenant and application, then production
       (Norwegian BankID ordered from Stø through Idura's dashboard, 10–13
       working days). Steps in [docs/integrations/bankid.md](integrations/bankid.md)
@@ -382,7 +388,7 @@ registration and access, which cannot be done from a repository.
 - [x] Matching one bank line to several pre-existing vouchers
       (`POST …/bank/linjer/{line_id}/flere-bilag`, `GET …/bank/uavstemte-bilag`,
       migration `a410f3c8b201`, «Koble til flere bilag» on `/bank/`, 2026-11-29)
-- [ ] PSD2 feed, foreign-currency accounts
+- [x] PSD2 feed (ZTL Payment V2, 90 Norwegian banks, scheduled AIS sync, live balances, direct BankID domestic/FX/payroll/tax payments, `EndToEndId` 1-click booking; [integrations/ztl.md](integrations/ztl.md)) and foreign-currency bank statements/accounts
 
 ## Phase 1d: Fakturering og e-faktura (legal deadline: 2027-01-01)
 
@@ -438,11 +444,12 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       direct booking and PDF bilag archiving
       (docs/integrations/peppol.md). Migrations `8d7b599c0754` and
       `c7e3b91a4f20`
-- [ ] **External customer readiness for Ademico PROD:** the first real send
-      and webhook receive in PROD was verified 2026-11-28 (`README.md`). Still
-      owed before external customers rely on it: the signed data processing
-      agreement with Ademico and updating existing users per `/personvern/` § 12
-      (peppol.md «Before the first external customer»)
+- [x] **External customer readiness for Ademico PROD:** Peppol Service Agreement
+      including Annex 2 Data Processing Agreement (EU hosting in AWS Ireland)
+      countersigned 2026-11-25, first real send and webhook receive in PROD
+      verified 2026-11-28 (`README.md`), OAuth2 credentials live 2026-12-01, and
+      Ademico Software listed in `/personvern/` and `/databehandleravtale/`
+      (`underdatabehandlere.ts`; see `docs/integrations/peppol.md`)
 - [x] **Foreign-currency invoicing, overpayment handling, and credit-note refunds (2026-11-29, migration `e4b7c9d2f1a8`):**
       - Foreign-currency invoicing (`NOK`, `EUR`, `USD`, `GBP`, `SEK`, `DKK`, `CHF`, `CAD`, `AUD`, `JPY`, `PLN`, `ISK`, etc.) with `GET .../faktura/valutakurs` Norges Bank midkurs lookup + auto-fetch at issue, deterministic § 5-1-1 nr. 6 NOK VAT restatement (`totals.nok_restatement()`), SAF-T foreign-currency ledger lines on `1500` and `3xxx`, EHF/Peppol BIS Billing 3.0 `<cbc:TaxCurrencyCode>NOK</cbc:TaxCurrencyCode>` + dual `<cac:TaxTotal>` validated against OASIS UBL 2.1 XSD + CEN EN 16931 + Peppol BIS 3.0 Schematron, PDF «Mva i NOK» block (`nb`/`en`), and ISO 13616 IBAN / ISO 9362 BIC on `CompanyBankAccount` and `SalesDocument` (FEATURES.md #28)
       - Realized FX settlement (`8060 Valutagevinst` / `8160 Valutatap`, VAT-free, exact `1500` zeroing on final settlement), explicit customer overpayment booking (`allow_overpayment=true` -> excess to `2900 Forskudd fra kunder`), and credit-note refund booking (`POST .../faktura/{credit_note_id}/refusjon`, `Dr 1500` / `Cr 1920` capped at credit note total) (FEATURES.md #6, #28)
@@ -709,8 +716,9 @@ to every feature from now on, not only to this phase.
       `https://api.myntos.no/api/v1/openapi.json`, production included
 - [x] Server integration keys for invoicing (`FAKTURA_INTEGRATION`, migration
       `f5c2a8d19e74`, `api/v1/integration_keys.py`, `beta 1.4.1`)
-- [ ] OAuth 2.1 with PKCE and a remote MCP server, so agents connect without a
-      pasted key
+- [x] OAuth 2.1 with PKCE and a remote MCP server, so agents connect without a
+      pasted key (**built 2026-11-30**, Wave 8 `/oauth-godkjenn/`,
+      `POST /api/v1/mcp`, `FEATURES.md #54`)
 - [x] Outbound webhooks (built 2026-11-29; migration `e4b9c1a73f20`,
       `domain/webhooks/`, `api/v1/webhooks.py`, `/webhooks/`): SSRF-safe public
       HTTPS endpoints, Fernet-encrypted `whsec_...` signing secrets shown once
@@ -742,7 +750,8 @@ to every feature from now on, not only to this phase.
       glossary terms, live kontoplan + AS/ENK + MVA enrichment) and per-route
       in-drawer help article reader over `/llms/help/...` with keyboard
       shortcut `?`
-- [ ] Developers: sandbox companies
+- [x] Developers: sandbox companies (**built 2026-11-30**, Wave 8 `/utvikler/`,
+      `FEATURES.md #54`)
 
 ## Phase A: Analyse
 
@@ -872,10 +881,16 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       with audit log (`document_email_log`) for customer invoices, credit notes,
       quotes, reminders and payslips (separate from Cloudflare non-accounting
       account mail; awaits production EEA SMTP/HTTP credentials)
-- [~] **Live bank integration / PSD2 feed** (`FEATURES.md #9`): PSD2 Open
-      Banking framework, provider abstraction (ZTL / Aritma / Neonomics) and
-      90/180-day consent lifecycle built 2026-11-30 (`integrations/open_banking.py`,
-      `/betalinger/`); awaits commercial aggregator contract & live keys
+- [x] **Live bank integration / PSD2 feed** (`FEATURES.md #9`, built
+      2026-12-12, `integrations/ztl.py`, `ztl_service.py`, `ztl_sync.py`,
+      `api/v1/open_banking_ztl.py`, `/betalinger/#bankkobling`, `/bank/`,
+      `/leverandorfaktura/`, `/lonn/`, `/mva/`, `/meldinger/`, `/likviditet/`,
+      `/avstemming/`, `/klienter/`): full ZTL Payment V2 integration with 90
+      Norwegian banks, live balances, scheduled AIS sync (PSD2 RTS Art. 36(5)
+      max 4/day), direct BankID domestic/FX/payroll/supplier/MVA/tax payments,
+      `EndToEndId` 1-click booking, signed webhooks, and paid-plan production
+      gating (while `camt.053`/OCR/`pain.001` remain `0 kr` forever; see
+      [integrations/ztl.md](integrations/ztl.md))
 - [x] **Multi-bank-account GL mapping, FX bank accounts & credit lines**
       (`FEATURES.md #73`, built 2026-11-30, `domain/bank/`, `/betalinger/`):
       each `CompanyBankAccount` maps to its own GL account (`1920`, `1921`,
@@ -887,7 +902,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       `api/v1/bank_payments.py`, `/betalinger/`): payment batches for supplier
       invoices, payroll nettolønn, forskuddstrekk, AGA, MVA & tax with human
       four-eyes approval, ISO 20022 `pain.001.001.03` XML export and `pain.002`
-      status feedback import (direct bank-API transmission awaits `#9` contract)
+      status feedback import (and direct BankID transmission via PSD2 `#9`)
 - [x] **Nets OCR / `camt.054` automated incoming KID matching**
       (`FEATURES.md #16`, built 2026-11-30, `domain/bank/ocr.py`, `/betalinger/`):
       Nets OCR Giro fixed-width & ISO 20022 `camt.054` XML parser with automatic
@@ -913,11 +928,17 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       (`ferie`, `egenmelding`, `sykemelding`, `omsorgsdager`, `permisjon`),
       16-day arbeidsgiverperiode & statutory week 4/7/26/52 follow-up alerts,
       and 1-click NAV refund claim drafts
-- [~] **Digital NAV Inntektsmelding & Sykmelding integration**
-      (`FEATURES.md #76`): NAV Inntektsmelding pre-fill from 3-month payroll
-      history, XML & A4 PDF export built 2026-11-30 (`domain/fravaer/inntektsmelding.py`,
-      `/fravaer/`); direct NAV Maskinporten API submission & Altinn sykmelding
-      feed await NAV vendor scope approval
+- [x] **Digital NAV Inntektsmelding & Sykmelding integration**
+      (`FEATURES.md #76`, draft/XML/PDF built 2026-11-30; live NAV LPS APIs
+      built 2026-12-13, `integrations/nav/`, `domain/fravaer/nav_sync.py`,
+      `/fravaer/`): live Maskinporten systembruker sync of digital `sykmelding`
+      (1-click import to absence register + human-only official PDF) and
+      `forespørsler` across all three NAV LPS APIs (`nav:helseytelser/sykepenger`,
+      `nav:inntektsmelding/foreldrepenger`, `nav:inntektsmelding/sif`), NAV
+      A-inntekt 3-month comparison, direct submission (including self-initiated
+      omsorgspenger refund claims), async status polling, and manual XML/PDF
+      fallback (operational rollout: run `systemregister.update_system` for
+      `938193045_myntos` so companies can approve the four `nav_*` resources)
 - [x] **Complete Norwegian payroll depth (`lønn` extensions)**
       (`FEATURES.md #72`, built 2026-11-30, `domain/lonn/benefits.py`,
       `api/v1/ansattportal.py`, `/lonn/`, `/min-lonn/`): taxable benefits in kind
@@ -970,10 +991,11 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       (`FEATURES.md #80`, built 2026-11-30, `domain/budsjett/`, `/budsjett/`):
       multiple budget scenarios, department/project dimension budgets, and
       `resultat` / `balanse` / `likviditet` budgets with variance & CSV/PDF export
-- [ ] **Electronic BankID signing (`e-signering`)** (`FEATURES.md #81`):
-      native BankID signing for board/general-meeting minutes, employment
-      contracts, engagement letters and customer quotes/agreements (awaits
-      Idura / BankID Signering commercial onboarding)
+- [ ] **Electronic BankID signing (`e-signering`)** (`FEATURES.md #81`, **parked
+      for now**, 2026-12-13): native BankID signing for board/general-meeting
+      minutes, employment contracts, engagement letters and customer
+      quotes/agreements (moved away from BankID signing for now; printable PDFs
+      and online quote acceptance cover the workflow without a broker)
 
 ### Wave 8: AI automation, bureau workspace, tax edge cases & ecosystem
 
@@ -992,10 +1014,16 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       assessments, GRFS `oppdragsavtale` A4 PDFs, period/year-end checklists,
       voucher-level comments, pure-Python WebAuthn passkeys, and mandatory 2FA
       policy per company (live BankID activation awaits Idura onboarding)
-- [~] **Customs declarations (`tolldeklarasjon`)** (`FEATURES.md #40`): customs
-      declaration register, CSV/XML import, and 1-click booking of import VAT
-      codes `81`–`85` built 2026-11-30 (`domain/skatt_ekstra/toll.py`,
-      `/toll-og-mva/`); live Altinn/TVINN pull awaits Tolletaten Maskinporten scope
+- [x] **Customs declarations (`tolldeklarasjon`)** (`FEATURES.md #40`, register/import/booking
+      built 2026-11-30; live Altinn 3 Correspondence pull built 2026-12-13,
+      `integrations/altinn/correspondence.py`, `domain/skatt_ekstra/toll.py`,
+      `/toll-og-mva/`): customs declaration register, XML/CSV/ZIP import with
+      automatic export (`utførsel`) filtering and multi-line TVINN summation,
+      live monthly Tolletaten `deklarasjonsoversikt-altinn3` pull via Altinn 3
+      Correspondence API (`altinn:correspondence.read` + Altinn token exchange),
+      and 1-click booking of import VAT codes `81`–`85` (operational rollout:
+      tick `altinn:correspondence.read` on prod Maskinporten client `a7693ab9`
+      and run `systemregister.update_system` for `938193045_myntos`)
 - [x] **MVA compensation, proportional input VAT split, OSS/VOEC & per-næring/
       kommune assets** (`FEATURES.md #23b`, `#83`, built 2026-11-30,
       `domain/skatt_ekstra/mva_ekstra.py`, `/toll-og-mva/`): automated
@@ -1006,7 +1034,8 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       ZIP archive import, invoice start-number continuation, standalone AS
       year-end status from SAF-T, and guided AS `avvikling` wizard with board/GM
       protocol PDF built 2026-11-30 (`/toll-og-mva/`, `/avvikling/`). Guided
-      company formation (`stiftelse`, `#52`) awaits Brreg API + BankID signing
+      company formation (`stiftelse`, `#52`) is parked alongside BankID signing
+      and Brreg API onboarding
 - [ ] **Full `myntos-mobile` module parity** (`FEATURES.md #75`): mobile
       `timelister` & stopwatch, travel claims & GPS kjørebok, push-notification
       approvals (`attestering`), mobile invoicing/quotes, and employee
@@ -1064,7 +1093,16 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
 
 - [ ] Threat model review; independent security review of auth + storage
 - [x] CODEOWNERS
-- [ ] OpenSSF Scorecard action + bestpractices.dev badge
+- [x] OpenSSF Scorecard action (`.github/workflows/scorecard.yml`, SHA-pinned
+      actions, weekly schedule + push to `main` + `branch_protection_rule`,
+      SARIF upload to GitHub Code Scanning and published Scorecard API results).
+      Supply-chain security checks (`Pinned-Dependencies`, `Token-Permissions`,
+      `Security-Policy`, `Vulnerabilities`, etc.) run on this public
+      source-available repository (Elastic License 2.0); Scorecard's `License`
+      check only credits OSI/FSF licenses, and the `bestpractices.dev` badge is
+      **not applicable** because its mandatory `floss_license` criterion
+      requires an OSI/FSF FLOSS license rather than a public source-available
+      license (Elastic License 2.0)
 - [x] Code of Conduct (Contributor Covenant 3.0), reports to conduct@myntos.no
 - [x] License: **Elastic License 2.0, decided 2026-10-22**, replacing the
       proprietary license decided 2026-10-10. That one was chosen when Myntos

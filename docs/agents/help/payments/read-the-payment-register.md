@@ -55,15 +55,17 @@ role. It is the register of the company named at the top right of the screen.
 
 ## Good to know
 
-- There is no search or filter on the page. The register lists the 200 most
-  recent entries, across all years; older ones are still in the books.
+- Above the table you can filter by year («År»), VAT period («Termin / periode»,
+  1. to 6. termin or custom dates), direction («Retning»), supplier or customer
+  («Motpart»), and free-text search («Søk»). The register loads 200 entries per
+  page; click «Vis flere» at the bottom to load older entries.
 - A greyed-out, struck-through line is still part of the books. It is shown,
   not hidden, because the law wants the record to show what was undone.
-- The payments here are the ones that moved money through the bank account or
-  cash box. An invoice issued under «Faktura» is not listed: it is booked when
-  it is issued and moves no money by itself.
-- «Rediger» and «Reverser» appear only for «Medlem» and above, and only on a
-  payment that still stands.
+- The payments here are the ones that moved money through the bank account,
+  credit card (`2385`), or cash box. An invoice issued under «Faktura» is not
+  listed: it is booked when it is issued and moves no money by itself.
+- «Rediger», «Endre mva-kode på flere», and «Reverser» appear only for «Medlem»
+  and above, and only on payments that still stand.
 
 ## Related
 

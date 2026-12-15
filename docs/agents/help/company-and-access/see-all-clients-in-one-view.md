@@ -31,7 +31,10 @@ appear; books belonging to other users and closed companies are never shown.
    Å)», «Flest forfalte frister», «Flest ubokførte bilag», «Nyeste bilag»).
 4. For each company, inspect the role badge («Eier», «Administrator»,
    «Medlem», «Leser» or «Revisor»), «Neste frist», «Mottatt», «Åpne poster»,
-   and «Siste bilag og lås».
+   and «Siste bilag og lås». Companies with an active PSD2 bank connection also
+   display compact status indicators right below the company name: connected
+   account count, latest sync date, expiring or expired consent warnings, and
+   any payments awaiting BankID approval.
 5. Click «Åpne» to switch active company and open its main overview, or click
    «Frister» or «Mottatt» to jump straight into that client's deadlines or
    incoming documents.

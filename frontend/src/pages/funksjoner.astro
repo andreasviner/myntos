@@ -25,12 +25,12 @@ const sections = [
   {
     id: 'bank',
     kicker: 'Bank',
-    title: 'Bankavstemming',
-    body: 'Les inn kontoutskriften fra banken som camt.053-fil. Hver bevegelse kobles til bilaget sitt, og manglende poster føres rett fra avstemmingen.',
+    title: 'Bankavstemming og direkte bankkobling (PSD2)',
+    body: 'Avstem gratis for alltid med kontoutskrift (camt.053), Nets OCR/camt.054 og betalingsfiler (pain.001), eller koble banken direkte via PSD2 (ZTL Payment, inkludert på betalte planer) for sanntidssaldo, automatisk synk og BankID-betalinger.',
     points: [
-      'Kontrolleres mot utgående saldo før innlesing',
-      'Duplikatvern hindrer at samme bevegelse leses inn to ganger',
-      'Støtter også betalingsfiler (pain.001) og arkivering av utskrifter',
+      'Direkte PSD2-kobling mot 90 norske banker med automatisk synk (2 ganger daglig) og sanntidssaldo',
+      'Betal leverandørfakturaer, lønn, forskuddstrekk, MVA og skattekrav rett med BankID og bokfør med ett klikk',
+      'Manuell camt.053, OCR/camt.054 og pain.001/pain.002 er alltid 0 kr, med fullt duplikatvern mellom fil og PSD2',
     ],
     link: { href: '/bankpriser/', text: 'Se bankpriser for bedrift' },
   },
@@ -225,8 +225,12 @@ const groupedCategories = categories.map((category) => ({
 */
 const notYet = [
   {
-    title: 'Kobling direkte mot banken',
-    text: 'Kontoutskriften lastes opp som fil (camt.053), og betalingsfiler eksporteres som pain.001. Myntos henter ikke transaksjoner fra banken selv ennå.',
+    title: 'B2C eFaktura 2.0, AvtaleGiro og brevpost',
+    text: 'EHF 3.0 til bedrifter (Peppol) og delbare fakturalenker på e-post er inkludert, men utsendelse av privat B2C eFaktura, AvtaleGiro og fysisk brevpost er ikke bygget ennå.',
+  },
+  {
+    title: 'Ferdige nettbutikk- og kassasystemkoblinger',
+    text: 'Oppgjør fra Vipps, Stripe, Klarna, Zettle, SumUp og Shopify importeres som CSV-fil, og det åpne REST-API-et støtter egne integrasjoner, men ferdige klikk-og-koble-apper mot nettbutikker og sertifisert kassasystem er ikke bygget ennå.',
   },
 ];
 const schema = [
@@ -360,7 +364,8 @@ const schema = [
         </p>
       </div>
     </div>
-    <a class="btn btn-primary btn-large" href="/registrer/">Opprett konto</a>
+    <a class="btn btn-primary btn-large" href="/registrer/" data-auth-only="ut">Opprett konto</a>
+    <a class="btn btn-primary btn-large" href="/" data-auth-only="inn">Gå til oversikten</a>
   </div>
 
   <p class="missing">

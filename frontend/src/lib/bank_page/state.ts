@@ -1,0 +1,427 @@
+import {
+  ApiError,
+  getCompanyCatalogue,
+  type BankLine,
+  type BankLineFilter,
+  type BankLineListOptions,
+  type BankRuleDirection,
+  type BankStatement,
+  type CashFlowType,
+  type Company,
+  type CompanyCatalogue,
+  type Dimension,
+  type IncomingEhfSummary,
+  type IncomingMailSummary,
+  type InvoiceSuggestion,
+  type Party,
+} from '../api';
+import { el, show } from '../dom';
+import { kontonummer, kroner } from '../format';
+import { t, translateText } from '../i18n';
+import { isVatActiveOn } from '../oppgjor';
+import { canInCompany } from '../session';
+import { fillTaxSelect } from '../taxcodes';
+
+export const LINES_PAGE_SIZE = 200;
+export const STATEMENTS_PAGE_SIZE = 50;
+
+export interface BankPageActions {
+  refreshOpenMottak(): Promise<void>;
+  openBlobPreview(
+    blobPromise: Promise<Blob | null>,
+    fallbackUrl: string,
+    title: string,
+    filename: string,
+  ): Promise<void>;
+  incomingEhfSuggestionList(line: BankLine): HTMLElement | null;
+  incomingMailSuggestionList(line: BankLine): HTMLElement | null;
+  refreshLines(append?: boolean): Promise<void>;
+  rerenderLinesOnLangChange(): void;
+  updateBatchRulesBar(): void;
+  updateLinesPager(): void;
+  refreshStatements(append?: boolean): Promise<void>;
+  updateStatementsPager(): void;
+  syncCsvOnLangChange(): void;
+  refreshRules(): Promise<void>;
+  refreshPsd2Accounts(allowAutoFetch?: boolean): Promise<void>;
+  openMultiMatchDialog(line: BankLine): Promise<void>;
+  openCompositeDialog(line: BankLine): void;
+  openMultiVoucherDialog(line: BankLine): Promise<void>;
+  openEntryDetailsDialog(line: BankLine): Promise<void>;
+}
+
+export interface BankPageContext {
+  pageStatus: HTMLParagraphElement;
+  linesStatus: HTMLParagraphElement;
+  statementsStatus: HTMLParagraphElement;
+  rulesStatus: HTMLParagraphElement;
+  ruleFormStatus: HTMLParagraphElement;
+  filter: HTMLSelectElement;
+  linesSearchInput: HTMLInputElement;
+  linesFromInput: HTMLInputElement;
+  linesToInput: HTMLInputElement;
+  linesAccountSelect: HTMLSelectElement;
+  linesFilterResetBtn: HTMLButtonElement;
+  linesPager: HTMLDivElement;
+  linesPagerInfo: HTMLSpanElement;
+  linesMoreBtn: HTMLButtonElement;
+  statementsPager: HTMLDivElement;
+  statementsPagerInfo: HTMLSpanElement;
+  statementsMoreBtn: HTMLButtonElement;
+
+  company: Company;
+  catalogue: CompanyCatalogue | null;
+  catalogueByDate: Map<string, Promise<CompanyCatalogue>>;
+  parties: Party[];
+  dimensions: Dimension[];
+  openIncomingEhfs: IncomingEhfSummary[];
+  openIncomingMails: IncomingMailSummary[];
+  currentLines: BankLine[];
+  linesOffset: number;
+  linesHasMore: boolean;
+  linesRequestSeq: number;
+  linesSearchTimer: number | null;
+  currentStatements: BankStatement[];
+  statementsOffset: number;
+  statementsHasMore: boolean;
+  editingRuleId: number | null;
+
+  actions: BankPageActions;
+}
+
+export function createBankPageContext(): BankPageContext {
+  return {
+    pageStatus: el<HTMLParagraphElement>('#page-status'),
+    linesStatus: el<HTMLParagraphElement>('#lines-status'),
+    statementsStatus: el<HTMLParagraphElement>('#statements-status'),
+    rulesStatus: el<HTMLParagraphElement>('#rules-status'),
+    ruleFormStatus: el<HTMLParagraphElement>('#rule-form-status'),
+    filter: el<HTMLSelectElement>('#filter'),
+    linesSearchInput: el<HTMLInputElement>('#lines-search'),
+    linesFromInput: el<HTMLInputElement>('#lines-from'),
+    linesToInput: el<HTMLInputElement>('#lines-to'),
+    linesAccountSelect: el<HTMLSelectElement>('#lines-account'),
+    linesFilterResetBtn: el<HTMLButtonElement>('#lines-filter-reset'),
+    linesPager: el<HTMLDivElement>('#lines-pager'),
+    linesPagerInfo: el<HTMLSpanElement>('#lines-pager-info'),
+    linesMoreBtn: el<HTMLButtonElement>('#lines-more-btn'),
+    statementsPager: el<HTMLDivElement>('#statements-pager'),
+    statementsPagerInfo: el<HTMLSpanElement>('#statements-pager-info'),
+    statementsMoreBtn: el<HTMLButtonElement>('#statements-more-btn'),
+
+    company: undefined as unknown as Company,
+    catalogue: null,
+    catalogueByDate: new Map<string, Promise<CompanyCatalogue>>(),
+    parties: [],
+    dimensions: [],
+    openIncomingEhfs: [],
+    openIncomingMails: [],
+    currentLines: [],
+    linesOffset: 0,
+    linesHasMore: false,
+    linesRequestSeq: 0,
+    linesSearchTimer: null,
+    currentStatements: [],
+    statementsOffset: 0,
+    statementsHasMore: false,
+    editingRuleId: null,
+
+    actions: {} as BankPageActions,
+  };
+}
+
+// Spurt der det tegnes, aldri tatt vare på: selskapet på skjermen kan flytte seg.
+export function mayWrite(ctx: BankPageContext): boolean {
+  return canInCompany(ctx.company, 'ledger:write');
+}
+
+export function message(error: unknown, fallback: string): string {
+  return error instanceof ApiError ? error.message : fallback;
+}
+
+export function node<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text?: string,
+  className?: string,
+): HTMLElementTagNameMap[K] {
+  const created = document.createElement(tag);
+  if (text !== undefined) created.textContent = text;
+  if (className !== undefined) created.className = className;
+  return created;
+}
+
+export function signed(line: BankLine): string {
+  return (line.direction === 'ut' ? '−' : '+') + kroner(line.amount);
+}
+
+export function signedFromDecimal(decimalStr: string): string {
+  if (decimalStr.startsWith('-')) return '−' + kroner(decimalStr.slice(1));
+  return (decimalStr === '0.00' ? '' : '+') + kroner(decimalStr);
+}
+
+export function describe(line: BankLine): string {
+  return (
+    line.counterparty_name ??
+    line.remittance ??
+    line.additional_info ??
+    t('Uten tekst fra banken', 'No description from bank')
+  );
+}
+
+// Det banken skrev om bevegelsen, som forslag til beskrivelse på et nytt bilag.
+export function proposedDescription(line: BankLine): string {
+  return [line.counterparty_name, line.remittance ?? line.additional_info]
+    .filter((part): part is string => Boolean(part))
+    .join(' – ')
+    .slice(0, 255);
+}
+
+export function findEntryType(ctx: BankPageContext, code: string): CashFlowType | undefined {
+  return ctx.catalogue?.types.find((entry) => entry.code === code);
+}
+
+export function getCatalogueForDate(
+  ctx: BankPageContext,
+  dateIso: string,
+): Promise<CompanyCatalogue> {
+  if (
+    ctx.catalogue !== null &&
+    isVatActiveOn(ctx.company, dateIso) === ctx.catalogue.vat_registered
+  ) {
+    return Promise.resolve(ctx.catalogue);
+  }
+  let pending = ctx.catalogueByDate.get(dateIso);
+  if (pending === undefined) {
+    pending = getCompanyCatalogue(ctx.company.id, dateIso).catch((error: unknown) => {
+      ctx.catalogueByDate.delete(dateIso);
+      throw error;
+    });
+    ctx.catalogueByDate.set(dateIso, pending);
+  }
+  return pending;
+}
+
+export function applyKiProposalToLineControls(
+  ctx: BankPageContext,
+  suggestion: InvoiceSuggestion,
+  line: BankLine,
+  typeSelect: HTMLSelectElement,
+  taxSelect: HTMLSelectElement,
+  descInput: HTMLInputElement,
+  partySelect: HTMLSelectElement | null,
+  refreshTaxForType: (keepTax: boolean) => void,
+  syncReverseHint: () => void,
+  updateTypeNote?: () => void,
+): void {
+  if (
+    suggestion.type_code &&
+    Array.from(typeSelect.options).some((opt) => opt.value === suggestion.type_code)
+  ) {
+    typeSelect.value = suggestion.type_code;
+    updateTypeNote?.();
+    refreshTaxForType(false);
+  }
+  const vatActive = isVatActiveOn(ctx.company, line.booking_date);
+  if (
+    vatActive &&
+    suggestion.tax_code &&
+    Array.from(taxSelect.options).some((opt) => opt.value === suggestion.tax_code)
+  ) {
+    taxSelect.value = suggestion.tax_code;
+    taxSelect.dataset.userPicked = '1';
+    syncReverseHint();
+  }
+  if (suggestion.description && suggestion.description.trim() !== '') {
+    descInput.value = suggestion.description.trim().slice(0, 255);
+  }
+  if (
+    partySelect !== null &&
+    suggestion.party_id !== null &&
+    Array.from(partySelect.options).some((opt) => opt.value === String(suggestion.party_id))
+  ) {
+    partySelect.value = String(suggestion.party_id);
+  }
+}
+
+export function populateLineDirectionTypes(
+  ctx: BankPageContext,
+  select: HTMLSelectElement,
+  direction: 'inn' | 'ut',
+): void {
+  select.replaceChildren();
+  for (const entry of ctx.catalogue?.types ?? []) {
+    if (entry.direction !== direction) continue;
+    const option = node('option', translateText(entry.label));
+    option.value = entry.code;
+    select.append(option);
+  }
+}
+
+export function populateBankAccountFilter(ctx: BankPageContext): void {
+  const accounts = ctx.company.bank_accounts ?? [];
+  const prev = ctx.linesAccountSelect.value;
+  ctx.linesAccountSelect.replaceChildren();
+  const allOpt = node('option', t('Alle kontoer', 'All accounts'));
+  allOpt.value = '';
+  ctx.linesAccountSelect.append(allOpt);
+  for (const acc of accounts) {
+    const label = kontonummer(acc.account) + (acc.label ? ` (${acc.label})` : '');
+    const opt = node('option', label);
+    opt.value = String(acc.id);
+    ctx.linesAccountSelect.append(opt);
+  }
+  if (prev && accounts.some((acc) => String(acc.id) === prev)) {
+    ctx.linesAccountSelect.value = prev;
+  }
+  show(el('#lines-account-wrap'), accounts.length > 1);
+}
+
+export function hasActiveLineFilters(ctx: BankPageContext): boolean {
+  return Boolean(
+    ctx.linesSearchInput.value.trim() ||
+      ctx.linesFromInput.value ||
+      ctx.linesToInput.value ||
+      ctx.linesAccountSelect.value,
+  );
+}
+
+export function activeLineFilterOptions(ctx: BankPageContext): BankLineListOptions {
+  const status = ctx.filter.value as BankLineFilter;
+  const sok = ctx.linesSearchInput.value.trim() || null;
+  const fra = ctx.linesFromInput.value || null;
+  const til = ctx.linesToInput.value || null;
+  const bankAccountId = ctx.linesAccountSelect.value ? Number(ctx.linesAccountSelect.value) : null;
+  show(ctx.linesFilterResetBtn, Boolean(sok || fra || til || bankAccountId !== null));
+  return {
+    status,
+    fra,
+    til,
+    bank_account_id: bankAccountId,
+    sok,
+  };
+}
+
+export function populatePartySelect(
+  ctx: BankPageContext,
+  select: HTMLSelectElement,
+  emptyLabel: string,
+): void {
+  select.replaceChildren();
+  const none = node('option', emptyLabel);
+  none.value = '';
+  select.append(none);
+  for (const party of ctx.parties) {
+    const role =
+      party.party_type === 'kunde' ? t('kunde', 'customer') : t('leverandør', 'supplier');
+    const opt = node('option', `${party.name} (${role})`);
+    opt.value = String(party.id);
+    select.append(opt);
+  }
+}
+
+export function populateTaxSelectWithDefault(
+  ctx: BankPageContext,
+  select: HTMLSelectElement,
+  defaultLabel: string,
+): void {
+  fillTaxSelect(select, ctx.catalogue?.tax_codes ?? []);
+  const fallback = node('option', defaultLabel);
+  fallback.value = '';
+  select.prepend(fallback);
+  select.value = '';
+}
+
+export function populateGroupedTypeSelect(
+  ctx: BankPageContext,
+  select: HTMLSelectElement,
+  directionFilter: BankRuleDirection,
+): void {
+  select.replaceChildren();
+  const types = ctx.catalogue?.types ?? [];
+  if (directionFilter !== 'begge') {
+    for (const entry of types) {
+      if (entry.direction !== directionFilter) continue;
+      const opt = node('option', translateText(entry.label));
+      opt.value = entry.code;
+      select.append(opt);
+    }
+    return;
+  }
+  const groups: { dir: 'inn' | 'ut'; label: string }[] = [
+    {
+      dir: 'inn',
+      label: t('Inn på konto (inntekt og innbetaling)', 'Into account (income and incoming payment)'),
+    },
+    {
+      dir: 'ut',
+      label: t('Ut fra konto (kostnad og trekk)', 'Out of account (expense and deduction)'),
+    },
+  ];
+  for (const group of groups) {
+    const matches = types.filter((entry) => entry.direction === group.dir);
+    if (matches.length === 0) continue;
+    const optgroup = node('optgroup');
+    optgroup.label = group.label;
+    for (const entry of matches) {
+      const opt = node('option', translateText(entry.label));
+      opt.value = entry.code;
+      optgroup.append(opt);
+    }
+    select.append(optgroup);
+  }
+}
+
+export function activeDimensions(ctx: BankPageContext): Dimension[] {
+  return ctx.dimensions.filter(
+    (dim) => dim.is_active && dim.values.some((val) => val.is_active),
+  );
+}
+
+export function renderDimensionPickers(
+  ctx: BankPageContext,
+  container: HTMLElement,
+  selectedIds: readonly number[],
+): void {
+  container.replaceChildren();
+  const active = activeDimensions(ctx);
+  show(container, active.length > 0);
+  const chosen = new Set(selectedIds);
+  for (const dim of active) {
+    const label = node('label', undefined, 'field');
+    const select = node('select');
+    select.dataset.dimensionId = String(dim.id);
+    const none = node(
+      'option',
+      dim.without_label ? translateText(dim.without_label) : t('Ingen', 'None'),
+    );
+    none.value = '';
+    select.append(none);
+    for (const val of dim.values) {
+      if (!val.is_active) continue;
+      const opt = node('option', `${val.value} – ${val.description}`);
+      opt.value = String(val.id);
+      if (chosen.has(val.id)) opt.selected = true;
+      select.append(opt);
+    }
+    label.append(
+      node(
+        'span',
+        t(`${dim.description} (valgfritt)`, `${translateText(dim.description)} (optional)`),
+      ),
+      select,
+    );
+    container.append(label);
+  }
+}
+
+export function readDimensionPickers(container: HTMLElement): number[] {
+  const ids: number[] = [];
+  for (const select of container.querySelectorAll<HTMLSelectElement>('select[data-dimension-id]')) {
+    if (select.value !== '') ids.push(Number(select.value));
+  }
+  return ids;
+}
+
+export function isLineMatched(line: BankLine): boolean {
+  return line.voucher_id !== null || line.matched_vouchers.length > 0;
+}

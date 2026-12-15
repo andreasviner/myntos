@@ -14,9 +14,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     lukkes eller låses (lib/drift.ts).
 
     Det siden kan endre, er valgt for en nøkkel som har lekket: statusen på en
-    tilbakemelding og om en feil er løst. Svar og sletting når avsenderen eller
-    er for alltid, så de gjøres på maskinen med triage-kommandoen. Tilbakemeldinger
-    vises aldri offentlig, bare her på /drift/ og hos avsenderen med referansen.
+    tilbakemelding, om en feil er løst, og en takk på e-post til en avsender som
+    selv la igjen adressen sin. Den går bare til den adressen, fra
+    kontaktadressen, uten avsenderens egen tekst, og lagres ikke (eierens ønske,
+    2026-12-11). Sletting er for alltid og gjøres på maskinen med
+    triage-kommandoen. Tilbakemeldinger vises aldri offentlig, bare her på
+    /drift/ og hos avsenderen med referansen.
 
     Alt en fremmed har skrevet, settes inn med textContent. Teksten i en
     tilbakemelding er skrevet av hvem som helst, og denne siden er den eneste
@@ -140,6 +143,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
         </div>
 
+        {/* Samlede nøkkeltall for Open Banking (PSD2 / ZTL) på tvers av installasjonen.
+            Kun antall og oppsettstatus: ingen orgnr, kontonumre, navn eller beløp. */}
+        <div class="card detail-card open-banking-card" id="stat-open-banking-card" hidden>
+          <div class="detail-head">
+            <h3 class="card-title">Bankkobling (PSD2)</h3>
+            <span class="tally" id="stat-open-banking-summary"></span>
+          </div>
+          <dl class="facts" id="stat-open-banking-facts"></dl>
+        </div>
+
         {/* Aktive brukere fordelt på innloggingsmetode og Altinn-bekreftelse. */}
         <div class="card detail-card login-methods-card">
           <div class="detail-head">
@@ -220,6 +233,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         verdiene, adressen eller hvem det gjaldt. For serverfeil står hele linjen i journalen på
         maskinen, og kommandoen under hver feil finner den.
       </p>
+      <p class="card-hint" id="errors-resolution" hidden></p>
       <p class="status" id="errors-status" hidden></p>
       <ul class="rows" id="errors"></ul>
       <div class="empty-box empty-box-compact" id="errors-empty" hidden>
@@ -245,11 +259,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
       <p class="card-hint">
         Avsenderen ser statusen med referansen sin. Tilbakemeldinger publiseres aldri offentlig.
-        Svar og sletting gjøres på maskinen, for eksempel <code
-          >uv run python -m myntos.domain.feedback.triage reply 12 "Rettet i dag."</code
+        Har avsenderen lagt igjen e-postadressen sin, kan du sende en takk herfra. Sletting gjøres
+        på maskinen, for eksempel <code
+          >uv run python -m myntos.domain.feedback.triage delete 12</code
         >
       </p>
-      <p class="status" id="feedback-status" hidden></p>
+      <p class="card-hint" id="feedback-resolution" hidden></p>
+      <p class="status" id="feedback-status" role="status" hidden></p>
       <ul class="rows" id="feedback"></ul>
       <p class="card-hint feedback-all-done" id="feedback-all-done" hidden>
         Alle tilbakemeldinger er merket som ferdig.
@@ -273,7 +289,62 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <section class="block" aria-labelledby="ki-questions-title" data-ki-only>
       <div class="block-head">
         <h2 id="ki-questions-title">Spørsmål til KI <span class="tally" id="ki-questions-tally"></span></h2>
-        <div class="companies-chart-controls">
+        <div class="ki-head-actions">
+          <button
+            class="btn btn-ghost btn-small"
+            type="button"
+            id="ki-questions-classify"
+          >
+            Klassifiser ubehandlede
+          </button>
+          <button
+            class="btn btn-ghost btn-small"
+            type="button"
+            id="ki-questions-toggle"
+            aria-expanded="false"
+            aria-controls="ki-questions-panel"
+          >
+            Vis KI-spørsmål
+          </button>
+        </div>
+      </div>
+      <p class="card-hint">
+        Anonyme og maskerte spørsmål, svar fra KI, brukte skills og tidligere meldinger i samme
+        samtale fra alle KI-flater i Myntos, uten kobling til selskap, bruker eller tråd-ID. Navn,
+        e-post, orgnr, kontonummer, telefonnummer og beløp fjernes før lagring, og loggen (inkludert
+        statusmerking) slettes automatisk etter 30 dager.
+      </p>
+      <p class="card-hint ki-questions-summary" id="ki-questions-summary" hidden></p>
+      <div class="ki-triage-chips" id="ki-questions-chips" role="group" aria-label="Filtrer KI-spørsmål etter status" hidden></div>
+      <p class="status" id="ki-questions-status" hidden></p>
+
+      <div id="ki-questions-panel" hidden>
+        <div class="ki-questions-toolbar">
+          <label class="filter">
+            <span>Status</span>
+            <select id="ki-questions-triage">
+              <option value="all" selected>Alle statuser</option>
+              <optgroup label="Åpne">
+                <option value="0">0 · Ubehandlet</option>
+                <option value="1">1 · OK</option>
+                <option value="2">2 · Teknisk feil</option>
+                <option value="3">3 · Mangler funksjon</option>
+                <option value="4">4 · Kunnskapshull</option>
+                <option value="5">5 · Spam / test</option>
+                <option value="6">6 · UX-friksjon</option>
+                <option value="7">7 · Trenger vurdering</option>
+                <option value="8">8 · Modell for svak</option>
+              </optgroup>
+              <optgroup label="Behandlet (+20)">
+                <option value="22">22 · Teknisk feil (behandlet)</option>
+                <option value="23">23 · Mangler funksjon (behandlet)</option>
+                <option value="24">24 · Kunnskapshull (behandlet)</option>
+                <option value="26">26 · UX-friksjon (behandlet)</option>
+                <option value="27">27 · Trenger vurdering (behandlet)</option>
+                <option value="28">28 · Modell for svak (behandlet)</option>
+              </optgroup>
+            </select>
+          </label>
           <label class="filter">
             <span>Flate</span>
             <select id="ki-questions-surface">
@@ -298,19 +369,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             />
           </label>
         </div>
-      </div>
-      <p class="card-hint">
-        Anonyme og maskerte spørsmål, svar fra KI, brukte skills og tidligere meldinger i samme
-        samtale fra alle KI-flater i Myntos, uten kobling til selskap, bruker eller tråd-ID. Navn,
-        e-post, orgnr, kontonummer, telefonnummer og beløp fjernes før lagring, og loggen slettes
-        automatisk etter 30 dager.
-      </p>
-      <p class="card-hint ki-questions-summary" id="ki-questions-summary" hidden></p>
-      <p class="status" id="ki-questions-status" hidden></p>
-      <ul class="rows" id="ki-questions"></ul>
-      <div class="empty-box empty-box-compact" id="ki-questions-empty" hidden>
-        <Mascot pose="kaffe" width={88} />
-        <p>Ingen KI-spørsmål her ennå.</p>
+
+        <div class="ki-pager" id="ki-questions-pager-top" hidden>
+          <span class="ki-pager-info" id="ki-questions-pager-info-top"></span>
+          <div class="ki-pager-actions">
+            <button class="btn btn-ghost btn-small" type="button" id="ki-questions-prev-top">Forrige</button>
+            <span class="ki-pager-page" id="ki-questions-page-top"></span>
+            <button class="btn btn-ghost btn-small" type="button" id="ki-questions-next-top">Neste</button>
+          </div>
+        </div>
+
+        <ul class="rows" id="ki-questions"></ul>
+
+        <div class="ki-pager" id="ki-questions-pager-bottom" hidden>
+          <span class="ki-pager-info" id="ki-questions-pager-info-bottom"></span>
+          <div class="ki-pager-actions">
+            <button class="btn btn-ghost btn-small" type="button" id="ki-questions-prev-bottom">Forrige</button>
+            <span class="ki-pager-page" id="ki-questions-page-bottom"></span>
+            <button class="btn btn-ghost btn-small" type="button" id="ki-questions-next-bottom">Neste</button>
+          </div>
+        </div>
+
+        <div class="empty-box empty-box-compact" id="ki-questions-empty" hidden>
+          <Mascot pose="kaffe" width={88} />
+          <p>Ingen KI-spørsmål i denne visningen.</p>
+        </div>
       </div>
     </section>
 
@@ -607,6 +690,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .ki-analyse-card {
     margin-top: 1rem;
   }
+  .open-banking-card {
+    margin-top: 1rem;
+  }
   .ki-table-wrap {
     margin-top: 0.75rem;
   }
@@ -739,6 +825,97 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border-color: var(--accent);
     color: var(--accent);
   }
+  .rows :global(.badge[data-triage-tone='ok']) {
+    border-color: var(--ok, #166534);
+    color: var(--ok, #166534);
+  }
+  .rows :global(.badge[data-triage-tone='danger']) {
+    border-color: var(--danger-line);
+    color: var(--danger);
+  }
+  .rows :global(.badge[data-triage-tone='warn']) {
+    border-color: var(--warn, #8a5f04);
+    color: var(--warn, #8a5f04);
+  }
+  .rows :global(.badge[data-triage-tone='accent']) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .rows :global(.ki-triage-note) {
+    margin: 0.5rem 0 0;
+    padding: 0.45rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.85rem;
+    color: var(--fg);
+  }
+  .ki-head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .ki-triage-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.6rem;
+  }
+  .ki-triage-chips :global(.ki-chip) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.7rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 500;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+  }
+  .ki-triage-chips :global(.ki-chip:hover) {
+    border-color: var(--accent);
+  }
+  .ki-triage-chips :global(.ki-chip.is-active) {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent, #ffffff);
+  }
+  .ki-triage-chips :global(.ki-chip-count) {
+    font-weight: 700;
+    opacity: 0.85;
+  }
+  .ki-questions-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem 1rem;
+    margin-top: 0.85rem;
+  }
+  .ki-pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-top: 0.85rem;
+    font-size: 0.86rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .ki-pager-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .ki-pager-page {
+    min-width: 5.5rem;
+    text-align: center;
+  }
   .rows :global(.ki-history) {
     margin-top: 0.55rem;
     border: 1px dashed var(--border-strong);
@@ -823,6 +1000,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0;
     font-size: 0.85rem;
   }
+  /* En melding til et menneske: linjene holdes til en lesbar lengde selv når
+     raden er bred. */
+  .rows :global(.mail-box) {
+    max-width: 48rem;
+    margin-top: 0.75rem;
+    font-size: 0.9rem;
+  }
+  .rows :global(.mail-box summary) {
+    width: fit-content;
+    cursor: pointer;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .rows :global(.mail-box[open] summary) {
+    margin-bottom: 0.5rem;
+  }
+  .rows :global(.mail-text) {
+    display: block;
+    min-height: 6rem;
+    resize: vertical;
+    font-size: 0.95rem;
+    line-height: 1.55;
+  }
+  .rows :global(.mail-hint) {
+    margin: 0.4rem 0 0;
+    font-size: 0.84rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .rows :global(.mail-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.65rem;
+  }
   .feedback-all-done {
     margin-top: 0.85rem;
   }
@@ -877,6 +1089,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <script>
   import {
     ApiError,
+    classifyOperatorKiQuestions,
     createOperatorStatusIncident,
     deleteOperatorStatusIncident,
     getOperatorStats,
@@ -884,13 +1097,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listOperatorKiQuestions,
     listOperatorStatusIncidents,
     listServerErrors,
+    sendOperatorFeedbackEmail,
     setOperatorFeedbackStatus,
+    setOperatorKiQuestionStatus,
     setServerErrorStatus,
     updateOperatorStatusIncident,
     type KiQuestionSurface,
+    type KiQuestionTriageStatus,
     type OperatorCompanyHistoryPoint,
     type OperatorFeedback,
     type OperatorKiQuestion,
+    type OperatorKiQuestionsView,
     type OperatorStats,
     type OperatorStatusIncident,
     type OperatorTierStats,
@@ -907,27 +1124,42 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     KEY_PROBLEMS,
     SOURCE_LABELS,
     activityRows,
+    bugReportsResolutionSummary,
     buildCompaniesOverTimeChart,
     cancelingLabel,
     companiesGrowthSummary,
     companiesNote,
+    defaultThankYouMessage,
     earlierFeedbackButtonLabel,
     ehfReceivedNote,
     ehfSentNote,
     errorSourceLabel,
+    errorsResolutionSummary,
+    FEEDBACK_MAIL_MAX_LENGTH,
+    feedbackMailButtonLabel,
+    feedbackMailHint,
+    feedbackMailSentLabel,
     feedbackTallyLabel,
     forgetKey,
     formatCount,
     frameLine,
     invoicesNote,
     isFrontendError,
+    isSettledFeedback,
+    isValidKiTriageStatus,
     journalCommand,
     keepKey,
     keyProblem,
     kiAnalysisRows,
+    KI_TRIAGE_HANDLED_ORDER,
+    KI_TRIAGE_OPEN_ORDER,
+    KI_TRIAGE_STATUS_LABELS,
     kiOutcomeLabel,
+    kiPaginationSummary,
     kiQuestionsSummary,
     kiSurfaceLabel,
+    kiTriageStatusLabel,
+    kiTriageStatusTone,
     kiWindowRows,
     loginMethodRows,
     loginMethodsMultiNote,
@@ -935,8 +1167,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     loginMethodTotalRow,
     matchesErrorSource,
     moment,
+    openBankingRows,
+    openBankingSummary,
     ownFrame,
     paidTiersSummary,
+    sendsMailOnStatusChange,
     sharePercent,
     shortType,
     splitFeedbackByDone,
@@ -966,6 +1201,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const companiesChartRange = el<HTMLSelectElement>('#companies-chart-range');
   const tiersList = el<HTMLUListElement>('#stat-tiers');
   const activityList = el<HTMLDListElement>('#stat-activity');
+  const openBankingCard = el('#stat-open-banking-card');
+  const openBankingSummaryEl = el('#stat-open-banking-summary');
+  const openBankingFactsList = el<HTMLDListElement>('#stat-open-banking-facts');
   const loginMethodsBody = el<HTMLTableSectionElement>('#stat-login-methods');
   const loginMethodsTotal = el<HTMLTableSectionElement>('#stat-login-methods-total');
   const loginMethodsNote = el<HTMLParagraphElement>('#stat-login-note');
@@ -973,27 +1211,54 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const kiFactsList = el<HTMLDListElement>('#stat-ki-facts');
   const errorsFilter = el<HTMLSelectElement>('#errors-filter');
   const errorsSource = el<HTMLSelectElement>('#errors-source');
+  const errorsResolution = el<HTMLParagraphElement>('#errors-resolution');
   const errorsList = el<HTMLUListElement>('#errors');
   const errorsStatus = el<HTMLParagraphElement>('#errors-status');
   const feedbackFilter = el<HTMLSelectElement>('#feedback-filter');
+  const feedbackResolution = el<HTMLParagraphElement>('#feedback-resolution');
   const feedbackList = el<HTMLUListElement>('#feedback');
   const feedbackAllDone = el<HTMLParagraphElement>('#feedback-all-done');
   const feedbackDoneWrap = el<HTMLDivElement>('#feedback-done-wrap');
   const feedbackDoneToggle = el<HTMLButtonElement>('#feedback-done-toggle');
   const feedbackDoneList = el<HTMLUListElement>('#feedback-done');
   const feedbackStatus = el<HTMLParagraphElement>('#feedback-status');
+  const kiQuestionsClassify = el<HTMLButtonElement>('#ki-questions-classify');
+  const kiQuestionsToggle = el<HTMLButtonElement>('#ki-questions-toggle');
+  const kiQuestionsPanel = el<HTMLDivElement>('#ki-questions-panel');
+  const kiQuestionsChips = el<HTMLDivElement>('#ki-questions-chips');
+  const kiQuestionsTriage = el<HTMLSelectElement>('#ki-questions-triage');
   const kiQuestionsSurface = el<HTMLSelectElement>('#ki-questions-surface');
   const kiQuestionsSearch = el<HTMLInputElement>('#ki-questions-search');
   const kiQuestionsSummaryEl = el<HTMLParagraphElement>('#ki-questions-summary');
   const kiQuestionsStatus = el<HTMLParagraphElement>('#ki-questions-status');
   const kiQuestionsList = el<HTMLUListElement>('#ki-questions');
+  const kiPagerTop = el<HTMLDivElement>('#ki-questions-pager-top');
+  const kiPagerBottom = el<HTMLDivElement>('#ki-questions-pager-bottom');
+  const kiPagerInfoTop = el<HTMLSpanElement>('#ki-questions-pager-info-top');
+  const kiPagerInfoBottom = el<HTMLSpanElement>('#ki-questions-pager-info-bottom');
+  const kiPageTop = el<HTMLSpanElement>('#ki-questions-page-top');
+  const kiPageBottom = el<HTMLSpanElement>('#ki-questions-page-bottom');
+  const kiPrevTop = el<HTMLButtonElement>('#ki-questions-prev-top');
+  const kiPrevBottom = el<HTMLButtonElement>('#ki-questions-prev-bottom');
+  const kiNextTop = el<HTMLButtonElement>('#ki-questions-next-top');
+  const kiNextBottom = el<HTMLButtonElement>('#ki-questions-next-bottom');
+
+  const KI_QUESTIONS_PAGE_SIZE = 20;
 
   let key: string | null = storedKey();
   let companyHistory: OperatorCompanyHistoryPoint[] = [];
   let loadedErrors: ServerErrorEntry[] = [];
   let loadedFeedback: OperatorFeedback[] = [];
   let showDoneFeedback = false;
+  let kiQuestionsExpanded = false;
+  let kiQuestionsOffset = 0;
+  let kiQuestionsTotalMatching = 0;
+  let kiQuestionsByStatus: Record<string, number> = {};
   let kiQuestionsTimer: number | null = null;
+  // Det som er skrevet til en avsender, per tilbakemelding, bare i fanens minne.
+  // En annen rad som skifter status, tegner listen på nytt, og da skal ikke en
+  // halvskrevet takk forsvinne. Serveren lagrer den aldri.
+  const feedbackDrafts = new Map<number, string>();
 
   function node<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -1020,17 +1285,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     loadedErrors = [];
     loadedFeedback = [];
     showDoneFeedback = false;
+    feedbackDrafts.clear();
     if (kiQuestionsTimer !== null) {
       window.clearTimeout(kiQuestionsTimer);
       kiQuestionsTimer = null;
     }
     companiesChartSlot.replaceChildren();
+    openBankingFactsList.replaceChildren();
+    show(openBankingCard, false);
     feedbackList.replaceChildren();
     feedbackDoneList.replaceChildren();
+    errorsResolution.textContent = '';
+    show(errorsResolution, false);
+    feedbackResolution.textContent = '';
+    show(feedbackResolution, false);
     show(feedbackAllDone, false);
     show(feedbackDoneWrap, false);
     show(feedbackDoneList, false);
+    kiQuestionsExpanded = false;
+    kiQuestionsOffset = 0;
+    kiQuestionsTotalMatching = 0;
+    kiQuestionsByStatus = {};
+    kiQuestionsToggle.setAttribute('aria-expanded', 'false');
+    kiQuestionsToggle.textContent = t('Vis KI-spørsmål', 'Show AI questions');
+    show(kiQuestionsPanel, false);
+    kiQuestionsChips.replaceChildren();
+    show(kiQuestionsChips, false);
     kiQuestionsList.replaceChildren();
+    show(kiPagerTop, false);
+    show(kiPagerBottom, false);
     show(kiQuestionsSummaryEl, false);
     forgetKey();
     show(statsBody, false);
@@ -1103,7 +1386,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     loadFeedback();
     loadStatusIncidents();
     void loadFeatures().then(() => {
-      if (isKiAvailable()) loadKiQuestions();
+      if (isKiAvailable()) {
+        if (kiQuestionsExpanded) {
+          loadKiQuestions();
+        } else {
+          loadKiQuestionsSummary();
+        }
+      }
     });
   }
 
@@ -1162,6 +1451,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }),
     );
 
+    if (stats.open_banking !== undefined) {
+      openBankingSummaryEl.textContent = openBankingSummary(stats.open_banking);
+      openBankingFactsList.replaceChildren(
+        ...openBankingRows(stats.open_banking).map((fact) => {
+          const pair = node('div', 'fact-row');
+          pair.append(node('dt', '', fact.label), node('dd', '', fact.value));
+          return pair;
+        }),
+      );
+      show(openBankingCard, true);
+    } else {
+      openBankingFactsList.replaceChildren();
+      show(openBankingCard, false);
+    }
+
     const lm = stats.login_methods;
     el('#stat-login-summary').textContent = loginMethodsSummary(lm);
     loginMethodsBody.replaceChildren(
@@ -1212,6 +1516,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return pair;
       }),
     );
+    const errResNote = errorsResolutionSummary(stats.resolution);
+    errorsResolution.textContent = errResNote ?? '';
+    show(errorsResolution, errResNote !== null);
+    const bugResNote = bugReportsResolutionSummary(stats.resolution);
+    feedbackResolution.textContent = bugResNote ?? '';
+    show(feedbackResolution, bugResNote !== null);
+
     show(statsBody, true);
     renderCompaniesChart();
   }
@@ -1270,6 +1581,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (entry.exception !== null) row.append(line('Type', entry.exception));
     if (entry.causes.length > 0) row.append(line('Utløst av', entry.causes.join(' ← ')));
     row.append(line('Først', moment(entry.first_seen_at)));
+    if (entry.resolved_at !== null) row.append(line('Løst', moment(entry.resolved_at)));
 
     if (entry.frames.length > 0) {
       const details = document.createElement('details');
@@ -1295,7 +1607,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (key === null) return;
       toggle.disabled = true;
       void setServerErrorStatus(key, entry.number, next)
-        .then(() => loadErrors())
+        .then(() => {
+          loadErrors();
+          loadStats();
+        })
         .catch((error: unknown) => {
           toggle.disabled = false;
           failed(rowStatus, error, 'Fikk ikke endret statusen.');
@@ -1361,6 +1676,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (item.page !== null) row.append(line('Side', item.page));
     if (item.contact_email !== null) row.append(line('Kontakt', item.contact_email));
     if (item.reply !== null) row.append(line('Svar', item.reply));
+    if (item.resolved_at !== null) row.append(line('Løst', moment(item.resolved_at)));
 
     const actions = node('div', 'row-actions');
     const label = node('label', 'filter');
@@ -1374,18 +1690,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     label.append(select);
     const rowStatus = node('p', 'status row-status');
+    rowStatus.setAttribute('role', 'status');
     rowStatus.hidden = true;
+    const mail =
+      item.contact_email !== null
+        ? feedbackMailBox(item, item.contact_email, select, rowStatus)
+        : null;
+    if (mail !== null) row.append(mail.box);
     select.addEventListener('change', () => {
       if (key === null) return;
+      // «Ferdig» med en melding skrevet sender den (eierens ønske); uten
+      // melding endres bare statusen.
+      if (mail !== null && sendsMailOnStatusChange(select.value, mail.draft())) {
+        mail.send(true);
+        return;
+      }
       const previousStatus = item.status;
       select.disabled = true;
       void setOperatorFeedbackStatus(key, item.number, select.value as FeedbackStatus)
         .then((changed) => {
           item.status = changed.status;
-          if (
-            feedbackFilter.value === 'all' &&
-            (previousStatus === 'done') !== (changed.status === 'done')
-          ) {
+          item.changed_at = changed.changed_at;
+          item.resolved_at = changed.resolved_at;
+          loadStats();
+          if ((previousStatus === 'done') !== (changed.status === 'done')) {
             renderFeedback();
             return;
           }
@@ -1415,6 +1743,125 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     actions.append(rowStatus);
     row.append(actions);
     return row;
+  }
+
+  interface FeedbackMailBox {
+    box: HTMLDetailsElement;
+    draft: () => string;
+    send: (markDone: boolean) => void;
+  }
+
+  // En takk til avsenderen. Bare avsenderens egen adresse kan nås, teksten
+  // sendes og lagres ikke, og uten tekst sendes ingenting (docs/feedback.md).
+  function feedbackMailBox(
+    item: OperatorFeedback,
+    email: string,
+    select: HTMLSelectElement,
+    rowStatus: HTMLParagraphElement,
+  ): FeedbackMailBox {
+    const box = node('details', 'mail-box');
+    // Åpen for det som venter, lukket for det som er avgjort: en takk sendes
+    // som regel idet saken lukkes.
+    box.open = !isSettledFeedback(item.status);
+    box.append(node('summary', '', 'E-post til avsenderen'));
+
+    const text = node('textarea', 'mail-text');
+    text.rows = 4;
+    text.maxLength = FEEDBACK_MAIL_MAX_LENGTH;
+    text.placeholder = 'Skriv en kort melding …';
+    text.setAttribute('aria-label', 'Melding til avsenderen');
+    text.value = feedbackDrafts.get(item.number) ?? '';
+    const hint = node('p', 'mail-hint', feedbackMailHint(email, item.status));
+    hint.id = `feedback-mail-hint-${item.number}`;
+    text.setAttribute('aria-describedby', hint.id);
+
+    const fill = node('button', 'btn btn-ghost btn-small', 'Fyll inn takkemelding');
+    fill.type = 'button';
+    const sendButton = node('button', 'btn btn-primary btn-small', feedbackMailButtonLabel(item.status));
+    sendButton.type = 'button';
+    const buttons = node('div', 'mail-actions');
+    buttons.append(fill, sendButton);
+    box.append(text, hint, buttons);
+
+    // Utfyllingen skriver aldri over det som står der: det finnes ingen angre.
+    let sending = false;
+    const sync = (): void => {
+      text.readOnly = sending;
+      sendButton.disabled = sending;
+      fill.disabled = sending || text.value.trim() !== '';
+      sendButton.textContent = sending ? 'Sender …' : feedbackMailButtonLabel(item.status);
+      hint.textContent = feedbackMailHint(email, item.status);
+    };
+    const remember = (): void => {
+      if (text.value === '') feedbackDrafts.delete(item.number);
+      else feedbackDrafts.set(item.number, text.value);
+    };
+    sync();
+
+    text.addEventListener('input', () => {
+      remember();
+      sync();
+    });
+    fill.addEventListener('click', () => {
+      text.value = defaultThankYouMessage(item.kind);
+      remember();
+      sync();
+      text.focus();
+    });
+
+    function send(markDone: boolean): void {
+      if (key === null || sending) return;
+      if (text.value.trim() === '') {
+        select.value = item.status;
+        setStatus(rowStatus, 'Skriv en melding før du sender e-post.');
+        text.focus();
+        return;
+      }
+      const wasDone = item.status === 'done';
+      sending = true;
+      select.disabled = true;
+      sync();
+      setStatus(rowStatus, '');
+      setStatus(feedbackStatus, '');
+      void sendOperatorFeedbackEmail(key, item.number, text.value, markDone)
+        .then((result) => {
+          sending = false;
+          select.disabled = false;
+          item.status = result.feedback.status;
+          item.changed_at = result.feedback.changed_at;
+          item.resolved_at = result.feedback.resolved_at;
+          select.value = item.status;
+          if (!result.email_sent) {
+            sync();
+            setStatus(rowStatus, result.error ?? 'Fikk ikke sendt e-posten.');
+            return;
+          }
+          text.value = '';
+          remember();
+          const nowDone = item.status === 'done';
+          if (wasDone !== nowDone) loadStats();
+          const message = feedbackMailSentLabel(item.number, email, result.sender, nowDone && !wasDone);
+          // En sak som ble ferdig, flytter ned til de tidligere, som når
+          // statusen endres for hånd. Da står beskjeden over listen.
+          if (wasDone !== nowDone) {
+            renderFeedback();
+            setStatus(feedbackStatus, message, 'ok');
+            return;
+          }
+          sync();
+          setStatus(rowStatus, message, 'ok');
+        })
+        .catch((error: unknown) => {
+          sending = false;
+          select.disabled = false;
+          select.value = item.status;
+          sync();
+          failed(rowStatus, error, 'Fikk ikke sendt e-posten.');
+        });
+    }
+
+    sendButton.addEventListener('click', () => send(!isSettledFeedback(item.status)));
+    return { box, draft: () => text.value, send };
   }
 
   function syncDoneFeedbackVisibility(doneCount: number): void {
@@ -1470,10 +1917,142 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Spørsmål til KI --------------------------------------------------------------------
 
+  let showHandledKiChips = false;
+
+  function selectedKiTriageStatus(): KiQuestionTriageStatus | 'all' {
+    const raw = kiQuestionsTriage.value;
+    if (raw === 'all') return 'all';
+    const parsed = Number(raw);
+    return isValidKiTriageStatus(parsed) ? parsed : 'all';
+  }
+
+  function makeKiChip(statusCode: KiQuestionTriageStatus, active: KiQuestionTriageStatus | 'all'): HTMLButtonElement {
+    const count = kiQuestionsByStatus[String(statusCode)] ?? 0;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className =
+      kiQuestionsExpanded && active === statusCode ? 'ki-chip is-active' : 'ki-chip';
+    btn.append(
+      document.createTextNode(kiTriageStatusLabel(statusCode)),
+      node('span', 'ki-chip-count', formatCount(count)),
+    );
+    btn.addEventListener('click', () => {
+      kiQuestionsTriage.value = String(statusCode);
+      kiQuestionsOffset = 0;
+      setKiQuestionsExpanded(true);
+    });
+    return btn;
+  }
+
+  function renderKiTriageChips(): void {
+    const active = selectedKiTriageStatus();
+    const total30 = Object.values(kiQuestionsByStatus).reduce((sum, n) => sum + n, 0);
+    const handledTotal = KI_TRIAGE_HANDLED_ORDER.reduce<number>(
+      (sum, code) => sum + (kiQuestionsByStatus[String(code)] ?? 0),
+      0,
+    );
+    const activeIsHandled = active !== 'all' && active >= 20;
+    const chips: HTMLButtonElement[] = [];
+
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = kiQuestionsExpanded && active === 'all' ? 'ki-chip is-active' : 'ki-chip';
+    allBtn.append(
+      document.createTextNode(t('Alle', 'All')),
+      node('span', 'ki-chip-count', formatCount(total30)),
+    );
+    allBtn.addEventListener('click', () => {
+      kiQuestionsTriage.value = 'all';
+      kiQuestionsOffset = 0;
+      setKiQuestionsExpanded(true);
+    });
+    chips.push(allBtn);
+
+    for (const statusCode of KI_TRIAGE_OPEN_ORDER) {
+      chips.push(makeKiChip(statusCode, active));
+    }
+
+    if (handledTotal > 0 || activeIsHandled) {
+      const expandedHandled = showHandledKiChips || activeIsHandled;
+      const toggleHandled = document.createElement('button');
+      toggleHandled.type = 'button';
+      toggleHandled.className = expandedHandled ? 'ki-chip is-active' : 'ki-chip';
+      toggleHandled.setAttribute('aria-expanded', String(expandedHandled));
+      toggleHandled.append(
+        document.createTextNode(t('Behandlet (+20)', 'Handled (+20)')),
+        node('span', 'ki-chip-count', formatCount(handledTotal)),
+      );
+      toggleHandled.addEventListener('click', () => {
+        showHandledKiChips = !expandedHandled;
+        renderKiTriageChips();
+      });
+      chips.push(toggleHandled);
+
+      if (expandedHandled) {
+        for (const statusCode of KI_TRIAGE_HANDLED_ORDER) {
+          chips.push(makeKiChip(statusCode, active));
+        }
+      }
+    }
+
+    kiQuestionsChips.replaceChildren(...chips);
+    show(kiQuestionsChips, true);
+  }
+
+  function applyKiSummaryMeta(view: OperatorKiQuestionsView): void {
+    kiQuestionsSummaryEl.textContent = kiQuestionsSummary(view);
+    show(kiQuestionsSummaryEl, true);
+    kiQuestionsByStatus = view.by_triage_status ?? {};
+    el('#ki-questions-tally').textContent = `(${formatCount(view.total_30d)})`;
+    renderKiTriageChips();
+  }
+
+  function syncKiPagination(shownCount: number): void {
+    const total = kiQuestionsTotalMatching;
+    const totalPages = Math.max(1, Math.ceil(total / KI_QUESTIONS_PAGE_SIZE));
+    const currentPage = Math.min(totalPages, Math.floor(kiQuestionsOffset / KI_QUESTIONS_PAGE_SIZE) + 1);
+    const showPager = total > 0;
+    const info = kiPaginationSummary(total, kiQuestionsOffset, shownCount);
+    const pageText = t(
+      `Side ${formatCount(currentPage)} av ${formatCount(totalPages)}`,
+      `Page ${formatCount(currentPage)} of ${formatCount(totalPages)}`,
+    );
+    const disablePrev = kiQuestionsOffset <= 0;
+    const disableNext = kiQuestionsOffset + KI_QUESTIONS_PAGE_SIZE >= total;
+
+    kiPagerInfoTop.textContent = info;
+    kiPagerInfoBottom.textContent = info;
+    kiPageTop.textContent = pageText;
+    kiPageBottom.textContent = pageText;
+    kiPrevTop.disabled = disablePrev;
+    kiPrevBottom.disabled = disablePrev;
+    kiNextTop.disabled = disableNext;
+    kiNextBottom.disabled = disableNext;
+    show(kiPagerTop, showPager);
+    show(kiPagerBottom, showPager && shownCount > 5);
+  }
+
+  function setKiQuestionsExpanded(expanded: boolean): void {
+    kiQuestionsExpanded = expanded;
+    kiQuestionsToggle.setAttribute('aria-expanded', String(expanded));
+    kiQuestionsToggle.textContent = expanded
+      ? t('Skjul KI-spørsmål', 'Hide AI questions')
+      : t('Vis KI-spørsmål', 'Show AI questions');
+    show(kiQuestionsPanel, expanded);
+    renderKiTriageChips();
+    if (expanded) {
+      loadKiQuestions();
+    }
+  }
+
   function kiQuestionRow(item: OperatorKiQuestion): HTMLLIElement {
     const row = document.createElement('li');
     const head = node('div', 'row-head');
-    head.append(node('span', 'row-title', kiSurfaceLabel(item.surface)));
+    head.append(node('span', 'row-title', `#${item.number} · ${kiSurfaceLabel(item.surface)}`));
+
+    const triageBadge = node('span', 'badge', kiTriageStatusLabel(item.triage_status));
+    triageBadge.dataset.triageTone = kiTriageStatusTone(item.triage_status);
+    head.append(triageBadge);
 
     const outcome = kiOutcomeLabel(item.outcome);
     if (outcome !== null) {
@@ -1498,6 +2077,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     head.append(node('span', 'row-when', moment(item.created_at)));
     row.append(head);
+
+    if (item.triage_note !== null && item.triage_note !== '') {
+      const note = node('p', 'ki-triage-note');
+      note.append(
+        node('span', 'label', t('Vurdering: ', 'Assessment: ')),
+        document.createTextNode(item.triage_note),
+      );
+      row.append(note);
+    }
 
     // Maskert samtalehistorikk, spørsmål og svar: alltid textContent, aldri markering.
     if (item.previous_messages.length > 0) {
@@ -1539,24 +2127,86 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (item.route_href !== null) {
       row.append(line('Side', item.route_href));
     }
+
+    const actions = node('div', 'row-actions');
+    const picker = document.createElement('select');
+    picker.setAttribute('aria-label', t(`Status for KI-spørsmål #${item.number}`, `Status for AI question #${item.number}`));
+    const openGroup = document.createElement('optgroup');
+    openGroup.label = t('Åpne', 'Open');
+    for (const code of KI_TRIAGE_OPEN_ORDER) {
+      const opt = document.createElement('option');
+      opt.value = String(code);
+      opt.textContent = KI_TRIAGE_STATUS_LABELS[code];
+      opt.selected = code === item.triage_status;
+      openGroup.append(opt);
+    }
+    const handledGroup = document.createElement('optgroup');
+    handledGroup.label = t('Behandlet (+20)', 'Handled (+20)');
+    for (const code of KI_TRIAGE_HANDLED_ORDER) {
+      const opt = document.createElement('option');
+      opt.value = String(code);
+      opt.textContent = KI_TRIAGE_STATUS_LABELS[code];
+      opt.selected = code === item.triage_status;
+      handledGroup.append(opt);
+    }
+    picker.append(openGroup, handledGroup);
+    const rowStatus = node('p', 'status row-status');
+    rowStatus.hidden = true;
+    picker.addEventListener('change', () => {
+      if (key === null) return;
+      const next = Number(picker.value) as KiQuestionTriageStatus;
+      picker.disabled = true;
+      setStatus(rowStatus, t('Lagrer …', 'Saving …'), 'ok');
+      void setOperatorKiQuestionStatus(key, item.number, next)
+        .then(() => {
+          setStatus(rowStatus, t('Lagret', 'Saved'), 'ok');
+          loadKiQuestions();
+        })
+        .catch((error: unknown) => {
+          picker.value = String(item.triage_status);
+          failed(rowStatus, error, t('Fikk ikke lagret status.', 'Could not save status.'));
+        })
+        .finally(() => {
+          picker.disabled = false;
+        });
+    });
+    actions.append(picker, rowStatus);
+    row.append(actions);
     return row;
+  }
+
+  function loadKiQuestionsSummary(): void {
+    if (key === null || !isKiAvailable()) return;
+    void listOperatorKiQuestions(key, { include_items: false })
+      .then((view) => {
+        setStatus(kiQuestionsStatus, '');
+        applyKiSummaryMeta(view);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 404) return;
+        failed(kiQuestionsStatus, error, 'Fikk ikke hentet KI-spørsmålene.');
+      });
   }
 
   function loadKiQuestions(): void {
     if (key === null || !isKiAvailable()) return;
     const surface = kiQuestionsSurface.value as KiQuestionSurface | 'all';
+    const triageStatus = selectedKiTriageStatus();
     const q = kiQuestionsSearch.value.trim();
     void listOperatorKiQuestions(key, {
       surface,
+      triage_status: triageStatus,
       q: q === '' ? undefined : q,
-      limit: 200,
+      limit: KI_QUESTIONS_PAGE_SIZE,
+      offset: kiQuestionsOffset,
+      include_items: true,
     })
       .then((view) => {
         setStatus(kiQuestionsStatus, '');
-        kiQuestionsSummaryEl.textContent = kiQuestionsSummary(view);
-        show(kiQuestionsSummaryEl, true);
+        kiQuestionsTotalMatching = view.total_matching;
+        applyKiSummaryMeta(view);
         kiQuestionsList.replaceChildren(...view.items.map(kiQuestionRow));
-        el('#ki-questions-tally').textContent = `(${view.items.length})`;
+        syncKiPagination(view.items.length);
         show(el('#ki-questions-empty'), view.items.length === 0);
       })
       .catch((error: unknown) => {
@@ -1565,14 +2215,88 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   }
 
-  kiQuestionsSurface.addEventListener('change', () => loadKiQuestions());
+  kiQuestionsClassify.addEventListener('click', () => {
+    if (key === null || !isKiAvailable()) return;
+    kiQuestionsClassify.disabled = true;
+    setStatus(
+      kiQuestionsStatus,
+      t('Starter gratis klassifisering med Løynd Lite …', 'Starting free classification with Løynd Lite …'),
+      'ok',
+    );
+    void classifyOperatorKiQuestions(key, { limit: 200, background: true })
+      .then((res) => {
+        if (res.error) {
+          setStatus(kiQuestionsStatus, res.error, 'error');
+        } else if (res.already_running) {
+          setStatus(
+            kiQuestionsStatus,
+            t(
+              `Klassifisering kjører allerede (${formatCount(res.remaining_unprocessed)} ubehandlede gjenstår).`,
+              `Classification is already running (${formatCount(res.remaining_unprocessed)} unprocessed remaining).`,
+            ),
+            'ok',
+          );
+        } else if (res.started) {
+          setStatus(
+            kiQuestionsStatus,
+            t(
+              `Klassifiserer ${formatCount(res.remaining_unprocessed)} ubehandlede i bakgrunnen med ${res.model}. Oppdater om litt for å se resultatet.`,
+              `Classifying ${formatCount(res.remaining_unprocessed)} unprocessed items in the background with ${res.model}. Refresh shortly to see results.`,
+            ),
+            'ok',
+          );
+          window.setTimeout(() => {
+            if (kiQuestionsExpanded) loadKiQuestions();
+            else loadKiQuestionsSummary();
+          }, 6000);
+        } else {
+          setStatus(
+            kiQuestionsStatus,
+            t('Ingen ubehandlede KI-spørsmål å klassifisere.', 'No unprocessed AI questions to classify.'),
+            'ok',
+          );
+        }
+      })
+      .catch((error: unknown) =>
+        failed(kiQuestionsStatus, error, t('Kunne ikke starte klassifisering.', 'Could not start classification.')),
+      )
+      .finally(() => {
+        kiQuestionsClassify.disabled = false;
+      });
+  });
+
+  kiQuestionsToggle.addEventListener('click', () => {
+    setKiQuestionsExpanded(!kiQuestionsExpanded);
+  });
+  kiQuestionsTriage.addEventListener('change', () => {
+    kiQuestionsOffset = 0;
+    loadKiQuestions();
+  });
+  kiQuestionsSurface.addEventListener('change', () => {
+    kiQuestionsOffset = 0;
+    loadKiQuestions();
+  });
   kiQuestionsSearch.addEventListener('input', () => {
     if (kiQuestionsTimer !== null) window.clearTimeout(kiQuestionsTimer);
     kiQuestionsTimer = window.setTimeout(() => {
       kiQuestionsTimer = null;
+      kiQuestionsOffset = 0;
       loadKiQuestions();
     }, 250);
   });
+
+  function stepKiPage(delta: number): void {
+    const nextOffset = Math.max(0, kiQuestionsOffset + delta * KI_QUESTIONS_PAGE_SIZE);
+    if (nextOffset === kiQuestionsOffset) return;
+    if (delta > 0 && nextOffset >= kiQuestionsTotalMatching) return;
+    kiQuestionsOffset = nextOffset;
+    loadKiQuestions();
+  }
+
+  kiPrevTop.addEventListener('click', () => stepKiPage(-1));
+  kiPrevBottom.addEventListener('click', () => stepKiPage(-1));
+  kiNextTop.addEventListener('click', () => stepKiPage(1));
+  kiNextBottom.addEventListener('click', () => stepKiPage(1));
 
   // --- Driftsmeldinger (/status/) ---------------------------------------------------------
 

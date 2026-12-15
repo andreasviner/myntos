@@ -1,0 +1,215 @@
+"""Electronic and manual tax card (skattekort) management."""
+
+from __future__ import annotations
+
+import sys
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
+from myntos.core.clock import utc_now
+from myntos.core.config import Settings, get_settings
+from myntos.domain.altinn import service as systemuser_service
+from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.orgnr import require_company_orgnr
+from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.lonn import pii, skattetrekk
+from myntos.domain.lonn.errors import (
+    InvalidPayrollDataError,
+    SkattekortNotAvailableError,
+    SkattekortRemoteError,
+)
+from myntos.domain.lonn.models import Employee
+from myntos.domain.lonn.skattetrekk import SkattekortType
+from myntos.integrations.altinn import systemregister
+from myntos.integrations.skatteetaten import skattekort as ske_skattekort
+
+from ._common import logger
+from .employees import get_employee
+
+
+def _pkg_is_skattekort_available(settings: Settings | None = None) -> bool:
+    """Resolve ``is_skattekort_available`` via the package namespace for test monkeypatches."""
+    pkg = sys.modules.get("myntos.domain.lonn.service")
+    fn = getattr(pkg, "is_skattekort_available", is_skattekort_available)
+    return bool(fn(settings))
+
+
+def _pkg_get_token_provider() -> Any:
+    """Resolve ``get_token_provider`` via the package namespace for test monkeypatches."""
+    pkg = sys.modules.get("myntos.domain.lonn.service")
+    fn = getattr(pkg, "get_token_provider", get_token_provider)
+    return fn()
+
+
+def is_skattekort_available(settings: Settings | None = None) -> bool:
+    """Whether Maskinporten and Skatteetaten Skattekort API are configured."""
+    cfg = settings or get_settings()
+    has_mp_key = cfg.maskinporten_key_material is not None or cfg.maskinporten_key_file is not None
+    return bool(
+        (cfg.maskinporten_client_id or "").strip()
+        and has_mp_key
+        and ske_skattekort.is_configured(cfg)
+    )
+
+
+async def set_manual_skattekort(
+    db: AsyncSession,
+    *,
+    company: Company,
+    employee_id: int,
+    skattekort_type: str,
+    year: int,
+    tabellnummer: str | None = None,
+    prosent: Decimal | None = None,
+    frikort_belop: Decimal | None = None,
+    frikort_brukt: Decimal | None = None,
+) -> Employee:
+    """Manually register or update an employee's tax card (fallback when not fetched)."""
+    emp = await get_employee(db, company, employee_id)
+    try:
+        card_type = SkattekortType(skattekort_type)
+    except ValueError as err:
+        raise InvalidPayrollDataError(
+            "ugyldig skattekorttype. Velg tabellkort, prosentkort, frikort, kildeskatt eller "
+            "mangler."
+        ) from err
+
+    if not 2020 <= year <= 2100:
+        raise InvalidPayrollDataError("ugyldig inntektsår for skattekort")
+
+    clean_tabell: str | None = None
+    clean_prosent: Decimal | None = None
+    clean_frikort: Decimal | None = None
+
+    if card_type is SkattekortType.TABELLKORT:
+        spec = skattetrekk.parse_tabellnummer(tabellnummer or "8000")
+        clean_tabell = spec.code
+        if prosent is not None:
+            if prosent < ZERO or prosent > Decimal("100"):
+                raise InvalidPayrollDataError("prosentsats for biinntekt må være mellom 0 og 100")
+            clean_prosent = prosent.quantize(Decimal("0.01"))
+    elif card_type in (SkattekortType.PROSENTKORT, SkattekortType.KILDESKATT):
+        if prosent is None or prosent < ZERO or prosent > Decimal("100"):
+            raise InvalidPayrollDataError("prosentsats må være mellom 0 og 100")
+        clean_prosent = prosent.quantize(Decimal("0.01"))
+    elif card_type is SkattekortType.FRIKORT:
+        if frikort_belop is None or frikort_belop < ZERO:
+            raise InvalidPayrollDataError("frikortbeløp må være 0 eller større")
+        clean_frikort = quantize_money(frikort_belop)
+
+    emp.skattekort_type = card_type.value
+    emp.skattekort_year = year
+    emp.skattekort_tabell = clean_tabell
+    emp.skattekort_prosent = clean_prosent
+    emp.skattekort_frikort_belop = clean_frikort
+    if frikort_brukt is not None:
+        if frikort_brukt < ZERO:
+            raise InvalidPayrollDataError("brukt frikortbeløp kan ikke være negativt")
+        emp.skattekort_frikort_brukt = quantize_money(frikort_brukt)
+    emp.skattekort_source = "manuell"
+    emp.skattekort_fetched_at = utc_now()
+    emp.updated_at = utc_now()
+    await db.flush()
+    return emp
+
+
+async def fetch_skattekort_from_skatteetaten(
+    db: AsyncSession,
+    *,
+    company: Company,
+    year: int,
+    employee_ids: list[int] | None = None,
+    settings: Settings | None = None,
+) -> tuple[list[Employee], int]:
+    """Fetch electronic tax cards from Skatteetaten via Maskinporten systembruker."""
+    orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
+    cfg = settings or get_settings()
+    if not _pkg_is_skattekort_available(cfg):
+        raise SkattekortNotAvailableError(
+            "Skatteetaten Skattekort API er ikke konfigurert i denne installasjonen. "
+            "Registrer skattekort manuelt på den ansatte."
+        )
+    sysuser = await systemuser_service.approved_for_resource(
+        db, company, systemregister.SKATTEKORT_RESOURCE
+    )
+    if sysuser is None:
+        raise SkattekortNotAvailableError(
+            "Selskapet mangler godkjent Altinn-systembruker med tilgang til "
+            "«Skattekort til arbeidsgiver». Opprett eller oppdater systembruker under "
+            "Innstillinger for selskapet → Altinn-tilkobling."
+        )
+
+    query = (
+        select(Employee)
+        .options(selectinload(Employee.employments))
+        .where(Employee.company_id == company.id, Employee.is_active.is_(True))
+        .order_by(Employee.id)
+    )
+    if employee_ids:
+        query = query.where(Employee.id.in_(employee_ids))
+    employees = list(await db.scalars(query))
+    if not employees:
+        raise InvalidPayrollDataError("ingen aktive ansatte å hente skattekort for")
+
+    fnr_to_emp: dict[str, Employee] = {}
+    for emp in employees:
+        plain_fnr = pii.open_fnr(emp.fnr_encrypted, settings=cfg)
+        fnr_to_emp[plain_fnr] = emp
+
+    try:
+        token = await _pkg_get_token_provider().get_access_token(
+            [ske_skattekort.SCOPE],
+            systemuser_org=orgnr,
+            external_ref=sysuser.external_ref,
+        )
+        cards = await ske_skattekort.fetch_skattekort_for_employees(
+            token,
+            orgnr=orgnr,
+            year=year,
+            fnrs=list(fnr_to_emp.keys()),
+            settings=cfg,
+        )
+    except MaskinportenError as err:
+        logger.exception("Maskinporten token failed for Skattekort (company %s)", company.id)
+        raise SkattekortRemoteError(
+            "Klarte ikke å hente tilgangstoken fra Maskinporten for skattekort."
+        ) from err
+    except ske_skattekort.SkatteetatenSkattekortError as err:
+        logger.exception(
+            "Skatteetaten Skattekort failed for company %s (status=%s code=%s)",
+            company.id,
+            err.status_code,
+            err.code,
+        )
+        raise SkattekortRemoteError(err.message) from err
+
+    now = utc_now()
+    updated_count = 0
+    for card in cards:
+        matched_emp = fnr_to_emp.get(card.fnr)
+        if matched_emp is None:
+            continue
+        matched_emp.skattekort_type = card.skattekort_type.value
+        matched_emp.skattekort_year = card.year or year
+        matched_emp.skattekort_tabell = card.tabellnummer
+        matched_emp.skattekort_prosent = (
+            card.prosent.quantize(Decimal("0.01")) if card.prosent is not None else None
+        )
+        matched_emp.skattekort_frikort_belop = (
+            quantize_money(card.frikort_belop) if card.frikort_belop is not None else None
+        )
+        matched_emp.skattekort_source = "skatteetaten"
+        matched_emp.skattekort_fetched_at = now
+        matched_emp.skattekort_identifikator = card.identifikator
+        # Deliberately preserve extra_tax_amount and extra_tax_min_percent
+        # (skattebetalingsloven § 5-5 andre ledd) across Skatteetaten refreshes.
+        matched_emp.updated_at = now
+        updated_count += 1
+
+    await db.flush()
+    return employees, updated_count

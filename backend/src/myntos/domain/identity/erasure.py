@@ -83,6 +83,7 @@ from myntos.domain.bank.models import (
 from myntos.domain.bank.payment_models import (
     BankConsent,
     BankOnboarding,
+    BankPaymentFeeAgreement,
     BankPaymentInstruction,
     BankVoucherSplitLine,
     OcrImportFile,
@@ -99,6 +100,7 @@ from myntos.domain.byraa.models import (
 )
 from myntos.domain.crm.models import CrmActivity, CrmDeal
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
+from myntos.domain.dokumentarkiv.models import CompanyDocument
 from myntos.domain.faktura.models import InvoiceReminder, RecurringInvoice, SalesDocument
 from myntos.domain.faktura.portal_models import (
     AutoPurringPlan,
@@ -180,10 +182,22 @@ from myntos.domain.leverandor.models import (
     SupplierPrepayment,
     SupplierPrepaymentApplication,
 )
-from myntos.domain.lonn.models import Employee, NavRefundClaim, PayrollRun, PayrollSettings
+from myntos.domain.lonn.models import (
+    Employee,
+    FeriepengerAdjustment,
+    NavRefundClaim,
+    PayrollRun,
+    PayrollSettings,
+)
 from myntos.domain.mottak.autopost_models import AutopostSettings, SupplierCodingRule
 from myntos.domain.mottak.models import IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingElsewhere
+from myntos.domain.notifications.models import (
+    NotificationCompanyMute,
+    NotificationDeliveryLog,
+    NotificationPreference,
+    PushDevice,
+)
 from myntos.domain.peppol.models import PeppolIncomingDocument
 from myntos.domain.periodisering.models import AccrualSchedule
 from myntos.domain.reise.models import TravelClaim
@@ -324,6 +338,7 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(Employee.company_id == company_id),
         exists().where(PayrollRun.company_id == company_id),
         exists().where(NavRefundClaim.company_id == company_id),
+        exists().where(FeriepengerAdjustment.company_id == company_id),
         exists().where(AmeldingSubmission.company_id == company_id),
         # Registered company loans, loan events, and AS dividend decisions/payouts.
         exists().where(CompanyLoan.company_id == company_id),
@@ -433,10 +448,12 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
             )
         ),
         exists().where(NavRefundClaim.created_by_user_id == user_id),
+        exists().where(FeriepengerAdjustment.created_by_user_id == user_id),
         exists().where(
             or_(
                 AmeldingSubmission.created_by_user_id == user_id,
                 AmeldingSubmission.submitted_by_user_id == user_id,
+                AmeldingSubmission.withdrawn_by_user_id == user_id,
             )
         ),
         # Who registered a loan, posted a loan event, or recorded/paid out an AS dividend.
@@ -579,7 +596,15 @@ async def erase_account(
                 )
             )
         )
-        orphan_storage_keys = list(dict.fromkeys(logo_keys + extra_keys))
+        # The document archive does not make books (has_books): a company with
+        # nothing in it but a few uploaded papers is deleted at once, and so
+        # are the papers' files.
+        archive_keys = list(
+            await db.scalars(
+                select(CompanyDocument.storage_key).where(CompanyDocument.company_id.in_(empty))
+            )
+        )
+        orphan_storage_keys = list(dict.fromkeys(logo_keys + extra_keys + archive_keys))
         for cid in empty:
             await idempotency.purge_for_company(db, cid)
         await db.execute(delete(Company).where(Company.id.in_(empty)))
@@ -720,6 +745,7 @@ async def erase_account(
         (PaymentBatch, PaymentBatch.exported_by_user_id),
         (BankConsent, BankConsent.created_by_user_id),
         (BankOnboarding, BankOnboarding.created_by_user_id),
+        (BankPaymentFeeAgreement, BankPaymentFeeAgreement.accepted_by_user_id),
         (BankPaymentInstruction, BankPaymentInstruction.created_by_user_id),
         (OcrImportFile, OcrImportFile.uploaded_by_user_id),
         (OcrImportFile, OcrImportFile.settled_by_user_id),
@@ -734,6 +760,7 @@ async def erase_account(
         (AbsenceRecord, AbsenceRecord.requested_by_user_id),
         (AbsenceRecord, AbsenceRecord.approved_by_user_id),
         (InntektsmeldingDraft, InntektsmeldingDraft.created_by_user_id),
+        (InntektsmeldingDraft, InntektsmeldingDraft.submitted_by_user_id),
         (Employee, Employee.user_id),
         (HrEmployeeProfile, HrEmployeeProfile.updated_by_user_id),
         (HrContract, HrContract.created_by_user_id),
@@ -771,6 +798,9 @@ async def erase_account(
         (AdvancedTaxSchedule, AdvancedTaxSchedule.updated_by_user_id),
         (DonorGift, DonorGift.created_by_user_id),
         (CompanyContract, CompanyContract.created_by_user_id),
+        # Who filed a paper in the document archive: the company's filing
+        # cabinet, not a record the books must keep, so no tombstone.
+        (CompanyDocument, CompanyDocument.uploaded_by_user_id),
         (ControlChecklist, ControlChecklist.created_by_user_id),
         (ClimateActivityOverride, ClimateActivityOverride.created_by_user_id),
         # Remaining operational, budget, calendar, and transient actor FKs (SEC-30).
@@ -801,6 +831,12 @@ async def erase_account(
         # belong strictly to the person and must be gone on tombstones too.
         (BiometricLoginChallenge, BiometricLoginChallenge.user_id),
         (BiometricDevice, BiometricDevice.user_id),
+        # Mobile push device tokens, per-user notification preferences, company
+        # mutes, and delivery logs belong strictly to the person.
+        (PushDevice, PushDevice.user_id),
+        (NotificationPreference, NotificationPreference.user_id),
+        (NotificationCompanyMute, NotificationCompanyMute.user_id),
+        (NotificationDeliveryLog, NotificationDeliveryLog.user_id),
         # WebAuthn passkeys, challenges and ephemeral OAuth 2.1 authorization codes
         # belong strictly to the person and must be gone on tombstones too.
         (PasskeyChallenge, PasskeyChallenge.user_id),
@@ -887,4 +923,6 @@ def _leave_tombstone(user: User) -> None:
     user.last_login_at = None
     user.failed_login_attempts = 0
     user.locked_until = None
+    user.hide_agent_invite_warning = False
+    user.hide_psd2_payment_fee_confirm = False
     user.deleted_at = utc_now()

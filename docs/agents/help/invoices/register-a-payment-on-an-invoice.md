@@ -1,6 +1,6 @@
 ---
 title: Register a payment on an invoice
-description: How a person records in Myntos that a customer has paid an issued invoice, in full or in part, with «Registrer innbetaling» on the Faktura page; what the statuses «Ubetalt», «Delvis betalt», «Betalt» and «Forfalt» mean; and how to undo a payment registered by mistake. Use when someone asks how to mark an invoice as paid, why an invoice still shows as unpaid, or why «Inn i år» on the overview is lower than the income.
+description: How a person records in Myntos that a customer has paid an issued invoice, in full or in part, with «Registrer innbetaling» on the Faktura page; what the statuses «Ubetalt», «Delvis betalt», «Betalt» and «Forfalt» mean; and how to mark a paid invoice as unpaid again («Marker som ubetalt») or reverse a single payment («Reverser»). Use when someone asks how to mark an invoice as paid, how to unpay an invoice marked paid by mistake, why an invoice still shows as unpaid, or why «Inn i år» on the overview is lower than the income.
 pages: /faktura/
 skill: myntos-faktura
 ---
@@ -15,18 +15,23 @@ should come, not when it came: a customer who pays late, pays part or never
 pays would show as having paid. The person registers the payment when they
 see it on the bank statement, with the date and amount the statement shows.
 
-If the bank statement is imported under «Bankavstemming» and the customer
-paid with the invoice's KID, the line there is the quicker way, and it
-reconciles the line at the same time:
+If the company has connected its bank with Open Banking (PSD2), Myntos syncs
+booked bank movements automatically (and you can also press «Synkroniser bank»
+above the «Utstedte fakturaer og utkast» list on the «Fakturaer» tab). Any NOK
+payment whose KID and exact amount uniquely match one open NOK invoice is
+settled automatically as «Betalt». For manual `camt.053` statements, partial
+payments, or payments without a KID, reconcile under «Bankavstemming»:
 [Handle an invoice payment in the bank](https://myntos.no/llms/help/bank/handle-an-invoice-payment-in-the-bank.md).
 
 ## They might ask
 
 - «Hvordan markerer jeg en faktura som betalt?»
+- «Hvordan markerer jeg en faktura som ubetalt igjen?»
+- «Jeg markerte feil faktura som betalt, hvordan angrer jeg?»
 - «Kunden har betalt, men fakturaen står fortsatt som ubetalt»
 - «Kunden betalte bare en del av fakturaen»
 - «Hvorfor viser «Inn i år» mindre enn inntektene?»
-- "How do I mark an invoice as paid in Myntos?"
+- "How do I mark an invoice as paid or unpaid in Myntos?"
 
 ## Before they start
 
@@ -43,7 +48,8 @@ reconciles the line at the same time:
 
 ## Steps
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`) and switch to
+   the «Fakturaer» tab.
 2. In the list «Utstedte fakturaer og utkast», find the invoice. Its status pill
    shows whether it is paid: blue «Ubetalt», amber «Delvis betalt», green
    «Betalt», or red «Forfalt» (and «Delvis betalt, forfalt») when past its due
@@ -74,19 +80,34 @@ reconciles the line at the same time:
    status in the list changes.
 6. Press «Lukk» to close the card.
 
-## Undo a payment registered by mistake
+## Undo a payment registered by mistake (mark as unpaid)
 
-A registered payment is a posted voucher and cannot be edited or deleted; it
-is reversed.
+A registered payment is a posted voucher and cannot be edited or deleted under
+Norwegian bookkeeping law (bokføringsloven § 9); Myntos posts an offsetting
+reversal voucher in the same period instead.
 
-1. Click the invoice row to open its detail card and press «Innbetalinger» (or
-   press «Registrer innbetaling» on a partially paid invoice).
-2. Under «Innbetalinger», press «Reverser» beside the wrong payment.
-3. The browser asks «Reversere innbetalingen på … fra …?». Press OK.
-4. The page says «Innbetalingen er reversert.» The invoice is owed that
-   amount again; register the right payment as above.
+To mark a paid invoice as unpaid in one step:
 
-The same payment can be reversed with «Reverser» in the register under
+1. Click the invoice row in «Utstedte fakturaer og utkast» to open its detail
+   card.
+2. Press «Marker som ubetalt» in the action bar at the top of the detail card
+   (this button also appears right beside «Lukk» in the payment card right after
+   marking an invoice paid).
+3. Confirm the prompt («Markere faktura … som ubetalt?»). Myntos posts an
+   offsetting reversal voucher for the payment (or all standing payments), and
+   the page says «Faktura … er markert som ubetalt.» The invoice returns to
+   «Ubetalt» (or «Forfalt» if past its due date) immediately.
+
+To undo a single instalment (for example on a partially paid invoice):
+
+1. Click the invoice row to open its detail card and scroll to «Innbetalinger»
+   (or open «Registrer innbetaling» on a partially paid invoice).
+2. Press «Reverser» beside the wrong payment and confirm
+   («Reversere innbetalingen på … fra …?»).
+3. The page confirms the reversal, and the invoice is owed that amount again so
+   the right payment can be registered.
+
+The same payment can also be reversed with «Reverser» in the register under
 «Betaling», where it is listed as «Innbetaling på faktura». «Rediger» is not
 offered there for it, because a corrected entry would no longer be linked to
 the invoice.

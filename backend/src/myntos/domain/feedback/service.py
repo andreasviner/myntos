@@ -246,8 +246,14 @@ async def submit(
 
 async def find(db: AsyncSession, reference: str) -> Feedback:
     """The item ``reference`` was made for, or :class:`FeedbackNotFoundError`."""
+    cleaned = reference.strip()
+    if len(cleaned) < 8 or len(cleaned) > 64:
+        raise FeedbackNotFoundError(
+            "Finner ingen tilbakemelding med den referansen. Den kan være trukket tilbake, "
+            "eller slettet etter at den var ferdig behandlet."
+        )
     item = await db.scalar(
-        select(Feedback).where(Feedback.reference_hash == hash_reference(reference.strip()))
+        select(Feedback).where(Feedback.reference_hash == hash_reference(cleaned))
     )
     if item is None:
         raise FeedbackNotFoundError(
@@ -317,8 +323,14 @@ async def get(db: AsyncSession, item_id: int) -> Feedback:
 
 
 def set_status(item: Feedback, status: FeedbackStatus, *, now: datetime | None = None) -> None:
+    ts = now or utc_now()
     item.status = status
-    item.changed_at = now or utc_now()
+    item.changed_at = ts
+    if status is FeedbackStatus.DONE:
+        if item.resolved_at is None:
+            item.resolved_at = ts
+    else:
+        item.resolved_at = None
 
 
 def set_reply(item: Feedback, reply: str | None, *, now: datetime | None = None) -> None:
@@ -332,6 +344,20 @@ def set_reply(item: Feedback, reply: str | None, *, now: datetime | None = None)
     if item.status is FeedbackStatus.NEW:
         item.status = FeedbackStatus.READ
     item.changed_at = now or utc_now()
+
+
+def clean_operator_mail_message(value: str) -> str:
+    """Clean and validate an operator's one-off thank-you or follow-up e-mail text.
+
+    Used by ``POST /api/v1/drift/tilbakemeldinger/{number}/epost`` when mailing
+    a feedback sender directly without storing the message on the row.
+    """
+    cleaned = _clean_text(value)
+    if not cleaned:
+        raise InvalidFeedbackError("Skriv en melding før du sender e-post.")
+    if len(cleaned) > TEXT_MAX_LENGTH:
+        raise InvalidFeedbackError(f"Meldingen kan være høyst {TEXT_MAX_LENGTH} tegn.")
+    return cleaned
 
 
 async def purge_closed(

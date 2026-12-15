@@ -39,8 +39,9 @@ VAT. VAT is always calculated automatically on the discounted net amount.
 
 ### Whole-invoice or whole-quote discount
 
-1. On `/faktura/`, find «Fakturarabatt» under «Levering og betaling» (on
-   `/tilbud/`, find «Dokumentrabatt» below the lines table).
+1. On `/faktura/`, expand **«Avansert»** on the «Ny faktura» tab and find
+   «Fakturarabatt» (on `/tilbud/`, find «Dokumentrabatt» below the lines
+   table).
 2. Choose one of the three modes:
    - «Ingen»: no document-level discount.
    - «Prosent (%)»: enter a percentage in «Rabatt» to discount the entire

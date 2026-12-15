@@ -16,6 +16,7 @@
  */
 
 import type { Direction, TaxCode, TaxCodeKind } from './api';
+import { t } from './i18n';
 
 /** The groups in the order the MVA-melding and Skatteetaten's portal show them. */
 const GROUPS: readonly { kind: TaxCodeKind; label: string }[] = [
@@ -112,5 +113,92 @@ export function narrowTaxSelect(select: HTMLSelectElement, side: Direction | nul
     const visible = fitsSide(group.dataset.kind as TaxCodeKind, side);
     group.hidden = !visible;
     for (const node of group.querySelectorAll('option')) node.hidden = !visible;
+  }
+}
+
+/** SAF-T reverse-charge codes with full deduction right (output + input VAT cancel out to 0 kr net). */
+export const DEDUCTIBLE_REVERSE_CHARGE_CODES = new Set(['81', '83', '86', '88', '91']);
+
+/** SAF-T reverse-charge codes without deduction right (VAT is owed to Skatteetaten and added to cost). */
+export const NON_DEDUCTIBLE_REVERSE_CHARGE_CODES = new Set(['82', '84', '87', '89', '92']);
+
+/** Whether `code` is a deductible reverse-charge VAT code whose output and input VAT cancel out. */
+export function isDeductibleReverseCharge(code: string | null | undefined): boolean {
+  return code != null && DEDUCTIBLE_REVERSE_CHARGE_CODES.has(code);
+}
+
+/** Whether `code` is a non-deductible reverse-charge VAT code (owed to Skatteetaten). */
+export function isNonDeductibleReverseCharge(code: string | null | undefined): boolean {
+  return code != null && NON_DEDUCTIBLE_REVERSE_CHARGE_CODES.has(code);
+}
+
+/**
+ * Plain-language hint explaining reverse-charge VAT when a user selects a reverse-charge code.
+ *
+ * Returns null for domestic and zero codes so routine VAT selection stays uncluttered.
+ */
+export function reverseChargeHint(code: string | null | undefined): string | null {
+  switch (code) {
+    case '86':
+      return t(
+        'Kode 86 (omvendt avgiftsplikt): brukes på fjernleverbare tjenester fra utlandet uten mva på ' +
+          'fakturaen (for eksempel programvare, skytjenester og annonsering). Utgående og inngående ' +
+          '25 % mva går i null (0 kr ekstra å betale), men rapporteres på mva-meldingen slik loven krever.',
+        'Code 86 (reverse charge): used for remote services bought from abroad with 0% VAT on the ' +
+          'invoice (for example software, cloud services, and advertising). Output and deductible input ' +
+          '25% VAT cancel out (0 NOK extra to pay), while reporting correctly on the VAT return as required by law.',
+      );
+    case '87':
+      return t(
+        'Kode 87 (omvendt avgiftsplikt uten fradrag): brukes ved kjøp av tjenester fra utlandet uten ' +
+          'fradragsrett. 25 % mva legges til kostnaden og betales til Skatteetaten.',
+        'Code 87 (reverse charge without deduction): used for remote services bought from abroad without ' +
+          'VAT deduction rights. 25% VAT is added to the cost and paid to Skatteetaten.',
+      );
+    case '88':
+      return t(
+        'Kode 88 (omvendt avgiftsplikt, lav sats 12 %, med fradrag): brukes på utenlandske tjenester ' +
+          'med 12 % sats. Utgående og inngående 12 % mva går i null (0 kr ekstra å betale), men rapporteres på mva-meldingen.',
+        'Code 88 (reverse charge, 12% reduced rate, deductible): used for services from abroad at the ' +
+          '12% rate. Output and input 12% VAT cancel out (0 NOK extra to pay) and are reported on the VAT return.',
+      );
+    case '89':
+      return t(
+        'Kode 89 (omvendt avgiftsplikt, lav sats 12 %, uten fradrag): 12 % mva beregnes og betales til Skatteetaten.',
+        'Code 89 (reverse charge, 12% reduced rate, non-deductible): 12% VAT is calculated and paid to Skatteetaten.',
+      );
+    case '81':
+    case '83': {
+      const rate = code === '81' ? '25' : '15';
+      return t(
+        `Kode ${code} (innførsel av varer, ${rate} % med fradrag): brukes ved vareimport etter tolldeklarasjon. Utgående og inngående ${rate} % mva går i null (0 kr ekstra å betale), men rapporteres på mva-meldingen.`,
+        `Code ${code} (import of goods, ${rate}% deductible): used for goods imports from a customs declaration. Output and input ${rate}% VAT cancel out (0 NOK extra to pay) and are reported on the VAT return.`,
+      );
+    }
+    case '82':
+    case '84': {
+      const rate = code === '82' ? '25' : '15';
+      return t(
+        `Kode ${code} (innførsel av varer, ${rate} % uten fradrag): ${rate} % innførselsmva beregnes og betales til Skatteetaten.`,
+        `Code ${code} (import of goods, ${rate}% non-deductible): ${rate}% import VAT is calculated and paid to Skatteetaten.`,
+      );
+    }
+    case '85':
+      return t(
+        'Kode 85 (innførsel av varer uten mva): brukes ved avgiftsfri vareimport som likevel skal innberettes på mva-meldingen (0 % mva).',
+        'Code 85 (VAT-free import of goods): used for zero-rated goods imports that must still be reported on the VAT return (0% VAT).',
+      );
+    case '91':
+      return t(
+        'Kode 91 (omvendt avgiftsplikt, klimakvoter og gull, med fradrag): utgående og inngående 25 % mva går i null (0 kr ekstra å betale), men rapporteres på mva-meldingen.',
+        'Code 91 (domestic reverse charge, carbon credits/gold, deductible): output and input 25% VAT cancel out (0 NOK extra to pay) and are reported on the VAT return.',
+      );
+    case '92':
+      return t(
+        'Kode 92 (omvendt avgiftsplikt, klimakvoter og gull, uten fradrag): 25 % mva beregnes og betales til Skatteetaten.',
+        'Code 92 (domestic reverse charge, carbon credits/gold, non-deductible): 25% VAT is calculated and paid to Skatteetaten.',
+      );
+    default:
+      return null;
   }
 }

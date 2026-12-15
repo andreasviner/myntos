@@ -9,6 +9,34 @@
 
 import type { PatternRule, TranslationBundle } from '../../types';
 
+const ALTINN_RESOURCE_LABELS_EN: Readonly<Record<string, string>> = {
+  'Aksjonærregisteroppgaven (RF-1086)': 'Shareholder register return (RF-1086)',
+  'Årsregnskap til Regnskapsregisteret (RR-0002)':
+    'Annual accounts to the Register of Company Accounts (RR-0002)',
+  'Skattemelding og næringsspesifikasjon': 'Tax return and business income statement',
+  'Frister hos Skatteetaten': 'Deadlines at Skatteetaten',
+  'Krav og betalinger hos Skatteetaten': 'Claims and payments at Skatteetaten',
+  'A-melding avstemmingsinformasjon (A07)': 'A-melding reconciliation report (A07)',
+  'Skattekort til arbeidsgiver': 'Tax deduction cards for employers',
+  'Betalinger til selvstendig næringsdrivende (RF-1321)':
+    'Payments to self-employed contractors (RF-1321)',
+  'Deklarasjonsoversikt fra Tolletaten (TVINN)':
+    'Customs declaration summary from Norwegian Customs (TVINN)',
+  'Inntektsmelding for sykepenger (NAV)': 'Income report for sickness benefit (NAV)',
+  'Sykmelding til arbeidsgiver (NAV)': 'Medical certificate to employer (NAV)',
+  'Inntektsmelding for foreldrepenger og svangerskapspenger (NAV)':
+    'Income report for parental and pregnancy benefit (NAV)',
+  'Inntektsmelding for pleie-, opplærings- og omsorgspenger (NAV)':
+    'Income report for care, attendance and training allowance (NAV)',
+};
+
+function translateAltinnResourceList(raw: string): string {
+  return raw
+    .split(', ')
+    .map((item) => ALTINN_RESOURCE_LABELS_EN[item.trim()] ?? item)
+    .join(', ');
+}
+
 const NB_MONTHS: Readonly<Record<string, string>> = {
   'jan.': 'Jan',
   'feb.': 'Feb',
@@ -126,6 +154,9 @@ const APPROVAL_PAGE_EN: Readonly<Record<string, string>> = {
   Betaling: 'Payments',
   Faktura: 'Invoices',
   'Kunder og leverandører': 'Customers & suppliers',
+  'Bankkobling (PSD2)': 'Bank connection (PSD2)',
+  Betalinger: 'Payments',
+  Likviditetsprognose: 'Cash flow forecast',
   Bankavstemming: 'Bank reconciliation',
   MVA: 'VAT',
   Selskapet: 'Company settings',
@@ -236,7 +267,52 @@ function translateWebhookError(raw: string): string {
   return raw;
 }
 
+const PSD2_KIND_EN: Readonly<Record<string, string>> = {
+  'Utland / valuta': 'International / FX',
+  Lønnsutbetaling: 'Payroll payment',
+  Innenlandsbetaling: 'Domestic payment',
+};
+
+const PSD2_STATUS_EN: Readonly<Record<string, string>> = {
+  'Klar for godkjenning': 'Ready for approval',
+  'Venter på 2. godkjenner': 'Awaiting 2nd approver',
+  'Godkjent (BankID)': 'Approved (BankID)',
+  'Planlagt i bank': 'Scheduled in bank',
+  'Under behandling i bank': 'Processing in bank',
+  Betalt: 'Paid',
+  Avvist: 'Rejected',
+  Kansellert: 'Cancelled',
+  'Krever handling': 'Action required',
+  'Feilet ved opprettelse': 'Failed on creation',
+};
+
+function translateScaPrefix(prefix: string): string {
+  switch (prefix.trim()) {
+    case 'Banksamtykke opprettet.':
+      return 'Bank consent created.';
+    case 'QR-kode oppdatert.':
+      return 'QR code updated.';
+    case 'Godkjenning startet.':
+      return 'Approval started.';
+    case 'Banken krever BankID for å bekrefte kanselleringen.':
+      return 'The bank requires BankID to confirm the cancellation.';
+    default:
+      return prefix;
+  }
+}
+
 const PATTERNS: readonly PatternRule[] = [
+  // --- /organisasjon/#oppsett ---
+  {
+    pattern: /^(\d+) av (\d+) fullført$/,
+    replace: '$1 of $2 completed',
+  },
+  {
+    pattern:
+      /^Koble selskapets bankkontoer direkte for automatisk kontoutskrift, sanntidssaldo og direkte betalinger med BankID\. Inkludert i abonnementet ditt \((.+)\)\.$/,
+    replace:
+      'Connect the company bank accounts directly for automatic statements, real-time balances, and direct BankID payments. Included in your subscription ($1).',
+  },
   // --- /nytt-selskap/ ---
   {
     pattern: /^Setter opp regnskapet for (.+) …$/,
@@ -404,7 +480,8 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Tilkoblingen til Altinn er godkjent\. Myntos kan sende på vegne av selskapet for: (.+)\.$/,
-    replace: 'The Altinn connection is approved. Myntos can submit on behalf of the company for: $1.',
+    replace: (_m, list) =>
+      `The Altinn connection is approved. Myntos can submit on behalf of the company for: ${translateAltinnResourceList(list)}.`,
   },
   {
     pattern:
@@ -414,13 +491,9 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^Månedsgrensen for EHF er nådd \((.+) av (.+) sendte og mottatte EHF denne måneden\)\. Innkommende fakturaer mottas som vanlig; nye utgående EHF-er kan sendes igjen neste måned eller med en høyere plan på KI-planer\.$/,
+      /^Standard sikkerhetssperre mot misbruk for EHF er nådd \((.+) av (.+) sendte og mottatte EHF denne måneden\)\. EHF over Peppol er 100 % gratis i Myntos: send en e-post til kontakt@myntos\.no, så fjerner vi sperren kostnadsfritt\. Innkommende fakturaer mottas som vanlig\.$/,
     replace:
-      'The monthly EHF limit has been reached ($1 of $2 sent and received EHFs this month). Incoming invoices are still received as normal; new outgoing EHFs can be sent again next month or with a higher plan under AI plans.',
-  },
-  {
-    pattern: /^Månedlig bruk: (.+) av (.+) EHF denne måneden \(sendt og mottatt\)\.$/,
-    replace: 'Monthly usage: $1 of $2 EHFs this month (sent and received).',
+      'The default anti-abuse safeguard for EHF has been reached ($1 of $2 sent and received EHFs this month). EHF over Peppol is 100% free in Myntos: email kontakt@myntos.no and we will remove the safeguard free of charge. Incoming invoices are still received as normal.',
   },
   {
     pattern: /^Bruk KI i Myntos for (.+)$/,
@@ -469,6 +542,19 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(.+) · (\d+) aksjer$/,
     replace: '$1 · $2 shares',
+  },
+  // PSD2 live balance summary under /organisasjon/#selskap bank accounts
+  {
+    pattern: /^Bokført (.+?) · Disponibelt (.+)$/,
+    replace: 'Booked $1 · Available $2',
+  },
+  {
+    pattern: /^Bokført (.+)$/,
+    replace: 'Booked $1',
+  },
+  {
+    pattern: /^Disponibelt (.+)$/,
+    replace: 'Available $1',
   },
 
   // --- /slett-selskap/ ---
@@ -540,6 +626,18 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Roller: (.+)$/,
     replace: 'Roles: $1',
+  },
+  {
+    pattern: /^(\d+) bankkontoer \(PSD2\)$/,
+    replace: '$1 bank accounts (PSD2)',
+  },
+  {
+    pattern: /^(\d+) betalinger venter på BankID$/,
+    replace: '$1 payments awaiting BankID',
+  },
+  {
+    pattern: /^Utløper (.+)$/,
+    replace: (_m, date) => `Expires ${nbDateToEn(date)}`,
   },
 
   // --- /byraa/ ---
@@ -778,6 +876,10 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Mottaker svarte HTTP (\d+)$/,
     replace: 'Recipient responded with HTTP $1',
   },
+  {
+    pattern: /^Direkte PSD2-banktilgang er slått av for «(.+)»\.$/,
+    replace: 'Direct PSD2 bank access has been turned off for "$1".',
+  },
 
   // --- /api/ ---
   {
@@ -890,8 +992,34 @@ const PATTERNS: readonly PatternRule[] = [
     replace: '($1 · $2 done)',
   },
   {
+    pattern: /^Sendes fra (\S+) til (\S+) når du trykker på knappen eller setter status til Ferdig\. Teksten lagres ikke\.$/,
+    replace: 'Sent from $1 to $2 when you press the button or set the status to Done. The text is not stored.',
+  },
+  {
+    pattern: /^Sendes fra (\S+) til (\S+)\. Teksten lagres ikke\.$/,
+    replace: 'Sent from $1 to $2. The text is not stored.',
+  },
+  {
+    pattern: /^#(\d+) er merket som ferdig, og e-posten er sendt fra (\S+) til (\S+)\.$/,
+    replace: '#$1 is marked as done, and the email was sent from $2 to $3.',
+  },
+  {
+    pattern: /^E-posten er sendt fra (\S+) til (\S+)\.$/,
+    replace: 'The email was sent from $1 to $2.',
+  },
+  {
     pattern: /^Sendt (.+)$/,
     replace: (_m, when) => `Sent ${nbDateToEn(when)}`,
+  },
+  {
+    pattern: /^Snitt løsningstid: (.+) \(([\d\s\u00a0]+) løst\)$/,
+    replace: (_m, dur, count) =>
+      `Average resolution time: ${dur.replace(/\bt\b/g, 'h')} (${count} resolved)`,
+  },
+  {
+    pattern: /^Snitt tid til feilretting: (.+) \(([\d\s\u00a0]+) løst\)$/,
+    replace: (_m, dur, count) =>
+      `Average bug-fix time: ${dur.replace(/\bt\b/g, 'h')} (${count} resolved)`,
   },
   {
     pattern: /^#(\d+) (Feil|Forbedring|Ønske)$/,
@@ -1006,6 +1134,30 @@ const PATTERNS: readonly PatternRule[] = [
       return `${added} ${enWord}${enClosed} ${enSpan} (shown per ${enBucket}).`;
     },
   },
+  {
+    pattern:
+      /^(Produksjon|Sandkasse) · (API konfigurert|API ikke konfigurert) · (Webhook konfigurert|Webhook mangler)$/,
+    replace: (_m, env, api, hook) => {
+      const enEnv = env === 'Produksjon' ? 'Production' : 'Sandbox';
+      const enApi = api === 'API konfigurert' ? 'API configured' : 'API not configured';
+      const enHook = hook === 'Webhook konfigurert' ? 'Webhook configured' : 'Webhook missing';
+      return `${enEnv} · ${enApi} · ${enHook}`;
+    },
+  },
+  {
+    pattern: /^([\d\s\u00a0]+) godkjent · ([\d\s\u00a0]+) pågår$/,
+    replace: '$1 approved · $2 in progress',
+  },
+  {
+    pattern:
+      /^([\d\s\u00a0]+) (samtykke|samtykker)(?: \(([\d\s\u00a0]+) utløper snart\))? · ([\d\s\u00a0]+) (konto|kontoer)$/,
+    replace: (_m, cCount, cWord, exp, aCount, aWord) =>
+      `${cCount} ${cWord === 'samtykke' ? 'consent' : 'consents'}${exp ? ` (${exp} expiring soon)` : ''} · ${aCount} ${aWord === 'konto' ? 'account' : 'accounts'}`,
+  },
+  {
+    pattern: /^([\d\s\u00a0]+) totalt · ([\d\s\u00a0]+) fullført · ([\d\s\u00a0]+) feilet$/,
+    replace: '$1 total · $2 completed · $3 failed',
+  },
 
   // --- /godkjenning/ ---
   {
@@ -1041,10 +1193,365 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Done, but $1 did not make it into the voucher archive. Attach it manually under Payments.',
   },
 
+  // --- /organisasjon/#bankintegrasjon dynamic patterns ---
+  {
+    pattern: /^Org\.nr (.+?) \((NO|SE|DK)\)( · .+)?$/,
+    replace: (_m, orgnr: string, cc: string, rest?: string) => {
+      const trRest = rest
+        ? rest
+            .split(' · ')
+            .map((part) => {
+              if (part === 'Kun kontoinformasjon (AIS)') return 'Account information only (AIS)';
+              if (part === 'Kun kontoutskrifter og saldo') return 'Bank feeds and balances only';
+              if (part.startsWith('Signering: ')) return `Signing: ${part.slice(11)}`;
+              if (part.startsWith('Utland: ')) return `International: ${part.slice(8)}`;
+              return part;
+            })
+            .join(' · ')
+        : '';
+      return `Org. no. ${orgnr} (${cc})${trRest}`;
+    },
+  },
+  {
+    pattern: /^(.+?) · (Signert|Venter på signering)$/,
+    replace: (_m, name: string, st: string) =>
+      `${name} · ${st === 'Signert' ? 'Signed' : 'Awaiting signature'}`,
+  },
+  {
+    pattern: /^(\d+) tilkoblede? bankkonto(?:er)?$/,
+    replace: (_m, n: string) =>
+      `${n} connected bank ${n === '1' ? 'account' : 'accounts'}`,
+  },
+  {
+    pattern: /^Gyldighet (\d+) dager(?: · (\d+) dager igjen)?(?: · Status: (.+))?$/,
+    replace: (_m, days: string, left?: string, st?: string) =>
+      `Valid for ${days} days${left ? ` · ${left} days left` : ''}${st ? ` · Status: ${st}` : ''}`,
+  },
+  {
+    pattern: /^(.+?) Skann QR-koden under med bankappen\.$/,
+    replace: (_m, prefix: string) =>
+      `${translateScaPrefix(prefix)} Scan the QR code below with your bank app.`,
+  },
+  {
+    pattern: /^(.+?) Åpner bankens godkjenningsside …$/,
+    replace: (_m, prefix: string) =>
+      `${translateScaPrefix(prefix)} Opening the bank approval page …`,
+  },
+  {
+    pattern: /^(.+?) Sender deg til banken for BankID-godkjenning …$/,
+    replace: (_m, prefix: string) =>
+      `${translateScaPrefix(prefix)} Redirecting you to your bank for BankID approval …`,
+  },
+  {
+    pattern: /^Produkter: (.+?)( · .+)?$/,
+    replace: (_m, prods: string, rest?: string) => {
+      if (!rest) return `Products: ${prods}`;
+      const trRest = rest
+        .split(' · ')
+        .map((part) => {
+          if (part === 'Kurv ikke støttet') return 'Basket not supported';
+          const maxB = /^Maks kurv: (\d+)$/.exec(part);
+          if (maxB) return `Max basket: ${maxB[1]}`;
+          const hist = /^Historikk: (\d+) mnd$/.exec(part);
+          if (hist) return `History: ${hist[1]} mos`;
+          return part;
+        })
+        .join(' · ');
+      return `Products: ${prods}${trRest}`;
+    },
+  },
+  {
+    pattern:
+      /^(?:(?:Bokført: |Disponibel: ).+? · )*(?:Koblet til bankkonto .+|Ikke registrert under Selskapet ennå)(?: · Sist synkronisert .+)?$/,
+    replace: (full: string) =>
+      full
+        .split(' · ')
+        .map((part) => {
+          if (part.startsWith('Bokført: ')) return `Booked: ${part.slice(9)}`;
+          if (part.startsWith('Disponibel: ')) return `Available: ${part.slice(12)}`;
+          if (part.startsWith('Koblet til bankkonto ')) {
+            return `Linked to bank account ${part.slice(21)}`;
+          }
+          if (part === 'Ikke registrert under Selskapet ennå') {
+            return 'Not registered under Company yet';
+          }
+          if (part.startsWith('Sist synkronisert ')) {
+            return `Last synced ${nbDateToEn(part.slice(18))}`;
+          }
+          return part;
+        })
+        .join(' · '),
+  },
+  {
+    pattern: /^(.+?) · (\d+) linjer · (.+?) \((.+?)\)$/,
+    replace: (_m, ref: string, count: string, amt: string, dt: string) =>
+      `${ref} · ${count} ${count === '1' ? 'line' : 'lines'} · ${amt} (${nbDateToEn(dt)})`,
+  },
+  {
+    pattern: /^(.+?) \(([^)]+)\) · (.+?) · Forfall (.+?)( · .+)?$/,
+    replace: (_m, name: string, acct: string, amt: string, due: string, rest?: string) =>
+      `${name} (${acct}) · ${amt} · Due ${nbDateToEn(due)}${rest ?? ''}`,
+  },
+  {
+    pattern: /^Bindende kurs utløper om (.+)$/,
+    replace: 'Binding rate expires in $1',
+  },
+  {
+    pattern: /^Velg betaling til (.+) for godkjenning$/,
+    replace: 'Select payment to $1 for approval',
+  },
+  {
+    pattern: /^(Utland \/ valuta|Lønnsutbetaling|Innenlandsbetaling) · (.+?) · (.+)$/,
+    replace: (_m, kind: string, name: string, amt: string) =>
+      `${PSD2_KIND_EN[kind] ?? kind} · ${name} · ${amt}`,
+  },
+  {
+    pattern: /^Til (.+?) · Forfall (.+?)( · .+)?$/,
+    replace: (_m, dest: string, due: string, rest?: string) => {
+      const trRest = rest ? rest.replace(/ · Kurv (\S+)/g, ' · Basket $1') : '';
+      return `To ${dest} · Due ${nbDateToEn(due)}${trRest}`;
+    },
+  },
+  {
+    pattern: /^(Termin \(FWD\)|SPOT) · (.+)$/,
+    replace: (_m, kind: string, rest: string) => {
+      const enKind = kind === 'Termin (FWD)' ? 'Forward (FWD)' : 'SPOT';
+      const enRest = rest
+        .replace(/\bKurs: /g, 'Rate: ')
+        .replace(/\bBelastning: /g, 'Debit: ');
+      return `${enKind} · ${enRest}`;
+    },
+  },
+  {
+    pattern: /^Samtykkestatus: (.+?)\.(?: Fant (\d+) konto\(er\)\.)?$/,
+    replace: (_m, st: string, count?: string) =>
+      `Consent status: ${st}.${count ? ` Found ${count} account(s).` : ''}`,
+  },
+  {
+    pattern: /^Fant (\d+) tilkoblede konto\(er\)\.$/,
+    replace: 'Found $1 connected account(s).',
+  },
+  {
+    pattern: /^Status for selskapsgodkjenning: (.+)\.$/,
+    replace: 'Company approval status: $1.',
+  },
+  {
+    pattern: /^Sanntidssaldo oppdatert: bokført (.+?), disponibel (.+)\.$/,
+    replace: 'Real-time balance updated: booked $1, available $2.',
+  },
+  {
+    pattern:
+      /^Synkronisert \((.+?)–(.+?)\): (\d+) nye bevegelser lagt til i Bankavstemming, (\d+) fantes fra før(?:, (\d+) ikke bokført ennå)?\.$/,
+    replace: (
+      _m,
+      fromD: string,
+      toD: string,
+      added: string,
+      known: string,
+      skipped?: string,
+    ) =>
+      `Synced (${fromD}–${toD}): ${added} new transactions added to Bank reconciliation, ${known} already existed${skipped ? `, ${skipped} not yet booked` : ''}.`,
+  },
+  {
+    pattern:
+      /^(\d+) betaling\(er\) opprettet og klare for BankID-godkjenning; (\d+) feilet \(se detaljer under\)\.$/,
+    replace:
+      '$1 payment(s) created and ready for BankID approval; $2 failed (see details below).',
+  },
+  {
+    pattern: /^(\d+) betaling\(er\) opprettet i banken og klare for BankID-godkjenning under\.$/,
+    replace: '$1 payment(s) created in the bank and ready for BankID approval below.',
+  },
+  {
+    pattern: /^(.+?) Koble til bank med BankID før du sender betalinger\.$/,
+    replace: '$1 Connect your bank with BankID before sending payments.',
+  },
+  {
+    pattern: /^Status fra banken: (.+)\.$/,
+    replace: (_m, st: string) => `Status from bank: ${PSD2_STATUS_EN[st] ?? st}.`,
+  },
+  {
+    pattern: /^Kansellering behandlet \((.+?)\)\. Status: (.+)\.$/,
+    replace: (_m, reqSt: string, st: string) =>
+      `Cancellation processed (${reqSt}). Status: ${PSD2_STATUS_EN[st] ?? st}.`,
+  },
+  {
+    pattern: /^Samtykke opprettet\. Fortsett i nettbanken via (.+)\.$/,
+    replace: 'Consent created. Continue in online banking via $1.',
+  },
+  {
+    pattern:
+      /^Selskapsformen (.+?) støttes ikke for automatisk bankintegrasjon i Norge\. Støttede selskapsformer: (.+?)\. Du kan fortsatt bruke manuell camt\.053, OCR\/camt\.054 og pain\.001\.$/,
+    replace:
+      'The legal form $1 is not supported for automatic bank integration in Norway. Supported company types: $2. You can still use manual camt.053, OCR/camt.054, and pain.001.',
+  },
+  {
+    pattern:
+      /^Bankintegrasjonen er avsluttet for selskapet\. (\d+) banksamtykke\(r\) ble tilbakekalt\.$/,
+    replace: 'Bank integration has been cancelled for this company. $1 bank consent(s) revoked.',
+  },
+  {
+    pattern:
+      /^Synkroniserte (\d+) konto\(er\): (\d+) nye bevegelser \((\d+) fantes fra før\)(?:, (\d+) KID-treff mot åpne fakturaer)?(?:, (\d+) hoppet over)?(?:, (\d+) feilet)?\.$/,
+    replace: (
+      _m,
+      synced: string,
+      added: string,
+      known: string,
+      kid?: string,
+      skipped?: string,
+      failed?: string,
+    ) =>
+      `Synced ${synced} account(s): ${added} new transactions (${known} already existed)${kid ? `, ${kid} KID matches against open invoices` : ''}${skipped ? `, ${skipped} skipped` : ''}${failed ? `, ${failed} failed` : ''}.`,
+  },
+  {
+    pattern: /^Bankkonto (.+?) ble registrert i selskapet \(hovedbokskonto (.+?)\)\.$/,
+    replace: 'Bank account $1 was registered in the company (GL account $2).',
+  },
+  {
+    pattern: /^Bankkonto (.+?) ble koblet til eksisterende konto i selskapet\.$/,
+    replace: 'Bank account $1 was linked to an existing account in the company.',
+  },
+  {
+    pattern: /^Betalingsbevis arkivert i dokumentarkivet \((.+?)\)\.$/,
+    replace: 'Payment proof archived in the document archive ($1).',
+  },
+  {
+    pattern:
+      /^Gebyrer samles opp fra måned til måned og faktureres først når ufakturert beløp når (.+) \(eks\. mva\)\.$/,
+    replace:
+      'Fees roll over from month to month and are invoiced only once the unbilled total reaches $1 (excl. VAT).',
+  },
+  {
+    pattern: /^Påløpt (.+) av (.+) eks\. mva\.$/,
+    replace: 'Accrued $1 of $2 excl. VAT.',
+  },
+  {
+    pattern: /^(\d+) tilkoblede bankkontoer$/,
+    replace: '$1 connected bank accounts',
+  },
+  {
+    pattern: /^(\d+) aktive$/,
+    replace: '$1 active',
+  },
+  {
+    pattern: /^(\d+) ikke registrert$/,
+    replace: '$1 not registered',
+  },
+  {
+    pattern: /^(\d+) kontoer$/,
+    replace: '$1 accounts',
+  },
+  {
+    pattern: /^(\d+) til godkjenning$/,
+    replace: '$1 awaiting approval',
+  },
+  {
+    pattern: /^(\d+) betalinger$/,
+    replace: '$1 payments',
+  },
+  {
+    pattern: /^Påløpt ufakturert: (.+) av (.+) \(eks\. mva\)$/,
+    replace: 'Accrued unbilled: $1 of $2 (excl. VAT)',
+  },
+  {
+    pattern: /^(.+) igjen til fakturering$/,
+    replace: '$1 remaining until invoicing',
+  },
+  {
+    pattern:
+      /^(\d+) innenlands betalinger · (\d+) lønnstransaksjoner · (\d+) utenlandsbetalinger · Tidligere fakturert: (.+) eks\. mva$/,
+    replace:
+      '$1 domestic payments · $2 salary transactions · $3 international payments · Previously invoiced: $4 excl. VAT',
+  },
+  {
+    pattern: /^Gebyravtale godkjent (.+) \(versjon ([^)]+)\)(.*)\.$/,
+    replace: (_m, dt: string, ver: string, rest: string) =>
+      `Fee agreement accepted ${nbDateToEn(dt)} (version ${ver})${rest.replace('Faktura-e-post:', 'Billing email:')}.`,
+  },
+  {
+    pattern:
+      /^Jeg bekrefter at jeg har fullmakt til å binde selskapet, og godtar at gjennomførte bankbetalinger faktureres med (.+) per innenlands betaling, (.+) per innenlands lønnstransaksjon og (.+) for utenlandsbetaling \(eks\. mva\), samlet månedlig når beløpet når (.+)\.$/,
+    replace:
+      'I confirm I am authorised to bind the company and agree that completed bank payments are billed at $1 per domestic payment, $2 per domestic salary transaction, and $3 for international payments (excl. VAT), invoiced monthly once accrued fees reach $4.',
+  },
+  {
+    pattern:
+      /^Estimert gebyr for kurven: (.+) eks\. mva \((\d+) innenlands à (.+?)(?:, (\d+) utland à (.+?))?\)\.$/,
+    replace: (_m, tot: string, dom: string, domP: string, intl?: string, intlP?: string) =>
+      `Estimated fee for basket: ${tot} excl. VAT (${dom} domestic at ${domP}${intl ? `, ${intl} international at ${intlP}` : ''}).`,
+  },
+  {
+    pattern:
+      /^Estimert gebyr: (.+) eks\. mva \((\d+) innenlands lønn à (.+?)(?:, (\d+) utland à (.+?))?\)\.$/,
+    replace: (_m, tot: string, dom: string, domP: string, intl?: string, intlP?: string) =>
+      `Estimated fee: ${tot} excl. VAT (${dom} domestic payroll at ${domP}${intl ? `, ${intl} international at ${intlP}` : ''}).`,
+  },
+  {
+    pattern:
+      /^Pris: (.+) eks\. mva per gjennomført innenlands betaling \(fakturert månedlig ved (.+?)\)\.$/,
+    replace: 'Price: $1 excl. VAT per completed domestic payment (invoiced monthly at $2).',
+  },
+  {
+    pattern:
+      /^Pris: (.+) per gjennomført utenlandsbetaling \(kun bankens eventuelle valutakurs\/gebyr gjelder\)\.$/,
+    replace:
+      'Price: $1 per completed international payment (only any bank FX rate/fees apply).',
+  },
+  {
+    pattern:
+      /^Pris: (.+) eks\. mva per gjennomført innenlands lønnstransaksjon og (.+) for utenlandsk lønn\.$/,
+    replace:
+      'Price: $1 excl. VAT per completed domestic salary transaction and $2 for international payroll.',
+  },
+  {
+    pattern:
+      /^Pris per gjennomført betaling i bunten: (.+) innenlands, (.+) utland \(eks\. mva, fakturert månedlig ved (.+?)\)\.$/,
+    replace:
+      'Price per completed payment in the batch: $1 domestic, $2 international (excl. VAT, invoiced monthly at $3).',
+  },
+  {
+    pattern:
+      /^Utgående bankbetalinger faktureres etterskuddsvis per gjennomført transaksjon\. Påløpte gebyrer samles opp fra måned til måned og faktureres månedlig først når samlet beløp når (.+?) \(eks\. mva\)\.$/,
+    replace:
+      'Outgoing bank payments are billed in arrears per completed transaction. Accrued fees roll over from month to month and are invoiced monthly only once the total reaches $1 (excl. VAT).',
+  },
+  {
+    pattern: /^(.+?) · (Innenlands betaling|Innenlands lønn|Utenlandsbetaling) · (Ufakturert|Fakturert.*)$/,
+    replace: (_m, dt: string, kind: string, st: string) => {
+      const kindEn =
+        kind === 'Innenlands lønn'
+          ? 'Domestic payroll'
+          : kind === 'Utenlandsbetaling'
+            ? 'International payment'
+            : 'Domestic payment';
+      const stEn = st === 'Ufakturert' ? 'Unbilled' : st.replace(/^Fakturert/, 'Invoiced');
+      return `${nbDateToEn(dt)} · ${kindEn} · ${stEn}`;
+    },
+  },
+  {
+    pattern: /^Betaling bokført som bilag (.+)\.$/,
+    replace: 'Payment posted as voucher $1.',
+  },
+  {
+    pattern: /^Betaling bokført som bilag (.+) og avstemt mot banklinjen\.$/,
+    replace: 'Payment posted as voucher $1 and reconciled against the bank line.',
+  },
+
   // --- /kontohjelp/ & route help fallback ---
   {
     pattern: /^Åpne (\/.*)$/,
     replace: 'Open $1',
+  },
+  // --- /drift/ & /organisasjon/ dynamic script patterns ---
+  {
+    pattern: /^Tidligere meldinger i samtalen \((\d+)\)$/,
+    replace: 'Previous messages in the conversation ($1)',
+  },
+  {
+    pattern: /^(\d+) betaling\(er\) fra bunten sendt til banken og klare for BankID-godkjenning\.$/,
+    replace: (_m, n: string) =>
+      `${n} ${n === '1' ? 'payment' : 'payments'} from the batch sent to the bank and ready for BankID approval.`,
   },
 ];
 
@@ -1195,6 +1702,10 @@ const EXACT: Record<string, string> = {
   ': Leverandørfaktura betalt': ': Supplier invoice paid',
   ': Ny EHF eller e-postfaktura i Mottatt': ': New EHF or email invoice in Inbox',
   ': Regnskapsmåned låst eller låst opp': ': Accounting month locked or unlocked',
+  ': Nye banktransaksjoner hentet via PSD2': ': New bank transactions fetched via PSD2',
+  ': PSD2-betaling eller lønn endret status': ': PSD2 payment or payroll changed status',
+  ': PSD2-banksamtykke utløper snart eller har utløpt':
+    ': PSD2 bank consent expiring soon or expired',
   Verifiser: 'Verify',
   'Live OpenAPI 3.1-referanse': 'Live OpenAPI 3.1 reference',
   'Interaktiv endepunktutforsker': 'Interactive endpoint explorer',
@@ -1493,8 +2004,8 @@ const EXACT: Record<string, string> = {
   Lest: 'Read',
   Ferdig: 'Done',
   'Blir ikke gjort': 'Declined',
-  'Avsenderen ser statusen med referansen sin. Tilbakemeldinger publiseres aldri offentlig. Svar og sletting gjøres på maskinen, for eksempel':
-    'The sender sees the status using their reference. Feedback is never published publicly. Replying and deleting are done on the server, for example',
+  'Avsenderen ser statusen med referansen sin. Tilbakemeldinger publiseres aldri offentlig. Har avsenderen lagt igjen e-postadressen sin, kan du sende en takk herfra. Sletting gjøres på maskinen, for eksempel':
+    'The sender sees the status using their reference. Feedback is never published publicly. If the sender left their email address, you can send a thank-you from here. Deleting is done on the server, for example',
   'Ingen tilbakemeldinger her.': 'No feedback here.',
   'Alle tilbakemeldinger er merket som ferdig.': 'All feedback items are marked as done.',
   'Spørsmål til KI': 'AI questions',
@@ -1552,6 +2063,26 @@ const EXACT: Record<string, string> = {
   'Kopier e-post': 'Copy email',
   'E-postadressen er kopiert.': 'Email address copied.',
   'Klarte ikke å kopiere e-postadressen.': 'Could not copy the email address.',
+  'E-post til avsenderen': 'Email to the sender',
+  'Melding til avsenderen': 'Message to the sender',
+  'Skriv en kort melding …': 'Write a short message …',
+  'Fyll inn takkemelding': 'Fill in a thank-you',
+  'Send og merk som ferdig': 'Send and mark as done',
+  'Send e-post': 'Send email',
+  'Skriv en melding før du sender e-post.': 'Write a message before sending an email.',
+  'Fikk ikke sendt e-posten.': 'Could not send the email.',
+  // Why a thank-you did not go, as the API words it (`error` in the answer).
+  'E-post er ikke satt opp på serveren.': 'Email is not set up on the server.',
+  'En e-post til denne adressen ble nettopp sendt. Vent litt før du prøver igjen.':
+    'An email was just sent to this address. Wait a moment before trying again.',
+  'E-postadressen har tidligere blitt avvist av mottakerens e-postserver.':
+    "This email address was previously rejected by the recipient's mail server.",
+  'E-postadressen ser ikke ut til å kunne motta e-post.':
+    'This email address does not appear to be able to receive email.',
+  'For mange e-poster ble sendt på kort tid. Vent litt og prøv igjen.':
+    'Too many emails were sent in a short time. Wait a moment and try again.',
+  'Kunne ikke sende e-posten akkurat nå. Prøv igjen eller kopier e-postadressen.':
+    'Could not send the email right now. Try again or copy the email address.',
   'Lim inn driftsnøkkelen.': 'Paste the operator key.',
   'Dette er sjekksummen fra .env. Siden trenger selve nøkkelen, den som begynner med myntos_op_.':
     'This is the checksum from .env. The page needs the actual key, the one starting with myntos_op_.',
@@ -1621,6 +2152,24 @@ const EXACT: Record<string, string> = {
     'When you approve, this is submitted to Skatteetaten using your own ID-porten sign-in, just as if you clicked the button yourself.',
   'Når du godkjenner, sendes dette ut av Myntos, og det kan ikke hentes tilbake.':
     'When you approve, this is sent out of Myntos and cannot be recalled.',
+  'Når du godkjenner, får nøkkelen tilgang til bankopplysninger fra PSD2 (Open Banking) for denne forespørselen.':
+    'When you approve, the key gets access to PSD2 (Open Banking) bank details for this request.',
+  'PSD2-bankopplysninger': 'PSD2 bank details',
+  'Godkjenn og tillat fremover': 'Approve and allow for the future',
+  'Er du sikker på at du vil gi direkte banktilgang?':
+    'Are you sure you want to grant direct bank access?',
+  'Nøkkel:': 'Key:',
+  'Dette vil gi KI-agenten direkte tilgang til bankhistorikken og PSD2-bankopplysningene dine inntil du slår det av selv. Agenten kan da hente bankdetaljer automatisk uten ny godkjenning.':
+    'This will give the AI agent direct access to your banking history and PSD2 bank details until you turn it off yourself. The agent will be able to fetch bank details automatically without new approval.',
+  'Du kan når som helst slå av banktilgangen igjen under Innstillinger → Tilgang.':
+    'You can turn off bank access again at any time under Settings → Access.',
+  'Ja, gi direkte banktilgang': 'Yes, grant direct bank access',
+  'Administrer tilgang': 'Manage access',
+  'Utført. Direkte PSD2-banktilgang er nå slått på for nøkkelen inntil du slår den av under Innstillinger → Tilgang.':
+    'Done. Direct PSD2 bank access is now enabled for this key until you turn it off under Settings → Access.',
+  'Se Bankkobling (PSD2)': 'View Bank connection (PSD2)',
+  'Se Betalinger': 'View Payments',
+  'Se Likviditetsprognose': 'View Cash flow forecast',
   'Dette kan ikke angres når det er gjort, bare rettes med en ny postering.':
     'Once done, this cannot be undone, only corrected with a new journal entry.',
   'Myntos avviste det.': 'Myntos rejected it.',
@@ -1730,10 +2279,10 @@ const EXACT: Record<string, string> = {
   'Aktiver e-faktura (EHF) for selskapet': 'Activate e-invoicing (EHF) for the company',
   'Ta også imot leverandørfakturaer som e-faktura (EHF) i Myntos':
     'Also receive supplier invoices as e-invoices (EHF) in Myntos',
-  'Du kan aktivere e-faktura senere under Innstillinger for selskapet → E-faktura.':
-    'You can activate e-invoicing later under Company settings → E-invoicing.',
-  'Selskapet bekreftes i Altinn og e-faktura aktiveres med en gang. Du kan slå av mottak når som helst under Innstillinger for selskapet → E-faktura.':
-    'The company will be verified in Altinn and e-invoicing activated right away. You can turn off receiving at any time under Company settings → E-invoicing.',
+  'Du kan aktivere e-faktura senere under Innstillinger for selskapet → Tilkoblinger → E-faktura.':
+    'You can activate e-invoicing later under Company settings → Connections → E-invoicing.',
+  'Selskapet bekreftes i Altinn og e-faktura aktiveres med en gang. Du kan slå av mottak når som helst under Innstillinger for selskapet → Tilkoblinger → E-faktura.':
+    'The company will be verified in Altinn and e-invoicing activated right away. You can turn off receiving at any time under Company settings → Connections → E-invoicing.',
   'Du bekrefter eierskapet med ID-porten i neste steg, så aktiveres e-faktura automatisk.':
     'You will verify ownership with ID-porten in the next step, and e-invoicing will be activated automatically.',
   'Bekreft selskapet og aktiver e-faktura (EHF)': 'Verify the company and activate e-invoicing (EHF)',
@@ -1819,8 +2368,8 @@ const EXACT: Record<string, string> = {
   // ============================================================================
   'Selskapet | Myntos': 'Company settings | Myntos',
   'Selskapet ditt er ikke bekreftet hos oss': 'Your company is not yet verified with us',
-  'Logg inn med ID-porten for å bekrefte rollen din i selskapet. Vi spør Altinn hvilke selskaper du kan opptre for, og bekrefter regnskapet mot det. Regnskapet virker som før i mellomtiden.':
-    'Sign in with ID-porten to verify your role in the company. We check with Altinn which companies you may represent and verify the books against that. The books continue to work normally in the meantime.',
+  'Logg inn med ID-porten for å bekrefte rollen din i selskapet. Innloggingen sjekker bare hvilke selskaper du kan opptre for i Altinn. Regnskapet virker som før i mellomtiden.':
+    'Sign in with ID-porten to verify your role in the company. This login only checks which companies you can represent in Altinn. The books continue to work normally in the meantime.',
   'Bekreft selskapet': 'Verify company',
   'Henter selskapsinnstillinger …': 'Loading company settings …',
   'Seksjoner for selskapet': 'Company settings sections',
@@ -1828,6 +2377,7 @@ const EXACT: Record<string, string> = {
   'Kontoene og hvilken post i næringsspesifikasjonen hver av dem havner i, står i':
     'The accounts and which line of the business income statement (næringsspesifikasjonen) each maps to are listed in',
   'Bekreft eierskap i Altinn': 'Verify ownership in Altinn',
+  'Bekreft via Altinn-systembruker →': 'Verify via Altinn system user →',
   Medlemmer: 'Members',
   'Inviter en KI': 'Invite an AI',
   'Inviter en kollega': 'Invite a colleague',
@@ -1860,7 +2410,18 @@ const EXACT: Record<string, string> = {
     'Drop company logo here, or click to choose an image',
   'PNG, JPEG eller WebP · maks 2 MB': 'PNG, JPEG, or WebP · max 2 MB',
   'Last opp firmalogo': 'Upload company logo',
+  'Endre logo': 'Edit logo',
   'Bytt logo': 'Replace logo',
+  'Vises i selskapsvelgeren, klientoversikten og på utgående dokumenter.':
+    'Shown in the company selector, client overview, and outgoing documents.',
+  'Vises i selskapsvelgeren, klientoversikten og øverst på fakturaer, tilbud, pakksedler og purringer.':
+    'Shown in the company selector, client overview, and at the top of invoices, quotes, packing slips, and payment reminders.',
+  'Stil på faktura og plassering av firmalogo på PDF-toppen.':
+    'Invoice style and company logo placement on the PDF header.',
+  'Stil på faktura-PDF': 'Invoice PDF style',
+  'Standard utseende for nye fakturaer. Enkeltfakturaer kan overstyres under Avansert.':
+    'Default look for new invoices. Individual invoices can be overridden under Advanced.',
+  'Firmalogo på PDF-toppen': 'Company logo on PDF header',
   'Laster opp …': 'Uploading …',
   'Fjern logo': 'Remove logo',
   'Firmalogoen er lastet opp og vises på nye fakturaer og i selskapsvelgeren.':
@@ -1911,6 +2472,15 @@ const EXACT: Record<string, string> = {
   'Hva skal den få gjøre?': 'What should it be allowed to do?',
   Lese: 'Read',
   'Ser hele regnskapet. Det gjør hver nøkkel.': 'Views the entire set of books. Every key can do this.',
+  'Ser regnskapet. Bankdetaljer fra PSD2 krever egen godkjenning.':
+    'Views the books. Bank details from PSD2 require separate approval.',
+  'Bankdata fra PSD2': 'Bank data from PSD2',
+  'Forespørsler om bankdetaljer fra PSD2 sendes til Godkjenning først.':
+    'Requests for bank details from PSD2 are sent to Approvals first.',
+  'Direkte PSD2-banktilgang': 'Direct PSD2 bank access',
+  'Slå av banktilgang': 'Turn off bank access',
+  'Kunne ikke slå av banktilgangen for nøkkelen.':
+    'Could not turn off bank access for this key.',
   Alltid: 'Always',
   Forberede: 'Prepare',
   'Utkast til fakturaer, kunder og leverandører, koble banklinjer, kontoplanen. Kan endres eller slettes igjen.':
@@ -1961,6 +2531,17 @@ const EXACT: Record<string, string> = {
   'Sjekk status i Altinn': 'Check status in Altinn',
   'Til aksjonærregisteroppgaven →': 'Go to shareholder register (RF-1086) →',
   'Til årsregnskapet →': 'Go to annual accounts (RR-0002) →',
+  'Avansert: velg hvilke tjenester som skal inkluderes':
+    'Advanced: choose which services to include',
+  'Avansert: endre tilganger for systembruker': 'Advanced: change system user permissions',
+  'Som standard ber systembrukeren om tilgang til alle anbefalte tjenester for dette ene selskapet. Vil du begrense tilgangen, velg tjenestene under før du oppretter forespørselen.':
+    'By default, the system user requests access to all recommended services for this one company. If you want to limit access, choose the services below before creating the request.',
+  'Kun aksjonærregisteroppgaven (RF-1086)': 'Only the shareholder register return (RF-1086)',
+  'Alle anbefalte': 'All recommended',
+  'Velg minst en tjeneste før du oppretter forespørsel.':
+    'Select at least one service before creating a request.',
+  'Opprett ny forespørsel med valgte tjenester': 'Create new request with selected services',
+  ...ALTINN_RESOURCE_LABELS_EN,
   'Bare eiere og administratorer kan registrere selskapet for e-faktura eller endre mottak.':
     'Only owners and administrators can register the company for e-invoicing or change receiving settings.',
   'Bekreft eierskapet': 'Verify ownership',
@@ -2117,6 +2698,10 @@ const EXACT: Record<string, string> = {
     'Eleven digits. The check digit is validated when you save. The name is optional and does not appear on invoices; it only helps tell your accounts apart.',
   'Elleve siffer. Kontrollsifferet kontrolleres når du lagrer. Navnet er valgfritt og står ikke på fakturaen. IBAN og BIC/SWIFT er valgfritt, men kreves ved fakturering i utenlandsk valuta og vises på faktura og PDF.':
     'Eleven digits. The check digit is validated when you save. The name is optional and does not appear on invoices. IBAN and BIC/SWIFT are optional, but required for foreign-currency invoicing and shown on invoices and PDFs.',
+  'Elleve siffer. Kontrollsifferet kontrolleres når du lagrer. Navnet er valgfritt og står ikke på fakturaen. IBAN og BIC/SWIFT er valgfritt, men kreves ved fakturering i utenlandsk valuta og vises på faktura og PDF. Slå bare på OCR-avtale (KID) hvis banken har aktivert dette på kontoen; uten avtale avviser kundens bank betalinger med KID.':
+    'Eleven digits. The check digit is validated when you save. The name is optional and does not appear on invoices. IBAN and BIC/SWIFT are optional, but required for foreign-currency invoicing and shown on invoices and PDFs. Only enable OCR agreement (KID) if your bank has activated it on this account; without an agreement, the buyer bank rejects KID payments.',
+  'Kontoen har OCR-avtale (KID) i banken': 'This account has an OCR agreement (KID) with the bank',
+  'OCR-avtale (KID)': 'OCR agreement (KID)',
   'Kontoen er lagt til.': 'Bank account added.',
   'Skriv inn et kontonummer (11 siffer).': 'Enter a bank account number (11 digits).',
   Hovedkonto: 'Primary account',
@@ -2259,8 +2844,10 @@ const EXACT: Record<string, string> = {
     'Altinn system users are not configured in this installation yet. Contact operations or check the Maskinporten and Altinn setup.',
   'Det finnes en ventende forespørsel om systembruker i Altinn. Åpne lenken under for å godkjenne Myntos i Altinn, og trykk deretter «Sjekk status i Altinn».':
     'There is a pending system user request in Altinn. Open the link below to approve Myntos in Altinn, then click "Check status in Altinn".',
-  'For å sende aksjonærregisteroppgaven (RF-1086) direkte fra Myntos trenger selskapet en godkjent systembruker i Altinn. Du oppretter forespørselen her og godkjenner den en gang i Altinn.':
-    'To submit the shareholder register return (RF-1086) directly from Myntos, the company needs an approved system user in Altinn. Create the request here and approve it once in Altinn.',
+  'For å sende aksjonærregisteroppgaven (RF-1086) og andre oppgaver direkte fra Myntos trenger selskapet en godkjent systembruker i Altinn. Godkjenningen i Altinn bekrefter samtidig selskapet i Myntos, uten separat ID-porten-samtykke.':
+    'To submit the shareholder register return (RF-1086) and other filings directly from Myntos, the company needs an approved system user in Altinn. Approving it in Altinn also verifies the company in Myntos, without a separate ID-porten consent.',
+  'For å sende aksjonærregisteroppgaven (RF-1086) og andre oppgaver direkte fra Myntos trenger selskapet en godkjent systembruker i Altinn. Du oppretter forespørselen her og godkjenner den en gang i Altinn.':
+    'To submit the shareholder register return (RF-1086) and other filings directly from Myntos, the company needs an approved system user in Altinn. Create the request here and approve it once in Altinn.',
   'Systembrukeren er godkjent i Altinn. Selskapet kan nå sende oppgaver direkte fra Myntos.':
     'The system user is approved in Altinn. The company can now submit filings directly from Myntos.',
   'Status er oppdatert fra Altinn, men forespørselen ble ikke godkjent.':
@@ -2457,8 +3044,10 @@ const EXACT: Record<string, string> = {
   'Trenger du hjelp med selvhosting?': 'Need help with self-hosting?',
   'Resultat fra tilkoblingstest': 'Connection test results',
   'OAuth 2.1 + PKCE-klienter': 'OAuth 2.1 + PKCE clients',
-  'Registrer offentlige OAuth 2.1-klienter (for eksempel Claude Desktop, Cursor eller din egen app). Klienten får en selskapsbundet Myntos-tilgangsnøkkel som følger alle godkjenningsporter og sikkerhetsregler.':
-    'Register public OAuth 2.1 clients (for example Claude Desktop, Cursor, or your own app). The client receives a company-scoped Myntos access token that respects all approval gates and security rules.',
+  'Claude, Claude Code, Cursor og andre MCP-klienter kobler seg vanligvis til automatisk med OAuth 2.1 når du legger inn':
+    'Claude, Claude Code, Cursor, and other MCP clients usually connect automatically with OAuth 2.1 when you enter',
+  '. Her kan du også registrere egne offentlige OAuth 2.1-klienter manuelt. Hver tilkobling får en selskapsbundet Myntos-tilgangsnøkkel som følger alle godkjenningsporter og sikkerhetsregler.':
+    '. You can also register your own public OAuth 2.1 clients manually here. Each connection receives a company-scoped Myntos access token that respects all approval gates and security rules.',
   'Kopier metadata-URL': 'Copy metadata URL',
   'RFC 8414 metadata:': 'RFC 8414 discovery metadata:',
   '· Godkjenningsside:': '· Consent page:',
@@ -2475,9 +3064,9 @@ const EXACT: Record<string, string> = {
   'Du har ikke registrert noen OAuth 2.1-klienter ennå.':
     'You have not registered any OAuth 2.1 clients yet.',
   'Ekstern MCP-server (': 'Remote MCP server (',
-  'Koble MCP-kompatible KI-assistenter direkte mot Myntos over Streamable HTTP med en':
-    'Connect MCP-compatible AI assistants directly to Myntos over Streamable HTTP using a',
-  '-nøkkel fra OAuth 2.1 eller': ' token from OAuth 2.1 or',
+  'Legg inn endepunktet under direkte i Claude, Claude Code eller Cursor for automatisk OAuth 2.1-innlogging, eller bruk en':
+    'Enter the endpoint below directly in Claude, Claude Code, or Cursor for automatic OAuth 2.1 sign-in, or use a',
+  '-nøkkel fra': ' token from',
   '. Hvert kall er strengt låst til nøkkelens ene selskap og omgår aldri godkjenningskøen.':
     '. Every call is strictly scoped to the key’s single company and never bypasses the approval queue.',
   'Kopier MCP-oppsett': 'Copy MCP config',
@@ -2645,6 +3234,15 @@ const EXACT: Record<string, string> = {
   'Periodelås endret': 'Period lock changed',
   'Når en regnskapsmåned låses eller låses opp.':
     'When an accounting month is locked or unlocked.',
+  'Banktransaksjoner synkronisert': 'Bank transactions synced',
+  'Når nye bokførte transaksjoner hentes fra tilkoblet bankkonto (PSD2).':
+    'When new booked transactions are fetched from a connected bank account (PSD2).',
+  'Bankbetaling oppdatert': 'Bank payment updated',
+  'Når en PSD2-betaling eller lønnsutbetaling endrer status i banken.':
+    'When a PSD2 payment or payroll payout changes status at the bank.',
+  'Banksamtykke utløper': 'Bank consent expiring',
+  'Når et PSD2-banksamtykke nærmer seg utløp eller er utløpt.':
+    'When a PSD2 bank consent is expiring soon or has expired.',
   'Test-hendelse': 'Test event',
   'I kø': 'Queued',
   'Ingen leveringer': 'No deliveries',
@@ -2670,10 +3268,18 @@ const EXACT: Record<string, string> = {
 
   // /nytt-selskap/ & /organisasjon/: Private individual without orgnr
   'Type regnskap': 'Accounting type',
+  'Selskap eller privatperson': 'Company or individual',
+  'Sett opp for et selskap med organisasjonsnummer, eller som privatperson uten firma for å sende faktura.':
+    'Set up for a company with an organisation number, or as a private individual without a company to send invoices.',
+  'Du fører ingen regnskap ennå. Å sette opp ett tar et minutt, både for selskaper med organisasjonsnummer og for privatpersoner uten firma som skal sende faktura.':
+    'You have no books yet. Setting one up takes a minute, both for companies with an organisation number and for private individuals without a company who need to send invoices.',
+  'Har du ikke firma eller organisasjonsnummer?': 'No company or organisation number?',
+  'Sett opp som privatperson uten org.nr.': 'Set up as a private individual without org. no.',
+  'Lag første faktura': 'Create first invoice',
   'Selskap (med org.nr.)': 'Company (with org. no.)',
   'Privatperson uten organisasjonsnummer': 'Private individual without an organisation number',
-  'For deg som fakturerer grunnleie, festeavgift, privat utleie eller enkeltstående oppdrag uten enkeltpersonforetak eller selskap. MVA, EHF og offentlige innleveringer er slått av, og du kan legge til organisasjonsnummer senere hvis du registrerer foretak.':
-    'For invoicing ground leases, private rent, or occasional assignments without a sole proprietorship or company. VAT, EHF, and government filings are turned off, and you can add an organisation number later if you register a business.',
+  'For deg som fakturerer grunnleie, festeavgift, privat utleie eller enkeltstående oppdrag uten enkeltpersonforetak eller selskap. Fakturaene viser navnet og adressen din i stedet for organisasjonsnummer, og personnummer trengs ikke. MVA, EHF og offentlige innleveringer er slått av, og du kan legge til organisasjonsnummer senere hvis du registrerer foretak.':
+    'For invoicing ground leases, private rent, or occasional assignments without a sole proprietorship or company. Your invoices show your name and address instead of an organisation number, and no national ID number is needed. VAT, EHF, and government filings are turned off, and you can add an organisation number later if you register a business.',
   'Ola Nordmann': 'Alex Smith',
   'Navnet som skal stå som selger på fakturaene.':
     'The name that will appear as seller on your invoices.',
@@ -2764,6 +3370,9 @@ const EXACT: Record<string, string> = {
   'Gi fra deg tilgangen til dette regnskapet? Du kommer ikke inn i det igjen uten en ny invitasjon.':
     'Give up your access to these books? You will not be able to enter them again without a new invitation.',
   'Fikk ikke hentet tilkoblede e-postbokser.': 'Could not load connected mailboxes.',
+  'Navn kan ikke være tomt.': 'Name cannot be empty.',
+  'Fyll inn e-postadresse, IMAP-tjener og passord før du kobler til.':
+    'Enter email address, IMAP server, and password before connecting.',
 
   // --- Route help fallback & Kontohjelp drawer helpers (lib/kontohjelp.ts) ---
   'Her ser du årets tall, bankbeholdning, neste frister og snarveier til alle sidene i Myntos.':
@@ -2870,6 +3479,602 @@ const EXACT: Record<string, string> = {
   'mat på jobb': 'meals at work',
   'over 30000': 'over NOK 30,000',
   'betale mva': 'pay VAT',
+
+  // --- PSD2 status indicators on /klienter/, /organisasjon/, and /drift/ ---
+  '1 bankkonto (PSD2)': '1 bank account (PSD2)',
+  'Banksamtykke utløpt': 'Bank consent expired',
+  'Banksamtykke utløper snart': 'Bank consent expiring soon',
+  'Banksamtykke venter': 'Bank consent pending',
+  '1 betaling venter på BankID': '1 payment awaiting BankID',
+  'Bankkobling (PSD2) · utløpt': 'Bank connection (PSD2) · expired',
+  'Bankkobling (PSD2) · utløper snart': 'Bank connection (PSD2) · expiring soon',
+  'Bedrifter godkjent (onboarding)': 'Companies approved (onboarding)',
+  'Aktive samtykker og kontoer': 'Active consents and accounts',
+  'Betalinger (siste 30 dager)': 'Payments (last 30 days)',
+  'Ventende betalinger nå': 'Pending payments now',
+  'Innkommende ZTL-webhooks (siste 24 t)': 'Inbound ZTL webhooks (last 24 h)',
+
+  // --- /organisasjon/#oppsett guided setup checklist ---
+  'Fremdrift i oppsett for selskapet': 'Company setup progress',
+  'Bare eiere og administratorer kan fullføre oppsettet for selskapet. Listen under viser hva som er på plass og hva som gjenstår.':
+    'Only owners and administrators can complete company setup. The list below shows what is in place and what remains.',
+  'Alt grunnleggende oppsett er på plass for dette selskapet.':
+    'All core setup is complete for this company.',
+  'Hoppet over': 'Skipped',
+  'Vis i varsel igjen': 'Show in badge again',
+  'Vi fikk ikke hentet oppsettsstatus for selskapet.':
+    'Could not load the setup status for the company.',
+  'Legg til bankkonto': 'Add bank account',
+  'Registrer minst ett kontonummer for selskapet slik at du kan sende fakturaer og avstemme bankbevegelser.':
+    'Register at least one bank account number for the company so you can issue invoices and reconcile bank transactions.',
+  'Administrer kontoer': 'Manage accounts',
+  'Legg til kontonummer': 'Add account number',
+  'Gateadresse, postnummer og poststed må stå på alle fakturaer og brukes ved registrering for e-faktura.':
+    'Street address, postal code, and city must appear on all invoices and are used when registering for e-invoicing.',
+  'Se adresse': 'View address',
+  'Legg til adresse': 'Add address',
+  'Legg til firmalogo': 'Add company logo',
+  'Last opp logoen til selskapet så den vises på fakturaer, tilbud og i selskapsvelgeren.':
+    'Upload the company logo so it appears on invoices, quotes, and in the company switcher.',
+  'Administrer firmalogo': 'Manage company logo',
+  'Krever betalt plan': 'Requires paid plan',
+  'Ikke inkludert i gratis prøveperiode.': 'Not included in the free trial.',
+  'Les mer her': 'Read more here',
+  'Koble selskapets bankkontoer direkte for automatisk kontoutskrift, sanntidssaldo og direkte betalinger med BankID. Dette koster oss et fast månedsgebyr per tilkoblet selskap, men du kan alltid laste opp kontoutskrifter manuelt (camt.053) gratis.':
+    'Connect the company bank accounts directly for automatic statements, real-time balances, and direct BankID payments. This costs us a fixed monthly fee per connected company, but you can always upload bank statements manually (camt.053) for free.',
+  'Bekreft selskapet i Altinn': 'Verify the company in Altinn',
+  'Vis gjennom ID-porten eller Altinn at du kan opptre for selskapet. Kreves for å aktivere e-faktura (EHF).':
+    'Prove via ID-porten or Altinn that you may act for the company. Required to enable e-invoicing (EHF).',
+  'Registrer selskapet på Peppol for å sende og eventuelt motta e-faktura (EHF) direkte i Myntos.':
+    'Register the company on Peppol to send and optionally receive e-invoices (EHF) directly in Myntos.',
+  'Aktiv for sending av EHF. Mottak kan slås på når du vil.':
+    'Active for sending EHF. Receiving can be turned on whenever you like.',
+  'Administrer e-faktura': 'Manage e-invoicing',
+  'Aktiver e-faktura': 'Enable e-invoicing',
+  'Koble til Altinn (systembruker)': 'Connect to Altinn (system user)',
+  'Gi Myntos tilgang i Altinn for elektronisk skattekort, frister, meldinger fra Skatteetaten, a-melding, RF-1086 og årsregnskap.':
+    'Grant Myntos access in Altinn for electronic tax cards, deadlines, Skatteetaten notices, A-melding, RF-1086, and annual accounts.',
+  'Forespørselen venter på godkjenning i Altinn.':
+    'The request is waiting for approval in Altinn.',
+  'Administrer Altinn': 'Manage Altinn',
+  'Fullfør i Altinn': 'Complete in Altinn',
+  'Koble til Altinn': 'Connect to Altinn',
+  'Koble selskapets bankkontoer direkte for automatisk kontoutskrift, sanntidssaldo og direkte betalinger med BankID.':
+    'Connect the company bank accounts directly for automatic statements, real-time balances, and direct BankID payments.',
+  'Banksamtykket utløper snart og bør fornyes med BankID.':
+    'The bank consent is expiring soon and should be renewed with BankID.',
+  'Banksamtykket venter på godkjenning med BankID.':
+    'The bank consent is waiting for BankID approval.',
+  'Banksamtykket er utløpt og må fornyes med BankID.':
+    'The bank consent has expired and must be renewed with BankID.',
+  'Selskapsgodkjenningen er ferdig. Opprett banksamtykke med BankID for å koble til kontoene.':
+    'Company approval is complete. Create a bank consent with BankID to connect your accounts.',
+  'Selskapsgodkjenningen er påbegynt. Fullfør signeringen for å koble til banken.':
+    'Company approval has been started. Finish signing to connect your bank.',
+  'Administrer bankintegrasjon': 'Manage bank integration',
+  'Fullfør bankintegrasjon': 'Finish bank integration',
+  'Forny bankintegrasjon': 'Renew bank integration',
+  'Koble til bank': 'Connect bank',
+  'Sett opp bankintegrasjon': 'Set up bank integration',
+
+  // --- /organisasjon/#tilkoblinger & #bankintegrasjon ---
+  Tilkoblinger: 'Connections',
+  'Koble selskapets bankkontoer til Myntos for sanntidssaldo og automatisk kontoutskriftssynk. Godkjennes direkte med BankID i banken.':
+    'Connect your company bank accounts to Myntos for real-time balances and automatic statement sync. Approved directly with BankID at your bank.',
+  'Vil du også sende betalinger direkte fra Myntos? Det aktiverer du i neste steg etter at banken er koblet til.':
+    'Want to send payments directly from Myntos too? You can enable that in the next step after connecting your bank.',
+  'Selskapsgodkjenning hos ZTL er allerede påbegynt for dette organisasjonsnummeret. Fullfør oppsettet hos ZTL for å koble til selskapets bankkontoer og betalinger.':
+    'Company approval at ZTL has already been started for this organisation number. Complete setup at ZTL to connect your company bank accounts and payments.',
+  'Når selskapsgodkjenningen er fullført, kobler du til bankkontoen med BankID her i Myntos. Trenger du hjelp, kontakt kontakt@myntos.no.':
+    'Once company approval is complete, connect your bank account with BankID right here in Myntos. Need help? Contact kontakt@myntos.no.',
+  'Koble selskapets bankkontoer direkte til Myntos for sanntidssaldo, automatisk transaksjonssynkronisering til bankavstemming og direkte betalinger med BankID.':
+    'Connect the company bank accounts directly to Myntos for real-time balances, automatic transaction sync into bank reconciliation, and direct payments with BankID.',
+  'Bare eiere og administratorer kan sette opp eller endre bankintegrasjon for selskapet.':
+    'Only owners and administrators can set up or change bank integration for this company.',
+  'Kun kontoutskrifter og saldo': 'Bank feeds and balances only',
+  'Start oppsett hos ZTL ↗': 'Start setup at ZTL ↗',
+  'Fortsett oppsett hos ZTL ↗': 'Continue setup at ZTL ↗',
+  'Åpne signering hos ZTL ↗': 'Open signing at ZTL ↗',
+  'Selskapsgodkjenningen hos ZTL er startet. Fullfør kundekontroll og BankID-signering, og oppdater status.':
+    'Company approval at ZTL has started. Complete KYC and BankID signing, then refresh status.',
+  'Vil du også betale fra Myntos?': 'Want to pay directly from Myntos too?',
+  'Aktiver direkte betaling av faktura, lønn og MVA. Eksisterende bankkoblinger og kontoer beholdes. Krever engangs kundekontroll hos vår betalingspartner ZTL (åpnes eksternt).':
+    'Enable direct payment of invoices, payroll, and VAT. Existing bank connections and accounts are kept. Requires one-time KYC approval at our payment partner ZTL (opens externally).',
+  'Direkte betalinger (pågår)': 'Direct payments (in progress)',
+  'Fullfør kundekontroll og BankID-signering hos ZTL. Kontoutskrifter og saldo fungerer som normalt i mellomtiden.':
+    'Complete KYC and BankID signing at ZTL. Bank feeds and balances continue working normally in the meantime.',
+  'Full bankintegrasjon': 'Full bank integration',
+  'Kontoutskrifter og saldo er aktivert. Koble til bankkontoen med BankID under.':
+    'Bank feeds and balances are enabled. Connect your bank account with BankID below.',
+  'Kontoutskrifter og saldo er klart. Trykk «Koble til bank» for å koble til selskapets bankkonto med BankID.':
+    'Bank feeds and balances are ready. Click "Connect bank" to link your company bank account with BankID.',
+  'Full bankintegrasjon er klar. Trykk «Koble til bank» for å koble til selskapets bankkonto med BankID.':
+    'Full bank integration is ready. Click "Connect bank" to link your company bank account with BankID.',
+  'Bankintegrasjonen er aktiv med sanntidssaldo og automatisk kontoutskriftssynk.':
+    'Bank integration is active with real-time balances and automatic statement sync.',
+  'Selskapet er koblet til med kun kontoutskrifter og saldo. Start oppsett hos vår betalingspartner ZTL for å betale faktura, lønn og MVA direkte fra Myntos.':
+    'The company is connected for bank feeds and balances only. Start setup at our payment partner ZTL to pay invoices, payroll, and VAT directly from Myntos.',
+  'Selskapsgodkjenning startet. Åpner ZTL i ny fane …':
+    'Company approval started. Opening ZTL in a new tab …',
+  'Selskapsgodkjenning startet. Sender deg videre til ZTL …':
+    'Company approval started. Redirecting you to ZTL …',
+  'Aktivering av utenlandsbetalinger er startet. Sender deg videre til ZTL …':
+    'Enablement of international payments has started. Redirecting you to ZTL …',
+  'Åpne signering ↗': 'Open signing ↗',
+  'Koble til bank med BankID': 'Connect bank with BankID',
+  'Samtykket er personlig, gjelder per bank og organisasjonsnummer, og varer normalt i 180 dager. Når samtykket er gyldig, hentes autoriserte kontoer automatisk.':
+    'Consent is personal, applies per bank and organisation number, and normally lasts 180 days. Once valid, authorised accounts are fetched automatically.',
+  Bankland: 'Bank country',
+  'Danmark (DK)': 'Denmark (DK)',
+  'Sverige (SE)': 'Sweden (SE)',
+  'Henter støttede banker …': 'Loading supported banks …',
+  Bankgren: 'Bank branch',
+  'Bruker-ID i banken': 'Bank user ID',
+  'Hvor finner jeg denne?': 'Where do I find this?',
+  'F.eks. fødselsnummer eller bankens bruker-ID':
+    'E.g. national ID number or bank user ID',
+  'Fødselsnummer (11 siffer)': 'National ID number (11 digits)',
+  '11 siffer uten mellomrom': '11 digits without spaces',
+  'Slik kobler du til privatkonto i DNB (ENK)':
+    'How to connect a personal account in DNB (ENK)',
+  'For privatkonto brukt i enkeltpersonforetak (ENK) bruker du ditt 11-sifrede fødselsnummer uten mellomrom.':
+    'For a personal account used in a sole proprietorship (ENK), enter your 11-digit national ID number without spaces.',
+  'Skriv inn ditt 11-sifrede fødselsnummer uten mellomrom.':
+    'Enter your 11-digit national ID number without spaces.',
+  'Har du bedriftskonto i DNB Bedrift, velg «Bedriftskonto (BUSINESS)» og bruk din 7-tegns bruker-ID (f.eks. TB12345).':
+    'If you have a DNB Business account, choose "Business account (BUSINESS)" and use your 7-character user ID (e.g. TB12345).',
+  'Bruker-ID i DNB Bedrift': 'DNB Business user ID',
+  'F.eks. TB12345 eller TX12345': 'E.g. TB12345 or TX12345',
+  'Slik finner du bruker-ID i DNB Bedrift': 'How to find your DNB Business user ID',
+  'DNB Bedrift bruker en 7-tegns bruker-ID (2 bokstaver og 5 siffer, f.eks. TB12345 eller TX12345), ikke fødselsnummer.':
+    'DNB Business uses a 7-character user ID (2 letters and 5 digits, e.g. TB12345 or TX12345), not your national ID number.',
+  'Logg inn på dnb.no med BankID og gå til Nettbank Bedrift.':
+    'Sign in to dnb.no with BankID and open Nettbank Bedrift.',
+  'Din bruker-ID (2 bokstaver og 5 siffer) står under navnet ditt på forsiden eller i brukermenyen.':
+    'Your user ID (2 letters and 5 digits) appears under your name on the start page or in the user menu.',
+  'Skriv den inn over (små eller store bokstaver går fint) og trykk «Start bankkobling».':
+    'Enter it above (uppercase or lowercase both work) and click "Start bank connection".',
+  'Bruker-ID i Danske Bank District': 'Danske Bank District user ID',
+  'F.eks. 222222 eller 2A2222': 'E.g. 222222 or 2A2222',
+  'Slik finner du bruker-ID i Danske Bank District':
+    'How to find your Danske Bank District user ID',
+  'Danske Bank District bruker en egen 6-tegns bruker-ID (vanligvis 6 siffer, eller 5 siffer og 1 bokstav).':
+    'Danske Bank District uses a dedicated 6-character user ID (typically 6 digits, or 5 digits and 1 letter).',
+  'Logg inn i Danske Bank District og gå til Brukeradministrasjon, eller sjekk velkomstbrevet for District og e-SafeID.':
+    'Sign in to Danske Bank District and open User administration, or check your welcome letter for District and e-SafeID.',
+  'Skriv inn bruker-ID-en i feltet over og fullfør godkjenningen med BankID.':
+    'Enter the user ID in the field above and complete approval with BankID.',
+  'Bruker-ID i Danske Bank (eBanking)': 'Danske Bank user ID (eBanking)',
+  'Fødselsnummer (11 siffer) eller bruker-ID': 'National ID (11 digits) or user ID',
+  'Slik finner du bruker-ID i Danske Bank': 'How to find your Danske Bank user ID',
+  'For Danske Bank Business eBanking bruker du normalt ditt 11-sifrede fødselsnummer (uten mellomrom) eller bruker-ID fra eBanking.':
+    'For Danske Bank Business eBanking, normally enter your 11-digit national ID number (without spaces) or your eBanking user ID.',
+  'Prøv først med ditt 11-sifrede fødselsnummer uten mellomrom.':
+    'Try your 11-digit national ID number without spaces first.',
+  'Bruker selskapet Danske Bank District i stedet, bytt «Bankgren» til District og bruk din 6-tegns District bruker-ID.':
+    'If the company uses Danske Bank District instead, switch "Bank branch" to District and use your 6-character District user ID.',
+  'Fødselsnummer eller Nordea bruker-ID': 'National ID or Nordea user ID',
+  '11 siffer (fødselsnummer)': '11 digits (national ID)',
+  'Slik finner du bruker-ID i Nordea': 'How to find your Nordea user ID',
+  'I Nordea Business bruker du normalt ditt 11-sifrede fødselsnummer uten mellomrom. Større avtaler i Nordea Corporate Netbank kan bruke egen bruker-ID.':
+    'In Nordea Business, normally enter your 11-digit national ID number without spaces. Larger agreements in Nordea Corporate Netbank may use a dedicated user ID.',
+  'For vanlig Nordea Business: skriv inn ditt 11-sifrede fødselsnummer uten mellomrom.':
+    'For standard Nordea Business: enter your 11-digit national ID number without spaces.',
+  'For Nordea Corporate Netbank: logg inn i Corporate Netbank og hent din bruker-ID fra brukerprofilen.':
+    'For Nordea Corporate Netbank: sign in to Corporate Netbank and copy your user ID from your user profile.',
+  'Slik kobler du til med fødselsnummer': 'How to connect with your national ID number',
+  'De fleste norske banker (blant annet SpareBank 1, Eika, Handelsbanken, BN Bank og lokalbanker) bruker ditt 11-sifrede fødselsnummer ved PSD2-samtykke.':
+    'Most Norwegian banks (including SpareBank 1, Eika, Handelsbanken, BN Bank, and local savings banks) use your 11-digit national ID number for PSD2 consent.',
+  'Personen må ha kontotilgang i bedriftsnettbanken, og banken må ha åpnet kontoen for Open Banking (PSD2).':
+    'The person must have account access in corporate online banking, and the bank must have Open Banking (PSD2) enabled on the agreement.',
+  'Godkjenn samtykket med BankID når bankens side åpnes.':
+    'Approve the consent with BankID when your bank page opens.',
+  'Bruker-ID eller personnummer i banken': 'Bank user ID or personal ID number',
+  'Slik finner du bruker-ID i banken': 'How to find your bank user ID',
+  'Oppgi bruker-ID-en, e-postadressen eller personnummeret du bruker for å logge inn på bedriftens konto i valgt bank.':
+    'Enter the user ID, email address, or personal ID number you use to sign in to the company account at the selected bank.',
+  'Sjekk innloggings-ID eller brukerprofil i nettbanken for valgt bank.':
+    'Check your login ID or user profile in online banking for the selected bank.',
+  'Skriv inn bruker-ID-en over uten mellomrom og fullfør godkjenningen i banken.':
+    'Enter the user ID above without spaces and complete approval at your bank.',
+  'DNB Bedrift krever din 7-tegns bruker-ID (2 bokstaver og 5 siffer, f.eks. TB12345 eller TX12345), ikke fødselsnummer.':
+    'DNB Business requires your 7-character corporate user ID (2 letters and 5 digits, e.g. TB12345 or TX12345), not your national ID number.',
+  Kontotype: 'Account type',
+  'Bedriftskonto (BUSINESS)': 'Business account (BUSINESS)',
+  'Privatkonto for ENK (PRIVATE)': 'Personal account for sole proprietor (PRIVATE)',
+  'Knytt til registrert bankkonto (valgfritt)': 'Link to registered bank account (optional)',
+  'Alle registrerte kontoer': 'All registered accounts',
+  Gyldighetstid: 'Validity period',
+  '180 dager (anbefalt PSD2 RTS)': '180 days (recommended PSD2 RTS)',
+  'Start bankkobling': 'Start bank connection',
+  'Skann QR-koden med bankappen for å fullføre godkjenning:':
+    'Scan the QR code with your banking app to complete approval:',
+  'Avansert: samtykker, kontoer, gebyravtale og direkte betalinger':
+    'Advanced: consents, accounts, fee agreement, and direct payments',
+  Tilkoblingsmodus: 'Connection mode',
+  'Kun kontoinformasjon (AIS)': 'Account information only (AIS)',
+  'Henter kun sanntidssaldo og automatiske kontoutskrifter til bankavstemming, uten direkte bankbetalinger. Standard er av (full bankintegrasjon med både kontoutskrifter og direkte BankID-betalinger).':
+    'Fetches only real-time balances and automatic bank statements for bank reconciliation, without direct bank payments. Off by default (full bank integration with both statements and direct BankID payments).',
+  'Aktiver kun kontoinformasjon (AIS)': 'Enable account information only (AIS)',
+  'Oppgrader til full bankintegrasjon': 'Upgrade to full bank integration',
+  'Full bankintegrasjon (kontoinformasjon og direkte betalinger) er aktiv for dette selskapet.':
+    'Full bank integration (account information and direct payments) is active for this company.',
+  'Oppgradering starter selskapsgodkjenning med BankID for å slå på direkte bankbetalinger.':
+    'Upgrading starts company approval with BankID to enable direct bank payments.',
+  'Selskapet bruker kun kontoinformasjon (AIS). Fjern avkrysningen over hvis du vil oppgradere til full bankintegrasjon med direkte betalinger.':
+    'The company uses account information only (AIS). Uncheck the box above if you want to upgrade to full bank integration with direct payments.',
+  'Med kun kontoinformasjon (AIS) aktiveres selskapet med en gang uten egen betalingsavtale.':
+    'With account information only (AIS), the company is activated immediately without a separate payment agreement.',
+  'Kun kontoinformasjon (AIS) er aktivert. Koble til banken med BankID under.':
+    'Account information only (AIS) is enabled. Connect your bank with BankID below.',
+  'Banksamtykker (BankID)': 'Bank consents (BankID)',
+  'Forny samtykker og styr automatisk kontoutskriftssynk.':
+    'Renew consents and control automatic bank statement sync.',
+  'Ingen aktive': 'None active',
+  '1 aktivt': '1 active',
+  'Nytt banksamtykke': 'New bank consent',
+  'Ingen aktive bankkoblinger ennå. I mellomtiden kan du importere':
+    'No active bank connections yet. In the meantime you can import',
+  'camt.053-kontoutskrifter': 'camt.053 bank statements',
+  'og OCR/camt.054-filer manuelt.': 'and OCR/camt.054 files manually.',
+  'Tilkoblede bankkontoer og transaksjonssynk': 'Connected bank accounts and transaction sync',
+  'Registrer kontoer i selskapet og hent bokførte bevegelser.':
+    'Register accounts in the company and fetch booked transactions.',
+  'Ingen kontoer': 'No accounts',
+  '1 tilkoblet bankkonto': '1 connected bank account',
+  '1 konto': '1 account',
+  '1 ikke registrert': '1 not registered',
+  'Hent sanntidssaldo (bokført og disponibel) og synkroniser bokførte bevegelser rett inn i':
+    'Fetch real-time balances (booked and available) and sync booked transactions straight into',
+  'uten duplikater.': 'without duplicates.',
+  'Hent kontoer fra bank': 'Fetch accounts from bank',
+  'Synkroniser fra dato (valgfritt)': 'Sync from date (optional)',
+  'Synkroniser til dato (valgfritt)': 'Sync to date (optional)',
+  'Ingen tilkoblede kontoer funnet ennå. Fullfør banksamtykke over og trykk «Oppdater status» på samtykket for å hente kontoene.':
+    'No connected accounts found yet. Complete bank consent above and click "Refresh status" on the consent to fetch accounts.',
+  'Priser og gebyravtale for bankbetalinger': 'Pricing and fee agreement for bank payments',
+  'Priser per betaling, påløpte gebyrer og godkjenning av vilkår.':
+    'Per-payment prices, accrued fees, and terms acceptance.',
+  'Priser per gjennomført betaling': 'Prices per completed payment',
+  'Avbrutte, avviste eller ufullførte betalinger koster 0 kr.':
+    'Cancelled, rejected, or unexecuted payments cost NOK 0.',
+  'Fakturering og påløpt beløp': 'Invoicing and accrued amount',
+  'Gebyrer samles opp fra måned til måned og faktureres først når ufakturert beløp når 100,00 kr (eks. mva).':
+    'Fees roll over from month to month and are invoiced only once the unbilled total reaches NOK 100.00 (excl. VAT).',
+  'Godkjenn gebyravtale': 'Accept fee agreement',
+  'Aktiv gebyravtale': 'Active fee agreement',
+  Gebyravtale: 'Fee agreement',
+  'Utgående bankbetalinger faktureres etterskuddsvis per gjennomført transaksjon. Påløpte gebyrer samles opp fra måned til måned og faktureres månedlig først når samlet beløp når 100,00 kr (eks. mva).':
+    'Outgoing bank payments are billed in arrears per completed transaction. Accrued fees roll over from month to month and are invoiced monthly only once the total reaches NOK 100.00 (excl. VAT).',
+  'Ikke godkjent': 'Not accepted',
+  'Valgfritt i sandbox': 'Optional in sandbox',
+  'Må godtas på nytt': 'Needs re-acceptance',
+  'Innenlands betaling': 'Domestic payment',
+  'eks. mva per gjennomført betaling': 'excl. VAT per completed payment',
+  'Innenlands lønn': 'Domestic payroll',
+  'eks. mva per lønnstransaksjon': 'excl. VAT per salary transaction',
+  Utenlandsbetaling: 'International payment',
+  'per gjennomført betaling': 'per completed payment',
+  'Påløpt ufakturert: 0,00 kr av 100,00 kr (eks. mva)':
+    'Accrued unbilled: NOK 0.00 of NOK 100.00 (excl. VAT)',
+  'Påløpte betalingsgebyrer mot månedlig faktureringsterskel':
+    'Accrued payment fees toward monthly invoicing threshold',
+  'Faktura-e-post (valgfritt)': 'Billing email (optional)',
+  'Standard e-post fra selskapet eller abonnementet':
+    'Default email from the company or subscription',
+  'Jeg bekrefter at jeg har fullmakt til å binde selskapet, og godtar at gjennomførte bankbetalinger faktureres med 2,50 kr per innenlands betaling, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utenlandsbetaling (eks. mva), samlet månedlig når beløpet når 100 kr.':
+    'I confirm I am authorised to bind the company and agree that completed bank payments are billed at NOK 2.50 per domestic payment, NOK 5.00 per domestic salary transaction, and NOK 0 for international payments (excl. VAT), invoiced monthly once accrued fees reach NOK 100.',
+  'Godta betalingsgebyrer': 'Accept payment fees',
+  'Trekk tilbake gebyravtale': 'Revoke fee agreement',
+  'Hvis du trekker tilbake gebyravtalen, blokkeres nye utgående bankbetalinger til en eier godtar vilkårene på nytt. Allerede påløpte gebyrer påvirkes ikke.':
+    'Revoking the fee agreement blocks new outgoing bank payments until an owner accepts the terms again. Already accrued fees are unaffected.',
+  'Bekreft tilbaketrekking': 'Confirm revocation',
+  'Siste registrerte transaksjonsgebyrer': 'Recent recorded transaction fees',
+  'Direkte bankbetaling': 'Direct bank payment',
+  'Opprett manuelle betalinger og godkjenn ventende betalinger med BankID.':
+    'Create manual payments and approve pending payments with BankID.',
+  'Ingen ventende': 'None pending',
+  'Kun lesetilgang': 'Read-only',
+  '1 betaling': '1 payment',
+  'Opprett ny betaling': 'Create new payment',
+  'Selskapet bruker kun kontoinformasjon (AIS). Fjern avkrysningen for «Kun kontoinformasjon (AIS)» og oppgrader til full bankintegrasjon for å sende direkte bankbetalinger.':
+    'The company uses account information only (AIS). Uncheck "Account information only (AIS)" and upgrade to full bank integration to send direct bank payments.',
+  'Opprett innenlandsbetalinger, betalingskurver, utenlandsbetalinger med valutakurs eller lønnsutbetalinger direkte mot banken. Opprettelse og BankID-godkjenning er to separate steg, slik at avbrutt signering eller to-personers godkjenning alltid kan gjenopptas her.':
+    'Create domestic payments, payment baskets, cross-border FX payments, or payroll directly with your bank. Creation and BankID approval are separate steps so interrupted signing or four-eyes approval can always be resumed here.',
+  'Godta gebyravtalen i «Priser og gebyravtale for bankbetalinger» over før du sender utgående betalinger.':
+    'Accept the fee agreement under "Pricing and fee agreement for bank payments" above before sending outgoing payments.',
+  'Gå til gebyravtale': 'Go to fee agreement',
+  'Betal fra tilkoblet bankkonto': 'Pay from connected bank account',
+  'Ingen aktiv konto ennå': 'No active account yet',
+  'Betalingstype for bankbetaling': 'Bank payment type',
+  'Innenlands / kurv': 'Domestic / basket',
+  'Utland / valuta': 'International / FX',
+  Lønnsutbetaling: 'Payroll payment',
+  'Send godkjent bunt': 'Send approved batch',
+  'F.eks. Leverandør AS': 'E.g. Supplier Ltd',
+  'Kontonummer (11 sifre eller IBAN)': 'Account number (11 digits or IBAN)',
+  'Faktura 1042': 'Invoice 1042',
+  'Legg til i kurv': 'Add to basket',
+  'Opprett betaling i bank': 'Create payment in bank',
+  'Internasjonal betalingstjeneste er stengt fredag kl. 23:00 til mandag kl. 08:00. SPOT-betalinger etter fredag kl. 16:00 utføres mandag. Ved valutaveksling inngås bindende valutakursavtale med tidsbegrenset kurs og kanselleringsgebyr ved avbrudd.':
+    'International payments are closed from Friday 23:00 to Monday 08:00. SPOT payments after Friday 16:00 execute on Monday. Currency conversion enters a binding FX contract with a time-limited quote and cancellation fee on break.',
+  'F.eks. Example GmbH': 'E.g. Example GmbH',
+  'Mottakerland (ISO-2)': 'Recipient country (ISO-2)',
+  'Tyskland (DE)': 'Germany (DE)',
+  'Storbritannia (GB)': 'United Kingdom (GB)',
+  'USA (US)': 'United States (US)',
+  'IBAN eller kontonummer': 'IBAN or account number',
+  DE89370400440532013000: 'DE89370400440532013000',
+  'BIC/SWIFT': 'BIC/SWIFT',
+  COBADEFFXXX: 'COBADEFFXXX',
+  'Beløp i mottakervaluta': 'Amount in recipient currency',
+  'Forfallsdato (SPOT eller termin FWD)': 'Due date (SPOT or forward FWD)',
+  'Melding til mottaker': 'Message to recipient',
+  'Invoice 2026-88': 'Invoice 2026-88',
+  'Mottakers gateadresse': 'Recipient street address',
+  Hauptstrasse: 'Hauptstrasse',
+  'Postnummer og by': 'Postal code and city',
+  '10115 Berlin': '10115 Berlin',
+  'Hent kurs og opprett utenlandsbetaling': 'Get FX quote & create international payment',
+  'Lønn med utbetaling i dag må opprettes før kl. 11:00 (krediteres ca. kl. 15:30). Lønn opprettet før kl. 23:59 med forfall i morgen krediteres normalt kl. 09:30–10:00. Norske og utenlandske lønnsutbetalinger splittes automatisk i to separate BankID-signeringer.':
+    'Same-day payroll must be created before 11:00 (credited around 15:30). Payroll created before 23:59 for tomorrow is normally credited between 09:30 and 10:00. Norwegian and international salaries are split automatically into two separate BankID approvals.',
+  Utbetalingsdato: 'Payout date',
+  'Ansatt navn': 'Employee name',
+  'Kontonummer / IBAN': 'Account number / IBAN',
+  'Opprett lønnsutbetaling': 'Create payroll payment',
+  'Velg godkjent betalingsbunt': 'Select approved payment batch',
+  'Ingen godkjente betalingsbunter': 'No approved payment batches',
+  'Send betalingsbunt til bank': 'Send payment batch to bank',
+  'Opprettede bankbetalinger': 'Created bank payments',
+  'Jeg bekrefter at jeg inngår en bindende valutakursavtale og er kjent med at kansellering kan medføre kanselleringsgebyr.':
+    'I confirm that I am entering a binding FX rate agreement and understand that cancellation may incur a cancellation fee.',
+  'Godkjenn valgte i bank (BankID)': 'Approve selected in bank (BankID)',
+  'Ingen direkte bankbetalinger opprettet ennå.': 'No direct bank payments created yet.',
+  'Selskapsgodkjenning og avslutning': 'Company approval and cancellation',
+  'Status hos betalingspartner, utenlandsbetalinger og avslutning.':
+    'Status with payment partner, international payments, and cancellation.',
+  'Ikke startet': 'Not started',
+  'Sandbox-testvalg (kun i testmiljø)': 'Sandbox test options (test environment only)',
+  'Bruk reserverte testnumre for forutsigbart utfall (111111111 = Accepted, 222222222 = ManualHandling, 333333333 = Rejected) eller et gyldig Tenor-organisasjonsnummer.':
+    'Use reserved test numbers for a deterministic outcome (111111111 = Accepted, 222222222 = ManualHandling, 333333333 = Rejected) or a valid Tenor organisation number.',
+  'Test-land': 'Test country',
+  'Overstyr organisasjonsnummer i sandbox (valgfritt)':
+    'Override organisation number in sandbox (optional)',
+  'F.eks. 111111111 eller Tenor-orgnr': 'E.g. 111111111 or Tenor org. no.',
+  'Oppdater godkjenningsstatus': 'Refresh approval status',
+  'Avbryt godkjenning': 'Cancel approval',
+  'Aktiver utenlandsbetalinger': 'Enable international payments',
+  'Avslutt bankintegrasjon': 'Cancel bank integration',
+  'Avslutning stopper bankintegrasjonen for dette selskapet og tilbakekaller alle aktive banksamtykker lokalt. Du kan starte på nytt senere ved behov.':
+    'Cancelling stops bank integration for this company and revokes all active bank consents locally. You can start again later if needed.',
+  'Bekreft avslutning': 'Confirm cancellation',
+  // Dynamic runtime strings from org_bank_integration.ts
+  Sandbox: 'Sandbox',
+  Tilkoblet: 'Connected',
+  'Utløper snart': 'Expiring soon',
+  'Klar for bankkobling': 'Ready to connect',
+  'Venter på BankID': 'Waiting for BankID',
+  Tilbakekalt: 'Revoked',
+  'Manuell gjennomgang': 'Manual review',
+  'Til manuell gjennomgang': 'Pending manual review',
+  'Avvist / avbrutt': 'Rejected / cancelled',
+  'Klar for godkjenning': 'Ready for approval',
+  'Klar for BankID-godkjenning': 'Ready for BankID approval',
+  'Venter på 2. godkjenner': 'Awaiting 2nd approver',
+  'Godkjent (BankID)': 'Approved (BankID)',
+  'Planlagt i bank': 'Scheduled in bank',
+  'Under behandling i bank': 'Processing in bank',
+  'Under behandling': 'Processing',
+  'Krever handling': 'Action required',
+  'Feilet ved opprettelse': 'Failed on creation',
+  Kansellert: 'Cancelled',
+  Innenlandsbetaling: 'Domestic payment',
+  'Manglende dekning på konto': 'Insufficient funds on account',
+  'Kansellert av bruker eller i nettbank': 'Cancelled by user or in online banking',
+  'Valutakurs utløpt før godkjenning': 'FX quote expired before approval',
+  'Avvist av banken': 'Rejected by the bank',
+  'Valutakursavtale bekreftet': 'FX rate agreement confirmed',
+  'Bankintegrasjonen er aktiv, men et banksamtykke utløper snart og bør fornyes med BankID.':
+    'Bank integration is active, but a bank consent is expiring soon and should be renewed with BankID.',
+  'Bankintegrasjonen er aktiv med sanntidssaldo og automatisk kontoutskriftssynk (kun kontoinformasjon).':
+    'Bank integration is active with real-time balances and automatic statement sync (account information only).',
+  'Bankintegrasjonen er aktiv med sanntidssaldo, automatisk kontoutskriftssynk og direkte BankID-betalinger.':
+    'Bank integration is active with real-time balances, automatic statement sync, and direct BankID payments.',
+  'Selskapet er godkjent for bankintegrasjon. Trykk «Bankintegrasjon» for å koble til selskapets bankkonto med BankID.':
+    'The company is approved for bank integration. Click "Bank integration" to connect the company bank account with BankID.',
+  'Selskapsgodkjenningen er startet. Fullfør signeringen med BankID og oppdater status for å koble til banken.':
+    'Company approval has been started. Complete signing with BankID and refresh status to connect your bank.',
+  'Automatisk bankintegrasjon krever et aktivt betalt abonnement. På gratisplanen og i prøveperiode kan du fortsatt bruke camt.053, OCR/camt.054 og pain.001 helt gratis.':
+    'Automatic bank integration requires an active paid subscription. On the free plan and during a free trial you can still use camt.053, OCR/camt.054, and pain.001 completely free.',
+  'Ingen banker lastet ennå': 'No banks loaded yet',
+  'Signer avtale': 'Sign agreement',
+  'Ingen aktive tilkoblede kontoer ennå': 'No active connected accounts yet',
+  'Registrer i selskapet': 'Register in company',
+  'Oppdater saldo': 'Refresh balance',
+  'Synkroniser til bankavstemming': 'Sync to bank reconciliation',
+  'Ingen godkjente betalingsbunter klare': 'No approved payment batches ready',
+  'Valutakurs utløpt – oppdater valutakurs før godkjenning':
+    'FX quote expired – refresh FX quote before approval',
+  'Klar for neste månedlige faktura': 'Ready for next monthly invoice',
+  'Aktiver et betalt abonnement under Planer før du kan godta gebyravtalen for bankbetalinger.':
+    'Activate a paid subscription under Plans before accepting the bank payment fee agreement.',
+  'Bare selskapets eier (faktureringstilgang) kan godta eller tilbakekalle gebyravtalen for bankbetalinger.':
+    'Only a company owner (billing permission) can accept or revoke the bank payment fee agreement.',
+  'Advarsel: beløpet overstiger disponibel saldo på konto.':
+    'Warning: the amount exceeds the available account balance.',
+  'Bokfør betaling': 'Post payment',
+  'Oppdater valutakurs': 'Refresh FX quote',
+  '2. godkjenning i bank (BankID)': '2nd approval in bank (BankID)',
+  'Godkjenn i bank (BankID)': 'Approve in bank (BankID)',
+  'Last ned betalingsbevis (PDF)': 'Download payment proof (PDF)',
+  'Laster ned PDF …': 'Downloading PDF …',
+  'Betalingsbevis (PDF) lastet ned.': 'Payment proof (PDF) downloaded.',
+  'Fikk ikke lastet ned betalingsbeviset (PDF).': 'Could not download the payment proof (PDF).',
+  'Arkiver i dokumentarkiv': 'Archive in document archive',
+  'Arkiverer …': 'Archiving …',
+  'Fikk ikke arkivert betalingsbeviset i dokumentarkivet.':
+    'Could not archive the payment proof in the document archive.',
+  'Avbryt betaling': 'Cancel payment',
+  'Automatisk synk': 'Auto-sync',
+  'Henter bokførte transaksjoner automatisk to ganger i døgnet (kl. 00:15 og 12:15).':
+    'Fetches booked transactions automatically twice a day (00:15 and 12:15 Oslo time).',
+  'Fullfør BankID i banken': 'Complete BankID in bank',
+  'Selskapet er allerede godkjent for bankintegrasjon.':
+    'The company is already approved for bank integration.',
+  'Selskapsgodkjenning startet. Åpner signering i ny fane …':
+    'Company approval started. Opening signing in a new tab …',
+  'Selskapsgodkjenning oppdatert.': 'Company approval updated.',
+  'Fikk ikke startet selskapsgodkjenning.': 'Could not start company approval.',
+  'Ingen selskapsgodkjenning registrert ennå.': 'No company approval registered yet.',
+  'Fikk ikke oppdatert status for bankintegrasjon.': 'Could not refresh bank integration status.',
+  'Selskapsgodkjenningen er avbrutt. Du kan starte på nytt ved behov.':
+    'Company approval has been cancelled. You can start again if needed.',
+  'Fikk ikke avbrutt selskapsgodkjenningen.': 'Could not cancel company approval.',
+  'Aktivering av utenlandsbetalinger er startet.':
+    'Enablement of international payments has started.',
+  'Fikk ikke startet aktivering av utenlandsbetalinger.':
+    'Could not start international payments enablement.',
+  'Avslutter …': 'Cancelling …',
+  'Bankintegrasjonen er avsluttet for selskapet.':
+    'Bank integration has been cancelled for this company.',
+  'Fikk ikke avsluttet bankintegrasjonen.': 'Could not cancel bank integration.',
+  'Velg bank og fyll inn bruker-ID i banken før du starter samtykke.':
+    'Choose a bank and enter your bank user ID before starting consent.',
+  'Starter samtykke …': 'Starting consent …',
+  'Fikk ikke startet bankkobling.': 'Could not start bank connection.',
+  'Fikk ikke oppdatert samtykkestatus.': 'Could not refresh consent status.',
+  'Banksamtykket er tilbakekalt.': 'The bank consent has been revoked.',
+  'Fikk ikke tilbakekalt samtykket.': 'Could not revoke the consent.',
+  'Automatisk synkronisering er skrudd på.': 'Automatic syncing is turned on.',
+  'Automatisk synkronisering er satt på pause.': 'Automatic syncing is paused.',
+  'Fikk ikke oppdatert innstillingen for automatisk synkronisering.':
+    'Could not update the automatic syncing setting.',
+  'Synkroniserer alle …': 'Syncing all …',
+  'Ingen aktive tilkoblede bankkontoer var klare for synkronisering.':
+    'No active connected bank accounts were ready to sync.',
+  'Fikk ikke synkronisert alle bankkontoene.': 'Could not sync all bank accounts.',
+  'Fikk ikke registrert bankkontoen i selskapet.':
+    'Could not register the bank account in the company.',
+  'Fikk ikke hentet bankkontoer fra banken.': 'Could not fetch bank accounts from the bank.',
+  'Fikk ikke hentet kontosaldo.': 'Could not fetch account balance.',
+  'Fikk ikke synkronisert transaksjoner fra banken.':
+    'Could not sync transactions from the bank.',
+  'Kryss av for å bekrefte prisene før du godtar gebyravtalen.':
+    'Tick the box to confirm the pricing before accepting the fee agreement.',
+  'Gebyravtale for bankbetalinger er lagret. Du kan nå sende og godkjenne bankbetalinger.':
+    'Bank payment fee agreement saved. You can now initiate and approve bank payments.',
+  'Fikk ikke lagret gebyravtalen.': 'Could not save the fee agreement.',
+  'Gebyravtalen er trukket tilbake. Nye utgående bankbetalinger krever nytt samtykke.':
+    'The fee agreement has been revoked. New outgoing bank payments require renewed consent.',
+  'Fikk ikke trukket tilbake gebyravtalen.': 'Could not revoke the fee agreement.',
+  'Fyll inn mottaker, kontonummer og beløp før du legger til i kurven.':
+    'Fill in recipient, account number, and amount before adding to the basket.',
+  'Fyll inn mottaker, IBAN/konto og beløp før du legger til i kurven.':
+    'Fill in recipient, IBAN/account, and amount before adding to the basket.',
+  'Legg inn minst en betaling.': 'Add at least one payment.',
+  'Fikk ikke opprettet betalingen i banken.': 'Could not create the payment in the bank.',
+  'Fyll inn navn, kontonummer og beløp for den ansatte.':
+    'Fill in name, account number, and amount for the employee.',
+  'Legg til minst en ansatt før du oppretter lønnsutbetaling.':
+    'Add at least one employee before creating a payroll payout.',
+  'Fikk ikke opprettet lønnsutbetaling.': 'Could not create payroll payout.',
+  'Velg en godkjent betalingsbunt først.': 'Select an approved payment batch first.',
+  'Fikk ikke sendt betalingsbunten til banken.': 'Could not send the payment batch to the bank.',
+  'Fikk ikke startet BankID-godkjenning.': 'Could not start BankID approval.',
+  'Velg minst en betaling i listen over først.': 'Select at least one payment in the list above first.',
+  'Fikk ikke hentet betalingsstatus fra banken.': 'Could not fetch payment status from the bank.',
+  'Ny valutakurs hentet. Godkjenn før nedtellingen utløper.':
+    'New FX quote fetched. Approve before the countdown expires.',
+  'Fikk ikke hentet ny valutakurs.': 'Could not fetch a new FX quote.',
+  'Fikk ikke kansellert betalingen.': 'Could not cancel the payment.',
+  'Fikk ikke bokført betalingen.': 'Could not post the payment.',
+  'Tilbake fra banken – status er oppdatert.': 'Back from the bank – status updated.',
+  'Alle hendelser': 'All events',
+
+  // --- /drift/ & /organisasjon/ dynamic script labels ---
+  'Tidligere melding i samtalen (1)': 'Previous message in the conversation (1)',
+  'API ikke konfigurert': 'API not configured',
+  'Webhook mangler': 'Webhook missing',
+  kjører: 'running',
+  'i kø': 'queued',
+  'Klarte ikke å teste tilkoblingen.': 'Could not test the connection.',
+  'Klarte ikke å oppdatere postboksen.': 'Could not refresh the mailbox.',
+  'Klarte ikke å koble fra postboksen.': 'Could not disconnect the mailbox.',
+  'Klarte ikke å starte Microsoft-tilkoblingen.': 'Could not start the Microsoft connection.',
+  'Klarte ikke å lagre IMAP-tilkoblingen.': 'Could not save the IMAP connection.',
+  'Lønnsutbetaling opprettet og klar for BankID-godkjenning under.':
+    'Payroll payout created and ready for BankID approval below.',
+  'Banksamtykke opprettet.': 'Bank consent created.',
+  'QR-kode oppdatert.': 'QR code updated.',
+  'Godkjenning startet.': 'Approval started.',
+  'Banken krever BankID for å bekrefte kanselleringen.':
+    'The bank requires BankID to confirm the cancellation.',
+
+  // --- /organisasjon/ Tilpasning tab & settings search ---
+  Tilpasning: 'Customisation',
+  'Søk i innstillinger …': 'Search settings …',
+  'Søk i innstillinger': 'Search settings',
+  'Tøm søk': 'Clear search',
+  'Treff i innstillinger': 'Matching settings',
+  'Ingen innstillinger passer søket.': 'No settings match your search.',
+  'Vises øverst på fakturaer, kreditnotaer, tilbud, pakksedler og purringer, og i selskapsvelgeren.':
+    'Shown at the top of invoices, credit notes, quotes, packing slips, and reminders, and in the company selector.',
+  'KID og OCR på faktura': 'KID and OCR on invoices',
+  'Utseende på dokumenter': 'Document appearance',
+  'Firmalogo og PDF-topp': 'Company logo and PDF header',
+  'Logo på faktura, tilbud, pakkseddel, purring og i selskapsvelgeren.':
+    'Logo on invoices, quotes, packing slips, reminders, and in the company selector.',
+  'Standard stil for nye fakturaer, med live eksempelfaktura.':
+    'Default style for new invoices, with a live sample invoice.',
+  'Fakturering og betaling': 'Invoicing and payment',
+  'Format, sifferlengde og neste løpenummer for faktura og kreditnota.':
+    'Format, digit count, and next sequence number for invoices and credit notes.',
+  'OCR-avtale, KID-stil, lengde (4–25 siffer) og kontrollsiffer per bankkonto.':
+    'OCR agreement, KID style, length (4–25 digits), and check digit per bank account.',
+  'OCR av': 'OCR off',
+  'Dager for betalingspåminnelse, formell purring, inkassovarsel og forsinkelsesrente.':
+    'Days for payment reminder, formal reminder, debt collection notice, and default interest.',
+  'Funksjoner og tillegg': 'Features and add-ons',
+  'Innebygd bilagslesing, KI-chat og Dyp KI-analyse for dette selskapet.':
+    'Built-in receipt reading, AI chat, and Deep AI analysis for this company.',
+  'Tilkoblet e-post for KI →': 'Connected email for AI →',
+  'NIBIO-kontoplan, melke- og slakteoppgjør og gårdens årsoppgjør.':
+    'NIBIO farm chart of accounts, milk and slaughter settlements, and farm year-end tools.',
+  'Velg KID-stil, fast eller variabel lengde (4 til 25 siffer) og kontrollsiffer per bankkonto slik at automatiske KID-numre stemmer med OCR-avtalen i banken.':
+    'Choose KID style, fixed or variable length (4 to 25 digits), and check digit per bank account so generated KID numbers match your bank OCR agreement.',
+  'Forfalte fakturaer og inkasso →': 'Overdue invoices and debt collection →',
+  'Vil du koble til en delt selskapse-postboks slik at Myntos KI kan søke i den?':
+    'Want to connect a shared company mailbox so Myntos AI can search it?',
+  'Gå til Tilkoblinger → Tilkoblet e-post for KI':
+    'Go to Connections → Connected email for AI',
+  'Med landbruk får selskapet kontoene fra landbrukets standard kontoplan (NIBIO), egne typer i registeret for melkeoppgjør, slakteoppgjør, produksjonstilskudd, kraftfôr og trekk med riktig mva, og støtte for gårdens årsoppgjør.':
+    'With agriculture enabled, the company gets accounts from the standard agricultural chart of accounts (NIBIO), dedicated register types for milk settlements, slaughter settlements, production grants, concentrate feed, and deductions with the right VAT, and farm year-end support.',
+
+  // --- /drift/ KI question triage & pagination ---
+  'Vis KI-spørsmål': 'Show AI questions',
+  'Klassifiser ubehandlede': 'Classify unprocessed',
+  'Anonyme og maskerte spørsmål, svar fra KI, brukte skills og tidligere meldinger i samme samtale fra alle KI-flater i Myntos, uten kobling til selskap, bruker eller tråd-ID. Navn, e-post, orgnr, kontonummer, telefonnummer og beløp fjernes før lagring, og loggen (inkludert statusmerking) slettes automatisk etter 30 dager.':
+    'Anonymous and redacted questions, AI answers, skills used, and prior messages in the same conversation across all Myntos AI surfaces, without any link to company, user, or thread ID. Names, emails, org numbers, account numbers, phone numbers, and amounts are stripped before storage, and the log (including triage status) is automatically purged after 30 days.',
+  'Filtrer KI-spørsmål etter status': 'Filter AI questions by status',
+  '0 · Ubehandlet': '0 · Unprocessed',
+  '1 · OK': '1 · OK',
+  '2 · Teknisk feil': '2 · Technical error',
+  '3 · Mangler funksjon': '3 · Missing feature',
+  '4 · Kunnskapshull': '4 · Knowledge gap',
+  '5 · Spam / test': '5 · Spam / test',
+  '6 · UX-friksjon': '6 · UX friction',
+  '7 · Trenger vurdering': '7 · Needs review',
+  '8 · Modell for svak': '8 · Model too weak',
+  'Åpne': 'Open',
+  'Behandlet (+20)': 'Handled (+20)',
+  '22 · Teknisk feil (behandlet)': '22 · Technical error (done)',
+  '23 · Mangler funksjon (behandlet)': '23 · Missing feature (done)',
+  '24 · Kunnskapshull (behandlet)': '24 · Knowledge gap (done)',
+  '26 · UX-friksjon (behandlet)': '26 · UX friction (done)',
+  '27 · Trenger vurdering (behandlet)': '27 · Needs review (done)',
+  '28 · Modell for svak (behandlet)': '28 · Model too weak (done)',
+  'Ingen KI-spørsmål i denne visningen.': 'No AI questions in this view.',
+  'Get a camt.053 or CSV file from the bank': 'Get a camt.053 or CSV file from the bank',
 };
 
 const bundle: TranslationBundle = {

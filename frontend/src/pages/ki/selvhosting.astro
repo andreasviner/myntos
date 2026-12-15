@@ -68,10 +68,19 @@ const schema = [
         Myntos snakker med enhver OpenAI-kompatibel HTTPS-adresse.
       </p>
       <div class="hero-actions">
-        <a class="btn btn-primary" href="/utvikler/#ki-backend" data-auth-only="inn">
+        <a
+          class="btn btn-primary"
+          href="/utvikler/#ki-backend"
+          data-auth-only="inn"
+          data-books-only
+        >
           Åpne Utviklerinnstillinger
         </a>
-        <a class="btn btn-primary" href="/logg-inn/?neste=/utvikler/" data-auth-only="ut">
+        <a
+          class="btn btn-primary"
+          href="/logg-inn/?neste=%2Futvikler%2F%23ki-backend"
+          data-auth-only="ut"
+        >
           Logg inn og koble til
         </a>
         <a
@@ -302,7 +311,12 @@ const schema = [
         <button type="button" class="btn btn-ghost btn-small" id="copy-sample-json">
           Kopier eksempel-JSON
         </button>
-        <a class="btn btn-primary btn-small" href="/utvikler/#ki-backend" data-auth-only="inn">
+        <a
+          class="btn btn-primary btn-small"
+          href="/utvikler/#ki-backend"
+          data-auth-only="inn"
+          data-books-only
+        >
           Gå til Utviklerinnstillinger
         </a>
       </div>

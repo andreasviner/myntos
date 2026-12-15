@@ -56,6 +56,7 @@ All paths are on `https://api.myntos.no`.
 - «lag fakturaen på engelsk» / «last opp firmalogo på fakturaene»
 - «sett opp en fast månedlig faktura til Bygg AS» / «opprett forfalte faste fakturaer»
 - «kunden har betalt faktura 12» / «Bygg AS betalte halvparten i dag» / «kunden betalte for mye på faktura 12»
+- «marker faktura 12 som ubetalt» / «jeg trykket feil og markerte faktura 12 som betalt» / «reverser innbetalingen på faktura 12»
 - «fakturer kunden i euro (EUR) eller dollar (USD)» / «hent dagens valutakurs fra Norges Bank»
 - «registrer utbetaling / refusjon på kreditnota 14»
 - «hvilke fakturaer er ikke betalt?» / «hvem skylder oss penger?» / «er noe forfalt?»
@@ -94,7 +95,7 @@ All paths are on `https://api.myntos.no`.
 | fakturarabatt | Document-level discount (`document_discount_percent` or `document_discount_amount`, ex VAT) |
 | utkast / utstedt | Draft / issued |
 | mva | Merverdiavgift, VAT |
-| KID | The payment reference the customer types in their bank. Myntos builds it at issue from the issue date (`YYYYMMDD`), the invoice number and a check digit (at least 10 digits, no leading zeros): on 2026-11-25, invoice 1 gets «2026112512», invoice 42 «20261125429» |
+| KID | The payment reference the customer types in their bank. By default on new accounts (`ocr_kid_format: "unik"`, fixed 10 digits, Modulus 10), Myntos assigns a unique 10-digit non-pattern KID at issue with no leading zeros (e.g. «5200546959»). Accounts can also be configured to `"dato_faktura"`, `"aar_faktura"`, or `"faktura"` with fixed or variable length and Modulus 10 or 11 |
 | kontonummer | The company's bank account number, printed on the invoice |
 | EHF | The Norwegian e-invoice format (XML, sent over the Peppol network). Required for invoices to businesses from 1 January 2027 |
 | Peppol | The European network businesses send and receive e-invoices on. A Norwegian business's address on it is `0192:` and its orgnr |
@@ -221,7 +222,7 @@ All paths are on `https://api.myntos.no`.
    get it from `GET /api/v1/enhetsregisteret/{orgnr}` with that `buyer_orgnr`,
    as for an orgnr the text gave, and keep any address the text gave over the
    register's.
-   Four more fields are for you and the person, not for the draft:
+   Five more fields are for you and the person, not for the draft:
    - `party_match`: how `party_id` was found among this company's customers,
      `orgnr`, `navn` (the whole name) or `delvis` (part of the name, fitting
      one customer only). For `delvis`, say which customer was chosen and let
@@ -230,6 +231,14 @@ All paths are on `https://api.myntos.no`.
      `enhetsregisteret` when it was found there by the name. For
      `enhetsregisteret`, show the person the registered name with the number
      and let them confirm it is their customer.
+   - `buyer_register_suggestion`: when the text named an unregistered buyer
+     without a legal form (for example «Lindeman Technologies») and no orgnr,
+     and Enhetsregisteret has exactly one active company with «AS» appended
+     («LINDEMAN TECHNOLOGIES AS»), this object holds that unit (`orgnr`,
+     `name`, address, `bankrupt`, `under_liquidation`) while `buyer_orgnr`
+     stays `null`. Never apply it silently: ask the person «Mente du «… AS»
+     (org.nr. …)?» and continue with that company's `orgnr` and address only if
+     they say yes.
    - `invoice_email`: where the text asks for the invoice to be sent. Myntos
      never e-mails an invoice. If the buyer is a business that can receive
      EHF, send it over Peppol after issuing (step 10); if not, tell the person
@@ -300,20 +309,52 @@ All paths are on `https://api.myntos.no`.
      and locks it on the document.
    - `buyer_reference` («Deres referanse»): the buyer's own reference. Public
      sector buyers require one.
-   - `order_reference`: the buyer's order number (not on the page).
+   - `order_reference` («Bestillingsnummer (PO)», folded under «Deres
+     referanse» on the page): the **buyer's** purchase order number (EHF
+     BT-13), the number their accounts payable matches the invoice against.
+     Only what the customer gave; never our own quote, order or project
+     number, which would read as a PO the buyer never issued.
+   - `sales_order_reference` (BT-14) and `project_reference` (BT-11): our own
+     quote/order number and project code. Set by Myntos when a draft is made
+     from a quote or from hours; set them yourself only for the same purpose.
+     A credit note carries `project_reference` on its PDF only, since UBL's
+     CreditNote has no project element.
+   - Leave **both** `buyer_reference` and `order_reference` out and the
+     customer's standing `default_buyer_reference` and `default_order_reference`
+     ([myntos-parter](https://myntos.no/llms/skills/myntos-parter.md))
+     are used. Sending either key, even as `null`, opts out. On
+     `PATCH`, an empty string clears a reference and `null` leaves it.
+     A customer with `reference_required: true` gets a blocking
+     `buyer_reference` violation, rule «kundens krav (Krever referanse)», until
+     one of the two is filled in. Ask the person for the customer's reference
+     or PO number; never invent one. It is checked before issue because an
+     issued invoice cannot be changed: a missing reference afterwards means a
+     credit note and a new invoice.
    - `bank_account_id` («Betales til»): which of the company's
      `bank_accounts` the customer pays into. Leave it out to use the primary
      one. You choose among the company's accounts; the number itself is never
      typed on an invoice.
-   - `payment_reference_auto` («Bruk KID på fakturaen»), default `true`:
-     Myntos sets the KID at issue. For the person's own KID send `false` and
-     `payment_reference`; for no KID, `false` and no reference.
+   - `payment_reference_auto` («Bruk KID på fakturaen»): omit to follow the
+     chosen seller bank account's `ocr_enabled` flag (`false` unless the account
+     has an active Nets OCR/KID agreement, since Norwegian banks reject KID
+     payments to accounts without OCR). Pass `true` explicitly to have Myntos
+     assign an automatic KID at issue using that account's `ocr_kid_format`,
+     `ocr_kid_length`, and `ocr_kid_modulus`, `false` with `payment_reference`
+     for the person's own KID, or `false` with no reference for no KID.
    - `reverse_charge` («Omvendt avgiftsplikt (kjøper beregner mva)»): only when
      the person says so. It removes the VAT from every line.
    - `language` («Språk på faktura-PDF»): `"nb"` (Norwegian Bokmål, default) or
      `"en"` (English labels while retaining mandatory Norwegian § 5-1 legal
      markings). If omitted when `party_id` is set, inherits the customer's
      `invoice_language` default if configured.
+   - `pdf_style` («Utseende på faktura-PDF»): visual layout preset for the
+     rendered invoice PDF: `"standard"` (classic monochrome, default),
+     `"moderne"` (Nordic green accent with tinted header and structured payment
+     box), `"klassisk"` (Times serif typography with double accounting rules),
+     `"minimalistisk"` (airy monochrome with muted labels), or `"kontrast"`
+     (deep navy table header, zebra rows, and bold total bar). If omitted on
+     create, inherits `Company.invoice_pdf_style`. Snapshotted on the document
+     so issued invoices keep the look they were issued with.
    - `document_discount_percent` («Fakturarabatt» → «Prosent (%)»): optional
      decimal string in `0..100`, applied across every VAT bucket ex VAT.
    - `document_discount_amount` («Fakturarabatt» → «Beløp eks. mva (kr)»):
@@ -571,14 +612,42 @@ or WebP logo (max 2 MB, normalised automatically and embedded in newly rendered
 and archived invoice, credit note, quote, packing slip and payment reminder PDFs,
 and shown in the web company selector):
 - `GET /api/v1/companies/{company_id}/faktura/logo` returns the stored JPEG
-  bytes (or 404 `logo_not_found` if none is uploaded). `Company.has_logo` and
-  `Company.logo_version` say whether one is set and its cache tag.
+  bytes (or 404 `logo_not_found` if none is uploaded). `Company.has_logo`,
+  `Company.logo_version` and `Company.logo_layout` say whether one is set, its
+  cache tag and its PDF header arrangement.
 - `PUT /api/v1/companies/{company_id}/faktura/logo` (`multipart/form-data`
   with `file`, needs `write`; may answer 202 `approval_pending`) uploads or
   replaces the logo.
+- `PATCH /api/v1/companies/{company_id}/faktura/logo` (`{"logo_layout": ...}`,
+  needs `write`; may answer 202 `approval_pending`) chooses how the uploaded
+  logo and seller name sit on newly rendered PDFs («Utforming på PDF-toppen»):
+  - `"side_by_side"` (default): logo, thin vertical rule and smaller bold name
+    beside it («Ved siden av navn»).
+  - `"stacked"`: classic layout with the logo on top and the full-size name
+    underneath («Over navn»).
+  - `"compact_name"`: only the larger logo stands at the top of the page, with
+    the full legal company name placed quietly in the page footer; ideal when
+    the logo already includes the company name («Kun logo øverst»).
+  - `"none"`: no logo on PDFs, only the company name («Ingen logo»).
 - `DELETE /api/v1/companies/{company_id}/faktura/logo` (needs `write`; may
   answer 202 `approval_pending`) removes the logo (204). Existing archived PDFs
   of already issued invoices are never changed.
+
+**Default invoice PDF look (utseende).** Choose or preview the default visual
+style for newly created sales invoice PDFs (also overridable per draft via
+`pdf_style`):
+- `GET /api/v1/companies/{company_id}/faktura/utseende/eksempel` (needs `read`;
+  optional query parameters `stil=standard|moderne|klassisk|minimalistisk|kontrast`,
+  `logo_utforming=side_by_side|stacked|compact_name|none`, `spraak=nb|en`,
+  `inline=1`) renders an unsaved sample invoice PDF using the company's real
+  seller details, uploaded logo/layout, bank account, and KID setup without
+  touching the invoice number series.
+- `PATCH /api/v1/companies/{company_id}/faktura/utseende`
+  (`{"invoice_pdf_style": ...}`, needs `write`; may answer 202
+  `approval_pending`) sets `Company.invoice_pdf_style` to `"standard"`
+  («Standard», default), `"moderne"` («Moderne»), `"klassisk"` («Klassisk»),
+  `"minimalistisk"` («Minimalistisk»), or `"kontrast"` («Kontrast»). Existing
+  issued invoices keep the style they were issued with.
 
 **Recurring invoice templates (faste fakturaer / abonnement).** Save templates
 for subscriptions or retainers billed `maanedlig`, `kvartalsvis`,
@@ -654,6 +723,24 @@ touching 1920/1900 bank reconciliation.
    with the same body. Returns 201 with `original` (now `kreditert`),
    `credit_note`, `replacement`, and optional `payment_transfer_voucher_no`.
 
+**Change the due date on an unpaid or overdue invoice (endre forfallsdato).**
+When only the payment deadline (`forfallsdato`) changes (for example a customer
+payment extension or a mistyped due date), there is no need to credit and
+re-issue the invoice: updating `due_date` does not alter revenue, VAT period, or
+posted ledger vouchers, and leaves the frozen EHF XML and archived original PDF
+untouched.
+
+1. Call `PATCH /api/v1/companies/{company_id}/faktura/{document_id}/forfallsdato`
+   with `{"due_date": "2026-12-31"}` (needs `write`).
+2. Works only on an issued sales invoice whose `payment_state` is `ubetalt` or
+   `delvis_betalt` (`due_date` must be on or after `issue_date` and different
+   from the current `due_date`). Refuses drafts, credit notes, and paid,
+   credited, or written-off invoices with 409 `invoice_date_change_not_allowed`,
+   and invalid dates with 422 `invalid_invoice_date`.
+3. Returns the updated invoice JSON with the new `due_date` and recomputed
+   overdue status. Subsequent PDF downloads show the updated due date; remind
+   the person to send an updated copy to the customer if needed.
+
 **Register a payment (innbetaling).** When the customer has paid, in full or
 in part. **Only for money that has come**: read the date and the amount off
 the bank statement, or ask the person for them. Never register a payment
@@ -699,12 +786,31 @@ manual voucher crediting 1500, reverse that first
 [myntos-manuelt-bilag](https://myntos.no/llms/skills/myntos-manuelt-bilag.md)),
 or the money is counted twice.
 
-**Undo a payment registered by mistake** (wrong amount, wrong date, wrong
-invoice): `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal`
-with the `voucher_id` from `payments`, then register the right one. The
-invoice is unpaid by that amount again at once. Correcting the payment with
-`PUT …/cashflow/{voucher_id}` is refused (409 `cannot_reverse_here`): the
-corrected voucher would no longer name the invoice.
+**Undo a payment registered by mistake or mark an invoice as unpaid** (wrong
+amount, wrong date, wrong invoice): posted payment vouchers are immutable under
+Norwegian bookkeeping law (bokføringsloven § 9), so Myntos posts an offsetting
+mirror reversal voucher in the original payment's period rather than deleting
+the voucher. Both invoice-scoped endpoints need `post` (may answer 202
+`approval_pending`, myntos-godkjenning) and return the updated invoice (201)
+with recomputed `payment_state`, `outstanding`, `overdue`, and `payments`:
+- **Mark the whole invoice unpaid (all standing payments atomically):**
+  `POST /api/v1/companies/{company_id}/faktura/{document_id}/innbetalinger/reverser`
+  (no body). Reverses every standing payment voucher on the invoice in one
+  atomic transaction and moves `payment_state` back to `ubetalt`.
+- **Reverse one specific payment instalment:**
+  `POST /api/v1/companies/{company_id}/faktura/{document_id}/innbetalinger/{voucher_id}/reverser`
+  (no body) with `voucher_id` from `payments`. Restores that payment's amount to
+  `outstanding` (moving `payment_state` to `ubetalt` or `delvis_betalt`), then
+  register the right payment if needed.
+- `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal` also
+  remains available for reversing the payment voucher directly in the cash-flow
+  register. Correcting a payment with `PUT …/cashflow/{voucher_id}` is refused
+  (409 `cannot_reverse_here`): the corrected voucher would no longer name the
+  invoice.
+- Payments reallocated during an invoice date change (`payment_account: "1500"`)
+  cannot be reversed directly on the replacement invoice (409
+  `cannot_reverse_here`); reverse the original bank/cash payment voucher under
+  «Betaling» instead.
 
 ## Refusals, and what to do about each
 
@@ -733,7 +839,10 @@ corrected voucher would no longer name the invoice.
 | 409 `not_creditable` | A draft, or a kreditnota | Delete a draft instead; a kreditnota cannot be credited |
 | 409 `invoice_date_change_not_allowed` | Draft, credit note, already credited, written off, or has posted reminder fees | Edit drafts directly; reverse write-off or reminder vouchers first, or credit manually |
 | 422 `invalid_invoice_date` | Date outside valid range (2000 to 2100) or identical to the invoice's existing `issue_date` | Supply a different valid ISO date |
-| 409 `not_payable` | Registering a payment on a draft, a kreditnota or a credited invoice | Nothing is owed on it. A payment for a credited invoice belongs to the corrected invoice issued after it |
+| 409 `not_payable` | Registering a payment on a draft, a kreditnota or a credited invoice, or marking an invoice unpaid when no standing payments exist | Nothing is owed or nothing to reverse. A payment for a credited invoice belongs to the corrected invoice issued after it |
+| 404 `payment_not_found` | `voucher_id` is not a payment voucher belonging to this invoice and company | Read `payments` on `GET …/faktura/{document_id}` and use the right `voucher_id` |
+| 409 `already_reversed` | That payment voucher has already been reversed | Nothing to undo again; inspect `GET …/faktura/{document_id}` |
+| 409 `cannot_reverse_here` | Payment was reallocated via an invoice date change (`payment_account: "1500"`) | Reverse the original bank/cash payment voucher in «Betaling» instead |
 | 409 `closed_financial_year` | The payment's date is in a closed year | Tell the person; the year has to be reopened (myntos-arsavslutning) |
 | 422 `payment_exceeds_outstanding` | More than is left on the invoice and `allow_overpayment` is false (or invoice is already paid); `detail` says how much is left | Register what is owed, or ask the person whether to pass `allow_overpayment: true` so the excess goes to `2900 Forskudd fra kunder` |
 | 409 `not_refundable` | Refund requested on a draft or sales invoice rather than an issued credit note | Issue a credit note first, then refund against the credit note's `id` |

@@ -6,6 +6,7 @@ That is the point: the arithmetic is already covered by
 round trip as a balanced, immutable, correctly-scoped voucher.
 """
 
+import hashlib
 from datetime import date
 from typing import Any
 
@@ -1290,3 +1291,180 @@ def test_the_catalogue_offers_the_import_codes_and_the_asset_category(
     types = {entry["code"]: entry for entry in catalogue["types"]}
     assert types["driftsmiddel"]["account_number"] == "1250"
     assert types["driftsmiddel"]["direction"] == "ut"
+
+
+def test_duplicate_document_check_finds_existing_attachment_and_isolates_companies(
+    client: TestClient,
+) -> None:
+    """Re-uploading the exact same PDF digest warns with the existing voucher, per company."""
+    company_a = signed_in_company(client)
+    entry = record(
+        client,
+        company_a["id"],
+        type_code="kontorrekvisita",
+        gross_amount="1250.00",
+        description="Strømregning mars",
+    ).json()
+    attach = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_a['id']}/cashflow/{entry['id']}/dokument",
+        files={"file": ("strom-mars.pdf", PDF_BYTES, "application/pdf")},
+    )
+    assert attach.status_code == 201, attach.text
+    digest = hashlib.sha256(PDF_BYTES).hexdigest()
+
+    # Exact match (uppercase accepted and normalised).
+    check = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_a['id']}/dokument/duplikatsjekk",
+        json={"sha256": [digest.upper()]},
+    )
+    assert check.status_code == 200, check.text
+    matches = check.json()["matches"]
+    assert len(matches) == 1
+    assert matches[0]["sha256"] == digest
+    assert matches[0]["voucher_id"] == entry["id"]
+    assert matches[0]["voucher_no"] == entry["voucher_no"]
+    assert matches[0]["description"] == "Strømregning mars"
+    assert matches[0]["filename"] == "strom-mars.pdf"
+    assert matches[0]["financial_year"] == THIS_YEAR
+
+    # Different digest has no match.
+    other_digest = hashlib.sha256(PDF_BYTES + b"\n%other").hexdigest()
+    empty = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_a['id']}/dokument/duplikatsjekk",
+        json={"sha256": [other_digest]},
+    )
+    assert empty.status_code == 200
+    assert empty.json()["matches"] == []
+
+    # Company isolation: another company checking the identical bytes sees nothing.
+    company_b = signed_in_company(client, email="other-dup@example.com")
+    isolated = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_b['id']}/dokument/duplikatsjekk",
+        json={"sha256": [digest]},
+    )
+    assert isolated.status_code == 200
+    assert isolated.json()["matches"] == []
+
+
+def test_duplicate_document_check_follows_corrections_and_skips_pure_reversals(
+    client: TestClient,
+) -> None:
+    """Edited entries still warn under the live replacement; purely reversed ones do not."""
+    company = signed_in_company(client)
+    corrected_pdf = PDF_BYTES + b"\n%corrected"
+    reversed_pdf = PDF_BYTES + b"\n%reversed"
+
+    # 1. Post, attach, then edit («Rediger»): attachment stays on original,
+    # match points to live replacement.
+    orig = record(
+        client,
+        company["id"],
+        type_code="kontorrekvisita",
+        gross_amount="500.00",
+        description="Feil beløp",
+    ).json()
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{company['id']}/cashflow/{orig['id']}/dokument",
+            files={"file": ("kvittering.pdf", corrected_pdf, "application/pdf")},
+        ).status_code
+        == 201
+    )
+    edited = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{company['id']}/cashflow/{orig['id']}",
+        json={
+            "type_code": "kontorrekvisita",
+            "occurred_on": date(THIS_YEAR, 3, 14).isoformat(),
+            "gross_amount": "650.00",
+            "description": "Riktig beløp",
+            "payment_method": "bank",
+        },
+    )
+    assert edited.status_code == 201, edited.text
+    replacement = edited.json()
+
+    # 2. Post, attach, then purely reverse («Reverser»): no longer active -> omitted.
+    undone = record(
+        client,
+        company["id"],
+        type_code="kontorrekvisita",
+        gross_amount="200.00",
+        description="Skulle ikke vært ført",
+    ).json()
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{company['id']}/cashflow/{undone['id']}/dokument",
+            files={"file": ("angret.pdf", reversed_pdf, "application/pdf")},
+        ).status_code
+        == 201
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{company['id']}/cashflow/{undone['id']}/reversal",
+        ).status_code
+        == 201
+    )
+
+    check = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/dokument/duplikatsjekk",
+        json={
+            "sha256": [
+                hashlib.sha256(corrected_pdf).hexdigest(),
+                hashlib.sha256(reversed_pdf).hexdigest(),
+            ]
+        },
+    )
+    assert check.status_code == 200, check.text
+    matches = check.json()["matches"]
+    assert len(matches) == 1
+    assert matches[0]["voucher_id"] == replacement["id"]
+    assert matches[0]["voucher_no"] == replacement["voucher_no"]
+    assert matches[0]["description"] == "Riktig beløp"
+
+
+def test_duplicate_document_check_validates_digests_and_permissions(client: TestClient) -> None:
+    company = signed_in_company(client)
+
+    bad = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/dokument/duplikatsjekk",
+        json={"sha256": ["not-a-sha256"]},
+    )
+    assert bad.status_code == 422
+
+    empty = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/dokument/duplikatsjekk",
+        json={"sha256": []},
+    )
+    assert empty.status_code == 422
+
+    # A read-only member (Leser / viewer) cannot call the upload preflight check.
+    join_company(client, company["id"], email="leser-dup@example.com", role="viewer")
+    forbidden = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/dokument/duplikatsjekk",
+        json={"sha256": [hashlib.sha256(PDF_BYTES).hexdigest()]},
+    )
+    assert forbidden.status_code == 403

@@ -1,7 +1,7 @@
 """The operator's page, ``/drift/``: deployment statistics, every stranger's feedback,
 and the server's failures.
 
-Five core routes, all behind the operator key (:func:`myntos.api.deps.require_operator`)
+Core routes, all behind the operator key (:func:`myntos.api.deps.require_operator`)
 and none reachable with a person's session or an agent's key. What they show
 belongs to no company: aggregate usage counts across the deployment (naming no
 company, person or amount), the words strangers sent through the feedback box,
@@ -12,12 +12,16 @@ Optional plugins (such as Myntos KI) enrich ``/drift/statistikk`` via
 :mod:`myntos.ext` and mount plugin-specific routes (such as
 ``/drift/ki-sporsmal``) alongside this router.
 
-What they may change is chosen for a key that has leaked. The status of a
-feedback item and whether a failure is resolved: wrong values there cost the
-operator a re-read. Replying, publishing and deleting stay in the shell
-(``python -m myntos.domain.feedback.triage``), because a reply reaches the
-sender, a summary reaches the public list, and a deletion cannot be undone,
-and a stolen key should be able to do none of them.
+What they may change is chosen for a key that has leaked: the status of a
+feedback item, public status notices, whether a failure is resolved, and one
+thing that leaves the machine. The owner asked on 2026-12-11 to thank a sender
+from the page, so a key may mail a feedback item's own ``contact_email`` from
+the contact mailbox. Never another address, never the sender's own words, and
+the message is not stored. A stolen key could therefore write to the people
+who left an address, as Myntos; that is the price, and the mail guard's
+per-recipient limits are what bound it. Stored replies and deletion stay in
+the shell (``python -m myntos.domain.feedback.triage``), because a deletion
+cannot be undone.
 """
 
 from __future__ import annotations
@@ -25,19 +29,48 @@ from __future__ import annotations
 import json
 import os
 from datetime import UTC, datetime, timedelta
-from datetime import date as calendar_date
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
 
 from myntos import ext
-from myntos.api.deps import DbSession, require_operator
+from myntos.api.deps import DbSession, OutgoingMail, require_operator
+from myntos.api.v1.operator_schemas import (
+    AgentWorkStatus,
+    FeedbackMailResult,
+    FeedbackMailSend,
+    FeedbackStatusChange,
+    OperatorActivityStats,
+    OperatorCompanyHistoryPoint,
+    OperatorCompanyStats,
+    OperatorEhfStats,
+    OperatorFeedback,
+    OperatorInvoiceStats,
+    OperatorKiAnalysisStats,
+    OperatorKiAnalysisWindowStats,
+    OperatorLoginMethodCount,
+    OperatorLoginMethodStats,
+    OperatorOpenBankingStats,
+    OperatorResolutionStats,
+    OperatorStatsView,
+    OperatorStatusIncident,
+    OperatorStatusIncidentCreate,
+    OperatorStatusIncidentUpdate,
+    OperatorTierStats,
+    ServerErrorFrame,
+    ServerErrorStatusChange,
+    ServerErrorView,
+)
+from myntos.core import brand
 from myntos.core.clock import as_utc
+from myntos.core.config import get_settings
+from myntos.core.mail import resolve_sender
 from myntos.domain.feedback import service as feedback
-from myntos.domain.feedback.models import Feedback, FeedbackKind, FeedbackSource, FeedbackStatus
+from myntos.domain.feedback.errors import InvalidFeedbackError
+from myntos.domain.feedback.mail import feedback_reply
+from myntos.domain.feedback.models import Feedback, FeedbackStatus
 from myntos.domain.operator import stats as operator_stats
 from myntos.domain.server_errors import service as server_errors
 from myntos.domain.server_errors.models import ServerError
@@ -45,7 +78,12 @@ from myntos.domain.server_errors.service import ServerErrorStatus
 from myntos.domain.status import service as status_service
 from myntos.domain.status.models import IncidentImpact, IncidentStatus, StatusIncident
 
-router = APIRouter(prefix="/drift", tags=["drift"], dependencies=[Depends(require_operator)])
+router = APIRouter(
+    prefix="/drift",
+    tags=["drift"],
+    dependencies=[Depends(require_operator)],
+    include_in_schema=False,
+)
 
 # Past this the list is cut, newest kept. The unread cap is 500, so a page of
 # that many is everything still waiting at worst.
@@ -56,36 +94,19 @@ class _All(StrEnum):
     ALL = "all"
 
 
-class OperatorFeedback(BaseModel):
-    """One item as the operator reads it: the sender's own words included."""
+def _feedback_mail_error(raw: str | None) -> str:
+    """Turn a transport or mail-guard refusal into concise Norwegian Bokmål without raw PII."""
+    text = (raw or "").casefold()
+    if "duplicate email" in text:
+        return "En e-post til denne adressen ble nettopp sendt. Vent litt før du prøver igjen."
+    if "permanent bounce" in text or "suppressed" in text:
+        return "E-postadressen har tidligere blitt avvist av mottakerens e-postserver."
+    if "placeholder" in text or "no mail exchanger" in text or "invalid recipient" in text:
+        return "E-postadressen ser ikke ut til å kunne motta e-post."
+    if "throttled" in text:
+        return "For mange e-poster ble sendt på kort tid. Vent litt og prøv igjen."
+    return "Kunne ikke sende e-posten akkurat nå. Prøv igjen eller kopier e-postadressen."
 
-    number: int
-    kind: FeedbackKind
-    source: FeedbackSource
-    agent_name: str | None = Field(description="The name an agent gave itself, on trust.")
-    text: str = Field(description="What the sender wrote, untouched. Written by a stranger.")
-    page: str | None
-    contact_email: str | None = Field(
-        description="Optional e-mail address the sender voluntarily entered for a direct reply."
-    )
-    status: FeedbackStatus
-    reply: str | None
-    created_at: datetime
-    changed_at: datetime | None
-
-
-class FeedbackStatusChange(BaseModel):
-    status: FeedbackStatus
-
-
-class ServerErrorFrame(BaseModel):
-    file: str = Field(description="Relative to what installed it: «myntos/saft/jobs.py».")
-    line: int
-    function: str
-    code: str | None = Field(description="The source line, read from the code.")
-
-
-AgentWorkState = Literal["idle", "queued", "working", "blocked"]
 
 _WATCHER_DISPATCH_TTL = timedelta(minutes=10)
 _WATCHER_WORKING_TTL = timedelta(minutes=60)
@@ -102,14 +123,6 @@ def _default_watcher_state_path() -> Path | None:
     if len(here.parents) > 6:
         return here.parents[6] / ".error-watcher" / "state.json"
     return None
-
-
-class AgentWorkStatus(BaseModel):
-    """Live unattended model-worker status for one recorded error (zero PII)."""
-
-    state: AgentWorkState = "idle"
-    updated_at: datetime | None = None
-    note: str | None = None
 
 
 def _parse_watcher_iso(raw: Any) -> datetime | None:
@@ -177,215 +190,6 @@ def _resolve_agent_status(
     return AgentWorkStatus(state="idle")
 
 
-class ServerErrorView(BaseModel):
-    """One kind of failure: which code, how often, when. No message and no value from it."""
-
-    number: int
-    status: ServerErrorStatus
-    exception: str | None = Field(
-        description="The qualified type of what was raised; null for an error logged without one."
-    )
-    causes: list[str] = Field(description="The types it was raised from, outermost first.")
-    logger: str
-    template: str = Field(description="The log line before its values were put in.")
-    route: str | None = Field(
-        description="The route as its template, «POST /api/v1/companies/{company_id}/…», when "
-        "a request failed; null for work in the background."
-    )
-    count: int
-    first_seen_at: datetime
-    last_seen_at: datetime
-    resolved_at: datetime | None
-    frames: list[ServerErrorFrame] = Field(description="The latest traceback, innermost last.")
-    agent_status: AgentWorkStatus = Field(default_factory=AgentWorkStatus)
-
-
-class ServerErrorStatusChange(BaseModel):
-    status: ServerErrorStatus
-
-
-class OperatorCompanyStats(BaseModel):
-    active: int = Field(description="Open companies (not closed/deleted).")
-    verified: int = Field(description="Open companies whose ownership is confirmed via Altinn.")
-    with_books: int = Field(
-        description="Open companies that have at least one posted voucher in their ledger."
-    )
-    closed: int = Field(
-        description="Closed companies kept locked for five-year statutory retention."
-    )
-    users: int = Field(description="Active user accounts (not deleted tombstones).")
-
-
-class OperatorCompanyHistoryPoint(BaseModel):
-    """One calendar day (Europe/Oslo) of aggregate company counts across the deployment."""
-
-    date: calendar_date = Field(description="Calendar date in Europe/Oslo (ISO YYYY-MM-DD).")
-    active: int = Field(description="Open companies at the end of this date.")
-    verified: int = Field(description="Open Altinn-confirmed companies at the end of this date.")
-    created: int = Field(description="Companies set up on this date.")
-    closed: int = Field(description="Companies closed/deleted on this date.")
-
-
-class OperatorTierStats(BaseModel):
-    code: str = Field(
-        description="Tier code: `free`, or a KI plan code (`start`, `pluss`, `pro`, or retired)."
-    )
-    name: str = Field(description="Display name in Norwegian: «Gratis», «KI Start», etc.")
-    companies: int = Field(description="Open companies currently on this tier.")
-    canceling: int = Field(
-        description="Of those companies, how many have a monthly subscription ending at period end."
-    )
-
-
-class OperatorLoginMethodCount(BaseModel):
-    code: str = Field(
-        description="Sign-in method code: `email`, `google`, `microsoft`, `apple`, or `bankid`."
-    )
-    name: str = Field(description="Display name in Norwegian: «E-post», «Google», etc.")
-    total: int = Field(description="Active users who sign in with this method.")
-    confirmed: int = Field(
-        description="Of those users, how many belong to at least one open Altinn-confirmed company."
-    )
-    unconfirmed: int = Field(
-        description=(
-            "Of those users, how many have no open Altinn-confirmed company "
-            "(either only unconfirmed companies or no company yet)."
-        )
-    )
-
-
-class OperatorLoginMethodStats(BaseModel):
-    """Active users grouped by sign-in method and Altinn confirmation status."""
-
-    total: int = Field(description="Distinct active users (equals `companies.users`).")
-    confirmed: int = Field(
-        description="Distinct active users belonging to at least one open Altinn-confirmed company."
-    )
-    unconfirmed: int = Field(
-        description="Distinct active users without an open Altinn-confirmed company."
-    )
-    multi_method: int = Field(
-        description=(
-            "Distinct active users holding more than one sign-in method "
-            "(counted under each method they hold)."
-        )
-    )
-    methods: list[OperatorLoginMethodCount] = Field(
-        description="Per-method counts split by Altinn confirmation status."
-    )
-
-
-class OperatorInvoiceStats(BaseModel):
-    issued: int = Field(description="Total issued sales invoices (faktura, status utstedt).")
-    credit_notes: int = Field(description="Total issued credit notes (kreditnota, status utstedt).")
-    drafts: int = Field(description="Unissued invoice and credit note drafts currently saved.")
-    issued_last_30_days: int = Field(description="Sales invoices issued in the last 30 days.")
-
-
-class OperatorEhfStats(BaseModel):
-    sent: int = Field(
-        description="Outbound EHF transmissions accepted by Peppol (delivered + pending)."
-    )
-    delivered: int = Field(
-        description="Outbound EHF transmissions acknowledged as delivered by the recipient AP."
-    )
-    pending: int = Field(
-        description="Outbound EHF transmissions queued at Ademico and awaiting delivery."
-    )
-    failed: int = Field(description="Failed outbound EHF transmission attempts.")
-    sent_last_30_days: int = Field(
-        description="Outbound EHF transmissions (delivered + pending) sent in the last 30 days."
-    )
-    received: int = Field(description="Incoming EHF documents received over Peppol.")
-    companies_sending: int = Field(
-        description="Open companies registered and verified to send EHF over Peppol."
-    )
-    companies_receiving: int = Field(
-        description="Open companies published in ELMA/Peppol to receive supplier EHF."
-    )
-
-
-class OperatorActivityStats(BaseModel):
-    vouchers: int = Field(description="Total posted ledger vouchers across the deployment.")
-    bilag: int = Field(description="Total archived bilag files across the deployment.")
-    mva_filings: int = Field(description="MVA-meldinger filed from Myntos (sendt or mottatt).")
-    skattemelding_filings: int = Field(
-        description="Skattemeldinger filed from Myntos (sendt, hos_revisor or mottatt)."
-    )
-    aksjonaer_filings: int = Field(
-        description="Aksjonærregisteroppgaver (RF-1086) confirmed from Myntos."
-    )
-    aarsregnskap_filings: int = Field(
-        description="Årsregnskap (RR-0002) signed or received from Myntos."
-    )
-
-
-class OperatorKiAnalysisWindowStats(BaseModel):
-    total: int = Field(description="Total KI analysis runs started in this window.")
-    by_kind: dict[str, int] = Field(
-        description="Run counts grouped by kind (`merking`, `dyp`, `revisor`, `rydding`)."
-    )
-    by_status: dict[str, int] = Field(
-        description=(
-            "Run counts grouped by status (`done`, `failed`, `cancelled`, `running`, `queued`)."
-        )
-    )
-    tokens_total: int = Field(description="Total reported tokens across runs in this window.")
-    tokens_charged: int = Field(description="Total plan-charged tokens across runs in this window.")
-
-
-class OperatorKiAnalysisStats(BaseModel):
-    """Deployment-wide KI analysis metrics. Names no company, person, prompt or amount."""
-
-    last_24h: OperatorKiAnalysisWindowStats
-    last_7d: OperatorKiAnalysisWindowStats
-    last_30d: OperatorKiAnalysisWindowStats
-    tokens_total: int = Field(
-        description="All-time total tokens reported by Løynd for analysis runs."
-    )
-    tokens_charged: int = Field(
-        description="All-time total tokens charged to KI plans for analysis runs."
-    )
-    failures_by_code: dict[str, int] = Field(
-        description="All-time counts of failed or interrupted runs grouped by `error_code`."
-    )
-    dropped_paragraphs: int = Field(
-        description="Total prose paragraphs dropped by the number check across `dyp` reports."
-    )
-    dyp_reports: int = Field(description="Total stored «Dyp KI-analyse» reports.")
-    revisor_reports: int = Field(description="Total stored «KI-revisor» reports.")
-
-
-class OperatorStatsView(BaseModel):
-    """Aggregate usage counts across the deployment. Names no company and no person."""
-
-    generated_at: datetime
-    companies: OperatorCompanyStats
-    companies_over_time: list[OperatorCompanyHistoryPoint] = Field(
-        description=(
-            "Daily company counts (Europe/Oslo) from the earliest company through today. "
-            "Empty when no companies exist; the final entry reconciles with `companies.active` "
-            "and `companies.verified`."
-        )
-    )
-    tiers: list[OperatorTierStats] = Field(
-        description=(
-            "Open companies grouped by current tier. Sums to `companies.active`: on self-hosted "
-            "deployments without a plan plugin, all open companies appear under `free`."
-        )
-    )
-    login_methods: OperatorLoginMethodStats = Field(
-        description=(
-            "Active users grouped by sign-in method (`email`, `google`, `microsoft`, `apple`, "
-            "`bankid`) and whether they belong to an open Altinn-confirmed company."
-        )
-    )
-    invoices: OperatorInvoiceStats
-    ehf: OperatorEhfStats
-    activity: OperatorActivityStats
-    ki_analyse: OperatorKiAnalysisStats
-
-
 def _feedback_view(item: Feedback) -> OperatorFeedback:
     return OperatorFeedback(
         number=item.id,
@@ -399,6 +203,7 @@ def _feedback_view(item: Feedback) -> OperatorFeedback:
         reply=item.reply,
         created_at=as_utc(item.created_at),
         changed_at=as_utc(item.changed_at) if item.changed_at else None,
+        resolved_at=as_utc(item.resolved_at) if item.resolved_at else None,
     )
 
 
@@ -466,7 +271,8 @@ async def set_feedback_status_for_operator(
 
     The sender sees the new status with their reference. ``done`` and
     ``declined`` start the retention period, after which the item is deleted.
-    Replying and deleting are done on the machine, not here.
+    Stored reference replies and deleting stay on the machine; one-off thank-you
+    e-mails to a registered ``contact_email`` go through ``POST …/epost``.
 
     Refusals: 404 ``feedback_not_found`` for a number with no item; 404
     ``operator_page_off`` and 401 ``not_the_operator`` as for the list.
@@ -474,6 +280,71 @@ async def set_feedback_status_for_operator(
     item = await feedback.get(db, number)
     feedback.set_status(item, body.status)
     return _feedback_view(item)
+
+
+@router.post("/tilbakemeldinger/{number}/epost")
+async def send_feedback_email_for_operator(
+    number: int,
+    body: FeedbackMailSend,
+    db: DbSession,
+    post: OutgoingMail,
+) -> FeedbackMailResult:
+    """Send a one-off thank-you or follow-up e-mail to a feedback sender from ``kontakt@myntos.no``.
+
+    Only reaches the ``contact_email`` the sender voluntarily registered on that
+    feedback item (never an arbitrary recipient), never quotes the sender's raw
+    submission text so no accounting details travel over outbound mail, and does
+    not store the message in the database. When ``mark_done`` is true, the item
+    is marked ``done`` once the message is handed to the mail transport; if
+    delivery fails or mail is unconfigured, the item's status is left unchanged
+    so the operator can retry or copy the address.
+
+    Refusals: 404 ``feedback_not_found`` for a number with no item; 422
+    ``invalid_feedback`` if the item has no registered ``contact_email`` or the
+    message is blank or too long; 404 ``operator_page_off`` and 401
+    ``not_the_operator`` as for the list.
+    """
+    item = await feedback.get(db, number)
+    if not item.contact_email:
+        raise InvalidFeedbackError("Tilbakemeldingen har ingen registrert e-postadresse.")
+    cleaned = feedback.clean_operator_mail_message(body.message)
+    mail = feedback_reply(
+        to=item.contact_email,
+        number=item.id,
+        kind=item.kind,
+        reply=cleaned,
+        created_at=item.created_at,
+    )
+    # Only shown to the operator. Unset or unusable MAIL_FROM leaves nothing to
+    # send with anyway, so the address the mail asks for is the honest answer.
+    try:
+        sender = resolve_sender(mail, get_settings())
+    except ValueError:
+        sender = brand.contact_email()
+    if not post.configured:
+        return FeedbackMailResult(
+            feedback=_feedback_view(item),
+            email_sent=False,
+            sender=sender,
+            error="E-post er ikke satt opp på serveren.",
+        )
+    delivery = await post.send(mail)
+    if not delivery.sent:
+        return FeedbackMailResult(
+            feedback=_feedback_view(item),
+            email_sent=False,
+            sender=sender,
+            error=_feedback_mail_error(delivery.error),
+        )
+    if body.mark_done:
+        feedback.set_status(item, FeedbackStatus.DONE)
+    elif item.status is FeedbackStatus.NEW:
+        feedback.set_status(item, FeedbackStatus.READ)
+    return FeedbackMailResult(
+        feedback=_feedback_view(item),
+        email_sent=True,
+        sender=sender,
+    )
 
 
 @router.get("/feil")
@@ -625,39 +496,30 @@ async def get_operator_stats(db: DbSession) -> OperatorStatsView:
             dyp_reports=summary.ki_analyse.dyp_reports,
             revisor_reports=summary.ki_analyse.revisor_reports,
         ),
+        resolution=OperatorResolutionStats(
+            bug_reports_resolved=summary.resolution.bug_reports_resolved,
+            bug_reports_avg_resolve_seconds=summary.resolution.bug_reports_avg_resolve_seconds,
+            errors_resolved=summary.resolution.errors_resolved,
+            errors_avg_resolve_seconds=summary.resolution.errors_avg_resolve_seconds,
+        ),
+        open_banking=OperatorOpenBankingStats(
+            environment=(
+                "production" if summary.open_banking.environment == "production" else "sandbox"
+            ),
+            configured=summary.open_banking.configured,
+            webhook_configured=summary.open_banking.webhook_configured,
+            onboarded_companies_accepted=summary.open_banking.onboarded_companies_accepted,
+            onboardings_in_progress=summary.open_banking.onboardings_in_progress,
+            active_consents=summary.open_banking.active_consents,
+            expiring_consents=summary.open_banking.expiring_consents,
+            connected_accounts=summary.open_banking.connected_accounts,
+            payments_last_30d_total=summary.open_banking.payments_last_30d_total,
+            payments_last_30d_completed=summary.open_banking.payments_last_30d_completed,
+            payments_last_30d_failed=summary.open_banking.payments_last_30d_failed,
+            payments_pending_now=summary.open_banking.payments_pending_now,
+            inbound_webhooks_last_24h=summary.open_banking.inbound_webhooks_last_24h,
+        ),
     )
-
-
-class OperatorStatusIncident(BaseModel):
-    """One public status incident or scheduled maintenance notice managed on ``/drift/``."""
-
-    id: int
-    title: str
-    body: str
-    status: IncidentStatus
-    impact: IncidentImpact
-    affected_components: list[str]
-    started_at: datetime
-    resolved_at: datetime | None
-    created_at: datetime
-    updated_at: datetime
-
-
-class OperatorStatusIncidentCreate(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-    body: str = Field(min_length=1, max_length=4000)
-    status: IncidentStatus = IncidentStatus.INVESTIGATING
-    impact: IncidentImpact = IncidentImpact.MINOR
-    affected_components: list[str] = Field(default_factory=list)
-    started_at: datetime | None = None
-
-
-class OperatorStatusIncidentUpdate(BaseModel):
-    title: str | None = Field(default=None, min_length=1, max_length=200)
-    body: str | None = Field(default=None, min_length=1, max_length=4000)
-    status: IncidentStatus | None = None
-    impact: IncidentImpact | None = None
-    affected_components: list[str] | None = None
 
 
 def _incident_to_view(inc: StatusIncident) -> OperatorStatusIncident:

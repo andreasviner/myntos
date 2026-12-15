@@ -24,7 +24,15 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.clock import as_utc, utc_now
 from myntos.domain.altinn.models import CompanySystemUser
+from myntos.domain.bank.payment_models import (
+    BankConnectedAccount,
+    BankConsent,
+    BankConsentStatus,
+    BankPaymentInstruction,
+    OpenBankingProviderCode,
+)
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.faktura.totals import totals as invoice_totals
@@ -43,8 +51,22 @@ from myntos.domain.ledger.models import (
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.mottak import service as mottak_service
+from myntos.integrations import open_banking
 
 _OSLO = ZoneInfo("Europe/Oslo")
+
+# Highest-priority consent status shown per client when multiple non-revoked ZTL
+# consents exist: expired > expiring soon > active > pending.
+_PSD2_CONSENT_PRIORITY: dict[str, int] = {
+    BankConsentStatus.UTLOPT.value: 4,
+    BankConsentStatus.UTLOP_SNART.value: 3,
+    BankConsentStatus.AKTIV.value: 2,
+    BankConsentStatus.VENTER.value: 1,
+}
+_ACTIVE_PSD2_CONSENT_STATUSES = frozenset(
+    {BankConsentStatus.AKTIV.value, BankConsentStatus.UTLOP_SNART.value}
+)
+_PENDING_PSD2_PAYMENT_STATUSES = ("Unsigned", "PartlySigned")
 
 
 @dataclass(frozen=True)
@@ -79,6 +101,11 @@ class ClientOverviewRow:
     locked_through: str | None
     has_logo: bool = False
     logo_version: str | None = None
+    psd2_connected_accounts: int = 0
+    psd2_consent_status: str | None = None
+    psd2_consent_expires_at: datetime | None = None
+    psd2_last_synced_at: datetime | None = None
+    psd2_pending_payments_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -360,6 +387,156 @@ async def _open_payables_counts(
     return open_counts, overdue_counts
 
 
+@dataclass(frozen=True)
+class _Psd2ClientStatus:
+    """Batched PSD2 bank-connection status for one client company."""
+
+    connected_accounts: int = 0
+    consent_status: str | None = None
+    consent_expires_at: datetime | None = None
+    last_synced_at: datetime | None = None
+    pending_payments_count: int = 0
+
+
+@dataclass(frozen=True)
+class _ConsentAccountRef:
+    """Lightweight connected-account projection for batched consent supersession."""
+
+    consent_id: int
+    company_bank_account_id: int | None
+    bban: str | None
+    iban: str | None
+    external_account_id: str | None
+
+
+async def _psd2_status_by_company(
+    db: AsyncSession,
+    company_ids: Sequence[int],
+    *,
+    now: datetime | None = None,
+) -> dict[int, _Psd2ClientStatus]:
+    """Fetch per-company PSD2 consent, account, sync, and pending-payment counts in 3 queries."""
+    cids = list(company_ids)
+    if not cids:
+        return {}
+
+    ref_now = as_utc(now or utc_now())
+    consents = list(
+        await db.scalars(
+            select(BankConsent).where(
+                BankConsent.company_id.in_(cids),
+                BankConsent.provider == OpenBankingProviderCode.ZTL.value,
+                BankConsent.status != BankConsentStatus.TILBAKEKALT.value,
+            )
+        )
+    )
+
+    consents_by_co: dict[int, list[BankConsent]] = {}
+    non_revoked_consent_ids: set[int] = set()
+    for consent in consents:
+        non_revoked_consent_ids.add(consent.id)
+        consents_by_co.setdefault(consent.company_id, []).append(consent)
+
+    acct_sync_rows: list[tuple[int, int, datetime | None]] = []
+    accounts_by_co: dict[int, list[_ConsentAccountRef]] = {}
+    if non_revoked_consent_ids:
+        raw_acct_rows = (
+            await db.execute(
+                select(
+                    BankConnectedAccount.company_id,
+                    BankConnectedAccount.consent_id,
+                    BankConnectedAccount.last_synced_at,
+                    BankConnectedAccount.company_bank_account_id,
+                    BankConnectedAccount.bban,
+                    BankConnectedAccount.iban,
+                    BankConnectedAccount.external_account_id,
+                ).where(
+                    BankConnectedAccount.company_id.in_(cids),
+                    BankConnectedAccount.consent_id.in_(list(non_revoked_consent_ids)),
+                )
+            )
+        ).all()
+        for cid, consent_id, last_synced, ba_id, bban, iban, ext_id in raw_acct_rows:
+            company_id = int(cid)
+            c_id = int(consent_id)
+            acct_sync_rows.append((company_id, c_id, last_synced))
+            accounts_by_co.setdefault(company_id, []).append(
+                _ConsentAccountRef(
+                    consent_id=c_id,
+                    company_bank_account_id=int(ba_id) if ba_id is not None else None,
+                    bban=bban,
+                    iban=iban,
+                    external_account_id=ext_id,
+                )
+            )
+
+    consent_status_by_co: dict[int, str] = {}
+    earliest_expiry_by_co: dict[int, datetime] = {}
+    active_consent_ids: set[int] = set()
+
+    for company_id, co_consents in consents_by_co.items():
+        evaluated = open_banking.evaluate_company_consents(
+            co_consents,
+            connected_accounts=accounts_by_co.get(company_id, ()),
+            now=ref_now,
+        )
+        for consent, health in evaluated:
+            eff = health.effective_status
+            if eff in _ACTIVE_PSD2_CONSENT_STATUSES:
+                active_consent_ids.add(consent.id)
+            # Ignore never-granted expired BankID attempts and expired/expiring
+            # consents already superseded by a newer active consent for the same bank.
+            if (
+                eff in {BankConsentStatus.UTLOPT.value, BankConsentStatus.UTLOP_SNART.value}
+                and not health.needs_renewal_reminder
+            ):
+                continue
+            prio = _PSD2_CONSENT_PRIORITY.get(eff)
+            if prio is not None:
+                current = consent_status_by_co.get(company_id)
+                if current is None or prio > _PSD2_CONSENT_PRIORITY[current]:
+                    consent_status_by_co[company_id] = eff
+            if eff in _ACTIVE_PSD2_CONSENT_STATUSES and consent.expires_at is not None:
+                exp = as_utc(consent.expires_at)
+                prev_exp = earliest_expiry_by_co.get(company_id)
+                if prev_exp is None or exp < prev_exp:
+                    earliest_expiry_by_co[company_id] = exp
+
+    connected_counts: dict[int, int] = {}
+    latest_synced_by_co: dict[int, datetime] = {}
+    for company_id, consent_id, last_synced in acct_sync_rows:
+        if consent_id in active_consent_ids:
+            connected_counts[company_id] = connected_counts.get(company_id, 0) + 1
+        if last_synced is not None:
+            ts = as_utc(last_synced)
+            prev_ts = latest_synced_by_co.get(company_id)
+            if prev_ts is None or ts > prev_ts:
+                latest_synced_by_co[company_id] = ts
+
+    pending_rows = (
+        await db.execute(
+            select(BankPaymentInstruction.company_id, func.count(BankPaymentInstruction.id))
+            .where(
+                BankPaymentInstruction.company_id.in_(cids),
+                BankPaymentInstruction.status.in_(_PENDING_PSD2_PAYMENT_STATUSES),
+            )
+            .group_by(BankPaymentInstruction.company_id)
+        )
+    ).all()
+    pending_payments: dict[int, int] = {int(cid): int(count) for cid, count in pending_rows}
+
+    return {
+        cid: _Psd2ClientStatus(
+            connected_accounts=connected_counts.get(cid, 0),
+            consent_status=consent_status_by_co.get(cid),
+            consent_expires_at=earliest_expiry_by_co.get(cid),
+            last_synced_at=latest_synced_by_co.get(cid),
+            pending_payments_count=pending_payments.get(cid, 0),
+        )
+        for cid in cids
+    }
+
+
 async def overview_for_user(
     db: AsyncSession,
     *,
@@ -426,12 +603,14 @@ async def overview_for_user(
     locked_months = await _locked_through_months(db, company_ids, as_of.year)
     open_rec, overdue_rec = await _open_receivables_counts(db, company_ids, as_of)
     open_pay, overdue_pay = await _open_payables_counts(db, company_ids, as_of)
+    psd2_by_company = await _psd2_status_by_company(db, company_ids)
     frister_by_company = await frister_service.for_companies(db, companies, as_of)
 
     rows: list[ClientOverviewRow] = []
     for company, membership in pairs:
         frister = frister_by_company[company.id].frister
         next_deadline, overdue_count = _pick_next_deadline(frister, as_of)
+        psd2 = psd2_by_company.get(company.id, _Psd2ClientStatus())
         rows.append(
             ClientOverviewRow(
                 company_id=company.id,
@@ -452,6 +631,11 @@ async def overview_for_user(
                 locked_through=locked_months.get(company.id),
                 has_logo=company.logo_storage_key is not None,
                 logo_version=logo_service.logo_version(company),
+                psd2_connected_accounts=psd2.connected_accounts,
+                psd2_consent_status=psd2.consent_status,
+                psd2_consent_expires_at=psd2.consent_expires_at,
+                psd2_last_synced_at=psd2.last_synced_at,
+                psd2_pending_payments_count=psd2.pending_payments_count,
             )
         )
 

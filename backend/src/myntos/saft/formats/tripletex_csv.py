@@ -92,23 +92,41 @@ _VAT_ACCOUNT_PREFIXES = ("270", "271", "272", "273", "274")
 
 
 def _parse_dict_rows(raw: bytes) -> tuple[set[str], list[dict[str, str]]]:
+    if b"\x00" in raw:
+        raise InvalidSaftFileError(
+            "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
     text = decode_text_bytes(raw)
+    if "\x00" in text:
+        raise InvalidSaftFileError(
+            "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
     delimiter = detect_delimiter(text)
-    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
-    if reader.fieldnames is None:
-        return set(), []
-    headers = {normalize_header(h) for h in reader.fieldnames if h is not None}
-    rows: list[dict[str, str]] = []
-    for raw_row in reader:
-        norm = {normalize_header(k): (v or "").strip() for k, v in raw_row.items() if k is not None}
-        if any(norm.values()):
-            rows.append(norm)
+    try:
+        reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+        if reader.fieldnames is None:
+            return set(), []
+        headers = {normalize_header(h) for h in reader.fieldnames if h is not None}
+        rows: list[dict[str, str]] = []
+        for raw_row in reader:
+            norm = {
+                normalize_header(k): (v or "").strip() for k, v in raw_row.items() if k is not None
+            }
+            if any(norm.values()):
+                rows.append(norm)
+    except csv.Error as error:
+        raise InvalidSaftFileError(
+            "CSV-filen er skadet eller har ugyldige anførselstegn"
+        ) from error
     return headers, rows
 
 
 def is_tripletex_ledger_csv(raw: bytes) -> bool:
     """Whether ``raw`` is a Tripletex ``Kontospesifikasjon`` or ``Bilagsoversikt`` CSV."""
-    head = decode_text_bytes(raw[:8192])
+    sample = raw[:8192]
+    if b"\x00" in sample:
+        return False
+    head = decode_text_bytes(sample)
     first_line = next((line for line in head.splitlines() if line.strip()), "")
     if not first_line or ";" not in first_line:
         return False

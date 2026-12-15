@@ -61,16 +61,23 @@ async def list_error_codes() -> ErrorCatalogResponse:
     No credentials required. Generated live from the backend's error-to-HTTP
     mapping so SDK authors, integrations, and AI agents can discover every
     ``code`` the API emits without scraping docs. Every handled refusal returns
-    ``{"detail": "<Norwegian text>", "code": "<snake_case_code>"}``; branch on
-    ``code`` and optionally display ``detail`` to Norwegian users.
+    ``{"detail": "<localized text>", "code": "<snake_case_code>"}``; branch on
+    ``code`` and optionally display ``detail`` (Norwegian Bokmål by default, or
+    English when ``Accept-Language: en`` / ``X-Myntos-Language: en`` is sent).
     """
     entries = [
         ErrorCodeEntry(code=code, http_status=http_status, description=description)
         for code, http_status, description in error_catalog()
     ]
+    detail_desc = (
+        "Human-readable message in Norwegian Bokmål by default "
+        "(or English when Accept-Language: en / X-Myntos-Language: en is sent)"
+        if "en" in ext.brand().supported_languages
+        else "Human-readable message in Norwegian Bokmål"
+    )
     return ErrorCatalogResponse(
         envelope={
-            "detail": "Human-readable message in Norwegian bokmål",
+            "detail": detail_desc,
             "code": "Stable machine-readable snake_case identifier to branch on",
         },
         count=len(entries),

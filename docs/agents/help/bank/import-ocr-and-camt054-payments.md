@@ -28,6 +28,10 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
   a PSD2 bank consent).
 - Customer invoices have been issued with KID numbers:
   [Use a KID on an invoice](https://myntos.no/llms/help/invoices/use-a-kid-on-an-invoice.md).
+- An active OCR agreement with your bank:
+  [Set up an OCR agreement (KID) with your bank](https://myntos.no/llms/help/bank/set-up-ocr-and-kid-with-your-bank.md)
+  (also linked from «Slik setter du opp OCR/KID i banken» under «Importer OCR
+  eller camt.054»).
 - The Nets OCR Giro file (`.ocr`, `.txt`, `.dat`) or `camt.054` XML file
   downloaded from your online bank.
 
@@ -120,6 +124,7 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
 
 ## Related
 
+- [Set up an OCR agreement (KID) with your bank](https://myntos.no/llms/help/bank/set-up-ocr-and-kid-with-your-bank.md)
 - [Export an ISO 20022 pain.001 payment file](https://myntos.no/llms/help/bank/export-pain001-payment-file.md)
 - [Import a bank statement](https://myntos.no/llms/help/bank/import-a-bank-statement.md)
 - [Understand the bank reconciliation](https://myntos.no/llms/help/bank/understand-the-bank-reconciliation.md)

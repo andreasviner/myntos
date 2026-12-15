@@ -154,24 +154,40 @@ def test_openapi_31_metadata_security_schemes_tag_groups_and_operation_ids() -> 
 
 def test_meta_errors_and_webhooks_events_catalogs_are_public_and_complete(
     client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     err_resp = client.get("/api/v1/meta/errors")
     assert err_resp.status_code == 200, err_resp.text
     err_body = err_resp.json()
     assert err_body["count"] == len(err_body["errors"])
     assert err_body["count"] >= len(_STATUS_BY_ERROR)
+    envelope = err_body["envelope"]
+    assert "Norwegian Bokmål" in envelope["detail"]
+    assert "Accept-Language: en" in envelope["detail"]
+    assert "X-Myntos-Language: en" in envelope["detail"]
+    assert "snake_case" in envelope["code"]
     by_code = {item["code"]: item for item in err_body["errors"]}
     assert by_code["approval_pending"]["http_status"] == 202
     assert by_code["idempotency_conflict"]["http_status"] == 409
     assert by_code["agent_rate_limited"]["http_status"] == 429
     assert by_code["not_for_agent_keys"]["http_status"] == 403
 
+    # Single-language brand overrides omit the English opt-in clause.
+    from myntos import ext
+
+    monkeypatch.setattr(ext, "brand", lambda: ext.BrandConfig(supported_languages=("nb",)))
+    nb_only_resp = client.get("/api/v1/meta/errors")
+    assert nb_only_resp.status_code == 200, nb_only_resp.text
+    nb_only_detail = nb_only_resp.json()["envelope"]["detail"]
+    assert "Norwegian Bokmål" in nb_only_detail
+    assert "Accept-Language: en" not in nb_only_detail
+
     ev_resp = client.get("/api/v1/webhooks/events")
     assert ev_resp.status_code == 200, ev_resp.text
     ev_body = ev_resp.json()
     returned_events = [item["event_type"] for item in ev_body["events"]]
     assert returned_events == list(webhook_service.WEBHOOK_EVENTS)
-    assert len(returned_events) == 9
+    assert len(returned_events) == 12
     assert "HMAC-SHA256" in ev_body["signature_algorithm"]
     assert ev_body["signature_header"] == "X-Myntos-Signature"
 

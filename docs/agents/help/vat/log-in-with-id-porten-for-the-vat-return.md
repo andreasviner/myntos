@@ -34,11 +34,11 @@ There is no separate login button. The login happens on the way, when they
 press a button that needs it.
 
 1. Open `https://myntos.no/mva/` and click «Se meldingen» on the termin.
-2. Press the button for what they want done: «Kontroller hos Skatteetaten»,
-   «Send inn mva-meldingen (…)» or «Hent kvittering». Under
-   «Kontroller hos Skatteetaten» the page says «Du logger inn med ID-porten
-   først, og kontrollen fortsetter når du er tilbake.» when they are not
-   logged in.
+2. Press the button for what they want done: «Kontroller og send mva-meldingen
+   (…)» (after ticking the confirmation box), «Kun kontroller hos
+   Skatteetaten», «Send inn mva-meldingen (…)» or «Hent kvittering». Under the
+   buttons the page says «Du logger inn med ID-porten først, og handlingen
+   fortsetter automatisk når du er tilbake.» when they are not logged in.
 3. ID-porten opens. Log in with BankID, Buypass or Commfides within ten
    minutes. If they logged in with ID-porten a short while ago, it may go
    straight through without asking.
@@ -50,7 +50,7 @@ press a button that needs it.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Kontroller hos Skatteetaten», and red lines above the table | Something stops the melding being sent (period not over, not VAT-registered, a code that cannot be reported) | [Find out why the VAT return cannot be sent](https://myntos.no/llms/help/vat/find-out-why-the-vat-return-cannot-be-sent.md) |
+| No «Kontroller og send mva-meldingen (…)» or «Kun kontroller hos Skatteetaten», and red lines above the table | Something stops the melding being sent (period not over, not VAT-registered, a code that cannot be reported) | [Find out why the VAT return cannot be sent](https://myntos.no/llms/help/vat/find-out-why-the-vat-return-cannot-be-sent.md) |
 | «Meldingen for terminen er sendt. …» instead of the button | The termin is sent and the books still say the same | Nothing to do; see [Correct a VAT return already sent](https://myntos.no/llms/help/vat/correct-a-vat-return-already-sent.md) |
 | «Innsending fra Myntos er ikke satt opp her.» | This installation cannot file | [File the VAT return by uploading the XML](https://myntos.no/llms/help/vat/file-the-vat-return-by-uploading-the-xml.md) |
 | «Innloggingen ble avbrutt.», «Innloggingen tok for lang tid. Prøv en gang til.» or «Innloggingen ga ikke høyt nok sikkerhetsnivå. …» | The login did not go through: cancelled, more than ten minutes, or MinID | Press the button again and log in with BankID, Buypass or Commfides |

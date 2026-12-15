@@ -29,16 +29,36 @@ companies** with synthetic demo data. All three are managed from
 - Registering OAuth clients, approving OAuth consent, and managing sandboxes are
   **human-only browser actions** (never callable with an API key).
 
-## Steps: Register an OAuth 2.1 + PKCE client
+## Steps: Connect Claude, Claude Code or Cursor automatically (recommended)
+
+1. Make sure API/agent access is switched on for your company under
+   «Innstillinger for selskapet → Tilgang»
+   (`https://myntos.no/organisasjon/#tilgang`).
+2. In Claude (`Settings → Connectors → Add custom connector`), Claude Code, or
+   Cursor, enter the Remote MCP Server URL: `https://api.myntos.no/api/v1/mcp`.
+3. The client automatically discovers OAuth 2.1 metadata at
+   `https://api.myntos.no/.well-known/oauth-protected-resource` and
+   `https://api.myntos.no/.well-known/oauth-authorization-server`, registers
+   itself via RFC 7591 (`POST /api/v1/oauth/register`), and opens
+   `https://myntos.no/oauth-godkjenn/` in your browser.
+4. Sign in to Myntos if prompted, pick the single company, review the scopes,
+   and press «Godkjenn og send tilbake».
+
+## Steps: Register an OAuth 2.1 + PKCE client manually
 
 1. Open `https://myntos.no/utvikler/#oauth-klienter` («OAuth 2.1 + PKCE-klienter»).
 2. Fill in «Navn på OAuth-klient» (for example «Claude Desktop MCP»).
 3. Enter one or more exact allowed callback addresses under «Tillatte
-   tilbakekoblingsadresser (redirect_uri, en per linje)». Use `https://` or
-   loopback `http://localhost` / `http://127.0.0.1` without `#` fragments.
+   tilbakekoblingsadresser (redirect_uri, en per linje)» (for example
+   `https://claude.ai/api/mcp/auth_callback`,
+   `https://claude.com/api/mcp/auth_callback`, or loopback
+   `http://localhost:8765/callback`). Use `https://` or loopback
+   `http://localhost` / `http://127.0.0.1` without `#` fragments.
 4. Press «Registrer OAuth-klient» and copy the generated `client_id`
    (`myntos_oc_…`) using «Kopier client_id».
-5. Use «Kopier metadata-URL» for RFC 8414 discovery (`/api/v1/oauth/metadata`).
+5. Use «Kopier metadata-URL» for standard RFC 8414 discovery
+   (`/.well-known/oauth-authorization-server`, also available at
+   `/api/v1/oauth/metadata`).
 
 ## Steps: Approve access on «Godkjenn OAuth-tilgang» (`/oauth-godkjenn/`)
 
@@ -49,9 +69,13 @@ companies** with synthetic demo data. All three are managed from
 3. Review «Tilganger som gis» (`read`, optional `write`, optional `post`) and
    tick «Krev min godkjenning på /godkjenning/ …» if you want writes or postings
    held for manual approval first.
-4. Press «Godkjenn og send tilbake» (or «Avbryt» to decline). Your client then
-   exchanges `code` + `code_verifier` at `POST /api/v1/oauth/token` for rotating
-   `myntos_at_…` / `myntos_rt_…` tokens.
+4. Press «Godkjenn og send tilbake» (or «Avbryt» to decline). Unless you
+   previously chose «Fortsett og ikke vis igjen», Myntos shows the external-AI
+   privacy notice («Viktig om personvern for eksterne KI-modeller») with
+   «Greit, avbryt», «Fortsett», and «Fortsett og ikke vis igjen». Once you
+   continue, your client exchanges `code` + `code_verifier` at
+   `POST /api/v1/oauth/token` (`application/x-www-form-urlencoded` or
+   `application/json`) for rotating `myntos_at_…` / `myntos_rt_…` tokens.
 
 ## Steps: Connect to «Ekstern MCP-server (`/api/v1/mcp`)»
 

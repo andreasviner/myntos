@@ -33,9 +33,11 @@ The role «Medlem» or above, to correct entries and check again.
    wrong VAT code is corrected on «Betaling» (correct or reverse it, then
    enter it again); an invoice with a credit note; a VAT adjustment by
    reversing it.
-4. Back on the MVA page, the lines and totals have changed. Press
-   «Kontroller hos Skatteetaten» again. If the ID-porten login has run out,
-   the press goes through ID-porten and the check runs when they are back.
+4. Back on the MVA page, the lines and totals have changed. Tick the
+   confirmation box and press «Kontroller og send mva-meldingen (…)» (or press
+   «Kun kontroller hos Skatteetaten» for a dry run). If the ID-porten login has
+   run out, the press goes through ID-porten and continues automatically when
+   they are back.
 5. When the box says the melding can be sent, send it:
    [Send the MVA-melding](https://myntos.no/llms/help/vat/send-the-vat-return.md).
 

@@ -27,8 +27,18 @@ from myntos import ext
 from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingStatus
 from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingStatus
 from myntos.core.clock import as_utc, utc_now
+from myntos.core.config import get_settings
+from myntos.domain.bank.payment_models import (
+    BankConnectedAccount,
+    BankConsent,
+    BankConsentStatus,
+    BankOnboarding,
+    BankPaymentInstruction,
+    BankWebhookEvent,
+)
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
+from myntos.domain.feedback.models import Feedback, FeedbackKind, FeedbackStatus
 from myntos.domain.identity.models import CompanyMembership, IdentityProvider, User, UserIdentity
 from myntos.domain.ledger.models import Company, Journal, Transaction
 from myntos.domain.mva.models import FilingStatus as MvaFilingStatus
@@ -39,10 +49,15 @@ from myntos.domain.peppol.models import (
     PeppolTransmission,
     TransmissionStatus,
 )
+from myntos.domain.server_errors.models import ServerError
+from myntos.integrations import open_banking, ztl
 from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingStatus
 
 _RECENT_DAYS = 30
 _OSLO = ZoneInfo("Europe/Oslo")
+_FINAL_ONBOARDING_STATUSES = ("Accepted", "Rejected", "Cancelled")
+_FINAL_PAYMENT_STATUSES = ("Completed", "Rejected", "Cancelled", "Failed")
+_FAILED_PAYMENT_STATUSES = ("Rejected", "Failed")
 
 # Derived from each filing enum's own ``is_filed`` predicate so a status added
 # later is counted here without drifting from what the filing modules consider
@@ -146,6 +161,35 @@ class LoginMethodStats:
 
 
 @dataclass(frozen=True)
+class ResolutionStats:
+    """Average resolution times for solved user bug reports and recorded errors."""
+
+    bug_reports_resolved: int
+    bug_reports_avg_resolve_seconds: float | None
+    errors_resolved: int
+    errors_avg_resolve_seconds: float | None
+
+
+@dataclass(frozen=True)
+class OpenBankingStats:
+    """Strictly zero-PII aggregate Open Banking (PSD2) metrics across the deployment."""
+
+    environment: str
+    configured: bool
+    webhook_configured: bool
+    onboarded_companies_accepted: int
+    onboardings_in_progress: int
+    active_consents: int
+    expiring_consents: int
+    connected_accounts: int
+    payments_last_30d_total: int
+    payments_last_30d_completed: int
+    payments_last_30d_failed: int
+    payments_pending_now: int
+    inbound_webhooks_last_24h: int
+
+
+@dataclass(frozen=True)
 class OperatorStats:
     generated_at: datetime
     companies: CompanyStats
@@ -156,6 +200,8 @@ class OperatorStats:
     ehf: EhfStats
     activity: ActivityStats
     ki_analyse: KiAnalysisStats
+    resolution: ResolutionStats
+    open_banking: OpenBankingStats
 
 
 async def _count(db: AsyncSession, query: Select[tuple[int]]) -> int:
@@ -352,6 +398,126 @@ async def _login_methods(db: AsyncSession) -> LoginMethodStats:
     )
 
 
+async def _open_banking_stats(db: AsyncSession, *, now: datetime) -> OpenBankingStats:
+    """Collect strictly zero-PII aggregate counts for PSD2 Open Banking (ZTL)."""
+    settings = get_settings()
+    recent_30d = now - timedelta(days=_RECENT_DAYS)
+    recent_24h = now - timedelta(hours=24)
+
+    onboarded_accepted = await _count(
+        db,
+        select(func.count(func.distinct(BankOnboarding.company_id)))
+        .select_from(BankOnboarding)
+        .join(Company, Company.id == BankOnboarding.company_id)
+        .where(
+            Company.closed_at.is_(None),
+            BankOnboarding.status == "Accepted",
+        ),
+    )
+    onboardings_in_progress = await _count(
+        db,
+        select(func.count(func.distinct(BankOnboarding.company_id)))
+        .select_from(BankOnboarding)
+        .join(Company, Company.id == BankOnboarding.company_id)
+        .where(
+            Company.closed_at.is_(None),
+            BankOnboarding.status.notin_(_FINAL_ONBOARDING_STATUSES),
+        ),
+    )
+
+    candidate_consents = list(
+        await db.scalars(
+            select(BankConsent)
+            .join(Company, Company.id == BankConsent.company_id)
+            .where(
+                Company.closed_at.is_(None),
+                BankConsent.status.in_(
+                    (BankConsentStatus.AKTIV.value, BankConsentStatus.UTLOP_SNART.value)
+                ),
+            )
+        )
+    )
+    active_consent_ids: list[int] = []
+    expiring_consents = 0
+    for consent in candidate_consents:
+        health = open_banking.evaluate_consent_health(consent, now=now)
+        if health.effective_status in {
+            BankConsentStatus.AKTIV.value,
+            BankConsentStatus.UTLOP_SNART.value,
+        }:
+            active_consent_ids.append(consent.id)
+            if health.effective_status == BankConsentStatus.UTLOP_SNART.value:
+                expiring_consents += 1
+
+    connected_accounts = (
+        await _count(
+            db,
+            select(func.count())
+            .select_from(BankConnectedAccount)
+            .where(BankConnectedAccount.consent_id.in_(active_consent_ids)),
+        )
+        if active_consent_ids
+        else 0
+    )
+
+    payments_last_30d_total = await _count(
+        db,
+        select(func.count())
+        .select_from(BankPaymentInstruction)
+        .where(BankPaymentInstruction.created_at >= recent_30d),
+    )
+    payments_last_30d_completed = await _count(
+        db,
+        select(func.count())
+        .select_from(BankPaymentInstruction)
+        .where(
+            BankPaymentInstruction.created_at >= recent_30d,
+            BankPaymentInstruction.status == "Completed",
+        ),
+    )
+    payments_last_30d_failed = await _count(
+        db,
+        select(func.count())
+        .select_from(BankPaymentInstruction)
+        .where(
+            BankPaymentInstruction.created_at >= recent_30d,
+            BankPaymentInstruction.status.in_(_FAILED_PAYMENT_STATUSES),
+        ),
+    )
+    payments_pending_now = await _count(
+        db,
+        select(func.count())
+        .select_from(BankPaymentInstruction)
+        .join(Company, Company.id == BankPaymentInstruction.company_id)
+        .where(
+            Company.closed_at.is_(None),
+            BankPaymentInstruction.status.notin_(_FINAL_PAYMENT_STATUSES),
+        ),
+    )
+    inbound_webhooks_last_24h = await _count(
+        db,
+        select(func.count())
+        .select_from(BankWebhookEvent)
+        .where(BankWebhookEvent.received_at >= recent_24h),
+    )
+
+    return OpenBankingStats(
+        environment=ztl.resolve_environment(),
+        configured=ztl.resolve_credentials() is not None,
+        webhook_configured=settings.ztl_webhook_configured,
+        onboarded_companies_accepted=onboarded_accepted,
+        onboardings_in_progress=onboardings_in_progress,
+        active_consents=len(active_consent_ids),
+        expiring_consents=expiring_consents,
+        connected_accounts=connected_accounts,
+        payments_last_30d_total=payments_last_30d_total,
+        payments_last_30d_completed=payments_last_30d_completed,
+        payments_last_30d_failed=payments_last_30d_failed,
+        payments_pending_now=payments_pending_now,
+        inbound_webhooks_last_24h=inbound_webhooks_last_24h,
+    )
+
+
 async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> OperatorStats:
     """Read current aggregate usage counts across the whole deployment."""
     moment = as_utc(now or utc_now())
@@ -483,6 +649,44 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
     )
 
     ki_analyse = await ext.operator_ki_analysis_stats(db, now=moment)
+    open_banking_stats = await _open_banking_stats(db, now=moment)
+
+    # --- Bug report & error resolution times -----------------------------------
+    bug_rows = (
+        await db.execute(
+            select(Feedback.created_at, Feedback.resolved_at).where(
+                Feedback.kind == FeedbackKind.BUG,
+                Feedback.status == FeedbackStatus.DONE,
+                Feedback.resolved_at.is_not(None),
+            )
+        )
+    ).all()
+    bug_durations = [
+        max(0.0, (as_utc(resolved) - as_utc(created)).total_seconds())
+        for created, resolved in bug_rows
+        if created is not None and resolved is not None
+    ]
+    bug_reports_resolved = len(bug_durations)
+    bug_reports_avg = (
+        round(sum(bug_durations) / bug_reports_resolved, 1) if bug_reports_resolved > 0 else None
+    )
+
+    err_rows = (
+        await db.execute(
+            select(ServerError.first_seen_at, ServerError.resolved_at).where(
+                ServerError.resolved_at.is_not(None)
+            )
+        )
+    ).all()
+    err_durations = [
+        max(0.0, (as_utc(resolved) - as_utc(first_seen)).total_seconds())
+        for first_seen, resolved in err_rows
+        if first_seen is not None and resolved is not None
+    ]
+    errors_resolved_count = len(err_durations)
+    errors_avg = (
+        round(sum(err_durations) / errors_resolved_count, 1) if errors_resolved_count > 0 else None
+    )
 
     return OperatorStats(
         generated_at=moment,
@@ -521,4 +725,11 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
             aarsregnskap_filings=aarsregnskap_filings,
         ),
         ki_analyse=ki_analyse,
+        resolution=ResolutionStats(
+            bug_reports_resolved=bug_reports_resolved,
+            bug_reports_avg_resolve_seconds=bug_reports_avg,
+            errors_resolved=errors_resolved_count,
+            errors_avg_resolve_seconds=errors_avg,
+        ),
+        open_banking=open_banking_stats,
     )

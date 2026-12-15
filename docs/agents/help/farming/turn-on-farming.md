@@ -1,7 +1,7 @@
 ---
 title: Turn on farming
 description: How a person switches on the farming add-on (landbruk) in Myntos on the Kontoplan page, what it adds (accounts from NIBIO's farm chart, farm types in the payment register, a bilag reader that knows a settlement from Tine is a sale), who can do it, and how to switch it off. Use when someone with a farm, gårdsbruk or forest asks whether Myntos supports landbruk, or how to get farm accounts.
-pages: /kontoplan/
+pages: /kontoplan/ /organisasjon/
 skill: myntos-landbruk
 ---
 
@@ -33,8 +33,8 @@ already; any other company can switch it on.
 ## Steps
 
 1. Click the company's name at the top right and choose «Innstillinger for
-   selskapet». In the «Selskapet» section, follow the link «kontoplanen»
-   (`https://myntos.no/kontoplan/`).
+   selskapet» → «Tilpasning» (`https://myntos.no/organisasjon/#landbruk`), or
+   open «Kontoplan» (`https://myntos.no/kontoplan/`).
 2. Scroll to the card «Landbruk» at the bottom. It says whether the add-on is
    on and why, for example «Slått på, fordi selskapet er registrert med
    næringskode 01.410, som er jord- eller skogbruk.»

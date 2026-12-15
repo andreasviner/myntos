@@ -33,7 +33,10 @@ SAF-T exports refer to them.
    its row.
 3. In the form on the left, update «Navn», «Organisasjonsnummer (valgfritt)»,
    «Gateadresse (valgfritt)», «Postnummer», «Poststed», «Land» or «Standard
-   fakturaspråk (valgfritt)».
+   fakturaspråk (valgfritt)». For a customer, «Referanse på fakturaer» holds
+   «Standard «Deres referanse» (valgfritt)», «Standard bestillingsnummer (PO)
+   (valgfritt)» and «Kunden krever referanse på
+   fakturaen»; it opens by itself when either is set.
 4. Press «Lagre endringer» («Avbryt» discards unsaved edits).
 5. If there is already a draft invoice to that customer, open it on «Faktura»
    with «Endre» and save it again with «Se over fakturaen» so the draft picks

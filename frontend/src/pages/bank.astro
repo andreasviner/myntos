@@ -18,14 +18,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="muted orgnr" id="orgnr"></p>
     </div>
     <div class="head-actions">
-      <a class="btn btn-ghost" href="/betalinger/#bankkobling">Betalinger og PSD2</a>
+      <a class="btn btn-ghost" href="/innkommende/">Mottatt</a>
+      <a class="btn btn-ghost" href="/betalinger/">Betalinger</a>
+      <a class="btn btn-ghost" href="/organisasjon/#bankintegrasjon">Bankintegrasjon</a>
       <a class="btn btn-ghost" href="/leverandorfaktura/">Leverandørfakturaer</a>
-      <a class="btn btn-ghost" href="/faktura/">Fakturaer</a>
+      <a class="btn btn-ghost" href="/faktura/#fakturaer">Fakturaer</a>
     </div>
   </header>
 
   <p class="lead">
-    Last opp kontoutskrift (camt.053) fra nettbanken og avstem bevegelsene mot bilag og fakturaer.
+    Last opp kontoutskrift (camt.053 eller CSV) fra nettbanken, eller la Myntos hente bevegelser
+    direkte fra banken med PSD2, og avstem mot bilag og fakturaer.
   </p>
   <details class="page-guide">
     <summary>Slik fungerer bankavstemmingen</summary>
@@ -47,11 +50,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div>
         <h2 class="card-title">Hent direkte fra bank (PSD2)</h2>
         <p class="muted section-sub">
-          Synkroniser bokførte bevegelser fra tilkoblede kontoer uten å laste opp camt.053 manuelt.
-          Samme bevegelse blir aldri importert to ganger.
+          Myntos henter bokførte kontoutskrifter automatisk fra tilkoblede kontoer (planlagt i
+          bakgrunnen og når du åpner denne siden). Samme bevegelse blir aldri importert to ganger.
         </p>
       </div>
-      <a class="btn btn-ghost btn-small" href="/betalinger/#bankkobling">Administrer bankkobling</a>
+      <div class="psd2-head-actions">
+        <button class="btn btn-primary btn-small" type="button" id="psd2-sync-all-btn" hidden>
+          Synkroniser alle kontoer
+        </button>
+        <a class="btn btn-ghost btn-small" href="/organisasjon/#bankintegrasjon">Administrer bankintegrasjon</a>
+      </div>
     </div>
     <p class="status" id="psd2-sync-status" hidden></p>
     <ul class="psd2-accounts" id="psd2-sync-list"></ul>
@@ -61,13 +69,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <h2 class="card-title">Importer kontoutskrift</h2>
     <form id="import-form" novalidate>
       <div class="field">
-        <span class="dropzone-label">Fil fra nettbanken (camt.053)</span>
+        <span class="dropzone-label">Fil fra nettbanken (camt.053 eller CSV)</span>
         <label class="dropzone" id="import-dropzone" for="import-file">
           <input
             type="file"
             name="file"
             id="import-file"
-            accept=".xml,application/xml,text/xml"
+            accept=".xml,.csv,.txt,application/xml,text/xml,text/csv,application/vnd.ms-excel"
             required
           />
           <svg
@@ -85,10 +93,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
           </svg>
           <span class="dropzone-title" id="import-file-title">
-            Velg camt.053-fil fra nettbanken, eller dra den hit
+            Velg camt.053- eller CSV-fil fra nettbanken, eller dra den hit
           </span>
           <span class="dropzone-hint" id="import-file-hint">
-            XML-fil (.xml) fra nettbanken · Klikk for å velge fil
+            ISO 20022 XML (.xml) eller CSV (.csv) fra nettbanken · Klikk for å velge fil
           </span>
         </label>
         <div class="chosen-file" id="import-chosen" hidden>
@@ -99,10 +107,131 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
         <span class="field-hint">
           Samme fil to ganger blir ikke importert to ganger, og en utskrift som overlapper en du alt har
-          lastet opp, legger bare til det som er nytt. En fil som ikke går opp mot sin egen saldo,
-          blir avvist.
+          lastet opp eller hentet med PSD2, legger bare til det som er nytt. En camt.053-fil som ikke
+          går opp mot sin egen saldo, blir avvist; for CSV ser du en forhåndsvisning før du importerer.
         </span>
       </div>
+
+      <div class="csv-preview" id="csv-preview-panel" hidden>
+        <div class="csv-preview-head">
+          <div>
+            <strong class="csv-preview-title" id="csv-preview-title">Forhåndsvisning av CSV</strong>
+            <p class="muted csv-preview-summary" id="csv-preview-summary"></p>
+          </div>
+          <span class="csv-balance-pill" id="csv-balance-pill" hidden></span>
+        </div>
+
+        <div class="csv-account-row">
+          <label class="field csv-account-field" for="csv-bank-account">
+            <span>Bankkonto i selskapet</span>
+            <select id="csv-bank-account"></select>
+          </label>
+          <label class="field csv-fx-field" id="csv-fx-wrap" for="csv-exchange-rate" hidden>
+            <span>Valutakurs til NOK (valgfritt)</span>
+            <input
+              type="text"
+              id="csv-exchange-rate"
+              inputmode="decimal"
+              placeholder="Hentes automatisk fra Norges Bank"
+            />
+          </label>
+        </div>
+
+        <p class="status" data-tone="error" id="csv-no-accounts" hidden>
+          <span>Selskapet har ingen registrert bankkonto ennå. </span>
+          <a href="/organisasjon/#selskap">Legg til kontoen under Selskapet</a>
+          <span> før du importerer CSV-filen.</span>
+        </p>
+
+        <ul class="csv-warnings" id="csv-preview-warnings" hidden></ul>
+
+        <label class="check-field csv-overlap-check" id="csv-overlap-wrap" hidden>
+          <input type="checkbox" id="csv-skip-existing" checked />
+          <span>Hopp over linjer som allerede finnes på kontoen (samme dato og beløp)</span>
+        </label>
+
+        <div class="table-scroll csv-sample-wrap" id="csv-sample-wrap" hidden>
+          <table class="data csv-sample-table">
+            <thead>
+              <tr>
+                <th>Dato</th>
+                <th>Beskrivelse og motpart</th>
+                <th class="num">Beløp</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="csv-preview-tbody"></tbody>
+          </table>
+        </div>
+        <p class="muted csv-sample-note" id="csv-sample-note" hidden></p>
+
+        <details class="csv-mapping-details" id="csv-mapping-details">
+          <summary>Tilpass kolonner (avansert)</summary>
+          <div class="csv-mapping-body">
+            <p class="muted csv-mapping-hint">
+              Myntos kjenner igjen kolonnene automatisk for vanlige norske banker. Juster bare hvis
+              forhåndsvisningen over ser feil ut.
+            </p>
+            <div class="csv-mapping-grid">
+              <label class="field">
+                <span>Skilletegn</span>
+                <select id="csv-map-delimiter">
+                  <option value="">Automatisk</option>
+                  <option value=";">Semikolon (;)</option>
+                  <option value=",">Komma (,)</option>
+                  <option value="&#9;">Tabulator</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Bokføringsdato</span>
+                <select id="csv-map-date"></select>
+              </label>
+              <label class="field">
+                <span>Beløp (samlet kolonne)</span>
+                <select id="csv-map-amount"></select>
+              </label>
+              <label class="field">
+                <span>Inn på konto (hvis delt)</span>
+                <select id="csv-map-in"></select>
+              </label>
+              <label class="field">
+                <span>Ut fra konto (hvis delt)</span>
+                <select id="csv-map-out"></select>
+              </label>
+              <label class="field">
+                <span>Beskrivelse / tekst</span>
+                <select id="csv-map-description"></select>
+              </label>
+              <label class="field">
+                <span>Motpart (valgfritt)</span>
+                <select id="csv-map-counterparty"></select>
+              </label>
+              <label class="field">
+                <span>KID (valgfritt)</span>
+                <select id="csv-map-kid"></select>
+              </label>
+              <label class="field">
+                <span>Arkivreferanse (valgfritt)</span>
+                <select id="csv-map-reference"></select>
+              </label>
+              <label class="field">
+                <span>Saldo (valgfritt)</span>
+                <select id="csv-map-balance"></select>
+              </label>
+            </div>
+            <label class="check-field">
+              <input type="checkbox" id="csv-map-invert" />
+              <span>Snu fortegn på beløp (hvis utgifter står som positive tall)</span>
+            </label>
+            <div class="csv-mapping-actions">
+              <button class="btn btn-ghost btn-small" type="button" id="csv-remap-btn">
+                Oppdater forhåndsvisning
+              </button>
+            </div>
+          </div>
+        </details>
+      </div>
+
       <button class="btn btn-primary" type="submit" id="import-submit">Importer</button>
       <p class="status" id="import-status" hidden></p>
       {/* Lenke og ikke bare tekst: kontoen kan bare legges til på selskapssiden,
@@ -126,6 +255,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </select>
       </label>
     </div>
+    <div class="lines-filter-bar" role="search" aria-label="Filtrer bankbevegelser">
+      <label class="field lines-filter-search" for="lines-search">
+        <span>Søk</span>
+        <input
+          type="search"
+          id="lines-search"
+          placeholder="Motpart, melding eller KID …"
+          autocomplete="off"
+        />
+      </label>
+      <label class="field lines-filter-date" for="lines-from">
+        <span>Fra dato</span>
+        <input type="date" id="lines-from" />
+      </label>
+      <label class="field lines-filter-date" for="lines-to">
+        <span>Til dato</span>
+        <input type="date" id="lines-to" />
+      </label>
+      <label class="field lines-filter-account" id="lines-account-wrap" for="lines-account" hidden>
+        <span>Bankkonto</span>
+        <select id="lines-account"></select>
+      </label>
+      <button
+        type="button"
+        class="btn btn-ghost btn-small lines-filter-reset"
+        id="lines-filter-reset"
+        hidden
+      >
+        Nullstill
+      </button>
+    </div>
     <div class="batch-bar" id="batch-rules-bar" hidden>
       <span id="batch-rules-summary"></span>
       <button class="btn btn-primary btn-small" type="button" id="batch-rules-submit">
@@ -137,6 +297,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div class="empty-box empty-box-compact" id="lines-empty" hidden>
       <Mascot pose="bank" width={104} />
       <p id="lines-empty-text"></p>
+    </div>
+    <div class="list-pager" id="lines-pager" hidden>
+      <span class="muted" id="lines-pager-info"></span>
+      <button type="button" class="btn btn-ghost btn-small" id="lines-more-btn">
+        Vis flere
+      </button>
     </div>
   </section>
 
@@ -252,6 +418,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   <section class="card" id="statements-card" hidden>
     <h2 class="card-title">Importerte kontoutskrifter</h2>
+    <p class="status" id="statements-status" hidden></p>
     <div class="table-scroll">
       <table class="data">
         <thead>
@@ -266,6 +433,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </thead>
         <tbody id="statements"></tbody>
       </table>
+    </div>
+    <div class="list-pager" id="statements-pager" hidden>
+      <span class="muted" id="statements-pager-info"></span>
+      <button type="button" class="btn btn-ghost btn-small" id="statements-more-btn">
+        Vis flere
+      </button>
     </div>
   </section>
 
@@ -409,6 +582,60 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </button>
     </div>
   </dialog>
+
+  {/* Dialog for å vise utvidede bankdetaljer fra PSD2 (ZTL) for en synkronisert banklinje. */}
+  <dialog class="bank-dialog" id="bank-entry-details-dialog" aria-labelledby="entry-details-title">
+    <div class="dialog-head">
+      <div>
+        <h3 id="entry-details-title">Bankdetaljer</h3>
+        <p class="muted dialog-sub" id="entry-details-line-info"></p>
+      </div>
+      <button class="dialog-close" type="button" id="entry-details-close" aria-label="Lukk">×</button>
+    </div>
+
+    <div class="loading-box" id="entry-details-loading" hidden>
+      <Loader variant="inline" size={34} shadow={false} label="Henter bankdetaljer …" />
+    </div>
+    <p class="status" id="entry-details-status" hidden></p>
+    <dl class="entry-details-grid" id="entry-details-list" hidden></dl>
+
+    <div class="dialog-actions">
+      <button class="btn btn-ghost" type="button" id="entry-details-done">Lukk</button>
+    </div>
+  </dialog>
+
+  {/* Dialog for forhåndsvisning av mottatt EHF-PDF eller bilagsvedlegg uten å forlate bankavstemmingen. */}
+  <dialog class="bank-dialog bank-dialog-wide" id="mottak-preview-dialog" aria-labelledby="mottak-preview-title">
+    <div class="dialog-head">
+      <div>
+        <h3 id="mottak-preview-title">Forhåndsvisning av bilag</h3>
+        <p class="muted dialog-sub" id="mottak-preview-sub"></p>
+      </div>
+      <button class="dialog-close" type="button" id="mottak-preview-close" aria-label="Lukk">×</button>
+    </div>
+
+    <div class="loading-box" id="mottak-preview-loading" hidden>
+      <Loader variant="inline" size={34} shadow={false} label="Henter dokument …" />
+    </div>
+    <p class="status" id="mottak-preview-status" hidden></p>
+    <div class="mottak-preview-stage" id="mottak-preview-stage" hidden>
+      <iframe
+        id="mottak-preview-frame"
+        class="mottak-preview-frame"
+        title="Forhåndsvisning av bilag"
+        hidden
+      ></iframe>
+      <div id="mottak-preview-img-wrap" hidden></div>
+      <p class="muted mottak-preview-fallback" id="mottak-preview-fallback" hidden>
+        Nettleseren støtter ikke innebygd PDF-visning. Bruk «Last ned fil» under for å åpne dokumentet.
+      </p>
+    </div>
+
+    <div class="dialog-actions">
+      <a class="btn btn-ghost" id="mottak-preview-download" href="#" download hidden>Last ned fil</a>
+      <button class="btn btn-primary" type="button" id="mottak-preview-done">Lukk</button>
+    </div>
+  </dialog>
 </BaseLayout>
 
 <style>
@@ -530,6 +757,145 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--danger);
     text-decoration: underline;
   }
+  .csv-preview:not([hidden]) {
+    margin: 1rem 0 1.1rem;
+    padding: 0.95rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .csv-preview-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
+  .csv-preview-title {
+    color: var(--fg-strong);
+    font-size: 0.96rem;
+  }
+  .csv-preview-summary {
+    margin: 0.15rem 0 0;
+    font-size: 0.88rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .csv-balance-pill:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.65rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+    font-size: 0.82rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .csv-account-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+  }
+  .csv-account-field {
+    flex: 1 1 16rem;
+    margin-bottom: 0;
+  }
+  .csv-fx-field {
+    flex: 0 1 15rem;
+    margin-bottom: 0;
+  }
+  .csv-warnings:not([hidden]) {
+    list-style: none;
+    margin: 0;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.86rem;
+    color: var(--fg);
+  }
+  .csv-overlap-check {
+    margin: 0;
+  }
+  .csv-sample-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+  }
+  .csv-sample-table {
+    margin: 0;
+    font-size: 0.87rem;
+  }
+  #csv-preview-tbody :global(td.num) {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  #csv-preview-tbody :global(.csv-date-cell) {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  #csv-preview-tbody :global(.csv-status-pill) {
+    display: inline-block;
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.76rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  #csv-preview-tbody :global(.csv-status-pill[data-status='ny']) {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+  }
+  .csv-sample-note {
+    margin: -0.35rem 0 0;
+    font-size: 0.82rem;
+  }
+  .csv-mapping-details {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    padding: 0.55rem 0.8rem;
+  }
+  .csv-mapping-details summary {
+    cursor: pointer;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .csv-mapping-body {
+    margin-top: 0.7rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+  }
+  .csv-mapping-hint {
+    margin: 0;
+    font-size: 0.84rem;
+  }
+  .csv-mapping-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.6rem 0.85rem;
+  }
+  .csv-mapping-grid .field {
+    margin-bottom: 0;
+  }
+  .csv-mapping-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
   .lines-head {
     display: flex;
     flex-wrap: wrap;
@@ -546,6 +912,43 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .filter select {
     width: auto;
     max-width: 100%;
+  }
+  .lines-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.6rem 0.75rem;
+    margin-top: 0.85rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+  .lines-filter-bar .field {
+    margin-bottom: 0;
+  }
+  .lines-filter-search {
+    flex: 1 1 15rem;
+    min-width: 12rem;
+  }
+  .lines-filter-date {
+    flex: 0 1 10.5rem;
+  }
+  .lines-filter-account {
+    flex: 0 1 14rem;
+    min-width: 11rem;
+  }
+  .lines-filter-reset {
+    margin-bottom: 0.1rem;
+  }
+  .list-pager:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.85rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.88rem;
   }
   .batch-bar:not([hidden]) {
     margin-top: 0.75rem;
@@ -588,6 +991,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     flex-wrap: wrap;
     gap: 0.45rem;
   }
+  .psd2-head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
 
   /* Dynamiske rader laget med document.createElement må forankres med :global(). */
   #lines :global(.line) {
@@ -603,6 +1012,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #lines :global(.line-what) {
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  #lines :global(.line-title-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  #lines :global(.psd2-pill) {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+  }
+  #lines :global(.psd2-book-bar) {
+    margin-top: 0.55rem;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    border-radius: var(--radius-small);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
+  #lines :global(.psd2-book-meta) {
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #lines :global(.line-extra-actions) {
+    margin-top: 0.45rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
   }
   #lines :global(.line-amount) {
     font-variant-numeric: tabular-nums;
@@ -668,13 +1116,285 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #lines :global(.create-form:not([hidden])) {
     margin-top: 0.65rem;
-    padding: 0.75rem;
+    padding: 0.85rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-small);
     background: var(--bg-tint);
     display: grid;
+    gap: 0.65rem;
+    max-width: 100%;
+  }
+  #lines :global(.create-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
+    gap: 0.55rem 0.75rem;
+  }
+  #lines :global(.create-grid .field) {
+    margin-bottom: 0;
+  }
+  #lines :global(.create-grid .create-desc-field) {
+    grid-column: 1 / -1;
+  }
+  #lines :global(.create-submit-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  #lines :global(.line-dropzone) {
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    padding: 0.6rem 0.75rem;
+    display: grid;
+    gap: 0.45rem;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease;
+  }
+  #lines :global(.line-dropzone:hover),
+  #lines :global(.line-dropzone:focus-within),
+  #lines :global(.line-dropzone[data-dragging='true']) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  #lines :global(.line-dropzone-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem 0.75rem;
+  }
+  #lines :global(.line-dropzone-copy) {
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  #lines :global(.line-dropzone-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  #lines :global(.line-file-chips) {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  #lines :global(.line-file-chip) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.16rem 0.45rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-tint);
+    font-size: 0.8rem;
+    color: var(--fg);
+  }
+  #lines :global(.line-file-remove) {
+    appearance: none;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+    min-width: 1.5rem;
+    min-height: 1.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 0.2rem;
+  }
+  #lines :global(.line-file-remove:hover) {
+    color: var(--negative);
+  }
+  #lines :global(.line-file-remove:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  #lines :global(.mottak-pick-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.45rem 0.65rem;
+  }
+  #lines :global(.mottak-pick-field) {
+    flex: 1 1 16rem;
+    margin-bottom: 0;
+  }
+  #lines :global(.mottak-suggestions) {
+    list-style: none;
+    margin: 0.55rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0.5rem;
+  }
+  #lines :global(.mottak-card) {
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    display: grid;
     gap: 0.55rem;
-    max-width: 36rem;
+  }
+  #lines :global(.mottak-card[data-confidence='sterk']) {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  #lines :global(.mottak-card-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.45rem 0.75rem;
+  }
+  #lines :global(.mottak-card-info) {
+    min-width: 0;
+    flex: 1 1 16rem;
+    display: grid;
+    gap: 0.2rem;
+  }
+  #lines :global(.mottak-card-title-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  #lines :global(.mottak-card-title) {
+    font-weight: 600;
+    color: var(--fg-strong);
+    overflow-wrap: anywhere;
+  }
+  #lines :global(.mottak-card-meta) {
+    font-size: 0.84rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #lines :global(.mottak-card-links) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  #lines :global(.mottak-badge) {
+    display: inline-block;
+    font-size: 0.74rem;
+    font-weight: 650;
+    padding: 0.1rem 0.48rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg-strong);
+    white-space: nowrap;
+  }
+  #lines :global(.mottak-badge[data-source='ehf']) {
+    border-color: var(--accent-line);
+    background: var(--surface);
+    color: var(--accent);
+  }
+  #lines :global(.mottak-badge[data-source='opplasting']) {
+    border-color: var(--accent-line);
+    background: var(--surface);
+    color: var(--fg-strong);
+  }
+  #lines :global(.mottak-badge[data-source='epost']) {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+  }
+  #lines :global(.mottak-badge[data-tone='warn']) {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+  }
+  #lines :global(.mottak-badge[data-tone='danger']) {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+  #lines :global(.mottak-warnings) {
+    margin: 0.15rem 0 0;
+    padding-left: 1.1rem;
+    font-size: 0.82rem;
+    color: var(--negative);
+  }
+  #lines :global(.mottak-inline-form) {
+    display: grid;
+    gap: 0.5rem;
+  }
+  #lines :global(.mottak-inline-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+    gap: 0.45rem 0.6rem;
+  }
+  #lines :global(.mottak-inline-grid .field) {
+    margin-bottom: 0;
+  }
+  #lines :global(.mottak-inline-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  #lines :global(.ki-inline-note) {
+    margin: 0;
+    font-size: 0.83rem;
+    color: var(--muted);
+  }
+  #lines :global(.btn-tiny) {
+    padding: 0.22rem 0.58rem;
+    font-size: 0.8rem;
+    line-height: 1.35;
+  }
+  @media (max-width: 720px) {
+    #lines :global(.mottak-inline-actions .btn),
+    #lines :global(.create-submit-row .btn),
+    #lines :global(.line-dropzone-actions .btn),
+    #lines :global(.mottak-card-links .btn) {
+      min-height: 2.75rem;
+    }
+    #lines :global(.line-file-remove) {
+      min-width: 2.25rem;
+      min-height: 2.25rem;
+    }
+  }
+  .mottak-preview-stage:not([hidden]) {
+    margin: 0.75rem 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    overflow: hidden;
+  }
+  .mottak-preview-frame {
+    display: block;
+    width: 100%;
+    height: min(68vh, 42rem);
+    border: 0;
+    background: var(--surface);
+  }
+  #mottak-preview-img-wrap :global(.mottak-preview-img) {
+    display: block;
+    max-width: 100%;
+    max-height: min(68vh, 42rem);
+    margin: 0 auto;
+    object-fit: contain;
+  }
+  .mottak-preview-fallback {
+    margin: 0;
+    padding: 1.25rem;
+    font-size: 0.92rem;
+  }
+  #lines :global(.tax-reverse-hint) {
+    margin-top: 0.35rem;
+    padding: 0.5rem 0.7rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--fg);
   }
 
   /* Bankregler-panel */
@@ -890,9 +1610,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.5rem;
     margin-top: 1rem;
   }
+  .entry-details-grid:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(9.5rem, 13rem) minmax(0, 1fr);
+    gap: 0.45rem 1rem;
+    margin: 0.75rem 0 0;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+  }
+  #entry-details-list :global(dt) {
+    font-size: 0.84rem;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  #entry-details-list :global(dd) {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--fg-strong);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
   @media (max-width: 46rem) {
     #composite-rows :global(.comp-row-grid) {
       grid-template-columns: minmax(0, 1fr);
+    }
+    .entry-details-grid:not([hidden]) {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.25rem;
+    }
+    #entry-details-list :global(dd) {
+      margin-bottom: 0.45rem;
     }
   }
   @media (max-width: 640px) {
@@ -908,1762 +1657,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import {
-    ApiError,
-    UNKNOWN_STATEMENT_ACCOUNT,
-    applyBankRuleToLine,
-    applyBankRulesBatch,
-    bankStatementFileUrl,
-    confirmBankMatch,
-    createBankRule,
-    createCompositeFromBankLine,
-    createFromBankLine,
-    deleteBankRule,
-    getCompanyCatalogue,
-    importBankStatement,
-    installStarterBankRules,
-    listBankLines,
-    listBankRules,
-    listBankStatements,
-    listDimensions,
-    listFaktura,
-    listParties,
-    listSupplierInvoices,
-    listUnmatchedBankVouchers,
-    matchMultipleVouchersToBankLine,
-    removeBankMatch,
-    settleInvoiceFromBankLine,
-    settleMultipleInvoicesFromBankLine,
-    settleSupplierInvoiceFromBankLine,
-    updateBankRule,
-    type BankLine,
-    type BankLineFilter,
-    type BankRule,
-    type BankRuleDirection,
-    type BankStatement,
-    type CashFlowType,
-    type Company,
-    type CompanyCatalogue,
-    type CompositeFromBankLineItemPayload,
-    type Dimension,
-    type Faktura,
-    type Party,
-    type SupplierInvoice,
-    type UnmatchedBankVoucher,
-  } from '../lib/api';
-  import {
-    fromOre,
-    ruleCriteriaParts,
-    suggestAllocation,
-    summariseAllocations,
-    summariseComposite,
-    summariseVoucherMatch,
-    toOre,
-    validateRuleDraft,
-  } from '../lib/bank-rules';
-  import {
-    fetchConnectedAccountBalance,
-    listConnectedBankAccounts,
-    syncConnectedAccountTransactions,
-    type ConnectedBankAccount,
-  } from '../lib/api_bank_payments';
-  import { currentCompany, loadCompanies } from '../lib/company';
-  import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, fileSize, isoDate, kontonummer, kroner } from '../lib/format';
-  import { t, translateText } from '../lib/i18n';
-  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
-  import { fillTaxSelect, narrowTaxSelect } from '../lib/taxcodes';
+  import { initBankPage } from '../lib/bank_page/init';
 
-  const pageStatus = el<HTMLParagraphElement>('#page-status');
-  const linesStatus = el<HTMLParagraphElement>('#lines-status');
-  const rulesStatus = el<HTMLParagraphElement>('#rules-status');
-  const ruleFormStatus = el<HTMLParagraphElement>('#rule-form-status');
-  const filter = el<HTMLSelectElement>('#filter');
-
-  let company: Company;
-  let catalogue: CompanyCatalogue | null = null;
-  let parties: Party[] = [];
-  let dimensions: Dimension[] = [];
-  let currentLines: BankLine[] = [];
-  let editingRuleId: number | null = null;
-
-  // Spurt der det tegnes, aldri tatt vare på: selskapet på skjermen kan flytte seg.
-  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
-
-  function message(error: unknown, fallback: string): string {
-    return error instanceof ApiError ? error.message : fallback;
-  }
-
-  function node<K extends keyof HTMLElementTagNameMap>(
-    tag: K,
-    text?: string,
-    className?: string,
-  ): HTMLElementTagNameMap[K] {
-    const created = document.createElement(tag);
-    if (text !== undefined) created.textContent = text;
-    if (className !== undefined) created.className = className;
-    return created;
-  }
-
-  function signed(line: BankLine): string {
-    return (line.direction === 'ut' ? '−' : '+') + kroner(line.amount);
-  }
-
-  function signedFromDecimal(decimalStr: string): string {
-    if (decimalStr.startsWith('-')) return '−' + kroner(decimalStr.slice(1));
-    return (decimalStr === '0.00' ? '' : '+') + kroner(decimalStr);
-  }
-
-  function describe(line: BankLine): string {
-    return line.counterparty_name ?? line.remittance ?? line.additional_info ?? 'Uten tekst fra banken';
-  }
-
-  // Det banken skrev om bevegelsen, som forslag til beskrivelse på et nytt bilag.
-  function proposedDescription(line: BankLine): string {
-    return [line.counterparty_name, line.remittance ?? line.additional_info]
-      .filter((part): part is string => Boolean(part))
-      .join(' – ')
-      .slice(0, 255);
-  }
-
-  function findEntryType(code: string): CashFlowType | undefined {
-    return catalogue?.types.find((entry) => entry.code === code);
-  }
-
-  function populatePartySelect(select: HTMLSelectElement, emptyLabel: string): void {
-    select.replaceChildren();
-    const none = node('option', emptyLabel);
-    none.value = '';
-    select.append(none);
-    for (const party of parties) {
-      const role = party.party_type === 'kunde' ? 'kunde' : 'leverandør';
-      const opt = node('option', `${party.name} (${role})`);
-      opt.value = String(party.id);
-      select.append(opt);
-    }
-  }
-
-  function populateTaxSelectWithDefault(select: HTMLSelectElement, defaultLabel: string): void {
-    fillTaxSelect(select, catalogue?.tax_codes ?? []);
-    const fallback = node('option', defaultLabel);
-    fallback.value = '';
-    select.prepend(fallback);
-    select.value = '';
-  }
-
-  function populateGroupedTypeSelect(select: HTMLSelectElement, directionFilter: BankRuleDirection): void {
-    select.replaceChildren();
-    const types = catalogue?.types ?? [];
-    if (directionFilter !== 'begge') {
-      for (const entry of types) {
-        if (entry.direction !== directionFilter) continue;
-        const opt = node('option', entry.label);
-        opt.value = entry.code;
-        select.append(opt);
-      }
-      return;
-    }
-    const groups: { dir: 'inn' | 'ut'; label: string }[] = [
-      { dir: 'inn', label: 'Inn på konto (inntekt og innbetaling)' },
-      { dir: 'ut', label: 'Ut fra konto (kostnad og trekk)' },
-    ];
-    for (const group of groups) {
-      const matches = types.filter((entry) => entry.direction === group.dir);
-      if (matches.length === 0) continue;
-      const optgroup = node('optgroup');
-      optgroup.label = group.label;
-      for (const entry of matches) {
-        const opt = node('option', entry.label);
-        opt.value = entry.code;
-        optgroup.append(opt);
-      }
-      select.append(optgroup);
-    }
-  }
-
-  function activeDimensions(): Dimension[] {
-    return dimensions.filter(
-      (dim) => dim.is_active && dim.values.some((val) => val.is_active),
-    );
-  }
-
-  function renderDimensionPickers(container: HTMLElement, selectedIds: readonly number[]): void {
-    container.replaceChildren();
-    const active = activeDimensions();
-    show(container, active.length > 0);
-    const chosen = new Set(selectedIds);
-    for (const dim of active) {
-      const label = node('label', undefined, 'field');
-      const select = node('select');
-      select.dataset.dimensionId = String(dim.id);
-      const none = node('option', dim.without_label || 'Ingen');
-      none.value = '';
-      select.append(none);
-      for (const val of dim.values) {
-        if (!val.is_active) continue;
-        const opt = node('option', `${val.value} – ${val.description}`);
-        opt.value = String(val.id);
-        if (chosen.has(val.id)) opt.selected = true;
-        select.append(opt);
-      }
-      label.append(node('span', `${dim.description} (valgfritt)`), select);
-      container.append(label);
-    }
-  }
-
-  function readDimensionPickers(container: HTMLElement): number[] {
-    const ids: number[] = [];
-    for (const select of container.querySelectorAll<HTMLSelectElement>('select[data-dimension-id]')) {
-      if (select.value !== '') ids.push(Number(select.value));
-    }
-    return ids;
-  }
-
-  // --- Avstemming, forslag og bokføring per banklinje ---------------------------------
-
-  function isLineMatched(line: BankLine): boolean {
-    return line.voucher_id !== null || line.matched_vouchers.length > 0;
-  }
-
-  function matchedRow(line: BankLine): HTMLElement {
-    const row = node('div', undefined, 'match');
-    let label: string;
-    if (line.match_kind === 'flere_bilag' || line.matched_vouchers.length > 1) {
-      const numbers = line.matched_vouchers.map((v) => v.voucher_no).join(', ');
-      label = `Avstemt mot ${line.matched_vouchers.length} bilag: ${numbers}`;
-    } else {
-      const how = line.match_kind === 'opprettet' ? 'Ført fra denne linjen som bilag' : 'Avstemt mot bilag';
-      label = `${how} ${line.voucher_no ?? ''}`.trim();
-    }
-    row.append(node('span', label));
-    if (line.voucher_reversed) {
-      // Lenken står, men minst ett bilag er reversert: linjen er ikke lenger forklart.
-      row.append(
-        node(
-          'span',
-          line.matched_vouchers.length > 1
-            ? 'Minst ett av bilagene er reversert, så bevegelsen er ikke forklart lenger.'
-            : 'Bilaget er reversert, så bevegelsen er ikke forklart lenger.',
-          'warning',
-        ),
-      );
-    }
-    if (mayWrite()) {
-      const undo = node('button', 'Fjern avstemmingen', 'btn btn-ghost btn-small');
-      undo.type = 'button';
-      undo.addEventListener('click', () => {
-        undo.disabled = true;
-        removeBankMatch(company.id, line.id)
-          .then(() => refreshLines())
-          .catch((error: unknown) => {
-            undo.disabled = false;
-            setStatus(linesStatus, message(error, 'Vi fikk ikke fjernet avstemmingen.'));
-          });
-      });
-      row.append(undo);
-    }
-    return row;
-  }
-
-  function suggestionList(line: BankLine): HTMLElement {
-    const list = node('ul', undefined, 'suggestions');
-    for (const suggestion of line.suggestions) {
-      const item = node('li', undefined, 'suggestion');
-      const text = node('div');
-      const title = node(
-        'div',
-        `${suggestion.confidence === 'sterk' ? 'Trolig' : 'Mulig'}: bilag ${suggestion.voucher_no}, ` +
-          `${isoDate(suggestion.occurred_on)}, ${suggestion.description}`,
-      );
-      text.append(title, node('div', suggestion.reasons.join(' · '), 'muted suggestion-reasons'));
-      item.append(text);
-      if (mayWrite()) {
-        const confirm = node('button', 'Bekreft', 'btn btn-primary btn-small');
-        confirm.type = 'button';
-        confirm.addEventListener('click', () => {
-          confirm.disabled = true;
-          confirmBankMatch(company.id, line.id, suggestion.voucher_id)
-            .then(() => refreshLines())
-            .catch((error: unknown) => {
-              confirm.disabled = false;
-              setStatus(linesStatus, message(error, 'Vi fikk ikke avstemt linjen.'));
-            });
-        });
-        item.append(confirm);
-      }
-      list.append(item);
-    }
-    return list;
-  }
-
-  function ruleSuggestionRow(line: BankLine): HTMLElement | null {
-    const suggestion = line.rule_suggestion;
-    if (suggestion === null) return null;
-    const box = node('div', undefined, 'rule-proposal');
-    const info = node('div');
-    const head = node('div');
-    head.append(
-      node('span', 'Regelforslag', 'rule-badge'),
-      node('strong', suggestion.rule_name),
-      document.createTextNode(` · ${suggestion.type_label}`),
-    );
-    const details = [`«${suggestion.description}»`];
-    if (suggestion.tax_code) details.push(`mva-kode ${suggestion.tax_code}`);
-    if (suggestion.party_name) details.push(suggestion.party_name);
-    info.append(head, node('div', details.join(' · '), 'muted suggestion-reasons'));
-    box.append(info);
-
-    if (mayWrite()) {
-      const apply = node('button', 'Bokfør forslag', 'btn btn-primary btn-small');
-      apply.type = 'button';
-      apply.addEventListener('click', () => {
-        const confirmed = window.confirm(
-          t(
-            `Bokføre ${signed(line)} fra ${isoDate(line.booking_date)} etter regelen «${suggestion.rule_name}»?\n\n` +
-              `Kategori: ${suggestion.type_label}\n` +
-              `Beskrivelse: ${suggestion.description}\n\n` +
-              'Det føres et bilag på bankens dato og beløp, og linjen blir avstemt mot det.',
-            `Post ${signed(line)} from ${isoDate(line.booking_date)} using rule "${suggestion.rule_name}"?\n\n` +
-              `Category: ${translateText(suggestion.type_label)}\n` +
-              `Description: ${suggestion.description}\n\n` +
-              'A voucher will be posted with the bank date and amount, and the line will be reconciled against it.',
-          ),
-        );
-        if (!confirmed) return;
-        apply.disabled = true;
-        applyBankRuleToLine(company.id, line.id, { rule_id: suggestion.rule_id })
-          .then(() => refreshLines())
-          .catch((error: unknown) => {
-            apply.disabled = false;
-            setStatus(linesStatus, message(error, 'Vi fikk ikke bokført forslaget.'));
-          });
-      });
-      box.append(apply);
-    }
-    return box;
-  }
-
-  function createActionControls(line: BankLine): HTMLElement {
-    const wrapper = node('div');
-    const actions = node('div', undefined, 'line-actions');
-
-    const open = node('button', 'Før som nytt bilag', 'btn btn-ghost btn-small');
-    open.type = 'button';
-
-    const multi = node('button', 'Fordel på flere fakturaer', 'btn btn-ghost btn-small');
-    multi.type = 'button';
-    multi.addEventListener('click', () => {
-      void openMultiMatchDialog(line);
-    });
-
-    const composite = node('button', 'Del opp i sammensatt bilag', 'btn btn-ghost btn-small');
-    composite.type = 'button';
-    composite.addEventListener('click', () => {
-      openCompositeDialog(line);
-    });
-
-    const multiVoucher = node('button', 'Koble til flere bilag', 'btn btn-ghost btn-small');
-    multiVoucher.type = 'button';
-    multiVoucher.addEventListener('click', () => {
-      void openMultiVoucherDialog(line);
-    });
-
-    actions.append(open, multi, composite, multiVoucher);
-
-    const form = node('form', undefined, 'create-form');
-    form.noValidate = true;
-    form.hidden = true;
-
-    const typeField = node('label', undefined, 'field');
-    const typeSelect = node('select');
-    typeSelect.required = true;
-    // Bare typer som går samme vei som pengene: en inntektstype på en utbetaling
-    // ville ført bilaget baklengs. Backend avviser det uansett.
-    for (const entry of catalogue?.types ?? []) {
-      if (entry.direction !== line.direction) continue;
-      const option = node('option', entry.label);
-      option.value = entry.code;
-      typeSelect.append(option);
-    }
-    typeField.append(node('span', 'Hva var dette?'), typeSelect);
-
-    const note = node('span', '', 'field-hint');
-    const updateNote = (): void => {
-      note.textContent = catalogue?.types.find((entry) => entry.code === typeSelect.value)?.note ?? '';
-    };
-    typeSelect.addEventListener('change', updateNote);
-    updateNote();
-    typeField.append(note);
-
-    const textField = node('label', undefined, 'field');
-    const text = node('input');
-    text.type = 'text';
-    text.maxLength = 255;
-    text.value = proposedDescription(line);
-    textField.append(node('span', 'Beskrivelse'), text);
-
-    const fixed = node(
-      'p',
-      `Beløp, dato og retning kommer fra banken: ${signed(line)}, ${isoDate(line.booking_date)}.`,
-      'field-hint',
-    );
-    const submit = node('button', 'Før bilaget', 'btn btn-primary btn-small');
-    submit.type = 'submit';
-    const status = node('p', undefined, 'status');
-    status.hidden = true;
-    form.append(typeField, textField, fixed, submit, status);
-
-    open.addEventListener('click', () => {
-      form.hidden = !form.hidden;
-    });
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      submit.disabled = true;
-      createFromBankLine(company.id, line.id, {
-        type_code: typeSelect.value,
-        description: text.value.trim(),
-      })
-        .then(() => refreshLines())
-        .catch((error: unknown) => {
-          submit.disabled = false;
-          setStatus(status, message(error, 'Vi fikk ikke ført bilaget.'));
-        });
-    });
-
-    wrapper.append(actions, form);
-    return wrapper;
-  }
-
-  /** Hva KID-en på linjen sier om fakturaen den hører til, slik serveren leste det. */
-  function invoiceNote(line: BankLine): string {
-    const invoice = line.invoice;
-    if (invoice === null) return '';
-    const which = `KID-en hører til faktura ${invoice.document_number ?? ''} til ${invoice.buyer_name}.`;
-    if (isLineMatched(line)) return which;
-    switch (invoice.payment_state) {
-      case 'ubetalt':
-        return `${which} Den er ikke betalt.`;
-      case 'delvis_betalt':
-        return `${which} Den er delvis betalt, og det står ${kroner(invoice.outstanding)} igjen.`;
-      case 'betalt':
-        return `${which} Den er betalt fra før. Er det denne innbetalingen, bekrefter du bilaget den ble ført på.`;
-      case 'kreditert':
-        return `${which} Den er kreditert, så kunden skylder ingenting på den.`;
-      case 'tapsfort':
-        return `${which} Den er tapsført som tap på fordring. Reverser tapsføringen dersom kunden likevel har betalt.`;
-    }
-  }
-
-  function invoiceSettle(line: BankLine): HTMLElement | null {
-    const invoice = line.invoice;
-    if (invoice === null || line.direction !== 'inn' || !mayWrite()) return null;
-    if (invoice.payment_state !== 'ubetalt' && invoice.payment_state !== 'delvis_betalt') return null;
-    const row = node('div', undefined, 'match');
-    const number = invoice.document_number ?? '';
-    const settle = node('button', `Før som innbetaling på faktura ${number}`, 'btn btn-primary btn-small');
-    settle.type = 'button';
-    settle.addEventListener('click', () => {
-      const confirmed = window.confirm(
-        t(
-          `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} som innbetaling på faktura ` +
-            `${number} til ${invoice.buyer_name}?\n\n` +
-            'Det føres et bilag på datoen og beløpet fra banken, og linjen blir avstemt mot det. ' +
-            'Er det feil, reverserer du bilaget.',
-          `Post ${kroner(line.amount)} from ${isoDate(line.booking_date)} as an incoming payment for invoice ` +
-            `${number} to ${invoice.buyer_name}?\n\n` +
-            'A voucher will be posted with the bank date and amount, and the line will be reconciled against it. ' +
-            'If this is wrong, you can reverse the voucher.',
-        ),
-      );
-      if (!confirmed) return;
-      settle.disabled = true;
-      settleInvoiceFromBankLine(company.id, line.id, invoice.document_id)
-        .then(() => refreshLines())
-        .catch((error: unknown) => {
-          settle.disabled = false;
-          setStatus(linesStatus, message(error, 'Vi fikk ikke ført innbetalingen.'));
-        });
-    });
-    row.append(settle);
-    return row;
-  }
-
-  function supplierInvoiceSuggestionList(line: BankLine): HTMLElement | null {
-    if (line.direction !== 'ut' || line.supplier_invoice_suggestions.length === 0) return null;
-    const list = node('ul', undefined, 'suggestions');
-    for (const suggestion of line.supplier_invoice_suggestions) {
-      const item = node('li', undefined, 'suggestion');
-      const text = node('div');
-      const prefix = suggestion.confidence === 'sterk' ? 'Trolig leverandørfaktura' : 'Mulig leverandørfaktura';
-      const title = node(
-        'div',
-        `${prefix}: nr. ${suggestion.invoice_number} fra ${suggestion.supplier_name}, ` +
-          `forfall ${isoDate(suggestion.due_date)}, utestående ${kroner(suggestion.outstanding)}`,
-      );
-      text.append(title, node('div', suggestion.reasons.join(' · '), 'muted suggestion-reasons'));
-      item.append(text);
-      if (mayWrite()) {
-        const settle = node(
-          'button',
-          `Før som betaling av leverandørfaktura ${suggestion.invoice_number}`,
-          'btn btn-primary btn-small',
-        );
-        settle.type = 'button';
-        settle.addEventListener('click', () => {
-          const confirmed = window.confirm(
-            t(
-              `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} som betaling av ` +
-                `leverandørfaktura ${suggestion.invoice_number} fra ${suggestion.supplier_name}?\n\n` +
-                'Det føres et betalingsbilag mot konto 2400 på datoen og beløpet fra banken, og ' +
-                'linjen blir avstemt mot det. Er det feil, reverserer du bilaget.',
-              `Post ${kroner(line.amount)} from ${isoDate(line.booking_date)} as payment of ` +
-                `supplier invoice ${suggestion.invoice_number} from ${suggestion.supplier_name}?\n\n` +
-                'A payment voucher will be posted against account 2400 with the bank date and amount, and ' +
-                'the line will be reconciled against it. If this is wrong, you can reverse the voucher.',
-            ),
-          );
-          if (!confirmed) return;
-          settle.disabled = true;
-          settleSupplierInvoiceFromBankLine(company.id, line.id, suggestion.supplier_invoice_id)
-            .then(() => refreshLines())
-            .catch((error: unknown) => {
-              settle.disabled = false;
-              setStatus(linesStatus, message(error, 'Vi fikk ikke ført betalingen.'));
-            });
-        });
-        item.append(settle);
-      }
-      list.append(item);
-    }
-    return list;
-  }
-
-  function lineItem(line: BankLine): HTMLLIElement {
-    const item = node('li', undefined, 'line');
-    const top = node('div', undefined, 'line-top');
-    const what = node('div', undefined, 'line-what');
-    what.append(node('strong', describe(line)));
-    const meta = [isoDate(line.booking_date)];
-    if (line.remittance && line.counterparty_name) meta.push(line.remittance);
-    if (line.kid) meta.push(`KID ${line.kid}`);
-    if (line.additional_info && line.additional_info !== describe(line)) {
-      meta.push(line.additional_info);
-    }
-    what.append(node('div', meta.join(' · '), 'muted line-meta'));
-    if (line.invoice !== null) what.append(node('div', invoiceNote(line), 'muted line-meta'));
-    const amount = node('span', signed(line), `line-amount ${line.direction === 'inn' ? 'amount-in' : 'amount-out'}`);
-    top.append(what, amount);
-    item.append(top);
-
-    if (isLineMatched(line)) {
-      item.append(matchedRow(line));
-      return item;
-    }
-    const invoice = invoiceSettle(line);
-    if (invoice !== null) item.append(invoice);
-    const supplierSuggestions = supplierInvoiceSuggestionList(line);
-    if (supplierSuggestions !== null) item.append(supplierSuggestions);
-    if (line.suggestions.length > 0) {
-      item.append(suggestionList(line));
-    }
-    const ruleProposal = ruleSuggestionRow(line);
-    if (ruleProposal !== null) item.append(ruleProposal);
-    if (
-      line.suggestions.length === 0 &&
-      supplierSuggestions === null &&
-      invoice === null &&
-      ruleProposal === null
-    ) {
-      item.append(node('p', 'Ingen ført betaling har samme beløp i nærheten av datoen.', 'muted line-meta'));
-    }
-    if (mayWrite()) item.append(createActionControls(line));
-    return item;
-  }
-
-  function updateBatchRulesBar(): void {
-    const proposed = currentLines.filter(
-      (line) => !isLineMatched(line) && line.rule_suggestion !== null,
-    );
-    const bar = el('#batch-rules-bar');
-    if (!mayWrite() || proposed.length === 0) {
-      show(bar, false);
-      return;
-    }
-    el('#batch-rules-summary').textContent =
-      proposed.length === 1
-        ? '1 uavstemt linje har regelforslag klar til bekreftelse.'
-        : `${proposed.length} uavstemte linjer har regelforslag klare til bekreftelse.`;
-    show(bar, true);
-  }
-
-  el<HTMLButtonElement>('#batch-rules-submit').addEventListener('click', () => {
-    const proposed = currentLines.filter(
-      (line): line is BankLine & { rule_suggestion: NonNullable<BankLine['rule_suggestion']> } =>
-        !isLineMatched(line) && line.rule_suggestion !== null,
-    );
-    if (proposed.length === 0) return;
-    const preview = proposed
-      .slice(0, 8)
-      .map(
-        (line) =>
-          `• ${isoDate(line.booking_date)} ${signed(line)}: ${translateText(line.rule_suggestion.type_label)} (${line.rule_suggestion.rule_name})`,
-      )
-      .join('\n');
-    const extra =
-      proposed.length > 8
-        ? t(`\n… og ${proposed.length - 8} flere.`, `\n… and ${proposed.length - 8} more.`)
-        : '';
-    const confirmed = window.confirm(
-      t(
-        `Bokføre ${proposed.length} banklinjer etter regelforslagene?\n\n` +
-          `${preview}${extra}\n\n` +
-          'Hver linje føres som eget bilag på bankens dato og beløp, og avstemmes automatisk. ' +
-          'Hvis en linje feiler, avbrytes hele gruppen.',
-        `Post ${proposed.length} bank lines using the suggested rules?\n\n` +
-          `${preview}${extra}\n\n` +
-          'Each line will be posted as its own voucher with the bank date and amount, and reconciled automatically. ' +
-          'If any line fails, the entire batch is cancelled.',
-      ),
-    );
-    if (!confirmed) return;
-    const btn = el<HTMLButtonElement>('#batch-rules-submit');
-    btn.disabled = true;
-    setStatus(linesStatus, '');
-    applyBankRulesBatch(
-      company.id,
-      proposed.map((line) => ({ line_id: line.id, rule_id: line.rule_suggestion.rule_id })),
-    )
-      .then(async (posted) => {
-        setStatus(linesStatus, `Bokførte ${posted.length} banklinjer etter bankreglene.`, 'ok');
-        await refreshLines();
-      })
-      .catch((error: unknown) => {
-        setStatus(linesStatus, message(error, 'Vi fikk ikke bokført forslagene.'));
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  async function refreshLines(): Promise<void> {
-    setStatus(linesStatus, '');
-    const chosen = filter.value as BankLineFilter;
-    try {
-      const lines = await listBankLines(company.id, chosen);
-      currentLines = lines;
-      el('#lines').replaceChildren(...lines.map(lineItem));
-      updateBatchRulesBar();
-      const empty = el<HTMLDivElement>('#lines-empty');
-      el('#lines-empty-text').textContent =
-        chosen === 'uavstemt'
-          ? 'Alt som er importert, er avstemt.'
-          : 'Ingen bevegelser å vise. Importer en kontoutskrift først.';
-      show(empty, lines.length === 0);
-    } catch (error: unknown) {
-      setStatus(linesStatus, message(error, 'Vi fikk ikke hentet bevegelsene.'));
-    }
-  }
-
-  // --- Bankregler (opprett, rediger, slett, standardregler) ---------------------------
-
-  const ruleForm = el<HTMLFormElement>('#rule-form');
-  const ruleDirectionEl = el<HTMLSelectElement>('#rule-direction');
-  const ruleTypeEl = el<HTMLSelectElement>('#rule-type');
-  const ruleTaxEl = el<HTMLSelectElement>('#rule-tax-code');
-  const rulePartyEl = el<HTMLSelectElement>('#rule-party');
-  const ruleDimsEl = el<HTMLDivElement>('#rule-dimensions');
-
-  function syncRuleTypeAndTax(keepType?: string, keepTax?: string): void {
-    const dir = ruleDirectionEl.value as BankRuleDirection;
-    const currentType = keepType ?? ruleTypeEl.value;
-    populateGroupedTypeSelect(ruleTypeEl, dir);
-    if (currentType && Array.from(ruleTypeEl.options).some((opt) => opt.value === currentType)) {
-      ruleTypeEl.value = currentType;
-    }
-    const entry = findEntryType(ruleTypeEl.value);
-    narrowTaxSelect(ruleTaxEl, entry?.books_as ?? null);
-    if (keepTax !== undefined) {
-      ruleTaxEl.value = keepTax;
-    }
-  }
-
-  ruleDirectionEl.addEventListener('change', () => syncRuleTypeAndTax());
-  ruleTypeEl.addEventListener('change', () => {
-    const entry = findEntryType(ruleTypeEl.value);
-    narrowTaxSelect(ruleTaxEl, entry?.books_as ?? null);
-  });
-
-  function openRuleForm(rule: BankRule | null): void {
-    editingRuleId = rule?.id ?? null;
-    setStatus(ruleFormStatus, '');
-    el('#rule-form-title').textContent = rule === null ? 'Ny bankregel' : `Rediger «${rule.name}»`;
-    el('#rule-submit').textContent = rule === null ? 'Lagre bankregel' : 'Oppdater bankregel';
-
-    el<HTMLInputElement>('#rule-name').value = rule?.name ?? '';
-    el<HTMLInputElement>('#rule-priority').value = String(rule?.priority ?? 100);
-    ruleDirectionEl.value = rule?.direction ?? 'ut';
-    populateTaxSelectWithDefault(ruleTaxEl, 'Standard for kategorien');
-    populatePartySelect(rulePartyEl, 'Ingen fast motpart');
-    syncRuleTypeAndTax(rule?.type_code, rule?.tax_code ?? '');
-    el<HTMLInputElement>('#rule-match-text').value = rule?.match_text ?? '';
-    el<HTMLInputElement>('#rule-match-counterparty').value = rule?.match_counterparty ?? '';
-    el<HTMLInputElement>('#rule-min-amount').value =
-      rule?.min_amount !== null && rule?.min_amount !== undefined ? rule.min_amount.replace('.', ',') : '';
-    el<HTMLInputElement>('#rule-max-amount').value =
-      rule?.max_amount !== null && rule?.max_amount !== undefined ? rule.max_amount.replace('.', ',') : '';
-    rulePartyEl.value = rule?.party_id !== null && rule?.party_id !== undefined ? String(rule.party_id) : '';
-    el<HTMLInputElement>('#rule-desc-template').value = rule?.description_template ?? '';
-    el<HTMLInputElement>('#rule-active').checked = rule?.active ?? true;
-    renderDimensionPickers(ruleDimsEl, rule?.dimension_value_ids ?? []);
-
-    show(ruleForm, true);
-    el<HTMLInputElement>('#rule-name').focus();
-  }
-
-  function closeRuleForm(): void {
-    editingRuleId = null;
-    show(ruleForm, false);
-    setStatus(ruleFormStatus, '');
-  }
-
-  el<HTMLButtonElement>('#rules-new-btn').addEventListener('click', () => {
-    if (!ruleForm.hidden && editingRuleId === null) {
-      closeRuleForm();
-    } else {
-      openRuleForm(null);
-    }
-  });
-
-  el<HTMLButtonElement>('#rule-cancel').addEventListener('click', () => closeRuleForm());
-
-  el<HTMLButtonElement>('#rules-starter-btn').addEventListener('click', () => {
-    const btn = el<HTMLButtonElement>('#rules-starter-btn');
-    btn.disabled = true;
-    setStatus(rulesStatus, '');
-    installStarterBankRules(company.id)
-      .then(async (result) => {
-        const createdCount = result.created.length;
-        const msg =
-          createdCount === 0
-            ? 'Alle standardreglene finnes allerede for dette selskapet.'
-            : `La til ${createdCount} standardregler` +
-              (result.skipped > 0 ? ` (${result.skipped} fantes fra før).` : '.');
-        setStatus(rulesStatus, msg, 'ok');
-        await Promise.all([refreshRules(), refreshLines()]);
-      })
-      .catch((error: unknown) => {
-        setStatus(rulesStatus, message(error, 'Vi fikk ikke lagt til standardreglene.'));
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  ruleForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    setStatus(ruleFormStatus, '');
-    const name = el<HTMLInputElement>('#rule-name').value.trim();
-    const priority = Number.parseInt(el<HTMLInputElement>('#rule-priority').value, 10);
-    const direction = ruleDirectionEl.value as BankRuleDirection;
-    const typeCode = ruleTypeEl.value;
-    const matchText = el<HTMLInputElement>('#rule-match-text').value.trim();
-    const matchCounterparty = el<HTMLInputElement>('#rule-match-counterparty').value.trim();
-    const minRaw = el<HTMLInputElement>('#rule-min-amount').value;
-    const maxRaw = el<HTMLInputElement>('#rule-max-amount').value;
-    const taxCode = ruleTaxEl.value || null;
-    const partyId = rulePartyEl.value === '' ? null : Number(rulePartyEl.value);
-    const descTemplate = el<HTMLInputElement>('#rule-desc-template').value.trim() || null;
-    const active = el<HTMLInputElement>('#rule-active').checked;
-    const dimensionValueIds = readDimensionPickers(ruleDimsEl);
-
-    if (!Number.isInteger(priority) || priority < 0 || priority > 10000) {
-      setStatus(ruleFormStatus, 'Prioritet må være et heltall mellom 0 og 10 000.');
-      return;
-    }
-
-    const entry = findEntryType(typeCode);
-    const check = validateRuleDraft({
-      name,
-      matchText,
-      matchCounterparty,
-      minAmount: minRaw,
-      maxAmount: maxRaw,
-      typeCode,
-      typeDirection: entry?.direction ?? null,
-      ruleDirection: direction,
-    });
-    if (check.error !== null) {
-      setStatus(ruleFormStatus, check.error);
-      return;
-    }
-
-    const payload = {
-      name,
-      priority,
-      direction,
-      match_text: matchText || null,
-      match_counterparty: matchCounterparty || null,
-      min_amount: check.minAmount,
-      max_amount: check.maxAmount,
-      type_code: typeCode,
-      tax_code: taxCode,
-      party_id: partyId,
-      dimension_value_ids: dimensionValueIds,
-      description_template: descTemplate,
-      active,
-    };
-
-    const submit = el<HTMLButtonElement>('#rule-submit');
-    submit.disabled = true;
-    const saving =
-      editingRuleId === null
-        ? createBankRule(company.id, payload)
-        : updateBankRule(company.id, editingRuleId, payload);
-
-    saving
-      .then(async (saved) => {
-        const verb = editingRuleId === null ? 'Opprettet' : 'Oppdaterte';
-        closeRuleForm();
-        setStatus(rulesStatus, `${verb} bankregelen «${saved.name}».`, 'ok');
-        await Promise.all([refreshRules(), refreshLines()]);
-      })
-      .catch((error: unknown) => {
-        setStatus(ruleFormStatus, message(error, 'Vi fikk ikke lagret bankregelen.'));
-      })
-      .finally(() => {
-        submit.disabled = false;
-      });
-  });
-
-  function ruleRow(rule: BankRule): HTMLLIElement {
-    const item = node('li', undefined, `rule-row${rule.active ? '' : ' rule-row-paused'}`);
-    const body = node('div');
-    const head = node('div', undefined, 'rule-head');
-    head.append(
-      node('strong', rule.name),
-      node('span', `Prioritet ${rule.priority}`, 'rule-pill'),
-      node(
-        'span',
-        rule.active ? 'Aktiv' : 'Pauset',
-        `rule-pill${rule.active ? ' rule-pill-active' : ''}`,
-      ),
-    );
-    const criteria = ruleCriteriaParts(rule, kroner).join(' · ');
-    const targetParts = [`Foreslår: ${rule.type_label ?? rule.type_code}`];
-    if (rule.tax_code) targetParts.push(`mva-kode ${rule.tax_code}`);
-    if (rule.party_name) targetParts.push(rule.party_name);
-    if (rule.description_template) targetParts.push(`mal «${rule.description_template}»`);
-    body.append(
-      head,
-      node('div', criteria, 'muted rule-meta'),
-      node('div', targetParts.join(' · '), 'rule-meta'),
-    );
-    item.append(body);
-
-    if (mayWrite()) {
-      const buttons = node('div', undefined, 'rule-buttons');
-
-      const edit = node('button', 'Rediger', 'btn btn-ghost btn-small');
-      edit.type = 'button';
-      edit.addEventListener('click', () => openRuleForm(rule));
-
-      const toggle = node('button', rule.active ? 'Paus' : 'Aktiver', 'btn btn-ghost btn-small');
-      toggle.type = 'button';
-      toggle.addEventListener('click', () => {
-        toggle.disabled = true;
-        updateBankRule(company.id, rule.id, { active: !rule.active })
-          .then(() => Promise.all([refreshRules(), refreshLines()]))
-          .catch((error: unknown) => {
-            toggle.disabled = false;
-            setStatus(rulesStatus, message(error, 'Vi fikk ikke endret bankregelen.'));
-          });
-      });
-
-      const del = node('button', 'Slett', 'btn btn-ghost btn-small');
-      del.type = 'button';
-      del.addEventListener('click', () => {
-        const confirmed = window.confirm(
-          t(
-            `Slette bankregelen «${rule.name}»?\n\n` +
-              'Bilag som allerede er ført fra denne regelen, blir ikke påvirket.',
-            `Delete bank rule "${rule.name}"?\n\n` +
-              'Vouchers already posted from this rule will not be affected.',
-          ),
-        );
-        if (!confirmed) return;
-        del.disabled = true;
-        deleteBankRule(company.id, rule.id)
-          .then(async () => {
-            if (editingRuleId === rule.id) closeRuleForm();
-            await Promise.all([refreshRules(), refreshLines()]);
-          })
-          .catch((error: unknown) => {
-            del.disabled = false;
-            setStatus(rulesStatus, message(error, 'Vi fikk ikke slettet bankregelen.'));
-          });
-      });
-
-      buttons.append(edit, toggle, del);
-      item.append(buttons);
-    }
-    return item;
-  }
-
-  async function refreshRules(): Promise<void> {
-    try {
-      const rules = await listBankRules(company.id);
-      el('#rules-list').replaceChildren(...rules.map(ruleRow));
-      show(el('#rules-empty'), rules.length === 0);
-    } catch (error: unknown) {
-      setStatus(rulesStatus, message(error, 'Vi fikk ikke hentet bankreglene.'));
-    }
-  }
-
-  // --- Dialog 1: Fordel en banklinje på flere fakturaer --------------------------------
-
-  const multiDialog = el<HTMLDialogElement>('#multi-match-dialog');
-  const multiListEl = el<HTMLDivElement>('#multi-match-list');
-  const multiModeWrap = el<HTMLDivElement>('#multi-match-mode-wrap');
-  const multiModeSelect = el<HTMLSelectElement>('#multi-match-mode');
-  const multiStatus = el<HTMLParagraphElement>('#multi-match-status');
-  const multiSubmitBtn = el<HTMLButtonElement>('#multi-match-submit');
-
-  interface MultiMatchCandidate {
-    id: number;
-    label: string;
-    meta: string;
-    outstanding: string;
-  }
-
-  let multiLine: BankLine | null = null;
-  let multiCustomerCandidates: MultiMatchCandidate[] = [];
-  let multiSupplierCandidates: MultiMatchCandidate[] = [];
-
-  function activeMultiMode(): 'customer' | 'supplier' {
-    if (multiLine?.direction === 'ut') return 'supplier';
-    return multiModeSelect.value === 'supplier' ? 'supplier' : 'customer';
-  }
-
-  function activeMultiCandidates(): MultiMatchCandidate[] {
-    return activeMultiMode() === 'customer' ? multiCustomerCandidates : multiSupplierCandidates;
-  }
-
-  function updateMultiTally(): void {
-    if (multiLine === null) return;
-    const selectedRows: { amount: string; outstanding: string }[] = [];
-    for (const row of multiListEl.querySelectorAll<HTMLElement>('.alloc-row')) {
-      const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
-      const input = row.querySelector<HTMLInputElement>('input.alloc-amount');
-      if (!cb || !input) continue;
-      row.classList.toggle('alloc-row-selected', cb.checked);
-      input.disabled = !cb.checked;
-      if (cb.checked) {
-        selectedRows.push({ amount: input.value, outstanding: row.dataset.outstanding ?? '0' });
-      }
-    }
-    const summary = summariseAllocations(multiLine.amount, selectedRows);
-    el('#multi-target').textContent = kroner(multiLine.amount);
-    el('#multi-allocated').textContent = kroner(summary.allocatedDecimal);
-    const remEl = el('#multi-remaining');
-    remEl.textContent = signedFromDecimal(summary.remainingDecimal);
-    remEl.classList.toggle('tally-ok', summary.isExact);
-    remEl.classList.toggle('tally-err', !summary.isExact && selectedRows.length > 0);
-    multiSubmitBtn.disabled = !summary.isExact;
-    if (summary.overOutstandingCount > 0) {
-      setStatus(multiStatus, 'Ett eller flere beløp er høyere enn utestående på fakturaen.');
-    } else if (multiStatus.textContent === 'Ett eller flere beløp er høyere enn utestående på fakturaen.') {
-      setStatus(multiStatus, '');
-    }
-  }
-
-  function renderMultiCandidates(): void {
-    const candidates = activeMultiCandidates();
-    multiListEl.replaceChildren();
-    const emptyEl = el<HTMLParagraphElement>('#multi-match-empty');
-    if (candidates.length === 0) {
-      emptyEl.textContent =
-        activeMultiMode() === 'customer'
-          ? 'Ingen ubetalte kundefakturaer å fordele på.'
-          : multiLine?.direction === 'inn'
-            ? 'Ingen åpne leverandørkreditnotaer å fordele på.'
-            : 'Ingen ubetalte leverandørfakturaer å fordele på.';
-      show(emptyEl, true);
-      show(el('#multi-match-tally'), false);
-      show(el('#multi-match-desc-wrap'), false);
-      multiSubmitBtn.disabled = true;
-      return;
-    }
-
-    show(emptyEl, false);
-    show(el('#multi-match-tally'), true);
-    show(el('#multi-match-desc-wrap'), true);
-
-    for (const candidate of candidates) {
-      const row = node('div', undefined, 'alloc-row');
-      row.dataset.id = String(candidate.id);
-      row.dataset.outstanding = candidate.outstanding;
-
-      const cb = node('input');
-      cb.type = 'checkbox';
-      cb.ariaLabel = candidate.label;
-
-      const info = node('div', undefined, 'alloc-info');
-      info.append(
-        node('div', candidate.label),
-        node('div', candidate.meta, 'muted alloc-meta'),
-      );
-
-      const amount = node('input', undefined, 'alloc-amount');
-      amount.type = 'text';
-      amount.inputMode = 'decimal';
-      amount.placeholder = '0,00';
-      amount.disabled = true;
-
-      cb.addEventListener('change', () => {
-        if (cb.checked && amount.value.trim() === '' && multiLine !== null) {
-          const currentRows: { amount: string; outstanding: string }[] = [];
-          for (const other of multiListEl.querySelectorAll<HTMLElement>('.alloc-row')) {
-            if (other === row) continue;
-            const ocb = other.querySelector<HTMLInputElement>('input[type="checkbox"]');
-            const oin = other.querySelector<HTMLInputElement>('input.alloc-amount');
-            if (ocb?.checked && oin) {
-              currentRows.push({ amount: oin.value, outstanding: other.dataset.outstanding ?? '0' });
-            }
-          }
-          const currentSummary = summariseAllocations(multiLine.amount, currentRows);
-          amount.value = suggestAllocation(candidate.outstanding, currentSummary.remainingOre);
-        }
-        updateMultiTally();
-        if (cb.checked) amount.focus();
-      });
-
-      amount.addEventListener('input', () => updateMultiTally());
-
-      row.append(cb, info, amount);
-      multiListEl.append(row);
-    }
-    updateMultiTally();
-  }
-
-  async function openMultiMatchDialog(line: BankLine): Promise<void> {
-    multiLine = line;
-    multiCustomerCandidates = [];
-    multiSupplierCandidates = [];
-    el('#multi-match-line-info').textContent =
-      `${describe(line)} · ${isoDate(line.booking_date)} · ${signed(line)}`;
-    el<HTMLInputElement>('#multi-match-desc').value = '';
-    setStatus(multiStatus, '');
-    multiListEl.replaceChildren();
-    show(multiModeWrap, false);
-    show(el('#multi-match-empty'), false);
-    show(el('#multi-match-tally'), false);
-    show(el('#multi-match-desc-wrap'), false);
-    show(el('#multi-match-loading'), true);
-    multiSubmitBtn.disabled = true;
-    multiDialog.showModal();
-
-    try {
-      if (line.direction === 'inn') {
-        const [fakturaer, supplierRes] = await Promise.all([
-          listFaktura(company.id, 200),
-          listSupplierInvoices(company.id, 'alle'),
-        ]);
-        multiCustomerCandidates = fakturaer
-          .filter(
-            (doc: Faktura) =>
-              doc.status === 'utstedt' &&
-              doc.document_type === 'faktura' &&
-              (doc.payment_state === 'ubetalt' || doc.payment_state === 'delvis_betalt') &&
-              (toOre(doc.outstanding ?? '0') ?? 0) > 0,
-          )
-          .map((doc: Faktura) => ({
-            id: doc.id,
-            label: `Faktura ${doc.document_number ?? doc.id} – ${doc.buyer_name}`,
-            meta:
-              `Utestående ${kroner(doc.outstanding ?? doc.gross_total)}` +
-              (doc.due_date ? ` · forfall ${isoDate(doc.due_date)}` : ''),
-            outstanding: doc.outstanding ?? doc.gross_total,
-          }));
-        multiSupplierCandidates = supplierRes.items
-          .filter(
-            (inv: SupplierInvoice) =>
-              inv.is_credit_note &&
-              inv.payment_state !== 'betalt' &&
-              inv.payment_state !== 'reversert' &&
-              (toOre(inv.outstanding) ?? 0) > 0,
-          )
-          .map((inv: SupplierInvoice) => ({
-            id: inv.id,
-            label: `Kreditnota ${inv.invoice_number} – ${inv.supplier_name}`,
-            meta: `Utestående ${kroner(inv.outstanding)} · dato ${isoDate(inv.invoice_date)}`,
-            outstanding: inv.outstanding,
-          }));
-        multiModeSelect.value = 'customer';
-        show(multiModeWrap, multiSupplierCandidates.length > 0);
-      } else {
-        const supplierRes = await listSupplierInvoices(company.id, 'alle');
-        multiSupplierCandidates = supplierRes.items
-          .filter(
-            (inv: SupplierInvoice) =>
-              !inv.is_credit_note &&
-              inv.payment_state !== 'betalt' &&
-              inv.payment_state !== 'reversert' &&
-              (toOre(inv.outstanding) ?? 0) > 0,
-          )
-          .map((inv: SupplierInvoice) => ({
-            id: inv.id,
-            label: `Leverandørfaktura ${inv.invoice_number} – ${inv.supplier_name}`,
-            meta: `Utestående ${kroner(inv.outstanding)} · forfall ${isoDate(inv.due_date)}`,
-            outstanding: inv.outstanding,
-          }));
-      }
-      renderMultiCandidates();
-    } catch (error: unknown) {
-      setStatus(multiStatus, message(error, 'Vi fikk ikke hentet åpne fakturaer.'));
-    } finally {
-      show(el('#multi-match-loading'), false);
-    }
-  }
-
-  multiModeSelect.addEventListener('change', () => renderMultiCandidates());
-  el('#multi-match-close').addEventListener('click', () => multiDialog.close());
-  el('#multi-match-cancel').addEventListener('click', () => multiDialog.close());
-
-  multiSubmitBtn.addEventListener('click', () => {
-    if (multiLine === null) return;
-    const mode = activeMultiMode();
-    const chosen: { id: number; amount: string }[] = [];
-    for (const row of multiListEl.querySelectorAll<HTMLElement>('.alloc-row')) {
-      const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
-      const input = row.querySelector<HTMLInputElement>('input.alloc-amount');
-      if (!cb?.checked || !input) continue;
-      const ore = toOre(input.value);
-      if (ore === null || ore <= 0) return;
-      chosen.push({ id: Number(row.dataset.id), amount: fromOre(ore) });
-    }
-    if (chosen.length === 0) return;
-
-    const desc = el<HTMLInputElement>('#multi-match-desc').value.trim() || null;
-    const payload =
-      mode === 'customer'
-        ? {
-            allocations: chosen.map((c) => ({ document_id: c.id, amount: c.amount })),
-            description: desc,
-          }
-        : {
-            supplier_allocations: chosen.map((c) => ({
-              supplier_invoice_id: c.id,
-              amount: c.amount,
-            })),
-            description: desc,
-          };
-
-    multiSubmitBtn.disabled = true;
-    setStatus(multiStatus, '');
-    settleMultipleInvoicesFromBankLine(company.id, multiLine.id, payload)
-      .then(async () => {
-        multiDialog.close();
-        setStatus(linesStatus, 'Fordelingen ble bokført som ett samlet betalingsbilag.', 'ok');
-        await refreshLines();
-      })
-      .catch((error: unknown) => {
-        multiSubmitBtn.disabled = false;
-        setStatus(multiStatus, message(error, 'Vi fikk ikke bokført fordelingen.'));
-      });
-  });
-
-  // --- Dialog 2: Del opp en banklinje i sammensatt bilag ------------------------------
-
-  const compositeDialog = el<HTMLDialogElement>('#composite-dialog');
-  const compositeRowsEl = el<HTMLDivElement>('#composite-rows');
-  const compositeStatus = el<HTMLParagraphElement>('#composite-status');
-  const compositeSubmitBtn = el<HTMLButtonElement>('#composite-submit');
-  const compositePartyEl = el<HTMLSelectElement>('#composite-party');
-
-  let compositeLine: BankLine | null = null;
-
-  function updateCompositeTally(): void {
-    if (compositeLine === null) return;
-    const rows = Array.from(compositeRowsEl.querySelectorAll<HTMLElement>('.comp-row'));
-    const inputs = rows.map((row) => {
-      const typeCode = row.querySelector<HTMLSelectElement>('.comp-type')?.value ?? '';
-      const entry = findEntryType(typeCode);
-      const amount = row.querySelector<HTMLInputElement>('.comp-amount')?.value ?? '';
-      return { direction: entry?.direction ?? null, grossAmount: amount };
-    });
-    const summary = summariseComposite(compositeLine.amount, compositeLine.direction, inputs);
-    el('#comp-target').textContent = signed(compositeLine);
-    el('#comp-net').textContent = signedFromDecimal(summary.netDecimal);
-    const diffEl = el('#comp-diff');
-    diffEl.textContent =
-      summary.isExact ? '0,00 kr (går opp)' : signedFromDecimal(summary.diffDecimal);
-    diffEl.classList.toggle('tally-ok', summary.isExact);
-    diffEl.classList.toggle('tally-err', !summary.isExact);
-    compositeSubmitBtn.disabled = !summary.isExact;
-
-    // Tillat bare fjerning så lenge det blir minst 2 linjer igjen.
-    for (const btn of compositeRowsEl.querySelectorAll<HTMLButtonElement>('.comp-remove')) {
-      btn.disabled = rows.length <= 2;
-    }
-  }
-
-  function addCompositeRow(defaultDirection?: 'inn' | 'ut'): void {
-    const row = node('div', undefined, 'comp-row');
-    const grid = node('div', undefined, 'comp-row-grid');
-
-    const typeField = node('label', undefined, 'field');
-    const typeSelect = node('select', undefined, 'comp-type');
-    populateGroupedTypeSelect(typeSelect, 'begge');
-    if (defaultDirection !== undefined) {
-      const firstMatch = catalogue?.types.find((entry) => entry.direction === defaultDirection);
-      if (firstMatch) typeSelect.value = firstMatch.code;
-    }
-    typeField.append(node('span', 'Kategori'), typeSelect);
-
-    const amountField = node('label', undefined, 'field');
-    const amountInput = node('input', undefined, 'comp-amount');
-    amountInput.type = 'text';
-    amountInput.inputMode = 'decimal';
-    amountInput.placeholder = '0,00';
-    amountField.append(node('span', 'Brutto beløp (kr)'), amountInput);
-
-    const taxField = node('label', undefined, 'field');
-    const taxSelect = node('select', undefined, 'comp-tax');
-    populateTaxSelectWithDefault(taxSelect, 'Standard for kategorien');
-    const syncTax = (): void => {
-      const entry = findEntryType(typeSelect.value);
-      narrowTaxSelect(taxSelect, entry?.books_as ?? null);
-    };
-    syncTax();
-    taxField.append(node('span', 'Mva-kode (valgfritt)'), taxSelect);
-
-    typeSelect.addEventListener('change', () => {
-      syncTax();
-      updateCompositeTally();
-    });
-    amountInput.addEventListener('input', () => updateCompositeTally());
-
-    grid.append(typeField, amountField, taxField);
-    row.append(grid);
-
-    const dimsWrap = node('div', undefined, 'rule-grid comp-dims');
-    renderDimensionPickers(dimsWrap, []);
-    if (!dimsWrap.hidden) row.append(dimsWrap);
-
-    const foot = node('div', undefined, 'comp-row-foot');
-    const descField = node('label', undefined, 'field comp-desc-field');
-    const descInput = node('input', undefined, 'comp-desc');
-    descInput.type = 'text';
-    descInput.maxLength = 255;
-    descInput.placeholder = 'Valgfri linjetekst';
-    descField.append(node('span', 'Linjetekst (valgfritt)'), descInput);
-
-    const remove = node('button', 'Fjern linje', 'btn btn-ghost btn-small comp-remove');
-    remove.type = 'button';
-    remove.addEventListener('click', () => {
-      row.remove();
-      updateCompositeTally();
-    });
-    foot.append(descField, remove);
-    row.append(foot);
-
-    compositeRowsEl.append(row);
-    updateCompositeTally();
-  }
-
-  function openCompositeDialog(line: BankLine): void {
-    compositeLine = line;
-    el('#composite-line-info').textContent =
-      `${describe(line)} · ${isoDate(line.booking_date)} · ${signed(line)}`;
-    el<HTMLInputElement>('#composite-desc').value = proposedDescription(line) || 'Sammensatt bilag';
-    populatePartySelect(compositePartyEl, 'Ingen fast motpart');
-    setStatus(compositeStatus, '');
-    compositeRowsEl.replaceChildren();
-    addCompositeRow(line.direction);
-    addCompositeRow(line.direction === 'inn' ? 'ut' : 'ut');
-    compositeDialog.showModal();
-  }
-
-  el('#composite-add-row').addEventListener('click', () => {
-    addCompositeRow(compositeLine?.direction ?? 'ut');
-  });
-  el('#composite-close').addEventListener('click', () => compositeDialog.close());
-  el('#composite-cancel').addEventListener('click', () => compositeDialog.close());
-
-  el<HTMLFormElement>('#composite-form').addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (compositeLine === null) return;
-    setStatus(compositeStatus, '');
-
-    const description = el<HTMLInputElement>('#composite-desc').value.trim();
-    if (description === '') {
-      setStatus(compositeStatus, 'Skriv en beskrivelse for det sammensatte bilaget.');
-      return;
-    }
-
-    const lines: CompositeFromBankLineItemPayload[] = [];
-    for (const row of compositeRowsEl.querySelectorAll<HTMLElement>('.comp-row')) {
-      const typeCode = row.querySelector<HTMLSelectElement>('.comp-type')?.value ?? '';
-      const entry = findEntryType(typeCode);
-      const ore = toOre(row.querySelector<HTMLInputElement>('.comp-amount')?.value ?? '');
-      if (!entry || ore === null || ore <= 0) {
-        setStatus(compositeStatus, 'Hver linje må ha en gyldig kategori og et positivt beløp.');
-        return;
-      }
-      const taxCode = row.querySelector<HTMLSelectElement>('.comp-tax')?.value || null;
-      const lineDesc = row.querySelector<HTMLInputElement>('.comp-desc')?.value.trim() || null;
-      const dimsWrap = row.querySelector<HTMLElement>('.comp-dims');
-      const dimIds = dimsWrap ? readDimensionPickers(dimsWrap) : [];
-      lines.push({
-        type_code: typeCode,
-        direction: entry.direction,
-        gross_amount: fromOre(ore),
-        tax_code: taxCode,
-        description: lineDesc,
-        dimension_value_ids: dimIds,
-      });
-    }
-
-    const partyId = compositePartyEl.value === '' ? null : Number(compositePartyEl.value);
-    compositeSubmitBtn.disabled = true;
-    createCompositeFromBankLine(company.id, compositeLine.id, {
-      description,
-      party_id: partyId,
-      lines,
-    })
-      .then(async () => {
-        compositeDialog.close();
-        setStatus(linesStatus, 'Det sammensatte bilaget ble bokført og avstemt mot banklinjen.', 'ok');
-        await refreshLines();
-      })
-      .catch((error: unknown) => {
-        compositeSubmitBtn.disabled = false;
-        setStatus(compositeStatus, message(error, 'Vi fikk ikke bokført det sammensatte bilaget.'));
-      });
-  });
-
-  // --- Dialog 3: Koble en banklinje til flere eksisterende bilag ----------------------
-
-  const multiVoucherDialog = el<HTMLDialogElement>('#multi-voucher-dialog');
-  const multiVoucherListEl = el<HTMLDivElement>('#multi-voucher-list');
-  const multiVoucherStatus = el<HTMLParagraphElement>('#multi-voucher-status');
-  const multiVoucherSubmitBtn = el<HTMLButtonElement>('#multi-voucher-submit');
-
-  let multiVoucherLine: BankLine | null = null;
-  let multiVoucherCandidates: UnmatchedBankVoucher[] = [];
-
-  function updateMultiVoucherTally(): void {
-    if (multiVoucherLine === null) return;
-    const selectedAmounts: string[] = [];
-    for (const row of multiVoucherListEl.querySelectorAll<HTMLElement>('.alloc-row')) {
-      const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
-      if (!cb) continue;
-      row.classList.toggle('alloc-row-selected', cb.checked);
-      if (cb.checked) {
-        selectedAmounts.push(row.dataset.amount ?? '0');
-      }
-    }
-    const summary = summariseVoucherMatch(multiVoucherLine.amount, selectedAmounts);
-    el('#mv-target').textContent = kroner(multiVoucherLine.amount);
-    el('#mv-selected').textContent = `${kroner(summary.selectedDecimal)} (${summary.selectedCount} stk.)`;
-    const diffEl = el('#mv-diff');
-    diffEl.textContent = signedFromDecimal(summary.remainingDecimal);
-    diffEl.classList.toggle('tally-ok', summary.isExact);
-    diffEl.classList.toggle('tally-err', !summary.isExact && summary.selectedCount > 0);
-    multiVoucherSubmitBtn.disabled = !summary.isExact;
-    if (summary.selectedCount === 1 && summary.remainingOre === 0) {
-      setStatus(
-        multiVoucherStatus,
-        'Velg minst to bilag her. Ett enkelt bilag kan bekreftes direkte på banklinjen.',
-      );
-    } else if (
-      multiVoucherStatus.textContent ===
-      'Velg minst to bilag her. Ett enkelt bilag kan bekreftes direkte på banklinjen.'
-    ) {
-      setStatus(multiVoucherStatus, '');
-    }
-  }
-
-  function renderMultiVoucherCandidates(): void {
-    multiVoucherListEl.replaceChildren();
-    const emptyEl = el<HTMLParagraphElement>('#multi-voucher-empty');
-    if (multiVoucherCandidates.length === 0) {
-      show(emptyEl, true);
-      show(el('#multi-voucher-tally'), false);
-      multiVoucherSubmitBtn.disabled = true;
-      return;
-    }
-    show(emptyEl, false);
-    show(el('#multi-voucher-tally'), true);
-
-    for (const candidate of multiVoucherCandidates) {
-      const row = node('div', undefined, 'alloc-row');
-      row.dataset.id = String(candidate.voucher_id);
-      row.dataset.amount = candidate.amount;
-
-      const cb = node('input');
-      cb.type = 'checkbox';
-      cb.ariaLabel = `Bilag ${candidate.voucher_no}: ${candidate.description}`;
-
-      const info = node('div', undefined, 'alloc-info');
-      const metaParts = [isoDate(candidate.occurred_on), `konto ${candidate.bank_account}`];
-      if (candidate.party_name) metaParts.push(candidate.party_name);
-      info.append(
-        node('div', `Bilag ${candidate.voucher_no}: ${candidate.description}`),
-        node('div', metaParts.join(' · '), 'muted alloc-meta'),
-      );
-
-      const amount = node('div', kroner(candidate.amount), 'alloc-amount');
-
-      cb.addEventListener('change', () => updateMultiVoucherTally());
-
-      row.append(cb, info, amount);
-      multiVoucherListEl.append(row);
-    }
-    updateMultiVoucherTally();
-  }
-
-  async function openMultiVoucherDialog(line: BankLine): Promise<void> {
-    multiVoucherLine = line;
-    multiVoucherCandidates = [];
-    el('#multi-voucher-line-info').textContent =
-      `${describe(line)} · ${isoDate(line.booking_date)} · ${signed(line)}`;
-    setStatus(multiVoucherStatus, '');
-    multiVoucherListEl.replaceChildren();
-    show(el('#multi-voucher-empty'), false);
-    show(el('#multi-voucher-tally'), false);
-    show(el('#multi-voucher-loading'), true);
-    multiVoucherSubmitBtn.disabled = true;
-    multiVoucherDialog.showModal();
-
-    try {
-      multiVoucherCandidates = await listUnmatchedBankVouchers(company.id, {
-        retning: line.direction,
-        limit: 200,
-      });
-      renderMultiVoucherCandidates();
-    } catch (error: unknown) {
-      setStatus(multiVoucherStatus, message(error, 'Vi fikk ikke hentet uavstemte bilag.'));
-    } finally {
-      show(el('#multi-voucher-loading'), false);
-    }
-  }
-
-  el('#multi-voucher-close').addEventListener('click', () => multiVoucherDialog.close());
-  el('#multi-voucher-cancel').addEventListener('click', () => multiVoucherDialog.close());
-
-  multiVoucherSubmitBtn.addEventListener('click', () => {
-    if (multiVoucherLine === null) return;
-    const voucherIds: number[] = [];
-    for (const row of multiVoucherListEl.querySelectorAll<HTMLElement>('.alloc-row')) {
-      const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
-      if (cb?.checked && row.dataset.id) {
-        voucherIds.push(Number(row.dataset.id));
-      }
-    }
-    if (voucherIds.length < 2) return;
-    multiVoucherSubmitBtn.disabled = true;
-    setStatus(multiVoucherStatus, '');
-    matchMultipleVouchersToBankLine(company.id, multiVoucherLine.id, voucherIds)
-      .then(async () => {
-        multiVoucherDialog.close();
-        setStatus(
-          linesStatus,
-          `Banklinjen ble koblet til ${voucherIds.length} bilag.`,
-          'ok',
-        );
-        await refreshLines();
-      })
-      .catch((error: unknown) => {
-        multiVoucherSubmitBtn.disabled = false;
-        setStatus(multiVoucherStatus, message(error, 'Vi fikk ikke koblet bilagene.'));
-      });
-  });
-
-  // --- Kontoutskrifter og import ------------------------------------------------------
-
-  function statementRow(statement: BankStatement): HTMLTableRowElement {
-    const row = node('tr');
-    const account = kontonummer(statement.account) + (statement.account_label ? ` (${statement.account_label})` : '');
-    const link = node('a', statement.filename);
-    link.href = bankStatementFileUrl(company.id, statement.id);
-    const file = node('td');
-    file.append(link);
-    row.append(
-      node('td', account),
-      node('td', `${isoDate(statement.from_date)} – ${isoDate(statement.to_date)}`),
-      node('td', kroner(statement.opening_balance), 'num'),
-      node('td', kroner(statement.closing_balance), 'num'),
-      node('td', `${statement.lines_new} av ${statement.lines_new + statement.lines_known}`, 'num'),
-      file,
-    );
-    return row;
-  }
-
-  async function refreshStatements(): Promise<void> {
-    const statements = await listBankStatements(company.id);
-    el('#statements').replaceChildren(...statements.map(statementRow));
-    show(el('#statements-card'), statements.length > 0);
-  }
-
-  const importForm = el<HTMLFormElement>('#import-form');
-  const importStatus = el<HTMLParagraphElement>('#import-status');
-  const importFileInput = el<HTMLInputElement>('#import-file');
-  const importDropzone = el<HTMLLabelElement>('#import-dropzone');
-  const importFileTitle = el<HTMLSpanElement>('#import-file-title');
-  const importFileHint = el<HTMLSpanElement>('#import-file-hint');
-  const importChosen = el<HTMLDivElement>('#import-chosen');
-  const importChosenName = el<HTMLSpanElement>('#import-chosen-name');
-  let droppedFile: File | null = null;
-
-  function selectedImportFile(): File | null {
-    return importFileInput.files?.[0] ?? droppedFile;
-  }
-
-  function syncImportFileDisplay(): void {
-    const file = selectedImportFile();
-    if (file === null) {
-      delete importDropzone.dataset.hasFile;
-      importFileTitle.textContent = 'Velg camt.053-fil fra nettbanken, eller dra den hit';
-      importFileHint.textContent = 'XML-fil (.xml) fra nettbanken · Klikk for å velge fil';
-      importChosenName.textContent = '';
-      show(importChosen, false);
-      return;
-    }
-    importDropzone.dataset.hasFile = 'true';
-    importFileTitle.textContent = 'Fil klar for import';
-    importFileHint.textContent = 'Klikk eller dra en ny fil hit for å bytte';
-    importChosenName.textContent = `${file.name} (${fileSize(file.size)})`;
-    show(importChosen, true);
-  }
-
-  importFileInput.addEventListener('change', () => {
-    droppedFile = null;
-    syncImportFileDisplay();
-  });
-
-  el<HTMLButtonElement>('#import-clear-file').addEventListener('click', () => {
-    importFileInput.value = '';
-    droppedFile = null;
-    syncImportFileDisplay();
-  });
-
-  for (const dragEvent of ['dragenter', 'dragover'] as const) {
-    importDropzone.addEventListener(dragEvent, (event) => {
-      event.preventDefault();
-      importDropzone.dataset.over = 'true';
-    });
-  }
-  importDropzone.addEventListener('dragleave', (event) => {
-    if (!importDropzone.contains(event.relatedTarget as Node | null)) {
-      delete importDropzone.dataset.over;
-    }
-  });
-  importDropzone.addEventListener('drop', (event) => {
-    event.preventDefault();
-    delete importDropzone.dataset.over;
-    const file = event.dataTransfer?.files?.[0];
-    if (!file) return;
-    droppedFile = file;
-    try {
-      const transfer = new DataTransfer();
-      transfer.items.add(file);
-      importFileInput.files = transfer.files;
-    } catch {
-      // Fallback to droppedFile when DataTransfer cannot be constructed.
-    }
-    syncImportFileDisplay();
-  });
-
-  importForm.addEventListener('reset', () => {
-    droppedFile = null;
-    window.setTimeout(syncImportFileDisplay, 0);
-  });
-
-  importForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const file = selectedImportFile();
-    show(el('#unknown-account'), false);
-    if (file === null) {
-      setStatus(importStatus, 'Velg filen du lastet ned fra nettbanken.');
-      return;
-    }
-    const button = el<HTMLButtonElement>('#import-submit');
-    button.disabled = true;
-    setStatus(importStatus, '');
-    importBankStatement(company.id, file)
-      .then(async (result) => {
-        const added = result.statements.reduce((sum, s) => sum + s.lines_new, 0);
-        const known = result.statements.reduce((sum, s) => sum + s.lines_known, 0);
-        let text = result.already_imported
-          ? 'Denne filen er importert fra før. Ingenting nytt ble lagret.'
-          : `Importert: ${added} nye bevegelser` + (known > 0 ? `, ${known} fantes fra før.` : '.');
-        if (result.skipped_unbooked > 0) {
-          text += ` ${result.skipped_unbooked} som banken ikke har bokført ennå, ble utelatt.`;
-        }
-        setStatus(importStatus, text, 'ok');
-        droppedFile = null;
-        importForm.reset();
-        syncImportFileDisplay();
-        await Promise.all([refreshLines(), refreshStatements()]);
-      })
-      .catch((error: unknown) => {
-        if (error instanceof ApiError && error.code === UNKNOWN_STATEMENT_ACCOUNT) {
-          el('#unknown-account-text').textContent = `${error.message}.`;
-          show(el('#unknown-account'), true);
-          return;
-        }
-        setStatus(importStatus, message(error, 'Vi fikk ikke importert filen.'));
-      })
-      .finally(() => {
-        button.disabled = false;
-      });
-  });
-
-  const psd2SyncCard = el<HTMLElement>('#psd2-sync-card');
-  const psd2SyncStatus = el<HTMLParagraphElement>('#psd2-sync-status');
-  const psd2SyncList = el<HTMLUListElement>('#psd2-sync-list');
-
-  function formatAcctBalance(amount: string | null, currency: string): string {
-    if (amount === null) return '–';
-    if (currency === 'NOK') return kroner(amount);
-    return `${amount} ${currency}`;
-  }
-
-  function renderPsd2Accounts(accounts: ConnectedBankAccount[]): void {
-    psd2SyncList.replaceChildren();
-    if (!mayWrite() || accounts.length === 0) {
-      show(psd2SyncCard, false);
-      return;
-    }
-    for (const acc of accounts) {
-      const li = document.createElement('li');
-      li.className = 'psd2-acct-row';
-
-      const main = document.createElement('div');
-      main.className = 'psd2-acct-main';
-      const title = node('strong', acc.name || acc.bban || acc.iban || acc.external_account_id);
-      const acctNum = acc.bban ? kontonummer(acc.bban) : acc.iban || acc.external_account_id;
-      const metaParts = [`${acctNum} · ${acc.currency}`];
-      if (acc.booked_balance !== null) {
-        metaParts.push(`Bokført ${formatAcctBalance(acc.booked_balance, acc.currency)}`);
-      }
-      if (acc.available_balance !== null) {
-        metaParts.push(`Disponibel ${formatAcctBalance(acc.available_balance, acc.currency)}`);
-      }
-      if (acc.last_synced_at) {
-        metaParts.push(`Sist synkronisert ${isoDate(acc.last_synced_at.slice(0, 10))}`);
-      }
-      const meta = node('div', metaParts.join(' · '), 'muted psd2-acct-meta');
-      main.append(title, meta);
-
-      const actions = document.createElement('div');
-      actions.className = 'psd2-acct-actions';
-
-      const balBtn = node('button', 'Oppdater saldo', 'btn btn-ghost btn-small');
-      balBtn.type = 'button';
-      balBtn.addEventListener('click', async () => {
-        balBtn.disabled = true;
-        setStatus(psd2SyncStatus, '');
-        try {
-          const bal = await fetchConnectedAccountBalance(company.id, acc.id);
-          setStatus(
-            psd2SyncStatus,
-            `Saldo oppdatert: bokført ${formatAcctBalance(bal.booked_balance, bal.currency)}, disponibel ${formatAcctBalance(bal.available_balance, bal.currency)}.`,
-            'ok',
-          );
-          await refreshPsd2Accounts();
-        } catch (error: unknown) {
-          setStatus(psd2SyncStatus, message(error, 'Vi fikk ikke hentet saldo fra banken.'));
-        } finally {
-          balBtn.disabled = false;
-        }
-      });
-
-      const syncBtn = node('button', 'Synkroniser fra bank (PSD2)', 'btn btn-primary btn-small');
-      syncBtn.type = 'button';
-      syncBtn.addEventListener('click', async () => {
-        syncBtn.disabled = true;
-        setStatus(psd2SyncStatus, '');
-        try {
-          const res = await syncConnectedAccountTransactions(company.id, acc.id, {});
-          let text = `Synkronisert fra banken: ${res.lines_new} nye bevegelser`;
-          if (res.lines_known > 0) text += `, ${res.lines_known} fantes fra før`;
-          text += '.';
-          if (res.skipped_unbooked > 0) {
-            text += ` ${res.skipped_unbooked} som banken ikke har bokført ennå, ble utelatt.`;
-          }
-          setStatus(psd2SyncStatus, text, 'ok');
-          await Promise.all([refreshLines(), refreshStatements(), refreshPsd2Accounts()]);
-        } catch (error: unknown) {
-          if (error instanceof ApiError && error.code === UNKNOWN_STATEMENT_ACCOUNT) {
-            el('#unknown-account-text').textContent = `${error.message}.`;
-            show(el('#unknown-account'), true);
-            return;
-          }
-          setStatus(psd2SyncStatus, message(error, 'Vi fikk ikke synkronisert transaksjoner fra banken.'));
-        } finally {
-          syncBtn.disabled = false;
-        }
-      });
-
-      actions.append(balBtn, syncBtn);
-      li.append(main, actions);
-      psd2SyncList.append(li);
-    }
-    show(psd2SyncCard, true);
-  }
-
-  async function refreshPsd2Accounts(): Promise<void> {
-    if (!mayWrite()) {
-      show(psd2SyncCard, false);
-      return;
-    }
-    try {
-      const accounts = await listConnectedBankAccounts(company.id, false);
-      renderPsd2Accounts(accounts);
-    } catch {
-      // PSD2 kan være utilgjengelig uten at manuell camt.053-import skal påvirkes.
-      show(psd2SyncCard, false);
-    }
-  }
-
-  filter.addEventListener('change', () => void refreshLines());
-
-  void loadSession().then(async (session) => {
-    if (session === null) {
-      redirectToLogin();
-      return;
-    }
-    try {
-      const companies = await loadCompanies();
-      if (companies.length === 0) {
-        window.location.href = '/';
-        return;
-      }
-      const current = currentCompany(companies);
-      if (current === undefined) return;
-      company = current;
-      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
-      if (mayWrite()) {
-        const [loadedCatalogue, loadedParties, loadedDimensions] = await Promise.all([
-          getCompanyCatalogue(company.id),
-          listParties(company.id),
-          listDimensions(company.id),
-        ]);
-        catalogue = loadedCatalogue;
-        parties = loadedParties;
-        dimensions = loadedDimensions;
-      }
-      show(el('#import-card'), mayWrite());
-      show(el('#lines-card'), true);
-      show(el('#rules-card'), true);
-      show(el('#rules-actions'), mayWrite());
-      await Promise.all([refreshLines(), refreshStatements(), refreshRules(), refreshPsd2Accounts()]);
-    } catch (error: unknown) {
-      setStatus(pageStatus, message(error, 'Vi fikk ikke hentet selskapet.'));
-    } finally {
-      el('#loading').hidden = true;
-    }
-  });
+  initBankPage();
 </script>

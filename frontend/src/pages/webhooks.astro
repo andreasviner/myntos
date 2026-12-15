@@ -147,7 +147,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </div>
           </div>
 
-          <div class="table-scroll">
+          <div class="deliveries-filters">
+            <label class="field-inline" for="deliveries-status-filter">
+              <span>Status</span>
+              <select id="deliveries-status-filter">
+                <option value="">Alle</option>
+                <option value="delivered">Levert</option>
+                <option value="failed">Feilet</option>
+                <option value="queued">I kø</option>
+              </select>
+            </label>
+            <label class="field-inline" for="deliveries-event-filter">
+              <span>Hendelse</span>
+              <select id="deliveries-event-filter">
+                <option value="">Alle hendelser</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="table-scroll" id="deliveries-table-wrap">
             <table class="data" id="deliveries-table">
               <thead>
                 <tr>
@@ -163,9 +181,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <tbody id="deliveries-body"></tbody>
             </table>
           </div>
+          <div class="list-pager" id="deliveries-pager" hidden>
+            <span class="muted" id="deliveries-pager-info"></span>
+            <button class="btn btn-ghost btn-small" type="button" id="deliveries-more-btn">
+              Vis flere
+            </button>
+          </div>
           <div class="empty-box empty-box-compact" id="deliveries-empty" hidden>
             <Mascot pose="tom" width={88} />
-            <p>
+            <p id="deliveries-empty-text">
               Ingen leveringer registrert for dette endepunktet ennå. Trykk «Send test-hendelse» for å
               teste mottakeren.
             </p>
@@ -306,6 +330,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .deliveries-actions {
     display: flex;
     gap: 0.5rem;
+  }
+  .deliveries-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.1rem;
+    margin-bottom: 0.85rem;
+  }
+  .field-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.88rem;
+  }
+  .field-inline span {
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .field-inline select {
+    width: auto;
+    min-width: 9.5rem;
+    padding: 0.36rem 0.6rem;
+    font-size: 0.88rem;
+  }
+  .list-pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.85rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.88rem;
   }
   .num {
     text-align: right;
@@ -453,12 +511,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateWebhook,
     type Company,
     type WebhookDelivery,
+    type WebhookDeliveryStatus,
     type WebhookEndpoint,
     type WebhookEventType,
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { t } from '../lib/i18n';
+  import { currentLocale, isEnglish, t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     WEBHOOK_EVENT_OPTIONS,
@@ -466,7 +525,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     deliveryStatusPresentation,
     validateWebhookUrlClient,
     webhookEventLabel,
+    type DeliveryStatusPresentation,
   } from '../lib/webhooks';
+
+  const DELIVERIES_PAGE_LIMIT = 50;
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const form = el<HTMLFormElement>('#webhook-form');
@@ -489,25 +551,140 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   const deliveriesCard = el<HTMLDivElement>('#deliveries-card');
   const deliveriesTitle = el<HTMLHeadingElement>('#deliveries-title');
+  const deliveriesTableWrap = el<HTMLDivElement>('#deliveries-table-wrap');
   const deliveriesBody = el<HTMLTableSectionElement>('#deliveries-body');
   const deliveriesEmpty = el<HTMLDivElement>('#deliveries-empty');
+  const deliveriesEmptyText = el<HTMLParagraphElement>('#deliveries-empty-text');
   const deliveriesRefreshBtn = el<HTMLButtonElement>('#deliveries-refresh');
   const deliveriesCloseBtn = el<HTMLButtonElement>('#deliveries-close');
-
-  const TIMESTAMP_FMT = new Intl.DateTimeFormat('nb-NO', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const deliveriesStatusFilter = el<HTMLSelectElement>('#deliveries-status-filter');
+  const deliveriesEventFilter = el<HTMLSelectElement>('#deliveries-event-filter');
+  const deliveriesPager = el<HTMLDivElement>('#deliveries-pager');
+  const deliveriesPagerInfo = el<HTMLSpanElement>('#deliveries-pager-info');
+  const deliveriesMoreBtn = el<HTMLButtonElement>('#deliveries-more-btn');
 
   let company: Company;
   let endpoints: WebhookEndpoint[] = [];
+  let loadedDeliveries: WebhookDelivery[] = [];
+  let deliveriesHasMore = false;
   let editingId: number | null = null;
   let selectedEndpointId: number | null = null;
   let revealedSecret = '';
+
+  const EVENT_EN: Readonly<Record<string, { label: string; description: string }>> = {
+    'faktura.utstedt': {
+      label: 'Invoice issued',
+      description: 'When a sales invoice is issued and booked.',
+    },
+    'faktura.betalt': {
+      label: 'Invoice paid',
+      description: 'When a payment is recorded on an invoice.',
+    },
+    'faktura.kreditert': {
+      label: 'Invoice credited',
+      description: 'When a full or partial credit note is issued.',
+    },
+    'faktura.sendt': {
+      label: 'Invoice sent (EHF)',
+      description: 'When an invoice is sent electronically over Peppol.',
+    },
+    'bilag.bokfort': {
+      label: 'Voucher booked',
+      description: 'When a new voucher is posted (payment, compound, or manual voucher).',
+    },
+    'leverandorfaktura.bokfort': {
+      label: 'Supplier invoice booked',
+      description: 'When a supplier invoice or credit note is posted to account 2400.',
+    },
+    'leverandorfaktura.betalt': {
+      label: 'Supplier invoice paid',
+      description: 'When a payment is recorded against a supplier invoice.',
+    },
+    'innkommende.mottatt': {
+      label: 'Incoming document received',
+      description: 'When an EHF invoice or email invoice arrives in Received.',
+    },
+    'periodelas.endret': {
+      label: 'Period lock changed',
+      description: 'When an accounting month is locked or unlocked.',
+    },
+    'bank.transaksjoner_synkronisert': {
+      label: 'Bank transactions synced',
+      description: 'When new booked transactions are fetched from a linked bank account (PSD2).',
+    },
+    'bank.betaling_oppdatert': {
+      label: 'Bank payment updated',
+      description: 'When a PSD2 payment or payroll disbursement changes status at the bank.',
+    },
+    'bank.samtykke_utloper': {
+      label: 'Bank consent expiring',
+      description: 'When a PSD2 bank consent is nearing expiry or has expired.',
+    },
+    'webhook.test': {
+      label: 'Test event',
+      description: 'Manual test ping sent from Myntos.',
+    },
+  };
+
+  function localizedEventLabel(eventType: string): string {
+    if (!isEnglish()) return webhookEventLabel(eventType);
+    return EVENT_EN[eventType]?.label ?? eventType;
+  }
+
+  function localizedEventDescription(eventType: string, fallbackNb: string): string {
+    if (!isEnglish()) return fallbackNb;
+    return EVENT_EN[eventType]?.description ?? fallbackNb;
+  }
+
+  function localizedDeliveryStatus(
+    status: WebhookDeliveryStatus | null,
+  ): DeliveryStatusPresentation {
+    const base = deliveryStatusPresentation(status);
+    if (!isEnglish()) return base;
+    switch (status) {
+      case 'delivered':
+        return { label: 'Delivered', tone: 'ok' };
+      case 'failed':
+        return { label: 'Failed', tone: 'err' };
+      case 'queued':
+        return { label: 'Queued', tone: 'muted' };
+      default:
+        return { label: 'No deliveries', tone: 'muted' };
+    }
+  }
+
+  function localizedDeliveryError(errorCode: string | null, httpStatus: number | null): string {
+    if (!isEnglish()) return deliveryErrorLabel(errorCode, httpStatus);
+    if (!errorCode) return httpStatus !== null ? `HTTP ${httpStatus}` : '-';
+    if (errorCode === 'ssrf_blocked') return 'Blocked by security check (private/local address)';
+    if (errorCode === 'redirect_rejected') {
+      return httpStatus !== null ? `Redirect rejected (HTTP ${httpStatus})` : 'Redirect rejected';
+    }
+    if (errorCode === 'timeout') return 'Timed out waiting for receiver';
+    if (errorCode === 'network_error') return 'Could not connect to receiver';
+    if (errorCode.startsWith('http_')) return `Receiver returned HTTP ${errorCode.slice(5)}`;
+    return errorCode;
+  }
+
+  function localizedUrlValidation(rawUrl: string): string | null {
+    const err = validateWebhookUrlClient(rawUrl);
+    if (err === null || !isEnglish()) return err;
+    const cleaned = rawUrl.trim();
+    if (!cleaned) return 'Enter an HTTPS URL for the receiver.';
+    let parsed: URL;
+    try {
+      parsed = new URL(cleaned);
+    } catch {
+      return 'The address is not a valid URL (must start with https://).';
+    }
+    if (parsed.protocol !== 'https:') {
+      return 'The webhook URL must use https:// (encrypted connection).';
+    }
+    if (parsed.username || parsed.password) {
+      return 'The URL cannot include a username or password.';
+    }
+    return 'Use a public domain name (not localhost or internal addresses).';
+  }
 
   function mayManage(): boolean {
     return canInCompany(company, 'organization:manage');
@@ -515,13 +692,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function formatTimestamp(iso: string): string {
     const parsed = new Date(iso);
-    return Number.isNaN(parsed.getTime()) ? iso : TIMESTAMP_FMT.format(parsed);
+    if (Number.isNaN(parsed.getTime())) return iso;
+    return new Intl.DateTimeFormat(currentLocale(), {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(parsed);
   }
 
   function formControl(name: string): HTMLInputElement {
     const item = form.elements.namedItem(name);
     if (item instanceof HTMLInputElement) return item;
-    throw new Error(`Mangler felt ${name}`);
+    throw new Error(`Missing field ${name}`);
   }
 
   function renderEventCheckboxes(): void {
@@ -538,15 +723,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const textWrap = document.createElement('span');
       const title = document.createElement('span');
       title.className = 'event-label';
-      title.textContent = option.label;
+      title.textContent = localizedEventLabel(option.value);
       const desc = document.createElement('span');
       desc.className = 'event-desc';
-      desc.textContent = option.description;
+      desc.textContent = localizedEventDescription(option.value, option.description);
       textWrap.append(title, desc);
 
       label.append(input, textWrap);
       eventsGroup.append(label);
     }
+  }
+
+  function populateDeliveryEventFilter(): void {
+    const current = deliveriesEventFilter.value;
+    deliveriesEventFilter.replaceChildren();
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = t('Alle hendelser', 'All events');
+    deliveriesEventFilter.append(allOpt);
+    for (const option of WEBHOOK_EVENT_OPTIONS) {
+      const opt = document.createElement('option');
+      opt.value = option.value;
+      opt.textContent = localizedEventLabel(option.value);
+      deliveriesEventFilter.append(opt);
+    }
+    const testOpt = document.createElement('option');
+    testOpt.value = 'webhook.test';
+    testOpt.textContent = localizedEventLabel('webhook.test');
+    deliveriesEventFilter.append(testOpt);
+    deliveriesEventFilter.value = current;
   }
 
   function selectedEvents(): WebhookEventType[] {
@@ -581,8 +786,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function resetForm(): void {
     editingId = null;
     form.reset();
-    formTitle.textContent = 'Nytt webhook-endepunkt';
-    submitBtn.textContent = 'Lagre endepunkt';
+    formTitle.textContent = t('Nytt webhook-endepunkt', 'New webhook endpoint');
+    submitBtn.textContent = t('Lagre endepunkt', 'Save endpoint');
     cancelBtn.hidden = true;
     activeRow.hidden = true;
     setSelectedEvents(['faktura.utstedt']);
@@ -591,8 +796,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function startEdit(endpoint: WebhookEndpoint): void {
     editingId = endpoint.id;
-    formTitle.textContent = `Rediger ${endpoint.name}`;
-    submitBtn.textContent = 'Oppdater endepunkt';
+    formTitle.textContent = t(`Rediger ${endpoint.name}`, `Edit ${endpoint.name}`);
+    submitBtn.textContent = t('Oppdater endepunkt', 'Update endpoint');
     cancelBtn.hidden = false;
     activeRow.hidden = false;
     formControl('name').value = endpoint.name;
@@ -622,9 +827,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       const activeBadge = document.createElement('span');
       activeBadge.className = ep.active ? 'badge badge-ok' : 'badge badge-muted';
-      activeBadge.textContent = ep.active ? 'Aktiv' : 'Pauset';
+      activeBadge.textContent = ep.active ? t('Aktiv', 'Active') : t('Pauset', 'Paused');
 
-      const deliveryPres = deliveryStatusPresentation(ep.last_delivery_status);
+      const deliveryPres = localizedDeliveryStatus(ep.last_delivery_status);
       const deliveryBadge = document.createElement('span');
       deliveryBadge.className =
         deliveryPres.tone === 'ok'
@@ -632,7 +837,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           : deliveryPres.tone === 'err'
             ? 'badge badge-err'
             : 'badge badge-muted';
-      deliveryBadge.textContent = `Siste: ${deliveryPres.label}`;
+      deliveryBadge.textContent = t(
+        `Siste: ${deliveryPres.label}`,
+        `Latest: ${deliveryPres.label}`,
+      );
 
       badges.append(activeBadge, deliveryBadge);
       head.append(name, badges);
@@ -643,15 +851,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       const meta = document.createElement('p');
       meta.className = 'ep-meta';
-      const rotatedInfo = ep.rotated_at ? ` · Rotert ${formatTimestamp(ep.rotated_at)}` : '';
-      meta.textContent = `Signering: ${ep.secret_prefix}…${rotatedInfo}`;
+      const rotatedAt = ep.rotated_at ? formatTimestamp(ep.rotated_at) : null;
+      meta.textContent =
+        rotatedAt !== null
+          ? t(
+              `Signering: ${ep.secret_prefix}… · Rotert ${rotatedAt}`,
+              `Signing: ${ep.secret_prefix}… · Rotated ${rotatedAt}`,
+            )
+          : t(`Signering: ${ep.secret_prefix}…`, `Signing: ${ep.secret_prefix}…`);
 
       const eventsWrap = document.createElement('div');
       eventsWrap.className = 'ep-events';
       for (const evt of ep.events) {
         const tag = document.createElement('span');
         tag.className = 'ep-tag';
-        tag.textContent = webhookEventLabel(evt);
+        tag.textContent = localizedEventLabel(evt);
         eventsWrap.append(tag);
       }
 
@@ -661,7 +875,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const testBtn = document.createElement('button');
       testBtn.type = 'button';
       testBtn.className = 'btn btn-ghost btn-small';
-      testBtn.textContent = 'Send test-hendelse';
+      testBtn.textContent = t('Send test-hendelse', 'Send test event');
       testBtn.addEventListener('click', () => {
         void handleTest(ep, testBtn);
       });
@@ -669,7 +883,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const logBtn = document.createElement('button');
       logBtn.type = 'button';
       logBtn.className = 'btn-link';
-      logBtn.textContent = 'Leveringslogg';
+      logBtn.textContent = t('Leveringslogg', 'Delivery log');
       logBtn.addEventListener('click', () => {
         void openDeliveries(ep);
       });
@@ -677,7 +891,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const rotateBtn = document.createElement('button');
       rotateBtn.type = 'button';
       rotateBtn.className = 'btn-link';
-      rotateBtn.textContent = 'Roter hemmelighet';
+      rotateBtn.textContent = t('Roter hemmelighet', 'Rotate secret');
       rotateBtn.addEventListener('click', () => {
         void handleRotate(ep);
       });
@@ -685,13 +899,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'btn-link';
-      editBtn.textContent = 'Rediger';
+      editBtn.textContent = t('Rediger', 'Edit');
       editBtn.addEventListener('click', () => startEdit(ep));
 
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.className = 'btn-link';
-      toggleBtn.textContent = ep.active ? 'Paus' : 'Aktiver';
+      toggleBtn.textContent = ep.active ? t('Paus', 'Pause') : t('Aktiver', 'Activate');
       toggleBtn.addEventListener('click', () => {
         void handleToggleActive(ep);
       });
@@ -699,7 +913,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn-link btn-link-danger';
-      delBtn.textContent = 'Slett';
+      delBtn.textContent = t('Slett', 'Delete');
       delBtn.addEventListener('click', () => {
         void handleDelete(ep);
       });
@@ -712,6 +926,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(endpointsEmpty, endpoints.length === 0);
   }
 
+  function hasActiveDeliveryFilter(): boolean {
+    return deliveriesStatusFilter.value !== '' || deliveriesEventFilter.value !== '';
+  }
+
   function renderDeliveries(deliveries: readonly WebhookDelivery[]): void {
     deliveriesBody.replaceChildren();
     for (const deliv of deliveries) {
@@ -721,10 +939,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       timeCell.textContent = formatTimestamp(deliv.created_at);
 
       const eventCell = document.createElement('td');
-      eventCell.textContent = webhookEventLabel(deliv.event_type);
+      eventCell.textContent = localizedEventLabel(deliv.event_type);
 
       const statusCell = document.createElement('td');
-      const pres = deliveryStatusPresentation(deliv.status);
+      const pres = localizedDeliveryStatus(deliv.status);
       const badge = document.createElement('span');
       badge.className =
         pres.tone === 'ok'
@@ -736,7 +954,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       statusCell.append(badge);
 
       const resultCell = document.createElement('td');
-      resultCell.textContent = deliveryErrorLabel(deliv.error_code, deliv.http_status);
+      resultCell.textContent = localizedDeliveryError(deliv.error_code, deliv.http_status);
 
       const attemptsCell = document.createElement('td');
       attemptsCell.className = 'num';
@@ -745,7 +963,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const payloadCell = document.createElement('td');
       const details = document.createElement('details');
       const summary = document.createElement('summary');
-      summary.textContent = 'Vis JSON';
+      summary.textContent = t('Vis JSON', 'Show JSON');
       const pre = document.createElement('pre');
       pre.className = 'payload-pre';
       try {
@@ -761,7 +979,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const retryBtn = document.createElement('button');
         retryBtn.type = 'button';
         retryBtn.className = 'btn-link';
-        retryBtn.textContent = 'Send på nytt';
+        retryBtn.textContent = t('Send på nytt', 'Resend');
         retryBtn.addEventListener('click', () => {
           void handleRetryDelivery(deliv, retryBtn);
         });
@@ -773,7 +991,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       row.append(timeCell, eventCell, statusCell, resultCell, attemptsCell, payloadCell, actionCell);
       deliveriesBody.append(row);
     }
-    show(deliveriesEmpty, deliveries.length === 0);
+
+    const isEmpty = deliveries.length === 0;
+    show(deliveriesTableWrap, !isEmpty);
+    show(deliveriesEmpty, isEmpty);
+    if (isEmpty) {
+      deliveriesEmptyText.textContent = hasActiveDeliveryFilter()
+        ? t(
+            'Ingen leveringer passer med valgt filter.',
+            'No deliveries match the selected filter.',
+          )
+        : t(
+            'Ingen leveringer registrert for dette endepunktet ennå. Trykk «Send test-hendelse» for å teste mottakeren.',
+            'No deliveries recorded for this endpoint yet. Press "Send test event" to test the receiver.',
+          );
+    }
+    show(deliveriesPager, deliveriesHasMore && !isEmpty);
+    if (deliveriesHasMore && !isEmpty) {
+      deliveriesPagerInfo.textContent = t(
+        `Viser ${deliveries.length} leveringer. Flere kan lastes inn.`,
+        `Showing ${deliveries.length} deliveries. More can be loaded.`,
+      );
+    }
   }
 
   async function handleRetryDelivery(
@@ -784,33 +1023,80 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     button.disabled = true;
     try {
       const updated = await retryWebhookDelivery(company.id, deliv.endpoint_id, deliv.id);
+      const errLabel = localizedDeliveryError(updated.error_code, updated.http_status);
       const msg =
         updated.status === 'delivered'
-          ? `Hendelsen ble levert på nytt (HTTP ${updated.http_status ?? 200}).`
-          : `Nytt forsøk feilet: ${deliveryErrorLabel(updated.error_code, updated.http_status)}.`;
+          ? t(
+              `Hendelsen ble levert på nytt (HTTP ${updated.http_status ?? 200}).`,
+              `The event was delivered again (HTTP ${updated.http_status ?? 200}).`,
+            )
+          : t(
+              `Nytt forsøk feilet: ${errLabel}.`,
+              `Retry failed: ${errLabel}.`,
+            );
       setStatus(pageStatus, msg, updated.status === 'delivered' ? 'ok' : 'error');
       await refreshEndpoints();
     } catch (error: unknown) {
       setStatus(
         pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke sende hendelsen på nytt.',
+        error instanceof ApiError
+          ? error.message
+          : t('Kunne ikke sende hendelsen på nytt.', 'Could not resend the event.'),
       );
     } finally {
       button.disabled = false;
     }
   }
 
-  async function openDeliveries(ep: WebhookEndpoint): Promise<void> {
+  async function loadDeliveries(
+    ep: WebhookEndpoint,
+    options: { append?: boolean } = {},
+  ): Promise<void> {
+    const append = options.append === true;
+    const offset = append ? loadedDeliveries.length : 0;
+    const status = deliveriesStatusFilter.value || null;
+    const eventType = deliveriesEventFilter.value || null;
+    const batch = await listWebhookDeliveries(company.id, ep.id, {
+      limit: DELIVERIES_PAGE_LIMIT,
+      offset,
+      status,
+      event_type: eventType,
+    });
+    if (append) {
+      const seen = new Set(loadedDeliveries.map((d) => d.id));
+      for (const item of batch) {
+        if (!seen.has(item.id)) {
+          loadedDeliveries.push(item);
+          seen.add(item.id);
+        }
+      }
+    } else {
+      loadedDeliveries = batch;
+    }
+    deliveriesHasMore = batch.length >= DELIVERIES_PAGE_LIMIT;
+    renderDeliveries(loadedDeliveries);
+  }
+
+  async function openDeliveries(ep: WebhookEndpoint, resetFilters = true): Promise<void> {
+    const switched = selectedEndpointId !== ep.id;
     selectedEndpointId = ep.id;
-    deliveriesTitle.textContent = `Leveringslogg for ${ep.name}`;
+    if (resetFilters && switched) {
+      deliveriesStatusFilter.value = '';
+      deliveriesEventFilter.value = '';
+    }
+    deliveriesTitle.textContent = t(
+      `Leveringslogg for ${ep.name}`,
+      `Delivery log for ${ep.name}`,
+    );
     show(deliveriesCard, true);
     try {
-      const deliveries = await listWebhookDeliveries(company.id, ep.id);
-      renderDeliveries(deliveries);
+      await loadDeliveries(ep, { append: false });
     } catch (error: unknown) {
       setStatus(
         pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke hente leveringsloggen.',
+        error instanceof ApiError
+          ? error.message
+          : t('Kunne ikke hente leveringsloggen.', 'Could not load the delivery log.'),
       );
     }
   }
@@ -821,7 +1107,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (selectedEndpointId !== null) {
       const stillExists = endpoints.find((e) => e.id === selectedEndpointId);
       if (stillExists) {
-        await openDeliveries(stillExists);
+        await openDeliveries(stillExists, false);
       } else {
         selectedEndpointId = null;
         show(deliveriesCard, false);
@@ -834,17 +1120,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     button.disabled = true;
     try {
       const delivery = await sendWebhookTest(company.id, ep.id);
+      const errLabel = localizedDeliveryError(delivery.error_code, delivery.http_status);
       const outcome =
         delivery.status === 'delivered'
-          ? `Test-hendelse levert til ${ep.name} (HTTP ${delivery.http_status ?? 200}).`
-          : `Test-hendelse mot ${ep.name} feilet: ${deliveryErrorLabel(delivery.error_code, delivery.http_status)}.`;
+          ? t(
+              `Test-hendelse levert til ${ep.name} (HTTP ${delivery.http_status ?? 200}).`,
+              `Test event delivered to ${ep.name} (HTTP ${delivery.http_status ?? 200}).`,
+            )
+          : t(
+              `Test-hendelse mot ${ep.name} feilet: ${errLabel}.`,
+              `Test event to ${ep.name} failed: ${errLabel}.`,
+            );
       setStatus(pageStatus, outcome, delivery.status === 'delivered' ? 'ok' : 'error');
       selectedEndpointId = ep.id;
       await refreshEndpoints();
     } catch (error: unknown) {
       setStatus(
         pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke sende test-hendelse.',
+        error instanceof ApiError
+          ? error.message
+          : t('Kunne ikke sende test-hendelse.', 'Could not send test event.'),
       );
     } finally {
       button.disabled = false;
@@ -865,12 +1160,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(pageStatus, '');
     try {
       const rotated = await rotateWebhookSecret(company.id, ep.id);
-      revealSecret(`Ny signeringshemmelighet for ${rotated.endpoint.name}`, rotated.signing_secret);
+      revealSecret(
+        t(
+          `Ny signeringshemmelighet for ${rotated.endpoint.name}`,
+          `New signing secret for ${rotated.endpoint.name}`,
+        ),
+        rotated.signing_secret,
+      );
       await refreshEndpoints();
     } catch (error: unknown) {
       setStatus(
         pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke rotere hemmeligheten.',
+        error instanceof ApiError
+          ? error.message
+          : t('Kunne ikke rotere hemmeligheten.', 'Could not rotate the secret.'),
       );
     }
   }
@@ -883,7 +1186,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     } catch (error: unknown) {
       setStatus(
         pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke oppdatere endepunktet.',
+        error instanceof ApiError
+          ? error.message
+          : t('Kunne ikke oppdatere endepunktet.', 'Could not update the endpoint.'),
       );
     }
   }
@@ -910,7 +1215,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     } catch (error: unknown) {
       setStatus(
         pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke slette endepunktet.',
+        error instanceof ApiError
+          ? error.message
+          : t('Kunne ikke slette endepunktet.', 'Could not delete the endpoint.'),
       );
     }
   }
@@ -920,10 +1227,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     void navigator.clipboard
       .writeText(revealedSecret)
       .then(() => {
-        setStatus(copyStatus, 'Signeringshemmeligheten er kopiert til utklippstavlen.', 'ok');
+        setStatus(
+          copyStatus,
+          t(
+            'Signeringshemmeligheten er kopiert til utklippstavlen.',
+            'Signing secret copied to clipboard.',
+          ),
+          'ok',
+        );
       })
       .catch(() => {
-        setStatus(copyStatus, 'Kunne ikke kopiere automatisk. Merk teksten og kopier manuelt.');
+        setStatus(
+          copyStatus,
+          t(
+            'Kunne ikke kopiere automatisk. Merk teksten og kopier manuelt.',
+            'Could not copy automatically. Select the text and copy manually.',
+          ),
+        );
       });
   });
 
@@ -935,7 +1255,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
   deliveriesRefreshBtn.addEventListener('click', () => {
     const ep = endpoints.find((item) => item.id === selectedEndpointId);
-    if (ep) void openDeliveries(ep);
+    if (ep) void openDeliveries(ep, false);
+  });
+  const onDeliveryFilterChange = (): void => {
+    const ep = endpoints.find((item) => item.id === selectedEndpointId);
+    if (ep) void openDeliveries(ep, false);
+  };
+  deliveriesStatusFilter.addEventListener('change', onDeliveryFilterChange);
+  deliveriesEventFilter.addEventListener('change', onDeliveryFilterChange);
+  deliveriesMoreBtn.addEventListener('click', () => {
+    const ep = endpoints.find((item) => item.id === selectedEndpointId);
+    if (!ep) return;
+    deliveriesMoreBtn.disabled = true;
+    deliveriesMoreBtn.textContent = t('Laster flere …', 'Loading more …');
+    setStatus(pageStatus, '');
+    void loadDeliveries(ep, { append: true })
+      .catch((error: unknown) => {
+        setStatus(
+          pageStatus,
+          error instanceof ApiError
+            ? error.message
+            : t('Kunne ikke hente flere leveringer.', 'Could not load more deliveries.'),
+        );
+      })
+      .finally(() => {
+        deliveriesMoreBtn.disabled = false;
+        deliveriesMoreBtn.textContent = t('Vis flere', 'Show more');
+      });
   });
 
   form.addEventListener('submit', (event) => {
@@ -943,14 +1289,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(formStatus, '');
     const name = formControl('name').value.trim();
     const url = formControl('url').value.trim();
-    const urlError = validateWebhookUrlClient(url);
+    const urlError = localizedUrlValidation(url);
     if (urlError !== null) {
       setStatus(formStatus, urlError);
       return;
     }
     const events = selectedEvents();
     if (events.length === 0) {
-      setStatus(formStatus, 'Velg minst en hendelse som endepunktet skal motta.');
+      setStatus(
+        formStatus,
+        t(
+          'Velg minst en hendelse som endepunktet skal motta.',
+          'Select at least one event for the endpoint to receive.',
+        ),
+      );
       return;
     }
 
@@ -960,16 +1312,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         .then(async (created) => {
           resetForm();
           revealSecret(
-            `Signeringshemmelighet for ${created.endpoint.name}`,
+            t(
+              `Signeringshemmelighet for ${created.endpoint.name}`,
+              `Signing secret for ${created.endpoint.name}`,
+            ),
             created.signing_secret,
           );
-          setStatus(formStatus, `Opprettet endepunktet «${created.endpoint.name}».`, 'ok');
+          setStatus(
+            formStatus,
+            t(
+              `Opprettet endepunktet «${created.endpoint.name}».`,
+              `Created endpoint "${created.endpoint.name}".`,
+            ),
+            'ok',
+          );
           await refreshEndpoints();
         })
         .catch((error: unknown) => {
           setStatus(
             formStatus,
-            error instanceof ApiError ? error.message : 'Kunne ikke opprette endepunktet.',
+            error instanceof ApiError
+              ? error.message
+              : t('Kunne ikke opprette endepunktet.', 'Could not create the endpoint.'),
           );
         })
         .finally(() => {
@@ -980,13 +1344,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       void updateWebhook(company.id, editingId, { name, url, events, active })
         .then(async (saved) => {
           resetForm();
-          setStatus(formStatus, `Oppdaterte endepunktet «${saved.name}».`, 'ok');
+          setStatus(
+            formStatus,
+            t(
+              `Oppdaterte endepunktet «${saved.name}».`,
+              `Updated endpoint "${saved.name}".`,
+            ),
+            'ok',
+          );
           await refreshEndpoints();
         })
         .catch((error: unknown) => {
           setStatus(
             formStatus,
-            error instanceof ApiError ? error.message : 'Kunne ikke oppdatere endepunktet.',
+            error instanceof ApiError
+              ? error.message
+              : t('Kunne ikke oppdatere endepunktet.', 'Could not update the endpoint.'),
           );
         })
         .finally(() => {
@@ -1019,6 +1392,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
 
       renderEventCheckboxes();
+      populateDeliveryEventFilter();
       setSelectedEvents(['faktura.utstedt']);
       await refreshEndpoints();
       el('#content').hidden = false;
@@ -1026,7 +1400,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el('#loading').hidden = true;
       setStatus(
         pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke hente webhooks.',
+        error instanceof ApiError
+          ? error.message
+          : t('Kunne ikke hente webhooks.', 'Could not load webhooks.'),
       );
     }
   });

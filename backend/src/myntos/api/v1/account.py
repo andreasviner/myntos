@@ -10,10 +10,8 @@ endpoints assume somebody is already in and is managing what that means.
 """
 
 import logging
-from datetime import datetime
 
-from fastapi import APIRouter, BackgroundTasks, Response, status
-from pydantic import BaseModel, EmailStr, Field
+from fastapi import APIRouter, BackgroundTasks, Request, Response, status
 
 from myntos.api.deps import (
     CurrentSession,
@@ -23,6 +21,26 @@ from myntos.api.deps import (
     Storage,
     clear_session_cookie,
 )
+from myntos.api.v1.account_schemas import (
+    AccountPreferencesRequest,
+    AccountPreferencesResponse,
+    BiometricDeviceEnrollRequest,
+    BiometricDeviceEnrollResponse,
+    BiometricDeviceInfo,
+    CompanyOutcomeResponse,
+    EraseRequest,
+    ErasurePlanResponse,
+    IdentityInfo,
+    SessionInfo,
+    SwitchToEmailResponse,
+    TotpConfirmRequest,
+    TotpPasswordRequest,
+    TotpRecoveryCodesResponse,
+    TotpSetupResponse,
+    TotpStatusResponse,
+    UpdateUnconfirmedEmailRequest,
+)
+from myntos.api.v1.auth import UserResponse, build_user_response, verification_message
 from myntos.auth import idempotency
 from myntos.auth.devices import describe_device
 from myntos.auth.oidc.providers import LABELS
@@ -34,8 +52,9 @@ from myntos.auth.sessions import (
 )
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
-from myntos.core.i18n import Language, current_language, normalize_language
+from myntos.core.i18n import current_language, normalize_language
 from myntos.core.mail import Mail, Mailer
+from myntos.core.security import is_portal_origin
 from myntos.domain.identity import (
     biometric_service,
     email_tokens,
@@ -45,9 +64,11 @@ from myntos.domain.identity import (
 )
 from myntos.domain.identity.account_mail import security_event_mail, switch_to_email_mail
 from myntos.domain.identity.errors import (
+    AccountMailRateLimitedError,
     EmailDeliveryUnavailableError,
+    PermissionDeniedError,
 )
-from myntos.domain.identity.models import BiometricPlatform, IdentityProvider, User
+from myntos.domain.identity.models import IdentityProvider, User
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +89,7 @@ def notify_security_event(
     event_en: str,
     context: str = "account",
 ) -> None:
-    if not post.configured:
+    if not post.configured or email_tokens.is_released_placeholder_email(user.email):
         return
     base = get_settings().frontend_base_url.rstrip("/")
     background.add_task(
@@ -92,186 +113,40 @@ _notify_security_event = notify_security_event
 router = APIRouter(prefix="/account", tags=["account"])
 
 
-class SessionInfo(BaseModel):
-    """One place the caller is signed in, described just enough to recognise it."""
-
-    id: int
-    created_at: datetime
-    last_seen_at: datetime
-    expires_at: datetime
-    # "Firefox på Linux", or None when the browser said nothing recognisable.
-    # Never the raw user agent and never the IP address: see myntos.auth.devices.
-    device: str | None
-    # The session this request came in on. The page marks it rather than
-    # offering to end it, because ending it is signing out.
-    current: bool
-
-
-class CompanyOutcomeResponse(BaseModel):
-    company_id: int
-    company_name: str
-    # leaves | deleted | closed | blocks_members | blocks_books
-    fate: str
-
-
-class ErasurePlanResponse(BaseModel):
-    """What deleting the account would do, for the page to say before it does."""
-
-    companies: list[CompanyOutcomeResponse]
-    # Whether the account stays as a tombstone with the name on it, because a
-    # set of books names this person as the one who registered something.
-    keeps_name: bool
-    blocked: bool
-    # How the person proves it is them: their password, or a login within the
-    # last few minutes when there is no password to type.
-    requires_password: bool
-    # For an account without a password: until when the current login counts as
-    # recent. None for an account with one.
-    recent_login_until: datetime | None
-
-
-class IdentityInfo(BaseModel):
-    """One provider the caller can sign in with."""
-
-    provider: IdentityProvider
-    label: str
-    linked_at: datetime
-    last_login_at: datetime | None
-    # Whether removing it would still leave a way in. Decided here, so the page
-    # never offers a button the backend would refuse. Never true for BankID,
-    # which is left only by switching to e-mail.
-    removable: bool
-
-
-class SwitchToEmailResponse(BaseModel):
-    """Whether the link left, and for which address, so the page can say where."""
-
-    sent: bool
-    email: EmailStr
-
-
-class EraseRequest(BaseModel):
-    # Required when the account has a password, ignored when it has none. Not
-    # validated against the password policy: an old password set under a
-    # different policy must still be accepted as proof.
-    password: str | None = Field(default=None, max_length=1024)
-
-
-class TotpStatusResponse(BaseModel):
-    """Whether TOTP two-factor authentication is available and enabled on this account."""
-
-    available: bool
-    enabled: bool
-    pending: bool
-    confirmed_at: datetime | None
-    recovery_codes_remaining: int
-    can_enable: bool
-
-
-class TotpPasswordRequest(BaseModel):
-    """Current password (plus 2FA code when active) required for TOTP security changes."""
-
-    password: str | None = Field(default=None, max_length=1024)
-    # Required when disabling TOTP or rotating recovery codes (SEC-19).
-    code: str | None = Field(default=None, max_length=64)
-
-
-class TotpSetupResponse(BaseModel):
-    """Freshly minted TOTP seed and provisioning URI, returned once during setup."""
-
-    secret: str
-    otpauth_uri: str
-    issuer: str
-    account_name: str
-    digits: int
-    period: int
-
-
-class TotpConfirmRequest(BaseModel):
-    """First 6-digit code from the authenticator app to activate TOTP."""
-
-    code: str = Field(min_length=1, max_length=32)
-
-
-class TotpRecoveryCodesResponse(BaseModel):
-    """Eight single-use recovery codes, shown once and stored only as SHA-256 hashes."""
-
-    recovery_codes: list[str]
-
-
-class BiometricDeviceEnrollRequest(BaseModel):
-    """Register an iOS or Android device public key for Face ID / Biometric sign-in."""
-
-    device_name: str = Field(
-        min_length=1,
-        max_length=120,
-        description="Human-readable device label shown on /konto/, e.g. 'iPhone 16 Pro'.",
-    )
-    platform: BiometricPlatform = Field(description="Mobile platform: `ios` or `android`.")
-    public_key_spki: str = Field(
-        min_length=32,
-        max_length=512,
-        description="Base64-encoded X.509 SPKI DER (or PEM) NIST P-256 public key.",
-    )
-    password: str | None = Field(default=None, max_length=1024)
-    totp_code: str | None = Field(default=None, max_length=64)
-
-
-class BiometricDeviceInfo(BaseModel):
-    """One enrolled mobile device allowed to sign in with Face ID / Biometrics."""
-
-    id: int
-    device_name: str
-    platform: BiometricPlatform
-    created_at: datetime
-    last_used_at: datetime | None
-
-
-class BiometricDeviceEnrollResponse(BiometricDeviceInfo):
-    """Enrolled biometric device plus its one-time ``device_key_id`` identifier."""
-
-    device_key_id: str = Field(
-        description=(
-            "Opaque 256-bit device identifier stored in platform secure storage alongside the "
-            "biometric private key. Returned once at enrollment; only its SHA-256 digest is stored."
-        )
-    )
-
-
-class AccountPreferencesRequest(BaseModel):
-    """Account-level user preferences persisted across browsers and portals."""
-
-    preferred_language: Language = Field(
-        description=(
-            "Preferred interface, email, and AI response language: "
-            "`nb` (Norwegian Bokmål) or `en` (English)."
-        )
-    )
-
-
-class AccountPreferencesResponse(BaseModel):
-    """Saved account-level user preferences."""
-
-    preferred_language: Language
-
-
 @router.patch("/preferences")
 async def update_preferences(
     payload: AccountPreferencesRequest,
+    request: Request,
     user: CurrentUser,
     db: DbSession,
 ) -> AccountPreferencesResponse:
-    """Update the signed-in person's account preferences, such as preferred language.
+    """Update the signed-in person's account preferences, such as preferred language or warnings.
 
     Saves ``preferred_language`` (``"nb"`` for Norwegian Bokmål or ``"en"`` for
-    English) on the user's account so the web app, employee portal, timesheets
-    portal, account emails, and AI responses follow the chosen language across
-    devices. Browser sessions only; closed to API keys (403 ``not_for_agent_keys``).
+    English), ``hide_agent_invite_warning``, and ``hide_psd2_payment_fee_confirm``
+    on the user's account so the web app, employee portal, timesheets portal,
+    account emails, and AI responses follow the chosen settings across devices.
+    Browser sessions only; closed to API keys (403 ``not_for_agent_keys``).
     """
-    user.preferred_language = payload.preferred_language
+    if is_portal_origin(request) and (
+        payload.hide_agent_invite_warning is not None
+        or payload.hide_psd2_payment_fee_confirm is not None
+    ):
+        raise PermissionDeniedError(
+            "sikkerhets- og varselinnstillinger må endres i Myntos, "
+            "ikke fra ansatt- eller timelisteportalen."
+        )
+    if payload.preferred_language is not None:
+        user.preferred_language = payload.preferred_language
+    if payload.hide_agent_invite_warning is not None:
+        user.hide_agent_invite_warning = payload.hide_agent_invite_warning
+    if payload.hide_psd2_payment_fee_confirm is not None:
+        user.hide_psd2_payment_fee_confirm = payload.hide_psd2_payment_fee_confirm
     await db.flush()
     return AccountPreferencesResponse(
-        preferred_language=normalize_language(user.preferred_language)
+        preferred_language=normalize_language(user.preferred_language),
+        hide_agent_invite_warning=bool(user.hide_agent_invite_warning),
+        hide_psd2_payment_fee_confirm=bool(user.hide_psd2_payment_fee_confirm),
     )
 
 
@@ -377,8 +252,10 @@ async def switch_to_email(
 
     Inline, unlike the signup mail, because the person pressed a button and is
     waiting to hear whether it went. Refused with 404 ``identity_not_found`` for
-    an account that does not sign in with BankID, 429 past the hourly cap, and
-    503 on a deployment that sends no mail.
+    an account that does not sign in with BankID, 409 ``released_email_missing``
+    when the account's unconfirmed email address was released and has not been
+    replaced yet, 429 past the hourly cap, and 503 on a deployment that sends no
+    mail.
     """
     if not post.configured:
         raise EmailDeliveryUnavailableError("denne installasjonen sender ikke e-post")
@@ -395,6 +272,58 @@ async def switch_to_email(
         )
     )
     return SwitchToEmailResponse(sent=delivery.sent, email=user.email)
+
+
+@router.put(
+    "/email",
+    status_code=status.HTTP_200_OK,
+    summary="Update unconfirmed email address on a BankID account",
+)
+async def update_unconfirmed_email(
+    payload: UpdateUnconfirmedEmailRequest,
+    user: CurrentUser,
+    db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
+) -> UserResponse:
+    """Set or replace an unconfirmed email address on a BankID account («Endre e-postadresse»).
+
+    Intended for BankID accounts whose email address has never been confirmed
+    (for example after a typo at signup, or after the real owner of a mistyped
+    address released it via ``POST /api/v1/auth/email/release``, leaving
+    ``email_released: true``).
+
+    Validates and normalises ``email``, ensures no other account holds it,
+    retires any open email tokens for the account, and leaves ``email_verified``
+    false. When outgoing mail is configured and the address changed, queues a
+    fresh confirmation link to the new address in the background (within the
+    hourly mail limit) so the user can confirm it right away. Browser sessions
+    only; closed to API keys (403 ``not_for_agent_keys``).
+
+    Refusals:
+
+    - 409 ``email_already_verified``: the account's email address is already
+      confirmed and cannot be changed through this endpoint.
+    - 404 ``identity_not_found``: only BankID accounts with an unconfirmed
+      email address may update their address here.
+    - 409 ``email_already_registered``: another account already uses ``email``.
+    - 422 ``invalid_email``: ``email`` is empty or syntactically invalid
+      (including reserved ``.invalid`` placeholder domains).
+    """
+    previous_email = user.email
+    updated = await email_tokens.update_unconfirmed_bankid_email(db, user, new_email=payload.email)
+    if post.configured and updated.email != previous_email:
+        try:
+            link = await email_tokens.issue_verification_link(db, updated)
+        except AccountMailRateLimitedError:
+            # Keep the corrected address saved even if the hourly mail cap was
+            # already spent; the user can request a new confirmation link later.
+            pass
+        else:
+            background.add_task(
+                _send_quietly, post, verification_message(link), context="verification"
+            )
+    return await build_user_response(db, updated)
 
 
 @router.get("/erasure")

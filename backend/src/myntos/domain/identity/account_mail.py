@@ -56,12 +56,16 @@ def _html(
     button: str,
     url: str,
     notes: tuple[str, ...],
+    secondary: tuple[str, str, str] | None = None,
     language: Language = "nb",
 ) -> str:
     """The shared card: mark, greeting, one sentence, one button, notes, raw link.
 
     Every argument is escaped here, so a caller cannot forget to: the greeting
-    carries a name somebody typed.
+    carries a name somebody typed. Optional ``secondary`` renders a separated
+    ``(note, link_label, link_url)`` block below the primary notes (used when
+    a BankID notice also offers a single-use link to release an unconfirmed
+    email address).
     """
     safe_url = html.escape(url, quote=True)
     notes_markup = "".join(
@@ -79,6 +83,23 @@ def _html(
     cid = brand.logo_cid()
     width = brand.logo_width()
     btn = brand.button_color()
+    secondary_markup = ""
+    if secondary is not None:
+        sec_note, sec_label, sec_url = secondary
+        safe_sec_url = html.escape(sec_url, quote=True)
+        secondary_markup = (
+            f'\n      <div style="margin:16px 0 0;padding-top:15px;border-top:1px solid {_RULE};">'
+            f'\n        <p style="margin:0 0 10px;font-size:0.85rem;color:{_QUIET};">'
+            f"{html.escape(sec_note)}</p>"
+            f'\n        <p style="margin:0 0 8px;font-size:0.85rem;">'
+            f'<a href="{safe_sec_url}" style="color:{ink};font-weight:600;'
+            f'text-decoration:underline;">{html.escape(sec_label)}</a></p>'
+            f'\n        <p style="margin:0;font-size:0.78rem;color:{_FAINT};'
+            f'word-break:break-all;">'
+            f'<a href="{safe_sec_url}" style="color:{_FAINT};word-break:break-all;">'
+            f"{safe_sec_url}</a></p>"
+            "\n      </div>"
+        )
     return f"""<!doctype html>
 <html lang="{html_lang}">
   <head>
@@ -111,7 +132,7 @@ def _html(
                   padding:13px 22px;border-radius:8px;font-weight:600;font-size:1rem;"
            >{html.escape(button)}</a>
       </p>
-      {notes_markup}
+      {notes_markup}{secondary_markup}
       <p style="margin:12px 0 0;padding-top:15px;border-top:1px solid {_RULE};
                 font-size:0.78rem;color:{_FAINT};">
         {fallback_line}<br />
@@ -258,9 +279,21 @@ def password_reset_mail(
 
 
 def bankid_sign_in_mail(
-    *, to: str, full_name: str | None, url: str, language: Language = "nb"
+    *,
+    to: str,
+    full_name: str | None,
+    url: str,
+    release_url: str | None = None,
+    release_minutes: int | None = None,
+    language: Language = "nb",
 ) -> Mail:
-    """Answer a reset request for an account that signs in with BankID."""
+    """Answer a reset request for an account that signs in with BankID.
+
+    When ``release_url`` is given (only for BankID accounts whose email address
+    has never been confirmed), appends a secondary block letting the real owner
+    of the inbox release their address without gaining access to the other
+    account.
+    """
     en = language == "en"
     product = brand.brand_name()
     greeting = _greeting(full_name, language=language)
@@ -290,6 +323,37 @@ def bankid_sign_in_mail(
         login_line = f"Logg inn med BankID her: {url}"
         subject = f"Du logger inn på {product} med BankID"
         button = "Logg inn med BankID"
+
+    secondary: tuple[str, str, str] | None = None
+    release_text_block = ""
+    if release_url is not None:
+        if en:
+            validity = (
+                f" (valid for {release_minutes} minutes)" if release_minutes is not None else ""
+            )
+            release_note = (
+                "If you never created an account with BankID, someone may have entered your "
+                f"email address by mistake. You can release your email address with this "
+                f"single-use link{validity} so you can register your own account. The link does "
+                "not grant any access to the other account."
+            )
+            release_label = "Release email address"
+            release_line = f"Release your email address here: {release_url}"
+        else:
+            validity = (
+                f" (gyldig i {release_minutes} minutter)" if release_minutes is not None else ""
+            )
+            release_note = (
+                "Har du ikke laget en konto med BankID, kan noen ha skrevet inn e-postadressen "
+                f"din ved en feil. Du kan frigjøre e-postadressen med denne engangslenken"
+                f"{validity} slik at du kan registrere din egen konto. Lenken gir ingen tilgang "
+                "til den andre kontoen."
+            )
+            release_label = "Frigjør e-postadressen"
+            release_line = f"Frigjør e-postadressen her: {release_url}"
+        secondary = (release_note, release_label, release_url)
+        release_text_block = f"\n{release_note}\n\n{release_line}\n"
+
     text = f"""{greeting}
 
 {lead}
@@ -299,7 +363,7 @@ def bankid_sign_in_mail(
 {notes[0]}
 
 {notes[1]}
-
+{release_text_block}
 {_sign_off(language)}
 """
     return _mail(
@@ -312,6 +376,7 @@ def bankid_sign_in_mail(
             button=button,
             url=url,
             notes=notes,
+            secondary=secondary,
             language=language,
         ),
     )

@@ -57,12 +57,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <div><dt>Type</dt><dd id="item-kind"></dd></div>
             <div><dt>Sendt</dt><dd id="item-date"></dd></div>
             <div><dt>Status</dt><dd id="item-state"></dd></div>
-            <div id="item-contact-row" hidden><dt>Kontakt</dt><dd id="item-contact"></dd></div>
+            <div id="item-contact-row" hidden><dt>Kontakt</dt><dd id="item-contact" data-no-translate></dd></div>
           </dl>
-          <p class="quote" id="item-text"></p>
+          <p class="quote" id="item-text" data-no-translate></p>
           <div id="item-reply-block" hidden>
             <h3 class="reply-title">Svar fra Myntos</h3>
-            <p class="quote" id="item-reply"></p>
+            <p class="quote" id="item-reply" data-no-translate></p>
           </div>
           <button class="btn btn-ghost btn-small" type="button" id="withdraw">Trekk tilbake</button>
         </div>
@@ -70,7 +70,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       <section class="card" aria-labelledby="send-title">
         <h2 class="card-title" id="send-title">Send tilbakemelding</h2>
-        <p class="status" id="form-status" hidden></p>
+        <p class="status" id="form-status" role="status" hidden></p>
 
         <form id="feedback-form" novalidate>
           <div class="kinds" role="radiogroup" aria-label="Hva gjelder det?">
@@ -93,7 +93,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <textarea name="text" rows="7" maxlength="5000" required></textarea>
             <span class="field-hint">
               Skriv hva du trykket på og hva du ventet skulle skje. Ikke skriv navn, beløp eller
-              annet fra regnskapet.
+              annet fra regnskapet. Minst 10 tegn.
             </span>
           </label>
 
@@ -134,7 +134,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             på lenken under for å følge status eller trekke tilbakemeldingen (og e-postadressen)
             tilbake når som helst.
           </p>
-          <p class="link-line"><a id="sent-link" href="/tilbakemelding/"></a></p>
+          <p class="link-line"><a id="sent-link" data-no-translate href="/tilbakemelding/"></a></p>
           <div class="actions">
             <button class="btn btn-ghost btn-small" type="button" id="copy-link">Kopier lenken</button>
             <button class="btn-link" type="button" id="send-another">Send en til</button>
@@ -356,6 +356,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const message = text.value.trim();
     if (message.length < 10) {
       setStatus(formStatus, 'Skriv litt mer, minst 10 tegn, så vi forstår hva det gjelder.');
+      text.focus();
+      formStatus.scrollIntoView?.({ block: 'nearest' });
       return;
     }
     const email = contactEmail.value.trim() || null;
@@ -392,6 +394,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             ? error.message
             : 'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.',
         );
+        if (error instanceof ApiError && /e-?post|email/i.test(error.message)) {
+          contactEmail.focus();
+        }
+        formStatus.scrollIntoView?.({ block: 'nearest' });
       })
       .finally(() => {
         sendButton.disabled = false;

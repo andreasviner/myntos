@@ -453,6 +453,9 @@ curl -s -X POST "https://api.myntos.no/api/v1/companies/1/faktura/42/send" \
             <li><code>leverandorfaktura.betalt</code>: Leverandørfaktura betalt</li>
             <li><code>innkommende.mottatt</code>: Ny EHF eller e-postfaktura i Mottatt</li>
             <li><code>periodelas.endret</code>: Regnskapsmåned låst eller låst opp</li>
+            <li><code>bank.transaksjoner_synkronisert</code>: Nye banktransaksjoner hentet via PSD2</li>
+            <li><code>bank.betaling_oppdatert</code>: PSD2-betaling eller lønn endret status</li>
+            <li><code>bank.samtykke_utloper</code>: PSD2-banksamtykke utløper snart eller har utløpt</li>
           </ul>
         </div>
         <div class="card">
@@ -778,8 +781,9 @@ uvx openapi-python-client generate --url {prodOpenApiUrl}</code></pre>
 
   .card {
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
+    box-shadow: var(--shadow);
     padding: 1.5rem 1.65rem;
   }
 
@@ -1294,7 +1298,7 @@ uvx openapi-python-client generate --url {prodOpenApiUrl}</code></pre>
     type SnippetLanguage,
   } from '../lib/apiexplorer';
   import { el, setStatus, show } from '../lib/dom';
-  import { t } from '../lib/i18n';
+  import { applyLanguageHeader, t } from '../lib/i18n';
 
   interface PortalConfig {
     apiBase: string;
@@ -1718,7 +1722,7 @@ uvx openapi-python-client generate --url {prodOpenApiUrl}</code></pre>
       try {
         const res = await fetch(targetUrl, {
           method: op.method,
-          headers: reqHeaders,
+          headers: applyLanguageHeader(reqHeaders),
           body: reqBody,
         });
         const elapsed = Math.round(performance.now() - started);

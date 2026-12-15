@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   approvalHeading,
+  canAllowPsd2Future,
   consequence,
   filingPage,
   isFinal,
@@ -78,10 +79,39 @@ describe('consequence', () => {
     expect(consequence({ ...request, sends_out: true })).toMatch(/ut av Myntos.*hentes tilbake/);
   });
 
+  it('explains PSD2 bank-data access on PSD2 requests', () => {
+    expect(consequence({ ...request, scope: 'read', is_psd2: true })).toBe(
+      'Når du godkjenner, får nøkkelen tilgang til bankopplysninger fra PSD2 (Open Banking) for denne forespørselen.',
+    );
+    // Outbound PSD2 sends (e.g. consent initiation) keep the outbound warning.
+    expect(consequence({ ...request, sends_out: true, is_psd2: true })).toMatch(
+      /ut av Myntos.*hentes tilbake/,
+    );
+  });
+
   it('keeps a posting’s warning, and says nothing for what can be changed back', () => {
     expect(consequence(request)).toMatch(/^Dette kan ikke angres/);
     expect(consequence({ ...request, scope: 'write' })).toBeNull();
     expect(consequence({ ...request, kind: 'filing', sends_out: true, needs_id_porten: true })).toBeNull();
+  });
+});
+
+describe('canAllowPsd2Future', () => {
+  const base = {
+    kind: 'request' as const,
+    is_own: true,
+    is_psd2: true,
+    sends_out: false,
+    key_psd2_read_allowed: false,
+  };
+
+  it('offers future PSD2 access only to the key owner on non-send PSD2 requests when not yet allowed', () => {
+    expect(canAllowPsd2Future(base)).toBe(true);
+    expect(canAllowPsd2Future({ ...base, is_own: false })).toBe(false);
+    expect(canAllowPsd2Future({ ...base, is_psd2: false })).toBe(false);
+    expect(canAllowPsd2Future({ ...base, sends_out: true })).toBe(false);
+    expect(canAllowPsd2Future({ ...base, key_psd2_read_allowed: true })).toBe(false);
+    expect(canAllowPsd2Future({ ...base, kind: 'filing' })).toBe(false);
   });
 });
 
@@ -98,6 +128,25 @@ describe('needsLogin', () => {
     expect(needsLogin({ ...filing, is_own: false }, out)).toBe(false);
     expect(needsLogin({ ...filing, needs_id_porten: false }, out)).toBe(false);
     expect(needsLogin(filing, { ...out, available: false })).toBe(false);
+  });
+
+  it('requires a matching ID-porten purpose when the approval names one', () => {
+    const mvaApproval = { ...filing, id_porten_purpose: 'mva' as const };
+    expect(needsLogin(mvaApproval, { available: true, logged_in: true, purposes: ['bekreft'] })).toBe(
+      true,
+    );
+    expect(
+      needsLogin(mvaApproval, { available: true, logged_in: true, purposes: ['bekreft', 'mva'] }),
+    ).toBe(false);
+    expect(needsLogin(mvaApproval, { available: true, logged_in: false, purposes: [] })).toBe(true);
+    // Falls back to logged_in when purposes is absent or id_porten_purpose is null.
+    expect(needsLogin(mvaApproval, { available: true, logged_in: true })).toBe(false);
+    expect(
+      needsLogin(
+        { ...filing, id_porten_purpose: null },
+        { available: true, logged_in: true, purposes: [] },
+      ),
+    ).toBe(false);
   });
 });
 
@@ -116,6 +165,14 @@ describe('pageFor', () => {
     expect(pageFor('/api/v1/companies/7/aarsregnskap/innsendinger/3/signer')?.href).toBe(
       '/aarsregnskap/',
     );
+    expect(pageFor('/api/v1/companies/7/betalinger/bankkobling/oversikt')).toEqual({
+      href: '/organisasjon/#bankintegrasjon',
+      label: 'Bankintegrasjon',
+    });
+    expect(pageFor('/api/v1/companies/7/likviditet')).toEqual({
+      href: '/likviditet/',
+      label: 'Likviditetsprognose',
+    });
   });
 
   it('does not guess at a path it does not know', () => {
@@ -205,6 +262,27 @@ describe('outcomeBanner', () => {
       heading: '«Claude» vil sende skattemeldingen til kontroll hos Skatteetaten',
       message: 'Myntos avviste det: Skjemaet mangler.',
       link: null,
+    });
+  });
+
+  it('mentions ongoing PSD2 access and links to Tilgang when allow-for-future succeeded', () => {
+    expect(
+      outcomeBanner(
+        {
+          ...base,
+          label: 'se bankoversikt og saldoer fra Open Banking (PSD2)',
+          path: '/api/v1/companies/7/betalinger/bankkobling/oversikt',
+          status: 'done',
+          result: {},
+        },
+        { enabledPsd2Future: true },
+      ),
+    ).toEqual({
+      tone: 'ok',
+      heading: '«Claude» vil se bankoversikt og saldoer fra Open Banking (PSD2)',
+      message:
+        'Utført. Direkte PSD2-banktilgang er nå slått på for nøkkelen inntil du slår den av under Innstillinger → Tilgang.',
+      link: { href: '/organisasjon/#tilgang', label: 'Administrer tilgang' },
     });
   });
 

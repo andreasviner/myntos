@@ -97,5 +97,8 @@ describe('quicknav module directory and filtering', () => {
     expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'bank reconciliation')[0]?.href).toBe('/bank/');
     expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'chart of accounts')[0]?.href).toBe('/kontoplan/');
     expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'tax return')[0]?.href).toBe('/skattemelding/');
+    expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'offentlig forside')[0]?.href).toBe('/?forside=1');
+    expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'public front page')[0]?.href).toBe('/?forside=1');
+    expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'myntos.no').some((i) => i.href === '/?forside=1')).toBe(true);
   });
 });

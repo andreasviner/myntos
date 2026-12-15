@@ -7,7 +7,7 @@ skill: myntos-ki
 
 # Connect a shared company email mailbox for Myntos KI
 
-Under «Innstillinger for selskapet» -> «KI» (`https://myntos.no/organisasjon/#ki`),
+Under «Innstillinger for selskapet» -> «Tilkoblinger» -> «Tilkoblet e-post for KI» (`https://myntos.no/organisasjon/#ki-epost`),
 an owner or administrator can connect up to 5 shared company mailboxes (such as
 `faktura@` or `post@`) with **read-only access** so Myntos KI can search and read
 matching emails live when company members ask questions in «KI-chat»
@@ -36,7 +36,7 @@ the company.
   ([Roles and what each may do](https://myntos.no/llms/help/company-and-access/roles-and-permissions.md)).
   Members and viewers see «Bare eiere og administratorer kan se eller endre
   tilkoblede e-postbokser for selskapet.».
-- KI must be turned on for the company on the same tab
+- KI must be turned on for the company under «Tilpasning» -> «KI i Myntos» (`/organisasjon/#ki`)
   ([Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)).
 - Only connect a **shared company mailbox** (for example `faktura@` or `post@`),
   never a personal private inbox, because replies in company KI chat threads are
@@ -44,8 +44,8 @@ the company.
 
 ## Steps: connect Microsoft 365 / Outlook
 
-1. Open «Innstillinger for selskapet» -> «KI» (`https://myntos.no/organisasjon/#ki`),
-   or click «Koble til e-post» / «KI-innstillinger» in the sidebar on «KI-chat»
+1. Open «Innstillinger for selskapet» -> «Tilkoblinger» -> «Tilkoblet e-post for KI» (`https://myntos.no/organisasjon/#ki-epost`),
+   or click «Tilkoblet e-post» in the sidebar on «KI-chat»
    (`https://myntos.no/ki/`).
 2. Scroll to «Tilkoblet e-post for KI» and tick the confirmation box
    «Jeg bekrefter at dette er en delt selskapse-postboks (ikke en privat innboks),
@@ -53,14 +53,13 @@ the company.
 3. Optionally enter a friendly label under «Visningsnavn (valgfritt)».
 4. Press «Koble til Microsoft 365 / Outlook».
 5. Choose the shared company Microsoft 365 / Outlook account and approve
-   read-only `Mail.Read` access. Microsoft redirects back to `/organisasjon/#ki`
+   read-only `Mail.Read` access. Microsoft redirects back to `/organisasjon/#ki-epost`
    with the mailbox active.
 6. Press «Test tilkobling» on the connected mailbox to confirm live access.
 
 ## Steps: connect via encrypted IMAP (Domeneshop, one.com, PRO ISP, Webhuset, Gmail / iCloud app password)
 
-1. Open «Innstillinger for selskapet» -> «KI» (`https://myntos.no/organisasjon/#ki`)
-   and scroll to «Tilkoblet e-post for KI».
+1. Open «Innstillinger for selskapet» -> «Tilkoblinger» -> «Tilkoblet e-post for KI» (`https://myntos.no/organisasjon/#ki-epost`).
 2. Tick the shared-mailbox confirmation checkbox.
 3. Expand «Koble til via IMAP (Domeneshop, one.com, PRO ISP, Gmail / iCloud app-passord m.fl.)».
 4. Choose your provider under «Leverandør» to prefill «IMAP-tjener» and
@@ -79,7 +78,7 @@ the company.
 
 ## Steps: pause, test or disconnect a mailbox
 
-1. Open «Innstillinger for selskapet» -> «KI» (`https://myntos.no/organisasjon/#ki`).
+1. Open «Innstillinger for selskapet» -> «Tilkoblinger» -> «Tilkoblet e-post for KI» (`https://myntos.no/organisasjon/#ki-epost`).
 2. Next to a connected mailbox under «Tilkoblet e-post for KI»:
    - Press «Test tilkobling» to verify live connectivity and message count.
    - Press «Pause» (or «Aktiver») to temporarily turn KI email search off or on

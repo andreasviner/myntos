@@ -65,6 +65,7 @@ from myntos.domain.mva import service
 from myntos.domain.mva.errors import (
     AlreadyFiledError,
     FiledElsewhereError,
+    InvalidPeriodError,
     MeldingNotBuildableError,
     NotFiledElsewhereError,
 )
@@ -137,13 +138,21 @@ async def record(
     voucher_id: int | None,
     user_id: int | None,
     key_id: int | None,
+    book_settlement: bool = False,
 ) -> MvaFiling:
     """Record that ``termin`` of ``naering``'s melding was filed from another program.
 
     The caller has already refused a term that is not over and a company that
     is not VAT-registered, as for a filing. Refused here: a term Myntos filed
-    (409 ``already_filed``: the statement would be false) and one already
-    recorded (409 ``filed_elsewhere``).
+    (409 ``already_filed``: the statement would be false), one already recorded
+    (409 ``filed_elsewhere``), and requesting ``book_settlement=True`` together
+    with an imported settlement ``voucher_id`` (422 ``invalid_period``: the old
+    program's voucher already moved 2700/2710 onto 2740).
+
+    When ``book_settlement`` is true (and no imported settlement voucher is
+    linked), :func:`service.post_settlement` moves the period's booked VAT off
+    2700/2710/2711 onto 2740 Oppgjørskonto mva in the same transaction so the
+    VAT accounts close cleanly and a bank payment on 2740 balances.
     """
     filings = await service.filings_for(db, company, termin, naering, setup)
     if service.latest_filed(filings) is not None:
@@ -154,6 +163,11 @@ async def record(
     if service.standing_elsewhere(filings) is not None:
         raise FiledElsewhereError(
             f"{termin.label} er allerede merket som sendt fra et annet program"
+        )
+    if book_settlement and voucher_id is not None:
+        raise InvalidPeriodError(
+            "terminen har allerede et importert mva-oppgjørsbilag, så det skal ikke bokføres "
+            "et nytt oppgjør"
         )
     voucher = await _settlement_voucher(db, company, voucher_id) if voucher_id is not None else None
 
@@ -197,6 +211,18 @@ async def record(
     )
     db.add(filing)
     await db.flush()
+    if book_settlement:
+        settlement = await service.post_settlement(
+            db,
+            company=company,
+            termin=termin,
+            created_by_user_id=user_id,
+            naering=naering,
+            setup=setup,
+        )
+        if settlement is not None:
+            filing.settlement_transaction_pk = settlement.id
+            await db.flush()
     return filing
 
 

@@ -208,6 +208,61 @@ export function formatDelegatedAccess(
   return parts.join(' · ');
 }
 
+export interface ClientPsd2Badge {
+  label: string;
+  tone: 'ok' | 'varsel' | 'fare';
+  title?: string;
+}
+
+/** Build calm, compact PSD2 status badges for one client row on /klienter/. */
+export function clientPsd2Badges(
+  row: Pick<
+    ClientOverviewRow,
+    | 'psd2_connected_accounts'
+    | 'psd2_consent_status'
+    | 'psd2_consent_expires_at'
+    | 'psd2_pending_payments_count'
+  >,
+): ClientPsd2Badge[] {
+  const badges: ClientPsd2Badge[] = [];
+  const connected = row.psd2_connected_accounts ?? 0;
+  const consentStatus = row.psd2_consent_status ?? null;
+  const pendingPayments = row.psd2_pending_payments_count ?? 0;
+
+  if (connected > 0) {
+    badges.push({
+      label: connected === 1 ? '1 bankkonto (PSD2)' : `${connected} bankkontoer (PSD2)`,
+      tone: 'ok',
+    });
+  }
+  if (consentStatus === 'utlopt') {
+    badges.push({
+      label: 'Banksamtykke utløpt',
+      tone: 'fare',
+    });
+  } else if (consentStatus === 'utlop_snart') {
+    badges.push({
+      label: 'Banksamtykke utløper snart',
+      tone: 'varsel',
+    });
+  } else if (consentStatus === 'venter' && connected === 0) {
+    badges.push({
+      label: 'Banksamtykke venter',
+      tone: 'varsel',
+    });
+  }
+  if (pendingPayments > 0) {
+    badges.push({
+      label:
+        pendingPayments === 1
+          ? '1 betaling venter på BankID'
+          : `${pendingPayments} betalinger venter på BankID`,
+      tone: 'varsel',
+    });
+  }
+  return badges;
+}
+
 /** Build the onboarding URL that pre-fills a client's orgnr (and optional name). */
 export function newCompanyUrlFor(orgnr: string, name?: string | null): string {
   const digits = orgnr.replace(/[^0-9]+/g, '');

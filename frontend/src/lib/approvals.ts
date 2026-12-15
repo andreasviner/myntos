@@ -12,7 +12,7 @@
  * as harmless when it posts a voucher is a person approving something blind.
  */
 
-import type { Approval, ApprovalState } from './api';
+import type { Approval, ApprovalState, IdPortenPurpose } from './api';
 
 /** How a request stands, in a few words. */
 const STATE_LABELS: Record<ApprovalState, string> = {
@@ -79,7 +79,7 @@ export function isFinal(approval: Pick<Approval, 'scope'>): boolean {
  * Null for what can be changed back.
  */
 export function consequence(
-  approval: Pick<Approval, 'kind' | 'scope' | 'sends_out' | 'needs_id_porten'>,
+  approval: Pick<Approval, 'kind' | 'scope' | 'sends_out' | 'needs_id_porten' | 'is_psd2'>,
 ): string | null {
   if (approval.kind !== 'request') return null;
   if (approval.sends_out && approval.needs_id_porten) {
@@ -88,8 +88,24 @@ export function consequence(
   if (approval.sends_out) {
     return 'Når du godkjenner, sendes dette ut av Myntos, og det kan ikke hentes tilbake.';
   }
+  if (approval.is_psd2) {
+    return 'Når du godkjenner, får nøkkelen tilgang til bankopplysninger fra PSD2 (Open Banking) for denne forespørselen.';
+  }
   if (isFinal(approval)) return 'Dette kan ikke angres når det er gjort, bare rettes med en ny postering.';
   return null;
+}
+
+/** Whether a waiting approval may also grant ongoing direct PSD2 bank access. */
+export function canAllowPsd2Future(
+  approval: Pick<Approval, 'kind' | 'is_own' | 'is_psd2' | 'sends_out' | 'key_psd2_read_allowed'>,
+): boolean {
+  return (
+    approval.kind === 'request' &&
+    approval.is_own &&
+    approval.is_psd2 === true &&
+    !approval.sends_out &&
+    approval.key_psd2_read_allowed !== true
+  );
 }
 
 /**
@@ -100,16 +116,22 @@ export function consequence(
  * request still waits, so this saves a press rather than guarding anything.
  */
 export function needsLogin(
-  approval: Pick<Approval, 'kind' | 'is_own' | 'needs_id_porten'>,
-  government: { available: boolean; logged_in: boolean },
+  approval: Pick<Approval, 'kind' | 'is_own' | 'needs_id_porten' | 'id_porten_purpose'>,
+  government: { available: boolean; logged_in: boolean; purposes?: readonly IdPortenPurpose[] },
 ): boolean {
-  return (
-    approval.kind === 'request' &&
-    approval.is_own &&
-    approval.needs_id_porten &&
-    government.available &&
-    !government.logged_in
-  );
+  if (
+    approval.kind !== 'request' ||
+    !approval.is_own ||
+    !approval.needs_id_porten ||
+    !government.available
+  ) {
+    return false;
+  }
+  const purpose = approval.id_porten_purpose ?? null;
+  if (purpose !== null && Array.isArray(government.purposes)) {
+    return !government.purposes.includes(purpose);
+  }
+  return !government.logged_in;
 }
 
 // Where in the app the thing a request touches is shown, by the path it went
@@ -135,6 +157,9 @@ const PAGES: [string, string, string][] = [
   ['/cashflow', '/kontantstrom/', 'Betaling'],
   ['/faktura', '/faktura/', 'Faktura'],
   ['/parties', '/parter/', 'Kunder og leverandører'],
+  ['/betalinger/bankkobling', '/organisasjon/#bankintegrasjon', 'Bankintegrasjon'],
+  ['/betalinger', '/betalinger/', 'Betalinger'],
+  ['/likviditet', '/likviditet/', 'Likviditetsprognose'],
   ['/bank', '/bank/', 'Bankavstemming'],
   ['/mva', '/mva/', 'MVA'],
   ['/hent', '/organisasjon/#selskap', 'Selskapet'],
@@ -242,14 +267,26 @@ export function outcomeBanner(
     Approval,
     'kind' | 'key_name' | 'label' | 'status' | 'result' | 'attachments' | 'path'
   >,
+  options: { enabledPsd2Future?: boolean } = {},
 ): OutcomeBanner {
   const page =
     approval.status === 'done' || approval.status === 'running' ? pageFor(approval.path) : null;
+  const baseMessage = outcomeText(approval);
+  const message =
+    options.enabledPsd2Future === true && approval.status === 'done'
+      ? `${baseMessage} Direkte PSD2-banktilgang er nå slått på for nøkkelen inntil du slår den av under Innstillinger → Tilgang.`
+      : baseMessage;
+  const link =
+    options.enabledPsd2Future === true && approval.status === 'done'
+      ? { href: '/organisasjon/#tilgang', label: 'Administrer tilgang' }
+      : page === null
+        ? null
+        : { href: page.href, label: `Se ${page.label}` };
   return {
     tone: outcomeTone(approval),
     heading: approvalHeading(approval),
-    message: outcomeText(approval),
-    link: page === null ? null : { href: page.href, label: `Se ${page.label}` },
+    message,
+    link,
   };
 }
 

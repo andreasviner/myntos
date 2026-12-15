@@ -1254,7 +1254,7 @@ async def bill_project_to_draft(
         party_pk=customer.id,
         delivery_date=delivery_date,
         due_date=due_date,
-        order_reference=project.code[:128],
+        project_reference=project.code[:128],
         note=resolved_note,
         lines=line_inputs,
     )

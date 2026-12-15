@@ -55,6 +55,7 @@ const SKIP_TEXT_IDS = new Set([
   'inv-email',
   'ocr-output',
   'new-key-secret',
+  'already-signed-in-user',
 ]);
 
 const MONTHS_EN = [
@@ -454,6 +455,15 @@ export const EN_EXACT: TranslationDict = {
   'Kunne ikke trekke tilbake nøkkelen.': 'Could not revoke the key.',
   'Kunne ikke hente agentnøkler.': 'Could not load agent keys.',
   'Kunne ikke laste kontoinformasjon.': 'Could not load account information.',
+  'Viktig om personvern for eksterne KI-modeller':
+    'Important privacy notice for external AI models',
+  'De fleste KI-selskaper lagrer og trener på data du deler med dem, noe som kan gjøre opplysningene til offentlig kunnskap.':
+    'Most AI companies save and train on data you share with them, which can make that information public knowledge.',
+  'Våre egne innebygde KI-modeller lagrer eller trener aldri på dataene dine, men vi kan ikke love det samme for eksterne modeller du inviterer selv. Bruk skjer på eget ansvar.':
+    'Our own built-in AI models never save or train on your data, but we cannot promise the same for external models you invite yourself. Use at your own risk.',
+  'Greit, avbryt': 'Okay, cancel',
+  Fortsett: 'Continue',
+  'Fortsett og ikke vis igjen': "Continue and don't show again",
 
   // --- logg-inn.astro (Sign in) ---
   'Logg inn på Ansattportal': 'Sign in to Employee Portal',
@@ -477,6 +487,9 @@ export const EN_EXACT: TranslationDict = {
   'Ugyldig kode.': 'Invalid code.',
   'Bekrefter …': 'Verifying …',
   'Logger inn …': 'Signing in …',
+  'Logger ut …': 'Signing out …',
+  'Du er allerede logget inn som': 'You are already signed in as',
+  'Fortsett til Ansattportal': 'Continue to Employee Portal',
   'Fyll ut både e-postadresse og passord.': 'Enter both email address and password.',
   'Skriv inn engangskoden.': 'Enter the one-time code.',
   'Vi fikk ikke hentet innloggingsmetodene. Passord virker fortsatt.':
@@ -556,6 +569,9 @@ export const EN_EXACT: TranslationDict = {
   'Begrunnelse (valgfri)': 'Reason (optional)',
   Avbryt: 'Cancel',
   'Send forespørsel': 'Send request',
+  'Velg både fra-dato og til-dato.': 'Choose both a start date and an end date.',
+  'Til-dato kan ikke være før fra-dato.': 'End date cannot be before start date.',
+  'Oppgi et navn på nøkkelen.': 'Enter a name for the key.',
 };
 
 function lookupExact(dict: Readonly<Record<string, string>>, key: string): string | undefined {
@@ -794,26 +810,27 @@ export function storedLanguage(): AppLanguage | null {
 }
 
 /**
- * Append `Accept-Language: en` only when English is active.
+ * Attach `Accept-Language` matching the active UI language (`nb` or `en`).
  *
- * `Accept-Language` is a CORS-safelisted header, so adding it never triggers
- * extra preflight OPTIONS requests, and leaving headers untouched in Norwegian
- * preserves exact existing request shapes and unit tests.
+ * Sending `Accept-Language: nb` explicitly prevents a browser with an English
+ * OS/UI locale (`en-US`) from overriding Norwegian UI API responses. Both `nb`
+ * and `en` are CORS-safelisted values, so no extra preflight OPTIONS requests
+ * are triggered.
  */
-export function applyLanguageHeader(headers?: HeadersInit): HeadersInit | undefined {
-  if (!isEnglish()) return headers;
-  if (headers === undefined) return { 'Accept-Language': 'en' };
-  if (headers instanceof Headers) {
+export function applyLanguageHeader(headers?: HeadersInit): HeadersInit {
+  const lang = currentLanguage();
+  if (headers === undefined) return { 'Accept-Language': lang };
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
     const next = new Headers(headers);
-    if (!next.has('Accept-Language')) next.set('Accept-Language', 'en');
+    if (!next.has('Accept-Language')) next.set('Accept-Language', lang);
     return next;
   }
   if (Array.isArray(headers)) {
     const has = headers.some(([k]) => k.toLowerCase() === 'accept-language');
-    return has ? headers : [...headers, ['Accept-Language', 'en']];
+    return has ? headers : [...headers, ['Accept-Language', lang]];
   }
   const has = Object.keys(headers).some((k) => k.toLowerCase() === 'accept-language');
-  return has ? headers : { ...headers, 'Accept-Language': 'en' };
+  return has ? headers : { ...headers, 'Accept-Language': lang };
 }
 
 /** Add or strip `?lang=en` on a URL so cross-portal links preserve English. */
@@ -1129,7 +1146,7 @@ function updateDocumentTitle(lang: AppLanguage): void {
   }
 }
 
-/** Sync cross-portal links and OIDC provider start links with `?lang=en` when English is active. */
+/** Sync cross-portal links (`?lang=en` in English) and OIDC provider start links (`?lang=nb|en`). */
 export function syncCrossPortalLinks(lang: AppLanguage = currentLanguage()): void {
   if (typeof document === 'undefined') return;
   const currentOrigin = typeof window !== 'undefined' ? window.location?.origin ?? '' : '';
@@ -1138,14 +1155,19 @@ export function syncCrossPortalLinks(lang: AppLanguage = currentLanguage()): voi
       'a[href*="timelister.myntos.no"], a[href*="myntos.no"], a[href*="/api/v1/auth/"][href*="/start"]',
   );
   for (const link of candidates) {
-    if (!link.href) continue;
+    if (!link.href || link.hasAttribute('data-fb-link')) continue;
     try {
       const url = new URL(link.href);
       // Skip same-origin internal portal navigation links unless explicitly an OAuth start link
       const isOAuthStart = /\/api\/v1\/auth\/[^/]+\/start$/.test(url.pathname);
       if (!isOAuthStart && currentOrigin && url.origin === currentOrigin) continue;
-      if (lang === 'en') url.searchParams.set('lang', 'en');
-      else url.searchParams.delete('lang');
+      if (isOAuthStart) {
+        url.searchParams.set('lang', lang);
+      } else if (lang === 'en') {
+        url.searchParams.set('lang', 'en');
+      } else {
+        url.searchParams.delete('lang');
+      }
       link.href = url.toString();
     } catch {
       // Ignore relative or malformed URLs

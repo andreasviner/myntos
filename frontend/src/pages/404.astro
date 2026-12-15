@@ -12,7 +12,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
 <BaseLayout title="Fant ikke siden | Myntos" description="Adressen finnes ikke på myntos.no.">
-  <div class="page-banner head">
+  <div class="page-banner head" data-not-found="true">
     <div class="page-banner-copy">
       <p class="pill">404</p>
       <h1>Fant ikke siden</h1>
@@ -21,7 +21,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         over den en gang til.
       </p>
       <div class="actions" data-auth-only="inn">
-        <a class="btn btn-primary" href="/">Til oversikten</a>
+        <a class="btn btn-primary" href="/" data-books-only>Til oversikten</a>
+        <a
+          class="btn btn-primary"
+          href="https://timelister.myntos.no/"
+          data-portal-only-item
+          data-timelister-link
+        >
+          Til Timelister ↗
+        </a>
+        <a class="btn btn-ghost" href="/?forside=1">Offentlig forside</a>
       </div>
       <div class="actions" data-auth-only="ut">
         <a class="btn btn-primary" href="/">Til forsiden</a>

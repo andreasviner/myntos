@@ -1089,13 +1089,31 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       ev.preventDefault();
       if (!company) return;
       const project_id = Number($<HTMLSelectElement>('qe-project').value);
-      const worked_on = $<HTMLInputElement>('qe-date').value;
+      const dateInput = $<HTMLInputElement>('qe-date');
+      const worked_on = dateInput.value;
+      if (!worked_on) {
+        dateInput.focus();
+        return showBanner(t('Velg en dato.', 'Choose a date.'), 'err');
+      }
       const activity = $<HTMLInputElement>('qe-activity').value.trim() || t('Arbeid', 'Work');
       const entry_kind = $<HTMLSelectElement>('qe-kind').value as EntryKind;
-      const rawHours = $<HTMLInputElement>('qe-hours').value.trim();
+      const hoursInput = $<HTMLInputElement>('qe-hours');
+      const rawHours = hoursInput.value.trim();
       const startTime = $<HTMLInputElement>('qe-start').value;
       const endTime = $<HTMLInputElement>('qe-end').value;
-      const break_minutes = Math.max(0, Number($<HTMLInputElement>('qe-break').value || '0'));
+      const breakInput = $<HTMLInputElement>('qe-break');
+      const rawBreak = breakInput.value.trim();
+      const break_minutes = rawBreak === '' ? 0 : Number(rawBreak);
+      if (!Number.isInteger(break_minutes) || break_minutes < 0 || break_minutes > 480) {
+        breakInput.focus();
+        return showBanner(
+          t(
+            'Pause må være et helt tall mellom 0 og 480 minutter.',
+            'Break must be a whole number between 0 and 480 minutes.',
+          ),
+          'err',
+        );
+      }
       const description = $<HTMLInputElement>('qe-desc').value.trim();
       const billable = $<HTMLInputElement>('qe-billable').checked;
 
@@ -1105,7 +1123,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
       if (rawHours) {
         hours = parseHoursInput(rawHours);
-        if (!hours || Number(hours) <= 0) {
+        if (!hours || Number(hours) <= 0 || Number(hours) > 24) {
+          hoursInput.focus();
           return showBanner(
             t('Oppgi gyldig antall timer (0,01–24,00).', 'Enter a valid number of hours (0.01–24.00).'),
             'err',

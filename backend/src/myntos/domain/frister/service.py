@@ -42,7 +42,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingStatus
 from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingStatus
-from myntos.amelding.models import AmeldingStatus, AmeldingSubmission
+from myntos.amelding import service as amelding_service
+from myntos.amelding.models import AmeldingReconciliation, AmeldingStatus, AmeldingSubmission
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
@@ -296,14 +297,20 @@ def merge_skatteetaten_frister(
     extras: list[Frist] = []
     is_split_mva = any(r.kind is Kind.MVA_MELDING and r.naering is not None for r in merged)
     latest_delivered_mva: dict[str | None, tuple[int, int]] = {}
+    latest_delivered_amelding: tuple[int, int] | None = None
 
     def _record_delivered_mva(frist: Frist) -> None:
+        nonlocal latest_delivered_amelding
         if frist.kind is Kind.MVA_MELDING and frist.done is True and frist.termin is not None:
             bucket = frist.naering if is_split_mva else None
             key = (frist.year, frist.termin)
             prev = latest_delivered_mva.get(bucket)
             if prev is None or key > prev:
                 latest_delivered_mva[bucket] = key
+        elif frist.kind is Kind.A_MELDING and frist.done is True and frist.termin is not None:
+            key = (frist.year, frist.termin)
+            if latest_delivered_amelding is None or key > latest_delivered_amelding:
+                latest_delivered_amelding = key
 
     for item in remote:
         kind = _map_skatteetaten_kind(item.fristtype)
@@ -397,16 +404,18 @@ def merge_skatteetaten_frister(
         _record_delivered_mva(row)
 
     def _superseded_past_mva(row: Frist) -> bool:
-        if (
-            row.kind is not Kind.MVA_MELDING
-            or row.termin is None
-            or row.done is not False
-            or row.deadline >= today
-        ):
+        if row.termin is None or row.done is not False or row.deadline >= today:
             return False
-        bucket = row.naering if is_split_mva else None
-        latest = latest_delivered_mva.get(bucket)
-        return latest is not None and (row.year, row.termin) < latest
+        if row.kind is Kind.MVA_MELDING:
+            bucket = row.naering if is_split_mva else None
+            latest = latest_delivered_mva.get(bucket)
+            return latest is not None and (row.year, row.termin) < latest
+        if row.kind is Kind.A_MELDING:
+            return (
+                latest_delivered_amelding is not None
+                and (row.year, row.termin) < latest_delivered_amelding
+            )
+        return False
 
     combined = [
         row for row in merged if not _superseded_past_mva(row) and _shown(row, today)
@@ -850,21 +859,64 @@ async def for_companies(
 
     payroll_company_ids = active_emp_company_ids | set(posted_runs_by_company.keys())
     accepted_amelding_by_company: dict[int, set[tuple[int, int]]] = {}
+    elsewhere_amelding_by_company: dict[int, dict[tuple[int, int], str]] = {}
+    withdrawn_amelding_by_company: dict[int, set[tuple[int, int]]] = {}
+    a07_confirmed_by_company: dict[int, set[tuple[int, int]]] = {}
     payroll_start_by_company: dict[int, tuple[int, int]] = {}
     if payroll_company_ids:
-        for cid, yr, mo in (
+        for cid, yr, mo, st, src in (
             await db.execute(
                 select(
                     AmeldingSubmission.company_id,
                     AmeldingSubmission.year,
                     AmeldingSubmission.month,
+                    AmeldingSubmission.status,
+                    AmeldingSubmission.filed_elsewhere_source,
                 ).where(
                     AmeldingSubmission.company_id.in_(payroll_company_ids),
-                    AmeldingSubmission.status == AmeldingStatus.GODKJENT.value,
+                    AmeldingSubmission.status.in_(
+                        (
+                            AmeldingStatus.GODKJENT.value,
+                            AmeldingStatus.ANNET_PROGRAM.value,
+                            AmeldingStatus.OPPHEVET.value,
+                        )
+                    ),
                 )
             )
         ).all():
-            accepted_amelding_by_company.setdefault(int(cid), set()).add((int(yr), int(mo)))
+            ym_key = (int(yr), int(mo))
+            cid_int = int(cid)
+            if st == AmeldingStatus.GODKJENT.value:
+                accepted_amelding_by_company.setdefault(cid_int, set()).add(ym_key)
+            elif st == AmeldingStatus.ANNET_PROGRAM.value:
+                elsewhere_amelding_by_company.setdefault(cid_int, {})[ym_key] = str(
+                    src or "manuell"
+                )
+            elif st == AmeldingStatus.OPPHEVET.value:
+                withdrawn_amelding_by_company.setdefault(cid_int, set()).add(ym_key)
+
+        # Stored A07 reconciliation snapshots carry Skatteetaten's confirmed
+        # calendar months (details["maaneder"]). Honour them directly so
+        # companies that already fetched A07 immediately clear historical
+        # A-melding deadlines without re-submitting from Myntos.
+        for cid, details in (
+            await db.execute(
+                select(
+                    AmeldingReconciliation.company_id,
+                    AmeldingReconciliation.details,
+                ).where(
+                    AmeldingReconciliation.company_id.in_(payroll_company_ids),
+                    AmeldingReconciliation.year.in_(years),
+                )
+            )
+        ).all():
+            if not isinstance(details, dict):
+                continue
+            cid_int = int(cid)
+            for period_str in amelding_service.extract_confirmed_months(details):
+                ym_parsed = amelding_service.parse_period_ym(period_str)
+                if ym_parsed is not None:
+                    a07_confirmed_by_company.setdefault(cid_int, set()).add(ym_parsed)
 
         for cid, min_emp_start in (
             await db.execute(
@@ -922,6 +974,9 @@ async def for_companies(
                     payroll_start_by_company.get(company.id, (today.year, today.month)),
                     posted_runs_by_company.get(company.id, set()),
                     accepted_amelding_by_company.get(company.id, set()),
+                    elsewhere_amelding_by_company.get(company.id, {}),
+                    a07_confirmed_by_company.get(company.id, set())
+                    - withdrawn_amelding_by_company.get(company.id, set()),
                     years,
                 )
             )
@@ -954,11 +1009,26 @@ def _payroll_from_loaded(
     activity_start: tuple[int, int],
     posted_runs: set[tuple[int, int]],
     accepted_amelding: set[tuple[int, int]],
+    elsewhere_amelding: dict[tuple[int, int], str],
+    a07_confirmed_amelding: set[tuple[int, int]],
     years: Sequence[int],
 ) -> list[Frist]:
-    """Build monthly A-melding and annual Sammenstillingsoppgave deadlines."""
+    """Build monthly A-melding and annual Sammenstillingsoppgave deadlines.
+
+    Matches the non-nagging invariant of :func:`_mva_from_loaded`:
+    - Months accepted from Myntos, marked ``annet_program``, or confirmed in a
+      fetched Skatteetaten A07 report count as met (``done=True``).
+    - Once a later month has been delivered, older unfiled past-deadline months
+      are omitted rather than flagged as «Over fristen».
+    - A past-deadline month with no posted ``PayrollRun`` in Myntos stays
+      ``done=None`` (unknown) rather than «Over fristen», because a migrated
+      company with historical ``Employment.start_date`` values almost certainly
+      filed pre-Myntos months from its previous program or Altinn.
+    """
     found: list[Frist] = []
     books_start_ym = (books_start.year, books_start.month) if books_start is not None else None
+    all_closed = accepted_amelding | set(elsewhere_amelding.keys()) | a07_confirmed_amelding
+    latest_closed = max(all_closed, default=None)
 
     for year in years:
         for month in range(1, 13):
@@ -967,14 +1037,31 @@ def _payroll_from_loaded(
                 continue
             if company.wound_up_on is not None and date(year, month, 1) > company.wound_up_on:
                 continue
+            am_deadline, am_orig, am_reason = rules.a_melding_deadline_with_shift(year, month)
             if ym in accepted_amelding:
                 done: bool | None = True
                 done_by: str | None = DoneBy.MYNTOS
+            elif ym in elsewhere_amelding:
+                done = True
+                done_by = (
+                    DoneBy.SKATTEETATEN if elsewhere_amelding[ym] == "a07" else DoneBy.ANNET_PROGRAM
+                )
+            elif ym in a07_confirmed_amelding:
+                done = True
+                done_by = DoneBy.SKATTEETATEN
+            elif am_deadline < today:
+                if latest_closed is not None and ym < latest_closed:
+                    continue
+                # Past deadline with nothing filed in Myntos or confirmed via A07:
+                # only flag as missed when Myntos actually holds a posted payroll
+                # run for the month. Without one, pre-migration months were likely
+                # filed in the previous program and must not fill «Neste frister»
+                # with false «Over fristen» rows.
+                done, done_by = (False, None) if ym in posted_runs else (None, None)
             elif ym in posted_runs or (books_start_ym is not None and ym >= books_start_ym):
                 done, done_by = False, None
             else:
                 done, done_by = None, None
-            am_deadline, am_orig, am_reason = rules.a_melding_deadline_with_shift(year, month)
             frist = Frist(
                 kind=Kind.A_MELDING,
                 deadline=am_deadline,

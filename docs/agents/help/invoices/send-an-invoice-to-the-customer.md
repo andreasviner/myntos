@@ -69,7 +69,7 @@ called back.
 or one whose send failed.
 
 1. Press «Send som EHF» on the card right after issuing, or on the invoice's
-   row in the list «Fakturaer» («Send EHF på nytt» if a send failed).
+   row under the «Fakturaer» tab («Send EHF på nytt» if a send failed).
 2. A window asks «Sende faktura … som EHF til … (…)?», naming the customer
    and their organisation number, and says it cannot be called back. Check
    it is the right customer and press «OK».

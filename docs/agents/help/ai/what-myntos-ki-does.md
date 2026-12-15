@@ -19,8 +19,9 @@ It is used when the person asks for it:
 
 - answering direct questions right inside «Hva kan jeg hjelpe med?» on
   «Oversikt» (`https://myntos.no/`) with links to the relevant Myntos page, or
-  routing requests to KI chat, to the right page, or to a pre-filled invoice,
-  quote, payment, or manual voucher form;
+  showing a button to open KI chat, another page, or a pre-filled invoice,
+  quote, payment, or manual voucher form (it never moves you to another page
+  without a click);
 - answering questions about the company's books in **KI** chat
   (`https://myntos.no/ki/`);
 - reading a receipt or invoice they upload on «Betaling», to fill in the form;
@@ -70,7 +71,8 @@ The same things are sent at every level
   document's text by Myntos itself.
 - It never makes a figure on «Analyse». It only says which part a line
   belongs in; every amount there is the books'.
-- It posts nothing. The person sees and confirms every suggestion.
+- It posts nothing and never navigates you to another page on its own. The
+  person sees and clicks to confirm every suggestion.
 - It sends nothing outside the EEA, and nothing to OpenAI, Anthropic or any
   other model provider outside it.
 - It never searches the web with what it is given.

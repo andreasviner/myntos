@@ -50,6 +50,10 @@ from myntos.domain.ledger.models import (
 # Accounts the posting logic refers to by name rather than by user choice.
 BANK_ACCOUNT = "1920"
 CASH_ACCOUNT = "1900"
+# Defined alongside BANK_ACCOUNT/CASH_ACCOUNT rather than in kontoplan.py so
+# CLI modules (such as ztl_sync) that import kontoplan before ledger.service
+# never trigger a circular import at module load time.
+PAYMENT_ACCOUNTS: frozenset[str] = frozenset({BANK_ACCOUNT, CASH_ACCOUNT})
 CREDIT_CARD_ACCOUNT = "2385"
 OUTPUT_VAT_ACCOUNT = "2700"
 INPUT_VAT_ACCOUNT = "2710"
@@ -325,8 +329,10 @@ LAAN_JOURNAL_ID = "LAAN"
 LAAN_JOURNAL_DESCRIPTION = "Lån og utbytte"
 LAAN_JOURNAL_TYPE = "laan"
 LOAN_DRAWDOWN_VOUCHER_TYPE = "laan_utbetaling"
+LOAN_EXPANSION_VOUCHER_TYPE = "laan_utvidelse"
 LOAN_INSTALMENT_VOUCHER_TYPE = "laan_termin"
 LOAN_EXTRA_REPAYMENT_VOUCHER_TYPE = "laan_ekstra_avdrag"
+LOAN_INTEREST_VOUCHER_TYPE = "laan_renter"
 DIVIDEND_PROVISION_VOUCHER_TYPE = "utbytte_avsetning"
 DIVIDEND_PAYOUT_VOUCHER_TYPE = "utbytte_utbetaling"
 
@@ -337,8 +343,14 @@ SHAREHOLDER_LOAN_ACCOUNT = "2255"
 OTHER_LONG_TERM_LOAN_ACCOUNT = "2290"
 SHORT_TERM_LOAN_ACCOUNT = "2380"
 DIVIDEND_PAYABLE_ACCOUNT = "2800"
+SHORT_TERM_SHAREHOLDER_LOAN_ACCOUNT = "2915"
+# Accrued unpaid interest uses 2960 (never 2950, which holds OTP_PAYABLE_ACCOUNT)
+# and maps to Skatteetaten's SAF-T post kortsiktigGjeld/2950 «Skyldige gjeldsrenter».
+ACCRUED_INTEREST_ACCOUNT = "2960"
 BANK_FEE_ACCOUNT = "7770"
+GROUP_INTEREST_EXPENSE_ACCOUNT = "8130"
 INTEREST_EXPENSE_ACCOUNT = "8150"
+OTHER_INTEREST_EXPENSE_ACCOUNT = "8159"
 DIVIDEND_DISPOSITION_ACCOUNT = "8920"
 
 # Payment-service settlements (Vipps, Stripe, Klarna) and daily cash Z-reports
@@ -375,9 +387,9 @@ ADVANCE_TAX_VOUCHER_TYPE = "forskuddsskatt"
 TAX_SETTLEMENT_VOUCHER_TYPE = "skatteoppgjor"
 
 # Tax accounts used by guided forskuddsskatt and skatteoppgjør bookings.
-# 2500, 8050, 8150, 8300, 1920 and 2060 are in STANDARD_ACCOUNTS; 2540 is
-# created on demand via SKATT_ACCOUNTS and mapped to kortsiktigGjeld/2500
-# (Skatteetaten's 2025-2026 grouping list has no separate 2540 post).
+# 2500, 2540, 8050, 8150, 8300, 1920 and 2060 are all in STANDARD_ACCOUNTS.
+# 2540 maps to kortsiktigGjeld/2500 (Skatteetaten's 2025-2026 grouping list has
+# no separate 2540 post).
 TAX_PAYABLE_ACCOUNT = "2500"
 ADVANCE_TAX_ACCOUNT = "2540"
 TAX_EXPENSE_ACCOUNT = "8300"
@@ -500,7 +512,21 @@ STANDARD_ACCOUNTS: tuple[SeedAccount, ...] = (
     # the year after. "Ikke fastsatt" because at 31 December it is still the
     # company's own estimate.
     SeedAccount(
-        "2500", "Betalbar skatt, ikke fastsatt", AccountType.GJELD, "kortsiktigGjeld", "2500"
+        TAX_PAYABLE_ACCOUNT,
+        "Betalbar skatt, ikke fastsatt",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2500",
+    ),
+    # Advance corporate tax paid by an AS before assessment, cleared against 2500
+    # when the tax assessment arrives. Maps to kortsiktigGjeld/2500 because
+    # Skatteetaten's 2025-2026 grouping list has no separate 2540 post.
+    SeedAccount(
+        ADVANCE_TAX_ACCOUNT,
+        "Forskuddsskatt",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2500",
     ),
     SeedAccount("2600", "Forskuddstrekk", AccountType.GJELD, "kortsiktigGjeld", "2600"),
     # All three VAT accounts map to "Skyldig merverdiavgift", input VAT included
@@ -515,6 +541,20 @@ STANDARD_ACCOUNTS: tuple[SeedAccount, ...] = (
     # withdrawal (making the company's VAT the owner's spending money).
     SeedAccount(
         "2740", "Oppgjørskonto merverdiavgift", AccountType.GJELD, "kortsiktigGjeld", "2740"
+    ),
+    SeedAccount(
+        AGA_PAYABLE_ACCOUNT,
+        "Skyldig arbeidsgiveravgift",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2770",
+    ),
+    SeedAccount(
+        SALARY_PAYABLE_ACCOUNT,
+        "Skyldig lønn",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2949",
     ),
     # --- Income ---
     SeedAccount(
@@ -1175,25 +1215,11 @@ LONN_ACCOUNTS: tuple[SeedAccount, ...] = (
         "5420",
     ),
     SeedAccount(
-        AGA_PAYABLE_ACCOUNT,
-        "Skyldig arbeidsgiveravgift",
-        AccountType.GJELD,
-        "kortsiktigGjeld",
-        "2770",
-    ),
-    SeedAccount(
         AGA_HOLIDAY_PAY_ACCRUED_ACCOUNT,
         "Påløpt arbeidsgiveravgift på feriepenger",
         AccountType.GJELD,
         "kortsiktigGjeld",
         "2770",
-    ),
-    SeedAccount(
-        SALARY_PAYABLE_ACCOUNT,
-        "Skyldig lønn",
-        AccountType.GJELD,
-        "kortsiktigGjeld",
-        "2949",
     ),
     SeedAccount(
         HOLIDAY_PAY_PAYABLE_ACCOUNT,
@@ -1302,6 +1328,41 @@ LAAN_ACCOUNTS: tuple[SeedAccount, ...] = (
         AccountType.GJELD,
         "kortsiktigGjeld",
         "2800",
+    ),
+    # Short-term debt to personal shareholders/owners (< 12 months); maps to
+    # Skatteetaten's kortsiktigGjeld/2910 «Gjeld til ansatte og personlige eiere».
+    SeedAccount(
+        SHORT_TERM_SHAREHOLDER_LOAN_ACCOUNT,
+        "Kortsiktig gjeld til eiere og styremedlemmer",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2910",
+    ),
+    # Accrued unpaid loan interest; uses 2960 because 2950 holds OTP_PAYABLE_ACCOUNT,
+    # while mapping to Skatteetaten's kortsiktigGjeld/2950 «Skyldige gjeldsrenter».
+    SeedAccount(
+        ACCRUED_INTEREST_ACCOUNT,
+        "Påløpte renter",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2950",
+    ),
+    SeedAccount(
+        GROUP_INTEREST_EXPENSE_ACCOUNT,
+        "Rentekostnad til foretak i samme konsern",
+        AccountType.KOSTNAD,
+        "finanskostnad",
+        "8130",
+    ),
+    # NS 4102 account 8159 «Annen rentekostnad» (commonly used for interest on
+    # shareholder/other non-bank loans) MUST map to Skatteetaten's finanskostnad/8150
+    # «Annen rentekostnad» rather than SAF-T code 8159 («Annen garantikostnad»).
+    SeedAccount(
+        OTHER_INTEREST_EXPENSE_ACCOUNT,
+        "Annen rentekostnad",
+        AccountType.KOSTNAD,
+        "finanskostnad",
+        "8150",
     ),
     SeedAccount(
         DIVIDEND_DISPOSITION_ACCOUNT,
@@ -1531,22 +1592,13 @@ OPPGJOR_ACCOUNTS: tuple[SeedAccount, ...] = (
 
 OPPGJOR_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in OPPGJOR_ACCOUNTS}
 
-# --- Tax accounts created on demand (myntos.domain.avstemming.skatt_booking) -----
+# --- Tax accounts (myntos.domain.avstemming.skatt_booking) -----------------------
 #
-# 2540 Forskuddsskatt is created on demand the first time an AS books advance
-# tax or a tax settlement. Verified against myntos.saft.codes
-# (naeringsspesifikasjon_2025_2026.csv): kortsiktigGjeld/2500 ("Betalbar skatt,
-# ikke fastsatt") is the published post covering unpaid corporate tax and
-# advance tax deductions before assessment.
-SKATT_ACCOUNTS: tuple[SeedAccount, ...] = (
-    SeedAccount(
-        ADVANCE_TAX_ACCOUNT,
-        "Forskuddsskatt",
-        AccountType.GJELD,
-        "kortsiktigGjeld",
-        "2500",
-    ),
-)
+# 2540 Forskuddsskatt joined STANDARD_ACCOUNTS so the cash-flow register can
+# offer a dedicated forskuddsskatt category out of the box. Kept as an empty
+# table here for import compatibility; legacy companies without 2540 still
+# auto-seed it on demand from ACCOUNTS_BY_NUMBER / KNOWN_ACCOUNTS.
+SKATT_ACCOUNTS: tuple[SeedAccount, ...] = ()
 
 SKATT_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in SKATT_ACCOUNTS}
 

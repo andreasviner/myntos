@@ -371,9 +371,9 @@ means the farm cannot do without it; **wish** means it can, with more work.
 
 ## What the pilot's first files taught (2026-10-12)
 
-Roald sent the farm's Tripletex SAF-T files for 2025 and 2026, Tripletex's
-postings of two vouchers, and three bilag. They live in the gitignored
-`regnaskaps_tests/` (`_reime_gard/` for the source material, a folder per
+The pilot farmer sent the farm's Tripletex SAF-T files for 2025 and 2026,
+Tripletex's postings of two vouchers, and three bilag. They live in the
+gitignored `regnaskaps_tests/` (a local source subfolder, a folder per
 bilag, and `FASIT.md` with what each should produce, read from the documents
 and checked against how Tripletex booked them). `regnaskaps_tests/saft_pilot.py`
 takes the SAF-T file through Myntos end to end. What changed because of them:
@@ -427,14 +427,15 @@ takes the SAF-T file through Myntos end to end. What changed because of them:
 
 ## What the slaughter settlement taught (2026-10-13)
 
-Roald sent Fatland Jæren's slakteavregning for September 2026 (seven young
-bulls, 255 835,31 paid out) as a Tripletex print-out, with Landbrukets
-Dataflyt's posting on page 1. Fatland's pages are `regnaskaps_tests/fatland/`;
-the print-out is in `_reime_gard/`. It came back as a purchase of 255 kroner
-with 913 251 342 kroner of VAT from «Foretagsreg», and every one of those was
-the parser's:
+The pilot farmer sent a Fatland Jæren slakteavregning for September 2026
+(seven young bulls, a six-figure NOK payout) as a Tripletex print-out, with
+Landbrukets Dataflyt's posting on page 1. The anonymized test fixtures live in
+the gitignored `regnaskaps_tests/` directory. On the first run, the parser
+misread the wrapped thousands digit as a 3-digit purchase amount and read the
+printed org.nr. as VAT from «Foretagsreg», and every one of those bugs was in
+the parser:
 
-- **A total wrapped in its cell.** «Total 255» over «835,31», and the same for
+- **A total wrapped in its cell.** «Total 255» over «000,00» (example), and the same for
   «Sum brutto». An amount whose cell broke at the thousands space is put back
   on one line before anything is read.
 - **The orgnr as VAT.** «Foretagsreg: NO 913 251 342 MVA» carries the word

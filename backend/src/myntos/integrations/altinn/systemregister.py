@@ -100,6 +100,18 @@ SKATTEKORT_RESOURCE = "ske-skattekort-til-arbeidsgiver"
 RF1321_RESOURCE = "ske-innrapportering-betalinger-selvstendig-naeringsdrivende"
 KRAV_OG_BETALINGER_RESOURCE = "ske-krav-og-betalinger"
 FRISTER_RESOURCE = "ske-frister"
+# Tolletaten monthly TVINN Deklarasjonsoversikt delivered via Altinn 3
+# Correspondence API (scope ``altinn:correspondence.read``). Verified
+# ``delegable: true`` in both production and TT02 resource registries (2026-12-13).
+TOLL_DEKLARASJONSOVERSIKT_RESOURCE = "deklarasjonsoversikt-altinn3"
+# NAV LPS Inntektsmelding & Sykmelding API resources (scopes
+# ``nav:helseytelser/sykepenger``, ``nav:inntektsmelding/foreldrepenger``,
+# ``nav:inntektsmelding/sif``). Verified ``delegable: true`` in both production
+# and TT02 resource registries (2026-12-13).
+NAV_SYKEPENGER_INNTEKTSMELDING_RESOURCE = "nav_sykepenger_inntektsmelding"
+NAV_SYKEPENGER_SYKMELDING_RESOURCE = "nav_sykepenger_sykmelding"
+NAV_FORELDREPENGER_INNTEKTSMELDING_RESOURCE = "nav_foreldrepenger_inntektsmelding"
+NAV_SIF_INNTEKTSMELDING_RESOURCE = "nav_sykdom-i-familien_inntektsmelding"
 
 # The ceiling, in the order the features are expected to arrive. A PUT rebuilt
 # from the default must never shrink it, or a customer's system user could hold
@@ -114,6 +126,11 @@ SYSTEM_RESOURCES = (
     AMELDING_AVSTEMMING_RESOURCE,
     SKATTEKORT_RESOURCE,
     RF1321_RESOURCE,
+    TOLL_DEKLARASJONSOVERSIKT_RESOURCE,
+    NAV_SYKEPENGER_INNTEKTSMELDING_RESOURCE,
+    NAV_SYKEPENGER_SYKMELDING_RESOURCE,
+    NAV_FORELDREPENGER_INNTEKTSMELDING_RESOURCE,
+    NAV_SIF_INNTEKTSMELDING_RESOURCE,
 )
 
 # MVA, through the one way production allows (module docstring). The full URN,

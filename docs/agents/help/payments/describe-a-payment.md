@@ -7,8 +7,9 @@ skill: myntos-kontantstrom
 
 # Describe what a payment was for
 
-At the top of the form on the «Betaling» page is one box, «Beskrivelse
-(valgfritt)», with the hint «Hva gjaldt betalingen?». It does two jobs. It is
+Under the upload box on the «Betaling» page is one box, «Beskrivelse
+(valgfritt)», with the hint «Hva gjaldt betalingen?» (or «Hva gjaldt inntekten?»
+when «Penger inn» is chosen). It does two jobs. It is
 the text the payment is filed under in the books, and it is what Myntos's AI
 reads the bilag with. Some bilag cannot be understood from the paper alone:
 3 000 kroner from a private account looks the same whether it is the owner
@@ -28,22 +29,23 @@ They need the role «Medlem» or more, and the form open on
 
 ## Steps
 
-1. Before uploading, or after: write in «Beskrivelse» what the payment was
-   for, in their own words, for example «Kjøpte strømforsyning til kontoret,
-   la ut 3 000 privat». Written before the upload, the bilag is read with it
-   from the start.
-2. Left empty, Myntos writes a description itself while the bilag is read.
-   The box is locked with three dots while that happens, and the tag next to
-   the label says «Skriver …».
-3. If a question appears in a framed box above the description, it is
-   something Myntos could not settle from the bilag. It is answered in that
-   box, under the question, not in «Beskrivelse»: see
+1. After uploading (or without uploading a file): write in «Beskrivelse» what
+   the payment or income was for, in their own words, for example «Kjøpte
+   strømforsyning til kontoret, la ut 3 000 privat». Uploading files does not
+   start AI automatically, so they can attach files first and write here before
+   pressing «Fyll ut med KI».
+2. Left empty, Myntos writes a description itself when they press «Fyll ut med
+   KI». The box is locked with three dots while that happens, and the tag next
+   to the label says «Skriver …».
+3. If a question appears in a framed box under «Beskrivelse» (above «Penger
+   inn» / «Penger ut»), it is something Myntos could not settle from the bilag.
+   It is answered in that box, under the question, not in «Beskrivelse»: see
    [Answer the questions about a receipt](https://myntos.no/llms/help/payments/answer-questions-about-a-receipt.md).
-4. When they stop typing, or click outside the box, what they wrote goes to
-   Myntos's AI, and the form is filled in again with it, without the bilag
-   being read again (with no files uploaded there is nothing to fill in from).
-   The tag says «Din tekst», and their sentence is kept as it is; the other
-   fields may change to fit the answer.
+4. Press «Fyll ut med KI» (or «Oppdater» once the form is already filled, or
+   Ctrl+Enter / Cmd+Enter) to fill or update the fields from what they wrote.
+   When a reading already exists on the server, Myntos sends a fast follow-up
+   without reading the bilag again. The tag says «Din tekst», and their
+   sentence is kept as it is; the other fields may change to fit the answer.
 5. Check the fields and press «Registrer betaling» (or «Registrer inntekt» for
    money in). The sentence in the box is what the payment is filed under.
 

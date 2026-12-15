@@ -24,7 +24,8 @@ melding. The MVA page has a button that fills the form in.
 ## Before they start
 
 - The role «Medlem», «Administrator» or «Eier».
-- The melding is sent, and the money has actually moved.
+- The melding is sent (or marked as «Sendt fra et annet program» with an amount
+  or settlement voucher), and the money has actually moved.
 - The amount and date from the bank. The details Skatteetaten gave are on the
   MVA page: [Get the receipt and payment details](https://myntos.no/llms/help/vat/get-the-receipt-and-payment-details.md).
 
@@ -74,10 +75,18 @@ By hand:
   put the amount. After the payment, 2740 is back to zero for that termin.
 - The page under the payment details on the MVA page says the same: «Betalingen
   føres som «Oppgjør av mva-melding til Skatteetaten».»
-- Myntos recognises the payment by its amount: a voucher on 2740 after the
-  termin ended with exactly what is owed. Then the melding says «Betalt …,
-  bilag …», the termin is marked «Betalt», and the button goes away. A
-  payment split into two parts is not recognised, and the button stays.
+- Myntos recognises the payment by its amount: a single voucher on 2740 after
+  the termin ended whose net movement matches exactly what is owed. Then the
+  melding says «Betalt …, bilag …», the termin is marked «Betalt», and the
+  button goes away. A payment split into two parts, combined with another
+  period, rounded differently, or booked on another account is not recognised
+  automatically.
+- On a closed financial year (or when account 2740 is already settled at
+  `0,00 kr`), Myntos hides «Før betalingen» on periods marked «Sendt fra et
+  annet program» so prior imported years do not invite duplicate payment
+  postings. Periods actually submitted from Myntos still show «Før betalingen»
+  whenever an unpaid balance remains (such as period 6 paid in February of the
+  following year).
 - After a correction of a melding already paid, only the difference is owed,
   and that is what the button fills in.
 - Paying too little or too late is between the company and Skatteetaten;

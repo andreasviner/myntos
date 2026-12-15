@@ -1,0 +1,201 @@
+---
+import Mascot from '../../components/Mascot.astro';
+import { kalkulatorer, SJEKKET } from '../../data/kalkulatorer';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Kalkulatorer', item: 'https://myntos.no/kalkulator/' },
+    ],
+  },
+  {
+    '@type': 'ItemList',
+    '@id': 'https://myntos.no/kalkulator/#list',
+    name: 'Gratis norske regnskapskalkulatorer (2026)',
+    itemListElement: kalkulatorer.map((k, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: k.kortTittel,
+      url: `https://myntos.no/kalkulator/${k.slug}/`,
+    })),
+  },
+];
+---
+
+<BaseLayout
+  title="Gratis regnskapskalkulatorer (2026): mva, lønn og skatt | Myntos"
+  description="Gratis norske regnskapskalkulatorer for 2026: mva-kalkulator, arbeidsgiveravgift og lønnskostnad, kjøregodtgjørelse, lønn vs. utbytte og timepris."
+  width="wide"
+  schema={schema}
+  dateModified={SJEKKET}
+>
+  <nav class="crumbs" aria-label="Brødsmuler">
+    <a href="/" data-auth-only="ut">Myntos</a>
+    <a href="/?forside=1" data-auth-only="inn">Myntos</a>
+    <span aria-hidden="true">/</span>
+    <span>Kalkulatorer</span>
+  </nav>
+
+  <div class="head page-banner">
+    <div class="page-banner-copy">
+      <p class="pill">Oppdatert med 2026-satser ({sjekketNorsk})</p>
+      <h1>Gratis regnskapskalkulatorer for norske bedrifter</h1>
+      <p class="lead">
+        Beregn mva, arbeidsgiveravgift, kjøregodtgjørelse, lønn mot utbytte og timepris rett i
+        nettleseren. Alle kalkulatorene bruker norske 2026-satser, krever ingen innlogging og sender
+        ingen tall til noen server.
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="skatt" width={152} />
+    </div>
+  </div>
+
+  <div class="grid calc-cards">
+    {
+      kalkulatorer.map((k) => (
+        <a class="card calc-card" href={`/kalkulator/${k.slug}/`}>
+          <span class="calc-tag">{k.merkelapp}</span>
+          <h2 class="card-title">{k.kortTittel}</h2>
+          <p class="card-hint">{k.kortTekst}</p>
+          <span class="go" aria-hidden="true">Åpne kalkulator →</span>
+        </a>
+      ))
+    }
+  </div>
+
+  <section class="related-strip card">
+    <h2>Mer for norske AS og ENK</h2>
+    <p class="card-hint">
+      Trenger du selve regnskapsprogrammet bak tallene? Hele kjerneregnskapet i Myntos er gratis
+      (0 kr for alltid) for både AS, ENK og holdingselskaper.
+    </p>
+    <div class="related-links">
+      <a class="chip" href="/gratis-regnskapsprogram/">Beste gratis regnskapsprogram (2026)</a>
+      <a class="chip" href="/regnskapsprogram/as/">Regnskapsprogram for AS</a>
+      <a class="chip" href="/regnskapsprogram/enk/">Regnskapsprogram for ENK</a>
+      <a class="chip" href="/kontohjelp/">Kontohjelp (NS 4102)</a>
+      <a class="chip" href="/ordbok/">Regnskapsordbok</a>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    color: var(--faint);
+    padding-top: 0.5rem;
+  }
+  .crumbs a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .crumbs a:hover {
+    color: var(--fg-strong);
+  }
+  .head {
+    padding: 1rem 0 0.75rem;
+    margin-bottom: 1.5rem;
+  }
+  .head .page-banner-copy {
+    max-width: 46rem;
+  }
+  .calc-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.15rem;
+  }
+  @media (max-width: 60rem) {
+    .calc-cards {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 38rem) {
+    .calc-cards {
+      grid-template-columns: 1fr;
+    }
+  }
+  .calc-cards > .card {
+    margin-top: 0;
+  }
+  .calc-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    color: inherit;
+    text-decoration: none;
+    transition:
+      border-color 140ms ease,
+      transform 140ms ease,
+      box-shadow 140ms ease;
+  }
+  .calc-card:hover {
+    border-color: var(--accent-line);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lifted);
+  }
+  .calc-tag {
+    align-self: flex-start;
+    padding: 0.2rem 0.62rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .calc-card .card-title {
+    margin: 0.2rem 0 0;
+    font-size: 1.12rem;
+  }
+  .go {
+    margin-top: auto;
+    padding-top: 0.85rem;
+    color: var(--accent);
+    font-weight: 650;
+    font-size: 0.9rem;
+  }
+  .related-strip {
+    margin-top: 2.5rem;
+    border-color: var(--border);
+  }
+  .related-strip h2 {
+    margin: 0 0 0.4rem;
+    font-size: 1.2rem;
+  }
+  .related-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    margin-top: 1rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.45rem 0.85rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--fg);
+    font-size: 0.88rem;
+    font-weight: 550;
+    text-decoration: none;
+    transition: border-color 140ms ease, color 140ms ease;
+  }
+  .chip:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+</style>

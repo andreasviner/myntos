@@ -13,7 +13,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
  *   /personvern           = hva vi lagrer om deg
  * Ansvarsavsnittet nedenfor gjentar derfor ikke /ansvar, det inkorporerer den.
  */
-const oppdatert = '30. november 2026';
+const oppdatert = '14. desember 2026';
 
 const toc = [
   { id: 'avtalen', label: '1. Avtalen' },
@@ -138,20 +138,20 @@ const toc = [
     ta hele regnskapet med deg ut samme dag, fordi eksport er et lovkrav og ikke en funksjon vi kan
     låse.
   </p>
-  {/* 30. november 2026: Oppdatert med «Ultra» (KI Pro / KI Ekspert), «KI Ekspert» og presisering av hva ukekvoten omfatter. */}
+  {/* 14. desember 2026: Tydeliggjort at EHF over Peppol er 100 % gratis uten betalt grense (kun teknisk misbrukssperre som fjernes kostnadsfritt på e-post). */}
   <p id="ki-planer">
-    Det eneste som koster penger, er en <strong>KI-plan</strong>: de større KI-nivåene «Medium» og
-    «Smart», samt toppnivået «Ultra» i KI Pro og KI Ekspert, for et selskap. Planen er et valg, og
-    ingenting i regnskapsprogrammet krever den. For en KI-plan gjelder dette:
+    Det som kan koste penger i Myntos, er en valgfri <strong>KI-plan</strong> (større KI-nivåer og
+    tilgang til direkte PSD2-bankkobling) samt stykkpris på gjennomførte utgående bankbetalinger via
+    PSD2. Begge deler er helt valgfritt, og ingenting i regnskapsprogrammet krever dem. For betalte
+    planer og PSD2-betalinger gjelder dette:
   </p>
   <ul>
     <li>
       <strong>Ukentlig kvote:</strong> En KI-plan er et månedlig abonnement for ett selskap med en
       fast ukentlig kvote for «Medium» og «Smart» (og i KI Pro og KI Ekspert også «Ultra»), vist i
       prosent på <a href="/planer/">KI-planer</a>. Ukekvoten gjenspeiler løpende kostnader Myntos
-      har for selskapet, først og fremst bruk av betalte KI-modeller, men også andre direkte
-      integrasjonskostnader som bankintegrasjoner og EHF over Peppol. Ukekvoten nullstilles hver
-      mandag kl. 00:00 norsk tid.
+      har for selskapet, først og fremst bruk av betalte KI-modeller og direkte bankintegrasjon
+      (PSD2). Ukekvoten nullstilles hver mandag kl. 00:00 norsk tid.
     </li>
     <li>
       <strong>Pris og fakturering:</strong> Prisen er den som står ved planen, med 25 %
@@ -170,11 +170,26 @@ const toc = [
       ingen ny faktura. Allerede påbegynt periode og mellomlegg ved oppgradering refunderes ikke.
     </li>
     <li>
-      <strong>EHF fair-use-grense:</strong> For å hindre misbruk gjelder en månedlig fair-use-grense
-      for sending og mottak av EHF over Peppol per kalendermåned: inntil 100 EHF uten betalt plan,
-      og høyere grenser med KI-plan (inntil 500 på KI Start, 1 500 på KI Pluss, 5 000 på KI Pro og
-      20 000 på KI Ekspert). Innkommende leverandørfakturaer blir aldri avvist selv om grensen nås,
-      og du kan alltid laste ned PDF- og EHF-filene uten grense.
+      <strong>EHF over Peppol (100 % gratis):</strong> Sending og mottak av EHF over Peppol koster
+      0 kr og har ingen betalt grense eller krav om KI-plan. For å hindre automatisert misbruk
+      starter nye selskaper med en teknisk sikkerhetssperre som fjernes kostnadsfritt ved å sende
+      en e-post til <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>. Innkommende
+      leverandørfakturaer blir aldri avvist, og du kan alltid laste ned PDF- og EHF-filene uten
+      grense.
+    </li>
+    <li id="psd2-betalinger">
+      <strong>Direkte bankkobling og bankbetalinger (PSD2):</strong> Direkte PSD2-bankkobling via
+      ZTL Payment krever et aktivt betalt abonnement og er ikke inkludert i gratisplanen eller i en
+      gratis prøveperiode. Kontokobling, sanntidssaldo og automatisk kontoutskriftssynk inngår i det
+      betalte abonnementet. Før selskapet kan opprette eller godkjenne utgående betalinger via PSD2,
+      må selskapets eier eksplisitt godta gebyravtalen for bankbetalinger. Gjennomførte utgående
+      PSD2-betalinger koster <strong>2,50 kr</strong> per innenlands betaling,{' '}
+      <strong>5,00 kr</strong> per innenlands lønnstransaksjon og <strong>0 kr</strong> for
+      utenlandsbetaling (alle priser eks. mva; 25 % mva legges til på faktura). Påløpte gebyrer
+      overføres fra måned til måned og faktureres månedlig med § 5-1-faktura (EHF/PDF) først når
+      samlet ufakturert beløp ved månedsslutt når minst <strong>100,00 kr eks. mva</strong>.
+      Avbrutte, avviste eller ufullførte betalinger koster 0 kr. Filbasert bankavstemming
+      (camt.053, OCR/camt.054 og pain.001) er alltid gratis.
     </li>
     <li>
       <strong>Når kvoten er brukt opp:</strong> Svarer «Lite» resten av uken uten ekstra kostnad.

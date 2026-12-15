@@ -1,7 +1,7 @@
 ---
 title: Reset a forgotten password
 description: How a person gets a reset link on the Glemt passordet page and chooses a new password on Velg nytt passord in Myntos, and why everyone is signed out afterwards. Use when someone has forgotten their password, is locked out, or asks why their AI key stopped after a reset.
-pages: /glemt-passord/ /nytt-passord/ /logg-inn/
+pages: /glemt-passord/ /nytt-passord/ /logg-inn/ /frigjor-epost/
 ---
 
 # Reset a forgotten password
@@ -76,6 +76,13 @@ and a session or key left alive would keep that someone in.
   advance: «Logger du inn med BankID, har kontoen ikke passord. …» To use a
   password instead, they switch:
   [Switch from BankID to e-mail and password](https://myntos.no/llms/help/your-account/switch-from-bankid-to-email.md).
+- **Someone else typed your e-mail when signing up with BankID?** If that
+  BankID account has never confirmed your address, the e-mail from «Glemt
+  passordet?» includes a single-use link to
+  `https://myntos.no/frigjor-epost/`. Pressing «Frigjør e-postadressen» there
+  detaches your address without giving access to or deleting the other account,
+  so you can register your own Myntos account right away. Verified BankID
+  addresses never receive a release link.
 - The reset link is a password for half an hour. Nobody, an AI included,
   should be given it or the new password.
 

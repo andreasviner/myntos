@@ -8,7 +8,7 @@ import {
 } from './webhooks';
 
 describe('webhook event catalogue and labels', () => {
-  it('exposes the nine closed-set business events plus test event label', () => {
+  it('exposes the twelve closed-set business events plus test event label', () => {
     expect(WEBHOOK_EVENT_OPTIONS.map((o) => o.value)).toEqual([
       'faktura.utstedt',
       'faktura.betalt',
@@ -19,10 +19,16 @@ describe('webhook event catalogue and labels', () => {
       'leverandorfaktura.betalt',
       'innkommende.mottatt',
       'periodelas.endret',
+      'bank.transaksjoner_synkronisert',
+      'bank.betaling_oppdatert',
+      'bank.samtykke_utloper',
     ]);
     expect(webhookEventLabel('faktura.utstedt')).toBe('Faktura utstedt');
     expect(webhookEventLabel('faktura.kreditert')).toBe('Faktura kreditert');
     expect(webhookEventLabel('leverandorfaktura.betalt')).toBe('Leverandørfaktura betalt');
+    expect(webhookEventLabel('bank.transaksjoner_synkronisert')).toBe('Banktransaksjoner synkronisert');
+    expect(webhookEventLabel('bank.betaling_oppdatert')).toBe('Bankbetaling oppdatert');
+    expect(webhookEventLabel('bank.samtykke_utloper')).toBe('Banksamtykke utløper');
     expect(webhookEventLabel('webhook.test')).toBe('Test-hendelse');
     expect(webhookEventLabel('ukjent')).toBe('ukjent');
   });

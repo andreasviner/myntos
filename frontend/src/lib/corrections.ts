@@ -21,7 +21,13 @@
  * register would be lying about the books rather than merely cluttered.
  */
 
-import type { CashFlowEntry } from './api';
+import {
+  COMPOSITE_TYPE,
+  INVOICE_PAYMENT_TYPE,
+  type CashFlowEntry,
+  type CashFlowPaymentMethod,
+} from './api';
+import { t } from './i18n';
 
 /** One line in the register, and the vouchers folded underneath it. */
 export interface RegisterRow {
@@ -126,11 +132,113 @@ export function foldNote(row: RegisterRow): string | null {
   const reversal = row.history.find((entry) => entry.is_reversal);
   if (row.lead.reversed_by_id !== null) {
     return reversal === undefined
-      ? 'Motpostert. Går i null.'
-      : `Motpostert av bilag ${reversal.voucher_no}. Går i null.`;
+      ? t('Motpostert. Går i null.', 'Reversed. Nets to zero.')
+      : t(
+          `Motpostert av bilag ${reversal.voucher_no}. Går i null.`,
+          `Reversed by voucher ${reversal.voucher_no}. Nets to zero.`,
+        );
   }
   // "Bilag" is the same in the singular and the plural, so no count agreement.
   // The triangle already says there is something to open, so the sentence only
   // has to say what happened and how much of it there is.
-  return `Rettet. ${row.history.length} eldre bilag.`;
+  return t(
+    `Rettet. ${row.history.length} eldre bilag.`,
+    `Edited. ${row.history.length} prior ${row.history.length === 1 ? 'voucher' : 'vouchers'}.`,
+  );
+}
+
+/** Whether an entry can be batch-updated to a new VAT code via `PUT /cashflow/{id}`. */
+export function isBulkVatEditable(entry: CashFlowEntry): boolean {
+  return (
+    entry.reversed_by_id === null &&
+    !entry.is_reversal &&
+    entry.type_code !== null &&
+    entry.type_code !== INVOICE_PAYMENT_TYPE &&
+    entry.type_code !== COMPOSITE_TYPE
+  );
+}
+
+/**
+ * Find the live, editable entry for `voucherId` across folded rows.
+ *
+ * If `voucherId` is an older voucher that was already corrected, follows the
+ * folded group to its current live `lead` so deep links from `/bilag/` always
+ * open the active version. Returns null when the voucher is missing or purely
+ * reversed.
+ */
+export function resolveEditableEntry(
+  rows: readonly RegisterRow[],
+  voucherId: number,
+): CashFlowEntry | null {
+  for (const row of rows) {
+    if (vouchersIn(row).some((item) => item.id === voucherId)) {
+      if (row.lead.reversed_by_id !== null || row.lead.is_reversal) return null;
+      return row.lead;
+    }
+  }
+  return null;
+}
+
+/** Map a cash-flow payment account (`1920`, `2385`, `1900`) back to its API payment method. */
+export function paymentMethodOf(accountNumber: string): CashFlowPaymentMethod {
+  if (accountNumber === '1900') return 'kontant';
+  if (accountNumber === '2385') return 'kredittkort';
+  return 'bank';
+}
+
+/**
+ * Build the complete `PUT /cashflow/{id}` replacement payload that changes only
+ * `tax_code`, keeping every other posted field (including dimensions and custom
+ * accounts) intact.
+ */
+export function buildTaxCodeEditPayload(
+  entry: CashFlowEntry,
+  taxCode: string,
+): {
+  type_code: string;
+  occurred_on: string;
+  gross_amount: string;
+  description: string;
+  tax_code: string;
+  payment_method: CashFlowPaymentMethod;
+  party_id: number | null;
+  account_number: string;
+  dimension_value_ids: number[];
+} {
+  if (entry.type_code === null) {
+    throw new Error('Cannot build VAT edit payload for an entry without type_code');
+  }
+  return {
+    type_code: entry.type_code,
+    occurred_on: entry.occurred_on,
+    gross_amount: entry.gross_amount,
+    description: entry.description,
+    tax_code: taxCode,
+    payment_method: paymentMethodOf(entry.payment_account),
+    party_id: entry.party_id,
+    account_number: entry.account_number,
+    dimension_value_ids: [...entry.dimension_value_ids],
+  };
+}
+
+/**
+ * Date range (`fra`, `til`) for a standard bi-monthly Norwegian VAT term (1–6)
+ * in `year`, handling leap years cleanly. Returns null for out-of-range inputs.
+ */
+export function terminDateRange(
+  year: number,
+  termin: number,
+): { fra: string; til: string } | null {
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) return null;
+  if (!Number.isInteger(termin) || termin < 1 || termin > 6) return null;
+  const startMonth = (termin - 1) * 2 + 1;
+  const endMonth = startMonth + 1;
+  const lastDay = new Date(Date.UTC(year, endMonth, 0)).getUTCDate();
+  const mmStart = String(startMonth).padStart(2, '0');
+  const mmEnd = String(endMonth).padStart(2, '0');
+  const ddEnd = String(lastDay).padStart(2, '0');
+  return {
+    fra: `${year}-${mmStart}-01`,
+    til: `${year}-${mmEnd}-${ddEnd}`,
+  };
 }

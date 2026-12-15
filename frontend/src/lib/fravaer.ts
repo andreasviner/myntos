@@ -10,8 +10,12 @@ import type {
   AbsenceListResponse,
   AbsenceRecord,
   FollowupMilestoneStatus,
+  InntektsmeldingDraft,
   InntektsmeldingStatus,
   InntektsmeldingYtelse,
+  NavApiFamily,
+  NavForespoersel,
+  NavIntegrationStatus,
   SickLeaveFollowupListResponse,
   VacationBalanceListResponse,
 } from './api_fravaer';
@@ -36,6 +40,8 @@ export const INNTEKTSMELDING_YTELSE_OPTIONS: ReadonlyArray<{
   { code: 'foreldrepenger', label: 'Foreldrepenger' },
   { code: 'svangerskapspenger', label: 'Svangerskapspenger' },
   { code: 'pleiepenger', label: 'Pleiepenger' },
+  { code: 'pleiepenger_livets_sluttfase', label: 'Pleiepenger i livets sluttfase' },
+  { code: 'opplaeringspenger', label: 'Opplæringspenger' },
   { code: 'omsorgspenger', label: 'Omsorgspenger' },
 ];
 
@@ -46,6 +52,30 @@ export const INNTEKTSMELDING_STATUS_OPTIONS: ReadonlyArray<{
   { code: 'utkast', label: 'Utkast' },
   { code: 'klar', label: 'Klar for innsending' },
   { code: 'sendt_manuelt', label: 'Sendt manuelt til NAV' },
+];
+
+export const NAV_API_FAMILY_LABELS: Readonly<Record<NavApiFamily, string>> = {
+  sykepenger: 'Sykepenger',
+  foreldrepenger: 'Foreldrepenger',
+  sif: 'Sykdom i familien',
+};
+
+export const NAV_ENDRING_AARSAK_OPTIONS: ReadonlyArray<{
+  code: string;
+  label: string;
+}> = [
+  { code: 'Bonus', label: 'Bonus' },
+  { code: 'VarigLoennsendring', label: 'Varig lønnsendring' },
+  { code: 'Nyansatt', label: 'Nyansatt' },
+  { code: 'Tariffendring', label: 'Tariffendring' },
+  { code: 'Ferie', label: 'Ferie' },
+  { code: 'Ferietrekk', label: 'Ferietrekk' },
+  { code: 'NyStilling', label: 'Ny stilling' },
+  { code: 'NyStillingsprosent', label: 'Ny stillingsprosent' },
+  { code: 'Permisjon', label: 'Permisjon' },
+  { code: 'Permittering', label: 'Permittering' },
+  { code: 'Sykefravaer', label: 'Sykefravær' },
+  { code: 'Feilregistrert', label: 'Feilregistrert' },
 ];
 
 export function absenceKindLabel(kind: string): string {
@@ -76,6 +106,12 @@ export function ytelseLabel(ytelse: string): string {
 
 export function inntektsmeldingStatusMeta(status: string): { label: string; tone: BadgeTone } {
   switch (status) {
+    case 'godkjent_nav':
+      return { label: 'Godkjent av NAV', tone: 'positive' };
+    case 'sendt_nav':
+      return { label: 'Sendt til NAV', tone: 'warning' };
+    case 'avvist_nav':
+      return { label: 'Avvist av NAV', tone: 'danger' };
     case 'sendt_manuelt':
       return { label: 'Sendt manuelt', tone: 'positive' };
     case 'klar':
@@ -84,6 +120,97 @@ export function inntektsmeldingStatusMeta(status: string): { label: string; tone
     default:
       return { label: 'Utkast', tone: 'neutral' };
   }
+}
+
+export function isManualDraftStatus(status: string): boolean {
+  return status === 'utkast' || status === 'klar' || status === 'sendt_manuelt';
+}
+
+export function navForespoerselStatusMeta(status: string): { label: string; tone: BadgeTone } {
+  switch (status.trim().toUpperCase()) {
+    case 'BESVART':
+      return { label: 'Besvart', tone: 'positive' };
+    case 'FORKASTET':
+      return { label: 'Forkastet', tone: 'neutral' };
+    case 'AKTIV':
+    case 'UNDER_BEHANDLING':
+    case 'NY':
+    case 'OPEN':
+      return { label: 'Aktiv', tone: 'warning' };
+    default:
+      return { label: status, tone: 'neutral' };
+  }
+}
+
+export function navApiFamilyLabel(family: string): string {
+  if (family === 'sykepenger' || family === 'foreldrepenger' || family === 'sif') {
+    return NAV_API_FAMILY_LABELS[family];
+  }
+  return family;
+}
+
+export function navEndringAarsakLabel(code: string): string {
+  const found = NAV_ENDRING_AARSAK_OPTIONS.find((item) => item.code === code);
+  return found ? found.label : code;
+}
+
+export function ytelseToNavApiFamily(ytelse: string): NavApiFamily {
+  if (ytelse === 'foreldrepenger' || ytelse === 'svangerskapspenger') return 'foreldrepenger';
+  if (
+    ytelse === 'pleiepenger' ||
+    ytelse === 'pleiepenger_livets_sluttfase' ||
+    ytelse === 'opplaeringspenger' ||
+    ytelse === 'omsorgspenger'
+  ) {
+    return 'sif';
+  }
+  return 'sykepenger';
+}
+
+export function navReadyServiceLabels(status: NavIntegrationStatus | null): string[] {
+  if (!status || !status.maskinporten_configured) return [];
+  const labels: string[] = [];
+  if (status.sykepenger_inntektsmelding_ready) labels.push('Sykepenger');
+  if (status.sykepenger_sykmelding_ready) labels.push('Sykmeldinger');
+  if (status.foreldrepenger_ready) labels.push('Foreldrepenger');
+  if (status.sif_ready) labels.push('Sykdom i familien');
+  return labels;
+}
+
+export function hasAnyNavInntektsmeldingReady(status: NavIntegrationStatus | null): boolean {
+  if (!status || !status.maskinporten_configured) return false;
+  return (
+    status.sykepenger_inntektsmelding_ready || status.foreldrepenger_ready || status.sif_ready
+  );
+}
+
+export function isNavResourceReadyForYtelse(
+  status: NavIntegrationStatus | null,
+  ytelse: string,
+): boolean {
+  if (!status || !status.maskinporten_configured) return false;
+  const family = ytelseToNavApiFamily(ytelse);
+  if (family === 'sykepenger') return status.sykepenger_inntektsmelding_ready;
+  if (family === 'foreldrepenger') return status.foreldrepenger_ready;
+  return status.sif_ready;
+}
+
+export function canCreateDraftFromForespoersel(
+  foresp: Pick<NavForespoersel, 'status' | 'draft_id'>,
+  drafts: ReadonlyArray<Pick<InntektsmeldingDraft, 'id' | 'status'>> = [],
+): boolean {
+  if (foresp.status.trim().toUpperCase() === 'FORKASTET') return false;
+  if (foresp.draft_id === null) return true;
+  const linked = drafts.find((d) => d.id === foresp.draft_id);
+  return linked?.status === 'avvist_nav';
+}
+
+/** True when a decimal string represents a non-zero difference without floating-point math. */
+export function hasNonZeroDecimalDifference(value: string | null | undefined): boolean {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return !/^[+-]?0+(?:\.0+)?$/.test(trimmed);
 }
 
 export function milestoneStatusMeta(status: FollowupMilestoneStatus): {

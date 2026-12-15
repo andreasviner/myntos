@@ -522,10 +522,11 @@ def parse_camt054(content: bytes) -> ParsedOcrFile:
     Handles both single-transaction entries and Norwegian batch OCR notifications
     where one ``Ntry`` wraps many ``NtryDtls/TxDtls`` items.
     """
-    if not content.strip():
+    stripped = content.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if not stripped:
         raise InvalidOcrFileError("camt.054-filen er tom")
     try:
-        root = camt.parse_xml_strict(content)
+        root = camt.parse_xml_strict(stripped)
     except InvalidBankStatementError as error:
         raise InvalidOcrFileError(str(error)) from error
 
@@ -658,7 +659,7 @@ def parse_ocr_file(content: bytes) -> ParsedOcrFile:
     if not stripped:
         raise InvalidOcrFileError("filen er tom")
     if stripped.startswith(b"<"):
-        return parse_camt054(content)
+        return parse_camt054(stripped)
     if stripped.startswith(b"NY"):
         return parse_nets_ocr(content)
     raise InvalidOcrFileError(
@@ -906,7 +907,7 @@ async def import_ocr_file(
 
 
 async def list_ocr_imports(
-    db: AsyncSession, *, company: Company, limit: int = 50
+    db: AsyncSession, *, company: Company, limit: int = 50, offset: int = 0
 ) -> list[OcrImportView]:
     """List imported OCR / camt.054 files for ``company`` newest first with live KID matches."""
     records = list(
@@ -914,6 +915,7 @@ async def list_ocr_imports(
             select(OcrImportFile)
             .where(OcrImportFile.company_id == company.id)
             .order_by(OcrImportFile.uploaded_at.desc(), OcrImportFile.id.desc())
+            .offset(max(0, offset))
             .limit(limit)
         )
     )

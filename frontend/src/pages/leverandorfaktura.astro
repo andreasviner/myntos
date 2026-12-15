@@ -107,12 +107,50 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <select id="supplier-filter"></select>
         </label>
       </div>
+      <div class="list-filter-bar" role="search" aria-label="Filtrer leverandørfakturaer">
+        <label class="field list-filter-search" for="invoice-search">
+          <span>Søk</span>
+          <input
+            type="search"
+            id="invoice-search"
+            placeholder="Fakturanr., leverandør, KID eller tekst …"
+            autocomplete="off"
+          />
+        </label>
+        <label class="field list-filter-date" for="invoice-from">
+          <span>Fra dato</span>
+          <input type="date" id="invoice-from" />
+        </label>
+        <label class="field list-filter-date" for="invoice-to">
+          <span>Til dato</span>
+          <input type="date" id="invoice-to" />
+        </label>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small list-filter-reset"
+          id="invoice-filter-reset"
+          hidden
+        >
+          Nullstill
+        </button>
+      </div>
 
       <p class="status" id="list-status" role="status" hidden></p>
+      <div class="psd2-selection-bar" id="psd2-selection-bar" hidden>
+        <span class="psd2-selection-summary" id="psd2-selection-summary"></span>
+        <div class="psd2-selection-actions">
+          <button type="button" class="btn btn-primary btn-small" id="psd2-pay-selected-btn">
+            Betal valgte i banken (PSD2)
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="psd2-clear-selected-btn">
+            Fjern valg
+          </button>
+        </div>
+      </div>
       <div id="invoice-list"></div>
       <div class="empty-box empty-box-compact" id="invoice-empty" hidden>
         <Mascot pose="bilag" width={104} />
-        <p>Ingen leverandørfakturaer å vise i denne visningen.</p>
+        <p id="invoice-empty-text">Ingen leverandørfakturaer å vise i denne visningen.</p>
       </div>
     </section>
 
@@ -687,6 +725,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #prepayment-list :global(.pay-form .field) {
     margin-bottom: 0;
   }
+  #invoice-lines :global(.line-reverse-hint) {
+    grid-column: 1 / -1;
+    margin: 0.15rem 0 0;
+    padding: 0.5rem 0.7rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--fg);
+  }
   .supplier-field > label {
     display: block;
     font-weight: 600;
@@ -716,7 +763,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     justify-content: space-between;
     align-items: center;
     gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  .list-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.6rem 0.75rem;
     margin-bottom: 1rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+  .list-filter-bar .field {
+    margin-bottom: 0;
+  }
+  .list-filter-search {
+    flex: 1 1 16rem;
+    min-width: 12rem;
+  }
+  .list-filter-date {
+    flex: 0 1 10.5rem;
+  }
+  .list-filter-reset {
+    margin-bottom: 0.1rem;
   }
   .filter-tabs {
     display: flex;
@@ -1113,6 +1182,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .reval-receipt p {
     margin: 0.2rem 0 0;
   }
+  :global(.inv-select-cb) {
+    width: 1.05rem;
+    height: 1.05rem;
+    margin: 0 0.2rem 0 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
 </style>
 
 <script>
@@ -1159,7 +1236,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, fileSize, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
-  import { t } from '../lib/i18n';
+  import { LANG_EVENT, t, translateText } from '../lib/i18n';
   import {
     canApplyPrepayment,
     canPaySupplierInvoice,
@@ -1178,7 +1255,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     supplierStateTone,
   } from '../lib/leverandorfaktura';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
-  import { fillTaxSelect, narrowTaxSelect } from '../lib/taxcodes';
+  import { sumDecimalStrings } from '../lib/meldinger';
+  import {
+    formatMoneyWithCurrency,
+    handlePsd2PaymentReturn,
+    loadPsd2PaymentReadiness,
+    openPsd2PayDialog,
+    type Psd2PaymentReadiness,
+    type Psd2SupplierInvoiceSummary,
+  } from '../lib/psd2_pay_flow';
+  import { fillTaxSelect, narrowTaxSelect, reverseChargeHint } from '../lib/taxcodes';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const formStatus = el<HTMLParagraphElement>('#form-status');
@@ -1189,6 +1275,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const partySelect = el<HTMLSelectElement>('#party-select');
   const prepPartySelect = el<HTMLSelectElement>('#prep-party');
   const supplierFilter = el<HTMLSelectElement>('#supplier-filter');
+  const invoiceSearchInput = el<HTMLInputElement>('#invoice-search');
+  const invoiceFromInput = el<HTMLInputElement>('#invoice-from');
+  const invoiceToInput = el<HTMLInputElement>('#invoice-to');
+  const invoiceFilterResetBtn = el<HTMLButtonElement>('#invoice-filter-reset');
   const linesContainer = el<HTMLDivElement>('#invoice-lines');
   const creditNoteCheck = el<HTMLInputElement>('#is-credit-note');
   const currencySelect = el<HTMLSelectElement>('#invoice-currency');
@@ -1202,11 +1292,71 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let catalogue: CompanyCatalogue | null = null;
   let suppliers: Party[] = [];
   let openInvoicesCache: SupplierInvoiceFx[] = [];
+  let visibleInvoicesCache: SupplierInvoiceFx[] = [];
   let activeFilter: SupplierInvoiceFilter = 'ubetalt';
+  let listRequestSeq = 0;
+  let searchTimer: number | null = null;
   let approvalsByInvoice = new Map<number, AttesteringRequest>();
   let lastRevaluationPreview: FxRevaluationPreview | null = null;
+  let psd2Readiness: Psd2PaymentReadiness = {
+    ready: false,
+    accounts: [],
+    defaultAccountId: null,
+  };
+  const selectedPsd2InvoiceIds = new Set<number>();
 
   const mayWrite = (): boolean => canInCompany(selskap, 'ledger:write');
+  const mayManage = (): boolean => canInCompany(selskap, 'organization:manage');
+  const canPayViaPsd2 = (): boolean => mayManage() && psd2Readiness.ready;
+
+  function toPsd2InvoiceSummary(invoice: SupplierInvoiceFx): Psd2SupplierInvoiceSummary {
+    return {
+      id: invoice.id,
+      invoice_number: invoice.invoice_number,
+      supplier_name: invoice.supplier_name,
+      amount: invoice.outstanding,
+      currency: invoice.currency,
+      due_date: invoice.due_date,
+      payment_reference: invoice.payment_reference,
+      supplier_bank_account: invoice.supplier_bank_account,
+    };
+  }
+
+  function updatePsd2SelectionBar(): void {
+    const bar = el('#psd2-selection-bar');
+    const summary = el('#psd2-selection-summary');
+    if (!canPayViaPsd2()) {
+      show(bar, false);
+      return;
+    }
+    const chosen = visibleInvoicesCache.filter(
+      (inv) =>
+        selectedPsd2InvoiceIds.has(inv.id) && canPaySupplierInvoice(inv) && !inv.is_credit_note,
+    );
+    if (chosen.length === 0) {
+      show(bar, false);
+      return;
+    }
+    const currencies = new Set(chosen.map((inv) => (inv.currency || 'NOK').toUpperCase()));
+    const countLabel =
+      chosen.length === 1
+        ? t('1 faktura valgt', '1 invoice selected')
+        : t(`${chosen.length} fakturaer valgt`, `${chosen.length} invoices selected`);
+    if (currencies.size === 1) {
+      const ccy = [...currencies][0];
+      const total = sumDecimalStrings(chosen.map((inv) => inv.outstanding));
+      summary.textContent = t(
+        `${countLabel} · Totalt ${formatMoneyWithCurrency(total, ccy)}`,
+        `${countLabel} · Total ${formatMoneyWithCurrency(total, ccy)}`,
+      );
+    } else {
+      summary.textContent = t(
+        `${countLabel} (flere valutaer)`,
+        `${countLabel} (multiple currencies)`,
+      );
+    }
+    show(bar, true);
+  }
 
   function node<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -1224,18 +1374,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const previousPrep = selectedId !== undefined ? String(selectedId) : prepPartySelect.value;
     const previousFilter = supplierFilter.value;
 
+    const emptySupplierLabel =
+      suppliers.length > 0
+        ? t('Velg leverandør', 'Select supplier')
+        : t('Ingen leverandører ennå', 'No suppliers yet');
+
     partySelect.replaceChildren();
-    const prompt = node('option', suppliers.length > 0 ? 'Velg leverandør' : 'Ingen leverandører ennå');
+    const prompt = node('option', emptySupplierLabel);
     prompt.value = '';
     partySelect.append(prompt);
 
     prepPartySelect.replaceChildren();
-    const prepPrompt = node('option', suppliers.length > 0 ? 'Velg leverandør' : 'Ingen leverandører ennå');
+    const prepPrompt = node('option', emptySupplierLabel);
     prepPrompt.value = '';
     prepPartySelect.append(prepPrompt);
 
     supplierFilter.replaceChildren();
-    const allOpt = node('option', 'Alle leverandører');
+    const allOpt = node('option', t('Alle leverandører', 'All suppliers'));
     allOpt.value = '';
     supplierFilter.append(allOpt);
 
@@ -1272,7 +1427,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (catalogue === null) return;
     const options = purchaseCategories(catalogue.types, creditNoteCheck.checked);
     for (const entry of options) {
-      const opt = node('option', `${entry.label} (${entry.account_number})`);
+      const opt = node('option', `${translateText(entry.label)} (${entry.account_number})`);
       opt.value = entry.code;
       select.append(opt);
     }
@@ -1281,13 +1436,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
+  function syncLineReverseHint(row: Element | null): void {
+    if (row === null) return;
+    const taxSelect = row.querySelector<HTMLSelectElement>('.line-tax');
+    const hintEl = row.querySelector<HTMLElement>('.line-reverse-hint');
+    if (taxSelect === null || hintEl === null) return;
+    const hint = reverseChargeHint(taxSelect.value);
+    hintEl.textContent = hint ?? '';
+    show(hintEl, hint !== null);
+  }
+
   function syncLineTax(typeSelect: HTMLSelectElement, taxSelect: HTMLSelectElement): void {
     if (catalogue === null) return;
-    const chosen = catalogue.types.find((t) => t.code === typeSelect.value) ?? null;
+    const chosen = catalogue.types.find((entry) => entry.code === typeSelect.value) ?? null;
     narrowTaxSelect(taxSelect, chosen ? chosen.books_as : 'ut');
     if (chosen !== null && !taxSelect.dataset.userPicked) {
       taxSelect.value = chosen.default_tax_code;
     }
+    syncLineReverseHint(taxSelect.closest('.line-row'));
   }
 
   function refreshRemoveButtons(): void {
@@ -1307,21 +1473,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     typeSelect.className = 'line-type';
     typeSelect.required = true;
     populateLineTypeSelect(typeSelect);
-    typeField.append(node('span', 'Kostnadskategori'), typeSelect);
+    typeField.append(node('span', t('Kostnadskategori', 'Expense category')), typeSelect);
 
     const taxField = node('label', undefined, 'field');
     const taxSelect = node('select');
     taxSelect.className = 'line-tax';
     if (catalogue !== null) fillTaxSelect(taxSelect, catalogue.tax_codes);
-    syncLineTax(typeSelect, taxSelect);
+    const reverseHint = node('p', '', 'field-hint line-reverse-hint');
+    reverseHint.hidden = true;
     taxSelect.addEventListener('change', () => {
       taxSelect.dataset.userPicked = '1';
+      syncLineReverseHint(row);
     });
     typeSelect.addEventListener('change', () => {
       delete taxSelect.dataset.userPicked;
       syncLineTax(typeSelect, taxSelect);
     });
-    taxField.append(node('span', 'Mva-kode'), taxSelect);
+    taxField.append(node('span', t('Mva-kode', 'VAT code')), taxSelect);
 
     const amountField = node('label', undefined, 'field');
     const amountInput = node('input');
@@ -1331,7 +1499,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     amountInput.placeholder = '0,00';
     amountInput.required = true;
     const cur = currencySelect.value || 'NOK';
-    const amountLabel = node('span', cur === 'NOK' ? 'Beløp (inkl. mva)' : `Beløp i ${cur}`);
+    const amountLabel = node(
+      'span',
+      cur === 'NOK' ? t('Beløp (inkl. mva)', 'Amount (incl. VAT)') : t(`Beløp i ${cur}`, `Amount in ${cur}`),
+    );
     amountLabel.className = 'line-amount-label';
     amountField.append(amountLabel, amountInput);
 
@@ -1340,18 +1511,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     descInput.type = 'text';
     descInput.maxLength = 255;
     descInput.className = 'line-desc';
-    descInput.placeholder = 'Valgfri linjetekst';
-    descField.append(node('span', 'Linjetekst'), descInput);
+    descInput.placeholder = t('Valgfri linjetekst', 'Optional line description');
+    descField.append(node('span', t('Linjetekst', 'Line description')), descInput);
 
-    const removeBtn = node('button', 'Fjern', 'btn btn-ghost btn-small remove-line-btn');
+    const removeBtn = node('button', t('Fjern', 'Remove'), 'btn btn-ghost btn-small remove-line-btn');
     removeBtn.type = 'button';
     removeBtn.addEventListener('click', () => {
       row.remove();
       refreshRemoveButtons();
     });
 
-    row.append(typeField, taxField, amountField, descField, removeBtn);
+    row.append(typeField, taxField, amountField, descField, removeBtn, reverseHint);
     linesContainer.append(row);
+    syncLineTax(typeSelect, taxSelect);
     refreshRemoveButtons();
   }
 
@@ -1361,18 +1533,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(fxRateBox, isForeign);
     el('#fx-currency-unit').textContent = cur;
     for (const label of linesContainer.querySelectorAll<HTMLSpanElement>('.line-amount-label')) {
-      label.textContent = isForeign ? `Beløp i ${cur}` : 'Beløp (inkl. mva)';
+      label.textContent = isForeign
+        ? t(`Beløp i ${cur}`, `Amount in ${cur}`)
+        : t('Beløp (inkl. mva)', 'Amount (incl. VAT)');
     }
     if (isForeign) {
-      linesCurrencyHint.textContent =
-        `Oppgi brutto beløp i ${cur} på hver linje. Myntos regner om til NOK med valgt kurs og bokfører ` +
-        'bilaget i NOK med valutainformasjon for SAF-T.';
+      linesCurrencyHint.textContent = t(
+        `Oppgi brutto beløp i ${cur} på hver linje. Myntos regner om til NOK med valgt kurs og bokfører bilaget i NOK med valutainformasjon for SAF-T.`,
+        `Enter the gross amount in ${cur} on each line. Myntos converts to NOK at the selected rate and posts the voucher in NOK with currency details for SAF-T.`,
+      );
     } else {
       exchangeRateInput.value = '';
       exchangeRateDateInput.value = '';
-      linesCurrencyHint.textContent =
-        'Oppgi brutto beløp i NOK (inkl. mva) på hver linje. Myntos beregner netto og inngående ' +
-        'mva ut fra mva-koden på fakturadatoen.';
+      linesCurrencyHint.textContent = t(
+        'Oppgi brutto beløp i NOK (inkl. mva) på hver linje. Myntos beregner netto og inngående mva ut fra mva-koden på fakturadatoen.',
+        'Enter the gross amount in NOK (incl. VAT) on each line. Myntos calculates net and input VAT based on the VAT code on the invoice date.',
+      );
     }
   }
 
@@ -1394,11 +1570,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function updateCreditNoteMode(): void {
     const isCredit = creditNoteCheck.checked;
     el('#form-title').textContent = isCredit
-      ? 'Registrer leverandørkreditnota'
-      : 'Registrer leverandørfaktura';
+      ? t('Registrer leverandørkreditnota', 'Record supplier credit note')
+      : t('Registrer leverandørfaktura', 'Record supplier invoice');
     el('#submit-invoice-btn').textContent = isCredit
-      ? 'Registrer kreditnota'
-      : 'Registrer leverandørfaktura';
+      ? t('Registrer kreditnota', 'Record credit note')
+      : t('Registrer leverandørfaktura', 'Record supplier invoice');
     show(el('#credit-note-hint'), isCredit);
     for (const select of linesContainer.querySelectorAll<HTMLSelectElement>('.line-type')) {
       populateLineTypeSelect(select);
@@ -1415,21 +1591,50 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const top = node('div', undefined, 'inv-top');
     const left = node('div');
     const titleRow = node('div', undefined, 'inv-title-row');
-    const title = node('span', `${invoice.supplier_name} · nr. ${invoice.invoice_number}`, 'inv-title');
-    const stateBadge = node('span', supplierStateLabel(invoice.payment_state), 'badge');
+    if (canPayViaPsd2() && canPaySupplierInvoice(invoice) && !invoice.is_credit_note) {
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'inv-select-cb';
+      cb.checked = selectedPsd2InvoiceIds.has(invoice.id);
+      cb.setAttribute(
+        'aria-label',
+        t(
+          `Velg leverandørfaktura ${invoice.invoice_number} for bankbetaling`,
+          `Select supplier invoice ${invoice.invoice_number} for bank payment`,
+        ),
+      );
+      cb.addEventListener('change', () => {
+        if (cb.checked) selectedPsd2InvoiceIds.add(invoice.id);
+        else selectedPsd2InvoiceIds.delete(invoice.id);
+        updatePsd2SelectionBar();
+      });
+      titleRow.append(cb);
+    }
+    const title = node(
+      'span',
+      t(
+        `${invoice.supplier_name} · nr. ${invoice.invoice_number}`,
+        `${invoice.supplier_name} · no. ${invoice.invoice_number}`,
+      ),
+      'inv-title',
+    );
+    const stateBadge = node('span', translateText(supplierStateLabel(invoice.payment_state)), 'badge');
     stateBadge.dataset.tone = supplierStateTone(invoice.payment_state);
     titleRow.append(title, stateBadge);
     if (isForeign) {
       const fxBadge = node(
         'span',
-        `${invoice.currency} · kurs ${formatExchangeRate(invoice.exchange_rate)}`,
+        t(
+          `${invoice.currency} · kurs ${formatExchangeRate(invoice.exchange_rate)}`,
+          `${invoice.currency} · rate ${formatExchangeRate(invoice.exchange_rate)}`,
+        ),
         'badge',
       );
       fxBadge.dataset.tone = 'muted';
       titleRow.append(fxBadge);
     }
     if (invoice.is_credit_note) {
-      const cnBadge = node('span', 'Kreditnota', 'badge');
+      const cnBadge = node('span', t('Kreditnota', 'Credit note'), 'badge');
       cnBadge.dataset.tone = 'muted';
       titleRow.append(cnBadge);
     }
@@ -1437,24 +1642,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (approvalReq !== undefined) {
       const approvalText =
         approvalReq.status === 'delvis_godkjent'
-          ? `Attestering: ${attesteringProgressLabel(approvalReq)}`
-          : `Attestering: ${attesteringStatusLabel(approvalReq.status)}`;
+          ? t(
+              `Attestering: ${attesteringProgressLabel(approvalReq)}`,
+              `Approval: ${translateText(attesteringProgressLabel(approvalReq))}`,
+            )
+          : t(
+              `Attestering: ${attesteringStatusLabel(approvalReq.status)}`,
+              `Approval: ${translateText(attesteringStatusLabel(approvalReq.status))}`,
+            );
       const appBadge = node('span', approvalText, 'badge');
       appBadge.dataset.tone = attesteringStatusTone(approvalReq.status);
       titleRow.append(appBadge);
     }
 
     const metaParts = [
-      `Fakturadato ${isoDate(invoice.invoice_date)}`,
-      `Forfall ${isoDate(invoice.due_date)}`,
-      `Bilag ${invoice.voucher_no}`,
+      t(`Fakturadato ${isoDate(invoice.invoice_date)}`, `Invoice date ${isoDate(invoice.invoice_date)}`),
+      t(`Forfall ${isoDate(invoice.due_date)}`, `Due ${isoDate(invoice.due_date)}`),
+      t(`Bilag ${invoice.voucher_no}`, `Voucher ${invoice.voucher_no}`),
     ];
     if (isForeign && invoice.exchange_rate_date) {
-      metaParts.push(`Kursdato ${isoDate(invoice.exchange_rate_date)}`);
+      metaParts.push(
+        t(`Kursdato ${isoDate(invoice.exchange_rate_date)}`, `Rate date ${isoDate(invoice.exchange_rate_date)}`),
+      );
     }
     if (invoice.payment_reference) metaParts.push(`KID ${invoice.payment_reference}`);
     if (invoice.supplier_bank_account) {
-      metaParts.push(`Konto ${kontonummer(invoice.supplier_bank_account)}`);
+      metaParts.push(
+        t(`Konto ${kontonummer(invoice.supplier_bank_account)}`, `Account ${kontonummer(invoice.supplier_bank_account)}`),
+      );
     }
     left.append(titleRow, node('p', metaParts.join(' · '), 'inv-meta'));
 
@@ -1466,21 +1681,42 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         : `${signPrefix}${formatCurrencyAmount(invoice.outstanding, invoice.currency)}`;
     const mainLabel =
       invoice.payment_state === 'betalt'
-        ? `Betalt ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`
+        ? t(
+            `Betalt ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`,
+            `Paid ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`,
+          )
         : invoice.payment_state === 'reversert'
-          ? 'Reversert'
-          : `Gjenstår ${mainAmount}`;
+          ? t('Reversert', 'Reversed')
+          : t(`Gjenstår ${mainAmount}`, `Remaining ${mainAmount}`);
     const subParts = [
-      `Fakturabeløp ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`,
+      t(
+        `Fakturabeløp ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`,
+        `Invoice amount ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`,
+      ),
     ];
     if (isForeign) {
-      subParts.push(`Bokført ${signPrefix}${kroner(invoice.nok_gross_total)}`);
+      subParts.push(
+        t(
+          `Bokført ${signPrefix}${kroner(invoice.nok_gross_total)}`,
+          `Booked ${signPrefix}${kroner(invoice.nok_gross_total)}`,
+        ),
+      );
       if (invoice.payment_state !== 'betalt' && invoice.payment_state !== 'reversert') {
-        subParts.push(`Åpent i NOK ${kroner(invoice.outstanding_nok)}`);
+        subParts.push(
+          t(
+            `Åpent i NOK ${kroner(invoice.outstanding_nok)}`,
+            `Open in NOK ${kroner(invoice.outstanding_nok)}`,
+          ),
+        );
       }
     }
     if (invoice.paid_amount !== '0.00') {
-      subParts.push(`Betalt ${formatCurrencyAmount(invoice.paid_amount, invoice.currency)}`);
+      subParts.push(
+        t(
+          `Betalt ${formatCurrencyAmount(invoice.paid_amount, invoice.currency)}`,
+          `Paid ${formatCurrencyAmount(invoice.paid_amount, invoice.currency)}`,
+        ),
+      );
     }
     right.append(
       node('div', mainLabel, 'inv-outstanding'),
@@ -1493,8 +1729,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (invoice.lines.length > 0) {
       const linesList = node('ul', undefined, 'inv-lines-list');
       for (const line of invoice.lines) {
-        const label = line.type_label ?? line.account_description;
-        const vatPart = line.tax_code ? ` (mva-kode ${line.tax_code})` : '';
+        const label = translateText(line.type_label ?? line.account_description);
+        const vatPart = line.tax_code
+          ? t(` (mva-kode ${line.tax_code})`, ` (VAT code ${line.tax_code})`)
+          : '';
         linesList.append(
           node(
             'li',
@@ -1512,21 +1750,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const fxDiffNum = Number(pay.fx_gain_loss);
         let fxNote = '';
         if (isForeign) {
-          const nokText = `betalt ${kroner(pay.paid_nok)}`;
+          const nokText = t(`betalt ${kroner(pay.paid_nok)}`, `paid ${kroner(pay.paid_nok)}`);
           if (fxDiffNum > 0) {
-            fxNote = `, ${nokText}, valutagevinst ${kroner(pay.fx_gain_loss)} på 8060`;
+            fxNote = t(
+              `, ${nokText}, valutagevinst ${kroner(pay.fx_gain_loss)} på 8060`,
+              `, ${nokText}, FX gain ${kroner(pay.fx_gain_loss)} on 8060`,
+            );
           } else if (fxDiffNum < 0) {
-            fxNote = `, ${nokText}, valutatap ${kroner(String(Math.abs(fxDiffNum).toFixed(2)))} på 8160`;
+            const absLoss = kroner(String(Math.abs(fxDiffNum).toFixed(2)));
+            fxNote = t(
+              `, ${nokText}, valutatap ${absLoss} på 8160`,
+              `, ${nokText}, FX loss ${absLoss} on 8160`,
+            );
           } else {
             fxNote = `, ${nokText}`;
           }
         }
+        const verb = invoice.is_credit_note
+          ? t('Tilbakebetalt', 'Refunded')
+          : t('Betalt', 'Paid');
         payList.append(
           node(
             'li',
-            `${invoice.is_credit_note ? 'Tilbakebetalt' : 'Betalt'} ${isoDate(pay.paid_on)}: ` +
-              `${formatCurrencyAmount(pay.amount, invoice.currency)}${fxNote} ` +
-              `(bilag ${pay.voucher_no}, konto ${pay.payment_account})`,
+            t(
+              `${verb} ${isoDate(pay.paid_on)}: ${formatCurrencyAmount(pay.amount, invoice.currency)}${fxNote} (bilag ${pay.voucher_no}, konto ${pay.payment_account})`,
+              `${verb} ${isoDate(pay.paid_on)}: ${formatCurrencyAmount(pay.amount, invoice.currency)}${fxNote} (voucher ${pay.voucher_no}, account ${pay.payment_account})`,
+            ),
           ),
         );
       }
@@ -1555,7 +1804,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (canPaySupplierInvoice(invoice)) {
         const payToggle = node(
           'button',
-          invoice.is_credit_note ? 'Registrer tilbakebetaling' : 'Registrer betaling',
+          invoice.is_credit_note
+            ? t('Registrer tilbakebetaling', 'Record refund')
+            : t('Registrer betaling', 'Record payment'),
           'btn btn-primary btn-small',
         );
         payToggle.type = 'button';
@@ -1569,7 +1820,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         dateInput.type = 'date';
         dateInput.value = todayIso();
         dateInput.required = true;
-        dateField.append(node('span', 'Betalingsdato'), dateInput);
+        dateField.append(node('span', t('Betalingsdato', 'Payment date')), dateInput);
 
         const amountField = node('label', undefined, 'field');
         const amountInput = node('input');
@@ -1578,7 +1829,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         amountInput.value = invoice.outstanding.replace('.', ',');
         amountInput.required = true;
         amountField.append(
-          node('span', isForeign ? `Beløp i ${invoice.currency}` : 'Beløp (NOK)'),
+          node(
+            'span',
+            isForeign ? t(`Beløp i ${invoice.currency}`, `Amount in ${invoice.currency}`) : t('Beløp (NOK)', 'Amount (NOK)'),
+          ),
           amountInput,
         );
 
@@ -1592,7 +1846,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           nokPaidInput.inputMode = 'decimal';
           nokPaidInput.value = invoice.outstanding_nok.replace('.', ',');
           nokPaidInput.placeholder = invoice.outstanding_nok.replace('.', ',');
-          nokField.append(node('span', 'Betalt beløp i NOK (fra bank)'), nokPaidInput);
+          nokField.append(
+            node('span', t('Betalt beløp i NOK (fra bank)', 'Amount paid in NOK (from bank)')),
+            nokPaidInput,
+          );
 
           payFxHint = node('p', undefined, 'pay-fx-hint');
           const updatePayFxPreview = (): void => {
@@ -1604,16 +1861,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               ? invoice.outstanding_nok
               : (estimateNokFromForeign(rawForeign, invoice.exchange_rate) ?? invoice.outstanding_nok);
             if (!rawNok) {
-              payFxHint.textContent = `Bokført verdi på 2400: ${kroner(carryingNok)}. La feltet stå tomt for 0,00 kr i valutadifferanse.`;
+              payFxHint.textContent = t(
+                `Bokført verdi på 2400: ${kroner(carryingNok)}. La feltet stå tomt for 0,00 kr i valutadifferanse.`,
+                `Booked value on 2400: ${kroner(carryingNok)}. Leave blank for NOK 0.00 currency difference.`,
+              );
               return;
             }
             const diff = estimateSupplierPaymentFxDiff(carryingNok, rawNok, invoice.is_credit_note);
             if (diff.kind === 'gain') {
-              payFxHint.textContent = `Valutagevinst ${kroner(diff.amount)} føres kredit konto 8060 (mva-fritt).`;
+              payFxHint.textContent = t(
+                `Valutagevinst ${kroner(diff.amount)} føres kredit konto 8060 (mva-fritt).`,
+                `FX gain ${kroner(diff.amount)} posted credit account 8060 (VAT-free).`,
+              );
             } else if (diff.kind === 'loss') {
-              payFxHint.textContent = `Valutatap ${kroner(diff.amount)} føres debet konto 8160 (mva-fritt).`;
+              payFxHint.textContent = t(
+                `Valutatap ${kroner(diff.amount)} føres debet konto 8160 (mva-fritt).`,
+                `FX loss ${kroner(diff.amount)} posted debit account 8160 (VAT-free).`,
+              );
             } else {
-              payFxHint.textContent = `Ingen valutadifferanse (bokført verdi ${kroner(carryingNok)}).`;
+              payFxHint.textContent = t(
+                `Ingen valutadifferanse (bokført verdi ${kroner(carryingNok)}).`,
+                `No currency difference (booked value ${kroner(carryingNok)}).`,
+              );
             }
           };
           amountInput.addEventListener('input', updatePayFxPreview);
@@ -1623,14 +1892,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         const methodField = node('label', undefined, 'field');
         const methodSelect = node('select');
-        const bankOpt = node('option', 'Bank (1920)');
+        const bankOpt = node('option', t('Bank (1920)', 'Bank (1920)'));
         bankOpt.value = 'bank';
-        const cashOpt = node('option', 'Kontant (1900)');
+        const cashOpt = node('option', t('Kontant (1900)', 'Cash (1900)'));
         cashOpt.value = 'kontant';
         methodSelect.append(bankOpt, cashOpt);
-        methodField.append(node('span', 'Betalt via'), methodSelect);
+        methodField.append(node('span', t('Betalt via', 'Paid via')), methodSelect);
 
-        const paySubmit = node('button', 'Bokfør betaling', 'btn btn-primary btn-small');
+        const paySubmit = node('button', t('Bokfør betaling', 'Post payment'), 'btn btn-primary btn-small');
         paySubmit.type = 'submit';
         const payStatus = node('p', undefined, 'status');
         payStatus.hidden = true;
@@ -1653,7 +1922,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               ? nokPaidInput.value.trim().replace(/\s+/g, '').replace(',', '.')
               : '';
           if (!dateInput.value || !cleaned) {
-            setStatus(payStatus, 'Oppgi både betalingsdato og beløp.');
+            setStatus(
+              payStatus,
+              t('Oppgi både betalingsdato og beløp.', 'Enter both payment date and amount.'),
+            );
             return;
           }
           paySubmit.disabled = true;
@@ -1671,16 +1943,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               paySubmit.disabled = false;
               setStatus(
                 payStatus,
-                error instanceof ApiError ? error.message : 'Vi fikk ikke registrert betalingen.',
+                error instanceof ApiError
+                  ? error.message
+                  : t('Vi fikk ikke registrert betalingen.', 'Could not record the payment.'),
               );
             });
         });
 
         actions.append(payToggle);
+        if (canPayViaPsd2() && !invoice.is_credit_note) {
+          const psd2Btn = node(
+            'button',
+            t('Betal i banken (PSD2)', 'Pay in bank (PSD2)'),
+            'btn btn-ghost btn-small',
+          );
+          psd2Btn.type = 'button';
+          psd2Btn.addEventListener('click', () => {
+            openPsd2PayDialog(
+              {
+                kind: 'supplier_invoices',
+                companyId: selskap.id,
+                invoices: [toPsd2InvoiceSummary(invoice)],
+              },
+              psd2Readiness,
+            );
+          });
+          actions.append(psd2Btn);
+        }
       }
 
       const attachLabel = node('label', undefined, 'btn btn-ghost btn-small attach-label');
-      attachLabel.append('Legg ved bilag');
+      attachLabel.append(t('Legg ved bilag', 'Attach document'));
       const attachInput = node('input', undefined, 'attach-input');
       attachInput.type = 'file';
       attachInput.accept = '.pdf,image/*';
@@ -1690,13 +1983,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         clearStatus(listStatus);
         void attachSupplierInvoiceDocument(selskap.id, invoice.id, file)
           .then(async () => {
-            setStatus(listStatus, `La ved ${file.name} på leverandørfaktura ${invoice.invoice_number}.`, 'ok');
+            setStatus(
+              listStatus,
+              t(
+                `La ved ${file.name} på leverandørfaktura ${invoice.invoice_number}.`,
+                `Attached ${file.name} to supplier invoice ${invoice.invoice_number}.`,
+              ),
+              'ok',
+            );
             await refreshList();
           })
           .catch((error: unknown) => {
             setStatus(
               listStatus,
-              error instanceof ApiError ? error.message : 'Vi fikk ikke lagt ved filen.',
+              error instanceof ApiError
+                ? error.message
+                : t('Vi fikk ikke lagt ved filen.', 'Could not attach the file.'),
             );
           });
       });
@@ -1704,7 +2006,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       actions.append(attachLabel);
 
       if (canPaySupplierInvoice(invoice) && canSubmitDocumentForApproval(approvalReq)) {
-        const submitAppBtn = node('button', 'Send til attestering', 'btn btn-ghost btn-small');
+        const submitAppBtn = node(
+          'button',
+          t('Send til attestering', 'Submit for approval'),
+          'btn btn-ghost btn-small',
+        );
         submitAppBtn.type = 'button';
         submitAppBtn.addEventListener('click', () => {
           submitAppBtn.disabled = true;
@@ -1716,7 +2022,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             .then(async () => {
               setStatus(
                 listStatus,
-                `Leverandørfaktura nr. ${invoice.invoice_number} er sendt til attestering.`,
+                t(
+                  `Leverandørfaktura nr. ${invoice.invoice_number} er sendt til attestering.`,
+                  `Supplier invoice no. ${invoice.invoice_number} has been submitted for approval.`,
+                ),
                 'ok',
               );
               await refreshList();
@@ -1727,7 +2036,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 listStatus,
                 error instanceof ApiError
                   ? error.message
-                  : 'Vi fikk ikke sendt leverandørfakturaen til attestering.',
+                  : t(
+                      'Vi fikk ikke sendt leverandørfakturaen til attestering.',
+                      'Could not submit the supplier invoice for approval.',
+                    ),
               );
             });
         });
@@ -1735,7 +2047,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
 
       if (canReverseSupplierInvoice(invoice)) {
-        const revBtn = node('button', 'Reverser', 'btn btn-ghost btn-small');
+        const revBtn = node('button', t('Reverser', 'Reverse'), 'btn btn-ghost btn-small');
         revBtn.type = 'button';
         revBtn.addEventListener('click', () => {
           const ok = window.confirm(
@@ -1751,14 +2063,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           clearStatus(listStatus);
           void reverseSupplierInvoice(selskap.id, invoice.id)
             .then(async () => {
-              setStatus(listStatus, `Leverandørfaktura nr. ${invoice.invoice_number} er reversert.`, 'ok');
+              setStatus(
+                listStatus,
+                t(
+                  `Leverandørfaktura nr. ${invoice.invoice_number} er reversert.`,
+                  `Supplier invoice no. ${invoice.invoice_number} has been reversed.`,
+                ),
+                'ok',
+              );
               await refreshList();
             })
             .catch((error: unknown) => {
               revBtn.disabled = false;
               setStatus(
                 listStatus,
-                error instanceof ApiError ? error.message : 'Vi fikk ikke reversert leverandørfakturaen.',
+                error instanceof ApiError
+                  ? error.message
+                  : t('Vi fikk ikke reversert leverandørfakturaen.', 'Could not reverse the supplier invoice.'),
               );
             });
         });
@@ -1788,38 +2109,47 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const titleRow = node('div', undefined, 'inv-title-row');
     const title = node(
       'span',
-      `${prep.supplier_name} · konto ${prep.prepayment_account_code}`,
+      t(
+        `${prep.supplier_name} · konto ${prep.prepayment_account_code}`,
+        `${prep.supplier_name} · account ${prep.prepayment_account_code}`,
+      ),
       'inv-title',
     );
-    const badge = node('span', prepaymentStatusLabel(prep.status), 'badge');
+    const badge = node('span', translateText(prepaymentStatusLabel(prep.status)), 'badge');
     badge.dataset.tone = prepaymentStatusTone(prep.status);
     titleRow.append(title, badge);
 
     const metaParts = [
-      `Betalt ${isoDate(prep.payment_date)}`,
-      `Fra konto ${prep.payment_account_code}`,
-      `Bilag ${prep.voucher_no}`,
+      t(`Betalt ${isoDate(prep.payment_date)}`, `Paid ${isoDate(prep.payment_date)}`),
+      t(`Fra konto ${prep.payment_account_code}`, `From account ${prep.payment_account_code}`),
+      t(`Bilag ${prep.voucher_no}`, `Voucher ${prep.voucher_no}`),
     ];
     if (prep.reference) metaParts.push(`Ref. ${prep.reference}`);
     if (prep.description) metaParts.push(prep.description);
-    if (prep.reversed_by_voucher_no) metaParts.push(`Reversert med bilag ${prep.reversed_by_voucher_no}`);
+    if (prep.reversed_by_voucher_no) {
+      metaParts.push(
+        t(
+          `Reversert med bilag ${prep.reversed_by_voucher_no}`,
+          `Reversed by voucher ${prep.reversed_by_voucher_no}`,
+        ),
+      );
+    }
     left.append(titleRow, node('p', metaParts.join(' · '), 'inv-meta'));
 
     const right = node('div', undefined, 'inv-amounts');
     const mainLabel =
       prep.status === 'reversert'
-        ? 'Reversert'
+        ? t('Reversert', 'Reversed')
         : prep.status === 'avregnet'
-          ? `Avregnet ${kroner(prep.amount)}`
-          : `Gjenstår ${kroner(prep.remaining_amount)}`;
+          ? t(`Avregnet ${kroner(prep.amount)}`, `Offset ${kroner(prep.amount)}`)
+          : t(`Gjenstår ${kroner(prep.remaining_amount)}`, `Remaining ${kroner(prep.remaining_amount)}`);
+    const prepSubParts = [t(`Forskudd ${kroner(prep.amount)}`, `Prepayment ${kroner(prep.amount)}`)];
+    if (prep.applied_amount !== '0.00') {
+      prepSubParts.push(t(`Avregnet ${kroner(prep.applied_amount)}`, `Offset ${kroner(prep.applied_amount)}`));
+    }
     right.append(
       node('div', mainLabel, 'inv-outstanding'),
-      node(
-        'div',
-        `Forskudd ${kroner(prep.amount)}` +
-          (prep.applied_amount !== '0.00' ? ` · Avregnet ${kroner(prep.applied_amount)}` : ''),
-        'inv-sub-amount',
-      ),
+      node('div', prepSubParts.join(' · '), 'inv-sub-amount'),
     );
     top.append(left, right);
     card.append(top);
@@ -1829,18 +2159,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       for (const app of prep.applications) {
         const li = node('li', undefined, 'prep-app-row');
         const statusSuffix = app.reversed_by_voucher_no
-          ? ` (reversert, bilag ${app.reversed_by_voucher_no})`
+          ? t(
+              ` (reversert, bilag ${app.reversed_by_voucher_no})`,
+              ` (reversed, voucher ${app.reversed_by_voucher_no})`,
+            )
           : '';
         li.append(
           node(
             'span',
-            `Avregnet ${isoDate(app.applied_date)} mot faktura nr. ${app.supplier_invoice_number}: ` +
-              `${kroner(app.applied_amount)} (bilag ${app.voucher_no})${statusSuffix}`,
+            t(
+              `Avregnet ${isoDate(app.applied_date)} mot faktura nr. ${app.supplier_invoice_number}: ${kroner(app.applied_amount)} (bilag ${app.voucher_no})${statusSuffix}`,
+              `Offset ${isoDate(app.applied_date)} against invoice no. ${app.supplier_invoice_number}: ${kroner(app.applied_amount)} (voucher ${app.voucher_no})${statusSuffix}`,
+            ),
             app.reversed_by_voucher_no ? 'muted' : undefined,
           ),
         );
         if (mayWrite() && app.reversed_by_voucher_id === null) {
-          const revAppBtn = node('button', 'Reverser avregning', 'btn btn-ghost btn-small');
+          const revAppBtn = node(
+            'button',
+            t('Reverser avregning', 'Reverse offset'),
+            'btn btn-ghost btn-small',
+          );
           revAppBtn.type = 'button';
           revAppBtn.addEventListener('click', () => {
             const reason = window.prompt(
@@ -1851,7 +2190,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             );
             if (reason === null) return;
             if (reason.trim().length < 5) {
-              setStatus(prepListStatus, 'Begrunnelsen må være minst 5 tegn.');
+              setStatus(
+                prepListStatus,
+                t('Begrunnelsen må være minst 5 tegn.', 'Reason must be at least 5 characters.'),
+              );
               return;
             }
             revAppBtn.disabled = true;
@@ -1860,7 +2202,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               .then(async () => {
                 setStatus(
                   prepListStatus,
-                  `Avregningen mot faktura nr. ${app.supplier_invoice_number} er reversert.`,
+                  t(
+                    `Avregningen mot faktura nr. ${app.supplier_invoice_number} er reversert.`,
+                    `Offset against invoice no. ${app.supplier_invoice_number} has been reversed.`,
+                  ),
                   'ok',
                 );
                 await refreshList();
@@ -1871,7 +2216,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   prepListStatus,
                   error instanceof ApiError
                     ? error.message
-                    : 'Vi fikk ikke reversert forskuddsavregningen.',
+                    : t('Vi fikk ikke reversert forskuddsavregningen.', 'Could not reverse the prepayment offset.'),
                 );
               });
           });
@@ -1888,7 +2233,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       if (canApplyPrepayment(prep)) {
         const matchingInvoices = matchingOpenInvoicesForPrepayment(prep, openInvoicesCache);
-        const applyToggle = node('button', 'Avregn mot faktura', 'btn btn-primary btn-small');
+        const applyToggle = node(
+          'button',
+          t('Avregn mot faktura', 'Offset against invoice'),
+          'btn btn-primary btn-small',
+        );
         applyToggle.type = 'button';
 
         applyForm = node('form', undefined, 'pay-form');
@@ -1898,27 +2247,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const invField = node('label', undefined, 'field');
         const invSelect = node('select');
         if (matchingInvoices.length === 0) {
-          const emptyOpt = node('option', 'Ingen åpne fakturaer fra samme leverandør');
+          const emptyOpt = node(
+            'option',
+            t('Ingen åpne fakturaer fra samme leverandør', 'No open invoices from the same supplier'),
+          );
           emptyOpt.value = '';
           invSelect.append(emptyOpt);
         } else {
           for (const inv of matchingInvoices) {
             const opt = node(
               'option',
-              `Faktura nr. ${inv.invoice_number} (gjenstår ${kroner(inv.outstanding)})`,
+              t(
+                `Faktura nr. ${inv.invoice_number} (gjenstår ${kroner(inv.outstanding)})`,
+                `Invoice no. ${inv.invoice_number} (remaining ${kroner(inv.outstanding)})`,
+              ),
             );
             opt.value = String(inv.id);
             invSelect.append(opt);
           }
         }
-        invField.append(node('span', 'Leverandørfaktura (samme leverandør)'), invSelect);
+        invField.append(
+          node('span', t('Leverandørfaktura (samme leverandør)', 'Supplier invoice (same supplier)')),
+          invSelect,
+        );
 
         const dateField = node('label', undefined, 'field');
         const dateInput = node('input');
         dateInput.type = 'date';
         dateInput.value = todayIso();
         dateInput.required = true;
-        dateField.append(node('span', 'Avregningsdato'), dateInput);
+        dateField.append(node('span', t('Avregningsdato', 'Offset date')), dateInput);
 
         const amountField = node('label', undefined, 'field');
         const amountInput = node('input');
@@ -1930,7 +2288,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           : prep.remaining_amount;
         amountInput.value = suggested.replace('.', ',');
         amountInput.required = true;
-        amountField.append(node('span', 'Beløp (NOK)'), amountInput);
+        amountField.append(node('span', t('Beløp (NOK)', 'Amount (NOK)')), amountInput);
 
         invSelect.addEventListener('change', () => {
           const picked = matchingInvoices.find((i) => String(i.id) === invSelect.value);
@@ -1944,7 +2302,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           }
         });
 
-        const applySubmit = node('button', 'Bokfør avregning', 'btn btn-primary btn-small');
+        const applySubmit = node('button', t('Bokfør avregning', 'Post offset'), 'btn btn-primary btn-small');
         applySubmit.type = 'submit';
         applySubmit.disabled = matchingInvoices.length === 0;
         const applyStatus = node('p', undefined, 'status');
@@ -1960,7 +2318,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           event.preventDefault();
           const cleaned = amountInput.value.trim().replace(/\s+/g, '').replace(',', '.');
           if (!invSelect.value || !dateInput.value || !cleaned) {
-            setStatus(applyStatus, 'Velg faktura og oppgi både dato og beløp.');
+            setStatus(
+              applyStatus,
+              t(
+                'Velg faktura og oppgi både dato og beløp.',
+                'Select an invoice and enter both date and amount.',
+              ),
+            );
             return;
           }
           applySubmit.disabled = true;
@@ -1971,7 +2335,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             applied_date: dateInput.value,
           })
             .then(async () => {
-              setStatus(prepListStatus, 'Forskuddet er avregnet mot leverandørfakturaen.', 'ok');
+              setStatus(
+                prepListStatus,
+                t(
+                  'Forskuddet er avregnet mot leverandørfakturaen.',
+                  'Prepayment offset against the supplier invoice.',
+                ),
+                'ok',
+              );
               await refreshList();
             })
             .catch((error: unknown) => {
@@ -1980,7 +2351,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 applyStatus,
                 error instanceof ApiError
                   ? error.message
-                  : 'Vi fikk ikke avregnet forskuddsbetalingen.',
+                  : t('Vi fikk ikke avregnet forskuddsbetalingen.', 'Could not offset the prepayment.'),
               );
             });
         });
@@ -1989,7 +2360,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
 
       if (canReversePrepayment(prep)) {
-        const revBtn = node('button', 'Reverser forskudd', 'btn btn-ghost btn-small');
+        const revBtn = node('button', t('Reverser forskudd', 'Reverse prepayment'), 'btn btn-ghost btn-small');
         revBtn.type = 'button';
         revBtn.addEventListener('click', () => {
           const reason = window.prompt(
@@ -2000,7 +2371,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           );
           if (reason === null) return;
           if (reason.trim().length < 5) {
-            setStatus(prepListStatus, 'Begrunnelsen må være minst 5 tegn.');
+            setStatus(
+              prepListStatus,
+              t('Begrunnelsen må være minst 5 tegn.', 'Reason must be at least 5 characters.'),
+            );
             return;
           }
           revBtn.disabled = true;
@@ -2009,7 +2383,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             .then(async () => {
               setStatus(
                 prepListStatus,
-                `Forskuddsbetalingen til ${prep.supplier_name} er reversert.`,
+                t(
+                  `Forskuddsbetalingen til ${prep.supplier_name} er reversert.`,
+                  `Prepayment to ${prep.supplier_name} has been reversed.`,
+                ),
                 'ok',
               );
               await refreshList();
@@ -2020,7 +2397,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 prepListStatus,
                 error instanceof ApiError
                   ? error.message
-                  : 'Vi fikk ikke reversert forskuddsbetalingen.',
+                  : t('Vi fikk ikke reversert forskuddsbetalingen.', 'Could not reverse the prepayment.'),
               );
             });
         });
@@ -2040,20 +2417,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const invoiceDate = el<HTMLInputElement>('#invoice-date').value || todayIso();
     const fetchBtn = el<HTMLButtonElement>('#fx-fetch-rate');
     fetchBtn.disabled = true;
-    fxRateHint.textContent = `Henter Norges Banks midkurs for ${currency} per ${isoDate(invoiceDate)} …`;
+    fxRateHint.textContent = t(
+      `Henter Norges Banks midkurs for ${currency} per ${isoDate(invoiceDate)} …`,
+      `Fetching Norges Bank mid-rate for ${currency} as of ${isoDate(invoiceDate)} …`,
+    );
     try {
       const quoted = await getSupplierExchangeRate(selskap.id, currency, invoiceDate);
       exchangeRateInput.value = formatExchangeRate(quoted.exchange_rate);
       exchangeRateDateInput.value = quoted.quoted_on;
-      fxRateHint.textContent =
-        `Norges Banks midkurs per ${isoDate(quoted.quoted_on)}: ` +
-        `1 ${quoted.currency_code} = ${formatExchangeRate(quoted.exchange_rate)} NOK. ` +
-        'Du kan overstyre kursen manuelt ved behov.';
+      fxRateHint.textContent = t(
+        `Norges Banks midkurs per ${isoDate(quoted.quoted_on)}: 1 ${quoted.currency_code} = ${formatExchangeRate(quoted.exchange_rate)} NOK. Du kan overstyre kursen manuelt ved behov.`,
+        `Norges Bank mid-rate as of ${isoDate(quoted.quoted_on)}: 1 ${quoted.currency_code} = ${formatExchangeRate(quoted.exchange_rate)} NOK. You can override the rate manually if needed.`,
+      );
     } catch (error: unknown) {
       fxRateHint.textContent =
         error instanceof ApiError
           ? error.message
-          : 'Kunne ikke hente valutakurs fra Norges Bank. Du kan oppgi kursen manuelt.';
+          : t(
+              'Kunne ikke hente valutakurs fra Norges Bank. Du kan oppgi kursen manuelt.',
+              'Could not fetch exchange rate from Norges Bank. You can enter the rate manually.',
+            );
     } finally {
       fetchBtn.disabled = false;
     }
@@ -2066,12 +2449,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const ratesLine = el('#reval-rates');
     if (preview.closing_rates.length > 0) {
       const rateParts = preview.closing_rates.map((r) => {
-        const src = r.source === 'manuell' ? 'manuell' : `Norges Bank ${isoDate(r.quoted_on)}`;
+        const src = r.source === 'manuell' ? t('manuell', 'manual') : `Norges Bank ${isoDate(r.quoted_on)}`;
         return `1 ${r.currency} = ${formatExchangeRate(r.closing_rate)} NOK (${src})`;
       });
-      ratesLine.textContent = `Sluttkurser per ${isoDate(preview.as_of_date)}: ${rateParts.join(' · ')}`;
+      ratesLine.textContent = t(
+        `Sluttkurser per ${isoDate(preview.as_of_date)}: ${rateParts.join(' · ')}`,
+        `Closing rates as of ${isoDate(preview.as_of_date)}: ${rateParts.join(' · ')}`,
+      );
     } else {
-      ratesLine.textContent = `Ingen utenlandske valutaer med åpne poster per ${isoDate(preview.as_of_date)}.`;
+      ratesLine.textContent = t(
+        `Ingen utenlandske valutaer med åpne poster per ${isoDate(preview.as_of_date)}.`,
+        `No foreign currencies with open items as of ${isoDate(preview.as_of_date)}.`,
+      );
     }
 
     el('#reval-gain').textContent = kroner(preview.total_unrealized_gain);
@@ -2085,7 +2474,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       for (const warning of preview.warnings) {
         ul.append(node('li', warning));
       }
-      warningsBox.replaceChildren(node('strong', 'Merknader før bokføring'), ul);
+      warningsBox.replaceChildren(
+        node('strong', t('Merknader før bokføring', 'Notes before posting')),
+        ul,
+      );
       show(warningsBox, true);
     } else {
       warningsBox.replaceChildren();
@@ -2108,7 +2500,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const tr = node('tr');
       const gainNum = Number(item.unrealized_gain);
       const lossNum = Number(item.unrealized_loss);
-      const diffCell = node('td', '0,00 kr', 'num');
+      const diffCell = node('td', kroner('0.00'), 'num');
       if (gainNum > 0) {
         diffCell.textContent = `+${kroner(item.unrealized_gain)} (8060)`;
         diffCell.classList.add('fx-gain-text');
@@ -2117,7 +2509,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         diffCell.classList.add('fx-loss-text');
       }
       tr.append(
-        node('td', revaluationKindLabel(item.kind)),
+        node('td', translateText(revaluationKindLabel(item.kind))),
         node('td', `${item.document_number} (${isoDate(item.document_date)})`),
         node('td', item.party_name),
         node('td', formatCurrencyAmount(item.open_foreign_amount, item.currency), 'num'),
@@ -2134,7 +2526,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const lineRows: HTMLElement[] = [];
     if (preview.lines.length === 0) {
       const tr = node('tr');
-      const td = node('td', 'Ingen urealisert kursdifferanse å bokføre per valgt dato.', 'muted');
+      const td = node(
+        'td',
+        t(
+          'Ingen urealisert kursdifferanse å bokføre per valgt dato.',
+          'No unrealised currency difference to post as of the selected date.',
+        ),
+        'muted',
+      );
       td.colSpan = 5;
       tr.append(td);
       lineRows.push(tr);
@@ -2158,38 +2557,79 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#reval-post-wrap'), mayWrite() && preview.lines.length > 0);
   }
 
+  function hasActiveListFilters(): boolean {
+    return Boolean(
+      invoiceSearchInput.value.trim() || invoiceFromInput.value || invoiceToInput.value,
+    );
+  }
+
   async function refreshList(): Promise<void> {
     const selectedParty = supplierFilter.value ? Number(supplierFilter.value) : null;
+    const sok = invoiceSearchInput.value.trim() || null;
+    const fra = invoiceFromInput.value || null;
+    const til = invoiceToInput.value || null;
+    const filtered = Boolean(sok || fra || til);
+    show(invoiceFilterResetBtn, filtered);
+    const reqSeq = ++listRequestSeq;
     try {
       const [data, openData, approvalItems, prepData] = await Promise.all([
-        listSupplierInvoicesFx(selskap.id, activeFilter, selectedParty),
+        listSupplierInvoicesFx(selskap.id, activeFilter, selectedParty, { fra, til, sok }),
         listSupplierInvoicesFx(selskap.id, 'ubetalt', null),
         listAttesteringRequests(selskap.id, { document_kind: 'leverandorfaktura' }),
         listSupplierPrepayments(selskap.id, selectedParty),
       ]);
+      if (reqSeq !== listRequestSeq) return;
       openInvoicesCache = openData.items;
       approvalsByInvoice = latestRequestByDocument(approvalItems, 'leverandorfaktura');
       el('#summary-unpaid-total').textContent = kroner(data.unpaid_total);
       el('#summary-unpaid-count').textContent =
-        `${data.unpaid_count} ${data.unpaid_count === 1 ? 'åpen faktura' : 'åpne fakturaer'}`;
+        data.unpaid_count === 1
+          ? t('1 åpen faktura', '1 open invoice')
+          : t(`${data.unpaid_count} åpne fakturaer`, `${data.unpaid_count} open invoices`);
       el('#summary-overdue-total').textContent = kroner(data.overdue_total);
       el('#summary-overdue-count').textContent =
-        `${data.overdue_count} ${data.overdue_count === 1 ? 'forfalt faktura' : 'forfalte fakturaer'}`;
+        data.overdue_count === 1
+          ? t('1 forfalt faktura', '1 overdue invoice')
+          : t(`${data.overdue_count} forfalte fakturaer`, `${data.overdue_count} overdue invoices`);
       el('#summary-prepayment-total').textContent = kroner(prepData.open_total);
       el('#summary-prepayment-count').textContent =
-        `${prepData.open_count} ${prepData.open_count === 1 ? 'åpent forskudd' : 'åpne forskudd'}`;
+        prepData.open_count === 1
+          ? t('1 åpent forskudd', '1 open prepayment')
+          : t(`${prepData.open_count} åpne forskudd`, `${prepData.open_count} open prepayments`);
 
       const host = el('#invoice-list');
+      visibleInvoicesCache = data.items;
+      const eligibleIds = new Set(
+        data.items
+          .filter((inv) => canPaySupplierInvoice(inv) && !inv.is_credit_note)
+          .map((inv) => inv.id),
+      );
+      for (const id of [...selectedPsd2InvoiceIds]) {
+        if (!eligibleIds.has(id)) selectedPsd2InvoiceIds.delete(id);
+      }
       host.replaceChildren(...data.items.map(renderInvoiceCard));
+      el('#invoice-empty-text').textContent = hasActiveListFilters()
+        ? t(
+            'Ingen leverandørfakturaer passer med valgt filter.',
+            'No supplier invoices match the selected filter.',
+          )
+        : t(
+            'Ingen leverandørfakturaer å vise i denne visningen.',
+            'No supplier invoices to display in this view.',
+          );
       show(el('#invoice-empty'), data.items.length === 0);
+      updatePsd2SelectionBar();
 
       const prepHost = el('#prepayment-list');
       prepHost.replaceChildren(...prepData.items.map(renderPrepaymentCard));
       show(el('#prepayment-empty'), prepData.items.length === 0);
     } catch (error: unknown) {
+      if (reqSeq !== listRequestSeq) return;
       setStatus(
         listStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet leverandørfakturaene.',
+        error instanceof ApiError
+          ? error.message
+          : t('Vi fikk ikke hentet leverandørfakturaene.', 'Could not load the supplier invoices.'),
       );
     }
   }
@@ -2200,7 +2640,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(formCard, canOpen);
     const toggleBtn = el<HTMLButtonElement>('#toggle-form-btn');
     toggleBtn.setAttribute('aria-expanded', String(canOpen));
-    toggleBtn.textContent = canOpen ? 'Skjul skjema' : '+ Registrer leverandørfaktura';
+    toggleBtn.textContent = canOpen
+      ? t('Skjul skjema', 'Hide form')
+      : t('+ Registrer leverandørfaktura', '+ Record supplier invoice');
     toggleBtn.classList.toggle('btn-primary', !canOpen);
     toggleBtn.classList.toggle('btn-ghost', canOpen);
     if (canOpen && scroll) {
@@ -2215,6 +2657,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     });
     el<HTMLButtonElement>('#close-form-btn').addEventListener('click', () => {
       setFormOpen(false);
+    });
+    el<HTMLButtonElement>('#psd2-pay-selected-btn').addEventListener('click', () => {
+      if (!canPayViaPsd2()) return;
+      const chosen = visibleInvoicesCache.filter(
+        (inv) =>
+          selectedPsd2InvoiceIds.has(inv.id) && canPaySupplierInvoice(inv) && !inv.is_credit_note,
+      );
+      if (chosen.length === 0) return;
+      openPsd2PayDialog(
+        {
+          kind: 'supplier_invoices',
+          companyId: selskap.id,
+          invoices: chosen.map(toPsd2InvoiceSummary),
+          onInitiated: () => {
+            selectedPsd2InvoiceIds.clear();
+            for (const cb of document.querySelectorAll<HTMLInputElement>('.inv-select-cb')) {
+              cb.checked = false;
+            }
+            updatePsd2SelectionBar();
+          },
+        },
+        psd2Readiness,
+      );
+    });
+    el<HTMLButtonElement>('#psd2-clear-selected-btn').addEventListener('click', () => {
+      selectedPsd2InvoiceIds.clear();
+      for (const cb of document.querySelectorAll<HTMLInputElement>('.inv-select-cb')) {
+        cb.checked = false;
+      }
+      updatePsd2SelectionBar();
     });
     creditNoteCheck.addEventListener('change', updateCreditNoteMode);
     el<HTMLButtonElement>('#add-line-btn').addEventListener('click', addLineRow);
@@ -2244,7 +2716,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const name = el<HTMLInputElement>('#quick-supplier-name').value.trim();
       const orgnrRaw = el<HTMLInputElement>('#quick-supplier-orgnr').value.replace(/\s+/g, '');
       if (!name) {
-        setStatus(quickStatus, 'Skriv inn navnet på leverandøren.');
+        setStatus(
+          quickStatus,
+          t('Skriv inn navnet på leverandøren.', 'Enter the name of the supplier.'),
+        );
         return;
       }
       const saveBtn = el<HTMLButtonElement>('#quick-supplier-save');
@@ -2265,7 +2740,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         .catch((error: unknown) => {
           setStatus(
             quickStatus,
-            error instanceof ApiError ? error.message : 'Vi fikk ikke opprettet leverandøren.',
+            error instanceof ApiError
+              ? error.message
+              : t('Vi fikk ikke opprettet leverandøren.', 'Could not create the supplier.'),
           );
         })
         .finally(() => {
@@ -2284,11 +2761,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const invoiceDate = el<HTMLInputElement>('#invoice-date').value;
       const dueDate = el<HTMLInputElement>('#due-date').value;
       if (!partyRaw) {
-        setStatus(formStatus, 'Velg en leverandør før du registrerer fakturaen.');
+        setStatus(
+          formStatus,
+          t(
+            'Velg en leverandør før du registrerer fakturaen.',
+            'Select a supplier before recording the invoice.',
+          ),
+        );
         return;
       }
       if (!invoiceNumber || !invoiceDate || !dueDate) {
-        setStatus(formStatus, 'Fyll ut fakturanummer, fakturadato og forfallsdato.');
+        setStatus(
+          formStatus,
+          t(
+            'Fyll ut fakturanummer, fakturadato og forfallsdato.',
+            'Fill in invoice number, invoice date, and due date.',
+          ),
+        );
         return;
       }
 
@@ -2300,7 +2789,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           row.querySelector<HTMLInputElement>('.line-amount')?.value.trim().replace(/\s+/g, '').replace(',', '.') ?? '';
         const lineDesc = row.querySelector<HTMLInputElement>('.line-desc')?.value.trim() || null;
         if (!typeCode || !rawAmount) {
-          setStatus(formStatus, 'Hver linje må ha både kostnadskategori og beløp.');
+          setStatus(
+            formStatus,
+            t(
+              'Hver linje må ha både kostnadskategori og beløp.',
+              'Each line must have both an expense category and an amount.',
+            ),
+          );
           return;
         }
         linePayloads.push({
@@ -2311,7 +2806,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
       }
       if (linePayloads.length === 0) {
-        setStatus(formStatus, 'Legg til minst en kostnadslinje.');
+        setStatus(
+          formStatus,
+          t('Legg til minst en kostnadslinje.', 'Add at least one expense line.'),
+        );
         return;
       }
 
@@ -2345,11 +2843,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           resetForm();
           const fxNote =
             created.currency !== 'NOK'
-              ? ` (${formatCurrencyAmount(created.gross_amount, created.currency)} = ${kroner(created.nok_gross_total)}, kurs ${formatExchangeRate(created.exchange_rate)})`
+              ? t(
+                  ` (${formatCurrencyAmount(created.gross_amount, created.currency)} = ${kroner(created.nok_gross_total)}, kurs ${formatExchangeRate(created.exchange_rate)})`,
+                  ` (${formatCurrencyAmount(created.gross_amount, created.currency)} = ${kroner(created.nok_gross_total)}, rate ${formatExchangeRate(created.exchange_rate)})`,
+                )
               : '';
           setStatus(
             formStatus,
-            `Registrerte ${created.is_credit_note ? 'leverandørkreditnota' : 'leverandørfaktura'} nr. ${created.invoice_number}${fxNote} (bilag ${created.voucher_no}).`,
+            created.is_credit_note
+              ? t(
+                  `Registrerte leverandørkreditnota nr. ${created.invoice_number}${fxNote} (bilag ${created.voucher_no}).`,
+                  `Recorded supplier credit note no. ${created.invoice_number}${fxNote} (voucher ${created.voucher_no}).`,
+                )
+              : t(
+                  `Registrerte leverandørfaktura nr. ${created.invoice_number}${fxNote} (bilag ${created.voucher_no}).`,
+                  `Recorded supplier invoice no. ${created.invoice_number}${fxNote} (voucher ${created.voucher_no}).`,
+                ),
             'ok',
           );
           await refreshList();
@@ -2359,7 +2868,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             formStatus,
             error instanceof ApiError
               ? error.message
-              : 'Vi fikk ikke registrert leverandørfakturaen.',
+              : t('Vi fikk ikke registrert leverandørfakturaen.', 'Could not record the supplier invoice.'),
           );
         })
         .finally(() => {
@@ -2382,6 +2891,50 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       void refreshList();
     });
 
+    invoiceSearchInput.addEventListener('input', () => {
+      if (searchTimer !== null) window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(() => {
+        searchTimer = null;
+        clearStatus(listStatus);
+        void refreshList();
+      }, 250);
+    });
+    invoiceSearchInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (searchTimer !== null) {
+          window.clearTimeout(searchTimer);
+          searchTimer = null;
+        }
+        clearStatus(listStatus);
+        void refreshList();
+      }
+    });
+    invoiceFromInput.addEventListener('change', () => {
+      clearStatus(listStatus);
+      void refreshList();
+    });
+    invoiceToInput.addEventListener('change', () => {
+      clearStatus(listStatus);
+      void refreshList();
+    });
+    invoiceFilterResetBtn.addEventListener('click', () => {
+      invoiceSearchInput.value = '';
+      invoiceFromInput.value = '';
+      invoiceToInput.value = '';
+      clearStatus(listStatus);
+      void refreshList();
+    });
+
+    document.addEventListener(LANG_EVENT, () => {
+      if (!selskap) return;
+      syncCurrencyMode();
+      updatePsd2SelectionBar();
+      for (const row of linesContainer.querySelectorAll('.line-row')) {
+        syncLineReverseHint(row);
+      }
+    });
+
     const prepForm = el<HTMLFormElement>('#prepayment-form');
     const prepSubmit = el<HTMLButtonElement>('#prep-submit-btn');
     prepForm.addEventListener('submit', (event) => {
@@ -2394,7 +2947,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         .replace(/\s+/g, '')
         .replace(',', '.');
       if (!partyRaw || !paymentDate || !rawAmount) {
-        setStatus(prepFormStatus, 'Velg leverandør og oppgi både betalingsdato og beløp.');
+        setStatus(
+          prepFormStatus,
+          t(
+            'Velg leverandør og oppgi både betalingsdato og beløp.',
+            'Select a supplier and enter both payment date and amount.',
+          ),
+        );
         return;
       }
       prepSubmit.disabled = true;
@@ -2413,7 +2972,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           el<HTMLInputElement>('#prep-bank').value = '1920';
           setStatus(
             prepFormStatus,
-            `Registrerte forskuddsbetaling på ${kroner(created.amount)} til ${created.supplier_name} (bilag ${created.voucher_no}).`,
+            t(
+              `Registrerte forskuddsbetaling på ${kroner(created.amount)} til ${created.supplier_name} (bilag ${created.voucher_no}).`,
+              `Recorded prepayment of ${kroner(created.amount)} to ${created.supplier_name} (voucher ${created.voucher_no}).`,
+            ),
             'ok',
           );
           await refreshList();
@@ -2423,7 +2985,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             prepFormStatus,
             error instanceof ApiError
               ? error.message
-              : 'Vi fikk ikke registrert forskuddsbetalingen.',
+              : t('Vi fikk ikke registrert forskuddsbetalingen.', 'Could not record the prepayment.'),
           );
         })
         .finally(() => {
@@ -2437,7 +2999,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     revalPreviewBtn.addEventListener('click', () => {
       const asOf = el<HTMLInputElement>('#reval-date').value;
       if (!asOf) {
-        setStatus(revalStatus, 'Velg en balansedato før du forhåndsviser valutavurderingen.');
+        setStatus(
+          revalStatus,
+          t(
+            'Velg en balansedato før du forhåndsviser valutavurderingen.',
+            'Select a balance sheet date before previewing the currency revaluation.',
+          ),
+        );
         return;
       }
       clearStatus(revalStatus);
@@ -2452,7 +3020,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             revalStatus,
             error instanceof ApiError
               ? error.message
-              : 'Vi fikk ikke beregnet valutavurderingen.',
+              : t('Vi fikk ikke beregnet valutavurderingen.', 'Could not calculate the currency revaluation.'),
           );
         })
         .finally(() => {
@@ -2491,12 +3059,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         description: desc,
       })
         .then((booked) => {
-          el('#reval-receipt-title').textContent =
-            `Valutavurdering bokført som bilag ${booked.voucher_no} (${isoDate(booked.as_of_date)})`;
-          el('#reval-receipt-meta').textContent =
-            `Gevinst 8060: ${kroner(booked.total_unrealized_gain)} · ` +
-            `Tap 8160: ${kroner(booked.total_unrealized_loss)} · ` +
-            `Sum bilag: ${kroner(booked.total_debit)}`;
+          el('#reval-receipt-title').textContent = t(
+            `Valutavurdering bokført som bilag ${booked.voucher_no} (${isoDate(booked.as_of_date)})`,
+            `Currency revaluation posted as voucher ${booked.voucher_no} (${isoDate(booked.as_of_date)})`,
+          );
+          el('#reval-receipt-meta').textContent = t(
+            `Gevinst 8060: ${kroner(booked.total_unrealized_gain)} · Tap 8160: ${kroner(booked.total_unrealized_loss)} · Sum bilag: ${kroner(booked.total_debit)}`,
+            `Gain 8060: ${kroner(booked.total_unrealized_gain)} · Loss 8160: ${kroner(booked.total_unrealized_loss)} · Voucher total: ${kroner(booked.total_debit)}`,
+          );
           const link = el<HTMLAnchorElement>('#reval-receipt-link');
           link.href = `/bilag/?q=${encodeURIComponent(booked.voucher_no)}`;
           show(el('#reval-receipt'), true);
@@ -2509,7 +3079,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             revalStatus,
             error instanceof ApiError
               ? error.message
-              : 'Vi fikk ikke bokført valutavurderingen.',
+              : t('Vi fikk ikke bokført valutavurderingen.', 'Could not post the currency revaluation.'),
           );
         })
         .finally(() => {
@@ -2535,11 +3105,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       selskap = current;
       el('#orgnr').textContent = `${selskap.name} · ${companyOrgnrLabel(selskap.orgnr)}`;
 
-      const [cat, allParties] = await Promise.all([
+      const [cat, allParties, readiness] = await Promise.all([
         getCompanyCatalogue(selskap.id),
         listParties(selskap.id),
+        mayManage()
+          ? loadPsd2PaymentReadiness(selskap.id)
+          : Promise.resolve<Psd2PaymentReadiness>({
+              ready: false,
+              accounts: [],
+              defaultAccountId: null,
+            }),
       ]);
       catalogue = cat;
+      psd2Readiness = readiness;
       suppliers = allParties
         .filter((p) => p.party_type === 'leverandor')
         .sort((a, b) => a.name.localeCompare(b.name, 'nb'));
@@ -2572,10 +3150,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (wantsNew && mayWrite()) {
         el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
+      void handlePsd2PaymentReturn(selskap.id, {
+        canWrite: mayWrite(),
+        onBooked: async () => {
+          await refreshList();
+        },
+      });
     } catch (error: unknown) {
       setStatus(
         pageStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke lastet siden.',
+        error instanceof ApiError
+          ? error.message
+          : t('Vi fikk ikke lastet siden.', 'Could not load the page.'),
       );
     } finally {
       show(el('#loading'), false);

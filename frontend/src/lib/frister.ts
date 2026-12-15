@@ -74,23 +74,58 @@ export function distance(deadline: string, today: string): string {
   return days > 0 ? `om ${days} dager` : `${-days} dager siden`;
 }
 
-/** Where in Myntos the row is done, or null when it is done somewhere else. */
+/**
+ * Where in Myntos the row is done, or null when it is done somewhere else.
+ *
+ * Deep-links straight to the period or year the deadline is about whenever the
+ * destination page understands a hash or query parameter, so pressing a row on
+ * `/` or `/frister/` opens the exact filing rather than only the landing view.
+ */
 export function placeFor(frist: Frist): { href: string; text: string } | null {
-  if (frist.kind === 'mva_melding') return { href: '/mva/', text: 'Til mva-meldingen' };
+  const hasYear = Number.isInteger(frist.year) && frist.year >= 2000 && frist.year <= 2100;
+  if (frist.kind === 'mva_melding') {
+    let href = '/mva/';
+    if (hasYear && frist.termin !== null && Number.isInteger(frist.termin) && frist.termin >= 1) {
+      const naering =
+        frist.naering !== null && /^[a-z]+$/.test(frist.naering) ? `${frist.naering}-` : '';
+      href = `/mva/#${naering}${frist.year}-${frist.termin}`;
+    }
+    return { href, text: 'Til mva-meldingen' };
+  }
   if (frist.kind === 'a_melding' && frist.files_from_myntos) {
-    return { href: '/amelding/', text: 'Til a-meldingen' };
+    const href =
+      hasYear &&
+      frist.termin !== null &&
+      Number.isInteger(frist.termin) &&
+      frist.termin >= 1 &&
+      frist.termin <= 12
+        ? `/amelding/#${frist.year}-${frist.termin}`
+        : '/amelding/';
+    return { href, text: 'Til a-meldingen' };
   }
   if (frist.kind === 'sammenstillingsoppgave' && frist.files_from_myntos) {
-    return { href: '/amelding/#sammenstilling', text: 'Til sammenstillingsoppgaven' };
+    const href = hasYear
+      ? `/amelding/?aar=${frist.year}#sammenstilling`
+      : '/amelding/#sammenstilling';
+    return { href, text: 'Til sammenstillingsoppgaven' };
   }
   if (frist.kind === 'skattemelding' && frist.files_from_myntos) {
-    return { href: '/skattemelding/', text: 'Til skattemeldingen' };
+    return {
+      href: hasYear ? `/skattemelding/#${frist.year}` : '/skattemelding/',
+      text: 'Til skattemeldingen',
+    };
   }
   if (frist.kind === 'aksjonaerregisteroppgave' && frist.files_from_myntos) {
-    return { href: '/aksjonaer/', text: 'Til aksjonærregisteroppgaven' };
+    return {
+      href: hasYear ? `/aksjonaer/#${frist.year}` : '/aksjonaer/',
+      text: 'Til aksjonærregisteroppgaven',
+    };
   }
   if (frist.kind === 'arsregnskap' && frist.files_from_myntos) {
-    return { href: '/aarsregnskap/', text: 'Til årsregnskapet' };
+    return {
+      href: hasYear ? `/aarsregnskap/#${frist.year}` : '/aarsregnskap/',
+      text: 'Til årsregnskapet',
+    };
   }
   return null;
 }

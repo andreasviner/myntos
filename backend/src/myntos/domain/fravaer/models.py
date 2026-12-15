@@ -63,15 +63,28 @@ class InntektsmeldingYtelse(enum.StrEnum):
     FORELDREPENGER = "foreldrepenger"
     SVANGERSKAPSPENGER = "svangerskapspenger"
     PLEIEPENGER = "pleiepenger"
+    PLEIEPENGER_LIVETS_SLUTTFASE = "pleiepenger_livets_sluttfase"
+    OPPLAERINGSPENGER = "opplaeringspenger"
     OMSORGSPENGER = "omsorgspenger"
 
 
 class InntektsmeldingStatus(enum.StrEnum):
-    """Draft lifecycle for NAV Inntektsmelding before/after manual Altinn/NAV upload."""
+    """Lifecycle status for NAV Inntektsmelding (manual export or live NAV LPS API)."""
 
     UTKAST = "utkast"
     KLAR = "klar"
     SENDT_MANUELT = "sendt_manuelt"
+    SENDT_NAV = "sendt_nav"
+    GODKJENT_NAV = "godkjent_nav"
+    AVVIST_NAV = "avvist_nav"
+
+
+class NavApiFamily(enum.StrEnum):
+    """Which of NAV's three LPS Inntektsmelding APIs owns a request or submission."""
+
+    SYKEPENGER = "sykepenger"
+    FORELDREPENGER = "foreldrepenger"
+    SIF = "sif"
 
 
 class VacationEntitlement(Base):
@@ -192,16 +205,20 @@ class AbsenceRecord(Base):
 
 
 class InntektsmeldingDraft(Base):
-    """Structured NAV Inntektsmelding draft (folketrygdloven § 8-28) for XML/PDF export."""
+    """Structured NAV Inntektsmelding draft (folketrygdloven § 8-28) for XML/PDF or NAV LPS."""
 
     __tablename__ = "inntektsmelding_draft"
     __table_args__ = (
         CheckConstraint(
             "ytelse IN ('sykepenger', 'foreldrepenger', 'svangerskapspenger', "
-            "'pleiepenger', 'omsorgspenger')",
+            "'pleiepenger', 'pleiepenger_livets_sluttfase', 'opplaeringspenger', 'omsorgspenger')",
             name="ytelse",
         ),
-        CheckConstraint("status IN ('utkast', 'klar', 'sendt_manuelt')", name="status"),
+        CheckConstraint(
+            "status IN ('utkast', 'klar', 'sendt_manuelt', 'sendt_nav', "
+            "'godkjent_nav', 'avvist_nav')",
+            name="status",
+        ),
         CheckConstraint("calculated_monthly_income >= 0", name="calc_income"),
         CheckConstraint(
             "overridden_monthly_income IS NULL OR overridden_monthly_income >= 0",
@@ -214,8 +231,18 @@ class InntektsmeldingDraft(Base):
             "OR employer_period_end >= employer_period_start",
             name="emp_period",
         ),
+        CheckConstraint("aarsak_innsending IN ('Ny', 'Endring')", name="aarsak"),
+        CheckConstraint(
+            "nav_ytelse_api IS NULL OR nav_ytelse_api IN ('sykepenger', 'foreldrepenger', 'sif')",
+            name="nav_api",
+        ),
+        CheckConstraint(
+            "nav_ainntekt_avg IS NULL OR nav_ainntekt_avg >= 0",
+            name="ainntekt",
+        ),
         Index("ix_im_draft_company_created", "company_id", "created_at"),
         Index("ix_im_draft_company_employee", "company_id", "employee_id"),
+        Index("ix_im_draft_company_nav_ref", "company_id", "nav_forespoersel_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -231,7 +258,7 @@ class InntektsmeldingDraft(Base):
         ForeignKey("absence_record.id", ondelete="SET NULL", name="fk_im_draft_absence"),
         nullable=True,
     )
-    ytelse: Mapped[str] = mapped_column(String(24), nullable=False)
+    ytelse: Mapped[str] = mapped_column(String(32), nullable=False)
     first_absence_day: Mapped[date] = mapped_column(Date, nullable=False)
     employer_period_start: Mapped[date | None] = mapped_column(Date, nullable=True)
     employer_period_end: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -252,6 +279,39 @@ class InntektsmeldingDraft(Base):
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default=InntektsmeldingStatus.UTKAST.value
     )
+    nav_forespoersel_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    nav_innsending_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    nav_ytelse_api: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    nav_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    nav_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    nav_error_message: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="inntektsmelding_draft.nav_error_message"), nullable=True
+    )
+    contact_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    contact_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    aarsak_innsending: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="Ny", server_default="Ny"
+    )
+    endring_aarsaker_json: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="inntektsmelding_draft.endring_aarsaker_json"), nullable=True
+    )
+    naturalytelser_json: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="inntektsmelding_draft.naturalytelser_json"), nullable=True
+    )
+    refusjon_endringer_json: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="inntektsmelding_draft.refusjon_endringer_json"), nullable=True
+    )
+    submitted_to_nav_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    submitted_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_im_draft_submitted_by"),
+        nullable=True,
+    )
+    nav_status_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    nav_ainntekt_avg: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     created_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL", name="fk_im_draft_created_by"),
         nullable=True,
@@ -261,4 +321,146 @@ class InntektsmeldingDraft(Base):
     )
 
     employee: Mapped[Employee] = relationship()
+    absence_record: Mapped[AbsenceRecord | None] = relationship()
+
+
+class NavForespoersel(Base):
+    """Synced NAV request (forespørsel) for an employer Inntektsmelding.
+
+    Never stores plaintext fødselsnummer: incoming national IDs are matched to
+    ``Employee.fnr_hmac`` using keyed per-company HMAC-SHA256 and displayed
+    only via ``fnr_masked``.
+    """
+
+    __tablename__ = "nav_forespoersel"
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id",
+            "api_family",
+            "nav_forespoersel_id",
+            name="uq_nav_foresp_company_ref",
+        ),
+        CheckConstraint(
+            "api_family IN ('sykepenger', 'foreldrepenger', 'sif')",
+            name="api_family",
+        ),
+        Index("ix_nav_foresp_company_status", "company_id", "status"),
+        Index("ix_nav_foresp_company_emp", "company_id", "employee_id"),
+        Index("ix_nav_foresp_company_api_lope", "company_id", "api_family", "nav_loepenr"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_nav_foresp_company"),
+        nullable=False,
+    )
+    employee_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employee.id", ondelete="SET NULL", name="fk_nav_foresp_employee"),
+        nullable=True,
+    )
+    api_family: Mapped[str] = mapped_column(String(20), nullable=False)
+    nav_forespoersel_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    nav_loepenr: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    underenhet_orgnr: Mapped[str] = mapped_column(String(9), nullable=False)
+    fnr_hmac: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    fnr_masked: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="****** *****", server_default="****** *****"
+    )
+    ytelse: Mapped[str] = mapped_column(String(32), nullable=False)
+    nav_ytelse_raw: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    forespoersel_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    first_absence_day: Mapped[date | None] = mapped_column(Date, nullable=True)
+    inntektsdato: Mapped[date | None] = mapped_column(Date, nullable=True)
+    periods_json: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="nav_forespoersel.periods_json"), nullable=True
+    )
+    egenmeldinger_json: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="nav_forespoersel.egenmeldinger_json"), nullable=True
+    )
+    nav_inntektsmelding_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    draft_id: Mapped[int | None] = mapped_column(
+        ForeignKey("inntektsmelding_draft.id", ondelete="SET NULL", name="fk_nav_foresp_draft"),
+        nullable=True,
+    )
+    nav_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    synced_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    employee: Mapped[Employee | None] = relationship()
+    draft: Mapped[InntektsmeldingDraft | None] = relationship()
+
+
+class NavSykmelding(Base):
+    """Synced digital sick note (sykmelding) fetched from NAV Sykepenger LPS API.
+
+    Never stores plaintext fødselsnummer: matched via keyed ``fnr_hmac`` and
+    displayed via ``fnr_masked``. Sensitive text fields (``employee_name``,
+    ``periods_json``, ``egenmeldinger_json``, ``followup_note``) are encrypted
+    at rest via ``EncryptedText``.
+    """
+
+    __tablename__ = "nav_sykmelding"
+    __table_args__ = (
+        UniqueConstraint("company_id", "nav_sykmelding_id", name="uq_nav_sykm_company_ref"),
+        CheckConstraint("end_date >= start_date", name="date_order"),
+        CheckConstraint("degree_percent > 0 AND degree_percent <= 100", name="degree_pct"),
+        Index("ix_nav_sykm_company_dates", "company_id", "start_date", "end_date"),
+        Index("ix_nav_sykm_company_emp", "company_id", "employee_id"),
+        Index("ix_nav_sykm_company_lope", "company_id", "nav_loepenr"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_nav_sykm_company"),
+        nullable=False,
+    )
+    employee_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employee.id", ondelete="SET NULL", name="fk_nav_sykm_employee"),
+        nullable=True,
+    )
+    absence_record_id: Mapped[int | None] = mapped_column(
+        ForeignKey("absence_record.id", ondelete="SET NULL", name="fk_nav_sykm_absence"),
+        nullable=True,
+    )
+    nav_sykmelding_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    nav_loepenr: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    underenhet_orgnr: Mapped[str] = mapped_column(String(9), nullable=False)
+    fnr_hmac: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    fnr_masked: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="****** *****", server_default="****** *****"
+    )
+    employee_name: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="nav_sykmelding.employee_name"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="SENDT", server_default="SENDT"
+    )
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    degree_percent: Mapped[Decimal] = mapped_column(
+        Numeric(5, 2), nullable=False, default=Decimal("100.00"), server_default="100.00"
+    )
+    periods_json: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="nav_sykmelding.periods_json"), nullable=True
+    )
+    egenmeldinger_json: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="nav_sykmelding.egenmeldinger_json"), nullable=True
+    )
+    followup_note: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="nav_sykmelding.followup_note"), nullable=True
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    synced_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    employee: Mapped[Employee | None] = relationship()
     absence_record: Mapped[AbsenceRecord | None] = relationship()

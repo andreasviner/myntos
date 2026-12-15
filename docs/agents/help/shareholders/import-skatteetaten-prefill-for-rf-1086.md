@@ -35,19 +35,23 @@ directly from Skatteetaten as opening balances (`01.01`) for the current year.
 
 1. Open `https://myntos.no/aksjonaer/` and select the income year you want to
    populate using `‹` and `›`.
-2. Under «Hent fra registre eller fil» inside «Aksjekapital og aksjeklasser»,
-   click «Hent fra fjorårets oppgave». (For companies incorporated in the
-   selected income year, this button is automatically disabled because
-   Skatteetaten has no prior-year RF-1086 on file.)
-3. Wait while Myntos fetches last year's statement («Henter fjorårets
+2. If the company existed in the prior year, has an approved Altinn 3 system
+   user, and has no shareholders or events recorded yet, Myntos fetches last
+   year's statement from Skatteetaten automatically when the page opens.
+3. To trigger or repeat the import manually at any time, expand «Hent eller
+   importer opplysninger» at the bottom of the page and click «Hent fra
+   fjorårets oppgave». (For companies incorporated in the selected income year,
+   this button is automatically disabled because Skatteetaten has no prior-year
+   RF-1086 on file.)
+4. Wait while Myntos fetches last year's statement («Henter fjorårets
    aksjonærregisteroppgave fra Skatteetaten …»).
-4. Review the imported opening balances (`01.01`) under «Aksjekapital og
-   aksjeklasser» and every row under «Aksjeeierbok» (names, identifiers, share
-   counts, and ownership percentages).
-5. Check whether any shareholder is missing an address or Norwegian personal ID
+5. Review the imported summary figures at the top of the page (or expand
+   «Aksjeklasser og inngående kapital») and every row under «Aksjeeierbok»
+   (names, identifiers, share counts, and ownership percentages).
+6. Check whether any shareholder is missing an address or Norwegian personal ID
    (`fødselsnummer`) required for filing, and fill in missing fields if prompted
    by the validation banner at the top of the page.
-6. Record any ownership or capital events that occurred during the year under
+7. Record any ownership or capital events that occurred during the year under
    «Hendelser i året».
 
 ## If something stops them

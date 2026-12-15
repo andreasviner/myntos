@@ -499,12 +499,13 @@ _SEARCH_PAGE = 100
 _SEARCH_MAX_CHARS = 180
 
 
-async def search_by_name(name: str) -> list[RegisteredUnit]:
+async def search_by_name(name: str, *, limit: int = _SEARCH_PAGE) -> list[RegisteredUnit]:
     """The register's best matches for ``name``, hovedenheter only, best first.
 
     A ranked search rather than a lookup: most of what comes back only shares a
     word with ``name``, and deciding which entry, if any, *is* that name belongs
-    to the caller (such as an invoice-drafting plugin matching register hits).
+    to the caller (such as an invoice-drafting plugin matching register hits, or
+    a customer picker typeahead).
 
     Hovedenheter only. An invoice is to the legal entity, and its branches are
     often registered under its name, so including them would turn every company
@@ -512,8 +513,9 @@ async def search_by_name(name: str) -> list[RegisteredUnit]:
     """
     if len(name) > _SEARCH_MAX_CHARS:
         return []
+    size = max(1, min(limit, _SEARCH_PAGE))
     base = get_settings().brreg_api_base_url.rstrip("/")
-    url = httpx.URL(f"{base}/enheter", params={"navn": name, "size": _SEARCH_PAGE})
+    url = httpx.URL(f"{base}/enheter", params={"navn": name, "size": size})
     async with _client() as http:
         payload = await _fetch(http, str(url))
     embedded = (payload or {}).get("_embedded")

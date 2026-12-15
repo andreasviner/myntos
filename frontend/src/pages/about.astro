@@ -37,7 +37,7 @@ const capabilities = [
   },
   {
     title: 'Bank & reporting',
-    text: 'Import bank statements (camt.053), export payment batches (pain.001), track trends in Analyse, maintain fixed assets and close the year.',
+    text: 'Connect Norwegian banks directly via Open Banking / PSD2 (ZTL Payment, included on paid plans) or import camt.053 statements and export pain.001 batches at 0 NOK; track trends in Analyse, maintain fixed assets and close the year.',
   },
   {
     title: 'Multi-user & accountants',
@@ -97,8 +97,8 @@ const schema = [
         }
       </div>
       <p class="cap-note">
-        Not built yet: a direct bank connection (bank statements are uploaded as camt.053 files and
-        payment files are exported as pain.001). See the full list at the end of
+        Not built yet: B2C eFaktura 2.0, AvtaleGiro, postal letter dispatch, and pre-built
+        third-party webshop/POS connectors. See the full list at the end of
         <a href="/funksjoner/#ikke-enna" lang="nb">Funksjoner</a>.
       </p>
     </section>
@@ -119,11 +119,14 @@ const schema = [
         <p class="eyebrow">Pricing</p>
         <h2>What it costs</h2>
         <p>
-          The bookkeeping software costs nothing and will stay free for good, including statutory
-          filings to Altinn/Skatteetaten and the built-in AI level «Lite». The only optional paid
-          offering is a monthly AI plan (<a href="/planer/" lang="nb">KI-planer</a>) for larger EU
-          models, including closed-weights «Ultra» on KI Pro and KI Ekspert. We never sell or share
-          your books or train models on them. Full details on <a href="/priser/" lang="nb">Priser</a>.
+          The bookkeeping software costs nothing and will stay free for good, including 100% free
+          Peppol EHF sending and receiving (no EHF limit), statutory filings to
+          Altinn/Skatteetaten, file-based bank reconciliation (camt.053 / OCR / pain.001), and the
+          built-in AI level «Lite». Optional monthly plans (<a href="/planer/" lang="nb">KI-planer</a>)
+          add larger EU models (including closed-weights «Ultra» on KI Pro and KI Ekspert) and live
+          PSD2 bank integration via ZTL Payment (which carries a recurring aggregator fee per
+          connected company). We never sell or share your books or train models on them. Full
+          details on <a href="/priser/" lang="nb">Priser</a>.
         </p>
       </section>
     </div>
@@ -187,8 +190,8 @@ const schema = [
     </div>
 
     <p class="card-hint back-link">
-      <a class="btn btn-primary btn-small" href="/?lang=en">Open Myntos in English →</a>
-      <a href="/?lang=nb" lang="nb">Til den norske forsiden</a>
+      <a class="btn btn-primary btn-small" href="/?forside=1&lang=en">Open Myntos in English →</a>
+      <a href="/?forside=1&lang=nb" lang="nb">Til den norske forsiden</a>
     </p>
   </div>
 </BaseLayout>

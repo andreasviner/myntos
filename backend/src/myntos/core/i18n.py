@@ -87,20 +87,28 @@ def parse_accept_language(header: str | None) -> Language | None:
     return candidates[0][2]
 
 
+def _clamp_supported(lang: Language) -> Language:
+    """Restrict ``lang`` to the active deployment brand's supported languages."""
+    from myntos.ext import brand
+
+    supported = brand().supported_languages
+    return lang if lang in supported else DEFAULT_LANGUAGE
+
+
 def resolve_request_language(request: Request) -> tuple[Language, bool]:
     """Return ``(language, was_explicit_header)`` from request headers."""
     explicit = parse_language_tag(request.headers.get("X-Myntos-Language"))
     if explicit is not None:
-        return explicit, True
+        return _clamp_supported(explicit), True
     from_accept = parse_accept_language(request.headers.get("Accept-Language"))
     if from_accept is not None:
-        return from_accept, True
+        return _clamp_supported(from_accept), True
     return DEFAULT_LANGUAGE, False
 
 
 def current_language() -> Language:
     """The active language for the current async task / HTTP request."""
-    return _current_lang.get()
+    return _clamp_supported(_current_lang.get())
 
 
 def set_language_from_user(preferred_language: str | None) -> None:
@@ -109,14 +117,15 @@ def set_language_from_user(preferred_language: str | None) -> None:
         return
     parsed = parse_language_tag(preferred_language)
     if parsed is not None:
-        _current_lang.set(parsed)
+        _current_lang.set(_clamp_supported(parsed))
 
 
 def is_english(language: Language | str | None = None) -> bool:
     """Return True when ``language`` (or the active request language) is English."""
     if language is None:
         return current_language() == "en"
-    return parse_language_tag(language) == "en"
+    parsed = parse_language_tag(language)
+    return parsed is not None and _clamp_supported(parsed) == "en"
 
 
 def pick_language(
@@ -128,14 +137,14 @@ def pick_language(
     if explicit is not None:
         parsed = parse_language_tag(explicit)
         if parsed is not None:
-            return parsed
+            return _clamp_supported(parsed)
     if _explicit_header.get():
-        return _current_lang.get()
+        return _clamp_supported(_current_lang.get())
     if user_language is not None:
         parsed_user = parse_language_tag(user_language)
         if parsed_user is not None:
-            return parsed_user
-    return _current_lang.get()
+            return _clamp_supported(parsed_user)
+    return _clamp_supported(_current_lang.get())
 
 
 async def request_language_middleware(

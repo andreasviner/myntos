@@ -146,9 +146,16 @@ _MOBILE_OAUTH_PROVIDERS = frozenset(
 
 class UserResponse(BaseModel):
     id: int
-    email: EmailStr
+    # Plain str rather than EmailStr: a live BankID account whose unconfirmed
+    # address was released by the address's real owner holds a synthetic
+    # ``@released.invalid`` placeholder until its owner sets a new address on
+    # ``/konto/``, and Pydantic's EmailStr refuses RFC 2606 ``.invalid``.
+    email: str
     full_name: str
     email_verified: bool
+    # True when an unconfirmed BankID email address was released and replaced
+    # with an ``@released.invalid`` placeholder until the user enters a real one.
+    email_released: bool = False
     # Which ways this account can sign in. The frontend needs it to decide
     # whether to offer "change password" or "set a password".
     has_password: bool
@@ -157,6 +164,12 @@ class UserResponse(BaseModel):
     totp_enabled: bool = False
     # Preferred interface, email, and AI response language ('nb' or 'en').
     preferred_language: Language = "nb"
+    # Whether the user chose "Don't show again" on the external-AI invite warning.
+    # Never suppresses the separate PSD2 bank-data approval warning.
+    hide_agent_invite_warning: bool = False
+    # Whether the user chose "Don't show again" on the per-payment PSD2
+    # transaction fee confirmation popup (never bypasses the fee agreement gate).
+    hide_psd2_payment_fee_confirm: bool = False
 
 
 class MembershipResponse(BaseModel):
@@ -213,10 +226,21 @@ class RegisterRequest(BaseModel):
         description="Optional preferred language (`nb` or `en`); defaults to request language.",
     )
     issue_bearer_token: bool = False
+    invitation_token: str | None = Field(
+        default=None,
+        max_length=256,
+        description=(
+            "Optional live company invitation token matching `email`; exempts the "
+            "invited signup from Cloudflare Turnstile without consuming the invitation."
+        ),
+    )
     turnstile_token: str | None = Field(
         default=None,
         max_length=4096,
-        description="Optional Cloudflare Turnstile token, required when Turnstile is configured.",
+        description=(
+            "Optional Cloudflare Turnstile token, required for open signups when "
+            "Turnstile is configured."
+        ),
     )
 
 
@@ -343,11 +367,26 @@ def _user_response(
         email=user.email,
         full_name=user.full_name,
         email_verified=user.email_verified,
+        email_released=email_tokens.is_released_placeholder_email(user.email),
         has_password=user.has_password,
         providers=providers,
         totp_enabled=totp_enabled,
         preferred_language=normalize_language(user.preferred_language),
+        hide_agent_invite_warning=bool(user.hide_agent_invite_warning),
+        hide_psd2_payment_fee_confirm=bool(user.hide_psd2_payment_fee_confirm),
     )
+
+
+async def build_user_response(db: DbSession, user: User) -> UserResponse:
+    """Build a :class:`UserResponse` with the user's providers and TOTP state."""
+    # Queried rather than reached through ``user.identities``: a lazy load on an
+    # AsyncSession raises, and eager-loading it on every request that only needs
+    # the user is waste.
+    providers = list(
+        await db.scalars(select(UserIdentity.provider).where(UserIdentity.user_id == user.id))
+    )
+    totp_enabled = await totp_service.has_confirmed_totp(db, user.id)
+    return _user_response(user, providers, totp_enabled=totp_enabled)
 
 
 def _membership_response(membership: OrganizationMembership) -> MembershipResponse:
@@ -362,15 +401,8 @@ async def _session_response(
     db: DbSession, user: User, *, session_token: str | None = None
 ) -> SessionResponse:
     memberships = await service.list_memberships(db, user.id)
-    # Queried rather than reached through ``user.identities``: a lazy load on an
-    # AsyncSession raises, and eager-loading it on every request that only needs
-    # the user is waste.
-    providers = list(
-        await db.scalars(select(UserIdentity.provider).where(UserIdentity.user_id == user.id))
-    )
-    totp_enabled = await totp_service.has_confirmed_totp(db, user.id)
     return SessionResponse(
-        user=_user_response(user, providers, totp_enabled=totp_enabled),
+        user=await build_user_response(db, user),
         memberships=[_membership_response(membership) for membership in memberships],
         session_token=session_token,
         features=ext.health_features(),
@@ -425,7 +457,8 @@ def _frontend_link(path: str, token: str) -> str:
     return f"{get_settings().frontend_base_url.rstrip('/')}{path}#token={token}"
 
 
-def _verification_message(link: IssuedLink, *, language: Language | None = None) -> Mail:
+def verification_message(link: IssuedLink, *, language: Language | None = None) -> Mail:
+    """Build the confirmation email for ``link`` in the account's language."""
     lang = language or normalize_language(link.user.preferred_language)
     return verification_mail(
         to=link.user.email,
@@ -434,6 +467,9 @@ def _verification_message(link: IssuedLink, *, language: Language | None = None)
         expires_at=as_utc(link.row.expires_at),
         language=lang,
     )
+
+
+_verification_message = verification_message
 
 
 async def _send_quietly(post: Mailer, mail: Mail) -> Delivery:
@@ -462,10 +498,17 @@ async def register(
     for what confirming changes).
     """
     rate_limit.check_register_rate_limit(request)
-    await verify_turnstile(
-        payload.turnstile_token,
-        remote_ip=rate_limit.client_ip(request),
+    has_valid_invitation = bool(
+        payload.invitation_token
+        and await service.invitation_matches_email(
+            db, token=payload.invitation_token, email=payload.email
+        )
     )
+    if not has_valid_invitation:
+        await verify_turnstile(
+            payload.turnstile_token,
+            remote_ip=rate_limit.client_ip(request),
+        )
     chosen_lang = payload.preferred_language or current_language()
     user, _ = await service.register_with_password(
         db,
@@ -786,6 +829,39 @@ async def verify_email(payload: EmailTokenRequest, db: DbSession) -> None:
     await email_tokens.verify_email(db, token=payload.token)
 
 
+@router.post(
+    "/email/release",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Release an unconfirmed email address from a BankID account",
+)
+async def release_unconfirmed_email(payload: EmailTokenRequest, db: DbSession) -> None:
+    """Release an unconfirmed email address held by a BankID signup («Frigjør e-postadresse»).
+
+    Used by the real owner of an email inbox who received a BankID sign-in
+    notice with a single-use release link from ``POST /api/v1/auth/password/forgot``
+    because someone typed their email address during a BankID registration and
+    never confirmed it.
+
+    Replaces the BankID account's unconfirmed email with a unique
+    ``@released.invalid`` placeholder and retires every open email token for
+    that account, freeing the original address immediately so its real owner
+    can sign up with password, Google, Microsoft, Apple, or BankID.
+
+    Honors BankID Merchant Terms § 7.2 (no ID-veksling): requires no session,
+    issues no session, sets no password, reveals nothing about the BankID
+    account, and leaves the BankID account's identity, memberships, and books
+    untouched. The BankID user can enter their own email address later via
+    ``PUT /api/v1/account/email`` on ``/konto/``. Closed to API keys.
+
+    Refusals:
+
+    - 400 ``invalid_email_token``: the link is unknown, expired, already used,
+      superseded, belongs to another purpose, or the email address has since
+      been confirmed (verified BankID addresses can never be released).
+    """
+    await email_tokens.release_unconfirmed_bankid_email(db, token=payload.token)
+
+
 @router.post("/email/verification", status_code=status.HTTP_202_ACCEPTED)
 async def send_verification(
     user: CurrentUser, db: DbSession, post: OutgoingMail
@@ -833,7 +909,11 @@ async def forgot_password(
 
     An account that signs in with BankID gets the same 202 and a message that
     says so, with a link to the login page and nothing that sets a password
-    (:func:`myntos.domain.identity.account_mail.bankid_sign_in_mail`).
+    (:func:`myntos.domain.identity.account_mail.bankid_sign_in_mail`). If that
+    BankID account's email address has never been confirmed, the message also
+    includes a single-use link to ``/frigjor-epost/`` so the real owner of the
+    inbox can release their address without gaining access to the BankID
+    account.
     """
     if not post.configured:
         raise EmailDeliveryUnavailableError("denne installasjonen sender ikke e-post")
@@ -849,13 +929,26 @@ async def forgot_password(
         mail_lang = normalize_language(link.user.preferred_language)
         if current_language() == "en":
             mail_lang = "en"
+        release_url = (
+            _frontend_link("/frigjor-epost/", link.release_token)
+            if link.release_token is not None
+            else None
+        )
+        release_minutes = (
+            get_settings().password_reset_lifetime_minutes
+            if link.release_token is not None
+            else None
+        )
         background.add_task(
             _send_quietly,
             post,
             bankid_sign_in_mail(
                 to=link.user.email,
-                full_name=link.user.full_name,
+                # Do not disclose the BankID holder's name to an unconfirmed inbox.
+                full_name=None if link.release_token is not None else link.user.full_name,
                 url=_frontend_url("/logg-inn/"),
+                release_url=release_url,
+                release_minutes=release_minutes,
                 language=mail_lang,
             ),
         )
@@ -2059,7 +2152,11 @@ class CompleteProviderSignupRequest(BaseModel):
     turnstile_token: str | None = Field(
         default=None,
         max_length=4096,
-        description="Optional Cloudflare Turnstile token, required when Turnstile is configured.",
+        description=(
+            "Optional legacy field accepted for backwards compatibility; ignored "
+            "because the single-use BankID-backed signup token already proves a "
+            "verified human without loading third-party scripts onto `/fullfor-registrering/`."
+        ),
     )
 
 
@@ -2101,10 +2198,10 @@ async def complete_provider_signup(
     out exactly as it does for a password signup.
     """
     rate_limit.check_register_rate_limit(request)
-    await verify_turnstile(
-        payload.turnstile_token,
-        remote_ip=rate_limit.client_ip(request),
-    )
+    # No Turnstile check here: `payload.token` is a single-use, 30-minute
+    # cryptographic hold issued only after a live BankID authentication, and
+    # `/fullfor-registrering/` intentionally loads zero third-party scripts
+    # while `#token=` is in the URL fragment.
     chosen_lang = payload.preferred_language or current_language()
     user = await provider_signup.complete_signup(
         db,

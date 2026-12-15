@@ -59,6 +59,101 @@ export type KiHandoff =
 
 export type KiHandoffKind = KiHandoff['kind'];
 
+export interface RouteSuggestion {
+  /** Short card heading (`Forslag` / `Suggestion`). */
+  title: string;
+  /** Plain-language description shown inline before the user chooses to navigate. */
+  message: string;
+  /** Primary button or link label. */
+  actionLabel: string;
+  /** Validated site-relative target URL. */
+  href: string;
+  /** Whether clicking should store a fresh `KiHandoff` in `sessionStorage` before navigating. */
+  usesHandoff: boolean;
+}
+
+/**
+ * Format a non-inline router decision as an explicit inline suggestion card so
+ * the front-page AI box never navigates the browser without a user click.
+ */
+export function describeRouteSuggestion(
+  decision: KiRouteDecision,
+  language: 'nb' | 'en' = 'nb',
+): RouteSuggestion {
+  const en = language === 'en';
+  const title = en ? 'Suggestion' : 'Forslag';
+  const href = safeRouteHref(decision.href);
+
+  if (decision.kind === 'ki_chat') {
+    return {
+      title,
+      message: en
+        ? 'This works best in AI chat, where I can create charts, PDFs, or go deeper into the numbers.'
+        : 'Dette passer best i KI-chat, der jeg kan lage grafer, PDF-er eller gå dypere i tallene.',
+      actionLabel: en ? 'Open in AI chat →' : 'Åpne i KI-chat →',
+      href,
+      usesHandoff: true,
+    };
+  }
+  if (decision.kind === 'faktura_fyll') {
+    return {
+      title,
+      message: en
+        ? 'I can open Invoices and prefill an invoice draft from what you wrote. Nothing is sent until you review and approve.'
+        : 'Jeg kan åpne Faktura og fylle ut et fakturautkast ut fra det du skrev. Ingenting sendes før du ser over og godkjenner.',
+      actionLabel: en ? 'Open Invoices and prefill →' : 'Åpne Faktura og fyll ut →',
+      href,
+      usesHandoff: true,
+    };
+  }
+  if (decision.kind === 'tilbud_fyll') {
+    const isOrder = decision.tilbud?.quote_kind === 'ordrebekreftelse';
+    const buyer = decision.tilbud?.buyer_name?.trim() ?? '';
+    const message = en
+      ? `I can open Quotes & orders with ${isOrder ? 'an order confirmation draft' : 'a quote draft'}${buyer !== '' ? ` for ${buyer}` : ''} prefilled for review. Nothing is sent until you approve.`
+      : `Jeg kan åpne Tilbud og ordre med et forhåndsutfylt utkast til ${isOrder ? 'ordrebekreftelse' : 'tilbud'}${buyer !== '' ? ` til ${buyer}` : ''}. Ingenting sendes før du ser over.`;
+    return {
+      title,
+      message,
+      actionLabel: en ? 'Open Quotes and prefill →' : 'Åpne Tilbud og fyll ut →',
+      href,
+      usesHandoff: true,
+    };
+  }
+  if (decision.kind === 'kontantstrom_fyll') {
+    return {
+      title,
+      message: en
+        ? 'I can open Payments & receipts with the payment prefilled for review. Nothing is posted until you save.'
+        : 'Jeg kan åpne Betaling og bilag med betalingen forhåndsutfylt for gjennomgang. Ingenting bokføres før du lagrer.',
+      actionLabel: en ? 'Open Payments and prefill →' : 'Åpne Betaling og fyll ut →',
+      href,
+      usesHandoff: true,
+    };
+  }
+  if (decision.kind === 'manuelt_bilag_fyll') {
+    return {
+      title,
+      message: en
+        ? 'I can open Manual voucher with suggested journal lines ready for review. Nothing is posted until you approve.'
+        : 'Jeg kan åpne Manuelt bilag med forslag til posteringer klart til gjennomgang. Ingenting bokføres før du godkjenner.',
+      actionLabel: en ? 'Open Manual voucher and prefill →' : 'Åpne Manuelt bilag og fyll ut →',
+      href,
+      usesHandoff: true,
+    };
+  }
+  const label = decision.label.trim() || (en ? 'AI chat' : 'KI-chat');
+  return {
+    title,
+    message: en
+      ? `You can open ${label} to continue.`
+      : `Du kan åpne ${label} for å fortsette.`,
+    actionLabel: en ? `Go to ${label} →` : `Gå til ${label} →`,
+    href,
+    usesHandoff: false,
+  };
+}
+
 function defaultStore(): Storage | null {
   try {
     return typeof window === 'undefined' ? null : window.sessionStorage;

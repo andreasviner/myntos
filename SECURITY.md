@@ -42,7 +42,13 @@ Out of scope:
 - Locked dependencies (`uv.lock`, `pnpm-lock.yaml`) audited in CI (`pip-audit`,
   `pnpm audit --prod`) with Dependabot security alerts
 - gitleaks secret scanning in pre-commit
+- Weekly OpenSSF Scorecard supply-chain security checks
+  (`.github/workflows/scorecard.yml`) with SHA-pinned GitHub Actions and SARIF
+  results uploaded to GitHub Code Scanning
 - Security headers on all API responses; the OpenAPI document is public at
   `/api/v1/openapi.json` (the source is public too, and agents and developers
   build against it), while the interactive `/docs` page is off in production
+- Transport security: TLS 1.3 with hybrid post-quantum key exchange
+  (`X25519MLKEM768`, RFC 10024 / NIST FIPS 203), HSTS, and HTTP/3 across web
+  frontends and API (and by default in self-hosted Caddy 2 deployments)
 - Least-privilege Maskinporten scopes; tokens cached in memory only

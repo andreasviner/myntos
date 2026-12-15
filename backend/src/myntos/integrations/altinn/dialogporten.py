@@ -49,6 +49,7 @@ _ORG_NAMES: dict[str, str] = {
     "brreg": "Brønnøysundregistrene",
     "nav": "NAV",
     "ssb": "Statistisk sentralbyrå",
+    "tad": "Tolletaten",
     "toll": "Tolletaten",
     "tolletaten": "Tolletaten",
     "digdir": "Digitaliseringsdirektoratet",

@@ -280,6 +280,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
             full_name: fullName,
             password,
             organization_name: fullName,
+            invitation_token: token,
           });
           await acceptAndGo();
         } catch (err) {

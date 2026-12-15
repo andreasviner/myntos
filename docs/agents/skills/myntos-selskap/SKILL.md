@@ -20,7 +20,7 @@ and government filings (Altinn, Brønnøysund, MVA, skattemelding, RF-1086,
 nine-digit orgnr. The one thing to get right here: **you can read the
 company, but almost everything that changes it is the person's to do**. No
 key can change a bank account number, the company's details, who has access,
-or confirm the company with ID-porten.
+or confirm the company (with ID-porten or an Altinn 3 systembruker).
 
 All paths are on `https://api.myntos.no`.
 
@@ -65,14 +65,16 @@ person.
    | `vat_registered_until` | The last day VAT registration applied when the company deregistered (or is deregistering); `null` means no end date. Entries, invoices and corrections dated on or before this day (and on or after `vat_registered_from` if set) retain VAT codes even after `vat_registered` is false; entries dated after it are refused VAT codes | «Registrert til» |
    | `in_foretaksregisteret` | Every invoice must then print «Foretaksregisteret» and the head office address | «Foretaksregisteret» |
    | `first_financial_year` | Earliest open financial year in Myntos (`null` for roles without `ledger:read`). Nothing may be posted before it | «Første regnskapsår i Myntos» |
-   | `bank_accounts` | Every account number (*kontonummer*) the company is paid into, eleven digits with no separators, the main account first (`is_primary`). **Empty means no invoice can be issued** until the person adds one | «Kontonummer», «Hovedkonto» |
-   | `verified`, `verified_at` | Whether somebody proved through Altinn, with their own ID-porten login, that they may act for this orgnr. Bookkeeping works either way, but it should be done before the first filing | «Bekreftet» / «Ubekreftet» |
+   | `bank_accounts` | Every account number (*kontonummer*) the company is paid into, eleven digits with no separators, the main account first (`is_primary`), and per-account Nets OCR/KID settings: `ocr_enabled` (default `false`), `ocr_kid_format` (default `"unik"` for a unique non-pattern KID; also `"dato_faktura"`, `"aar_faktura"`, `"faktura"`), `ocr_kid_length` (default `10` fixed digits for `"unik"`, or `null` for variable, or fixed `4–25` / `8–25` digits), and `ocr_kid_modulus` (default `"mod10"`, or `"mod11"`). **Empty means no invoice can be issued** until the person adds one | «Kontonummer», «Hovedkonto», «OCR-avtale (KID …)» |
+   | `verified`, `verified_at` | Whether somebody proved through Altinn that they may act for this orgnr, either through a narrowly scoped ID-porten confirmation (authorized parties and identity only, never inbox or filing scopes) or by approving an Altinn 3 systembruker for the company (which confirms it automatically with zero ID-porten token in Myntos). Bookkeeping works either way, though confirmation is required for e.g. Peppol registration | «Bekreftet» / «Ubekreftet» |
    | `industry_code`, `industry_description`, `website`, `phone`, `email`, `parent_orgnr` | Copied from the register. `parent_orgnr` set means this is a subunit (*underenhet*) | «Næring», «Nettsted», «Telefon», «E-post», «Underenhet av» |
    | `register_synced_at` | When the copy was last refreshed from Enhetsregisteret; `null` is never | |
    | `ki_enabled` | Whether Myntos's own KI may read the company's bilag. Not about you | |
    | `data_sharing` | What the company lets Myntos use to improve Myntos: `none` (the default), `usage`, `anonymised` or `everything` (the bilag as they are, not anonymised). Not about you | «Del data for å forbedre Myntos»: «Ingenting», «Bruksstatistikk», «Anonymiserte rettelser», «Alt, også bilag» |
    | `plan` | The subscription | «Abonnement» |
-   | `has_logo`, `logo_version` | Whether a company logo is uploaded (used on invoice, quote, packing slip and reminder PDFs, and in the web company selector), plus its opaque cache version tag; managed in [myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md) | «Firmalogo» |
+   | `has_logo`, `logo_version`, `logo_layout` | Whether a company logo is uploaded (used on invoice, quote, packing slip and reminder PDFs, and in the web company selector), its opaque cache version tag, and its PDF header layout (`side_by_side`, `stacked`, `compact_name`, `none`); managed in [myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md) | «Firmalogo», «Utforming på PDF-toppen» |
+   | `invoice_pdf_style` | Default visual look for newly created sales invoice PDFs (`standard`, `moderne`, `klassisk`, `minimalistisk`, `kontrast`); managed in [myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md) | «Utseende på faktura-PDF» |
+   | `setup_pending_steps` | Actionable pending setup step codes (`bankkonto`, `adresse`, `firmalogo`, `bekreft_selskap`, `efaktura`, `altinn_systembruker`, and `bankintegrasjon` when a paid tier unlocks live PSD2) shown as a red counter beside «Innstillinger for selskapet» in the company menu for owners/admins (`[]` for other roles or completed companies) | «Oppsett» |
    | `role`, `permissions` | The person's role on these books (`owner`, `admin`, `member`, `viewer`: «Eier», «Administrator», «Medlem», «Leser») and what it allows | «Din rolle» |
 
    Decide what to attempt from `permissions`, not from the role's name: for
@@ -82,6 +84,16 @@ person.
 
    Show a bank account number grouped the way people read it,
    `1506.20.33158`, and an orgnr as `923 609 016`.
+
+   **Company setup checklist:** `GET /api/v1/companies/{company_id}/oppsett`
+   returns the company's guided setup checklist («Oppsett» on
+   `/organisasjon/#oppsett`): `paid_plan_active`, `bank_integration_available`,
+   `total_count`, `completed_count`, `remaining_count`, `all_done`, and
+   `steps` (each with `code`, `title`, `description`, `completed`, `status`
+   `ferdig`/`pagaar`/`mangler`/`krever_plan`, optional `status_note`, `href`,
+   `action_label`, and `can_complete`). Needs `read`. External AI keys without
+   ongoing PSD2 read permission receive the checklist without the
+   `bankintegrasjon` step.
 
 3. **The financial years:** `GET /api/v1/companies/{company_id}/regnskapsaar`.
    One entry per year (*regnskapsår*), which in Myntos is always a calendar
@@ -125,13 +137,17 @@ person.
      only reads. The access fields on those roles are about who may open the
      books, which is the person's business and not something to act on.
 
-5. **Look up any company:** `GET /api/v1/enhetsregisteret/{orgnr}`, with the
-   nine digits and no spaces. Nothing is stored. Useful before adding a customer or supplier
-   ([myntos-parter](https://myntos.no/llms/skills/myntos-parter.md)), and to
-   answer «er de konkurs?»: `bankrupt`, `under_liquidation`,
-   `under_forced_liquidation`. `registered_in_vat_register` says whether a
-   supplier may charge VAT at all. `is_subunit` and `parent_orgnr` say whether
-   it is a department of a larger unit. `capital.amount` is a decimal string.
+5. **Search or look up any company:**
+   - `GET /api/v1/enhetsregisteret?q=<name_or_orgnr>&limit=8` searches
+     Enhetsregisteret by company name (hovedenheter) or 9-digit orgnr and
+     returns up to 20 matching units with name, orgnr and registered address.
+   - `GET /api/v1/enhetsregisteret/{orgnr}`, with the
+     nine digits and no spaces. Nothing is stored. Useful before adding a customer or supplier
+     ([myntos-parter](https://myntos.no/llms/skills/myntos-parter.md)), and to
+     answer «er de konkurs?»: `bankrupt`, `under_liquidation`,
+     `under_forced_liquidation`. `registered_in_vat_register` says whether a
+     supplier may charge VAT at all. `is_subunit` and `parent_orgnr` say whether
+     it is a department of a larger unit. `capital.amount` is a decimal string.
 
 6. **Who holds a role in a company:**
    `GET /api/v1/enhetsregisteret/{orgnr}/roller`. One entry per role, not per
@@ -189,9 +205,14 @@ choosing «Innstillinger for selskapet».
   [Edit the company's details](https://myntos.no/llms/help/company-and-access/edit-company-details.md)
   or
   [Change the first financial year](https://myntos.no/llms/help/company-and-access/change-first-financial-year.md).
-- **Confirm the company with ID-porten and Altinn.** It needs the person's
-  own BankID-level login, by Skatteetaten's rules:
-  [Confirm the company](https://myntos.no/llms/help/company-and-access/confirm-the-company.md).
+- **Confirm the company with ID-porten or an Altinn 3 systembruker.**
+  Confirming ownership requires either the person's own BankID-level login in
+  ID-porten (scoped only to identity and Altinn's authorized-parties list) or
+  their own approval of an Altinn 3 systembruker for that single company in
+  Altinn (with zero ID-porten token held by Myntos):
+  [Confirm the company](https://myntos.no/llms/help/company-and-access/confirm-the-company.md)
+  and
+  [Set up an Altinn system user](https://myntos.no/llms/help/shareholders/set-up-altinn-system-user.md).
 - **Anything about who has access**: reading the member list, inviting,
   changing a role, removing someone, pending invitations, other keys, and
   switching keys on or off. Reading who has access is closed too, so the

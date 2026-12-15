@@ -11,8 +11,8 @@ After Myntos has read an uploaded bilag, it sometimes asks about what the
 paper does not say: whether money from a private person was the owner's
 deposit or a sale, whether 31 000 kroner was one thing or several, which of two
 categories a purchase belongs to. The questions appear one at a time in a
-framed box at the top of the form on the «Betaling» page, above «Beskrivelse
-(valgfritt)», and each is answered right under it. «Neste» brings the next
+framed box under «Beskrivelse (valgfritt)» and above «Penger inn» / «Penger ut»,
+and each is answered right under it. «Neste» brings the next
 question; after the last, the answers go to Myntos's AI together, and the form
 is filled in again with them in a few seconds, without the bilag being read
 again. A question that has been answered is not asked again for that bilag.
@@ -34,10 +34,10 @@ Questions only appear when something is unclear; most bilag get none.
 
 ## Steps
 
-1. Look at the framed box at the top of the form. The small line above the
-   question says «Spørsmål», or «Spørsmål 1 av 2» when there are more. «Spurt
-   av KI» on the same line means the question was written by Myntos's AI
-   rather than by the program's own reading.
+1. Look at the framed box under «Beskrivelse» (above «Penger inn» / «Penger
+   ut»). The small line above the question says «Spørsmål», or «Spørsmål 1 av 2»
+   when there are more. «Spurt av KI» on the same line means the question was
+   written by Myntos's AI rather than by the program's own reading.
 2. Answer it right under the question:
    - **With a button**, when the question lists its answers. For example
      «Innskudd fra eier», «Tilbakebetalt utlegg», «Et lån» or «Et salg» for
@@ -84,8 +84,9 @@ Questions only appear when something is unclear; most bilag get none.
 - Answering is optional. Every field can be filled in by hand instead, and
   the payment can be registered with questions left unanswered.
 - Editing «Beskrivelse» while a question is open does not change the
-  question. The sentence goes to Myntos's AI on its own, and the line under
-  the files says «Oppdaterer forslaget med beskrivelsen din …» meanwhile.
+  question. Press «Oppdater» to send the updated sentence to Myntos's AI; the
+  line under «Beskrivelse» says «Oppdaterer forslaget med beskrivelsen din …»
+  meanwhile.
 - The answers go to Myntos's AI and are not stored. They are not written into
   «Beskrivelse», which is the text the payment is filed under. The AI may
   rewrite its own suggestion there to fit an answer; a description the person

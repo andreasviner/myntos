@@ -7,16 +7,21 @@ requires-python = ">=3.12"
 license = "Elastic-2.0"
 authors = [{ name = "Andreas Lindeman", email = "andreas@lindemantechnologies.no" }]
 dependencies = [
-    "fastapi>=0.115",
+    # Keep upper bounds aligned with myntos-ki: starlette>=1.4 changes
+    # BaseHTTPMiddleware task lifecycle around DbSession + idempotency.
+    "fastapi>=0.115,<0.140",
+    "starlette>=1.0,<1.4",
+    "anyio>=4.0,<4.15",
     "uvicorn[standard]>=0.30",
     # [email] pulls in email-validator, which backs pydantic's EmailStr, used
     # on every endpoint that accepts an address.
     "pydantic[email]>=2.9",
     "pydantic-settings>=2.4",
-    "sqlalchemy[asyncio]>=2.0",
+    "sqlalchemy[asyncio]>=2.0,<2.1",
     "asyncpg>=0.29",
     "alembic>=1.13",
-    "httpx>=0.27",
+    # [http2] pulls in h2 so direct APNs HTTP/2 push delivery works in prod.
+    "httpx[http2]>=0.27",
     # Public Peppol BDXL SML lookup (DNS NAPTR) to check whether a buyer can
     # receive EHF over Peppol before an invoice is issued. Also pulled in by
     # email-validator; listed here directly because myntos.integrations.peppol_smp

@@ -53,6 +53,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.i18n import is_english
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE, VoucherExplanation
 from myntos.domain.faktura import logo as logo_service
@@ -71,7 +72,10 @@ from myntos.domain.faktura.models import (
     SalesDocument,
 )
 from myntos.domain.faktura.payments import PaymentState, Settlement, today_in_norway
-from myntos.domain.faktura.reminders_pdf import INKASSOVARSEL_STATUTORY_TEXT
+from myntos.domain.faktura.reminders_pdf import (
+    INKASSOVARSEL_STATUTORY_TEXT,
+    INKASSOVARSEL_STATUTORY_TEXT_EN,
+)
 from myntos.domain.faktura.service import _sales_journal, _voucher_number, get_document
 from myntos.domain.faktura.totals import totals
 from myntos.domain.faktura.vat import VatCategory, category_for
@@ -455,14 +459,29 @@ def _fee_eligibility(
     last_fee_date: date | None,
 ) -> tuple[Decimal, str | None]:
     """Return ``(max_legal_fee, refusal_reason_if_zero)`` for ``kind`` on ``sent_date``."""
+    en = is_english()
     if kind is ReminderKind.BETALINGSPAMINNELSE:
         return (
             ZERO,
-            "Betalingspåminnelse sendes uten purregebyr. Velg purring eller inkassovarsel "
-            "for å legge på gebyr.",
+            (
+                "A payment reminder is sent without a reminder fee. Choose overdue notice "
+                "(purring) or debt collection notice (inkassovarsel) to add a fee."
+                if en
+                else (
+                    "Betalingspåminnelse sendes uten purregebyr. Velg purring eller inkassovarsel "
+                    "for å legge på gebyr."
+                )
+            ),
         )
     if days_overdue < MIN_DAYS_BEFORE_FEE:
         remaining = MIN_DAYS_BEFORE_FEE - max(0, days_overdue)
+        if en:
+            day_word = "day" if remaining == 1 else "days"
+            return (
+                ZERO,
+                "A reminder fee can only be charged 14 days after the due date "
+                f"(Debt Collection Regulation § 1-2). {remaining} {day_word} remaining.",
+            )
         day_word = "dag" if remaining == 1 else "dager"
         return (
             ZERO,
@@ -472,19 +491,43 @@ def _fee_eligibility(
     if fee_count >= MAX_FEE_BEARING_NOTICES:
         return (
             ZERO,
-            "Det er allerede sendt maksimalt antall gebyrbelagte varsler (2 stk.) for dette "
-            "kravet etter inkassoforskriften § 1-3. Nye varsler må sendes uten gebyr.",
+            (
+                "The maximum number of fee-bearing notices (2) has already been sent for this "
+                "claim under Debt Collection Regulation § 1-3. Further notices must be sent "
+                "without a fee."
+                if en
+                else (
+                    "Det er allerede sendt maksimalt antall gebyrbelagte varsler (2 stk.) for "
+                    "dette kravet etter inkassoforskriften § 1-3. Nye varsler må sendes uten gebyr."
+                )
+            ),
         )
     if had_fee_inkassovarsel:
         return (
             ZERO,
-            "Det er allerede sendt gebyrbelagt inkassovarsel på denne fakturaen "
-            "(inkassoforskriften § 1-3). Nye varsler må sendes uten gebyr.",
+            (
+                "A fee-bearing debt collection notice (inkassovarsel) has already been sent for "
+                "this invoice (Debt Collection Regulation § 1-3). Further notices must be sent "
+                "without a fee."
+                if en
+                else (
+                    "Det er allerede sendt gebyrbelagt inkassovarsel på denne fakturaen "
+                    "(inkassoforskriften § 1-3). Nye varsler må sendes uten gebyr."
+                )
+            ),
         )
     if last_fee_date is not None:
         days_since_fee = (sent_date - last_fee_date).days
         if days_since_fee < MIN_DAYS_BEFORE_FEE:
             wait = MIN_DAYS_BEFORE_FEE - max(0, days_since_fee)
+            if en:
+                day_word = "day" if wait == 1 else "days"
+                return (
+                    ZERO,
+                    "At least 14 days must pass after the previous fee-bearing reminder before "
+                    f"a new fee can be charged (Debt Collection Regulation § 1-3). "
+                    f"{wait} {day_word} remaining.",
+                )
             day_word = "dag" if wait == 1 else "dager"
             return (
                 ZERO,
@@ -503,6 +546,7 @@ def _compute_eligibility(
     as_of: date,
 ) -> ReminderEligibility:
     """Pure eligibility computation for listing reminders and UI state."""
+    en = is_english()
     invoice_total = totals(document).payable
     sats = inkassosats_on(as_of)
     stat_rate, _ = statutory_interest_rate_on(as_of)
@@ -511,9 +555,16 @@ def _compute_eligibility(
     )
 
     if document.is_credit_note:
+        cn_short = (
+            "A credit note cannot receive reminders." if en else "Kreditnota kan ikke purres."
+        )
         return ReminderEligibility(
             can_remind=False,
-            reason_not_eligible="Det kan ikke sendes purring på en kreditnota.",
+            reason_not_eligible=(
+                "A payment reminder cannot be sent for a credit note."
+                if en
+                else "Det kan ikke sendes purring på en kreditnota."
+            ),
             payment_state=PaymentState.KREDITERT,
             invoice_total=invoice_total,
             paid=ZERO,
@@ -527,9 +578,9 @@ def _compute_eligibility(
             inkassosats=sats,
             max_legal_fee=ZERO,
             fee_allowed=False,
-            fee_reason="Kreditnota kan ikke purres.",
+            fee_reason=cn_short,
             inkassovarsel_allowed=False,
-            inkassovarsel_reason="Kreditnota kan ikke purres.",
+            inkassovarsel_reason=cn_short,
             statutory_interest_rate=stat_rate,
             interest_days=0,
             suggested_interest=ZERO,
@@ -541,9 +592,16 @@ def _compute_eligibility(
         )
 
     if not document.is_issued or settlement is None:
+        draft_short = (
+            "A draft invoice cannot receive reminders." if en else "Utkast kan ikke purres."
+        )
         return ReminderEligibility(
             can_remind=False,
-            reason_not_eligible="Fakturaen er et utkast og må utstedes før den kan purres.",
+            reason_not_eligible=(
+                "The invoice is a draft and must be issued before sending a reminder."
+                if en
+                else "Fakturaen er et utkast og må utstedes før den kan purres."
+            ),
             payment_state=PaymentState.UBETALT,
             invoice_total=invoice_total,
             paid=ZERO,
@@ -557,9 +615,9 @@ def _compute_eligibility(
             inkassosats=sats,
             max_legal_fee=ZERO,
             fee_allowed=False,
-            fee_reason="Utkast kan ikke purres.",
+            fee_reason=draft_short,
             inkassovarsel_allowed=False,
-            inkassovarsel_reason="Utkast kan ikke purres.",
+            inkassovarsel_reason=draft_short,
             statutory_interest_rate=stat_rate,
             interest_days=0,
             suggested_interest=ZERO,
@@ -577,12 +635,24 @@ def _compute_eligibility(
     days_overdue = (as_of - due_date).days if due_date is not None else 0
 
     if not open_invoice or settlement.outstanding <= ZERO:
-        reasons = {
-            PaymentState.BETALT: "Fakturaen er allerede betalt.",
-            PaymentState.KREDITERT: "Fakturaen er kreditert og kan ikke purres.",
-            PaymentState.TAPSFORT: "Fakturaen er tapsført og kan ikke purres.",
-        }
-        why = reasons.get(settlement.state, "Fakturaen har ikke noe utestående beløp.")
+        if en:
+            reasons = {
+                PaymentState.BETALT: "The invoice is already paid.",
+                PaymentState.KREDITERT: (
+                    "The invoice has been credited and cannot receive reminders."
+                ),
+                PaymentState.TAPSFORT: (
+                    "The invoice has been written off and cannot receive reminders."
+                ),
+            }
+            why = reasons.get(settlement.state, "The invoice has no outstanding balance.")
+        else:
+            reasons = {
+                PaymentState.BETALT: "Fakturaen er allerede betalt.",
+                PaymentState.KREDITERT: "Fakturaen er kreditert og kan ikke purres.",
+                PaymentState.TAPSFORT: "Fakturaen er tapsført og kan ikke purres.",
+            }
+            why = reasons.get(settlement.state, "Fakturaen har ikke noe utestående beløp.")
         return ReminderEligibility(
             can_remind=False,
             reason_not_eligible=why,
@@ -613,11 +683,18 @@ def _compute_eligibility(
         )
 
     if due_date is None or days_overdue <= 0:
-        why = (
-            "Fakturaen har ikke forfallsdato."
-            if due_date is None
-            else f"Fakturaen forfaller først {due_date:%d.%m.%Y} og er ikke forfalt ennå."
-        )
+        if en:
+            why = (
+                "The invoice has no due date."
+                if due_date is None
+                else f"The invoice is not due until {due_date:%d.%m.%Y} and is not overdue yet."
+            )
+        else:
+            why = (
+                "Fakturaen har ikke forfallsdato."
+                if due_date is None
+                else f"Fakturaen forfaller først {due_date:%d.%m.%Y} og er ikke forfalt ennå."
+            )
         return ReminderEligibility(
             can_remind=False,
             reason_not_eligible=why,
@@ -659,11 +736,18 @@ def _compute_eligibility(
     inkasso_reason: str | None = None
     if not inkasso_allowed:
         remaining = MIN_DAYS_BEFORE_INKASSOVARSEL - days_overdue
-        day_word = "dag" if remaining == 1 else "dager"
-        inkasso_reason = (
-            "Inkassovarsel kan tidligst sendes 14 dager etter forfallsdato "
-            f"(inkassoloven § 9). Det gjenstår {remaining} {day_word}."
-        )
+        if en:
+            day_word = "day" if remaining == 1 else "days"
+            inkasso_reason = (
+                "A debt collection notice (inkassovarsel) can be sent earliest 14 days after the "
+                f"due date (Debt Collection Act § 9). {remaining} {day_word} remaining."
+            )
+        else:
+            day_word = "dag" if remaining == 1 else "dager"
+            inkasso_reason = (
+                "Inkassovarsel kan tidligst sendes 14 dager etter forfallsdato "
+                f"(inkassoloven § 9). Det gjenstår {remaining} {day_word}."
+            )
 
     interest_base_date = max(due_date, last_interest_date) if last_interest_date else due_date
     interest_from = interest_base_date + timedelta(days=1)
@@ -783,12 +867,17 @@ def _evaluate_reminder(
     else:
         chosen_fee = _check_money_precision(fee_amount, field_name="purregebyr")
 
+    en = is_english()
     warnings: list[str] = []
     blocking_reason: str | None = None
 
     # Check statutory constraints in priority order.
     if chosen_due < sent_date:
-        msg = "ny forfallsdato kan ikke være før purredatoen"
+        msg = (
+            "New due date cannot be earlier than the reminder date."
+            if (en and not strict)
+            else "ny forfallsdato kan ikke være før purredatoen"
+        )
         if strict:
             raise InvalidReminderError(msg)
         blocking_reason = blocking_reason or msg
@@ -798,8 +887,15 @@ def _evaluate_reminder(
         and (chosen_due - sent_date).days < MIN_STATUTORY_PAYMENT_DEADLINE_DAYS
     ):
         msg = (
-            "ny betalingsfrist må være minst 14 dager fra purredatoen "
-            "(inkassoloven § 9 / inkassoforskriften § 1-2)"
+            (
+                "New payment deadline must be at least 14 days from the reminder date "
+                "(Debt Collection Act § 9 / Debt Collection Regulation § 1-2)."
+            )
+            if (en and not strict)
+            else (
+                "ny betalingsfrist må være minst 14 dager fra purredatoen "
+                "(inkassoloven § 9 / inkassoforskriften § 1-2)"
+            )
         )
         if strict:
             raise InvalidReminderError(msg)
@@ -807,32 +903,56 @@ def _evaluate_reminder(
 
     if kind is ReminderKind.INKASSOVARSEL and days_overdue < MIN_DAYS_BEFORE_INKASSOVARSEL:
         remaining = MIN_DAYS_BEFORE_INKASSOVARSEL - days_overdue
-        day_word = "dag" if remaining == 1 else "dager"
-        msg = (
-            "inkassovarsel kan tidligst sendes 14 dager etter forfallsdato "
-            f"(inkassoloven § 9). Det gjenstår {remaining} {day_word}"
-        )
+        if en and not strict:
+            day_word = "day" if remaining == 1 else "days"
+            msg = (
+                "A debt collection notice (inkassovarsel) can be sent earliest 14 days after the "
+                f"due date (Debt Collection Act § 9). {remaining} {day_word} remaining."
+            )
+        else:
+            day_word = "dag" if remaining == 1 else "dager"
+            msg = (
+                "inkassovarsel kan tidligst sendes 14 dager etter forfallsdato "
+                f"(inkassoloven § 9). Det gjenstår {remaining} {day_word}"
+            )
         if strict:
             raise ReminderNotAllowedError(msg)
         blocking_reason = blocking_reason or msg
 
     if chosen_fee > ZERO:
         if kind is ReminderKind.BETALINGSPAMINNELSE:
-            msg = "betalingspåminnelse kan ikke ha purregebyr. Velg purring eller inkassovarsel"
+            msg = (
+                "A payment reminder cannot carry a reminder fee. Choose overdue notice "
+                "(purring) or debt collection notice (inkassovarsel)."
+                if (en and not strict)
+                else "betalingspåminnelse kan ikke ha purregebyr. Velg purring eller inkassovarsel"
+            )
             if strict:
                 raise InvalidReminderError(msg)
             blocking_reason = blocking_reason or msg
         elif max_legal_fee == ZERO:
-            msg = fee_reason or "purregebyr er ikke tillatt for dette varselet"
+            msg = fee_reason or (
+                "A reminder fee is not permitted for this notice."
+                if (en and not strict)
+                else "purregebyr er ikke tillatt for dette varselet"
+            )
             if strict:
                 raise ReminderNotAllowedError(msg)
             blocking_reason = blocking_reason or msg
         elif chosen_fee > max_legal_fee:
             sats = inkassosats_on(sent_date)
             msg = (
-                f"purregebyret ({chosen_fee:.2f} kr) overstiger lovlig maksgrense på "
-                f"{max_legal_fee:.2f} kr (1/20 av inkassosatsen på {sats:.0f} kr etter "
-                "inkassoforskriften § 1-2)"
+                (
+                    f"The reminder fee ({chosen_fee:.2f} NOK) exceeds the legal maximum of "
+                    f"{max_legal_fee:.2f} NOK (1/20 of the {sats:.0f} NOK collection rate "
+                    "under Debt Collection Regulation § 1-2)."
+                )
+                if (en and not strict)
+                else (
+                    f"purregebyret ({chosen_fee:.2f} kr) overstiger lovlig maksgrense på "
+                    f"{max_legal_fee:.2f} kr (1/20 av inkassosatsen på {sats:.0f} kr etter "
+                    "inkassoforskriften § 1-2)"
+                )
             )
             if strict:
                 raise InvalidReminderError(msg)
@@ -861,9 +981,17 @@ def _evaluate_reminder(
         )
         if used_fallback:
             warnings.append(
-                "Datoen ligger utenfor de publiserte halvårssatsene for forsinkelsesrente; "
-                "sist kjente lovbestemte sats er benyttet. Kontroller satsen mot "
-                "Finansdepartementet."
+                (
+                    "The date is outside the published half-yearly statutory default interest "
+                    "rates; the latest known statutory rate was used. Verify the rate against "
+                    "the Norwegian Ministry of Finance."
+                )
+                if en
+                else (
+                    "Datoen ligger utenfor de publiserte halvårssatsene for forsinkelsesrente; "
+                    "sist kjente lovbestemte sats er benyttet. Kontroller satsen mot "
+                    "Finansdepartementet."
+                )
             )
     else:
         interest_amount = ZERO
@@ -871,7 +999,11 @@ def _evaluate_reminder(
         effective_rate = ZERO
 
     total_amount = settlement.outstanding + chosen_fee + interest_amount
-    statutory_notice = INKASSOVARSEL_STATUTORY_TEXT if kind is ReminderKind.INKASSOVARSEL else None
+    statutory_notice = (
+        (INKASSOVARSEL_STATUTORY_TEXT_EN if en else INKASSOVARSEL_STATUTORY_TEXT)
+        if kind is ReminderKind.INKASSOVARSEL
+        else None
+    )
 
     return ReminderPreview(
         kind=kind,

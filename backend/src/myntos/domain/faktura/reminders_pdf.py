@@ -20,8 +20,9 @@ from myntos.domain.faktura.pdf import (
     PAGE_WIDTH,
     _build_pdf,
     _kroner,
-    _logo_box,
     _Page,
+    masthead,
+    right_column_left,
     wrap,
 )
 from myntos.domain.faktura.vat import percent
@@ -132,34 +133,8 @@ def render_reminder(
     title = (_TITLES_EN if en else _TITLES)[kind]
     page.right(right, top - 4, title, size=14, bold=True)
 
-    seller_top = float(top - 4)
-    if logo is not None:
-        draw_w, draw_h = _logo_box(logo)
-        page.image(MARGIN, top - draw_h, draw_w, draw_h)
-        seller_top = top - draw_h - 14
-
-    page.text(MARGIN, seller_top, document.seller_name, size=14, bold=True)
-
-    y: float = seller_top - 18
-    for value in (
-        document.seller_address_line,
-        " ".join(filter(None, (document.seller_postal_code, document.seller_city))),
-    ):
-        if value:
-            page.text(MARGIN, y, value, size=8.5)
-            y -= 11
-
-    if document.seller_orgnr:
-        suffix = " MVA" if document.seller_vat_registered else ""
-        org_lbl = "Org. No." if en else "Org.nr."
-        page.text(MARGIN, y, f"{org_lbl} {document.seller_orgnr}{suffix}", size=8.5)
-        y -= 11
-    for marking in describe_markings(document):
-        if marking != "Kreditnota":
-            page.text(MARGIN, y, marking, size=8.5, bold=True)
-            y -= 11
-
     # Right metadata block referencing the original invoice and new deadline.
+    # Built first: the seller's name beside a logo must stop short of it.
     meta: list[tuple[str, str, bool]] = [
         (
             "Orig. invoice" if en else "Oppr. faktura",
@@ -178,6 +153,33 @@ def render_reminder(
         )
     meta.append(("Issued" if en else "Utstedt", sent_date.isoformat(), False))
     meta.append(("New due date" if en else "Ny forfallsdato", new_due_date.isoformat(), True))
+
+    y: float = masthead(
+        page,
+        document.seller_name,
+        logo=logo,
+        size=14,
+        clear_of=right_column_left(
+            title=title, title_size=14, label_right=right - 95, labels=(m[0] for m in meta)
+        ),
+    )
+    for value in (
+        document.seller_address_line,
+        " ".join(filter(None, (document.seller_postal_code, document.seller_city))),
+    ):
+        if value:
+            page.text(MARGIN, y, value, size=8.5)
+            y -= 11
+
+    if document.seller_orgnr:
+        suffix = " MVA" if document.seller_vat_registered else ""
+        org_lbl = "Org. No." if en else "Org.nr."
+        page.text(MARGIN, y, f"{org_lbl} {document.seller_orgnr}{suffix}", size=8.5)
+        y -= 11
+    for marking in describe_markings(document):
+        if marking != "Kreditnota":
+            page.text(MARGIN, y, marking, size=8.5, bold=True)
+            y -= 11
 
     meta_y: float = top - 24
     for label, value, is_bold in meta:

@@ -39,8 +39,8 @@ original received EHF XML unchanged under bokføringsloven § 13.
 1. Open «Mottatt» in the top menu (`https://myntos.no/innkommende/`). When one
    or more unhandled («Nye») EHF or e-mail invoices are waiting, a red count
    badge appears beside «Mottatt» until they are booked or dismissed.
-2. Use the source toggle (**Alle**, **Kun e-faktura (EHF)**, **Kun
-   e-postfaktura**) and status buttons (**Nye**, **Bokført**, **Avvist**,
+2. Use the source toggle (**Alle**, **Kun e-faktura (EHF)**, **E-post og
+   opplastet**) and status buttons (**Nye**, **Bokført**, **Avvist**,
    **Alle**) to choose which invoices are listed.
 3. Click a row in the list (or **Behandle ubehandlede**) to open the invoice
    across the full page width below the top menu: invoice details, amounts,
@@ -69,6 +69,20 @@ original received EHF XML unchanged under bokføringsloven § 13.
    and the PDF is filed in the bilag archive automatically. When booked onto
    account 2400, click «Se under Leverandørfakturaer» to track its due date and
    record payment later.
+6. **Optional direct bank payment (when PSD2 PIS is enabled):** for a regular
+   invoice booked onto account 2400 (not a credit note), owners and
+   administrators with an active full PSD2 bank connection also see
+   **«Godkjenn og betal nå»**.
+   - If the company has not yet accepted the PSD2 payment fee agreement, a popup
+     explains the transaction fees and links directly to the fee agreement under
+     «Innstillinger for selskapet» → «Tilkoblinger» → «Bankintegrasjon»
+     (`/organisasjon/#bankgebyr`) without booking the invoice yet.
+   - Once the fee agreement is accepted, a confirmation dialog displays the
+     invoice amount plus the configured transaction fee (with **«Ja»**,
+     **«Avbryt»**, and an **«Ikke vis denne igjen»** checkbox). Confirming books
+     the EHF as an unpaid supplier invoice on account 2400 and immediately opens
+     the PSD2 BankID payment dialog. Already-booked supplier invoices also show
+     **«Betal i banken (PSD2)»**.
 
 To clear an invoice that was already booked from a PDF or sent in error, press
 «Avvis». Nothing is deleted; switch to «Avvist» and press «Åpne på nytt» if you
@@ -89,9 +103,10 @@ ever need to book it later.
   with an automatic backup check every 15 minutes. If a supplier invoice has not
   appeared yet, verify that receiving is turned on under «Innstillinger for
   selskapet» → «E-faktura» and check again shortly.
-- Booking a received EHF posts a voucher in the books; it does **not** pay the
-  supplier. Pay the bill in your online bank using the KID and kontonummer
-  shown on the invoice.
+- Pressing «Bokfør som ubetalt leverandørfaktura» posts a voucher in the books;
+  it does **not** pay the supplier. Use «Godkjenn og betal nå» (or «Betal i
+  banken (PSD2)» after booking) when PSD2 PIS is enabled, or pay the bill in
+  your online bank using the KID and kontonummer shown on the invoice.
 - If the supplier embedded a PDF inside the EHF file, «Last ned PDF» and the
   archived bilag use that PDF; otherwise Myntos renders a clean A4 summary from
   the frozen EHF XML.
@@ -102,6 +117,7 @@ ever need to book it later.
 
 - [Receive invoices by e-mail](https://myntos.no/llms/help/invoices/receive-invoices-by-email.md)
 - [Register for e-invoicing](https://myntos.no/llms/help/company-and-access/register-for-e-invoicing.md)
+- [Pay bills, payroll, VAT and taxes via PSD2](https://myntos.no/llms/help/bank/pay-bills-payroll-and-vat-via-psd2.md)
 - [Record a payment from a receipt](https://myntos.no/llms/help/payments/record-a-payment-from-a-receipt.md)
 - An agent with a key can sync, inspect and book incoming EHFs through the API:
   [myntos-innkommende-efaktura](https://myntos.no/llms/skills/myntos-innkommende-efaktura.md)

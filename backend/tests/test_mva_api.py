@@ -23,6 +23,7 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -30,13 +31,19 @@ from myntos.api.v1 import mva as mva_api
 from myntos.core.clock import utc_now
 from myntos.db.session import get_session
 from myntos.domain.ledger.errors import ClosedFinancialYearError
-from myntos.domain.ledger.models import Account, Journal, Transaction, TransactionLine
+from myntos.domain.ledger.models import (
+    Account,
+    FinancialYear,
+    Journal,
+    Transaction,
+    TransactionLine,
+)
 from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.periods import PeriodType, Termin
 from myntos.integrations.altinn import instances as instances_module
 from myntos.integrations.altinn.instances import AppInstanceClient
-from myntos.integrations.altinn.tokens import AltinnToken
+from myntos.integrations.altinn.tokens import AltinnError, AltinnToken
 from myntos.integrations.skatteetaten import mva as mva_module
 from myntos.integrations.skatteetaten.mva import METADATA_DATA_TYPE, MvaMeldingClient
 from tests.conftest import join_company, register, write
@@ -58,6 +65,15 @@ REFUSED = (
     b"<avvik><stiTilAvvik>//mvaSpesifikasjonslinje[1]</stiTilAvvik><avviksinformasjon>"
     b"<begrunnelse>Feil sats</begrunnelse><avvikstype>ugyldig skattemelding</avvikstype>"
     b"<avvikKode>X1</avvikKode><regelDefinisjon>sats</regelDefinisjon></avviksinformasjon>"
+    b"</avvik></valideringsresultat>"
+)
+WARNING = (
+    b'<valideringsresultat xmlns="no:skatteetaten:fastsetting:avgift:mva:valideringsresultat:v1">'
+    b"<avvikVedMeldingslevering>avvikende skattemelding</avvikVedMeldingslevering>"
+    b"<avvik><stiTilAvvik>//mvaSpesifikasjonslinje[1]</stiTilAvvik><avviksinformasjon>"
+    b"<begrunnelse>Uvanlig fradrag, legg gjerne ved merknad</begrunnelse>"
+    b"<avvikstype>avvikende skattemelding</avvikstype>"
+    b"<avvikKode>W1</avvikKode><regelDefinisjon>fradrag</regelDefinisjon></avviksinformasjon>"
     b"</avvik></valideringsresultat>"
 )
 
@@ -172,7 +188,10 @@ def skatteetaten(monkeypatch: pytest.MonkeyPatch) -> Skatteetaten:
         ),
     )
 
-    async def logged_in(db: Any, user: Any, *, missing: str) -> tuple[None, str]:
+    async def logged_in(
+        db: Any, user: Any, *, missing: str, purpose: Any = None
+    ) -> tuple[None, str]:
+        del db, user, missing, purpose
         return None, "person-token"
 
     async def exchanged(token: str) -> AltinnToken:
@@ -285,6 +304,29 @@ def settlement_lines(client: TestClient, company_id: int) -> list[tuple[str, str
     portal = client.portal
     assert portal is not None
     return portal.call(read)
+
+
+def lock_financial_year(client: TestClient, company_id: int, year: int) -> None:
+    """Mark ``year`` closed on the test database session."""
+    override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
+
+    async def lock() -> None:
+        sessions = override()
+        session = await sessions.__anext__()
+        fy = await session.scalar(
+            select(FinancialYear).where(
+                FinancialYear.company_id == company_id,
+                FinancialYear.year == year,
+            )
+        )
+        assert fy is not None
+        fy.closed_at = utc_now()
+        await session.commit()
+        await sessions.aclose()
+
+    portal = client.portal
+    assert portal is not None
+    portal.call(lock)
 
 
 # --- Reading a period -------------------------------------------------------------
@@ -880,3 +922,370 @@ def test_overview_omits_pre_registration_terms_and_blocks_filing_before_registra
     body = pre_period.json()
     assert body["is_overdue"] is False
     assert "not_vat_registered" in {blocker["code"] for blocker in body["blockers"]}
+
+
+# --- Conditional 1-click validate-and-submit (POST /mva/termin/send) --------------
+
+
+def direct_send(client: TestClient, company_id: int, **payload: Any) -> Any:
+    return write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/mva/termin/send",
+        json={"aar": LAST_YEAR, "termin": 1, "bekreftet": True, **payload},
+    )
+
+
+def test_direct_send_validates_and_submits_clean_return_in_one_call(
+    client: TestClient, skatteetaten: Skatteetaten
+) -> None:
+    """Clean validation (ingen avvik, 0 findings) validates and delivers in a single call."""
+    skatteetaten.feedback = False
+    company = books(client)
+    book(client, company["id"], "salg_hoy_sats", "12500.00")
+    book(client, company["id"], "varekjop", "1250.00")
+
+    sent = direct_send(
+        client,
+        company["id"],
+        fastsatt_merverdiavgift="2250.00",
+        merknad="Levert i ett steg",
+    )
+    assert sent.status_code == 200, sent.text
+    filed = sent.json()
+    assert filed["status"] == "sendt"
+    assert filed["altinn_instance_id"] == INSTANCE_ID
+    assert filed["submitted_by_name"] == "Kari Nordmann"
+    assert filed["fastsatt_merverdiavgift"] == "2250.00"
+    assert filed["findings"] == []
+    assert len(skatteetaten.validated) == 1
+    assert skatteetaten.melding == skatteetaten.validated[0]
+    assert skatteetaten.process_calls == 2
+    assert settlement_lines(client, company["id"]) == [
+        ("2700", "2500.00", "0.00"),
+        ("2710", "0.00", "250.00"),
+        ("2740", "0.00", "2250.00"),
+    ]
+
+    # When immediate feedback is ready, the same 1-click path transitions straight to mottatt.
+    skatteetaten.feedback = True
+    skatteetaten.process_calls = 0
+    skatteetaten.melding = None
+    book(client, company["id"], "salg_hoy_sats", "5000.00", on=date(LAST_YEAR, 4, 15))
+    sent_two = direct_send(client, company["id"], termin=2, fastsatt_merverdiavgift="1000.00")
+    assert sent_two.status_code == 200, sent_two.text
+    filed_two = sent_two.json()
+    assert filed_two["status"] == "mottatt"
+    assert filed_two["altinn_instance_id"] == INSTANCE_ID
+    assert filed_two["payment_kid"] == "99999999999999"
+
+
+def test_direct_send_pauses_on_warnings_and_allows_explicit_confirm(
+    client: TestClient, skatteetaten: Skatteetaten
+) -> None:
+    """Warnings (avvikende skattemelding) pause at validert without touching Altinn."""
+    skatteetaten.validation_answer = WARNING
+    company = books(client)
+    book(client, company["id"], "salg_hoy_sats", "12500.00")
+    book(client, company["id"], "varekjop", "1250.00")
+
+    paused = direct_send(client, company["id"], fastsatt_merverdiavgift="2250.00")
+    assert paused.status_code == 200, paused.text
+    filing = paused.json()
+    assert filing["status"] == "validert"
+    assert filing["validation_status"] == "avvikende skattemelding"
+    assert filing["validation_blocks"] is False
+    assert filing["altinn_instance_id"] is None
+    assert len(filing["findings"]) == 1
+    assert filing["findings"][0]["kode"] == "W1"
+    assert skatteetaten.process_calls == 0
+    assert skatteetaten.melding is None
+    assert settlement_lines(client, company["id"]) == []
+
+    # After reviewing the warning, the user confirms the paused filing via /innsendinger/{id}/send.
+    confirmed = send(client, company["id"], filing)
+    assert confirmed.status_code == 200, confirmed.text
+    delivered = confirmed.json()
+    assert delivered["status"] == "mottatt"
+    assert delivered["altinn_instance_id"] == INSTANCE_ID
+    assert skatteetaten.process_calls == 2
+    assert skatteetaten.melding == skatteetaten.validated[0]
+
+
+def test_direct_send_stops_on_blocking_validation(
+    client: TestClient, skatteetaten: Skatteetaten
+) -> None:
+    """Blocking errors (ugyldig/mangelfull) stop at avvist without calling Altinn."""
+    skatteetaten.validation_answer = REFUSED
+    company = books(client)
+    book(client, company["id"], "salg_hoy_sats", "12500.00")
+
+    stopped = direct_send(client, company["id"])
+    assert stopped.status_code == 200, stopped.text
+    filing = stopped.json()
+    assert filing["status"] == "avvist"
+    assert filing["validation_blocks"] is True
+    assert filing["altinn_instance_id"] is None
+    assert filing["findings"][0]["melding"] == "Feil sats"
+    assert skatteetaten.process_calls == 0
+    assert skatteetaten.melding is None
+
+
+def test_direct_send_commits_validated_filing_before_altinn_so_retry_works(
+    client: TestClient, skatteetaten: Skatteetaten, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If Altinn token exchange fails after clean validation, the validated row stays saved."""
+    company = books(client)
+    book(client, company["id"], "salg_hoy_sats", "12500.00")
+
+    original_exchange = mva_api.exchange_id_porten_token
+
+    async def failing_exchange(token: str) -> AltinnToken:
+        del token
+        raise AltinnError("Altinn exchange temporarily down")
+
+    monkeypatch.setattr(mva_api, "exchange_id_porten_token", failing_exchange)
+    failed = direct_send(client, company["id"])
+    assert failed.status_code == 502
+
+    (saved,) = first_period(client, company["id"])["filings"]
+    assert saved["status"] == "validert"
+    assert saved["altinn_instance_id"] is None
+
+    # Once Altinn recovers, the already-validated filing submits cleanly without re-validating.
+    monkeypatch.setattr(mva_api, "exchange_id_porten_token", original_exchange)
+    retried = send(client, company["id"], saved)
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "mottatt"
+    assert len(skatteetaten.validated) == 1
+
+
+def test_direct_send_guards_confirmation_changed_amount_and_missing_login(
+    client: TestClient, skatteetaten: Skatteetaten, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    company = books(client)
+    book(client, company["id"], "salg_hoy_sats", "12500.00")
+    book(client, company["id"], "varekjop", "1250.00")
+
+    # 1. bekreftet=False -> 422 confirmation_required (localized in EN too).
+    unconfirmed = direct_send(client, company["id"], bekreftet=False)
+    assert unconfirmed.status_code == 422
+    assert unconfirmed.json()["code"] == "confirmation_required"
+    unconfirmed_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/mva/termin/send",
+        json={"aar": LAST_YEAR, "termin": 1, "bekreftet": False},
+        headers={"Accept-Language": "en"},
+    )
+    assert unconfirmed_en.status_code == 422
+    assert "Confirm that you have reviewed" in unconfirmed_en.json()["detail"]
+
+    # 2. fastsatt_merverdiavgift mismatch -> 409 melding_changed (localized in EN too).
+    stale = direct_send(client, company["id"], fastsatt_merverdiavgift="9999.00")
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "melding_changed"
+    stale_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/mva/termin/send",
+        json={
+            "aar": LAST_YEAR,
+            "termin": 1,
+            "bekreftet": True,
+            "fastsatt_merverdiavgift": "9999.00",
+        },
+        headers={"Accept-Language": "en"},
+    )
+    assert stale_en.status_code == 409
+    assert "has changed since the amount was shown" in stale_en.json()["detail"]
+
+    # 3. Missing ID-porten login -> 409.
+    async def no_login(db: Any, user: Any, *, missing: str, purpose: Any = None) -> tuple[Any, str]:
+        del db, user, purpose
+        raise HTTPException(status_code=409, detail=missing)
+
+    monkeypatch.setattr(mva_api, "government_login_for", no_login)
+    missing_idp = direct_send(client, company["id"], fastsatt_merverdiavgift="2250.00")
+    assert missing_idp.status_code == 409
+    assert skatteetaten.validated == []
+
+
+def test_mva_overview_and_period_expose_closed_year_and_2740_balance(
+    client: TestClient, skatteetaten: Skatteetaten
+) -> None:
+    """Closed-year status and live 2740 balance appear on both overview and period routes."""
+    company = books(client)
+    book(client, company["id"], "salg_hoy_sats", "12500.00", on=date(LAST_YEAR, 1, 15))
+
+    before = client.get(f"/api/v1/companies/{company['id']}/mva?aar={LAST_YEAR}").json()
+    assert before["year_closed"] is False
+    assert before["year_closed_at"] is None
+    assert before["settlement_account_balance"] == "0.00"
+
+    # File T1 from Myntos so 2500.00 kr moves onto 2740.
+    sent = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/mva/termin/send",
+        json={
+            "aar": LAST_YEAR,
+            "termin": 1,
+            "bekreftet": True,
+            "fastsatt_merverdiavgift": "2500.00",
+        },
+    )
+    assert sent.status_code == 200, sent.text
+
+    after_file = client.get(f"/api/v1/companies/{company['id']}/mva?aar={LAST_YEAR}").json()
+    assert after_file["settlement_account_balance"] == "2500.00"
+
+    # Pay T1 on 2740; balance returns to 0.00.
+    book(client, company["id"], "mva_oppgjor", "2500.00", on=date(LAST_YEAR, 4, 8))
+    after_pay = client.get(f"/api/v1/companies/{company['id']}/mva?aar={LAST_YEAR}").json()
+    assert after_pay["settlement_account_balance"] == "0.00"
+
+    # Lock LAST_YEAR and confirm both endpoints expose year_closed=True.
+    lock_financial_year(client, company["id"], LAST_YEAR)
+
+    closed_overview = client.get(f"/api/v1/companies/{company['id']}/mva?aar={LAST_YEAR}").json()
+    assert closed_overview["year_closed"] is True
+    assert closed_overview["year_closed_at"] is not None
+    assert closed_overview["settlement_account_balance"] == "0.00"
+
+    closed_period = client.get(
+        f"/api/v1/companies/{company['id']}/mva/termin?aar={LAST_YEAR}&termin=1"
+    ).json()
+    assert closed_period["year_closed"] is True
+    assert closed_period["year_closed_at"] == closed_overview["year_closed_at"]
+    assert closed_period["settlement_account_balance"] == "0.00"
+
+
+def test_mark_year_filed_elsewhere_marks_all_open_ended_periods_idempotently(
+    client: TestClient,
+) -> None:
+    """Bulk year mark closes open ended periods, skips existing ones, and guards errors."""
+    company = books(client)
+    book(client, company["id"], "salg_hoy_sats", "12500.00", on=date(LAST_YEAR, 1, 15))
+
+    # Pre-mark T1 individually so the bulk endpoint must skip it.
+    t1 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/mva/termin/annet-program",
+        json={"aar": LAST_YEAR, "termin": 1, "filed_on": date(LAST_YEAR, 4, 10).isoformat()},
+    )
+    assert t1.status_code == 200, t1.text
+
+    # Bulk mark remaining 5 periods of LAST_YEAR.
+    bulk = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/mva/aar/annet-program",
+        json={"aar": LAST_YEAR, "book_settlement": False},
+    )
+    assert bulk.status_code == 200, bulk.text
+    body = bulk.json()
+    assert body["company_id"] == company["id"]
+    assert body["year"] == LAST_YEAR
+    assert body["marked_count"] == 5
+    assert body["skipped_count"] == 1
+    assert len(body["filings"]) == 5
+    assert {f["termin"] for f in body["filings"]} == {2, 3, 4, 5, 6}
+    assert all(f["status"] == "annet_program" for f in body["filings"])
+
+    overview = client.get(f"/api/v1/companies/{company['id']}/mva?aar={LAST_YEAR}").json()
+    assert len(overview["periods"]) == 6
+    assert all(row["status"] == "annet_program" for row in overview["periods"])
+    assert all(row["is_overdue"] is False for row in overview["periods"])
+    assert all(row["filed_elsewhere"] is True for row in overview["periods"])
+
+    # Second call is idempotent.
+    again = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/mva/aar/annet-program",
+        json={"aar": LAST_YEAR},
+    )
+    assert again.status_code == 200
+    assert again.json()["marked_count"] == 0
+    assert again.json()["skipped_count"] == 6
+    assert again.json()["filings"] == []
+
+    # Future year with no ended periods -> 409 period_not_over (localized in EN).
+    future_year = utc_now().year + 1
+    future = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/mva/aar/annet-program",
+        json={"aar": future_year},
+        headers={"Accept-Language": "en"},
+    )
+    assert future.status_code == 409
+    assert future.json()["code"] == "period_not_over"
+    assert f"No VAT periods in {future_year} have ended yet." in future.json()["detail"]
+
+    # Requesting book_settlement=True on a closed year -> 409 closed_financial_year.
+    lock_financial_year(client, company["id"], LAST_YEAR)
+
+    closed_settle = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/mva/aar/annet-program",
+        json={"aar": LAST_YEAR, "book_settlement": True},
+        headers={"Accept-Language": "en"},
+    )
+    assert closed_settle.status_code == 409
+    assert closed_settle.json()["code"] == "closed_financial_year"
+    assert "VAT settlement vouchers cannot be posted" in closed_settle.json()["detail"]
+
+    # Viewer (leser) is refused with 403.
+    join_company(client, company["id"], email="leser-year@example.no", role="viewer")
+    forbidden = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/mva/aar/annet-program",
+        json={"aar": LAST_YEAR},
+    )
+    assert forbidden.status_code == 403
+
+
+def test_payments_aggregates_multi_line_voucher_on_2740(client: TestClient) -> None:
+    """A single payment voucher touching 2740 across multiple lines still matches as Paid."""
+    company = books(client)
+    mark = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/mva/termin/annet-program",
+        json={
+            "aar": LAST_YEAR,
+            "termin": 1,
+            "filed_on": date(LAST_YEAR, 4, 10).isoformat(),
+            "amount": "2000.00",
+        },
+    )
+    assert mark.status_code == 200, mark.text
+
+    # Post one manual voucher dated after T1 end that debits 2740 in two lines (1200 + 800 = 2000).
+    manual = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/manuelt-bilag",
+        json={
+            "occurred_on": date(LAST_YEAR, 4, 9).isoformat(),
+            "description": "MVA-betaling fordelt på to linjer",
+            "explanation": "Betaling av 1. termin delt over to bilagslinjer mot 2740",
+            "lines": [
+                {"account_number": "2740", "debit": "1200.00", "credit": "0.00"},
+                {"account_number": "2740", "debit": "800.00", "credit": "0.00"},
+                {"account_number": "1920", "debit": "0.00", "credit": "2000.00"},
+            ],
+        },
+    )
+    assert manual.status_code == 201, manual.text
+
+    overview = client.get(f"/api/v1/companies/{company['id']}/mva?aar={LAST_YEAR}").json()
+    row = next(r for r in overview["periods"] if r["termin"] == 1)
+    assert row["unpaid"] == "0.00"
+    assert row["paid_by"] is not None
+    assert row["paid_by"]["date"] == date(LAST_YEAR, 4, 9).isoformat()

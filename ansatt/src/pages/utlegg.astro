@@ -171,7 +171,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           <td><strong>${escapeHtml(c.title)}</strong><div class="muted-sm">${c.items.length} linje(r)${c.attachments.length ? ` · ${c.attachments.length} vedlegg` : ''}</div></td>
           <td>${escapeHtml(c.claim_type === 'reiseregning' ? 'Reiseregning' : 'Utlegg')}</td>
           <td class="num"><strong>${fmtNok(c.total_amount)}</strong></td>
-          <td><span class="badge ${badgeClassForClaimStatus(c.status)}">${escapeHtml(CLAIM_STATUS_LABELS[c.status] ?? c.status)}</span></td>
+          <td><span class="badge ${badgeClassForClaimStatus(c.status)}">${escapeHtml(Object.hasOwn(CLAIM_STATUS_LABELS, c.status) ? CLAIM_STATUS_LABELS[c.status] : c.status)}</span></td>
           <td class="actions-col">
             <div class="row-actions">
               ${c.can_delete ? `<button class="btn btn-ghost btn-sm" type="button" data-del="${c.id}">Slett utkast</button>` : ''}
@@ -301,12 +301,22 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
         const item: Record<string, unknown> = { item_kind, occurred_on, description };
         if (item_kind === 'utlegg') {
-          const amt = $<HTMLInputElement>('cl-amount').value.trim().replace(',', '.');
-          if (!amt || Number(amt) <= 0) return showBanner(t('Oppgi gyldig beløp.', 'Enter a valid amount.'), 'err');
+          const amtInput = $<HTMLInputElement>('cl-amount');
+          const amt = amtInput.value.replace(/\s+/g, '').replace(',', '.');
+          const parsed = Number(amt);
+          if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(amt) || !Number.isFinite(parsed) || parsed <= 0) {
+            amtInput.focus();
+            return showBanner(t('Oppgi gyldig beløp.', 'Enter a valid amount.'), 'err');
+          }
           item.gross_amount = amt;
         } else if (item_kind === 'bilgodtgjorelse') {
-          const km = $<HTMLInputElement>('cl-km').value.trim().replace(',', '.');
-          if (!km || Number(km) <= 0) return showBanner(t('Oppgi antall kilometer.', 'Enter kilometres.'), 'err');
+          const kmInput = $<HTMLInputElement>('cl-km');
+          const km = kmInput.value.replace(/\s+/g, '').replace(',', '.');
+          const parsed = Number(km);
+          if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(km) || !Number.isFinite(parsed) || parsed <= 0) {
+            kmInput.focus();
+            return showBanner(t('Oppgi antall kilometer.', 'Enter kilometres.'), 'err');
+          }
           item.km = km;
         } else if (item_kind === 'diett') {
           item.diett_type = diettSel.value;

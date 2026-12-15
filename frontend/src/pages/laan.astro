@@ -19,15 +19,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Registrer bedriftslån med nedbetalingsplan i <code>LAAN</code>, og bokfør utbytteavsetning og
-    utbetaling for AS.
+    Registrer både fleksible lån (som gjeld til eier) og bedriftslån med nedbetalingsplan i
+    <code>LAAN</code>, og bokfør utbytteavsetning og utbetaling for AS.
   </p>
   <details class="page-guide">
     <summary>Støttede lånetyper og utbytteposteringer</summary>
     <div class="page-guide-body">
       <p>
-        Støtter annuitetslån, serielån og avdragsfrie lån med automatisk fordeling av avdrag, renter
-        og termingebyr. For aksjeselskap kan du også føre avsetning til utbytte
+        Støtter fleksible lån uten fast nedbetalingsplan (med utvidelse av gjeld, sporadiske
+        nedbetalinger og valgfrie renter/gebyrer), samt annuitetslån, serielån og avdragsfrie lån
+        med automatisk plan. For aksjeselskap kan du også føre avsetning til utbytte
         (<code>8920</code>/<code>2800</code>) og utbetaling (<code>2800</code>/<code>1920</code>) med
         full reverseringsstøtte.
       </p>
@@ -129,7 +130,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <span>Gjeldskonto</span>
             <select id="l-account"></select>
             <span class="field-hint">
-              Standardkonto (2220, 2240, 2255, 2290 eller 2380) opprettes automatisk ved behov.
+              Standardkonto (2220, 2240, 2255, 2290, 2380 eller 2915) opprettes automatisk ved behov.
+            </span>
+          </label>
+
+          <label class="field">
+            <span>Rentekonto</span>
+            <select id="l-interest-account"></select>
+            <span class="field-hint">
+              Standard 8150, eller velg 8159 (Annen rentekostnad), 8130 (konsern) eller egen 81xx-konto.
             </span>
           </label>
 
@@ -139,25 +148,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <option value="annuitet">Annuitetslån (fast terminbeløp)</option>
               <option value="serie">Serielån (fast avdrag)</option>
               <option value="avdragsfritt">Avdragsfritt (kun renter til forfall)</option>
+              <option value="fleksibelt">Fleksibelt lån (ingen nedbetalingsplan)</option>
             </select>
           </label>
 
           <label class="field">
-            <span>Hovedstol (kr)</span>
+            <span id="l-principal-label">Hovedstol (kr)</span>
             <input type="text" id="l-principal" inputmode="decimal" placeholder="250 000,00" />
+            <span class="field-hint" id="l-principal-flex-hint" hidden>
+              Kan settes til 0,00 kr hvis du vil føre innbetalinger med «Utvid lån» etterpå.
+            </span>
           </label>
 
           <label class="field">
-            <span>Nominell årsrente (%)</span>
+            <span id="l-rate-label">Nominell årsrente (%)</span>
             <input type="text" id="l-rate" inputmode="decimal" placeholder="5,75" value="5,75" />
           </label>
 
-          <label class="field">
+          <label class="field" id="l-months-field">
             <span>Løpetid (måneder)</span>
             <input type="number" id="l-months" min="1" max="600" value="36" />
           </label>
 
-          <label class="field">
+          <label class="field" id="l-fee-field">
             <span>Termingebyr (kr per mnd)</span>
             <input type="text" id="l-fee" inputmode="decimal" value="0,00" placeholder="50,00" />
           </label>
@@ -167,7 +180,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <input type="date" id="l-start-date" />
           </label>
 
-          <label class="field">
+          <label class="field" id="l-first-payment-field">
             <span>Første forfallsdato</span>
             <input type="date" id="l-first-payment" />
           </label>
@@ -191,9 +204,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
 
         <p class="field-hint">
-          Registreringen lager ingen bilag ennå. Etter opprettelse kan du trykke «Bokfør utbetaling»
-          for nye lån, eller gå rett på «Bokfør neste termin» hvis lånet allerede ligger i inngående
-          balanse.
+          Registreringen lager ingen bilag ennå. Etter opprettelse kan du bokføre første utbetaling,
+          utvide lånet, føre nedbetalinger eller registrere renter og gebyrer. Har lånet allerede en
+          saldo i inngående balanse, hopper du over første utbetaling.
         </p>
 
         <div class="actions">
@@ -215,7 +228,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         penger du tar ut til deg selv som privatuttak mot konto <code>2060 Privatkonto</code>.
       </p>
       <div class="actions">
-        <a class="btn btn-primary" href="/kontantstrom/">Før privatuttak under Betaling</a>
+        <a class="btn btn-primary" href="/kontantstrom/?type=privatuttak">Før privatuttak under Betaling</a>
         <a class="btn btn-ghost" href="/private-uttak/">Uttak av egne gårdsprodukter (landbruk)</a>
       </div>
     </section>
@@ -368,7 +381,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-top: 0.7rem;
   }
   .enk-notice {
-    border-left: 3px solid var(--accent);
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
   }
 
   /* Dynamisk opprettede kort, tabeller og inline-skjemaer nås med :global(). */
@@ -532,6 +546,76 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: 0.88rem;
     color: var(--muted);
   }
+  #loans-list :global(.item-dates) {
+    margin: 0.4rem 0 0;
+    font-size: 0.86rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  #loans-list :global(.inline-box-danger) {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+  }
+  #loans-list :global(.inline-box-danger .inline-title) {
+    color: var(--danger);
+  }
+  #loans-list :global(.inline-box-danger input) {
+    background: var(--surface);
+  }
+  #loans-list :global(.inline-note) {
+    margin: 0 0 0.65rem;
+    font-size: 0.9rem;
+    color: var(--fg);
+    max-width: 65ch;
+  }
+  #loans-list :global(.inline-advanced) {
+    margin-top: 0.65rem;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+  #loans-list :global(.inline-advanced summary) {
+    cursor: pointer;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  #loans-list :global(.inline-advanced .inline-grid) {
+    margin-top: 0.55rem;
+  }
+  #loans-list :global(.delete-event-list) {
+    margin: 0 0 0.75rem;
+    padding-left: 1.2rem;
+    font-size: 0.88rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg);
+  }
+  #loans-list :global(.delete-event-list li + li) {
+    margin-top: 0.25rem;
+  }
+  #loans-list :global(.edit-grid) {
+    display: grid;
+    gap: 0.55rem 0.9rem;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    align-items: start;
+  }
+  #loans-list :global(.edit-grid .field) {
+    min-width: 0;
+  }
+  #loans-list :global(.edit-grid input),
+  #loans-list :global(.edit-grid select) {
+    width: 100%;
+    min-width: 0;
+  }
+  #loans-list :global(.edit-span-2) {
+    grid-column: span 2;
+  }
+  @media (max-width: 38rem) {
+    #loans-list :global(.edit-span-2) {
+      grid-column: auto;
+    }
+  }
 </style>
 
 <script>
@@ -541,7 +625,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     bookDividendPayout,
     bookDividendProvision,
     bookLoanDrawdown,
+    bookLoanExpansion,
     bookLoanInstalment,
+    bookLoanInterest,
     createDividend,
     createLoan,
     deleteDividend,
@@ -549,40 +635,59 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getKontoplan,
     getLoanSchedule,
     listDividends,
+    listArchiveDocuments,
     listFinancialYears,
     listLoans,
     listParties,
+    reverseAndDeleteLoan,
     reverseDividendPayout,
     reverseDividendProvision,
     reverseLoanEvent,
+    updateLoan,
+    type ArchiveDocument,
     type Company,
     type CompanyLoan,
     type DividendDecision,
     type DividendKind,
     type LedgerAccount,
+    type LoanInterestSettlement,
     type LoanScheduleResponse,
     type LoanType,
     type Party,
     type RepaymentType,
+    type UpdateLoanPayload,
   } from '../lib/api';
   import { currentCompany as pickCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { documentsButtonLabel, documentsFor, replaceFiled } from '../lib/dokumentarkiv';
+  import { buildDocumentPanel } from '../lib/dokumentpanel';
   import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import {
+    activeLoanEvents,
     canBookDrawdown,
+    canBookExpansion,
     canBookInstalment,
+    canBookInterest,
     canDeleteDividend,
-    canDeleteLoan,
+    canEditLoan,
+    canEditLoanAccount,
+    canEditLoanPrincipal,
     canReverseDividendProvision,
+    canShowSchedule,
     defaultLiabilityAccountFor,
     defaultProvisionDate,
+    defaultRepaymentTypeFor,
     dividendKindLabel,
     dividendStatusLabel,
     dividendStatusTone,
+    eligibleInterestAccounts,
     eligibleLoanAccounts,
     formatInterestRate,
+    hasActiveLoanEvents,
     initialTabFromHash,
+    interestSettlementLabel,
+    isFlexibleLoan,
     loanEventTypeLabel,
     loanStatusLabel,
     loanStatusTone,
@@ -615,12 +720,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const loanLenderInput = el<HTMLInputElement>('#l-lender');
   const loanTypeSelect = el<HTMLSelectElement>('#l-type');
   const loanAccountSelect = el<HTMLSelectElement>('#l-account');
+  const loanInterestAccountSelect = el<HTMLSelectElement>('#l-interest-account');
   const loanRepaymentSelect = el<HTMLSelectElement>('#l-repayment');
+  const loanPrincipalLabel = el<HTMLSpanElement>('#l-principal-label');
   const loanPrincipalInput = el<HTMLInputElement>('#l-principal');
+  const loanPrincipalFlexHint = el<HTMLSpanElement>('#l-principal-flex-hint');
   const loanRateInput = el<HTMLInputElement>('#l-rate');
+  const loanMonthsField = el<HTMLLabelElement>('#l-months-field');
   const loanMonthsInput = el<HTMLInputElement>('#l-months');
+  const loanFeeField = el<HTMLLabelElement>('#l-fee-field');
   const loanFeeInput = el<HTMLInputElement>('#l-fee');
   const loanStartInput = el<HTMLInputElement>('#l-start-date');
+  const loanFirstPaymentField = el<HTMLLabelElement>('#l-first-payment-field');
   const loanFirstPaymentInput = el<HTMLInputElement>('#l-first-payment');
   const loanPartySelect = el<HTMLSelectElement>('#l-party');
   const loanNotesInput = el<HTMLInputElement>('#l-notes');
@@ -650,8 +761,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let dividendsData: DividendDecision[] = [];
   let isEnkCompany = false;
   let loanFormExpanded = false;
+  let firstPaymentManuallyEdited = false;
+  let repaymentManuallyEdited = false;
+  let rateManuallyEdited = false;
   let activeTab: 'laan' | 'utbytte' = initialTabFromHash(window.location.hash);
   const loadedSchedules = new Map<number, LoanScheduleResponse>();
+  // Dokumentarkivet, for «Dokumenter» på hvert lån. null når det ikke kunne
+  // hentes: da vises ikke knappen, heller enn en tom liste som ser sann ut.
+  let archiveDocs: ArchiveDocument[] | null = null;
+  const openDocPanels = new Set<number>();
 
   /** Spør alltid gjeldende selskap om skrivetilgang når grensesnittet tegnes. */
   function mayWrite(): boolean {
@@ -686,6 +804,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
+  function populateInterestAccountSelect(
+    select: HTMLSelectElement,
+    selectedNumber = '8150',
+  ): void {
+    const options = eligibleInterestAccounts(chartAccounts);
+    select.replaceChildren();
+    for (const opt of options) {
+      const option = document.createElement('option');
+      option.value = opt.number;
+      option.textContent = `${opt.number} ${opt.description}${opt.autoCreate ? ' (opprettes automatisk)' : ''}`;
+      select.append(option);
+    }
+    if (selectedNumber && !options.some((o) => o.number === selectedNumber)) {
+      const customOpt = document.createElement('option');
+      customOpt.value = selectedNumber;
+      customOpt.textContent = selectedNumber;
+      select.append(customOpt);
+    }
+    select.value = selectedNumber || '8150';
+  }
+
+  function syncCreateRepaymentFields(): void {
+    const flex = loanRepaymentSelect.value === 'fleksibelt';
+    show(loanMonthsField, !flex);
+    show(loanFeeField, !flex);
+    show(loanFirstPaymentField, !flex);
+    show(loanPrincipalFlexHint, flex);
+    loanPrincipalLabel.textContent = flex ? 'Startbeløp / hovedstol (kr)' : 'Hovedstol (kr)';
+    loanPrincipalInput.placeholder = flex ? '0,00' : '250 000,00';
+    if (!rateManuallyEdited) {
+      loanRateInput.value = flex ? '0,00' : '5,75';
+    }
+  }
+
   function populateAccountAndPartySelects(): void {
     const options = eligibleLoanAccounts(chartAccounts);
     loanAccountSelect.replaceChildren();
@@ -700,6 +852,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       loanAccountSelect.value = defaultAcc;
     }
 
+    populateInterestAccountSelect(loanInterestAccountSelect, '8150');
+
     loanPartySelect.replaceChildren();
     const emptyOpt = document.createElement('option');
     emptyOpt.value = '';
@@ -711,6 +865,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       opt.textContent = party.name;
       loanPartySelect.append(opt);
     }
+  }
+
+  function formatRateForInput(rate: string): string {
+    const trimmed = rate.includes('.') ? rate.replace(/0+$/, '').replace(/\.$/, '') : rate;
+    const parts = trimmed.split('.');
+    const decimals = parts[1] ?? '';
+    const padded = decimals.length < 2 ? `${parts[0]}.${decimals.padEnd(2, '0')}` : trimmed;
+    return padded.replace('.', ',');
   }
 
   function createMetric(label: string, value: string): HTMLDivElement {
@@ -842,6 +1004,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       title.className = 'item-title';
       title.textContent = `${loan.name} (${loan.lender_name})`;
 
+      const flexible = isFlexibleLoan(loan);
       const badges = document.createElement('div');
       badges.className = 'badges';
       badges.append(
@@ -849,9 +1012,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         createBadge(loanTypeLabel(loan.loan_type)),
         createBadge(repaymentTypeLabel(loan.repayment_type)),
         createBadge(`Konto ${loan.liability_account_number}`),
-        createBadge(`${formatInterestRate(loan.annual_interest_rate)} / ${loan.term_months} mnd`),
       );
+      if (loan.interest_account_number !== '8150') {
+        badges.append(createBadge(`Rentekonto ${loan.interest_account_number}`));
+      }
+      if (!flexible && loan.term_months !== null) {
+        badges.append(
+          createBadge(`${formatInterestRate(loan.annual_interest_rate)} / ${loan.term_months} mnd`),
+        );
+      } else if (flexible && Number(loan.annual_interest_rate) > 0) {
+        badges.append(createBadge(`Rente ${formatInterestRate(loan.annual_interest_rate)}`));
+      }
       left.append(title, badges);
+      const datesMeta = document.createElement('p');
+      datesMeta.className = 'item-dates';
+      datesMeta.textContent =
+        !flexible && loan.first_payment_date
+          ? `Startdato ${isoDate(loan.start_date)} · Første forfall ${isoDate(loan.first_payment_date)}`
+          : `Startdato ${isoDate(loan.start_date)}`;
+      left.append(datesMeta);
       if (loan.notes) {
         const note = document.createElement('p');
         note.className = 'item-note';
@@ -864,13 +1043,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       const metrics = document.createElement('div');
       metrics.className = 'metrics';
+      metrics.append(createMetric('Opprinnelig hovedstol', kroner(loan.principal_amount)));
+      if (flexible || Number(loan.principal_expanded) > 0) {
+        metrics.append(createMetric('Utvidet gjeld', kroner(loan.principal_expanded)));
+      }
       metrics.append(
-        createMetric('Opprinnelig hovedstol', kroner(loan.principal_amount)),
         createMetric('Gjenstående hovedstol', kroner(loan.remaining_principal)),
         createMetric('Nedbetalt avdrag', kroner(loan.principal_repaid)),
-        createMetric('Betalte renter', kroner(loan.interest_paid)),
-        createMetric('Betalte gebyrer', kroner(loan.fees_paid)),
+        createMetric('Bokførte renter', kroner(loan.interest_paid)),
       );
+      if (!flexible || Number(loan.fees_paid) > 0) {
+        metrics.append(createMetric('Betalte gebyrer', kroner(loan.fees_paid)));
+      }
       card.append(metrics);
 
       const actionBar = document.createElement('div');
@@ -878,21 +1062,47 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       const drawdownSlot = document.createElement('div');
       drawdownSlot.hidden = true;
+      const expansionSlot = document.createElement('div');
+      expansionSlot.hidden = true;
       const instalmentSlot = document.createElement('div');
       instalmentSlot.hidden = true;
+      const interestSlot = document.createElement('div');
+      interestSlot.hidden = true;
+      const editSlot = document.createElement('div');
+      editSlot.hidden = true;
+      const deleteSlot = document.createElement('div');
+      deleteSlot.hidden = true;
+      const docsSlot = document.createElement('div');
+      docsSlot.hidden = true;
       const scheduleSlot = document.createElement('div');
       scheduleSlot.hidden = !loadedSchedules.has(loan.id);
       if (loadedSchedules.has(loan.id)) {
         scheduleSlot.append(buildScheduleTable(loadedSchedules.get(loan.id)!));
       }
 
-      if (writable && canBookDrawdown(loan)) {
+      const closeInlineForms = (keep?: HTMLElement): void => {
+        for (const slot of [
+          drawdownSlot,
+          expansionSlot,
+          instalmentSlot,
+          interestSlot,
+          editSlot,
+          deleteSlot,
+        ]) {
+          if (slot !== keep) show(slot, false);
+        }
+      };
+
+      const hasDrawdownAction = writable && canBookDrawdown(loan);
+      const hasInstalmentAction = writable && canBookInstalment(loan);
+
+      if (hasDrawdownAction) {
         const btnDrawdown = document.createElement('button');
         btnDrawdown.type = 'button';
         btnDrawdown.className = 'btn btn-primary btn-small';
         btnDrawdown.textContent = 'Bokfør utbetaling';
         btnDrawdown.addEventListener('click', () => {
-          show(instalmentSlot, false);
+          closeInlineForms(drawdownSlot);
           if (!drawdownSlot.hidden) {
             show(drawdownSlot, false);
             return;
@@ -903,13 +1113,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         actionBar.append(btnDrawdown);
       }
 
-      if (writable && canBookInstalment(loan)) {
+      if (hasInstalmentAction) {
         const btnNext = document.createElement('button');
         btnNext.type = 'button';
         btnNext.className = 'btn btn-primary btn-small';
-        btnNext.textContent = 'Bokfør neste termin';
+        btnNext.textContent = flexible ? 'Bokfør nedbetaling' : 'Bokfør neste termin';
         btnNext.addEventListener('click', () => {
-          show(drawdownSlot, false);
+          closeInlineForms(instalmentSlot);
           if (!instalmentSlot.hidden) {
             show(instalmentSlot, false);
             return;
@@ -920,63 +1130,126 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         actionBar.append(btnNext);
       }
 
-      const btnSchedule = document.createElement('button');
-      btnSchedule.type = 'button';
-      btnSchedule.className = 'btn btn-ghost btn-small';
-      btnSchedule.textContent = loadedSchedules.has(loan.id)
-        ? 'Skjul nedbetalingsplan'
-        : 'Vis nedbetalingsplan';
-      btnSchedule.addEventListener('click', async () => {
-        if (!scheduleSlot.hidden) {
-          loadedSchedules.delete(loan.id);
-          show(scheduleSlot, false);
-          btnSchedule.textContent = 'Vis nedbetalingsplan';
-          return;
-        }
-        if (!currentCompany) return;
-        btnSchedule.disabled = true;
-        btnSchedule.textContent = 'Beregner plan …';
-        clearStatus(loansListStatus);
-        try {
-          const schedule = await getLoanSchedule(currentCompany.id, loan.id);
-          loadedSchedules.set(loan.id, schedule);
-          scheduleSlot.replaceChildren(buildScheduleTable(schedule));
-          show(scheduleSlot, true);
-          btnSchedule.textContent = 'Skjul nedbetalingsplan';
-        } catch (err) {
-          setStatus(loansListStatus, errorMessage(err, 'Kunne ikke hente nedbetalingsplanen.'));
-          btnSchedule.textContent = 'Vis nedbetalingsplan';
-        } finally {
-          btnSchedule.disabled = false;
-        }
-      });
-      actionBar.append(btnSchedule);
+      if (writable && canBookExpansion(loan)) {
+        const btnExpand = document.createElement('button');
+        btnExpand.type = 'button';
+        btnExpand.className =
+          flexible && !hasDrawdownAction && !hasInstalmentAction
+            ? 'btn btn-primary btn-small'
+            : 'btn btn-ghost btn-small';
+        btnExpand.textContent = 'Utvid lån';
+        btnExpand.addEventListener('click', () => {
+          closeInlineForms(expansionSlot);
+          if (!expansionSlot.hidden) {
+            show(expansionSlot, false);
+            return;
+          }
+          expansionSlot.replaceChildren(buildExpansionBox(loan, expansionSlot));
+          show(expansionSlot, true);
+        });
+        actionBar.append(btnExpand);
+      }
 
-      if (writable && canDeleteLoan(loan)) {
+      if (writable && canBookInterest(loan)) {
+        const btnInterest = document.createElement('button');
+        btnInterest.type = 'button';
+        btnInterest.className = 'btn btn-ghost btn-small';
+        btnInterest.textContent = 'Renter og gebyr';
+        btnInterest.addEventListener('click', () => {
+          closeInlineForms(interestSlot);
+          if (!interestSlot.hidden) {
+            show(interestSlot, false);
+            return;
+          }
+          interestSlot.replaceChildren(buildInterestBox(loan, interestSlot));
+          show(interestSlot, true);
+        });
+        actionBar.append(btnInterest);
+      }
+
+      if (canShowSchedule(loan)) {
+        const btnSchedule = document.createElement('button');
+        btnSchedule.type = 'button';
+        btnSchedule.className = 'btn btn-ghost btn-small';
+        btnSchedule.textContent = loadedSchedules.has(loan.id)
+          ? 'Skjul nedbetalingsplan'
+          : 'Vis nedbetalingsplan';
+        btnSchedule.addEventListener('click', async () => {
+          if (!scheduleSlot.hidden) {
+            loadedSchedules.delete(loan.id);
+            show(scheduleSlot, false);
+            btnSchedule.textContent = 'Vis nedbetalingsplan';
+            return;
+          }
+          if (!currentCompany) return;
+          btnSchedule.disabled = true;
+          btnSchedule.textContent = 'Beregner plan …';
+          clearStatus(loansListStatus);
+          try {
+            const schedule = await getLoanSchedule(currentCompany.id, loan.id);
+            loadedSchedules.set(loan.id, schedule);
+            scheduleSlot.replaceChildren(buildScheduleTable(schedule));
+            show(scheduleSlot, true);
+            btnSchedule.textContent = 'Skjul nedbetalingsplan';
+          } catch (err) {
+            setStatus(loansListStatus, errorMessage(err, 'Kunne ikke hente nedbetalingsplanen.'));
+            btnSchedule.textContent = 'Vis nedbetalingsplan';
+          } finally {
+            btnSchedule.disabled = false;
+          }
+        });
+        actionBar.append(btnSchedule);
+      }
+
+      if (archiveDocs !== null) {
+        actionBar.append(buildDocumentsToggle(loan, docsSlot, writable));
+      }
+
+      if (writable && canEditLoan(loan)) {
+        const btnEdit = document.createElement('button');
+        btnEdit.type = 'button';
+        btnEdit.className = 'btn btn-ghost btn-small';
+        btnEdit.textContent = 'Rediger';
+        btnEdit.addEventListener('click', () => {
+          closeInlineForms(editSlot);
+          if (!editSlot.hidden) {
+            show(editSlot, false);
+            return;
+          }
+          editSlot.replaceChildren(buildEditLoanBox(loan, editSlot));
+          show(editSlot, true);
+        });
+        actionBar.append(btnEdit);
+      }
+
+      if (writable) {
         const btnDel = document.createElement('button');
         btnDel.type = 'button';
         btnDel.className = 'btn btn-ghost btn-small';
         btnDel.textContent = 'Slett lån';
-        btnDel.addEventListener('click', async () => {
-          if (!currentCompany) return;
-          if (!window.confirm(t(`Slette lånet «${loan.name}»?`, `Delete loan "${loan.name}"?`)))
+        btnDel.addEventListener('click', () => {
+          closeInlineForms(deleteSlot);
+          if (!deleteSlot.hidden) {
+            show(deleteSlot, false);
             return;
-          btnDel.disabled = true;
-          clearStatus(loansListStatus);
-          try {
-            await deleteLoan(currentCompany.id, loan.id);
-            loadedSchedules.delete(loan.id);
-            await refreshAll();
-            setStatus(loansListStatus, `Lånet «${loan.name}» ble slettet.`, 'ok');
-          } catch (err) {
-            setStatus(loansListStatus, errorMessage(err, 'Kunne ikke slette lånet.'));
-            btnDel.disabled = false;
           }
+          deleteSlot.replaceChildren(buildDeleteLoanBox(loan, deleteSlot));
+          show(deleteSlot, true);
         });
         actionBar.append(btnDel);
       }
 
-      card.append(actionBar, drawdownSlot, instalmentSlot, scheduleSlot);
+      card.append(
+        actionBar,
+        drawdownSlot,
+        expansionSlot,
+        instalmentSlot,
+        interestSlot,
+        editSlot,
+        deleteSlot,
+        scheduleSlot,
+        docsSlot,
+      );
 
       if (loan.events.length > 0) {
         const h4 = document.createElement('h4');
@@ -987,6 +1260,476 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       loansListEl.append(card);
     }
+  }
+
+  /**
+   * «Dokumenter» på et lån: låneavtalen og andre papirer arkivert under det.
+   * Står åpen etter at listen tegnes på nytt, slik nedbetalingsplanen gjør.
+   */
+  function buildDocumentsToggle(
+    loan: CompanyLoan,
+    slot: HTMLElement,
+    writable: boolean,
+  ): HTMLButtonElement {
+    const filing = { loan_id: loan.id };
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-ghost btn-small';
+    button.textContent = documentsButtonLabel(documentsFor(archiveDocs ?? [], filing).length);
+
+    const open = (): void => {
+      if (!currentCompany) return;
+      slot.replaceChildren(
+        buildDocumentPanel({
+          companyId: currentCompany.id,
+          filing,
+          documents: documentsFor(archiveDocs ?? [], filing),
+          writable,
+          onChange: (docs) => {
+            archiveDocs = replaceFiled(archiveDocs ?? [], filing, docs);
+            button.textContent = documentsButtonLabel(docs.length);
+          },
+        }),
+      );
+      show(slot, true);
+      button.setAttribute('aria-expanded', 'true');
+    };
+
+    button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', () => {
+      if (!slot.hidden) {
+        openDocPanels.delete(loan.id);
+        show(slot, false);
+        button.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      openDocPanels.add(loan.id);
+      open();
+    });
+    if (openDocPanels.has(loan.id)) open();
+    return button;
+  }
+
+  function buildEditLoanBox(loan: CompanyLoan, slot: HTMLElement): HTMLFormElement {
+    const form = document.createElement('form');
+    form.className = 'inline-box';
+    form.noValidate = true;
+
+    const title = document.createElement('h4');
+    title.className = 'inline-title';
+    title.textContent = `Rediger lånet «${loan.name}»`;
+
+    const grid = document.createElement('div');
+    grid.className = 'edit-grid';
+
+    const makeField = (
+      labelText: string,
+      control: HTMLElement,
+      opts?: { span2?: boolean; hint?: string },
+    ): HTMLLabelElement => {
+      const label = document.createElement('label');
+      label.className = opts?.span2 ? 'field edit-span-2' : 'field';
+      const span = document.createElement('span');
+      span.textContent = labelText;
+      label.append(span, control);
+      if (opts?.hint) {
+        const hint = document.createElement('span');
+        hint.className = 'field-hint';
+        hint.textContent = opts.hint;
+        label.append(hint);
+      }
+      return label;
+    };
+
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.maxLength = 200;
+    nameInput.value = loan.name;
+
+    const lenderInput = document.createElement('input');
+    lenderInput.type = 'text';
+    lenderInput.maxLength = 200;
+    lenderInput.value = loan.lender_name;
+
+    const typeSelect = document.createElement('select');
+    for (const [val, text] of [
+      ['banklan', 'Banklån'],
+      ['aksjonaerlan', 'Aksjonærlån'],
+      ['annet', 'Annet lån'],
+    ] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = text;
+      typeSelect.append(opt);
+    }
+    typeSelect.value = loan.loan_type;
+
+    const accountEditable = canEditLoanAccount(loan);
+    const accountSelect = document.createElement('select');
+    const accountOptions = eligibleLoanAccounts(chartAccounts);
+    for (const opt of accountOptions) {
+      const option = document.createElement('option');
+      option.value = opt.number;
+      option.textContent = `${opt.number} ${opt.description}${opt.autoCreate ? ' (opprettes automatisk)' : ''}`;
+      accountSelect.append(option);
+    }
+    if (!accountOptions.some((o) => o.number === loan.liability_account_number)) {
+      const currentOpt = document.createElement('option');
+      currentOpt.value = loan.liability_account_number;
+      currentOpt.textContent = loan.liability_account_number;
+      accountSelect.append(currentOpt);
+    }
+    accountSelect.value = loan.liability_account_number;
+    accountSelect.disabled = !accountEditable;
+
+    const interestAccountSelect = document.createElement('select');
+    populateInterestAccountSelect(interestAccountSelect, loan.interest_account_number || '8150');
+
+    const repaymentSelect = document.createElement('select');
+    for (const [val, text] of [
+      ['annuitet', 'Annuitetslån (fast terminbeløp)'],
+      ['serie', 'Serielån (fast avdrag)'],
+      ['avdragsfritt', 'Avdragsfritt (kun renter til forfall)'],
+      ['fleksibelt', 'Fleksibelt lån (ingen nedbetalingsplan)'],
+    ] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = text;
+      repaymentSelect.append(opt);
+    }
+    repaymentSelect.value = loan.repayment_type;
+
+    const principalEditable = canEditLoanPrincipal(loan);
+    const principalInput = document.createElement('input');
+    principalInput.type = 'text';
+    principalInput.inputMode = 'decimal';
+    principalInput.value = loan.principal_amount.replace('.', ',');
+    principalInput.disabled = !principalEditable;
+
+    const rateInput = document.createElement('input');
+    rateInput.type = 'text';
+    rateInput.inputMode = 'decimal';
+    rateInput.value = formatRateForInput(loan.annual_interest_rate);
+
+    const monthsInput = document.createElement('input');
+    monthsInput.type = 'number';
+    monthsInput.min = '1';
+    monthsInput.max = '600';
+    monthsInput.value = loan.term_months !== null ? String(loan.term_months) : '36';
+
+    const feeInput = document.createElement('input');
+    feeInput.type = 'text';
+    feeInput.inputMode = 'decimal';
+    feeInput.value = loan.monthly_fee.replace('.', ',');
+
+    const startInput = document.createElement('input');
+    startInput.type = 'date';
+    startInput.value = loan.start_date;
+
+    const firstPaymentInput = document.createElement('input');
+    firstPaymentInput.type = 'date';
+    firstPaymentInput.value = loan.first_payment_date ?? addMonthIso(loan.start_date);
+
+    const partySelect = document.createElement('select');
+    const emptyParty = document.createElement('option');
+    emptyParty.value = '';
+    emptyParty.textContent = 'Ingen motpart valgt';
+    partySelect.append(emptyParty);
+    for (const party of companyParties) {
+      const opt = document.createElement('option');
+      opt.value = String(party.id);
+      opt.textContent = party.name;
+      partySelect.append(opt);
+    }
+    partySelect.value = loan.party_id !== null ? String(loan.party_id) : '';
+
+    const notesInput = document.createElement('input');
+    notesInput.type = 'text';
+    notesInput.maxLength = 1000;
+    notesInput.value = loan.notes ?? '';
+
+    const monthsField = makeField('Løpetid (måneder)', monthsInput);
+    const feeField = makeField('Termingebyr (kr per mnd)', feeInput);
+    const firstPaymentField = makeField('Første forfallsdato', firstPaymentInput);
+
+    const syncEditFields = (): void => {
+      const flex = repaymentSelect.value === 'fleksibelt';
+      show(monthsField, !flex);
+      show(feeField, !flex);
+      show(firstPaymentField, !flex);
+    };
+    repaymentSelect.addEventListener('change', syncEditFields);
+    syncEditFields();
+
+    grid.append(
+      makeField('Navn på lån', nameInput, { span2: true }),
+      makeField('Långiver', lenderInput),
+      makeField('Lånetype', typeSelect),
+      makeField('Gjeldskonto', accountSelect, {
+        hint: accountEditable
+          ? undefined
+          : 'Kan ikke endres mens lånet har aktive bokførte hendelser.',
+      }),
+      makeField('Rentekonto', interestAccountSelect),
+      makeField('Nedbetalingstype', repaymentSelect),
+      makeField('Hovedstol (kr)', principalInput, {
+        hint: principalEditable
+          ? undefined
+          : 'Kan ikke endres etter at utbetalingen er bokført.',
+      }),
+      makeField('Nominell årsrente (%)', rateInput),
+      monthsField,
+      feeField,
+      makeField('Startdato', startInput),
+      firstPaymentField,
+      makeField('Motpart (valgfritt)', partySelect),
+      makeField('Notat / lånenummer (valgfritt)', notesInput, { span2: true }),
+    );
+
+    const statusEl = document.createElement('p');
+    statusEl.className = 'status';
+    statusEl.hidden = true;
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'btn btn-primary btn-small';
+    submitBtn.textContent = 'Lagre endringer';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => show(slot, false));
+    actions.append(submitBtn, cancelBtn);
+
+    form.append(title);
+    if (hasActiveLoanEvents(loan)) {
+      const note = document.createElement('p');
+      note.className = 'inline-note';
+      note.textContent =
+        'Endringer oppdaterer låneopplysningene og nedbetalingsplanen fremover. Bilag som allerede er bokført i journalen LAAN, endres ikke.';
+      form.append(note);
+    }
+    form.append(grid, actions, statusEl);
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!currentCompany) return;
+      clearStatus(statusEl);
+
+      const isFlex = repaymentSelect.value === 'fleksibelt';
+      const rateRaw = rateInput.value.trim();
+      const rate = rateRaw === '' && isFlex ? '0.0000' : normaliseAmount(rateRaw, 4);
+      const fee = isFlex ? '0.00' : normaliseAmount(feeInput.value, 2);
+      const termMonths = isFlex ? null : Number.parseInt(monthsInput.value, 10);
+      const rawPrincipal = principalInput.value.trim();
+      const principal = principalEditable
+        ? rawPrincipal === '' && isFlex
+          ? '0.00'
+          : normaliseAmount(rawPrincipal, 2)
+        : loan.principal_amount;
+
+      if (!nameInput.value.trim() || !lenderInput.value.trim()) {
+        setStatus(statusEl, 'Oppgi både lånenavn og långiver.');
+        return;
+      }
+      if (principal === null || (isFlex ? Number(principal) < 0 : Number(principal) <= 0)) {
+        setStatus(
+          statusEl,
+          isFlex
+            ? 'Oppgi en gyldig hovedstol (0 eller høyere).'
+            : 'Oppgi en gyldig hovedstol større enn null.',
+        );
+        return;
+      }
+      if (rate === null || Number(rate) < 0) {
+        setStatus(statusEl, 'Oppgi en gyldig nominell årsrente (for eksempel 5,75).');
+        return;
+      }
+      if (fee === null || Number(fee) < 0) {
+        setStatus(statusEl, 'Oppgi et gyldig termingebyr (0 eller høyere).');
+        return;
+      }
+      if (!isFlex && (termMonths === null || !Number.isFinite(termMonths) || termMonths < 1 || termMonths > 600)) {
+        setStatus(statusEl, 'Løpetiden må være mellom 1 og 600 måneder.');
+        return;
+      }
+      if (!startInput.value || (!isFlex && !firstPaymentInput.value)) {
+        setStatus(
+          statusEl,
+          isFlex ? 'Oppgi startdato.' : 'Oppgi både startdato og første forfallsdato.',
+        );
+        return;
+      }
+
+      const payload: UpdateLoanPayload = {
+        name: nameInput.value.trim(),
+        lender_name: lenderInput.value.trim(),
+        loan_type: typeSelect.value as LoanType,
+        interest_account_number: interestAccountSelect.value || '8150',
+        party_id: partySelect.value ? Number(partySelect.value) : null,
+        annual_interest_rate: rate,
+        term_months: isFlex ? null : termMonths,
+        repayment_type: repaymentSelect.value as RepaymentType,
+        start_date: startInput.value,
+        first_payment_date: isFlex ? null : firstPaymentInput.value,
+        monthly_fee: fee,
+        notes: notesInput.value.trim() || null,
+      };
+      if (accountEditable && accountSelect.value) {
+        payload.liability_account_number = accountSelect.value;
+      }
+      if (principalEditable) {
+        payload.principal_amount = principal;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Lagrer lån …';
+      try {
+        const updated = await updateLoan(currentCompany.id, loan.id, payload);
+        show(slot, false);
+        loadedSchedules.delete(loan.id);
+        await refreshAll();
+        setStatus(loansListStatus, `Lånet «${updated.name}» ble oppdatert.`, 'ok');
+      } catch (err) {
+        setStatus(statusEl, errorMessage(err, 'Kunne ikke oppdatere lånet.'));
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Lagre endringer';
+      }
+    });
+    return form;
+  }
+
+  function buildDeleteLoanBox(loan: CompanyLoan, slot: HTMLElement): HTMLFormElement {
+    const form = document.createElement('form');
+    form.className = 'inline-box inline-box-danger';
+    form.noValidate = true;
+
+    const active = activeLoanEvents(loan);
+    const needsReversal = hasActiveLoanEvents(loan);
+    const attachedDocCount = documentsFor(archiveDocs ?? [], { loan_id: loan.id }).length;
+
+    const title = document.createElement('h4');
+    title.className = 'inline-title';
+    title.textContent = needsReversal
+      ? `Reverser aktive bilag og slett lånet «${loan.name}»`
+      : `Slett lånet «${loan.name}»`;
+
+    const desc = document.createElement('p');
+    desc.className = 'inline-note';
+    if (needsReversal) {
+      desc.textContent =
+        'Bokførte bilag kan ikke slettes, men Myntos reverserer alle aktive bilag i journalen LAAN med motpostering før lånet fjernes fra oversikten.';
+    } else if (loan.events.length > 0) {
+      desc.textContent =
+        'Alle bokførte hendelser på dette lånet er allerede reversert. Bilagene og reverseringene blir liggende i journalen LAAN, mens lånet fjernes fra oversikten.';
+    } else {
+      desc.textContent =
+        'Lånet har ingen bokførte hendelser og fjernes permanent fra oversikten.';
+    }
+    form.append(title, desc);
+
+    if (needsReversal && active.length > 0) {
+      const list = document.createElement('ul');
+      list.className = 'delete-event-list';
+      for (const ev of active) {
+        const li = document.createElement('li');
+        const voucherPart = ev.voucher_no ? ` (${ev.voucher_no})` : '';
+        li.textContent = `${isoDate(ev.event_date)} · ${loanEventTypeLabel(ev.event_type)} · ${kroner(ev.total_amount)}${voucherPart}`;
+        list.append(li);
+      }
+      form.append(list);
+    }
+
+    if (attachedDocCount > 0) {
+      const docNote = document.createElement('p');
+      docNote.className = 'inline-note';
+      docNote.textContent = 'Dokumenter lagret under lånet blir liggende i Dokumentarkiv.';
+      form.append(docNote);
+    }
+
+    let reasonInput: HTMLInputElement | null = null;
+    if (needsReversal) {
+      const field = document.createElement('label');
+      field.className = 'field';
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = 'Begrunnelse for reversering (minst 10 tegn)';
+      reasonInput = document.createElement('input');
+      reasonInput.type = 'text';
+      reasonInput.maxLength = 4000;
+      reasonInput.placeholder = 'Forklar kort hvorfor lånet og bilagene skal reverseres';
+      field.append(labelSpan, reasonInput);
+      form.append(field);
+    }
+
+    const statusEl = document.createElement('p');
+    statusEl.className = 'status';
+    statusEl.hidden = true;
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'btn btn-fare btn-small';
+    submitBtn.textContent = needsReversal ? 'Reverser bilag og slett lån' : 'Bekreft sletting';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => show(slot, false));
+    actions.append(submitBtn, cancelBtn);
+
+    form.append(actions, statusEl);
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!currentCompany) return;
+      clearStatus(statusEl);
+      clearStatus(loansListStatus);
+
+      if (needsReversal) {
+        const reason = (reasonInput?.value ?? '').trim();
+        if (reason.length < 10) {
+          setStatus(statusEl, 'Begrunnelsen må være minst 10 tegn.');
+          return;
+        }
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Reverserer og sletter …';
+        try {
+          const res = await reverseAndDeleteLoan(currentCompany.id, loan.id, reason);
+          loadedSchedules.delete(loan.id);
+          openDocPanels.delete(loan.id);
+          await refreshAll();
+          const voucherList = res.reversal_voucher_nos.join(', ');
+          const msg =
+            res.reversed_count === 1
+              ? `Lånet «${loan.name}» ble slettet, og 1 bilag ble reversert (${voucherList}).`
+              : `Lånet «${loan.name}» ble slettet, og ${res.reversed_count} bilag ble reversert (${voucherList}).`;
+          setStatus(loansListStatus, msg, 'ok');
+        } catch (err) {
+          setStatus(statusEl, errorMessage(err, 'Kunne ikke reversere og slette lånet.'));
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Reverser bilag og slett lån';
+        }
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Sletter …';
+      try {
+        await deleteLoan(currentCompany.id, loan.id);
+        loadedSchedules.delete(loan.id);
+        openDocPanels.delete(loan.id);
+        await refreshAll();
+        setStatus(loansListStatus, `Lånet «${loan.name}» ble slettet.`, 'ok');
+      } catch (err) {
+        setStatus(statusEl, errorMessage(err, 'Kunne ikke slette lånet.'));
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Bekreft sletting';
+      }
+    });
+    return form;
   }
 
   function buildDrawdownBox(loan: CompanyLoan, slot: HTMLElement): HTMLFormElement {
@@ -1066,17 +1809,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return form;
   }
 
-  function buildInstalmentBox(loan: CompanyLoan, slot: HTMLElement): HTMLFormElement {
+  function buildExpansionBox(loan: CompanyLoan, slot: HTMLElement): HTMLFormElement {
     const form = document.createElement('form');
     form.className = 'inline-box';
     form.noValidate = true;
 
-    const next = loan.next_instalment;
     const title = document.createElement('h4');
     title.className = 'inline-title';
-    title.textContent = next
-      ? `Bokfør termin nr. ${next.period_no} (forhåndsutfylt fra nedbetalingsplanen)`
-      : 'Bokfør terminbetaling eller ekstra avdrag';
+    title.textContent = `Utvid lånet «${loan.name}» (konto ${loan.liability_account_number})`;
 
     const grid = document.createElement('div');
     grid.className = 'inline-grid';
@@ -1084,66 +1824,42 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const dateLabel = document.createElement('label');
     dateLabel.className = 'field';
     const dateSpan = document.createElement('span');
-    dateSpan.textContent = 'Betalingsdato';
+    dateSpan.textContent = 'Dato';
     const dateInput = document.createElement('input');
     dateInput.type = 'date';
-    dateInput.value = next ? next.due_date : todayIso();
+    dateInput.value = todayIso();
     dateLabel.append(dateSpan, dateInput);
 
-    const typeLabel = document.createElement('label');
-    typeLabel.className = 'field';
-    const typeSpan = document.createElement('span');
-    typeSpan.textContent = 'Type';
-    const typeSelect = document.createElement('select');
-    const optTermin = document.createElement('option');
-    optTermin.value = 'termin';
-    optTermin.textContent = 'Ordinær termin';
-    const optExtra = document.createElement('option');
-    optExtra.value = 'ekstra_avdrag';
-    optExtra.textContent = 'Ekstra avdrag';
-    typeSelect.append(optTermin, optExtra);
-    typeLabel.append(typeSpan, typeSelect);
-
-    const principalLabel = document.createElement('label');
-    principalLabel.className = 'field';
-    const principalSpan = document.createElement('span');
-    principalSpan.textContent = `Avdrag (konto ${loan.liability_account_number})`;
-    const principalInput = document.createElement('input');
-    principalInput.type = 'text';
-    principalInput.inputMode = 'decimal';
-    principalInput.value = next ? next.principal.replace('.', ',') : '0,00';
-    principalLabel.append(principalSpan, principalInput);
-
-    const interestLabel = document.createElement('label');
-    interestLabel.className = 'field';
-    const interestSpan = document.createElement('span');
-    interestSpan.textContent = 'Renter (konto 8150)';
-    const interestInput = document.createElement('input');
-    interestInput.type = 'text';
-    interestInput.inputMode = 'decimal';
-    interestInput.value = next ? next.interest.replace('.', ',') : '0,00';
-    interestLabel.append(interestSpan, interestInput);
-
-    const feeLabel = document.createElement('label');
-    feeLabel.className = 'field';
-    const feeSpan = document.createElement('span');
-    feeSpan.textContent = 'Gebyr (konto 7770)';
-    const feeInput = document.createElement('input');
-    feeInput.type = 'text';
-    feeInput.inputMode = 'decimal';
-    feeInput.value = next ? next.fee.replace('.', ',') : loan.monthly_fee.replace('.', ',');
-    feeLabel.append(feeSpan, feeInput);
+    const amountLabel = document.createElement('label');
+    amountLabel.className = 'field';
+    const amountSpan = document.createElement('span');
+    amountSpan.textContent = 'Beløp (kr)';
+    const amountInput = document.createElement('input');
+    amountInput.type = 'text';
+    amountInput.inputMode = 'decimal';
+    amountInput.placeholder = '25 000,00';
+    amountLabel.append(amountSpan, amountInput);
 
     const bankLabel = document.createElement('label');
     bankLabel.className = 'field';
     const bankSpan = document.createElement('span');
-    bankSpan.textContent = 'Betalingskonto';
+    bankSpan.textContent = 'Bankkonto';
     const bankInput = document.createElement('input');
     bankInput.type = 'text';
     bankInput.value = '1920';
     bankLabel.append(bankSpan, bankInput);
 
-    grid.append(dateLabel, typeLabel, principalLabel, interestLabel, feeLabel, bankLabel);
+    const descLabel = document.createElement('label');
+    descLabel.className = 'field';
+    const descSpan = document.createElement('span');
+    descSpan.textContent = 'Beskrivelse (valgfritt)';
+    const descInput = document.createElement('input');
+    descInput.type = 'text';
+    descInput.maxLength = 255;
+    descInput.placeholder = 'For eksempel Innskudd fra eier';
+    descLabel.append(descSpan, descInput);
+
+    grid.append(dateLabel, amountLabel, bankLabel, descLabel);
 
     const statusEl = document.createElement('p');
     statusEl.className = 'status';
@@ -1154,7 +1870,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const submitBtn = document.createElement('button');
     submitBtn.type = 'submit';
     submitBtn.className = 'btn btn-primary btn-small';
-    submitBtn.textContent = 'Bokfør betaling';
+    submitBtn.textContent = 'Bekreft utvidelse';
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'btn btn-ghost btn-small';
@@ -1167,36 +1883,425 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ev.preventDefault();
       if (!currentCompany) return;
       clearStatus(statusEl);
-      const principal = normaliseAmount(principalInput.value, 2);
-      const interest = normaliseAmount(interestInput.value, 2);
-      const fee = normaliseAmount(feeInput.value, 2);
-      if (principal === null || interest === null || fee === null) {
-        setStatus(statusEl, 'Sjekk at avdrag, renter og gebyr er gyldige beløp med maks to desimaler.');
+      const amount = normaliseAmount(amountInput.value, 2);
+      if (amount === null || Number(amount) <= 0) {
+        setStatus(statusEl, 'Oppgi et gyldig beløp større enn null.');
         return;
       }
       submitBtn.disabled = true;
-      submitBtn.textContent = 'Bokfører termin …';
+      submitBtn.textContent = 'Bokfører utvidelse …';
       try {
-        const res = await bookLoanInstalment(currentCompany.id, loan.id, {
+        const res = await bookLoanExpansion(currentCompany.id, loan.id, {
           event_date: dateInput.value || todayIso(),
-          event_type: typeSelect.value as 'termin' | 'ekstra_avdrag',
-          principal_amount: principal,
-          interest_amount: interest,
-          fee_amount: fee,
+          amount,
           payment_account: bankInput.value.trim() || '1920',
+          description: descInput.value.trim() || null,
         });
         show(slot, false);
         loadedSchedules.delete(loan.id);
         await refreshAll();
         setStatus(
           loansListStatus,
-          `Terminbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`,
+          `Utvidelse av lån bokført som bilag ${res.voucher_no} i journalen LAAN.`,
           'ok',
         );
       } catch (err) {
-        setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre terminbetalingen.'));
+        setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre utvidelsen.'));
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Bokfør betaling';
+        submitBtn.textContent = 'Bekreft utvidelse';
+      }
+    });
+    return form;
+  }
+
+  function buildInstalmentBox(loan: CompanyLoan, slot: HTMLElement): HTMLFormElement {
+    const form = document.createElement('form');
+    form.className = 'inline-box';
+    form.noValidate = true;
+
+    const flexible = isFlexibleLoan(loan);
+    const next = loan.next_instalment;
+    const defaultInterestAccount = loan.interest_account_number || '8150';
+
+    const title = document.createElement('h4');
+    title.className = 'inline-title';
+    if (flexible) {
+      title.textContent = `Bokfør nedbetaling på «${loan.name}»`;
+    } else {
+      title.textContent = next
+        ? `Bokfør termin nr. ${next.period_no} (forhåndsutfylt fra nedbetalingsplanen)`
+        : 'Bokfør terminbetaling eller ekstra avdrag';
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'inline-grid';
+
+    const dateLabel = document.createElement('label');
+    dateLabel.className = 'field';
+    const dateSpan = document.createElement('span');
+    dateSpan.textContent = 'Betalingsdato';
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.value = !flexible && next ? next.due_date : todayIso();
+    dateLabel.append(dateSpan, dateInput);
+
+    const typeSelect = document.createElement('select');
+    const optTermin = document.createElement('option');
+    optTermin.value = 'termin';
+    optTermin.textContent = 'Ordinær termin';
+    const optExtra = document.createElement('option');
+    optExtra.value = 'ekstra_avdrag';
+    optExtra.textContent = 'Ekstra avdrag';
+    typeSelect.append(optTermin, optExtra);
+    if (flexible) {
+      typeSelect.value = 'ekstra_avdrag';
+    }
+
+    const principalLabel = document.createElement('label');
+    principalLabel.className = 'field';
+    const principalSpan = document.createElement('span');
+    principalSpan.textContent = `Avdrag (konto ${loan.liability_account_number})`;
+    const principalInput = document.createElement('input');
+    principalInput.type = 'text';
+    principalInput.inputMode = 'decimal';
+    if (flexible) {
+      principalInput.value = '';
+      principalInput.placeholder = loan.remaining_principal.replace('.', ',');
+    } else {
+      principalInput.value = next ? next.principal.replace('.', ',') : '0,00';
+    }
+    principalLabel.append(principalSpan, principalInput);
+
+    const interestLabel = document.createElement('label');
+    interestLabel.className = 'field';
+    const interestSpan = document.createElement('span');
+    interestSpan.textContent = 'Renter (kr)';
+    const interestInput = document.createElement('input');
+    interestInput.type = 'text';
+    interestInput.inputMode = 'decimal';
+    interestInput.value = !flexible && next ? next.interest.replace('.', ',') : '0,00';
+    interestLabel.append(interestSpan, interestInput);
+
+    const interestAccLabel = document.createElement('label');
+    interestAccLabel.className = 'field';
+    const interestAccSpan = document.createElement('span');
+    interestAccSpan.textContent = 'Rentekonto';
+    const interestAccSelect = document.createElement('select');
+    populateInterestAccountSelect(interestAccSelect, defaultInterestAccount);
+    interestAccLabel.append(interestAccSpan, interestAccSelect);
+
+    const feeLabel = document.createElement('label');
+    feeLabel.className = 'field';
+    const feeSpan = document.createElement('span');
+    feeSpan.textContent = 'Gebyr (konto 7770)';
+    const feeInput = document.createElement('input');
+    feeInput.type = 'text';
+    feeInput.inputMode = 'decimal';
+    feeInput.value = flexible
+      ? '0,00'
+      : next
+        ? next.fee.replace('.', ',')
+        : loan.monthly_fee.replace('.', ',');
+    feeLabel.append(feeSpan, feeInput);
+
+    const bankLabel = document.createElement('label');
+    bankLabel.className = 'field';
+    const bankSpan = document.createElement('span');
+    bankSpan.textContent = 'Betalingskonto';
+    const bankInput = document.createElement('input');
+    bankInput.type = 'text';
+    bankInput.value = '1920';
+    bankLabel.append(bankSpan, bankInput);
+
+    const descLabel = document.createElement('label');
+    descLabel.className = 'field';
+    const descSpan = document.createElement('span');
+    descSpan.textContent = 'Beskrivelse (valgfritt)';
+    const descInput = document.createElement('input');
+    descInput.type = 'text';
+    descInput.maxLength = 255;
+    descInput.placeholder = 'For eksempel Delvis tilbakebetaling til eier';
+    descLabel.append(descSpan, descInput);
+
+    let advancedDetails: HTMLDetailsElement | null = null;
+    if (flexible) {
+      grid.append(dateLabel, principalLabel, bankLabel, descLabel);
+      advancedDetails = document.createElement('details');
+      advancedDetails.className = 'inline-advanced';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Legg til renter eller gebyr i samme betaling';
+      const extraGrid = document.createElement('div');
+      extraGrid.className = 'inline-grid';
+      extraGrid.append(interestLabel, interestAccLabel, feeLabel);
+      advancedDetails.append(summary, extraGrid);
+    } else {
+      const typeLabel = document.createElement('label');
+      typeLabel.className = 'field';
+      const typeSpan = document.createElement('span');
+      typeSpan.textContent = 'Type';
+      typeLabel.append(typeSpan, typeSelect);
+      grid.append(
+        dateLabel,
+        typeLabel,
+        principalLabel,
+        interestLabel,
+        interestAccLabel,
+        feeLabel,
+        bankLabel,
+      );
+    }
+
+    const statusEl = document.createElement('p');
+    statusEl.className = 'status';
+    statusEl.hidden = true;
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'btn btn-primary btn-small';
+    submitBtn.textContent = flexible ? 'Bokfør nedbetaling' : 'Bokfør betaling';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => show(slot, false));
+    actions.append(submitBtn, cancelBtn);
+
+    if (advancedDetails) {
+      form.append(title, grid, advancedDetails, actions, statusEl);
+    } else {
+      form.append(title, grid, actions, statusEl);
+    }
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!currentCompany) return;
+      clearStatus(statusEl);
+      const principalRaw = principalInput.value.trim();
+      const interestRaw = interestInput.value.trim();
+      const feeRaw = feeInput.value.trim();
+      const principal = principalRaw === '' ? '0.00' : normaliseAmount(principalRaw, 2);
+      const interest = interestRaw === '' ? '0.00' : normaliseAmount(interestRaw, 2);
+      const fee = feeRaw === '' ? '0.00' : normaliseAmount(feeRaw, 2);
+      if (principal === null || interest === null || fee === null) {
+        setStatus(statusEl, 'Sjekk at avdrag, renter og gebyr er gyldige beløp med maks to desimaler.');
+        return;
+      }
+      if (Number(principal) + Number(interest) + Number(fee) <= 0) {
+        setStatus(statusEl, 'Oppgi et beløp større enn null.');
+        return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = flexible ? 'Bokfører nedbetaling …' : 'Bokfører termin …';
+      try {
+        const res = await bookLoanInstalment(currentCompany.id, loan.id, {
+          event_date: dateInput.value || todayIso(),
+          event_type: flexible ? 'ekstra_avdrag' : (typeSelect.value as 'termin' | 'ekstra_avdrag'),
+          principal_amount: principal,
+          interest_amount: interest,
+          fee_amount: fee,
+          payment_account: bankInput.value.trim() || '1920',
+          interest_account_number: interestAccSelect.value || defaultInterestAccount,
+          description: flexible ? descInput.value.trim() || null : null,
+        });
+        show(slot, false);
+        loadedSchedules.delete(loan.id);
+        await refreshAll();
+        setStatus(
+          loansListStatus,
+          flexible
+            ? `Nedbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`
+            : `Terminbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`,
+          'ok',
+        );
+      } catch (err) {
+        setStatus(
+          statusEl,
+          errorMessage(
+            err,
+            flexible ? 'Kunne ikke bokføre nedbetalingen.' : 'Kunne ikke bokføre terminbetalingen.',
+          ),
+        );
+        submitBtn.disabled = false;
+        submitBtn.textContent = flexible ? 'Bokfør nedbetaling' : 'Bokfør betaling';
+      }
+    });
+    return form;
+  }
+
+  function buildInterestBox(loan: CompanyLoan, slot: HTMLElement): HTMLFormElement {
+    const form = document.createElement('form');
+    form.className = 'inline-box';
+    form.noValidate = true;
+
+    const defaultInterestAccount = loan.interest_account_number || '8150';
+
+    const title = document.createElement('h4');
+    title.className = 'inline-title';
+    title.textContent = `Bokfør renter eller gebyr på «${loan.name}»`;
+
+    const grid = document.createElement('div');
+    grid.className = 'inline-grid';
+
+    const dateLabel = document.createElement('label');
+    dateLabel.className = 'field';
+    const dateSpan = document.createElement('span');
+    dateSpan.textContent = 'Dato';
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.value = todayIso();
+    dateLabel.append(dateSpan, dateInput);
+
+    const modeLabel = document.createElement('label');
+    modeLabel.className = 'field';
+    const modeSpan = document.createElement('span');
+    modeSpan.textContent = 'Hvordan føres det?';
+    const modeSelect = document.createElement('select');
+    for (const mode of ['bank', 'kapitalisert', 'paalopt'] as const) {
+      const opt = document.createElement('option');
+      opt.value = mode;
+      opt.textContent = interestSettlementLabel(mode);
+      modeSelect.append(opt);
+    }
+    modeLabel.append(modeSpan, modeSelect);
+
+    const interestLabel = document.createElement('label');
+    interestLabel.className = 'field';
+    const interestSpan = document.createElement('span');
+    interestSpan.textContent = 'Renter (kr)';
+    const interestInput = document.createElement('input');
+    interestInput.type = 'text';
+    interestInput.inputMode = 'decimal';
+    interestInput.placeholder = '0,00';
+    interestLabel.append(interestSpan, interestInput);
+
+    const interestAccLabel = document.createElement('label');
+    interestAccLabel.className = 'field';
+    const interestAccSpan = document.createElement('span');
+    interestAccSpan.textContent = 'Rentekonto';
+    const interestAccSelect = document.createElement('select');
+    populateInterestAccountSelect(interestAccSelect, defaultInterestAccount);
+    interestAccLabel.append(interestAccSpan, interestAccSelect);
+
+    const feeLabel = document.createElement('label');
+    feeLabel.className = 'field';
+    const feeSpan = document.createElement('span');
+    feeSpan.textContent = 'Gebyr (konto 7770)';
+    const feeInput = document.createElement('input');
+    feeInput.type = 'text';
+    feeInput.inputMode = 'decimal';
+    feeInput.value = '0,00';
+    feeLabel.append(feeSpan, feeInput);
+
+    const bankLabel = document.createElement('label');
+    bankLabel.className = 'field';
+    const bankSpan = document.createElement('span');
+    bankSpan.textContent = 'Betalingskonto';
+    const bankInput = document.createElement('input');
+    bankInput.type = 'text';
+    bankInput.value = '1920';
+    bankLabel.append(bankSpan, bankInput);
+
+    const descLabel = document.createElement('label');
+    descLabel.className = 'field';
+    const descSpan = document.createElement('span');
+    descSpan.textContent = 'Beskrivelse (valgfritt)';
+    const descInput = document.createElement('input');
+    descInput.type = 'text';
+    descInput.maxLength = 255;
+    descInput.placeholder = 'For eksempel Renter 1. termin eller årsrenter';
+    descLabel.append(descSpan, descInput);
+
+    grid.append(
+      dateLabel,
+      modeLabel,
+      interestLabel,
+      interestAccLabel,
+      feeLabel,
+      bankLabel,
+      descLabel,
+    );
+
+    const modeHint = document.createElement('p');
+    modeHint.className = 'inline-note';
+
+    const syncModeFields = (): void => {
+      const mode = modeSelect.value as LoanInterestSettlement;
+      show(bankLabel, mode === 'bank');
+      show(feeLabel, mode !== 'paalopt');
+      if (mode === 'paalopt') {
+        feeInput.value = '0,00';
+        modeHint.textContent =
+          'Renter kostnadsføres nå og føres som kortsiktig gjeld på konto 2960 Påløpte renter.';
+      } else if (mode === 'kapitalisert') {
+        modeHint.textContent =
+          'Beløpet legges til lånet og øker gjenstående hovedstol uten bankoverføring.';
+      } else {
+        modeHint.textContent = 'Renter og eventuelle gebyrer betales fra valgt bankkonto.';
+      }
+    };
+    modeSelect.addEventListener('change', syncModeFields);
+    syncModeFields();
+
+    const statusEl = document.createElement('p');
+    statusEl.className = 'status';
+    statusEl.hidden = true;
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'btn btn-primary btn-small';
+    submitBtn.textContent = 'Bokfør renter og gebyr';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => show(slot, false));
+    actions.append(submitBtn, cancelBtn);
+
+    form.append(title, grid, modeHint, actions, statusEl);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!currentCompany) return;
+      clearStatus(statusEl);
+      const mode = modeSelect.value as LoanInterestSettlement;
+      const interestRaw = interestInput.value.trim();
+      const feeRaw = feeInput.value.trim();
+      const interest = interestRaw === '' ? '0.00' : normaliseAmount(interestRaw, 2);
+      const fee = mode === 'paalopt' || feeRaw === '' ? '0.00' : normaliseAmount(feeRaw, 2);
+      if (interest === null || fee === null) {
+        setStatus(statusEl, 'Sjekk at renter og gebyr er gyldige beløp med maks to desimaler.');
+        return;
+      }
+      if (Number(interest) + Number(fee) <= 0) {
+        setStatus(statusEl, 'Oppgi renter eller gebyr større enn null.');
+        return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Bokfører renter …';
+      try {
+        const res = await bookLoanInterest(currentCompany.id, loan.id, {
+          event_date: dateInput.value || todayIso(),
+          interest_amount: interest,
+          fee_amount: fee,
+          settlement_mode: mode,
+          interest_account_number: interestAccSelect.value || defaultInterestAccount,
+          payment_account: bankInput.value.trim() || '1920',
+          description: descInput.value.trim() || null,
+        });
+        show(slot, false);
+        loadedSchedules.delete(loan.id);
+        await refreshAll();
+        setStatus(
+          loansListStatus,
+          `Renter og gebyr bokført som bilag ${res.voucher_no} i journalen LAAN.`,
+          'ok',
+        );
+      } catch (err) {
+        setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre renter og gebyr.'));
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Bokfør renter og gebyr';
       }
     });
     return form;
@@ -1214,7 +2319,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     for (const [label, isNum] of [
       ['Dato', false],
       ['Hendelse', false],
-      ['Avdrag', true],
+      ['Hovedstol / avdrag', true],
       ['Renter', true],
       ['Gebyr', true],
       ['Sum', true],
@@ -1236,11 +2341,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const tr = document.createElement('tr');
       if (event.reversed) tr.className = 'row-reversed';
 
+      const principalDisplay =
+        event.event_type === 'utvidelse'
+          ? `+${kroner(event.principal_amount)}`
+          : kroner(event.principal_amount);
+      const interestDisplay =
+        event.interest_account_number &&
+        event.interest_account_number !== '8150' &&
+        Number(event.interest_amount) > 0
+          ? `${kroner(event.interest_amount)} (${event.interest_account_number})`
+          : kroner(event.interest_amount);
+
       const cells: Array<[string, boolean]> = [
         [isoDate(event.event_date), false],
-        [loanEventTypeLabel(event.event_type), false],
-        [kroner(event.principal_amount), true],
-        [kroner(event.interest_amount), true],
+        [loanEventTypeLabel(event.event_type, event.settlement_mode), false],
+        [principalDisplay, true],
+        [interestDisplay, true],
         [kroner(event.fee_amount), true],
         [kroner(event.total_amount), true],
       ];
@@ -1276,7 +2392,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         btnRev.addEventListener('click', () => {
           reverseSlot.replaceChildren(
             buildReverseBox(
-              `Reverser ${loanEventTypeLabel(event.event_type).toLowerCase()} (${isoDate(event.event_date)})`,
+              `Reverser ${loanEventTypeLabel(event.event_type, event.settlement_mode).toLowerCase()} (${isoDate(event.event_date)})`,
               reverseSlot,
               async (explanation) => {
                 if (!currentCompany) return;
@@ -1801,10 +2917,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function refreshAll(): Promise<void> {
     if (!currentCompany) return;
-    const [loansRes, divRes] = await Promise.all([
+    const [loansRes, divRes, archive] = await Promise.all([
       listLoans(currentCompany.id),
       listDividends(currentCompany.id),
+      // Lånene er det siden handler om; et arkiv som ikke svarer skal ikke ta
+      // dem med seg.
+      listArchiveDocuments(currentCompany.id).catch(() => null),
     ]);
+    archiveDocs = archive;
     loansData = loansRes.loans;
     dividendsData = divRes.dividends;
     isEnkCompany = divRes.is_enk;
@@ -1813,10 +2933,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   loanTypeSelect.addEventListener('change', () => {
-    const suggested = defaultLiabilityAccountFor(loanTypeSelect.value as LoanType);
+    const selectedType = loanTypeSelect.value as LoanType;
+    const suggested = defaultLiabilityAccountFor(selectedType);
     if ([...loanAccountSelect.options].some((opt) => opt.value === suggested)) {
       loanAccountSelect.value = suggested;
     }
+    if (!repaymentManuallyEdited) {
+      loanRepaymentSelect.value = defaultRepaymentTypeFor(selectedType);
+      syncCreateRepaymentFields();
+    }
+  });
+
+  loanRepaymentSelect.addEventListener('change', () => {
+    repaymentManuallyEdited = true;
+    syncCreateRepaymentFields();
+  });
+
+  loanRateInput.addEventListener('input', () => {
+    rateManuallyEdited = true;
+  });
+
+  // Første forfallsdato følger startdato (+ 1 mnd) så lenge brukeren ikke har
+  // endret den manuelt, så man ikke ender opp med forfallsdato flere år unna.
+  loanStartInput.addEventListener('change', () => {
+    if (!firstPaymentManuallyEdited && loanStartInput.value) {
+      loanFirstPaymentInput.value = addMonthIso(loanStartInput.value);
+    }
+  });
+  loanFirstPaymentInput.addEventListener('input', () => {
+    firstPaymentManuallyEdited = true;
+  });
+  loanFirstPaymentInput.addEventListener('change', () => {
+    firstPaymentManuallyEdited = true;
   });
 
   tabLaanBtn.addEventListener('click', () => setTab('laan'));
@@ -1843,17 +2991,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (!currentCompany) return;
     clearStatus(loanFormStatus);
 
-    const principal = normaliseAmount(loanPrincipalInput.value, 2);
-    const rate = normaliseAmount(loanRateInput.value, 4);
-    const fee = normaliseAmount(loanFeeInput.value, 2);
-    const termMonths = Number.parseInt(loanMonthsInput.value, 10);
+    const repaymentType = loanRepaymentSelect.value as RepaymentType;
+    const isFlex = repaymentType === 'fleksibelt';
+    const principalRaw = loanPrincipalInput.value.trim();
+    const rateRaw = loanRateInput.value.trim();
+    const principal =
+      principalRaw === '' && isFlex ? '0.00' : normaliseAmount(principalRaw, 2);
+    const rate = rateRaw === '' && isFlex ? '0.0000' : normaliseAmount(rateRaw, 4);
+    const fee = isFlex ? '0.00' : normaliseAmount(loanFeeInput.value, 2);
+    const termMonths = isFlex ? null : Number.parseInt(loanMonthsInput.value, 10);
 
     if (!loanNameInput.value.trim() || !loanLenderInput.value.trim()) {
       setStatus(loanFormStatus, 'Oppgi både lånenavn og långiver.');
       return;
     }
-    if (principal === null || Number(principal) <= 0) {
-      setStatus(loanFormStatus, 'Oppgi en gyldig hovedstol større enn null.');
+    if (principal === null || (isFlex ? Number(principal) < 0 : Number(principal) <= 0)) {
+      setStatus(
+        loanFormStatus,
+        isFlex
+          ? 'Oppgi en gyldig hovedstol (0 eller høyere).'
+          : 'Oppgi en gyldig hovedstol større enn null.',
+      );
       return;
     }
     if (rate === null || Number(rate) < 0) {
@@ -1864,7 +3022,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(loanFormStatus, 'Oppgi et gyldig termingebyr (0 eller høyere).');
       return;
     }
-    if (!Number.isFinite(termMonths) || termMonths < 1 || termMonths > 600) {
+    if (!isFlex && (termMonths === null || !Number.isFinite(termMonths) || termMonths < 1 || termMonths > 600)) {
       setStatus(loanFormStatus, 'Løpetiden må være mellom 1 og 600 måneder.');
       return;
     }
@@ -1872,18 +3030,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     btnCreateLoan.disabled = true;
     btnCreateLoan.textContent = 'Lagrer lån …';
     try {
+      const startIso = loanStartInput.value || todayIso();
       await createLoan(currentCompany.id, {
         name: loanNameInput.value.trim(),
         lender_name: loanLenderInput.value.trim(),
         loan_type: loanTypeSelect.value as LoanType,
         liability_account_number: loanAccountSelect.value || null,
+        interest_account_number: loanInterestAccountSelect.value || '8150',
         party_id: loanPartySelect.value ? Number(loanPartySelect.value) : null,
         principal_amount: principal,
         annual_interest_rate: rate,
-        term_months: termMonths,
-        repayment_type: loanRepaymentSelect.value as RepaymentType,
-        start_date: loanStartInput.value || todayIso(),
-        first_payment_date: loanFirstPaymentInput.value || addMonthIso(loanStartInput.value || todayIso()),
+        term_months: isFlex ? null : termMonths,
+        repayment_type: repaymentType,
+        start_date: startIso,
+        first_payment_date: isFlex ? null : loanFirstPaymentInput.value || addMonthIso(startIso),
         monthly_fee: fee,
         notes: loanNotesInput.value.trim() || null,
       });
@@ -1891,6 +3051,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       loanLenderInput.value = '';
       loanPrincipalInput.value = '';
       loanNotesInput.value = '';
+      const freshToday = todayIso();
+      loanStartInput.value = freshToday;
+      loanFirstPaymentInput.value = addMonthIso(freshToday);
+      firstPaymentManuallyEdited = false;
+      repaymentManuallyEdited = false;
+      rateManuallyEdited = false;
+      syncCreateRepaymentFields();
       loanFormExpanded = false;
       await refreshAll();
       setStatus(loansListStatus, 'Lånet er registrert i oversikten.', 'ok');
@@ -1976,6 +3143,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       chartAccounts = chartRes?.accounts ?? [];
       companyParties = partiesRes;
       populateAccountAndPartySelects();
+      syncCreateRepaymentFields();
 
       await refreshAll();
       show(loadingEl, false);

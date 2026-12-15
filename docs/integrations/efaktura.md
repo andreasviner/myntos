@@ -220,25 +220,52 @@ Three states, carried by two columns (`payment_reference`,
 
 | State | Columns | Meaning |
 | --- | --- | --- |
-| automatic | `auto = true`, reference `NULL` until issue | the default; issue assigns it |
+| automatic | `auto = true`, reference `NULL` until issue | issue assigns a MOD10 KID (default when `CompanyBankAccount.ocr_enabled` is true) |
 | manual | `auto = false`, reference set | the seller's own, from their bank agreement |
-| none | `auto = false`, reference `NULL` | no KID on this invoice |
+| none | `auto = false`, reference `NULL` | no KID on this invoice (default when `CompanyBankAccount.ocr_enabled` is false) |
 
-`GET /faktura/neste-nummer` previews the number and KID the next issue would
-produce, so the form can show it. It **reserves nothing**: reserving on sight
-would let an abandoned draft take a number out of the series, which is the gap
-§ 5-1-3 is about, so the interface labels what it shows as a preview.
+**Per-account OCR opt-in & KID format (`CompanyBankAccount.ocr_enabled`,
+`ocr_kid_format`, `ocr_kid_length`, `ocr_kid_modulus`, migrations `j0f1a2b3c430`
+and `k1a2b3c4d531`):**
+Norwegian banks validate every domestic KID payment against Nets' OCR registry
+and reject the payment (`INVALID_OCR: No valid OCR agreement was found`) if the
+receiving bank account does not hold an active OCR agreement, or if the KID
+length or modulus disagrees with the account's OCR contract (for example DNB's
+three fixed length slots and Modulus 10/11 selector). Therefore:
 
-We generate **MOD10** (Luhn); `kid.is_valid` accepts MOD10 **or** MOD11, because
-which one applies is agreed between the seller and their bank and this system is
-not told. A hand-typed KID failing both is an `advarsel`, never a refusal.
+- When `payment_reference_auto` is omitted on draft creation (including manual
+  invoices, recurring templates, time/project billing, quotes, and automated KI
+  subscription billing), Myntos enables automatic KID **only** when the chosen
+  seller bank account has `ocr_enabled = true` (set per account on
+  `/organisasjon/#selskap`). Enabling KID manually on an account with
+  `ocr_enabled = false` raises a non-blocking compliance warning (`advarsel`)
+  before issue.
+- Each bank account can configure its automatic KID structure to match its bank
+  OCR agreement:
+  - `ocr_kid_format`: `"dato_faktura"` (`YYYYMMDD` + invoice number + check
+    digit, default), `"aar_faktura"` (`YYYY` + invoice number + check digit), or
+    `"faktura"` (invoice number + check digit).
+  - `ocr_kid_length`: `NULL` (automatic variable length, default) or a fixed
+    total digit count (`10–25` for `dato_faktura`, `6–25` for `aar_faktura`,
+    `4–25` for `faktura`, including the check digit; zero-pads the invoice
+    number so every issued invoice has the exact registered length).
+  - `ocr_kid_modulus`: `"mod10"` (Luhn, default) or `"mod11"`.
+  - Editable from `/organisasjon/#selskap` and through the shared
+    «KID-innstillinger» dialog/panel (`lib/ocr_kid_settings.ts`) on `/faktura/`
+    (Avansert & Innstillinger), `/betalinger/` (OCR og camt.054), and the live
+    signed-in card on `/kid-og-ocr/`.
+- Manual KIDs typed on an invoice are also checked against the receiving bank
+  account's configured `ocr_kid_length` and `ocr_kid_modulus` (non-blocking
+  `advarsel` on mismatch).
+
+`GET /faktura/neste-nummer` accepts optional `?on=YYYY-MM-DD` and
+`?bank_account_id=<id>` to preview the number and KID the next issue would
+produce for that account, so the form can show it. It **reserves nothing**:
+reserving on sight would let an abandoned draft take a number out of the series,
+which is the gap § 5-1-3 is about, so the interface labels what it shows as a
+preview.
 
 A kreditnota gets no KID: it reverses a payment rather than asking for one.
-
-**Known gap:** a KID-avtale (the bank's OCR agreement) may fix the length and
-the scheme, and Myntos does not model that agreement. When it does, the length
-belongs in `kid.build()`, padded from the agreement rather than always. Until
-then, a seller whose bank agreed a fixed format types their own.
 
 ### § 5-1-5: separate presentation
 
@@ -310,6 +337,15 @@ Things that bite:
   When the document has neither, `BuyerReference` says `Ikke oppgitt`, not the
   buyer's name or our invoice number, because BT-10 is the *buyer's* routing key
   and a plausible value that is not theirs would be routed on as if it were.
+- **`OrderReference/ID` is the buyer's PO (BT-13) and nothing else.** Until
+  December 2026 a draft made from a quote carried the quote number there and
+  one made from hours the project code, so a buyer matching invoices to
+  purchase orders received a "PO" they never issued. Our quote/order number is
+  now `SalesOrderID` (BT-14) in the same element, with `ID` set to `NA` when
+  there is no PO, as BIS 3.0's `sales-order-example.xml` does; the project code
+  is `ProjectReference` (BT-11), on invoices only, because UBL's CreditNote has
+  no such element. `NA` is never used to satisfy R003 in our own reasoning: the
+  `Ikke oppgitt` fallback above looks at the real PO only.
 - **Foretaksregisteret is a tax registration, to Peppol.** NO-R-002 reads the
   word from `PartyTaxScheme` with scheme `TAX` (BT-32), not from a note. It is
   written there and in the note.

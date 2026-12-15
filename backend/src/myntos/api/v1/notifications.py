@@ -1,0 +1,270 @@
+"""Account-scoped mobile push notification endpoints.
+
+All routes live under ``/api/v1/account/notifications/*`` and are strictly for
+signed-in human sessions (never callable by AI agent keys):
+
+- ``GET /api/v1/account/notifications/preferences`` — read master switch,
+  per-category switches, iOS Time-Sensitive toggle, and muted companies.
+- ``PATCH /api/v1/account/notifications/preferences`` — update switches and
+  per-company mutes (validated strictly against the caller's memberships).
+- ``GET /api/v1/account/notifications/devices`` — list registered push devices
+  without ever returning raw push tokens.
+- ``PUT /api/v1/account/notifications/devices`` — upsert the current phone's
+  push token(s) cleanly on launch or OS token rotation (works for BankID
+  accounts too, unlike biometric key enrollment).
+- ``DELETE /api/v1/account/notifications/devices/{installation_id}`` — remove
+  a device registration on sign-out.
+- ``POST /api/v1/account/notifications/test`` — send a single test push to the
+  caller's registered devices so the user can confirm OS notification setup.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from fastapi import APIRouter, Response, status
+from pydantic import BaseModel, Field
+
+from myntos.api.deps import CurrentUser, DbSession
+from myntos.domain.notifications import service as notifications_service
+from myntos.domain.notifications.models import ApnsEnvironment, PushDevice, PushPlatform
+
+router = APIRouter(prefix="/account/notifications", tags=["notifications"])
+
+
+class NotificationPreferencesResponse(BaseModel):
+    enabled: bool
+    incoming_invoices: bool
+    deadlines: bool
+    unpaid_invoices: bool
+    supplier_due_reminders: bool
+    approvals: bool
+    time_sensitive_enabled: bool
+    supplier_due_hours: list[int]
+    deadline_stages: list[str]
+    unpaid_invoice_stages: list[str]
+    muted_company_ids: list[int]
+    psd2_company_ids: list[int]
+    has_active_psd2: bool
+    active_device_count: int
+    push_configured: bool
+
+
+class NotificationPreferencesUpdate(BaseModel):
+    enabled: bool | None = None
+    incoming_invoices: bool | None = None
+    deadlines: bool | None = None
+    unpaid_invoices: bool | None = None
+    supplier_due_reminders: bool | None = None
+    approvals: bool | None = None
+    time_sensitive_enabled: bool | None = None
+    supplier_due_hours: list[int] | None = Field(default=None, max_length=8)
+    deadline_stages: list[str] | None = Field(default=None, max_length=8)
+    unpaid_invoice_stages: list[str] | None = Field(default=None, max_length=8)
+    muted_company_ids: list[int] | None = Field(default=None, max_length=500)
+
+
+class PushDeviceRegisterRequest(BaseModel):
+    installation_id: str = Field(min_length=8, max_length=128)
+    platform: PushPlatform
+    device_name: str | None = Field(default=None, max_length=120)
+    expo_push_token: str | None = Field(default=None, max_length=255)
+    native_push_token: str | None = Field(default=None, max_length=512)
+    apns_environment: ApnsEnvironment = ApnsEnvironment.PRODUCTION
+    app_version: str | None = Field(default=None, max_length=32)
+
+
+class PushDeviceInfo(BaseModel):
+    id: int
+    installation_id: str
+    platform: PushPlatform
+    device_name: str
+    apns_environment: ApnsEnvironment
+    app_version: str | None
+    is_active: bool
+    last_seen_at: datetime
+    created_at: datetime
+
+
+class PushDeviceListResponse(BaseModel):
+    devices: list[PushDeviceInfo]
+
+
+class TestNotificationRequest(BaseModel):
+    time_sensitive: bool = False
+
+
+class TestNotificationResponse(BaseModel):
+    attempted: int
+    sent: int
+    failed: int
+    reason: str | None = None
+
+
+def _prefs_response(
+    snap: notifications_service.PreferencesSnapshot,
+) -> NotificationPreferencesResponse:
+    return NotificationPreferencesResponse(
+        enabled=snap.enabled,
+        incoming_invoices=snap.incoming_invoices,
+        deadlines=snap.deadlines,
+        unpaid_invoices=snap.unpaid_invoices,
+        supplier_due_reminders=snap.supplier_due_reminders,
+        approvals=snap.approvals,
+        time_sensitive_enabled=snap.time_sensitive_enabled,
+        supplier_due_hours=snap.supplier_due_hours,
+        deadline_stages=snap.deadline_stages,
+        unpaid_invoice_stages=snap.unpaid_invoice_stages,
+        muted_company_ids=snap.muted_company_ids,
+        psd2_company_ids=snap.psd2_company_ids,
+        has_active_psd2=snap.has_active_psd2,
+        active_device_count=snap.active_device_count,
+        push_configured=snap.push_configured,
+    )
+
+
+def _device_info(device: PushDevice) -> PushDeviceInfo:
+    return PushDeviceInfo(
+        id=device.id,
+        installation_id=device.installation_id,
+        platform=PushPlatform(device.platform),
+        device_name=device.device_name,
+        apns_environment=ApnsEnvironment(device.apns_environment),
+        app_version=device.app_version,
+        is_active=device.is_active,
+        last_seen_at=device.last_seen_at,
+        created_at=device.created_at,
+    )
+
+
+@router.get("/preferences", response_model=NotificationPreferencesResponse)
+async def get_notification_preferences(
+    user: CurrentUser,
+    db: DbSession,
+) -> NotificationPreferencesResponse:
+    """Read the signed-in user's mobile push notification preferences.
+
+    Returns the master switch (``enabled``), per-category switches
+    (``incoming_invoices``, ``deadlines``, ``unpaid_invoices``, ``approvals``),
+    the iOS Time-Sensitive toggle (``time_sensitive_enabled``), any muted
+    company IDs belonging to the user, and whether this deployment has push
+    delivery configured. Human session only; closed to AI agent keys.
+    """
+    snap = await notifications_service.get_preferences(db, user)
+    return _prefs_response(snap)
+
+
+@router.patch("/preferences", response_model=NotificationPreferencesResponse)
+async def update_notification_preferences(
+    payload: NotificationPreferencesUpdate,
+    user: CurrentUser,
+    db: DbSession,
+) -> NotificationPreferencesResponse:
+    """Update the signed-in user's mobile push notification preferences.
+
+    Accepts partial updates for the master toggle, individual notification
+    categories, iOS Time-Sensitive alerts, and ``muted_company_ids``. Returns
+    404 ``push_company_not_found`` if ``muted_company_ids`` includes any
+    company ID the user is not an active member of. Human session only; closed
+    to AI agent keys.
+    """
+    snap = await notifications_service.update_preferences(
+        db,
+        user,
+        enabled=payload.enabled,
+        incoming_invoices=payload.incoming_invoices,
+        deadlines=payload.deadlines,
+        unpaid_invoices=payload.unpaid_invoices,
+        supplier_due_reminders=payload.supplier_due_reminders,
+        approvals=payload.approvals,
+        time_sensitive_enabled=payload.time_sensitive_enabled,
+        supplier_due_hours=payload.supplier_due_hours,
+        deadline_stages=payload.deadline_stages,
+        unpaid_invoice_stages=payload.unpaid_invoice_stages,
+        muted_company_ids=payload.muted_company_ids,
+    )
+    return _prefs_response(snap)
+
+
+@router.get("/devices", response_model=PushDeviceListResponse)
+async def list_push_devices(
+    user: CurrentUser,
+    db: DbSession,
+) -> PushDeviceListResponse:
+    """List mobile devices registered for push notifications on this account.
+
+    Returns metadata only (installation ID, platform, device label, active
+    state, and timestamps); raw push tokens are never sent back. Human session
+    only; closed to AI agent keys.
+    """
+    devices = await notifications_service.list_devices(db, user)
+    return PushDeviceListResponse(devices=[_device_info(d) for d in devices])
+
+
+@router.put("/devices", response_model=PushDeviceInfo)
+async def register_push_device(
+    payload: PushDeviceRegisterRequest,
+    user: CurrentUser,
+    db: DbSession,
+) -> PushDeviceInfo:
+    """Register or refresh a mobile device's push notification token.
+
+    Upserts by ``(user_id, installation_id)`` and detaches the same push token
+    from any previous account on the same physical phone so notifications never
+    leak across accounts. Requires at least one valid ``expo_push_token`` or
+    ``native_push_token`` (422 ``invalid_push_device`` otherwise). Human
+    session only; closed to AI agent keys.
+    """
+    device = await notifications_service.register_device(
+        db,
+        user,
+        installation_id=payload.installation_id,
+        platform=payload.platform,
+        device_name=payload.device_name,
+        expo_push_token=payload.expo_push_token,
+        native_push_token=payload.native_push_token,
+        apns_environment=payload.apns_environment,
+        app_version=payload.app_version,
+    )
+    return _device_info(device)
+
+
+@router.delete("/devices/{installation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def unregister_push_device(
+    installation_id: str,
+    user: CurrentUser,
+    db: DbSession,
+) -> Response:
+    """Remove a registered mobile push device on sign-out.
+
+    Idempotent: always returns 204 even if the installation was already
+    removed, and strictly scoped to the signed-in user. Human session only;
+    closed to AI agent keys.
+    """
+    await notifications_service.unregister_device(db, user, installation_id=installation_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/test", response_model=TestNotificationResponse)
+async def send_test_push_notification(
+    payload: TestNotificationRequest,
+    user: CurrentUser,
+    db: DbSession,
+) -> TestNotificationResponse:
+    """Send a single zero-PII test push notification to the user's active devices.
+
+    Useful inside the mobile app's notification settings screen to verify OS
+    permissions and iOS Time-Sensitive delivery. Human session only; closed to
+    AI agent keys.
+    """
+    result = await notifications_service.send_test_notification(
+        db,
+        user,
+        time_sensitive=payload.time_sensitive,
+    )
+    return TestNotificationResponse(
+        attempted=result.attempted,
+        sent=result.sent,
+        failed=result.failed,
+        reason=result.reason,
+    )

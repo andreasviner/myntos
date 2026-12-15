@@ -117,6 +117,9 @@ explicit sender visibility and policy controls on mail invoices:
      - **`godkjent` («Godkjent avsender»):** sender matches an address
        (`faktura@leverandor.no`) or domain (`@leverandor.no`) on the company's
        allowlist AND passed positive authentication.
+     - **`egen_opplasting` («Egen opplasting»):** uploaded directly by a company
+       member via `POST …/mottak/last-opp` (`source_kind="opplasting"`); zero
+       e-mail spoofing or SPF/DKIM warnings apply.
      - **`ukjent` («Ukjent avsender»):** external sender not on the allowlist.
      - **`advarsel` («Sikkerhetsvarsel»):** SPF, DKIM or DMARC failed, a
        member/allowlisted sender lacks positive SPF/DMARC verification, or
@@ -141,10 +144,23 @@ explicit sender visibility and policy controls on mail invoices:
 4. **Append-only bookkeeping retention (bokføringsloven § 13):**
    - Received mail documents are never deleted while the company's books exist
      (only marked `bokfort` or `avvist`, and `avvist` can be reopened).
-   - Booking (`POST …/mottak/epost/{mail_id}/bokfor`) locks the row
+   - Booking (`POST …/mottak/epost/{mail_id}/bokfor`, or atomically from a bank
+     line via `POST …/bank/linjer/{line_id}/mottak/{mail_id}`) locks the row
      `FOR UPDATE`, posts an immutable voucher via
      `ledger_service.record_cash_flow`, and files the original PDF/image into
      the append-only `bilag_attachment` archive.
+5. **Direct receipt upload & deterministic local hints (`domain/mottak/hints.py`,
+   migration `m3c4d5e6f733`, since 2026-12-14):**
+   - `POST …/mottak/last-opp` (`key_write`) lets members and agents upload 1-10
+     validated PDF/image receipts straight into `Mottatt` (`source_kind="opplasting"`,
+     `sender_trust="egen_opplasting"`) without sending an e-mail or booking
+     immediately.
+   - Both inbound e-mail ingest and direct upload extract local deterministic
+     matching hints (`hint_gross_amount`, `hint_date`, `hint_vendor`,
+     `hint_invoice_number`, `hint_kid`, `hint_is_credit_note`) in-process using
+     `bilag_text.extract_text_isolated` + regexes (and `ext.interpret_mail_pdf`
+     when present) with zero AI calls and zero network calls, so `/bank/` can
+     score and match receipts against bank lines immediately.
 
 ## Configuration
 

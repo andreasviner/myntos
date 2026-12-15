@@ -41,9 +41,9 @@ it cannot be edited, only corrected with a reversal and a new balance.
 2. In the card «Saldoer per 1. januar …», use «Last inn SAF-T-fil eller
    saldobalanse» and choose the file. (A SAF-T file is read differently:
    [Import the opening balance from a SAF-T file](https://myntos.no/llms/help/opening-balance-and-year-end/import-a-saf-t-file.md).)
-3. Myntos fills the rows and says «Leste … kontoer fra filen. Se over linjene,
-   fordel 1500 og 2400 på kunder og leverandører hvis du vil, og kontroller.»
-   The file itself is not stored.
+3. Myntos fills the rows and says «Leste … kontoer fra filen. Saldobalansen
+   arkiveres automatisk som PDF-bilag ved føring.» (or notes how many issues
+   need attention before posting when findings are detected).
 4. Look over the rows. Positive balances are put under «Debet» and negative
    under «Kredit»; if assets have landed under «Kredit», the file uses the
    opposite sign and the figures must be swapped.
@@ -71,11 +71,14 @@ it cannot be edited, only corrected with a reversal and a new balance.
 
 - Lines on 2700 and 2710 (VAT) are refused; VAT not settled at the turn of the
   year goes on 2740 instead.
-- Accounts the company's chart of accounts lacks are flagged in the review;
-  add them under «Kontoplan» or move the balance to the matching account.
-- Keep the old year's approved annual accounts and the saldobalanse itself:
-  they are the documentation for the opening balance, and Myntos does not keep
-  the file.
+- Missing balance-sheet accounts (`1000–2999`) are listed in the review under
+  «Manglende balansekontoer i kontoplanen» where an administrator or owner can
+  press «Legg til manglende balansekontoer» or «Åpne Kontoplan i ny fane».
+  Internal class 9 summary rows (`9000–9999`, e.g. `9999`) cannot be added to
+  the chart of accounts: remove summary rows or move any real balance to a
+  matching balance-sheet account (`1000–2999`).
+- Keep the old year's approved annual accounts and the saldobalanse itself;
+  Myntos also archives the uploaded saldobalanse as a PDF voucher upon posting.
 
 ## Related
 

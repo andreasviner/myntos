@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Faktura, Unit } from './api';
 import {
+  canMarkInvoiceUnpaid,
   canOpenInvoiceDetail,
   detailHeading,
   detailStatusTone,
@@ -12,7 +13,9 @@ import {
   hasNonZeroDecimal,
   hasPositiveDecimal,
   invoiceBilagHref,
+  isReversiblePayment,
   listRowShortcuts,
+  paymentAccountLabel,
   unitLabel,
 } from './faktura-detail';
 
@@ -354,5 +357,70 @@ describe('faktura-detail helpers', () => {
         { mayWrite: false, canSendEhf: true },
       ),
     ).toEqual([{ kind: 'pdf', tone: 'muted' }]);
+  });
+
+  it('determines payment reversibility, account labels, and unpay eligibility', () => {
+    const bankPayment = {
+      voucher_id: 101,
+      voucher_no: 'BET-1',
+      paid_on: '2026-12-13',
+      amount: '1250.00',
+      payment_account: '1920',
+    };
+    const cashPayment = { ...bankPayment, voucher_id: 102, payment_account: '1900' };
+    const reallocPayment = { ...bankPayment, voucher_id: 103, payment_account: '1500' };
+
+    expect(isReversiblePayment(bankPayment)).toBe(true);
+    expect(isReversiblePayment(cashPayment)).toBe(true);
+    expect(isReversiblePayment(reallocPayment)).toBe(false);
+
+    expect(paymentAccountLabel('1920')).toBe('til banken');
+    expect(paymentAccountLabel('1900')).toBe('kontant');
+    expect(paymentAccountLabel('1500')).toBe('omført fra tidligere faktura');
+
+    expect(
+      canMarkInvoiceUnpaid(
+        makeDoc({ payment_state: 'betalt', payments: [bankPayment] }),
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      canMarkInvoiceUnpaid(
+        makeDoc({ payment_state: 'betalt', payments: [bankPayment, cashPayment] }),
+        true,
+      ),
+    ).toBe(true);
+    // Viewers cannot mark an invoice unpaid.
+    expect(
+      canMarkInvoiceUnpaid(
+        makeDoc({ payment_state: 'betalt', payments: [bankPayment] }),
+        false,
+      ),
+    ).toBe(false);
+    // Unpaid, partially paid, credited, credit notes, drafts, or reallocated invoices do not get Mark as unpaid.
+    expect(
+      canMarkInvoiceUnpaid(
+        makeDoc({ payment_state: 'delvis_betalt', payments: [bankPayment] }),
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      canMarkInvoiceUnpaid(
+        makeDoc({ payment_state: 'betalt', payments: [reallocPayment] }),
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      canMarkInvoiceUnpaid(
+        makeDoc({ payment_state: 'betalt', payments: [] }),
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      canMarkInvoiceUnpaid(
+        makeDoc({ document_type: 'kreditnota', payment_state: null, payments: [] }),
+        true,
+      ),
+    ).toBe(false);
   });
 });

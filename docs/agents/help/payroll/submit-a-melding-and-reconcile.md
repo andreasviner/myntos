@@ -20,8 +20,9 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
 - «Hvordan sender jeg a-melding i Myntos?»
 - «Hvor finner jeg KID og forfallsdato for forskuddstrekk og arbeidsgiveravgift?»
 - «Hvordan avstemmer jeg A07 mot regnskapet?»
+- «Hvordan markerer jeg tidligere a-meldinger som sendt fra et annet program?»
 - «Hvordan importerer jeg ansatte og arbeidsforhold fra Altinn A07?»
-- "How do I submit the A-melding, reconcile A07, or import employees from A07 in Myntos?"
+- "How do I submit the A-melding, mark past A-meldinger as submitted from another program, reconcile A07, or import employees from A07 in Myntos?"
 
 ## Before they start
 
@@ -46,30 +47,50 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
    AGA totals (including any NAV refund AGA reduction booked in the month).
 3. Click «Send a-melding til Skatteetaten» to submit directly (or click «Last
    ned A02 XML» to inspect or upload manually).
-4. Under «Innsendte a-meldinger og betalingsinformasjon (A03)», click «Oppdater
-   status (A03)» on the submission card to fetch Skatteetaten's A03 status
-   (`Godkjent (A03)`), `Kontonummer Skatteetaten` (`7694 05 24802`),
-   `Forskuddstrekk KID` and next-business-day due date, and `AGA KID` and
-   bimonthly due date.
+4. Under «Innsendte a-meldinger og betalingsinformasjon (A03)», Myntos
+   automatically polls Skatteetaten right after submission (and when viewing a
+   pending «Sendt (venter på A03)» month) to fetch the A03 receipt. You can
+   also click «Oppdater status (A03)» manually on any Myntos submission card to
+   fetch Skatteetaten's A03 status (`Godkjent (A03)`), `Kontonummer
+   Skatteetaten` (`7694 05 24802`), `Forskuddstrekk KID` and next-business-day
+   due date, and `AGA KID` and bimonthly due date.
+   - For historical months already submitted from another payroll program or
+     directly in Altinn, click «Marker som sendt fra annet program», pick «År»,
+     «Måned», «Innsendt dato», and an optional «Merknad (valgfritt)» (and
+     optionally expand «Oppgi beløp manuelt (valgfritt)» if you did not run
+     that month's payroll in Myntos), and click «Lagre merking». Nothing is sent
+     to Skatteetaten, the month clears from «Over fristen» on «Frister», and you
+     can click «Angre merking» later if you need to send a replacement A-melding
+     from Myntos.
+   - Every accepted or filed-elsewhere A-melding card also offers one-click
+     **«Før forskuddstrekk»** (`2600`) and **«Før arbeidsgiveravgift»** (`2770`)
+     links that pre-fill the payment form under «Betaling» (`/kontantstrom/`).
 5. Under «Avstemming mot regnskapet (A07)», pick «År», «Fra mnd», and «Til
    mnd». Click «Vis avstemming» for a local check against accepted A-meldinger,
    or click «Hent A07 fra Skatteetaten» to pull Skatteetaten's official A07
-   report and compare it with accounts `5000`, `2600`, and `2770`.
+   report and compare it with accounts `5000`, `2600`, and `2770`. Any earlier
+   months confirmed in Skatteetaten's A07 are automatically recorded as
+   `Bekreftet i A07` under «Innsendte a-meldinger og betalingsinformasjon
+   (A03)» and cleared from overdue deadlines on «Frister».
 6. To bootstrap employees, exact `arbeidsforhold_id` values, sub-unit number,
-   AGA zone, and A07 reconciliation totals from Altinn, scroll to
-   «Importer ansatte og arbeidsforhold fra Altinn (A07)»:
+   AGA zone, confirmed months, and A07 reconciliation totals from Altinn, scroll
+   to «Importer a-melding og ansatte fra Altinn (A07 / PDF)» (or use the banner
+   at the top of the page, «Hent fra Skatteetaten eller last opp PDF»):
    - Choose «Hent direkte fra Skatteetaten (A07)» (requires an approved Altinn
-     system user covering A07) or «Last opp A07-fil fra Altinn (JSON eller XML)»
-     (works without a system user).
+     system user covering A07) or «Last opp fil fra Altinn (PDF, JSON eller XML)»
+     (works without a system user). PDF uploads read confirmed months and
+     summary totals for reconciliation; JSON and XML files also import
+     employees and exact employment IDs.
    - Click «Forhåndsvis import» to review «Periode i A07», detected employees
      (with masked fødselsnummer), employments, payroll settings updates, and
      reported A07 reference totals.
    - Keep «Lagre også A07-tallene som avstemmingsgrunnlag under «Avstemming mot
      regnskapet (A07)» (bokfører ingenting)» ticked if you also want the
-     reported A07 figures saved for ledger reconciliation. Importing from A07
-     never creates a payroll run, payslip, or ledger voucher; historical
-     accounting figures from previous software go under «Tidligere program»
-     (`/tidligere-program/`) or «Inngående balanse» (`/inngaende-balanse/`).
+     reported A07 figures saved for ledger reconciliation and confirmed past
+     months marked automatically. Importing from A07 or PDF never creates a
+     payroll run, payslip, or ledger voucher; historical accounting figures from
+     previous software go under «Tidligere program» (`/tidligere-program/`) or
+     «Inngående balanse» (`/inngaende-balanse/`).
    - Click «Importer fra A07», then click «Gå til ansatte og lønn →» to review
      the imported employees and update bank accounts or tax cards.
 
@@ -90,7 +111,14 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
 - Sending again for a month that already has an accepted submission
   automatically sends an `erstatningsmelding` (replacement A-melding).
 - Once A03 confirms `Godkjent (A03)`, the month's A-melding deadline on
-  «Frister» automatically updates to «Sendt fra Myntos».
+  «Frister» automatically updates to «Sendt fra Myntos». Months confirmed via
+  A07 update to «Levert (Skatteetaten)», and manually marked months update to
+  «Sendt fra et annet program».
+- **Proof of reporting vs. proof of payment:** A-melding and A07 prove what was
+  *reported* to Skatteetaten, not that the tax was paid. Proof of payment for
+  forskuddstrekk (`2600`) and arbeidsgiveravgift (`2770`) is documented by
+  matching the bank transfer in «Bankavstemming» (`/bank/`) and can be verified
+  live under «Meldinger og krav» (`/meldinger/`).
 
 ## Related
 

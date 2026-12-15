@@ -353,13 +353,47 @@ async def review(
                 )
             )
         elif account is None:
-            findings.append(
-                feil(
-                    "ukjent_konto",
-                    f"{where}: kontoen finnes ikke i kontoplanen. Legg den til i kontoplanen, "
-                    "eller før saldoen på kontoen den hører sammen med.",
+            if len(account_number) == 4 and account_number.isdigit():
+                first = account_number[0]
+                if first in ("1", "2"):
+                    findings.append(
+                        feil(
+                            "ukjent_konto",
+                            f"{where}: kontoen finnes ikke i kontoplanen. Legg den til i "
+                            "kontoplanen, eller før saldoen på kontoen den hører sammen med.",
+                        )
+                    )
+                elif first in "345678":
+                    findings.append(
+                        feil(
+                            "resultatkonto",
+                            f"{where}: konto {account_number} er en resultatkonto (klasse 3-8) "
+                            "og hører ikke hjemme i inngående balanse. Bruk saldobalansen etter "
+                            "årsoppgjøret, eller importer årets bilag under «Tidligere program» "
+                            "(/tidligere-program/) hvis du bytter midt i året.",
+                        )
+                    )
+                else:
+                    # Class 9 (9000-9999) internal/summary accounts cannot be added to
+                    # kontoplan (kontoplan.validate_number restricts to classes 1-8).
+                    findings.append(
+                        feil(
+                            "ukjent_konto",
+                            f"{where}: klasse 9 (9000-9999) er interne kontroll- eller "
+                            "sumkontoer og kan ikke legges til i kontoplanen. Fjern linjen hvis "
+                            "den er en sum- eller kontrollinje, eller før saldoen på riktig "
+                            "balansekonto (1000-2999).",
+                        )
+                    )
+            else:
+                findings.append(
+                    feil(
+                        "ukjent_konto",
+                        f"{where}: ugyldig kontonummer for NS 4102 (fire siffer i klasse 1-2 for "
+                        "balansekontoer). Fjern linjen hvis den er en sumlinje, eller før saldoen "
+                        "på riktig balansekonto (1000-2999).",
+                    )
                 )
-            )
         elif not account.is_active:
             findings.append(
                 feil(
@@ -374,7 +408,9 @@ async def review(
                     "resultatkonto",
                     f"{where}: {account.description} er en resultatkonto. Inngående balanse "
                     "har bare balansekontoer; resultatet for fjoråret skal allerede stå på "
-                    "egenkapitalen. Bruk saldobalansen etter årsoppgjøret.",
+                    "egenkapitalen. Bruk saldobalansen etter årsoppgjøret. Bytter du til Myntos "
+                    "midt i året og skal få inn årets inntekter og kostnader, importerer du "
+                    "bilagene under «Tidligere program» (/tidligere-program/) i stedet.",
                 )
             )
         elif account.account_number in {
@@ -443,14 +479,21 @@ async def review(
             )
 
     if lines and total_debit != total_credit:
-        findings.append(
-            feil(
-                "ubalanse",
+        diff = total_debit - total_credit
+        if total_credit == ZERO or total_debit == ZERO:
+            ubalanse_msg = (
                 f"Debet {total_debit} og kredit {total_credit} går ikke i null "
-                f"(differanse {total_debit - total_credit}). En balanse som ikke balanserer, "
-                "er nesten alltid en konto som mangler eller står på feil side.",
+                f"(differanse {diff}). Inngående balanse må balansere: eiendeler "
+                "(1000-1999, f.eks. bank 1920) føres i debet, mens egenkapital "
+                "(f.eks. 2000/2050) og gjeld (2000-2999) føres i kredit."
             )
-        )
+        else:
+            ubalanse_msg = (
+                f"Debet {total_debit} og kredit {total_credit} går ikke i null "
+                f"(differanse {diff}). En inngående balanse som ikke balanserer, "
+                "er nesten alltid en konto som mangler eller står på feil side."
+            )
+        findings.append(feil("ubalanse", ubalanse_msg))
 
     return OpeningReview(
         year=year.year if year is not None else None,

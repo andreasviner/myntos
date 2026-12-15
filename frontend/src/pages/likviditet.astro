@@ -74,6 +74,44 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="card-hint period-meta" id="period-meta"></p>
     </section>
 
+    {/* Sanntidsstatus fra tilkoblet bank (PSD2), kun synlig når bankkobling er aktiv. */}
+    <section class="card psd2-live-panel" id="psd2-live-panel" aria-labelledby="psd2-live-title" hidden>
+      <div class="psd2-live-head">
+        <div>
+          <h2 class="card-title" id="psd2-live-title">Sanntidssaldo i banken (PSD2)</h2>
+          <p class="card-hint" id="psd2-live-sub"></p>
+        </div>
+        <a class="psd2-live-link" href="/organisasjon/#bankintegrasjon">Bankintegrasjon →</a>
+      </div>
+      <dl class="psd2-live-metrics">
+        <div class="psd2-metric">
+          <dt>Bokført i banken</dt>
+          <dd id="psd2-booked">–</dd>
+        </div>
+        <div class="psd2-metric">
+          <dt>Disponibelt i banken</dt>
+          <dd id="psd2-available">–</dd>
+        </div>
+        <div class="psd2-metric">
+          <dt>Avvik mot hovedbok</dt>
+          <dd id="psd2-diff">–</dd>
+        </div>
+        <div class="psd2-metric">
+          <dt>Ventende PSD2-betalinger</dt>
+          <dd id="psd2-pending">Ingen</dd>
+        </div>
+      </dl>
+      <div class="psd2-live-footer">
+        <label class="toggle-check">
+          <input type="checkbox" id="toggle-live-bank" />
+          <span>Start fra sanntidssaldo i banken (PSD2)</span>
+        </label>
+        <a class="psd2-reconcile-link" id="psd2-reconcile-link" href="/bank/" hidden>
+          Kontroller i bankavstemming →
+        </a>
+      </div>
+    </section>
+
     {/* Varsel ved negativ forventet saldo eller forfalte poster. */}
     <section class="card alert-banner" id="warnings-card" role="alert" hidden>
       <h2 class="alert-title" id="warnings-title">Viktig om likviditeten</h2>
@@ -250,6 +288,90 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     padding-top: 0.7rem;
     border-top: 1px solid var(--border);
     font-size: 0.86rem;
+  }
+
+  .psd2-live-panel {
+    margin-bottom: 1.15rem;
+    border-color: var(--accent-line);
+  }
+
+  .psd2-live-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .psd2-live-head .card-title {
+    margin: 0;
+  }
+
+  .psd2-live-head .card-hint {
+    margin: 0.2rem 0 0;
+    font-size: 0.85rem;
+  }
+
+  .psd2-live-link,
+  .psd2-reconcile-link {
+    font-size: 0.86rem;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .psd2-live-link:hover,
+  .psd2-reconcile-link:hover {
+    text-decoration: underline;
+  }
+
+  .psd2-live-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+    gap: 0.85rem 1.25rem;
+    margin: 0;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+
+  .psd2-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+    min-width: 0;
+  }
+
+  .psd2-metric dt {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .psd2-metric dd {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-strong);
+  }
+
+  .psd2-metric dd.is-warn {
+    color: var(--gold-ink);
+  }
+
+  .psd2-live-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem 1rem;
+    margin-top: 0.9rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
   }
 
   .alert-banner {
@@ -517,7 +639,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type ForecastGranularity,
     type HorizonOption,
   } from '../lib/likviditet';
-  import { loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
+  import { loadSession, redirectToLogin, safeNext, setActiveCompany } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const loading = el<HTMLDivElement>('#loading');
@@ -526,6 +648,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const toggleFaste = el<HTMLInputElement>('#toggle-faste');
   const toggleLonn = el<HTMLInputElement>('#toggle-lonn');
   const toggleMva = el<HTMLInputElement>('#toggle-mva');
+  const toggleLiveBank = el<HTMLInputElement>('#toggle-live-bank');
   const categoryFilter = el<HTMLSelectElement>('#category-filter');
 
   let company: Company;
@@ -540,7 +663,54 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       inkluder_faste: toggleFaste.checked,
       inkluder_lonn: toggleLonn.checked,
       inkluder_mva: toggleMva.checked,
+      bruk_banksaldo: toggleLiveBank.checked,
     };
+  }
+
+  function renderLiveBankPanel(forecast: CashForecast): void {
+    const panel = el<HTMLElement>('#psd2-live-panel');
+    const liveAccounts = forecast.live_bank_accounts ?? [];
+    if (liveAccounts.length === 0) {
+      show(panel, false);
+      return;
+    }
+
+    const syncedDates = liveAccounts
+      .map((a) => a.last_synced_at ?? a.balance_fetched_at)
+      .filter((ts): ts is string => ts !== null && ts !== '')
+      .sort();
+    const latestTs = syncedDates.length > 0 ? syncedDates[syncedDates.length - 1] : null;
+    const countLabel =
+      liveAccounts.length === 1
+        ? '1 tilkoblet bankkonto'
+        : `${liveAccounts.length} tilkoblede bankkontoer`;
+    el('#psd2-live-sub').textContent =
+      latestTs !== null ? `${countLabel} · Oppdatert ${isoDate(latestTs)}` : countLabel;
+
+    el('#psd2-booked').textContent =
+      forecast.live_booked_total !== null && forecast.live_booked_total !== undefined
+        ? kroner(forecast.live_booked_total)
+        : '–';
+    el('#psd2-available').textContent =
+      forecast.live_available_total !== null && forecast.live_available_total !== undefined
+        ? kroner(forecast.live_available_total)
+        : '–';
+
+    const diffEl = el('#psd2-diff');
+    const diff = forecast.gl_vs_live_bank_diff ?? null;
+    const hasNotableDiff = diff !== null && parseOre(diff) !== 0n;
+    diffEl.textContent = diff !== null ? formatSignedKroner(diff) : '–';
+    diffEl.classList.toggle('is-warn', hasNotableDiff);
+    show(el('#psd2-reconcile-link'), hasNotableDiff);
+
+    const pendingCount = forecast.pending_psd2_payments_count ?? 0;
+    const pendingTotal = forecast.pending_psd2_payments_total ?? '0.00';
+    el('#psd2-pending').textContent =
+      pendingCount > 0
+        ? `${pendingCount} (${kroner(pendingTotal)})`
+        : 'Ingen';
+
+    show(panel, true);
   }
 
   function syncCsvLink(): void {
@@ -596,12 +766,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function renderKpis(forecast: CashForecast): void {
     const grid = el('#kpi-grid');
-    const accountsNote =
+    const glAccountsNote =
       forecast.cash_accounts.length > 0
         ? forecast.cash_accounts
             .map((a) => `${a.account_number}: ${kroner(a.balance)}`)
             .join(' · ')
         : `Per ${isoDate(forecast.as_of)}`;
+    const accountsNote =
+      forecast.opening_balance_source === 'live_bank'
+        ? `Sanntidssaldo i banken (PSD2) · Hovedbok: ${kroner(forecast.gl_opening_balance ?? forecast.opening_balance)}`
+        : glAccountsNote;
 
     const endingClass = isNegativeAmount(forecast.ending_balance)
       ? 'is-negative'
@@ -695,7 +869,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const linkTd = document.createElement('td');
     const link = document.createElement('a');
     link.className = 'source-link';
-    link.href = ev.source_route;
+    link.href = safeNext(ev.source_route);
     link.textContent = `${sourceRouteLabel(ev.source_route)} →`;
     linkTd.append(link);
 
@@ -765,6 +939,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#period-meta').textContent =
       `Periode: ${isoDate(forecast.as_of)} til ${isoDate(forecast.horizon_end)} (${forecast.horizon_days} dager).`;
     syncCsvLink();
+    renderLiveBankPanel(forecast);
     renderWarnings(forecast);
     renderKpis(forecast);
     renderCharts(forecast);
@@ -805,7 +980,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   // Avkrysningsbokser for kilder
-  for (const box of [toggleFaste, toggleLonn, toggleMva]) {
+  for (const box of [toggleFaste, toggleLonn, toggleMva, toggleLiveBank]) {
     box.addEventListener('change', () => {
       void refreshForecast();
     });

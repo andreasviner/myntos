@@ -107,6 +107,11 @@ def test_the_declared_rights_are_the_resources_we_were_granted() -> None:
         "ske-avstemmingsinformasjon-amelding",
         "ske-skattekort-til-arbeidsgiver",
         "ske-innrapportering-betalinger-selvstendig-naeringsdrivende",
+        "deklarasjonsoversikt-altinn3",
+        "nav_sykepenger_inntektsmelding",
+        "nav_sykepenger_sykmelding",
+        "nav_foreldrepenger_inntektsmelding",
+        "nav_sykdom-i-familien_inntektsmelding",
     ]
 
 

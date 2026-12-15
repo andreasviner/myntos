@@ -26,6 +26,7 @@ stolen key sent.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -97,6 +98,7 @@ class Replay:
     path: str
     route_template: str | None = None
     scope: str | None = None
+    is_psd2: bool = False
 
 
 async def read_upload_bounded(
@@ -262,7 +264,13 @@ async def _refuse_what_would_be_refused(request: Request, route: APIRoute) -> No
 
 
 async def hold(
-    request: Request, db: AsyncSession, key: AgentKey, *, scope: AgentKeyScope, label: str
+    request: Request,
+    db: AsyncSession,
+    key: AgentKey,
+    *,
+    scope: AgentKeyScope,
+    label: str,
+    is_psd2: bool = False,
 ) -> NoReturn:
     """Store this request to wait for the key's person, and answer 202.
 
@@ -347,6 +355,7 @@ async def hold(
         status=AgentApprovalStatus.PENDING,
         scope=scope.value,
         label=label,
+        is_psd2=is_psd2,
         note=read_note(request.headers.get(NOTE_HEADER)),
         method=request.method,
         path=request.scope["path"],
@@ -360,6 +369,15 @@ async def hold(
     )
     db.add(approval)
     await db.commit()
+    from myntos.domain.notifications import service as notifications_service
+
+    await notifications_service.dispatch_agent_approval_task(
+        db,
+        request,
+        user_id=key.user_id,
+        company_id=key.company_id,
+        approval_id=approval.id,
+    )
     raise ApprovalHeld(approval)
 
 
@@ -427,6 +445,8 @@ async def list_approvals(
     key_id: int | None = None,
     user_id: int | None = None,
     pending_only: bool = False,
+    limit: int = 100,
+    offset: int = 0,
 ) -> list[AgentApproval]:
     """The company's requests, newest first, narrowed to one key or one person's keys.
 
@@ -434,6 +454,8 @@ async def list_approvals(
     and somebody with ``member:manage`` everybody's, as with the keys
     themselves (:func:`myntos.auth.agent_keys.list_keys`).
     """
+    bounded = max(1, min(limit, 500))
+    safe_offset = max(0, offset)
     query = (
         select(AgentApproval)
         .join(AgentKey, AgentKey.id == AgentApproval.key_id)
@@ -443,7 +465,6 @@ async def list_approvals(
             selectinload(AgentApproval.files),
         )
         .order_by(AgentApproval.created_at.desc(), AgentApproval.id.desc())
-        .limit(200)
     )
     if key_id is not None:
         query = query.where(AgentApproval.key_id == key_id)
@@ -451,7 +472,7 @@ async def list_approvals(
         query = query.where(AgentKey.user_id == user_id)
     if pending_only:
         query = query.where(AgentApproval.status == AgentApprovalStatus.PENDING)
-    return list(await db.scalars(query))
+    return list(await db.scalars(query.offset(safe_offset).limit(bounded)))
 
 
 async def get_approval(
@@ -595,6 +616,20 @@ class _Answer:
                 return json.loads(self.content)
             except ValueError:
                 pass
+        if self.content_type and "pdf" in self.content_type.lower():
+            encoded = base64.b64encode(self.content).decode("ascii")
+            if len(encoded) + 256 <= _RESULT_LENGTH:
+                return {
+                    "content_type": self.content_type,
+                    "encoding": "base64",
+                    "size": len(self.content),
+                    "data": encoded,
+                }
+            return {
+                "content_type": self.content_type,
+                "size": len(self.content),
+                "truncated": True,
+            }
         return self.content[:_RESULT_LENGTH].decode("utf-8", errors="replace") or None
 
 
@@ -636,7 +671,12 @@ async def _send(
             )
         else:
             headers = {"content-type": content_type} if content_type else {}
-            response = await client.request(method, target, content=content or b"", headers=headers)
+            if content is None and not content_type:
+                response = await client.request(method, target, headers=headers)
+            else:
+                response = await client.request(
+                    method, target, content=content or b"", headers=headers
+                )
     return _Answer(response.status_code, response.content, response.headers.get("content-type"))
 
 
@@ -678,6 +718,7 @@ class Claimed:
                 path=approval.path,
                 route_template=route_template,
                 scope=approval.scope or None,
+                is_psd2=bool(approval.is_psd2),
             ),
             company_id=approval.company_id,
             method=approval.method,

@@ -26,8 +26,9 @@ companies these are, and who may add another one.
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, status
+from fastapi import APIRouter, BackgroundTasks, Request, status
 from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import select
 
 from myntos.api.deps import CurrentCompany, CurrentUser, DbSession, OutgoingMail
 from myntos.api.v1.integration_keys import tell_owner_stopped
@@ -35,8 +36,10 @@ from myntos.auth import agent_keys, rate_limit
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.core.mail import Delivery
+from myntos.core.security import is_portal_origin
 from myntos.domain.identity import service
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.errors import PermissionDeniedError
 from myntos.domain.identity.invitation_mail import invitation_mail
 from myntos.domain.identity.models import (
     AgentKeyKind,
@@ -51,7 +54,10 @@ router = APIRouter(tags=["members"])
 
 class MemberResponse(BaseModel):
     user_id: int
-    email: EmailStr
+    # Plain str rather than EmailStr: a BankID member whose unconfirmed email
+    # was released keeps their company memberships and holds an
+    # ``@released.invalid`` placeholder until they set a new address on ``/konto/``.
+    email: str
     full_name: str
     role: str
     is_self: bool
@@ -101,7 +107,10 @@ class InvitationResponse(BaseModel):
 
 
 class InviteRequest(BaseModel):
-    email: EmailStr
+    # Validated in domain/identity/service.py via validate_email_address() so
+    # user typos return localized 422 invalid_email (WARNING) instead of raw
+    # Pydantic 422s logged at ERROR on /drift/.
+    email: str = Field(max_length=320, json_schema_extra={"format": "email"})
     role: OrganizationRole = OrganizationRole.MEMBER
     # Optional, and a label rather than a check: the invitation is still
     # addressed to the address, and accepting it still requires signing in as
@@ -237,9 +246,36 @@ async def list_invitations(context: CurrentCompany, db: DbSession) -> list[Invit
     return [_invitation_response(invitation) for invitation in invitations]
 
 
+async def _require_portal_employee_invitation(
+    db: DbSession,
+    *,
+    request: Request,
+    company_id: int,
+    invitation_id: int,
+    actor_role: OrganizationRole,
+) -> None:
+    """Restrict separated portal origins to employee-role invitations only (SEC-31)."""
+    if not is_portal_origin(request):
+        return
+    require_permission(actor_role, Permission.MEMBER_MANAGE)
+    invitation = await db.scalar(
+        select(OrganizationInvitation).where(
+            OrganizationInvitation.id == invitation_id,
+            OrganizationInvitation.company_id == company_id,
+            OrganizationInvitation.accepted_at.is_(None),
+        )
+    )
+    if invitation is not None and invitation.role is not OrganizationRole.EMPLOYEE:
+        raise PermissionDeniedError(
+            "fra ansatt- eller timelisteportalen kan du bare administrere invitasjoner "
+            "med rollen Ansatt. Administrer andre roller under Innstillinger og Tilgang i Myntos."
+        )
+
+
 @router.post("/companies/{company_id}/invitations", status_code=status.HTTP_201_CREATED)
 async def invite_member(
     payload: InviteRequest,
+    request: Request,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -261,6 +297,11 @@ async def invite_member(
     colleague was emailed before anything has tried: the one fact the inviter
     needs is precisely whether the message went.
     """
+    if is_portal_origin(request) and payload.role is not OrganizationRole.EMPLOYEE:
+        raise PermissionDeniedError(
+            "fra ansatt- eller timelisteportalen kan du bare invitere med rollen Ansatt. "
+            "Inviter andre roller under Innstillinger og Tilgang i Myntos."
+        )
     rate_limit.check_invitation_rate_limit(
         user_id=user.id,
         company_id=context.company.id,
@@ -287,6 +328,7 @@ async def invite_member(
 @router.post("/companies/{company_id}/invitations/{invitation_id}/send-again")
 async def resend_invitation(
     invitation_id: int,
+    request: Request,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -307,6 +349,13 @@ async def resend_invitation(
     exactly once, and ``email_sent`` means what it does when inviting: false is
     certain, true is handed over, not arrived.
     """
+    await _require_portal_employee_invitation(
+        db,
+        request=request,
+        company_id=context.company.id,
+        invitation_id=invitation_id,
+        actor_role=context.membership.role,
+    )
     rate_limit.check_invitation_rate_limit(
         user_id=user.id,
         company_id=context.company.id,
@@ -374,7 +423,9 @@ async def _post_invitation(
     "/companies/{company_id}/invitations/{invitation_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def revoke_invitation(invitation_id: int, context: CurrentCompany, db: DbSession) -> None:
+async def revoke_invitation(
+    invitation_id: int, request: Request, context: CurrentCompany, db: DbSession
+) -> None:
     """Withdraw an invitation nobody has accepted yet («Trekk tilbake»).
 
     The link in the mail stops working at once: whoever opens it is told the
@@ -392,6 +443,13 @@ async def revoke_invitation(invitation_id: int, context: CurrentCompany, db: DbS
     ``company_not_found`` for a company the caller cannot open. No key may
     call it (403 ``not_for_agent_keys``): who is let in is access management.
     """
+    await _require_portal_employee_invitation(
+        db,
+        request=request,
+        company_id=context.company.id,
+        invitation_id=invitation_id,
+        actor_role=context.membership.role,
+    )
     require_permission(context.membership.role, Permission.MEMBER_MANAGE)
     await service.revoke_invitation(
         db,

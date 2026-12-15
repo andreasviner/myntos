@@ -725,7 +725,7 @@ async def convert_to_invoice(
         delivery_date=effective_delivery,
         due_date=due_date,
         buyer_reference=quote.buyer_reference,
-        order_reference=quote.quote_number,
+        sales_order_reference=quote.quote_number,
         note=effective_note,
         document_discount_rate=quote.document_discount_rate,
         document_discount_amount=quote.document_discount_amount,

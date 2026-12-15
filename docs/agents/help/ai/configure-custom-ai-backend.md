@@ -30,7 +30,7 @@ encrypted at rest with Fernet and never shown again after saving.
   ([Roles and what each may do](https://myntos.no/llms/help/company-and-access/roles-and-permissions.md)).
   Members and viewers see «Krever administrator- eller eierrolle».
 - KI must be turned on for the company under «Innstillinger for selskapet» →
-  «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) for the configured models
+  «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) for the configured models
   to be used
   ([Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)).
 - They need either a Løynd API key (`loynd.no/developers` or Løynd on-prem) or a

@@ -137,10 +137,10 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       .map(
         (a) => `
         <tr>
-          <td><strong>${escapeHtml(ABSENCE_KIND_LABELS[a.kind] ?? a.kind)}</strong></td>
+          <td><strong>${escapeHtml(Object.hasOwn(ABSENCE_KIND_LABELS, a.kind) ? ABSENCE_KIND_LABELS[a.kind] : a.kind)}</strong></td>
           <td class="mono-cell">${fmtDateNo(a.start_date)} – ${fmtDateNo(a.end_date)}</td>
           <td class="num">${fmtDays(a.workdays)}</td>
-          <td><span class="badge ${a.status === 'godkjent' ? 'badge-ok' : a.status === 'avslatt' ? 'badge-err' : 'badge-warn'}">${escapeHtml(ABSENCE_STATUS_LABELS[a.status] ?? a.status)}</span></td>
+          <td><span class="badge ${a.status === 'godkjent' ? 'badge-ok' : a.status === 'avslatt' ? 'badge-err' : 'badge-warn'}">${escapeHtml(Object.hasOwn(ABSENCE_STATUS_LABELS, a.status) ? ABSENCE_STATUS_LABELS[a.status] : a.status)}</span></td>
           <td class="muted-sm">${escapeHtml(a.rejection_reason ? `Avslått: ${a.rejection_reason}` : (a.notes ?? '–'))}</td>
           <td class="actions-col">
             ${a.status === 'sokt' || a.status === 'utkast' ? `<button class="btn btn-ghost btn-sm" type="button" data-cancel="${a.id}">Trekk tilbake</button>` : ''}
@@ -178,6 +178,21 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       $('absence-form').onsubmit = async (ev) => {
         ev.preventDefault();
         if (!company) return;
+        const startInput = $<HTMLInputElement>('ab-start');
+        const endInput = $<HTMLInputElement>('ab-end');
+        const start_date = startInput.value;
+        const end_date = endInput.value;
+        if (!start_date || !end_date) {
+          showBanner('Velg både fra-dato og til-dato.', 'err');
+          if (!start_date) startInput.focus();
+          else endInput.focus();
+          return;
+        }
+        if (end_date < start_date) {
+          showBanner('Til-dato kan ikke være før fra-dato.', 'err');
+          endInput.focus();
+          return;
+        }
         const submitBtn = $<HTMLButtonElement>('btn-absence-submit');
         const idle = submitBtn.textContent ?? '';
         submitBtn.disabled = true;
@@ -190,8 +205,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
               | 'avspasering'
               | 'omsorgsdager'
               | 'ulonnet_permisjon',
-            start_date: $<HTMLInputElement>('ab-start').value,
-            end_date: $<HTMLInputElement>('ab-end').value,
+            start_date,
+            end_date,
             notes: $<HTMLInputElement>('ab-notes').value.trim() || null,
           });
           $<HTMLInputElement>('ab-notes').value = '';

@@ -1,0 +1,480 @@
+"""Shared constants, validators, dataclasses, and ledger setup helpers for payroll."""
+
+from __future__ import annotations
+
+import calendar
+import logging
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.domain.ledger import kontoplan
+from myntos.domain.ledger.bankkonto import validate_bank_account
+from myntos.domain.ledger.chart import (
+    KNOWN_ACCOUNTS,
+    PAYROLL_JOURNAL_DESCRIPTION,
+    PAYROLL_JOURNAL_ID,
+    PAYROLL_JOURNAL_TYPE,
+)
+from myntos.domain.ledger.errors import InvalidBankAccountError
+from myntos.domain.ledger.models import Account, AccountType, Company, Journal
+from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.lonn.errors import InvalidPayrollDataError
+from myntos.domain.lonn.models import (
+    BenefitKind,
+    DeductionKind,
+    Employment,
+    EmploymentType,
+    PayCodeCategory,
+    PayrollVariableKind,
+)
+
+logger = logging.getLogger("myntos.domain.lonn.service")
+
+_OCCUPATION_RE = re.compile(r"^[0-9]{7}$")
+_COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+_GL_ACCOUNT_RE = re.compile(r"^[1-8][0-9]{3}$")
+_PAY_CODE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
+_VALID_EMPLOYMENT_TYPES = {e.value for e in EmploymentType}
+_VALID_SALARY_TYPES = frozenset({"fastloenn", "timeloenn", "provisjon"})
+_VALID_VARIABLE_KINDS = {k.value for k in PayrollVariableKind}
+_VALID_BENEFIT_KINDS = {k.value for k in BenefitKind}
+_VALID_DEDUCTION_KINDS = {k.value for k in DeductionKind}
+_VALID_PAY_CODE_CATEGORIES = {c.value for c in PayCodeCategory}
+_NON_OTP_VARIABLE_KINDS = frozenset(
+    {
+        PayrollVariableKind.STYREHONORAR.value,
+        PayrollVariableKind.FRILANSER.value,
+        PayrollVariableKind.KAAR.value,
+    }
+)
+_VARIABLE_DEFAULT_LABELS: dict[str, str] = {
+    PayrollVariableKind.TIMELONN.value: "Timelønn",
+    PayrollVariableKind.OVERTID.value: "Overtid",
+    PayrollVariableKind.BONUS.value: "Bonus",
+    PayrollVariableKind.PROVISJON.value: "Provisjon",
+    PayrollVariableKind.TILLEGG.value: "Tillegg",
+    PayrollVariableKind.TREKK.value: "Trekk",
+    PayrollVariableKind.STYREHONORAR.value: "Styrehonorar",
+    PayrollVariableKind.FRILANSER.value: "Frilanshonorar",
+    PayrollVariableKind.KAAR.value: "Kår / føderåd",
+}
+_VARIABLE_KIND_DEFAULTS: dict[str, tuple[str | None, bool, bool, bool, str | None]] = {
+    # kind -> (gl_account, fp_eligible, aga_liable, taxable, amelding_beskrivelse)
+    PayrollVariableKind.STYREHONORAR.value: (
+        "5330",
+        False,
+        True,
+        True,
+        "styrehonorarOgGodtgjoerelseIVerv",
+    ),
+    PayrollVariableKind.FRILANSER.value: (
+        "5300",
+        False,
+        True,
+        True,
+        "honorarAkkordProsentEllerProvisjonsloenn",
+    ),
+    PayrollVariableKind.KAAR.value: ("5300", False, False, True, "annet"),
+}
+_EXTRA_PAYROLL_ACCOUNTS: dict[str, tuple[str, AccountType]] = {
+    "5200": ("Fri bil", AccountType.KOSTNAD),
+    "5210": ("Fri telefon / EKOM", AccountType.KOSTNAD),
+    "5220": ("Fri forsikring / annen naturalytelse", AccountType.KOSTNAD),
+    "5230": ("Fri bolig / losji", AccountType.KOSTNAD),
+    "5280": ("Annen fordel i arbeidsforhold", AccountType.KOSTNAD),
+    "5290": ("Motkonto for gruppe 52 (naturalytelser)", AccountType.KOSTNAD),
+    "2610": ("Påleggstrekk / utleggstrekk", AccountType.GJELD),
+    "2620": ("Utleggs- og bidragstrekk", AccountType.GJELD),
+    "2630": ("Fagforeningstrekk", AccountType.GJELD),
+    "2690": ("Andre trekk i lønn", AccountType.GJELD),
+    "5090": ("Annen lønn og godtgjørelse", AccountType.KOSTNAD),
+    "5300": ("Annen oppgavepliktig godtgjørelse", AccountType.KOSTNAD),
+    "5330": ("Godtgjørelse til styre- og bedriftsforsamlingsmedlemmer", AccountType.KOSTNAD),
+    "5990": ("Annen personalkostnad", AccountType.KOSTNAD),
+}
+_NO_VAT_CODE = "0"
+
+
+def _validate_bank_or_none(raw: str | None) -> str | None:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return validate_bank_account(raw)
+    except InvalidBankAccountError as err:
+        raise InvalidPayrollDataError(str(err)) from err
+
+
+def _validate_country(raw: str | None) -> str:
+    cleaned = (raw or "NO").strip().upper()
+    if not _COUNTRY_RE.match(cleaned):
+        raise InvalidPayrollDataError("landkode må være to store bokstaver (for eksempel NO)")
+    return cleaned
+
+
+def _validate_occupation_code(raw: str) -> str:
+    cleaned = raw.strip()
+    if not _OCCUPATION_RE.match(cleaned):
+        raise InvalidPayrollDataError(
+            "yrkeskode (STYRK-08) må være 7 siffer (for eksempel 1120105 for daglig leder)"
+        )
+    return cleaned
+
+
+def _validate_standing_extra_tax_amount(raw: Decimal | None) -> Decimal | None:
+    """Validate standing monthly voluntary extra tax in NOK (>= 0; 0 or None means none)."""
+    if raw is None:
+        return None
+    if raw < ZERO:
+        raise InvalidPayrollDataError("frivillig ekstra skattetrekk (beløp) kan ikke være negativt")
+    if raw == ZERO:
+        return None
+    return quantize_money(raw)
+
+
+def _validate_standing_extra_tax_min_percent(raw: Decimal | None) -> Decimal | None:
+    """Validate standing voluntary minimum tax rate in percent (> 0 and <= 100, or None)."""
+    if raw is None:
+        return None
+    if raw <= ZERO or raw > Decimal("100"):
+        raise InvalidPayrollDataError("minimum skatteprosent må være større enn 0 og høyst 100 %")
+    return raw.quantize(Decimal("0.01"))
+
+
+def _validate_override_extra_tax_amount(raw: Decimal | None) -> Decimal | None:
+    """Validate per-run override extra withholding in NOK (None=inherit, 0=disable, >0=set)."""
+    if raw is None:
+        return None
+    if raw < ZERO:
+        raise InvalidPayrollDataError("frivillig ekstra skattetrekk (beløp) kan ikke være negativt")
+    return quantize_money(raw)
+
+
+def _validate_override_extra_tax_min_percent(raw: Decimal | None) -> Decimal | None:
+    """Validate per-run override minimum tax rate (None=inherit, 0=disable, >0..100=set)."""
+    if raw is None:
+        return None
+    if raw < ZERO or raw > Decimal("100"):
+        raise InvalidPayrollDataError("minimum skatteprosent må være mellom 0 og 100 %")
+    return raw.quantize(Decimal("0.01"))
+
+
+def _validate_override_target_forskuddstrekk(raw: Decimal | None) -> Decimal | None:
+    """Validate per-run target total withholding tax in NOK (None=automatic, >=0=set)."""
+    if raw is None:
+        return None
+    if raw < ZERO:
+        raise InvalidPayrollDataError("skattetrekk denne måneden kan ikke være negativt")
+    return quantize_money(raw)
+
+
+def _validate_gl_account_code(raw: str) -> str:
+    cleaned = raw.strip()
+    if not _GL_ACCOUNT_RE.match(cleaned):
+        raise InvalidPayrollDataError(
+            "regnskapskonto (gl_account) må være en 4-sifret NS 4102-konto (1000-8999)"
+        )
+    return cleaned
+
+
+@dataclass(frozen=True)
+class LineOverrideInput:
+    """Optional per-employee adjustments when creating/previewing a payroll run.
+
+    ``extra_tax_amount`` and ``extra_tax_min_percent`` follow a three-state
+    override contract: ``None`` inherits the employee's standing setting,
+    ``Decimal("0.00")`` explicitly disables voluntary extra withholding for this
+    run, and ``> 0`` overrides it for this run only (including on ``halv_skatt``
+    runs).
+    """
+
+    employee_id: int
+    base_salary: Decimal | None = None
+    bonus: Decimal = ZERO
+    other_taxable: Decimal = ZERO
+    vacation_deduction: Decimal = ZERO
+    holiday_pay_payout: Decimal | None = None
+    extra_tax_amount: Decimal | None = None
+    extra_tax_min_percent: Decimal | None = None
+    target_forskuddstrekk: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class DraftLineOverridePatch:
+    """Partial per-employee adjustment when editing an existing draft payroll run."""
+
+    employee_id: int
+    base_salary: Decimal | None = None
+    bonus: Decimal | None = None
+    other_taxable: Decimal | None = None
+    vacation_deduction: Decimal | None = None
+    holiday_pay_payout: Decimal | None = None
+    extra_tax_amount: Decimal | None = None
+    extra_tax_min_percent: Decimal | None = None
+    clear_extra_tax_amount_override: bool = False
+    clear_extra_tax_min_percent_override: bool = False
+    target_forskuddstrekk: Decimal | None = None
+    clear_target_forskuddstrekk_override: bool = False
+
+
+@dataclass(frozen=True)
+class VariableLineInput:
+    """Hourly, overtime, bonus, commission, honorarium, supplement, or deduction line."""
+
+    employee_id: int
+    # timelonn | overtid | bonus | provisjon | tillegg | trekk | styrehonorar | frilanser | kaar
+    kind: str
+    description: str = ""
+    hours: Decimal | None = None
+    rate: Decimal | None = None
+    amount: Decimal | None = None
+    feriepenger_eligible: bool | None = None
+    is_net_deduction: bool = False
+    pay_code_id: int | None = None
+    gl_account: str | None = None
+    aga_liable: bool | None = None
+    taxable: bool | None = None
+    amelding_beskrivelse: str | None = None
+
+
+@dataclass(frozen=True)
+class ComputedVariableLine:
+    employee_id: int
+    kind: str
+    description: str
+    hours: Decimal | None
+    rate: Decimal | None
+    amount: Decimal
+    feriepenger_eligible: bool
+    is_net_deduction: bool
+    pay_code_id: int | None = None
+    gl_account: str | None = None
+    aga_liable: bool = True
+    taxable: bool = True
+    amelding_beskrivelse: str | None = None
+
+
+@dataclass(frozen=True)
+class ComputedBenefitLine:
+    benefit_id: int | None
+    employee_id: int
+    benefit_kind: str
+    description: str
+    gl_account: str
+    taxable_value: Decimal
+
+
+@dataclass(frozen=True)
+class ComputedDeductionLine:
+    deduction_id: int | None
+    employee_id: int
+    deduction_kind: str
+    creditor_name: str
+    gl_account: str
+    amount: Decimal
+
+
+@dataclass(frozen=True)
+class ReadyTravelClaim:
+    id: int
+    claim_number: int
+    claim_type: str
+    status: str
+    employee_id: int | None
+    matched_employee_id: int | None
+    matched_employee_name: str | None
+    claimant_name: str
+    title: str
+    total_amount: Decimal
+    tax_free_amount: Decimal
+    taxable_amount: Decimal
+    km_total: Decimal
+    taxable_km_excess: Decimal
+    taxable_diett_excess: Decimal
+    is_booked: bool
+
+
+@dataclass(frozen=True)
+class LinkedTravelClaimInfo:
+    id: int
+    claim_number: int
+    claim_type: str
+    status: str
+    employee_id: int | None
+    claimant_name: str
+    title: str
+    total_amount: Decimal
+    tax_free_amount: Decimal
+    taxable_amount: Decimal
+    is_booked: bool
+
+
+@dataclass(frozen=True)
+class PlannedVoucherLine:
+    account_number: str
+    description: str
+    debit: Decimal
+    credit: Decimal
+    tax_code: str | None = None
+    tax_rate: Decimal | None = None
+    tax_basis: Decimal | None = None
+    tax_amount: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class ComputedRunLine:
+    employee_id: int
+    employment_id: int | None
+    employee_name: str
+    fnr_masked: str
+    skattekort_type: str
+    skattekort_tabell: str | None
+    skattekort_prosent: Decimal | None
+    base_salary: Decimal
+    bonus: Decimal
+    other_taxable: Decimal
+    vacation_deduction: Decimal
+    holiday_pay_payout: Decimal
+    gross_salary: Decimal
+    forskuddstrekk: Decimal
+    net_pay: Decimal
+    feriepenger_basis: Decimal
+    feriepenger_rate: Decimal
+    feriepenger_accrued: Decimal
+    aga_basis: Decimal
+    aga_amount: Decimal
+    aga_feriepenger_accrued: Decimal
+    otp_basis: Decimal
+    otp_amount: Decimal
+    prior_year_accrued_aga_released: Decimal
+    extra_forskuddstrekk: Decimal = ZERO
+    extra_tax_override_amount: Decimal | None = None
+    extra_tax_override_min_percent: Decimal | None = None
+    target_forskuddstrekk_override: Decimal | None = None
+    travel_tax_free: Decimal = ZERO
+    travel_taxable: Decimal = ZERO
+    net_deduction: Decimal = ZERO
+    taxable_benefits: Decimal = ZERO
+    garnishment_deduction: Decimal = ZERO
+    variable_lines: tuple[ComputedVariableLine, ...] = ()
+    benefit_lines: tuple[ComputedBenefitLine, ...] = ()
+    deduction_lines: tuple[ComputedDeductionLine, ...] = ()
+
+
+@dataclass(frozen=True)
+class PayrollPreview:
+    year: int
+    month: int
+    period: str
+    payday: date
+    is_june_settlement: bool
+    halv_skatt: bool
+    aga_zone: str
+    aga_beregningsregel: str
+    aga_rate: Decimal
+    otp_rate: Decimal
+    forskuddstrekk_due_date: date
+    aga_due_date: date
+    total_gross: Decimal
+    total_holiday_pay_payout: Decimal
+    total_vacation_deduction: Decimal
+    total_forskuddstrekk: Decimal
+    total_net: Decimal
+    total_aga: Decimal
+    total_feriepenger_accrued: Decimal
+    total_aga_feriepenger_accrued: Decimal
+    total_otp: Decimal
+    total_travel_tax_free: Decimal
+    total_travel_taxable: Decimal
+    total_net_deduction: Decimal
+    lines: list[ComputedRunLine]
+    voucher_lines: list[PlannedVoucherLine]
+    travel_claims: list[LinkedTravelClaimInfo]
+    warnings: list[str]
+    total_taxable_benefits: Decimal = ZERO
+    total_garnishment_deduction: Decimal = ZERO
+
+
+def _default_payday(year: int, month: int, preferred_day: int) -> date:
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, min(preferred_day, last_day))
+
+
+def _active_employment_for_period(
+    employments: Sequence[Employment], period_start: date, period_end: date
+) -> Employment | None:
+    active = [
+        e
+        for e in employments
+        if e.start_date <= period_end and (e.end_date is None or e.end_date >= period_start)
+    ]
+    if not active:
+        return None
+    primary = [e for e in active if e.is_primary]
+    return primary[0] if primary else active[0]
+
+
+async def ensure_payroll_journal(db: AsyncSession, company: Company) -> Journal:
+    """Return (or create) the company's ``LONN`` payroll journal."""
+    journal = await db.scalar(
+        select(Journal).where(
+            Journal.company_id == company.id, Journal.journal_id == PAYROLL_JOURNAL_ID
+        )
+    )
+    if journal is not None:
+        return journal
+    journal = Journal(
+        company_id=company.id,
+        journal_id=PAYROLL_JOURNAL_ID,
+        description=PAYROLL_JOURNAL_DESCRIPTION,
+        journal_type=PAYROLL_JOURNAL_TYPE,
+    )
+    db.add(journal)
+    await db.flush()
+    return journal
+
+
+_ensure_payroll_journal = ensure_payroll_journal
+
+
+async def _ensure_payroll_accounts(
+    db: AsyncSession, company: Company, numbers: set[str]
+) -> dict[str, Account]:
+    existing = list(
+        await db.scalars(
+            select(Account).where(
+                Account.company_id == company.id,
+                Account.account_number.in_(sorted(numbers)),
+            )
+        )
+    )
+    accounts: dict[str, Account] = {acc.account_number: acc for acc in existing}
+    for number in sorted(numbers):
+        if number in accounts:
+            continue
+        if number in KNOWN_ACCOUNTS:
+            accounts[number] = await kontoplan.ensure_seeded_account(
+                db, company=company, number=number
+            )
+        elif number in _EXTRA_PAYROLL_ACCOUNTS:
+            desc, acc_type = _EXTRA_PAYROLL_ACCOUNTS[number]
+            accounts[number] = await kontoplan.create_account(
+                db,
+                company=company,
+                number=number,
+                description=desc,
+                account_type=acc_type,
+            )
+        else:
+            raise InvalidPayrollDataError(f"kontoplanen mangler konto {number}")
+    return accounts
+
+
+def _company_address(company: Company) -> str | None:
+    parts = [p.strip() for p in (company.address_line, company.postal_code, company.city) if p]
+    return ", ".join(parts) if parts else None

@@ -33,6 +33,17 @@ const NB_REPAYMENT_TO_EN: Record<string, string> = {
   Annuitetslån: 'Annuity loan',
   Serielån: 'Serial loan',
   Avdragsfritt: 'Interest-only',
+  'Fleksibelt lån': 'Flexible loan',
+};
+
+const NB_LOAN_EVENT_TO_EN: Record<string, string> = {
+  Utbetaling: 'Drawdown',
+  Utvidelse: 'Expansion',
+  Termin: 'Instalment',
+  'Ekstra avdrag': 'Extra repayment',
+  'Renter og gebyr': 'Interest & fees',
+  'Renter (lagt til lån)': 'Interest (added to loan)',
+  'Påløpte renter (2960)': 'Accrued interest (2960)',
 };
 
 const NB_BUDGET_KIND_TO_EN: Record<string, string> = {
@@ -129,18 +140,53 @@ const EXACT: Record<string, string> = {
   'Bank | Myntos': 'Bank reconciliation | Myntos',
   'Last opp kontoutskrift (camt.053) fra nettbanken og avstem bevegelsene mot bilag og fakturaer.':
     'Upload a bank statement (camt.053) from online banking and reconcile transactions against vouchers and invoices.',
+  'Last opp kontoutskrift (camt.053 eller CSV) fra nettbanken, eller la Myntos hente bevegelser direkte fra banken med PSD2, og avstem mot bilag og fakturaer.':
+    'Upload a bank statement (camt.053 or CSV) from online banking, or let Myntos fetch transactions directly from your bank via PSD2, and reconcile against vouchers and invoices.',
   'Slik fungerer bankavstemmingen': 'How bank reconciliation works',
   'Hver bevegelse på kontoen settes ved siden av bilagene som allerede er ført, så du ser hva som er forklart og hva som mangler. Ingenting bokføres automatisk uten at du bekrefter det.':
     'Each bank account transaction is placed alongside existing vouchers so you can see what is accounted for and what is missing. Nothing is posted automatically without your confirmation.',
   'Henter bankavstemming …': 'Loading bank reconciliation …',
   'Importer kontoutskrift': 'Import bank statement',
   'Fil fra nettbanken (camt.053)': 'Online banking file (camt.053)',
+  'Fil fra nettbanken (camt.053 eller CSV)': 'Online banking file (camt.053 or CSV)',
   'Velg camt.053-fil fra nettbanken, eller dra den hit':
     'Choose a camt.053 file from online banking, or drag it here',
+  'Velg camt.053- eller CSV-fil fra nettbanken, eller dra den hit':
+    'Choose a camt.053 or CSV file from online banking, or drag it here',
   'XML-fil (.xml) fra nettbanken · Klikk for å velge fil':
     'XML file (.xml) from online banking · Click to choose a file',
+  'ISO 20022 XML (.xml) eller CSV (.csv) fra nettbanken · Klikk for å velge fil':
+    'ISO 20022 XML (.xml) or CSV (.csv) from online banking · Click to choose a file',
   'Samme fil to ganger blir ikke importert to ganger, og en utskrift som overlapper en du alt har lastet opp, legger bare til det som er nytt. En fil som ikke går opp mot sin egen saldo, blir avvist.':
     'Uploading the same file twice will not create duplicates, and a statement overlapping one you already uploaded only adds new transactions. A file that does not reconcile with its own balance is rejected.',
+  'Samme fil to ganger blir ikke importert to ganger, og en utskrift som overlapper en du alt har lastet opp eller hentet med PSD2, legger bare til det som er nytt. En camt.053-fil som ikke går opp mot sin egen saldo, blir avvist; for CSV ser du en forhåndsvisning før du importerer.':
+    'Uploading the same file twice will not create duplicates, and a statement overlapping one you already uploaded or fetched via PSD2 only adds new transactions. A camt.053 file that does not reconcile with its own balance is rejected; for CSV you see a preview before importing.',
+  'Forhåndsvisning av CSV': 'CSV preview',
+  'Bankkonto i selskapet': 'Company bank account',
+  'Valutakurs til NOK (valgfritt)': 'Exchange rate to NOK (optional)',
+  'Hentes automatisk fra Norges Bank': 'Fetched automatically from Norges Bank',
+  'før du importerer CSV-filen.': 'before importing the CSV file.',
+  'Hopp over linjer som allerede finnes på kontoen (samme dato og beløp)':
+    'Skip lines that already exist on this account (same date and amount)',
+  'Beskrivelse og motpart': 'Description and counterparty',
+  'Tilpass kolonner (avansert)': 'Customise columns (advanced)',
+  'Myntos kjenner igjen kolonnene automatisk for vanlige norske banker. Juster bare hvis forhåndsvisningen over ser feil ut.':
+    'Myntos detects columns automatically for common Norwegian banks. Only adjust if the preview above looks wrong.',
+  Skilletegn: 'Delimiter',
+  Automatisk: 'Automatic',
+  'Semikolon (;)': 'Semicolon (;)',
+  'Komma (,)': 'Comma (,)',
+  Tabulator: 'Tab',
+  'Beløp (samlet kolonne)': 'Amount (single column)',
+  'Inn på konto (hvis delt)': 'Into account (if split)',
+  'Ut fra konto (hvis delt)': 'Out of account (if split)',
+  'Beskrivelse / tekst': 'Description / text',
+  'KID (valgfritt)': 'KID (optional)',
+  'Arkivreferanse (valgfritt)': 'Archive reference (optional)',
+  'Saldo (valgfritt)': 'Balance (optional)',
+  'Snu fortegn på beløp (hvis utgifter står som positive tall)':
+    'Invert amount sign (if expenses are shown as positive numbers)',
+  'Oppdater forhåndsvisning': 'Refresh preview',
   'Legg til kontoen under Selskapet': 'Add the account under Company',
   'Bevegelser på kontoen': 'Account transactions',
   'Ikke avstemt': 'Unreconciled',
@@ -307,12 +353,13 @@ const EXACT: Record<string, string> = {
   'Betalinger og bankintegrasjon': 'Payments & bank integration',
   'Eksporter ISO 20022 pain.001-betalingsfiler til nettbanken, bokfør innbetalinger med KID fra Nets OCR Giro og camt.054, avstem hver bankkonto mot hovedboken og følg status for PSD2-bankkobling.':
     'Export ISO 20022 pain.001 remittance files to online banking, post incoming KID payments from Nets OCR Giro and camt.054, reconcile each bank account against the general ledger, and track PSD2 bank connection status.',
+  'Eksporter ISO 20022 pain.001-betalingsfiler til nettbanken, bokfør innbetalinger med KID fra Nets OCR Giro og camt.054 og avstem hver bankkonto mot hovedboken.':
+    'Export ISO 20022 pain.001 remittance files to online banking, post incoming KID payments from Nets OCR Giro and camt.054, and reconcile each bank account against the general ledger.',
   'Henter betalinger og bankstatus …': 'Loading payments and bank status …',
   'Seksjoner for betalinger': 'Payment sections',
   'Remittering (pain.001)': 'Remittance (pain.001)',
   'OCR og camt.054': 'OCR & camt.054',
   Kontoavstemming: 'Account reconciliation',
-  'Bankkobling (PSD2)': 'Bank connection (PSD2)',
   'Opprett betalingsbunt': 'Create payment batch',
   'Samle åpne leverandørfakturaer, bokført lønn med forskuddstrekk eller manuelle skatte- og MVA-betalinger i en godkjent ISO 20022 pain.001.001.03-fil som kan lastes opp i nettbanken.':
     'Combine open supplier invoices, posted payroll with withholding tax, or manual tax and VAT payments into an approved ISO 20022 pain.001.001.03 file ready to upload to online banking.',
@@ -363,6 +410,8 @@ const EXACT: Record<string, string> = {
   Betalingsbunter: 'Payment batches',
   'Ingen betalingsbunter ennå. Opprett en bunt over, godkjenn den og last ned pain.001-filen til nettbanken.':
     'No payment batches yet. Create a batch above, approve it, and download the pain.001 file for online banking.',
+  'KID-oppsett for mottakerkonto': 'KID setup for receiving account',
+  'Veiledning for OCR/KID': 'OCR/KID setup guide',
   'Importer OCR eller camt.054': 'Import OCR or camt.054',
   'Betalingsfil fra banken (Nets OCR Giro eller ISO 20022 camt.054)':
     'Payment file from bank (Nets OCR Giro or ISO 20022 camt.054)',
@@ -487,7 +536,8 @@ const EXACT: Record<string, string> = {
   'Hent direkte fra bank (PSD2)': 'Fetch directly from bank (PSD2)',
   'Synkroniser bokførte bevegelser fra tilkoblede kontoer uten å laste opp camt.053 manuelt. Samme bevegelse blir aldri importert to ganger.':
     'Sync booked transactions from connected accounts without manually uploading camt.053. The same transaction is never imported twice.',
-  'Administrer bankkobling': 'Manage bank connection',
+  'Myntos henter bokførte kontoutskrifter automatisk fra tilkoblede kontoer (planlagt i bakgrunnen og når du åpner denne siden). Samme bevegelse blir aldri importert to ganger.':
+    'Myntos fetches booked bank statements automatically from connected accounts (scheduled in the background and when you open this page). The same transaction is never imported twice.',
   'Oppdater saldo': 'Refresh balance',
   'Synkroniser fra bank (PSD2)': 'Sync from bank (PSD2)',
   'Vi fikk ikke hentet saldo fra banken.': 'Could not fetch balance from the bank.',
@@ -638,6 +688,41 @@ const EXACT: Record<string, string> = {
   'Jeg bekrefter at jeg inngår en bindende valutakursavtale og er kjent med at kansellering kan medføre kanselleringsgebyr.':
     'I confirm that I am entering a binding FX rate agreement and understand that cancellation may incur a cancellation fee.',
   'Godkjenn valgte i bank (BankID)': 'Approve selected in bank (BankID)',
+  Avansert: 'Advanced',
+  'Hvis selskapet ikke lenger skal bruke automatisk bankkobling (PSD2), kan du avslutte ZTL-abonnementet her for å stoppe løpende kostnader og tilbakekalle lokale banksamtykker.':
+    'If the company will no longer use automatic bank connection (PSD2), you can cancel the ZTL subscription here to stop ongoing charges and revoke local bank consents.',
+  'Avslutt ZTL-abonnement': 'Cancel ZTL subscription',
+  'Avslutning stopper ZTL-abonnementet for dette selskapet og tilbakekaller alle aktive PSD2-banksamtykker lokalt. Du kan starte på nytt senere ved behov.':
+    'Cancelling stops the ZTL subscription for this company and revokes all active PSD2 bank consents locally. You can start again later if needed.',
+  'Bekreft avslutning': 'Confirm cancellation',
+  'Avslutter …': 'Cancelling …',
+  'ZTL-abonnementet er avsluttet for selskapet.':
+    'The ZTL subscription has been cancelled for this company.',
+  'Fikk ikke avsluttet ZTL-abonnementet.': 'Could not cancel the ZTL subscription.',
+  'Automatisk synk': 'Auto-sync',
+  'Henter bokførte transaksjoner automatisk to ganger i døgnet (kl. 00:15 og 12:15).':
+    'Fetches booked transactions automatically twice a day (00:15 and 12:15 Oslo time).',
+  'Automatisk synkronisering er skrudd på.': 'Automatic syncing is turned on.',
+  'Automatisk synkronisering er satt på pause.': 'Automatic syncing is paused.',
+  'Fikk ikke oppdatert innstillingen for automatisk synkronisering.':
+    'Could not update the automatic syncing setting.',
+  'Synkroniser alle kontoer': 'Sync all accounts',
+  'Synkroniserer alle …': 'Syncing all …',
+  'Ingen aktive tilkoblede bankkontoer var klare for synkronisering.':
+    'No active connected bank accounts were ready to sync.',
+  'Fikk ikke synkronisert alle bankkontoene.': 'Could not sync all bank accounts.',
+  'Registrer i selskapet': 'Register in company',
+  'Registrerer …': 'Registering …',
+  'Fikk ikke registrert bankkontoen i selskapet.':
+    'Could not register the bank account in the company.',
+  'Last ned betalingsbevis (PDF)': 'Download payment proof (PDF)',
+  'Laster ned PDF …': 'Downloading PDF …',
+  'Betalingsbevis (PDF) lastet ned.': 'Payment proof (PDF) downloaded.',
+  'Fikk ikke lastet ned betalingsbeviset (PDF).': 'Could not download the payment proof (PDF).',
+  'Arkiver i dokumentarkiv': 'Archive in document archive',
+  'Arkiverer …': 'Archiving …',
+  'Fikk ikke arkivert betalingsbeviset i dokumentarkivet.':
+    'Could not archive the payment proof in the document archive.',
 
   // --- /budsjett/ (static markup & attributes) ---
   Budsjettår: 'Budget year',
@@ -882,11 +967,15 @@ const EXACT: Record<string, string> = {
     '88 - Imported services 12%, deductible',
 
   // --- /laan/ (static markup & attributes) ---
+  'Registrer både fleksible lån (som gjeld til eier) og bedriftslån med nedbetalingsplan i':
+    'Register both flexible loans (such as owner loans) and business loans with an amortisation schedule in',
   'Registrer bedriftslån med nedbetalingsplan i':
     'Register business loans with an amortisation schedule in',
   ', og bokfør utbytteavsetning og utbetaling for AS.':
     ', and post dividend provisions and payouts for AS companies.',
   'Støttede lånetyper og utbytteposteringer': 'Supported loan types & dividend entries',
+  'Støtter fleksible lån uten fast nedbetalingsplan (med utvidelse av gjeld, sporadiske nedbetalinger og valgfrie renter/gebyrer), samt annuitetslån, serielån og avdragsfrie lån med automatisk plan. For aksjeselskap kan du også føre avsetning til utbytte (':
+    'Supports flexible loans without a fixed amortisation schedule (with loan expansions, sporadic repayments, and optional interest/fees), as well as annuity, serial, and interest-only loans with automatic schedules. For limited companies (AS), you can also post dividend provisions (',
   'Støtter annuitetslån, serielån og avdragsfrie lån med automatisk fordeling av avdrag, renter og termingebyr. For aksjeselskap kan du også føre avsetning til utbytte (':
     'Supports annuity, serial, and interest-only loans with automatic allocation of principal, interest, and instalment fees. For limited companies (AS), you can also post dividend provisions (',
   ') og utbetaling (': ') and payouts (',
@@ -910,13 +999,22 @@ const EXACT: Record<string, string> = {
   Banklån: 'Bank loan',
   Aksjonærlån: 'Shareholder loan',
   'Annet lån': 'Other loan',
+  'Standardkonto (2220, 2240, 2255, 2290, 2380 eller 2915) opprettes automatisk ved behov.':
+    'Default accounts (2220, 2240, 2255, 2290, 2380, or 2915) are created automatically if needed.',
   'Standardkonto (2220, 2240, 2255, 2290 eller 2380) opprettes automatisk ved behov.':
     'Default accounts (2220, 2240, 2255, 2290, or 2380) are created automatically if needed.',
+  Rentekonto: 'Interest account',
+  'Standard 8150, eller velg 8159 (Annen rentekostnad), 8130 (konsern) eller egen 81xx-konto.':
+    'Default 8150, or choose 8159 (Other interest expense), 8130 (group company), or a custom 81xx account.',
   Nedbetalingstype: 'Repayment type',
   'Annuitetslån (fast terminbeløp)': 'Annuity loan (fixed instalment)',
   'Serielån (fast avdrag)': 'Serial loan (fixed principal)',
   'Avdragsfritt (kun renter til forfall)': 'Interest-only (interest until maturity)',
+  'Fleksibelt lån (ingen nedbetalingsplan)': 'Flexible loan (no amortisation schedule)',
   'Hovedstol (kr)': 'Principal (NOK)',
+  'Startbeløp / hovedstol (kr)': 'Initial balance / principal (NOK)',
+  'Kan settes til 0,00 kr hvis du vil føre innbetalinger med «Utvid lån» etterpå.':
+    'Can be set to 0.00 NOK if you want to post additions using "Expand loan" afterwards.',
   'Nominell årsrente (%)': 'Nominal annual interest rate (%)',
   'Løpetid (måneder)': 'Term (months)',
   'Termingebyr (kr per mnd)': 'Instalment fee (NOK per month)',
@@ -924,6 +1022,8 @@ const EXACT: Record<string, string> = {
   'Ingen motpart valgt': 'No counterparty selected',
   'Notat / lånenummer (valgfritt)': 'Note / loan number (optional)',
   'Avtalenummer, sikkerhet eller betingelser': 'Agreement number, collateral, or terms',
+  'Registreringen lager ingen bilag ennå. Etter opprettelse kan du bokføre første utbetaling, utvide lånet, føre nedbetalinger eller registrere renter og gebyrer. Har lånet allerede en saldo i inngående balanse, hopper du over første utbetaling.':
+    'Registration does not create any vouchers yet. After creating the loan, you can post an initial drawdown, expand the loan, post repayments, or record interest and fees. If the loan already has a balance in the opening balance, skip the initial drawdown.',
   'Registreringen lager ingen bilag ennå. Etter opprettelse kan du trykke «Bokfør utbetaling» for nye lån, eller gå rett på «Bokfør neste termin» hvis lånet allerede ligger i inngående balanse.':
     'Registration does not create any vouchers yet. After creating the loan, click "Post drawdown" for new loans, or go straight to "Post next instalment" if the loan is already in the opening balance.',
   'Registrer lån': 'Register loan',
@@ -955,22 +1055,84 @@ const EXACT: Record<string, string> = {
 
   // --- /laan/ (dynamic script UI & helper labels) ---
   Avdrag: 'Principal',
+  'Hovedstol / avdrag': 'Principal',
   Renter: 'Interest',
+  'Renter (kr)': 'Interest (NOK)',
   'Sum termin': 'Total instalment',
   Restgjeld: 'Remaining balance',
   'Opprinnelig hovedstol': 'Original principal',
+  'Utvidet gjeld': 'Loan expansions',
   'Gjenstående hovedstol': 'Remaining principal',
   'Nedbetalt avdrag': 'Principal repaid',
   'Betalte renter': 'Interest paid',
+  'Bokførte renter': 'Booked interest',
   'Betalte gebyrer': 'Fees paid',
   'Bokfør utbetaling': 'Post drawdown',
+  'Bokfør nedbetaling': 'Post repayment',
   'Bokfør neste termin': 'Post next instalment',
+  'Utvid lån': 'Expand loan',
+  'Renter og gebyr': 'Interest & fees',
+  'Renter (lagt til lån)': 'Interest (added to loan)',
+  'Påløpte renter (2960)': 'Accrued interest (2960)',
+  Utvidelse: 'Expansion',
+  'Fleksibelt lån': 'Flexible loan',
+  'Betalt fra bank': 'Paid from bank',
+  'Lagt til lånet (øker gjelden)': 'Added to loan (increases debt)',
+  'Påløpt, ikke betalt (konto 2960)': 'Accrued, unpaid (account 2960)',
+  'Hvordan føres det?': 'How should it be posted?',
+  'For eksempel Innskudd fra eier': 'E.g. Owner loan injection',
+  'For eksempel Delvis tilbakebetaling til eier': 'E.g. Partial repayment to owner',
+  'For eksempel Renter 1. termin eller årsrenter': 'E.g. Period 1 interest or annual interest',
+  'Bekreft utvidelse': 'Confirm expansion',
+  'Bokfører utvidelse …': 'Posting expansion …',
+  'Kunne ikke bokføre utvidelsen.': 'Could not post the loan expansion.',
+  'Legg til renter eller gebyr i samme betaling': 'Add interest or fee to this payment',
+  'Bokfører nedbetaling …': 'Posting repayment …',
+  'Kunne ikke bokføre nedbetalingen.': 'Could not post the repayment.',
+  'Bokfør renter og gebyr': 'Post interest & fees',
+  'Bokfører renter …': 'Posting interest …',
+  'Kunne ikke bokføre renter og gebyr.': 'Could not post interest and fees.',
+  'Renter kostnadsføres nå og føres som kortsiktig gjeld på konto 2960 Påløpte renter.':
+    'Interest is expensed now and recorded as short-term liability on account 2960 Accrued interest.',
+  'Beløpet legges til lånet og øker gjenstående hovedstol uten bankoverføring.':
+    'The amount is added to the loan and increases remaining principal with no bank transfer.',
+  'Renter og eventuelle gebyrer betales fra valgt bankkonto.':
+    'Interest and any fees are paid from the selected bank account.',
+  'Sjekk at renter og gebyr er gyldige beløp med maks to desimaler.':
+    'Check that interest and fee are valid amounts with at most two decimal places.',
+  'Oppgi renter eller gebyr større enn null.': 'Enter interest or a fee greater than zero.',
+  'Oppgi en gyldig hovedstol (0 eller høyere).': 'Enter a valid principal (0 or higher).',
+  'Oppgi startdato.': 'Enter a start date.',
+  'Oppgi et gyldig beløp større enn null.': 'Enter a valid amount greater than zero.',
+  'Oppgi et beløp større enn null.': 'Enter an amount greater than zero.',
   'Skjul nedbetalingsplan': 'Hide amortisation schedule',
   'Vis nedbetalingsplan': 'Show amortisation schedule',
   'Beregner plan …': 'Calculating schedule …',
   'Kunne ikke hente nedbetalingsplanen.': 'Could not load the amortisation schedule.',
   'Slett lån': 'Delete loan',
   'Kunne ikke slette lånet.': 'Could not delete the loan.',
+  'Kan ikke endres mens lånet har aktive bokførte hendelser.':
+    'Cannot be changed while the loan has active posted events.',
+  'Kan ikke endres etter at utbetalingen er bokført.':
+    'Cannot be changed after the drawdown has been posted.',
+  'Endringer oppdaterer låneopplysningene og nedbetalingsplanen fremover. Bilag som allerede er bokført i journalen LAAN, endres ikke.':
+    'Changes update the loan details and amortisation schedule going forward. Vouchers already posted in journal LAAN are not altered.',
+  'Oppgi både startdato og første forfallsdato.': 'Enter both start date and first due date.',
+  'Kunne ikke oppdatere lånet.': 'Could not update the loan.',
+  'Bokførte bilag kan ikke slettes, men Myntos reverserer alle aktive bilag i journalen LAAN med motpostering før lånet fjernes fra oversikten.':
+    'Posted vouchers cannot be deleted, so Myntos reverses all active vouchers in journal LAAN with mirror entries before removing the loan from the overview.',
+  'Alle bokførte hendelser på dette lånet er allerede reversert. Bilagene og reverseringene blir liggende i journalen LAAN, mens lånet fjernes fra oversikten.':
+    'All posted events on this loan have already been reversed. The vouchers and reversals remain in journal LAAN, while the loan is removed from the overview.',
+  'Lånet har ingen bokførte hendelser og fjernes permanent fra oversikten.':
+    'The loan has no posted events and will be permanently removed from the overview.',
+  'Dokumenter lagret under lånet blir liggende i Dokumentarkiv.':
+    'Documents stored under this loan will remain in the Document archive.',
+  'Begrunnelse for reversering (minst 10 tegn)': 'Reason for reversal (at least 10 characters)',
+  'Forklar kort hvorfor lånet og bilagene skal reverseres':
+    'Briefly explain why the loan and its vouchers should be reversed',
+  'Reverser bilag og slett lån': 'Reverse vouchers and delete loan',
+  'Reverserer og sletter …': 'Reversing and deleting …',
+  'Kunne ikke reversere og slette lånet.': 'Could not reverse and delete the loan.',
   'Bokførte hendelser': 'Posted events',
   Utbetalingsdato: 'Disbursement date',
   'Bekreft utbetaling': 'Confirm payout',
@@ -1031,6 +1193,13 @@ const EXACT: Record<string, string> = {
   'Delvis utbetalt': 'Partially paid out',
 
   // --- /likviditet/ (static markup & attributes) ---
+  'Sanntidssaldo i banken (PSD2)': 'Real-time bank balance (PSD2)',
+  'Bokført i banken': 'Booked in bank',
+  'Disponibelt i banken': 'Available in bank',
+  'Avvik mot hovedbok': 'Difference vs general ledger',
+  'Ventende PSD2-betalinger': 'Pending PSD2 payments',
+  'Start fra sanntidssaldo i banken (PSD2)': 'Start from real-time bank balance (PSD2)',
+  'Kontroller i bankavstemming →': 'Review in bank reconciliation →',
   'Se forventet banksaldo fremover beregnet direkte fra bokført saldo, åpne fakturaer, mva og lønnsforpliktelser.':
     'View your projected bank balance calculated directly from posted balances, open invoices, VAT, and payroll obligations.',
   'Henter likviditetsprognose …': 'Loading cash flow forecast …',
@@ -1366,6 +1535,108 @@ const EXACT: Record<string, string> = {
   'Valutakurs utløpt før godkjenning.': 'Exchange rate expired before approval.',
   Startet: 'Started',
   Behandles: 'Processing',
+
+  // --- /bank/ & /betalinger/ Workstream 3 PSD2 reconciliation & entry details ---
+  'Synkroniserer alle kontoer …': 'Syncing all accounts …',
+  Bankdetaljer: 'Bank details',
+  'Henter bankdetaljer …': 'Loading bank details …',
+  'Betalt via PSD2': 'Paid via PSD2',
+  'Bokfør PSD2-betaling': 'Post PSD2 payment',
+  'Vi fikk ikke bokført PSD2-betalingen.': 'Could not post the PSD2 payment.',
+  'MVA-oppgjør': 'VAT settlement',
+  'Transaksjons-ID': 'Transaction ID',
+  Valuteringsdato: 'Value date',
+  'End-to-End-ID': 'End-to-End ID',
+  'Referanse / KID': 'Reference / KID',
+  'Melding fra banken': 'Message from bank',
+  'Banken returnerte ingen ekstra detaljer for denne transaksjonen.':
+    'The bank returned no additional details for this transaction.',
+  'Vi fikk ikke hentet bankdetaljer for denne linjen.':
+    'Could not load bank details for this line.',
+  'Vi fikk ikke synkronisert kontoene fra banken.':
+    'Could not sync accounts from the bank.',
+  'Live saldo (PSD2)': 'Live balance (PSD2)',
+  Tilkoblet: 'Connected',
+  'Fikk ikke bokført PSD2-betalingen.': 'Could not post the PSD2 payment.',
+  'Matcher utført PSD2-betaling i Myntos': 'Matches completed PSD2 payment in Myntos',
+  'Betalt direkte via PSD2 i Myntos': 'Paid directly via PSD2 in Myntos',
+
+  // --- PSD2 pay-per-payment fee agreement & paid-tier gate (/betalinger/) ---
+  'Automatisk bankkobling (PSD2) krever betalt abonnement':
+    'Automatic bank integration (PSD2) requires a paid subscription',
+  'Se betalte planer': 'View paid plans',
+  'Priser og gebyravtale for bankbetalinger': 'Pricing and fee agreement for bank payments',
+  'Utgående PSD2-betalinger faktureres etterskuddsvis per gjennomført transaksjon. Påløpte gebyrer samles opp fra måned til måned og faktureres månedlig først når samlet beløp når 100,00 kr (eks. mva).':
+    'Outgoing PSD2 payments are billed in arrears per completed transaction. Accrued fees roll over from month to month and are invoiced monthly only once the total reaches NOK 100.00 (excl. VAT).',
+  'Ikke godkjent': 'Not accepted',
+  'Valgfritt i sandbox': 'Optional in sandbox',
+  'Må godtas på nytt': 'Needs re-acceptance',
+  'Innenlands betaling': 'Domestic payment',
+  'eks. mva per gjennomført betaling': 'excl. VAT per completed payment',
+  'Innenlands lønn': 'Domestic payroll',
+  'eks. mva per lønnstransaksjon': 'excl. VAT per salary transaction',
+  Utenlandsbetaling: 'International payment',
+  'per gjennomført betaling': 'per completed payment',
+  'Påløpt ufakturert: 0,00 kr av 100,00 kr (eks. mva)':
+    'Accrued unbilled: NOK 0.00 of NOK 100.00 (excl. VAT)',
+  'Påløpte betalingsgebyrer mot månedlig faktureringsterskel':
+    'Accrued payment fees toward monthly invoicing threshold',
+  'Faktura-e-post (valgfritt)': 'Billing email (optional)',
+  'Standard e-post fra selskapet eller abonnementet':
+    'Default email from the company or subscription',
+  'Jeg bekrefter at jeg har fullmakt til å binde selskapet, og godtar at gjennomførte bankbetalinger via PSD2 faktureres med 2,50 kr per innenlands betaling, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utenlandsbetaling (eks. mva), samlet månedlig når beløpet når 100 kr.':
+    'I confirm I am authorised to bind the company and agree that completed PSD2 bank payments are billed at NOK 2.50 per domestic payment, NOK 5.00 per domestic salary transaction, and NOK 0 for international payments (excl. VAT), invoiced monthly once accrued fees reach NOK 100.',
+  'Godta betalingsgebyrer': 'Accept payment fees',
+  'Trekk tilbake gebyravtale': 'Revoke fee agreement',
+  'Hvis du trekker tilbake gebyravtalen, blokkeres nye utgående PSD2-betalinger til en eier godtar vilkårene på nytt. Allerede påløpte gebyrer påvirkes ikke.':
+    'Revoking the fee agreement blocks new outgoing PSD2 payments until an owner accepts the terms again. Already accrued fees are unaffected.',
+  'Bekreft tilbaketrekking': 'Confirm revocation',
+  'Siste registrerte transaksjonsgebyrer': 'Recent recorded transaction fees',
+  'Godta gebyravtalen i «Priser og gebyravtale for bankbetalinger» over før du sender utgående betalinger via PSD2.':
+    'Accept the fee agreement under "Pricing and fee agreement for bank payments" above before sending outgoing PSD2 payments.',
+  'Gå til gebyravtale': 'Go to fee agreement',
+  'Klar for neste månedlige faktura': 'Ready for next monthly invoice',
+  'Aktiver et betalt abonnement under Planer før du kan godta gebyravtalen for PSD2-betalinger.':
+    'Activate a paid subscription under Plans before accepting the PSD2 payment fee agreement.',
+  'Bare selskapets eier (faktureringstilgang) kan godta eller tilbakekalle gebyravtalen for bankbetalinger.':
+    'Only a company owner (billing permission) can accept or revoke the bank payment fee agreement.',
+  'Kryss av for å bekrefte prisene før du godtar gebyravtalen.':
+    'Tick the box to confirm the pricing before accepting the fee agreement.',
+  'Gebyravtale for bankbetalinger er lagret. Du kan nå sende og godkjenne PSD2-betalinger.':
+    'Bank payment fee agreement saved. You can now initiate and approve PSD2 payments.',
+  'Fikk ikke lagret gebyravtalen.': 'Could not save the fee agreement.',
+  'Gebyravtalen er trukket tilbake. Nye utgående PSD2-betalinger krever nytt samtykke.':
+    'The fee agreement has been revoked. New outgoing PSD2 payments require renewed consent.',
+  'Fikk ikke trukket tilbake gebyravtalen.': 'Could not revoke the fee agreement.',
+  'Du må godta prisene for bankbetalinger i «Priser og gebyravtale for bankbetalinger» før du kan sende utgående PSD2-betalinger.':
+    'You must accept the bank payment pricing under "Pricing and fee agreement for bank payments" before sending outgoing PSD2 payments.',
+  'Automatisk bankkobling (PSD2) krever et aktivt betalt abonnement. På gratisplanen og i prøveperiode kan du fortsatt bruke camt.053, OCR/camt.054 og pain.001 helt gratis.':
+    'Automatic bank integration (PSD2) requires an active paid subscription. On the free plan and during a free trial you can still use camt.053, OCR/camt.054, and pain.001 completely free.',
+  'Filtrer bankbevegelser': 'Filter bank transactions',
+  'Motpart, melding eller KID …': 'Counterparty, message, or KID …',
+  'Før betaling av kortgjeld (2385)': 'Record card liability payment (2385)',
+  'Butikk eller tekst': 'Merchant or description',
+  'Gjør opp kortgjeld': 'Settle card balance',
+  '89 - Tjenester fra utlandet 12 %, uten fradragsrett':
+    '89 - Services from abroad 12%, non-deductible',
+  'KID-en stemmer med mottatt EHF': 'KID reference matches the received EHF',
+  'Samme beløp som mottatt EHF': 'Same amount as the received EHF',
+  'Fakturanummeret står i bankteksten': 'Invoice number appears in the bank text',
+  'Leverandørnavnet stemmer med banklinjen': 'Supplier name matches the bank line',
+  'Betalt nær faktura- eller forfallsdato': 'Paid near the invoice or due date',
+  'KID-en stemmer med dokumentet i Mottatt': 'KID reference matches the document in Inbox',
+  'Samme beløp som lest fra dokumentet': 'Same amount as read from the document',
+  'Navnet stemmer med mottatt bilag': 'Name matches the received document',
+  'Teksten stemmer med emne eller filnavn i Mottatt': 'Text matches the subject or filename in Inbox',
+  'Samme dato som dokumentet': 'Same date as the document',
+  'Nær dokumentdatoen': 'Near the document date',
+  'Mottatt rett ved bankdatoen': 'Received close to the bank date',
+  'Mottatt i nærheten av bankdatoen': 'Received near the bank date',
+  'Forhåndsvisning av bilag': 'Document preview',
+  'Henter dokument …': 'Loading document …',
+  'Last ned fil': 'Download file',
+  'Nettleseren støtter ikke innebygd PDF-visning. Bruk «Last ned fil» under for å åpne dokumentet.':
+    'Your browser does not support inline PDF viewing. Use "Download file" below to open the document.',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -1563,6 +1834,53 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Leverandørfaktura (.+) – (.+)$/,
     replace: 'Supplier invoice $1 – $2',
+  },
+  {
+    pattern: /^Fullført PSD2-betaling til (.+)$/,
+    replace: 'Completed PSD2 payment to $1',
+  },
+  {
+    pattern: /^Belastet (.+)$/,
+    replace: 'Debited $1',
+  },
+  {
+    pattern: /^Kurs (.+)$/,
+    replace: 'Rate $1',
+  },
+  {
+    pattern: /^Bokførte PSD2-betalingen som bilag (.+)\.$/,
+    replace: 'Posted the PSD2 payment as voucher $1.',
+  },
+  {
+    pattern:
+      /^Synkroniserte (\d+) kontoer: (\d+) nye bevegelser(?:, (\d+) fantes fra før)?\.(?: (\d+) KID-treff mot åpne kundefakturaer\.)?(?: (\d+) kontoer kunne ikke synkroniseres\.)?$/,
+    replace: (_m, synced, added, known, kidMatches, failed) => {
+      let out = `Synced ${synced} accounts: ${added} new transactions`;
+      out += known ? `, ${known} already existed.` : '.';
+      if (kidMatches) out += ` ${kidMatches} KID matches against open customer invoices.`;
+      if (failed) out += ` ${failed} accounts could not be synced.`;
+      return out;
+    },
+  },
+  {
+    pattern: /^Disp\. (.+)$/,
+    replace: 'Avail. $1',
+  },
+  {
+    pattern: /^Hentet (.+)$/,
+    replace: (_m, ts) => `Fetched ${translateDateSegment(ts)}`,
+  },
+  {
+    pattern: /^Live PSD2: (.+)$/,
+    replace: 'Live PSD2: $1',
+  },
+  {
+    pattern: /^Bokførte betalingen som bilag (.+)\. Banklinjen ble avstemt automatisk\.$/,
+    replace: 'Posted the payment as voucher $1. The bank line was reconciled automatically.',
+  },
+  {
+    pattern: /^Bokførte betalingen som bilag (.+)\.$/,
+    replace: 'Posted the payment as voucher $1.',
   },
 
   // --- /betalinger/ dynamic patterns ---
@@ -1799,8 +2117,51 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Consent created. Continue in online banking via $1.',
   },
   {
+    pattern:
+      /^Selskapsformen (.+?) støttes ikke av ZTL for automatisk bankkobling \(PSD2\) i Norge\. Støttede selskapsformer: (.+?)\. Du kan fortsatt bruke manuell camt\.053, OCR\/camt\.054 og pain\.001\.$/,
+    replace:
+      'The legal form $1 is not supported by ZTL for automatic bank connection (PSD2) in Norway. Supported company types: $2. You can still use manual camt.053, OCR/camt.054, and pain.001.',
+  },
+  {
+    pattern:
+      /^ZTL-abonnementet er avsluttet for selskapet\. (\d+) banksamtykke\(r\) ble tilbakekalt\.$/,
+    replace: 'The ZTL subscription has been cancelled for this company. $1 bank consent(s) revoked.',
+  },
+  {
+    pattern:
+      /^Synkroniserte (\d+) konto\(er\): (\d+) nye bevegelser \((\d+) fantes fra før\)(?:, (\d+) KID-treff mot åpne fakturaer)?(?:, (\d+) hoppet over)?(?:, (\d+) feilet)?\.$/,
+    replace: (_m, synced, added, known, kid, skipped, failed) =>
+      `Synced ${synced} account(s): ${added} new transactions (${known} already existed)${kid ? `, ${kid} KID matches against open invoices` : ''}${skipped ? `, ${skipped} skipped` : ''}${failed ? `, ${failed} failed` : ''}.`,
+  },
+  {
+    pattern: /^Bankkonto (.+?) ble registrert i selskapet \(hovedbokskonto (.+?)\)\.$/,
+    replace: 'Bank account $1 was registered in the company (GL account $2).',
+  },
+  {
+    pattern: /^Bankkonto (.+?) ble koblet til eksisterende konto i selskapet\.$/,
+    replace: 'Bank account $1 was linked to an existing account in the company.',
+  },
+  {
+    pattern: /^Betalingsbevis arkivert i dokumentarkivet \((.+?)\)\.$/,
+    replace: 'Payment proof archived in the document archive ($1).',
+  },
+  {
     pattern: /^Bilag (.+)$/,
     replace: 'Voucher $1',
+  },
+  // --- /likviditet/ PSD2 live bank patterns ---
+  {
+    pattern: /^(\d+) (?:tilkoblet|tilkoblede) bankkonto(?:er)? · Oppdatert (.+)$/,
+    replace: (_m, n, dt) =>
+      `${n} connected bank ${n === '1' ? 'account' : 'accounts'} · Updated ${dt}`,
+  },
+  {
+    pattern: /^(\d+) (?:tilkoblet|tilkoblede) bankkonto(?:er)?$/,
+    replace: (_m, n) => `${n} connected bank ${n === '1' ? 'account' : 'accounts'}`,
+  },
+  {
+    pattern: /^Sanntidssaldo i banken \(PSD2\) · Hovedbok: (.+)$/,
+    replace: 'Real-time bank balance (PSD2) · General ledger: $1',
   },
 
   // --- /budsjett/ dynamic patterns ---
@@ -1959,12 +2320,82 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Account $1',
   },
   {
+    pattern: /^Rentekonto (\d+)$/,
+    replace: 'Interest account $1',
+  },
+  {
+    pattern: /^Rente (.+)$/,
+    replace: 'Interest $1',
+  },
+  {
     pattern: /^(.+) \/ (\d+) mnd$/,
     replace: '$1 / $2 mos',
   },
   {
     pattern: /^Lånet «(.+)» ble slettet\.$/,
     replace: 'Loan "$1" was deleted.',
+  },
+  {
+    pattern: /^Lånet «(.+)» ble oppdatert\.$/,
+    replace: 'Loan "$1" was updated.',
+  },
+  {
+    pattern: /^Startdato (.+) · Første forfall (.+)$/,
+    replace: 'Start date $1 · First due date $2',
+  },
+  {
+    pattern: /^Startdato (.+)$/,
+    replace: 'Start date $1',
+  },
+  {
+    pattern: /^Utvid lånet «(.+)» \(konto (.+)\)$/,
+    replace: 'Expand loan "$1" (account $2)',
+  },
+  {
+    pattern: /^Bokfør nedbetaling på «(.+)»$/,
+    replace: 'Post repayment on "$1"',
+  },
+  {
+    pattern: /^Bokfør renter eller gebyr på «(.+)»$/,
+    replace: 'Post interest or fees on "$1"',
+  },
+  {
+    pattern: /^Utvidelse av lån bokført som bilag (.+) i journalen LAAN\.$/,
+    replace: 'Loan expansion posted as voucher $1 in journal LAAN.',
+  },
+  {
+    pattern: /^Nedbetaling bokført som bilag (.+) i journalen LAAN\.$/,
+    replace: 'Repayment posted as voucher $1 in journal LAAN.',
+  },
+  {
+    pattern: /^Renter og gebyr bokført som bilag (.+) i journalen LAAN\.$/,
+    replace: 'Interest and fees posted as voucher $1 in journal LAAN.',
+  },
+  {
+    pattern: /^Rediger lånet «(.+)»$/,
+    replace: 'Edit loan "$1"',
+  },
+  {
+    pattern: /^Reverser aktive bilag og slett lånet «(.+)»$/,
+    replace: 'Reverse active vouchers and delete loan "$1"',
+  },
+  {
+    pattern: /^Slett lånet «(.+)»$/,
+    replace: 'Delete loan "$1"',
+  },
+  {
+    pattern: /^Lånet «(.+)» ble slettet, og 1 bilag ble reversert \((.+)\)\.$/,
+    replace: 'Loan "$1" was deleted, and 1 voucher was reversed ($2).',
+  },
+  {
+    pattern: /^Lånet «(.+)» ble slettet, og (\d+) bilag ble reversert \((.+)\)\.$/,
+    replace: 'Loan "$1" was deleted, and $2 vouchers were reversed ($3).',
+  },
+  {
+    pattern:
+      /^(\d{2}\.\d{2}\.\d{4}) · (Utbetaling|Utvidelse|Termin|Ekstra avdrag|Renter og gebyr|Renter \(lagt til lån\)|Påløpte renter \(2960\)) · (.+)$/,
+    replace: (_m, datePart, kind, rest) =>
+      `${datePart} · ${NB_LOAN_EVENT_TO_EN[kind] ?? kind} · ${rest}`,
   },
   {
     pattern: /^Bokfør låneutbetaling \((.+) mot konto (.+)\)$/,
@@ -2204,6 +2635,55 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Org\.nr\. (.+)$/,
     replace: 'Org. no. $1',
+  },
+
+  // --- /betalinger/ PSD2 fee accrual & consent dynamic patterns ---
+  {
+    pattern: /^Påløpt ufakturert: (.+) av (.+) \(eks\. mva\)$/,
+    replace: 'Accrued unbilled: $1 of $2 (excl. VAT)',
+  },
+  {
+    pattern: /^(.+) igjen til fakturering$/,
+    replace: '$1 remaining until invoicing',
+  },
+  {
+    pattern:
+      /^(\d+) innenlands betalinger · (\d+) lønnstransaksjoner · (\d+) utenlandsbetalinger · Tidligere fakturert: (.+) eks\. mva$/,
+    replace:
+      '$1 domestic payments · $2 salary transactions · $3 international payments · Previously invoiced: $4 excl. VAT',
+  },
+  {
+    pattern: /^Gebyravtale godkjent (.+) \(versjon ([^)]+)\)(.*)\.$/,
+    replace: 'Fee agreement accepted $1 (version $2)$3.',
+  },
+  {
+    pattern:
+      /^Jeg bekrefter at jeg har fullmakt til å binde selskapet, og godtar at gjennomførte bankbetalinger via PSD2 faktureres med (.+) per innenlands betaling, (.+) per innenlands lønnstransaksjon og (.+) for utenlandsbetaling \(eks\. mva\), samlet månedlig når beløpet når (.+)\.$/,
+    replace:
+      'I confirm I am authorised to bind the company and agree that completed PSD2 bank payments are billed at $1 per domestic payment, $2 per domestic salary transaction, and $3 for international payments (excl. VAT), invoiced monthly once accrued fees reach $4.',
+  },
+  {
+    pattern:
+      /^Pris: (.+) eks\. mva per gjennomført innenlands betaling \(fakturert månedlig ved (.+?)\)\.$/,
+    replace: 'Price: $1 excl. VAT per completed domestic payment (invoiced monthly at $2).',
+  },
+  {
+    pattern:
+      /^Pris: (.+) per gjennomført utenlandsbetaling \(kun bankens eventuelle valutakurs\/gebyr gjelder\)\.$/,
+    replace:
+      'Price: $1 per completed international payment (only any bank FX rate/fees apply).',
+  },
+  {
+    pattern:
+      /^Pris: (.+) eks\. mva per gjennomført innenlands lønnstransaksjon og (.+) for utenlandsk lønn\.$/,
+    replace:
+      'Price: $1 excl. VAT per completed domestic salary transaction and $2 for international payroll.',
+  },
+  {
+    pattern:
+      /^Pris per gjennomført betaling i bunten: (.+) innenlands, (.+) utland \(eks\. mva, fakturert månedlig ved (.+?)\)\.$/,
+    replace:
+      'Price per completed payment in the batch: $1 domestic, $2 international (excl. VAT, invoiced monthly at $3).',
   },
 ];
 

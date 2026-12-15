@@ -66,8 +66,8 @@ two `TaxTotal` blocks in the EHF XML.
 When the customer pays later, the actual NOK credited to the Norwegian bank
 account almost always differs slightly from the issue-date NOK value on 1500.
 
-1. In «Fakturaer», press «Registrer innbetaling» on the foreign-currency
-   invoice.
+1. Switch to the «Fakturaer» tab and press «Registrer innbetaling» on the
+   foreign-currency invoice.
 2. Fill in:
    - «Dato»: the day the bank credited the account.
    - «Betalt i NOK»: the exact NOK amount shown on the bank statement.

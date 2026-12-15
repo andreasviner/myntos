@@ -131,6 +131,10 @@ def _decode_csv(content: bytes | str) -> str:
     else:
         if len(content) > MAX_SETTLEMENT_CSV_BYTES:
             raise InvalidOppgjorError("CSV-filen er for stor (maks 5 MB)")
+        if b"\x00" in content:
+            raise UnsupportedSettlementFormatError(
+                "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+            )
         if not content.strip():
             raise UnsupportedSettlementFormatError("CSV-filen er tom")
         try:
@@ -138,6 +142,10 @@ def _decode_csv(content: bytes | str) -> str:
         except UnicodeDecodeError:
             # Norwegian POS/PSP exports occasionally arrive as Windows-1252.
             text = content.decode("cp1252", errors="replace").lstrip("\ufeff")
+    if "\x00" in text:
+        raise UnsupportedSettlementFormatError(
+            "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
     if not text.strip():
         raise UnsupportedSettlementFormatError("CSV-filen er tom")
     return text
@@ -216,6 +224,13 @@ def parse_decimal(raw: str | None, *, row_number: int, field: str) -> tuple[Deci
             text = text.replace(",", ".")
         else:
             text = text.replace(",", ".")
+    elif text.count(".") > 1:
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", text):
+            text = text.replace(".", "")
+        else:
+            raise UnsupportedSettlementFormatError(
+                f"linje {row_number}: ugyldig beløp i kolonnen «{field}»: {raw!r}"
+            )
 
     try:
         parsed = Decimal(text)
@@ -224,13 +239,18 @@ def parse_decimal(raw: str | None, *, row_number: int, field: str) -> tuple[Deci
             f"linje {row_number}: ugyldig beløp i kolonnen «{field}»: {raw!r}"
         ) from error
 
-    if not parsed.is_finite():
+    if not parsed.is_finite() or abs(parsed.adjusted()) > 15:
         raise UnsupportedSettlementFormatError(
             f"linje {row_number}: ugyldig beløp i kolonnen «{field}»: {raw!r}"
         )
     if negative:
         parsed = -parsed
-    quantized = parsed.quantize(ORE, rounding=ROUND_HALF_UP)
+    try:
+        quantized = parsed.quantize(ORE, rounding=ROUND_HALF_UP)
+    except InvalidOperation as error:
+        raise UnsupportedSettlementFormatError(
+            f"linje {row_number}: ugyldig beløp i kolonnen «{field}»: {raw!r}"
+        ) from error
     was_rounded = parsed != quantized
     return quantized, was_rounded
 
@@ -1367,30 +1387,35 @@ def parse_settlement_csv(
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
     header_row: list[str] | None = None
     header_line_no = 0
-    for line_no, raw in enumerate(reader, start=1):
-        if any(cell.strip() for cell in raw):
-            header_row = raw
-            header_line_no = line_no
-            break
-    if not header_row or len(header_row) < 2:
-        raise UnsupportedSettlementFormatError("CSV-filen mangler gyldig kolonneoverskrift")
+    try:
+        for line_no, raw in enumerate(reader, start=1):
+            if any(cell.strip() for cell in raw):
+                header_row = raw
+                header_line_no = line_no
+                break
+        if not header_row or len(header_row) < 2:
+            raise UnsupportedSettlementFormatError("CSV-filen mangler gyldig kolonneoverskrift")
 
-    normalised_headers = [_normalise_header(col) for col in header_row]
-    header_set = {h for h in normalised_headers if h}
+        normalised_headers = [_normalise_header(col) for col in header_row]
+        header_set = {h for h in normalised_headers if h}
 
-    raw_rows: list[tuple[int, dict[str, str]]] = []
-    for offset, raw in enumerate(reader, start=header_line_no + 1):
-        if not any(cell.strip() for cell in raw):
-            continue
-        mapped: dict[str, str] = {}
-        for idx, key in enumerate(normalised_headers):
-            if not key:
+        raw_rows: list[tuple[int, dict[str, str]]] = []
+        for offset, raw in enumerate(reader, start=header_line_no + 1):
+            if not any(cell.strip() for cell in raw):
                 continue
-            value = raw[idx] if idx < len(raw) else ""
-            # Keep first non-empty occurrence if duplicate normalized headers exist.
-            if key not in mapped or not mapped[key].strip():
-                mapped[key] = value
-        raw_rows.append((offset, mapped))
+            mapped: dict[str, str] = {}
+            for idx, key in enumerate(normalised_headers):
+                if not key:
+                    continue
+                value = raw[idx] if idx < len(raw) else ""
+                # Keep first non-empty occurrence if duplicate normalized headers exist.
+                if key not in mapped or not mapped[key].strip():
+                    mapped[key] = value
+            raw_rows.append((offset, mapped))
+    except csv.Error as error:
+        raise UnsupportedSettlementFormatError(
+            "CSV-filen er skadet eller har ugyldige anførselstegn"
+        ) from error
 
     if not raw_rows:
         raise UnsupportedSettlementFormatError("CSV-filen inneholder ingen datarader")

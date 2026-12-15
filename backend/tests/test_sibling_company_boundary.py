@@ -51,6 +51,7 @@ from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.altinn import dialoger as dialoger_domain
+from myntos.domain.fravaer.models import NavForespoersel, NavSykmelding
 from myntos.domain.server_errors.recorder import RECORDER
 from myntos.integrations import ademico, ztl
 from myntos.integrations.altinn import dialogporten
@@ -74,6 +75,7 @@ from tests.conftest import (
     insert_skattemelding_validation_job,
     insert_system_user,
     insert_webhook_delivery,
+    is_psd2,
     is_send,
     open_test_client,
     register,
@@ -1675,6 +1677,34 @@ def _a_payroll_run(client: TestClient, company_id: int) -> tuple[int, Callable[[
     return run_id, readable
 
 
+def _a_feriepenger_adjustment(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    """A posted feriepenger accrual adjustment voucher (``LONN``), by its id.
+
+    Booked at the default 12 % by the payroll run, adjusted to 10.2 %: the difference is a
+    voucher of its own, which is what the reversal route looks up.
+    """
+    _a_posted_payroll_run(client, company_id)
+    posted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/feriepenger-justering",
+        json={"year": THIS_YEAR, "entry_date": f"{THIS_YEAR}-04-01", "target_rate": "0.1020"},
+    )
+    assert posted.status_code == 201, posted.text
+    transaction_pk = int(posted.json()["transaction_pk"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/bilag", params={"aar": THIS_YEAR, "journal": "LONN"}
+        )
+        assert owner.status_code == 200, owner.text
+        assert transaction_pk in {voucher["id"] for voucher in owner.json()["vouchers"]}
+
+    return transaction_pk, readable
+
+
 def _a_payroll_line(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     run = _a_posted_payroll_run(client, company_id)
     run_id = int(run["id"])
@@ -2158,6 +2188,30 @@ def _an_avtaler_contract(client: TestClient, company_id: int) -> tuple[int, Call
     return contract_id, readable
 
 
+def _an_archive_document(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A loan agreement in the sibling company's document archive.
+
+    ``{document_id}`` names a sales document elsewhere, in another table: an
+    invoice's id would be refused as unknown here and prove nothing.
+    """
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/dokumentarkiv",
+        files={"file": ("laneavtale.pdf", PDF_BYTES, "application/pdf")},
+        data={"title": "Hemmelig låneavtale"},
+    )
+    assert made.status_code == 201, made.text
+    document_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/dokumentarkiv/{document_id}/fil")
+        assert owner.status_code == 200, owner.text
+        assert owner.content == PDF_BYTES
+
+    return document_id, readable
+
+
 def _a_property_lease(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A property lease belonging to the sibling landlord company."""
     party_id, _ = _a_party(client, company_id)
@@ -2339,6 +2393,12 @@ def _a_connected_bank_account(
         assert acct_id in {row["id"] for row in owner.json()}
 
     return acct_id, readable
+
+
+def _a_ztl_transaction_id(client: TestClient, company_id: int) -> tuple[str, Callable[[], None]]:
+    """An external ASPSP transaction id inside a connected bank account."""
+    del client, company_id
+    return "tx-boundary-1", lambda: None
 
 
 def _a_bank_payment_instruction(
@@ -2652,6 +2712,87 @@ def _an_inntektsmelding_draft(
         assert owner.status_code == 200, owner.text
 
     return draft_id, readable
+
+
+def _a_nav_forespoersel(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A synced NAV Inntektsmelding request belonging to the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    portal = client.portal
+    assert portal is not None
+
+    async def insert_row() -> int:
+        now = utc_now()
+        async with sessions() as db:
+            row = NavForespoersel(
+                company_id=company_id,
+                employee_id=int(emp["id"]),
+                api_family="sykepenger",
+                nav_forespoersel_id=str(uuid.uuid4()),
+                nav_loepenr=1001,
+                underenhet_orgnr=SIBLING,
+                fnr_masked="120490 *****",
+                ytelse="sykepenger",
+                nav_ytelse_raw="SYKEPENGER",
+                status="AKTIV",
+                first_absence_day=date(THIS_YEAR, 3, 1),
+                inntektsdato=date(THIS_YEAR, 3, 1),
+                synced_at=now,
+                created_at=now,
+            )
+            db.add(row)
+            await db.commit()
+            return int(row.id)
+
+    forespoersel_id = int(portal.call(insert_row))
+
+    def readable() -> None:
+        listed = client.get(f"/api/v1/companies/{company_id}/fravaer/nav/forespoersler")
+        assert listed.status_code == 200, listed.text
+        assert forespoersel_id in {item["id"] for item in listed.json()["items"]}
+
+    return forespoersel_id, readable
+
+
+def _a_nav_sykmelding(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A synced NAV sykmelding belonging to the sibling company."""
+    from decimal import Decimal
+
+    emp = _ensure_employee(client, company_id)
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    portal = client.portal
+    assert portal is not None
+
+    async def insert_row() -> int:
+        now = utc_now()
+        async with sessions() as db:
+            row = NavSykmelding(
+                company_id=company_id,
+                employee_id=int(emp["id"]),
+                nav_sykmelding_id=str(uuid.uuid4()),
+                nav_loepenr=2001,
+                underenhet_orgnr=SIBLING,
+                fnr_masked="120490 *****",
+                employee_name="Hemmelig Sykmeldt",
+                status="SENDT",
+                start_date=date(THIS_YEAR, 3, 1),
+                end_date=date(THIS_YEAR, 3, 14),
+                degree_percent=Decimal("100.00"),
+                synced_at=now,
+                created_at=now,
+            )
+            db.add(row)
+            await db.commit()
+            return int(row.id)
+
+    sykmelding_id = int(portal.call(insert_row))
+
+    def readable() -> None:
+        listed = client.get(f"/api/v1/companies/{company_id}/fravaer/nav/sykmeldinger")
+        assert listed.status_code == 200, listed.text
+        assert sykmelding_id in {item["id"] for item in listed.json()["items"]}
+
+    return sykmelding_id, readable
 
 
 def _an_hr_profile_employee(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -3341,6 +3482,9 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "employee_id": _an_employee,
     "employment_id": _an_employment,
     "payroll_run_id": _a_payroll_run,
+    # The feriepenger adjustment's voucher; the only route keyed by a bare
+    # transaction id is its reversal.
+    "transaction_pk": _a_feriepenger_adjustment,
     "run_id": _a_min_lonn_payroll_run,
     "payroll_line_id": _a_payroll_line,
     "amelding_id": _an_amelding,
@@ -3375,6 +3519,7 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "checklist_id": _a_byraa_checklist,
     "comment_id": _a_voucher_comment,
     "connected_account_id": _a_connected_bank_account,
+    "transaction_id": _a_ztl_transaction_id,
     "consent_id": _a_bank_consent,
     "instruction_id": _a_bank_payment_instruction,
     "contact_id": _a_crm_contact,
@@ -3382,6 +3527,8 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "deal_id": _a_crm_deal,
     "declaration_id": _a_customs_declaration,
     "draft_id": _an_inntektsmelding_draft,
+    "forespoersel_id": _a_nav_forespoersel,
+    "sykmelding_id": _a_nav_sykmelding,
     "elimination_id": _a_konsern_elimination,
     "equipment_id": _an_hr_equipment,
     "gift_id": _a_donor_gift,
@@ -3426,6 +3573,7 @@ FACTORIES_BY_SECTION: dict[
     ("/utsendelse/faktura/", "attachment_id"): _an_invoice_extra_attachment,
     ("/min-lonn/lonnsslipper/", "run_id"): _a_min_lonn_payroll_run,
     ("/hr/profiler/", "employee_id"): _an_hr_profile_employee,
+    ("/dokumentarkiv/", "document_id"): _an_archive_document,
     ("/avtaler/kontrakter/", "contract_id"): _an_avtaler_contract,
     ("/hr/kontrakter/", "contract_id"): _an_hr_contract,
     ("/avtaler/sjekklister/", "checklist_id"): _an_avtaler_checklist,
@@ -3567,6 +3715,9 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/endre-dato"): {
         "json": {"issue_date": f"{THIS_YEAR}-01-15"}
     },
+    ("PATCH", f"{_COMPANIES}/faktura/{{document_id}}/forfallsdato"): {
+        "json": {"due_date": f"{THIS_YEAR}-12-31"}
+    },
     ("GET", f"{_COMPANIES}/faktura/{{document_id}}/pdf"): {},
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/utsted"): {},
     # A draft is no more sendable than a sibling's, but the lookup comes first;
@@ -3578,6 +3729,8 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/innbetalinger"): {
         "json": {"paid_on": f"{THIS_YEAR}-01-02", "amount": "100.00"}
     },
+    ("POST", f"{_COMPANIES}/faktura/{{document_id}}/innbetalinger/reverser"): {},
+    ("POST", f"{_COMPANIES}/faktura/{{document_id}}/innbetalinger/{{voucher_id}}/reverser"): {},
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/refusjon"): {
         "json": {"refunded_on": f"{THIS_YEAR}-01-02", "amount": "100.00"}
     },
@@ -3636,6 +3789,7 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("DELETE", f"{_COMPANIES}/bankkontoer/{{bank_account_id}}"): {},
     ("DELETE", f"{_COMPANIES}/invitations/{{invitation_id}}"): {},
     ("DELETE", f"{_COMPANIES}/agent-keys/{{key_id}}"): {},
+    ("PUT", f"{_COMPANIES}/agent-keys/{{key_id}}/psd2"): {"json": {"allowed": False}},
     ("DELETE", f"{_COMPANIES}/integrasjonsnokler/{{key_id}}"): {},
     ("GET", f"{_COMPANIES}/godkjenninger/{{approval_id}}"): {},
     ("DELETE", f"{_COMPANIES}/godkjenninger/{{approval_id}}"): {},
@@ -3677,6 +3831,16 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("DELETE", f"{_COMPANIES}/bank/linjer/{{line_id}}/avstemming"): {},
     ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/bilag"): {
         "json": {"type_code": "bankgebyr", "description": "Kontohold"}
+    },
+    ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/bilag-med-vedlegg"): {
+        "data": {"type_code": "bankgebyr", "description": "Kontohold"},
+        "files": [("files", ("kvittering.pdf", PDF_BYTES, "application/pdf"))],
+    },
+    ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/ehf/{{incoming_id}}"): {
+        "json": {"type_code": "varekjop", "description": "Kontorrekvisita"}
+    },
+    ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/mottak/{{mail_id}}"): {
+        "json": {"type_code": "varekjop", "description": "Kontorrekvisita"}
     },
     # Two ids and no body. Your own line is the 49-krone fee, which could
     # never pay an invoice: both ids are looked up before either is judged,
@@ -3832,11 +3996,15 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}/reverser"): {
         "json": {"reason": "Feil beregning i lønnskjøring"}
     },
+    ("POST", f"{_COMPANIES}/lonn/feriepenger-justering/{{transaction_pk}}/reverser"): {
+        "json": {"reason": "Feil feriepengesats"}
+    },
     ("GET", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}/lonnsslipp/{{payroll_line_id}}/pdf"): (
         {}
     ),
     ("GET", f"{_COMPANIES}/amelding/innsendinger/{{amelding_id}}"): {},
     ("POST", f"{_COMPANIES}/amelding/innsendinger/{{amelding_id}}/oppdater"): {},
+    ("POST", f"{_COMPANIES}/amelding/innsendinger/{{amelding_id}}/angre"): {},
     ("GET", f"{_COMPANIES}/amelding/innsendinger/{{amelding_id}}/xml"): {},
     ("GET", f"{_COMPANIES}/amelding/sammenstilling/{{employee_id}}/pdf"): {
         "params": {"year": THIS_YEAR}
@@ -3854,10 +4022,20 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     },
     ("POST", f"{_COMPANIES}/attestering/foresporsler/{{attestering_request_id}}/trekk"): {},
     ("GET", f"{_COMPANIES}/laan/{{loan_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/laan/{{loan_id}}"): {"json": {"name": "Endret navn"}},
     ("DELETE", f"{_COMPANIES}/laan/{{loan_id}}"): {},
+    ("POST", f"{_COMPANIES}/laan/{{loan_id}}/reverser-og-slett"): {
+        "json": {"explanation": "Lånet ble registrert med feil datoer og skal slettes."}
+    },
     ("GET", f"{_COMPANIES}/laan/{{loan_id}}/plan"): {},
     ("POST", f"{_COMPANIES}/laan/{{loan_id}}/utbetaling"): {
         "json": {"event_date": f"{THIS_YEAR}-01-15"}
+    },
+    ("POST", f"{_COMPANIES}/laan/{{loan_id}}/utvidelse"): {
+        "json": {
+            "event_date": f"{THIS_YEAR}-02-01",
+            "amount": "25000.00",
+        }
     },
     ("POST", f"{_COMPANIES}/laan/{{loan_id}}/termin"): {
         "json": {
@@ -3865,6 +4043,14 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
             "principal_amount": "4500.00",
             "interest_amount": "550.00",
             "fee_amount": "50.00",
+        }
+    },
+    ("POST", f"{_COMPANIES}/laan/{{loan_id}}/renter"): {
+        "json": {
+            "event_date": f"{THIS_YEAR}-02-20",
+            "interest_amount": "550.00",
+            "fee_amount": "0.00",
+            "settlement_mode": "bank",
         }
     },
     ("POST", f"{_COMPANIES}/laan/{{loan_id}}/hendelser/{{loan_event_id}}/reverser"): {
@@ -3920,6 +4106,10 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "json": {"title": "Rettet avtale"}
     },
     ("DELETE", f"{_COMPANIES}/avtaler/kontrakter/{{contract_id}}"): {},
+    ("GET", f"{_COMPANIES}/dokumentarkiv/{{document_id}}"): {},
+    ("GET", f"{_COMPANIES}/dokumentarkiv/{{document_id}}/fil"): {},
+    ("PATCH", f"{_COMPANIES}/dokumentarkiv/{{document_id}}"): {"json": {"title": "Ny tittel"}},
+    ("DELETE", f"{_COMPANIES}/dokumentarkiv/{{document_id}}"): {},
     ("DELETE", f"{_COMPANIES}/avtaler/sjekklister/{{checklist_id}}"): {},
     ("PATCH", f"{_COMPANIES}/avtaler/sjekklister/{{checklist_id}}/punkter/{{item_id}}"): {
         "json": {"result": "ok", "comment": "Kontrollert"}
@@ -3945,12 +4135,31 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "files": {"file": ("pain002.xml", _PAIN002_XML, "application/xml")}
     },
     ("GET", f"{_COMPANIES}/betalinger/bankkobling/samtykke/{{consent_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/betalinger/bankkobling/samtykke/{{consent_id}}/autosynk"): {
+        "json": {"auto_sync_enabled": False}
+    },
     ("DELETE", f"{_COMPANIES}/betalinger/bankkobling/samtykke/{{consent_id}}"): {},
     ("GET", f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/saldo"): {},
+    (
+        "POST",
+        f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/registrer-bankkonto",
+    ): {"json": {}},
+    (
+        "GET",
+        f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/transaksjoner/{{transaction_id}}/detaljer",
+    ): {},
     ("POST", f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/synkroniser"): {
         "json": {}
     },
     ("GET", f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}"): {},
+    (
+        "GET",
+        f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}/kvittering.pdf",
+    ): {},
+    (
+        "POST",
+        f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}/arkiver-kvittering",
+    ): {},
     (
         "POST",
         f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}/oppdater-kurs",
@@ -3958,6 +4167,13 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}/avbryt"): {
         "json": {"callback_url": "https://myntos.no/betalinger/"}
     },
+    ("POST", f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}/bokfor"): {
+        "json": {}
+    },
+    ("POST", f"{_COMPANIES}/betalinger/bankkobling/lonnskjoringer/{{payroll_run_id}}"): {
+        "json": {}
+    },
+    ("POST", f"{_COMPANIES}/betalinger/bankkobling/mva/{{filing_id}}"): {"json": {}},
     ("PATCH", f"{_COMPANIES}/byraa/aml/{{check_id}}"): {"json": {"risk_level": "middels"}},
     ("DELETE", f"{_COMPANIES}/byraa/aml/{{check_id}}"): {},
     ("PATCH", f"{_COMPANIES}/byraa/bilagskommentarer/{{comment_id}}"): {"json": {"resolved": True}},
@@ -4013,8 +4229,14 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("DELETE", f"{_COMPANIES}/forening/medlemmer/{{member_id}}"): {},
     ("GET", f"{_COMPANIES}/fravaer/inntektsmelding/{{draft_id}}"): {},
     ("PATCH", f"{_COMPANIES}/fravaer/inntektsmelding/{{draft_id}}"): {"json": {"status": "klar"}},
+    ("POST", f"{_COMPANIES}/fravaer/inntektsmelding/{{draft_id}}/nav-inntekt"): {},
+    ("POST", f"{_COMPANIES}/fravaer/inntektsmelding/{{draft_id}}/oppdater-status"): {},
     ("GET", f"{_COMPANIES}/fravaer/inntektsmelding/{{draft_id}}/pdf"): {},
+    ("POST", f"{_COMPANIES}/fravaer/inntektsmelding/{{draft_id}}/send"): {"json": {}},
     ("GET", f"{_COMPANIES}/fravaer/inntektsmelding/{{draft_id}}/xml"): {},
+    ("POST", f"{_COMPANIES}/fravaer/nav/forespoersler/{{forespoersel_id}}/utkast"): {"json": {}},
+    ("POST", f"{_COMPANIES}/fravaer/nav/sykmeldinger/{{sykmelding_id}}/importer"): {"json": {}},
+    ("GET", f"{_COMPANIES}/fravaer/nav/sykmeldinger/{{sykmelding_id}}/pdf"): {},
     ("GET", f"{_COMPANIES}/fravaer/registreringer/{{absence_id}}"): {},
     ("PATCH", f"{_COMPANIES}/fravaer/registreringer/{{absence_id}}"): {
         "json": {"notes": "Oppdatert merknad"}
@@ -4171,6 +4393,10 @@ NAMES_NOT_RECORDS: dict[str, str] = {
     "index": (
         "a zero-based embedded attachment position inside a received EHF XML document; "
         "record isolation is enforced on {incoming_id}"
+    ),
+    "transaction_id": (
+        "an external ASPSP bank transaction id inside a connected PSD2 account; "
+        "record isolation is enforced on {connected_account_id}"
     ),
     "schedule_kind": (
         "a fixed advanced-tax schedule enum (skattefunn, konsernbidrag, rentebegrensning, "
@@ -4337,11 +4563,12 @@ def test_no_route_reaches_a_sibling_companys_records_with_a_key(
 
     response = write(client, method, url, headers=_sibling_env.header, **REQUESTS[(method, path)])
 
-    if is_send(method, path):
+    if is_send(method, path) or is_psd2(method, path):
         assert response.status_code == 202, response.text
         approval_id = response.json()["approval_id"]
 
-        async def logged_in(db: Any, user: Any) -> bool:
+        async def logged_in(db: Any, user: Any, *, purpose: Any = None) -> bool:
+            del db, user, purpose
             return True
 
         monkeypatch.setattr(approvals_api, "has_usable_login", logged_in)

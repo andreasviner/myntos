@@ -85,7 +85,7 @@ export interface MvaXmlImportResult {
 
 export function syncMvaFromAltinn(
   companyId: number,
-  payload: { year: number; dry_run?: boolean; naering?: string | null },
+  payload: { year: number; dry_run?: boolean; book_settlement?: boolean; naering?: string | null },
 ): Promise<MvaAltinnSyncResult> {
   return json<MvaAltinnSyncResult>(
     `/api/v1/companies/${companyId}/mva/hent-fra-altinn`,
@@ -93,6 +93,7 @@ export function syncMvaFromAltinn(
     {
       year: payload.year,
       dry_run: payload.dry_run ?? true,
+      book_settlement: payload.book_settlement ?? false,
       ...(payload.naering ? { naering: payload.naering } : {}),
     },
   );
@@ -101,10 +102,13 @@ export function syncMvaFromAltinn(
 export function importMvaXml(
   companyId: number,
   file: File,
-  options: { filed_on?: string | null; dry_run?: boolean } = {},
+  options: { filed_on?: string | null; dry_run?: boolean; book_settlement?: boolean } = {},
 ): Promise<MvaXmlImportResult> {
   const params = new URLSearchParams();
   params.set('dry_run', String(options.dry_run ?? true));
+  if (options.book_settlement) {
+    params.set('book_settlement', 'true');
+  }
   if (options.filed_on && options.filed_on.trim() !== '') {
     params.set('filed_on', options.filed_on.trim());
   }

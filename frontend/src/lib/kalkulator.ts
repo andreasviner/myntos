@@ -1,0 +1,475 @@
+/**
+ * Pure 2026 Norwegian accounting calculator formulas.
+ *
+ * Every rate here mirrors the verified 2026 statutory tables in
+ * `backend/src/myntos/domain/lonn/` and `backend/src/myntos/domain/reise/rates.py`
+ * (Skatteetaten 2026 MVA, AGA zones, personal income tax brackets, dividend
+ * upward adjustment factor 1.72, and mileage rates).
+ *
+ * Monetary results are rounded to integer øre before returning kroner values so
+ * the UI never displays floating-point artefacts like `249.99999999999997`.
+ */
+
+export type AgaZoneCode = '1' | '1a' | '2' | '3' | '4' | '4a' | '5';
+
+export interface AgaZoneOption {
+  code: AgaZoneCode;
+  rate: number;
+  labelNb: string;
+  labelEn: string;
+}
+
+/** Official 2026 Norwegian employer's national insurance (AGA) zone rates. */
+export const AGA_ZONES_2026: readonly AgaZoneOption[] = [
+  { code: '1', rate: 0.141, labelNb: 'Sone 1 (14,1 % – størsteparten av landet)', labelEn: 'Zone 1 (14.1% – most of Norway)' },
+  { code: '1a', rate: 0.106, labelNb: 'Sone 1a (10,6 % – inntil fribeløp)', labelEn: 'Zone 1a (10.6% – up to allowance)' },
+  { code: '2', rate: 0.106, labelNb: 'Sone 2 (10,6 % – distriktskommuner)', labelEn: 'Zone 2 (10.6% – rural municipalities)' },
+  { code: '3', rate: 0.064, labelNb: 'Sone 3 (6,4 % – kyst/fjellkommuner)', labelEn: 'Zone 3 (6.4% – coastal/mountain municipalities)' },
+  { code: '4', rate: 0.051, labelNb: 'Sone 4 (5,1 % – Nordland / deler av Troms)', labelEn: 'Zone 4 (5.1% – Nordland / parts of Troms)' },
+  { code: '4a', rate: 0.079, labelNb: 'Sone 4a (7,9 % – Tromsø og Bodø)', labelEn: 'Zone 4a (7.9% – Tromsø and Bodø)' },
+  { code: '5', rate: 0.0, labelNb: 'Sone 5 (0,0 % – Finnmark og Nord-Troms)', labelEn: 'Zone 5 (0.0% – Finnmark and North Troms)' },
+];
+
+export const MILEAGE_RATES_2026 = {
+  taxFreePerKm: 3.5,
+  statensPerKm: 5.3,
+  passengerSupplementPerKm: 1.0,
+  trailerSupplementPerKm: 1.0,
+  offRoadSupplementPerKm: 1.0,
+  enkAnnualKmCap: 6000,
+} as const;
+
+/** Official 2026 personal & corporate tax constants (matching `skattetrekk.py` PARAMS_2026). */
+export const TAX_PARAMS_2026 = {
+  corporateRate: 0.22,
+  dividendAdjustmentFactor: 1.72,
+  dividendEffectiveRate: 0.22 * 1.72, // 0.3784 (37.84%)
+  alminneligRate: 0.22,
+  personfradrag: 114_540,
+  minstefradragRate: 0.46,
+  minstefradragMax: 95_700,
+  trygdeavgiftRate: 0.076,
+  trygdeavgiftEnkRate: 0.108,
+  trygdeavgiftFribelop: 99_650,
+  trygdeavgiftPhaseInRate: 0.25,
+  trinnskatt: [
+    { from: 226_100, to: 318_300, rate: 0.017 },
+    { from: 318_300, to: 725_050, rate: 0.04 },
+    { from: 725_050, to: 980_100, rate: 0.137 },
+    { from: 980_100, to: 1_467_200, rate: 0.168 },
+    { from: 1_467_200, to: Number.POSITIVE_INFINITY, rate: 0.178 },
+  ],
+} as const;
+
+export function roundOre(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export function roundKr(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value);
+}
+
+export function agaRateForZone(code: AgaZoneCode): number {
+  return AGA_ZONES_2026.find((z) => z.code === code)?.rate ?? 0.141;
+}
+
+// ---------------------------------------------------------------------------
+// 1. MVA-kalkulator
+// ---------------------------------------------------------------------------
+
+export interface MvaResult {
+  net: number;
+  vat: number;
+  gross: number;
+  ratePercent: number;
+}
+
+export function calculateMva(
+  amount: number,
+  ratePercent: number,
+  direction: 'add' | 'remove',
+): MvaResult {
+  const safeAmount = Math.max(0, Number.isFinite(amount) ? amount : 0);
+  const safeRate = Math.max(0, Number.isFinite(ratePercent) ? ratePercent : 0);
+  const factor = safeRate / 100;
+
+  if (direction === 'add') {
+    const net = roundOre(safeAmount);
+    const vat = roundOre(net * factor);
+    const gross = roundOre(net + vat);
+    return { net, vat, gross, ratePercent: safeRate };
+  }
+
+  const gross = roundOre(safeAmount);
+  const net = roundOre(gross / (1 + factor));
+  const vat = roundOre(gross - net);
+  return { net, vat, gross, ratePercent: safeRate };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Arbeidsgiveravgift- og lønnskostnadskalkulator
+// ---------------------------------------------------------------------------
+
+export interface EmployerCostInput {
+  grossAnnualSalary: number;
+  agaZone: AgaZoneCode;
+  feriepengerRate: number; // e.g. 0.102, 0.12, 0.143
+  otpRate: number; // e.g. 0.02
+}
+
+export interface EmployerCostResult {
+  grossSalary: number;
+  feriepenger: number;
+  otp: number;
+  agaOnSalaryAndFeriepenger: number;
+  agaOnOtp: number;
+  totalAga: number;
+  totalAnnualCost: number;
+  totalMonthlyCost: number;
+  overheadPercent: number;
+}
+
+export function calculateEmployerCost(input: EmployerCostInput): EmployerCostResult {
+  const grossSalary = roundOre(Math.max(0, Number.isFinite(input.grossAnnualSalary) ? input.grossAnnualSalary : 0));
+  const agaRate = agaRateForZone(input.agaZone);
+  const ferieRate = Math.max(0, Number.isFinite(input.feriepengerRate) ? input.feriepengerRate : 0.12);
+  const otpRate = Math.max(0, Number.isFinite(input.otpRate) ? input.otpRate : 0.02);
+
+  const feriepenger = roundOre(grossSalary * ferieRate);
+  const otp = roundOre(grossSalary * otpRate);
+  const agaOnSalaryAndFeriepenger = roundOre((grossSalary + feriepenger) * agaRate);
+  const agaOnOtp = roundOre(otp * agaRate);
+  const totalAga = roundOre(agaOnSalaryAndFeriepenger + agaOnOtp);
+  const totalAnnualCost = roundOre(grossSalary + feriepenger + otp + totalAga);
+  const totalMonthlyCost = roundOre(totalAnnualCost / 12);
+  const overheadPercent =
+    grossSalary > 0 ? Math.round(((totalAnnualCost - grossSalary) / grossSalary) * 1000) / 10 : 0;
+
+  return {
+    grossSalary,
+    feriepenger,
+    otp,
+    agaOnSalaryAndFeriepenger,
+    agaOnOtp,
+    totalAga,
+    totalAnnualCost,
+    totalMonthlyCost,
+    overheadPercent,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 3. Kjøregodtgjørelsekalkulator
+// ---------------------------------------------------------------------------
+
+export interface MileageInput {
+  km: number;
+  scheme: 'skatteetaten' | 'statens';
+  passengers: number;
+  trailer: boolean;
+  offRoad: boolean;
+}
+
+export interface MileageResult {
+  km: number;
+  ratePerKm: number;
+  taxFreePerKm: number;
+  total: number;
+  taxFree: number;
+  taxable: number;
+  exceedsEnkCap: boolean;
+}
+
+export function calculateMileage(input: MileageInput): MileageResult {
+  const km = Math.max(0, Number.isFinite(input.km) ? input.km : 0);
+  const passengers = Math.max(0, Math.min(8, Math.floor(Number.isFinite(input.passengers) ? input.passengers : 0)));
+  const supplements =
+    passengers * MILEAGE_RATES_2026.passengerSupplementPerKm +
+    (input.trailer ? MILEAGE_RATES_2026.trailerSupplementPerKm : 0) +
+    (input.offRoad ? MILEAGE_RATES_2026.offRoadSupplementPerKm : 0);
+
+  const baseRate =
+    input.scheme === 'statens' ? MILEAGE_RATES_2026.statensPerKm : MILEAGE_RATES_2026.taxFreePerKm;
+  const ratePerKm = roundOre(baseRate + supplements);
+  const taxFreePerKm = roundOre(MILEAGE_RATES_2026.taxFreePerKm + supplements);
+  const total = roundOre(km * ratePerKm);
+  const taxFree = roundOre(km * taxFreePerKm);
+  const taxable = roundOre(Math.max(0, total - taxFree));
+
+  return {
+    km,
+    ratePerKm,
+    taxFreePerKm,
+    total,
+    taxFree,
+    taxable,
+    exceedsEnkCap: km >= MILEAGE_RATES_2026.enkAnnualKmCap,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 4. Lønn vs. utbytte-kalkulator (AS, 2026)
+// ---------------------------------------------------------------------------
+
+/** Approximate 2026 Norwegian personal tax on gross employment income (single, no other deductions). */
+export function calculatePersonalSalaryTax2026(grossSalary: number): number {
+  const income = Math.max(0, Number.isFinite(grossSalary) ? grossSalary : 0);
+  if (income === 0) return 0;
+
+  const p = TAX_PARAMS_2026;
+  const minstefradrag = Math.min(income * p.minstefradragRate, p.minstefradragMax);
+  const alminneligInntekt = Math.max(0, income - minstefradrag - p.personfradrag);
+  const alminneligSkatt = alminneligInntekt * p.alminneligRate;
+
+  let trygdeavgift = 0;
+  if (income > p.trygdeavgiftFribelop) {
+    trygdeavgift = Math.min(
+      income * p.trygdeavgiftRate,
+      (income - p.trygdeavgiftFribelop) * p.trygdeavgiftPhaseInRate,
+    );
+  }
+
+  let trinnskatt = 0;
+  for (const bracket of p.trinnskatt) {
+    if (income > bracket.from) {
+      trinnskatt += (Math.min(income, bracket.to) - bracket.from) * bracket.rate;
+    }
+  }
+
+  return roundKr(alminneligSkatt + trygdeavgift + trinnskatt);
+}
+
+export interface SalaryVsDividendInput {
+  /** Company pre-tax profit available for owner payout (before salary/AGA or corporate tax). */
+  companyBudget: number;
+  /** Gross annual salary taken before distributing the remainder as dividend. */
+  chosenSalary: number;
+  agaZone: AgaZoneCode;
+}
+
+export interface SalaryVsDividendResult {
+  budget: number;
+  allSalaryGross: number;
+  allSalaryAga: number;
+  allSalaryPersonalTax: number;
+  allSalaryNet: number;
+  allSalaryEffectiveTaxPercent: number;
+  allDividendCorporateTax: number;
+  allDividendGross: number;
+  allDividendPersonalTax: number;
+  allDividendNet: number;
+  allDividendEffectiveTaxPercent: number;
+  mixSalaryGross: number;
+  mixAga: number;
+  mixCorporateTax: number;
+  mixDividendGross: number;
+  mixTotalTax: number;
+  mixNet: number;
+  mixEffectiveTaxPercent: number;
+}
+
+export function calculateSalaryVsDividend(input: SalaryVsDividendInput): SalaryVsDividendResult {
+  const budget = roundKr(Math.max(0, Number.isFinite(input.companyBudget) ? input.companyBudget : 0));
+  const agaRate = agaRateForZone(input.agaZone);
+  const p = TAX_PARAMS_2026;
+
+  // Scenario A: 100% salary (budget = gross * (1 + agaRate))
+  const allSalaryGross = roundKr(budget / (1 + agaRate));
+  const allSalaryAga = Math.max(0, budget - allSalaryGross);
+  const allSalaryPersonalTax = calculatePersonalSalaryTax2026(allSalaryGross);
+  const allSalaryNet = Math.max(0, allSalaryGross - allSalaryPersonalTax);
+  const allSalaryEffectiveTaxPercent =
+    budget > 0 ? Math.round(((budget - allSalaryNet) / budget) * 1000) / 10 : 0;
+
+  // Scenario B: 100% dividend (22% corporate tax, then 37.84% personal dividend tax, ignoring skjermingsfradrag)
+  const allDividendCorporateTax = roundKr(budget * p.corporateRate);
+  const allDividendGross = Math.max(0, budget - allDividendCorporateTax);
+  const allDividendPersonalTax = roundKr(allDividendGross * p.dividendEffectiveRate);
+  const allDividendNet = Math.max(0, allDividendGross - allDividendPersonalTax);
+  const allDividendEffectiveTaxPercent =
+    budget > 0 ? Math.round(((budget - allDividendNet) / budget) * 1000) / 10 : 0;
+
+  // Scenario C: Chosen salary + remainder as dividend
+  const maxPossibleSalary = allSalaryGross;
+  const mixSalaryGross = roundKr(
+    Math.min(maxPossibleSalary, Math.max(0, Number.isFinite(input.chosenSalary) ? input.chosenSalary : 0)),
+  );
+  const mixAga = roundKr(mixSalaryGross * agaRate);
+  const remainingProfit = Math.max(0, budget - mixSalaryGross - mixAga);
+  const mixCorporateTax = roundKr(remainingProfit * p.corporateRate);
+  const mixDividendGross = Math.max(0, remainingProfit - mixCorporateTax);
+  const mixSalaryTax = calculatePersonalSalaryTax2026(mixSalaryGross);
+  const mixDividendTax = roundKr(mixDividendGross * p.dividendEffectiveRate);
+  const mixNet = Math.max(0, mixSalaryGross - mixSalaryTax + (mixDividendGross - mixDividendTax));
+  const mixTotalTax = Math.max(0, budget - mixNet);
+  const mixEffectiveTaxPercent =
+    budget > 0 ? Math.round((mixTotalTax / budget) * 1000) / 10 : 0;
+
+  return {
+    budget,
+    allSalaryGross,
+    allSalaryAga,
+    allSalaryPersonalTax,
+    allSalaryNet,
+    allSalaryEffectiveTaxPercent,
+    allDividendCorporateTax,
+    allDividendGross,
+    allDividendPersonalTax,
+    allDividendNet,
+    allDividendEffectiveTaxPercent,
+    mixSalaryGross,
+    mixAga,
+    mixCorporateTax,
+    mixDividendGross,
+    mixTotalTax,
+    mixNet,
+    mixEffectiveTaxPercent,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 5. Timepriskalkulator
+// ---------------------------------------------------------------------------
+
+export interface HourlyRateInput {
+  targetAnnualIncome: number;
+  annualOverhead: number;
+  billableHoursPerWeek: number;
+  workingWeeksPerYear: number;
+  companyType: 'as' | 'enk';
+  agaZone: AgaZoneCode;
+}
+
+export interface HourlyRateResult {
+  billableHoursPerYear: number;
+  requiredAnnualRevenueExVat: number;
+  hourlyRateExVat: number;
+  hourlyRateIncVat: number;
+  dailyRateExVat: number;
+  monthlyRevenueExVat: number;
+  employerOnCosts: number;
+}
+
+export function calculateHourlyRate(input: HourlyRateInput): HourlyRateResult {
+  const target = Math.max(0, Number.isFinite(input.targetAnnualIncome) ? input.targetAnnualIncome : 0);
+  const overhead = Math.max(0, Number.isFinite(input.annualOverhead) ? input.annualOverhead : 0);
+  const hoursPerWeek = Math.max(1, Math.min(80, Number.isFinite(input.billableHoursPerWeek) ? input.billableHoursPerWeek : 30));
+  const weeksPerYear = Math.max(1, Math.min(52, Number.isFinite(input.workingWeeksPerYear) ? input.workingWeeksPerYear : 44));
+  const billableHoursPerYear = Math.round(hoursPerWeek * weeksPerYear);
+
+  let employerOnCosts = 0;
+  if (input.companyType === 'as') {
+    const cost = calculateEmployerCost({
+      grossAnnualSalary: target,
+      agaZone: input.agaZone,
+      feriepengerRate: 0.12,
+      otpRate: 0.02,
+    });
+    employerOnCosts = roundKr(cost.totalAnnualCost - cost.grossSalary);
+  }
+
+  const requiredAnnualRevenueExVat = roundKr(target + employerOnCosts + overhead);
+  const hourlyRateExVat = roundKr(requiredAnnualRevenueExVat / billableHoursPerYear);
+  const hourlyRateIncVat = roundKr(hourlyRateExVat * 1.25);
+  const dailyRateExVat = roundKr(hourlyRateExVat * 7.5);
+  const monthlyRevenueExVat = roundKr(requiredAnnualRevenueExVat / 12);
+
+  return {
+    billableHoursPerYear,
+    requiredAnnualRevenueExVat,
+    hourlyRateExVat,
+    hourlyRateIncVat,
+    dailyRateExVat,
+    monthlyRevenueExVat,
+    employerOnCosts,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 6. ENK eller AS-kalkulator (2026)
+// ---------------------------------------------------------------------------
+
+/** Approximate 2026 Norwegian personal tax on ENK business profit (10.8% trygdeavgift, no minstefradrag). */
+export function calculateEnkTax2026(annualProfit: number): number {
+  const profit = Math.max(0, Number.isFinite(annualProfit) ? annualProfit : 0);
+  if (profit === 0) return 0;
+
+  const p = TAX_PARAMS_2026;
+  const alminneligInntekt = Math.max(0, profit - p.personfradrag);
+  const alminneligSkatt = alminneligInntekt * p.alminneligRate;
+
+  let trygdeavgift = 0;
+  if (profit > p.trygdeavgiftFribelop) {
+    trygdeavgift = Math.min(
+      profit * p.trygdeavgiftEnkRate,
+      (profit - p.trygdeavgiftFribelop) * p.trygdeavgiftPhaseInRate,
+    );
+  }
+
+  let trinnskatt = 0;
+  for (const bracket of p.trinnskatt) {
+    if (profit > bracket.from) {
+      trinnskatt += (Math.min(profit, bracket.to) - bracket.from) * bracket.rate;
+    }
+  }
+
+  return roundKr(alminneligSkatt + trygdeavgift + trinnskatt);
+}
+
+export interface EnkVsAsInput {
+  annualProfit: number;
+  agaZone: AgaZoneCode;
+}
+
+export interface EnkVsAsResult {
+  profit: number;
+  enkTax: number;
+  enkNet: number;
+  enkEffectiveTaxPercent: number;
+  asSalaryGross: number;
+  asAga: number;
+  asPersonalTax: number;
+  asNet: number;
+  asEffectiveTaxPercent: number;
+  asRetainedTax: number;
+  asRetainedAfterTax: number;
+  netDiffAsMinusEnk: number;
+}
+
+export function calculateEnkVsAs(input: EnkVsAsInput): EnkVsAsResult {
+  const profit = roundKr(Math.max(0, Number.isFinite(input.annualProfit) ? input.annualProfit : 0));
+  const agaRate = agaRateForZone(input.agaZone);
+
+  const enkTax = calculateEnkTax2026(profit);
+  const enkNet = Math.max(0, profit - enkTax);
+  const enkEffectiveTaxPercent = profit > 0 ? Math.round((enkTax / profit) * 1000) / 10 : 0;
+
+  // Compare taking full profit out as AS salary (with AGA) vs ENK profit
+  const asSalaryGross = roundKr(profit / (1 + agaRate));
+  const asAga = Math.max(0, profit - asSalaryGross);
+  const asPersonalTax = calculatePersonalSalaryTax2026(asSalaryGross);
+  const asNet = Math.max(0, asSalaryGross - asPersonalTax);
+  const asEffectiveTaxPercent =
+    profit > 0 ? Math.round(((profit - asNet) / profit) * 1000) / 10 : 0;
+
+  // Keeping the profit inside an AS pays only 22% corporate tax until distributed
+  const asRetainedTax = roundKr(profit * TAX_PARAMS_2026.corporateRate);
+  const asRetainedAfterTax = Math.max(0, profit - asRetainedTax);
+
+  return {
+    profit,
+    enkTax,
+    enkNet,
+    enkEffectiveTaxPercent,
+    asSalaryGross,
+    asAga,
+    asPersonalTax,
+    asNet,
+    asEffectiveTaxPercent,
+    asRetainedTax,
+    asRetainedAfterTax,
+    netDiffAsMinusEnk: asNet - enkNet,
+  };
+}

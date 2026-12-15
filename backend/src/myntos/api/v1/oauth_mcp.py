@@ -3,12 +3,20 @@ and Developer Sandbox Companies.
 
 Routes:
 
+- ``GET /.well-known/oauth-protected-resource`` (and ``…/api/v1/mcp``):
+  RFC 9728 OAuth 2.0 Protected Resource Metadata for MCP clients
+- ``GET /.well-known/oauth-authorization-server`` (and ``…/api/v1/mcp``):
+  RFC 8414 OAuth 2.1 Authorization Server Metadata
+- ``GET /authorize``: OAuth 2.1 / MCP fallback redirect to ``/oauth-godkjenn/``
 - ``GET /api/v1/oauth/metadata``: RFC 8414 OAuth 2.1 Authorization Server Metadata
+- ``POST /api/v1/oauth/register``: RFC 7591 Dynamic Client Registration (public PKCE clients)
 - ``GET /api/v1/oauth/clients``, ``POST /api/v1/oauth/clients``,
   ``DELETE /api/v1/oauth/clients/{client_id}``: OAuth client management (browser human-only)
 - ``POST /api/v1/oauth/authorize``: OAuth 2.1 consent authorization (browser human-only)
 - ``POST /api/v1/oauth/token``: PKCE S256 code exchange & refresh rotation
-- ``POST /api/v1/mcp``: Streamable HTTP Remote MCP JSON-RPC 2.0 endpoint (Bearer ``myntos_at_…``)
+  (accepts both ``application/x-www-form-urlencoded`` and ``application/json``)
+- ``POST /api/v1/mcp``, ``GET /api/v1/mcp``: Streamable HTTP Remote MCP JSON-RPC 2.0
+  endpoint (Bearer ``myntos_at_…``)
 - ``GET /api/v1/sandbox``, ``POST /api/v1/sandbox``,
   ``POST /api/v1/sandbox/{company_id}/nullstill``,
   ``DELETE /api/v1/sandbox/{company_id}``: Developer sandbox companies (browser human-only)
@@ -16,16 +24,19 @@ Routes:
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
 from datetime import datetime
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, unquote_plus, urlparse
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response, status
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from myntos import ext
 from myntos.api.deps import (
     NO_KEY_NEEDED,
     CurrentUser,
@@ -33,19 +44,32 @@ from myntos.api.deps import (
     OutgoingMail,
     _bearer_token,
 )
-from myntos.auth import agent_keys, oauth_mcp, passkeys
-from myntos.auth.oauth_mcp import InvalidOAuthRequestError
+from myntos.api.errors import error_code
+from myntos.auth import agent_keys, oauth_mcp, passkeys, rate_limit
+from myntos.auth.oauth_mcp import (
+    InvalidAuthCodeError,
+    InvalidOAuthRequestError,
+    InvalidPkceVerifierError,
+    OAuthClientNotFoundError,
+)
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
-from myntos.core.i18n import normalize_language
+from myntos.core.error_messages_en import translate_error_detail
+from myntos.core.i18n import current_language, normalize_language
 from myntos.core.mail import Mail, Mailer
 from myntos.domain.identity.agent_key_mail import key_first_used_mail, key_stopped_mail
+from myntos.domain.identity.errors import (
+    InvalidAgentTokenError,
+    InvalidGrantError,
+    NotAnAccessTokenError,
+)
 from myntos.domain.identity.models import AgentKeyStop
 from myntos.domain.ledger import service as ledger_service
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+discovery_router = APIRouter()
 
 
 def _seconds_until(moment: datetime) -> int:
@@ -65,9 +89,11 @@ def _trusted_api_base(request: Request) -> str:
     """Return a canonical API origin, ignoring forged Host headers in production."""
     settings = get_settings()
     raw_base = str(request.base_url).rstrip("/")
-    req_host = (urlparse(raw_base).hostname or "").lower()
+    parsed_raw = urlparse(raw_base)
+    req_host = (parsed_raw.hostname or "").lower()
     frontend = settings.frontend_base_url.rstrip("/")
-    frontend_host = (urlparse(frontend).hostname or "").lower()
+    parsed_frontend = urlparse(frontend)
+    frontend_host = (parsed_frontend.hostname or "").lower()
     trusted_hosts = {
         (urlparse(origin).hostname or "").lower()
         for origin in (frontend, *settings.all_cors_origins)
@@ -78,8 +104,93 @@ def _trusted_api_base(request: Request) -> str:
         or req_host in trusted_hosts
         or (frontend_host and req_host.endswith(f".{frontend_host}"))
     ):
+        # Behind Caddy TLS termination, uvicorn may run without --proxy-headers,
+        # leaving request.base_url with scheme="http". Upgrade trusted non-loopback
+        # HTTPS origins so RFC 8414 / RFC 9728 metadata never advertises http:// URLs.
+        forwarded_proto = (
+            (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        )
+        if (
+            parsed_raw.scheme == "http"
+            and req_host not in {"localhost", "127.0.0.1", "::1"}
+            and (
+                forwarded_proto == "https"
+                or (settings.environment == "production" and parsed_frontend.scheme == "https")
+            )
+        ):
+            return f"https://{parsed_raw.netloc}"
         return raw_base
     return frontend
+
+
+def _mcp_www_authenticate(request: Request, *, error: str | None = None) -> str:
+    """Build an RFC 9728 ``WWW-Authenticate`` Bearer challenge pointing to MCP metadata."""
+    meta_url = f"{_trusted_api_base(request)}/.well-known/oauth-protected-resource"
+    if error:
+        return f'Bearer error="{error}", resource_metadata="{meta_url}"'
+    return f'Bearer resource_metadata="{meta_url}"'
+
+
+def _oauth_error_response(
+    *,
+    status_code: int,
+    oauth_error: str,
+    code: str,
+    detail: str,
+) -> JSONResponse:
+    """Return an OAuth 2.1 / RFC 6749 error JSON carrying Myntos ``detail`` + ``code`` too."""
+    translated = translate_error_detail(code, detail, language=current_language())
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "error": oauth_error,
+            "error_description": translated,
+            "detail": translated,
+            "code": code,
+        },
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
+def _basic_auth_client_id(request: Request) -> str | None:
+    """Extract URL-decoded ``client_id`` from HTTP Basic Auth if provided (RFC 6749 §2.3.1)."""
+    header = (request.headers.get("authorization") or "").strip()
+    if not header.lower().startswith("basic "):
+        return None
+    encoded = header[6:].strip()
+    if not encoded:
+        return None
+    try:
+        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    raw_id, sep, _secret = decoded.partition(":")
+    if not sep or not raw_id:
+        return None
+    return unquote_plus(raw_id).strip() or None
+
+
+def _validate_resource_indicator(resource: str | None, api_base: str) -> None:
+    """Validate optional RFC 8707 ``resource`` parameter against this API/MCP server."""
+    if not resource:
+        return
+    cleaned = resource.strip().rstrip("/")
+    if not cleaned:
+        return
+    parsed = urlparse(cleaned)
+    api_parsed = urlparse(api_base.rstrip("/"))
+    if (
+        parsed.scheme.lower() != api_parsed.scheme.lower()
+        or (parsed.netloc or "").lower() != (api_parsed.netloc or "").lower()
+    ):
+        raise InvalidOAuthRequestError(
+            "ugyldig resource-parameter: peker ikke mot denne Myntos MCP-serveren"
+        )
+    allowed_paths = {"", "/api/v1/mcp"}
+    if parsed.path.rstrip("/") not in allowed_paths:
+        raise InvalidOAuthRequestError(
+            "ugyldig resource-parameter: peker ikke mot denne Myntos MCP-serveren"
+        )
 
 
 class OAuthAuthorizeClientInfoResponse(BaseModel):
@@ -99,13 +210,50 @@ class OAuthMetadataResponse(BaseModel):
     issuer: str
     authorization_endpoint: str
     token_endpoint: str
+    registration_endpoint: str
     revocation_endpoint: str
     mcp_endpoint: str
     response_types_supported: list[str]
+    response_modes_supported: list[str]
     grant_types_supported: list[str]
     code_challenge_methods_supported: list[str]
     token_endpoint_auth_methods_supported: list[str]
     scopes_supported: list[str]
+
+
+class OAuthProtectedResourceMetadataResponse(BaseModel):
+    """RFC 9728 OAuth 2.0 Protected Resource Metadata for Remote MCP discovery."""
+
+    resource: str
+    authorization_servers: list[str]
+    bearer_methods_supported: list[str]
+    scopes_supported: list[str]
+    resource_name: str
+    resource_documentation: str
+
+
+class DynamicOAuthClientRegistrationRequest(BaseModel):
+    """RFC 7591 Dynamic Client Registration request for public OAuth 2.1 + PKCE clients."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    client_name: str | None = Field(default=None, max_length=120)
+    redirect_uris: list[str] = Field(min_length=1, max_length=10)
+    grant_types: list[str] | None = None
+    response_types: list[str] | None = None
+    token_endpoint_auth_method: str | None = Field(default=None, max_length=64)
+
+
+class DynamicOAuthClientRegistrationResponse(BaseModel):
+    """RFC 7591 §3.2.1 Dynamic Client Registration response for a public PKCE client."""
+
+    client_id: str
+    client_name: str
+    redirect_uris: list[str]
+    grant_types: list[str]
+    response_types: list[str]
+    token_endpoint_auth_method: Literal["none"] = "none"  # noqa: S105 - OAuth method name
+    client_id_issued_at: int
 
 
 class CreateOAuthClientRequest(BaseModel):
@@ -152,12 +300,15 @@ class OAuthAuthorizeResponse(BaseModel):
 class OAuthTokenRequest(BaseModel):
     """OAuth 2.1 token exchange (authorization_code + PKCE S256) or refresh_token rotation."""
 
+    model_config = ConfigDict(extra="ignore")
+
     grant_type: Literal["authorization_code", "refresh_token"]
     client_id: str | None = Field(default=None, max_length=64)
     code: str | None = Field(default=None, max_length=256)
     redirect_uri: str | None = Field(default=None, max_length=512)
     code_verifier: str | None = Field(default=None, max_length=128)
     refresh_token: str | None = Field(default=None, max_length=256)
+    resource: str | None = Field(default=None, max_length=512)
 
 
 class OAuthTokenResponse(BaseModel):
@@ -193,6 +344,136 @@ class SandboxCompanyResponse(BaseModel):
     last_reset_at: datetime | None
 
 
+# --- OAuth 2.1 discovery & MCP metadata helpers -------------------------------
+
+
+def _build_oauth_metadata(request: Request) -> OAuthMetadataResponse:
+    settings = get_settings()
+    frontend = settings.frontend_base_url.rstrip("/")
+    api_base = _trusted_api_base(request)
+    return OAuthMetadataResponse(
+        issuer=api_base,
+        authorization_endpoint=f"{frontend}/oauth-godkjenn/",
+        token_endpoint=f"{api_base}/api/v1/oauth/token",
+        registration_endpoint=f"{api_base}/api/v1/oauth/register",
+        revocation_endpoint=f"{api_base}/api/v1/agent/revoke",
+        mcp_endpoint=f"{api_base}/api/v1/mcp",
+        response_types_supported=["code"],
+        response_modes_supported=["query"],
+        grant_types_supported=["authorization_code", "refresh_token"],
+        code_challenge_methods_supported=["S256"],
+        token_endpoint_auth_methods_supported=["none"],
+        scopes_supported=["read", "write", "post"],
+    )
+
+
+def _build_protected_resource_metadata(request: Request) -> OAuthProtectedResourceMetadataResponse:
+    settings = get_settings()
+    frontend = settings.frontend_base_url.rstrip("/")
+    api_base = _trusted_api_base(request)
+    brand = ext.brand()
+    return OAuthProtectedResourceMetadataResponse(
+        resource=f"{api_base}/api/v1/mcp",
+        authorization_servers=[api_base],
+        bearer_methods_supported=["header"],
+        scopes_supported=["read", "write", "post"],
+        resource_name=f"{brand.name} MCP",
+        resource_documentation=f"{frontend}/llms/help/ai/connect-oauth-and-mcp-clients.md",
+    )
+
+
+# --- Root-level RFC 9728 / RFC 8414 / MCP discovery & fallback routes ---------
+
+
+@discovery_router.get(
+    "/.well-known/oauth-protected-resource",
+    tags=["oauth-mcp"],
+    summary="RFC 9728 OAuth 2.0 Protected Resource Metadata for MCP",
+)
+async def well_known_protected_resource(
+    request: Request,
+) -> OAuthProtectedResourceMetadataResponse:
+    """Publish RFC 9728 OAuth 2.0 Protected Resource Metadata for the Remote MCP server.
+
+    Public unauthenticated discovery document read automatically by MCP clients
+    (such as Claude, Claude Code, and Cursor) after receiving a 401 Bearer
+    challenge from ``/api/v1/mcp``. Points clients to the authorization server
+    issuer and supported Myntos scopes (``read``, ``write``, ``post``).
+    """
+    return _build_protected_resource_metadata(request)
+
+
+@discovery_router.get(
+    "/.well-known/oauth-protected-resource/api/v1/mcp",
+    tags=["oauth-mcp"],
+    summary="RFC 9728 Protected Resource Metadata (subpath variant)",
+)
+async def well_known_protected_resource_mcp(
+    request: Request,
+) -> OAuthProtectedResourceMetadataResponse:
+    """Publish RFC 9728 Protected Resource Metadata at the path-inserted MCP resource URL.
+
+    Public unauthenticated discovery document matching RFC 9728 path insertion
+    for ``/api/v1/mcp`` so MCP clients probing either the root or subpath
+    well-known URI receive the identical resource and authorization server metadata.
+    """
+    return _build_protected_resource_metadata(request)
+
+
+@discovery_router.get(
+    "/.well-known/oauth-authorization-server",
+    tags=["oauth-mcp"],
+    summary="RFC 8414 OAuth 2.1 Authorization Server Metadata",
+)
+async def well_known_authorization_server(request: Request) -> OAuthMetadataResponse:
+    """Publish RFC 8414 OAuth 2.1 Authorization Server Metadata at the standard well-known URL.
+
+    Public unauthenticated discovery document read by OAuth 2.1 and MCP clients
+    to locate the human browser consent screen (``/oauth-godkjenn/``), the PKCE
+    S256 token endpoint (``/api/v1/oauth/token``), and RFC 7591 dynamic client
+    registration (``/api/v1/oauth/register``).
+    """
+    return _build_oauth_metadata(request)
+
+
+@discovery_router.get(
+    "/.well-known/oauth-authorization-server/api/v1/mcp",
+    tags=["oauth-mcp"],
+    summary="RFC 8414 Authorization Server Metadata (subpath variant)",
+)
+async def well_known_authorization_server_mcp(request: Request) -> OAuthMetadataResponse:
+    """Publish RFC 8414 Authorization Server Metadata at the path-inserted MCP subpath URL.
+
+    Public unauthenticated alias of ``/.well-known/oauth-authorization-server``
+    for MCP clients that apply RFC 8414 path insertion relative to ``/api/v1/mcp``.
+    """
+    return _build_oauth_metadata(request)
+
+
+@discovery_router.get(
+    "/authorize",
+    tags=["oauth-mcp"],
+    summary="Redirect OAuth 2.1 / MCP /authorize requests to consent screen",
+    status_code=status.HTTP_302_FOUND,
+)
+async def authorize_redirect(request: Request) -> RedirectResponse:
+    """Redirect legacy or fallback ``GET /authorize`` browser requests to ``/oauth-godkjenn/``.
+
+    MCP 2025-03-26 clients that fall back to the default ``/authorize`` path on
+    the API origin are redirected straight to the configured Myntos frontend
+    consent screen (``/oauth-godkjenn/``) with their OAuth query parameters intact,
+    rather than hitting a raw API 404. Target host comes strictly from settings.
+    """
+    frontend = get_settings().frontend_base_url.rstrip("/")
+    query = request.url.query
+    target = f"{frontend}/oauth-godkjenn/?{query}" if query else f"{frontend}/oauth-godkjenn/"
+    return RedirectResponse(
+        url=target,
+        status_code=status.HTTP_302_FOUND,
+        headers={"Cross-Origin-Opener-Policy": "same-origin-allow-popups"},
+    )
+
+
 # --- OAuth 2.1 endpoints ------------------------------------------------------
 
 
@@ -207,24 +488,91 @@ async def oauth_metadata(request: Request) -> OAuthMetadataResponse:
 
     Public discovery document requiring no authentication. Advertises mandatory
     PKCE ``S256`` (``plain`` is forbidden), public-client authentication
-    (``none``), supported Myntos scopes (``read``, ``write``, ``post``), the
-    human browser consent screen URL (``/oauth-godkjenn/``), and the Streamable
-    HTTP Remote MCP server endpoint (``/api/v1/mcp``).
+    (``none``), RFC 7591 dynamic client registration (``/api/v1/oauth/register``),
+    supported Myntos scopes (``read``, ``write``, ``post``), the human browser
+    consent screen URL (``/oauth-godkjenn/``), and the Streamable HTTP Remote
+    MCP server endpoint (``/api/v1/mcp``).
     """
-    settings = get_settings()
-    frontend = settings.frontend_base_url.rstrip("/")
-    api_base = _trusted_api_base(request)
-    return OAuthMetadataResponse(
-        issuer=api_base,
-        authorization_endpoint=f"{frontend}/oauth-godkjenn/",
-        token_endpoint=f"{api_base}/api/v1/oauth/token",
-        revocation_endpoint=f"{api_base}/api/v1/agent/revoke",
-        mcp_endpoint=f"{api_base}/api/v1/mcp",
-        response_types_supported=["code"],
-        grant_types_supported=["authorization_code", "refresh_token"],
-        code_challenge_methods_supported=["S256"],
-        token_endpoint_auth_methods_supported=["none"],
-        scopes_supported=["read", "write", "post"],
+    return _build_oauth_metadata(request)
+
+
+@router.post(
+    "/oauth/register",
+    status_code=status.HTTP_201_CREATED,
+    response_model=DynamicOAuthClientRegistrationResponse,
+    tags=["oauth-mcp"],
+    summary="RFC 7591 Dynamic Client Registration for public PKCE MCP clients",
+)
+async def oauth_register_dynamic_client(request: Request, db: DbSession) -> Response:
+    """Register a public OAuth 2.1 + PKCE client dynamically per RFC 7591 for MCP clients.
+
+    Called automatically by remote MCP clients (such as Claude, Claude Code, and
+    Cursor) when connecting to ``/api/v1/mcp`` without a pre-registered client ID.
+    Rate-limited per IP, strictly restricted to public PKCE clients
+    (``token_endpoint_auth_method="none"``) with validated ``https://`` or RFC 8252
+    loopback redirect URIs, and grants zero access until a signed-in human approves
+    a specific company on ``/oauth-godkjenn/``.
+    """
+    rate_limit.check_oauth_dcr_rate_limit(request)
+    try:
+        raw_body = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return _oauth_error_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            oauth_error="invalid_client_metadata",
+            code="invalid_oauth_request",
+            detail="forespørselen må være et gyldig JSON-objekt",
+        )
+    if not isinstance(raw_body, dict):
+        return _oauth_error_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            oauth_error="invalid_client_metadata",
+            code="invalid_oauth_request",
+            detail="forespørselen må være et gyldig JSON-objekt",
+        )
+    try:
+        payload = DynamicOAuthClientRegistrationRequest.model_validate(raw_body)
+    except ValidationError:
+        return _oauth_error_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            oauth_error="invalid_client_metadata",
+            code="invalid_oauth_request",
+            detail="oppgi minst en gyldig redirect_uri",
+        )
+    try:
+        row = await oauth_mcp.register_dynamic_oauth_client(
+            db,
+            client_name=payload.client_name,
+            redirect_uris=payload.redirect_uris,
+            grant_types=payload.grant_types,
+            response_types=payload.response_types,
+            token_endpoint_auth_method=payload.token_endpoint_auth_method,
+        )
+    except InvalidOAuthRequestError as exc:
+        msg = str(exc)
+        oauth_err = (
+            "invalid_redirect_uri" if "redirect_uri" in msg.lower() else "invalid_client_metadata"
+        )
+        return _oauth_error_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            oauth_error=oauth_err,
+            code=error_code(type(exc)),
+            detail=msg,
+        )
+
+    body = DynamicOAuthClientRegistrationResponse(
+        client_id=row.client_id,
+        client_name=row.name,
+        redirect_uris=oauth_mcp.parse_redirect_uris(row),
+        grant_types=["authorization_code", "refresh_token"],
+        response_types=["code"],
+        token_endpoint_auth_method="none",  # noqa: S106 - OAuth public client auth method
+        client_id_issued_at=int(as_utc(row.created_at).timestamp()),
+    )
+    return JSONResponse(
+        status_code=status.HTTP_201_CREATED,
+        content=body.model_dump(mode="json"),
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
     )
 
 
@@ -369,19 +717,89 @@ async def oauth_authorize(
     )
 
 
+async def _parse_oauth_token_request(request: Request) -> OAuthTokenRequest | JSONResponse:
+    """Parse OAuth 2.1 token parameters from ``application/x-www-form-urlencoded`` or JSON."""
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    data: dict[str, Any]
+    if content_type == "application/x-www-form-urlencoded":
+        raw_bytes = await request.body()
+        try:
+            raw_text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            return _oauth_error_response(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                oauth_error="invalid_request",
+                code="invalid_oauth_request",
+                detail="ugyldig UTF-8 i token-forespørselen",
+            )
+        data = dict(parse_qsl(raw_text, keep_blank_values=False))
+    else:
+        try:
+            parsed_json = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            return _oauth_error_response(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                oauth_error="invalid_request",
+                code="invalid_oauth_request",
+                detail="token-forespørselen må sendes som form-urlencoded eller JSON",
+            )
+        if not isinstance(parsed_json, dict):
+            return _oauth_error_response(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                oauth_error="invalid_request",
+                code="invalid_oauth_request",
+                detail="token-forespørselen må sendes som form-urlencoded eller JSON",
+            )
+        data = dict(parsed_json)
+
+    if not data.get("client_id"):
+        basic_client_id = _basic_auth_client_id(request)
+        if basic_client_id:
+            data["client_id"] = basic_client_id
+
+    grant_type = data.get("grant_type")
+    if not grant_type:
+        return _oauth_error_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            oauth_error="invalid_request",
+            code="invalid_oauth_request",
+            detail="grant_type mangler",
+        )
+    if grant_type not in {"authorization_code", "refresh_token"}:
+        return _oauth_error_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            oauth_error="unsupported_grant_type",
+            code="invalid_oauth_request",
+            detail="støttede grant_types er authorization_code og refresh_token",
+        )
+
+    try:
+        return OAuthTokenRequest.model_validate(data)
+    except ValidationError:
+        return _oauth_error_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            oauth_error="invalid_request",
+            code="invalid_oauth_request",
+            detail="ugyldige parametere i token-forespørselen",
+        )
+
+
 @router.post(
     "/oauth/token",
+    response_model=OAuthTokenResponse,
     tags=["oauth-mcp"],
     summary="Exchange OAuth 2.1 PKCE code or rotate refresh token",
 )
 async def oauth_token(
-    payload: OAuthTokenRequest,
     request: Request,
     db: DbSession,
     post: OutgoingMail,
     background: BackgroundTasks,
-) -> OAuthTokenResponse:
+) -> Response:
     """Exchange a PKCE S256 authorization code or refresh token for Myntos tokens.
+
+    Accepts both standard OAuth 2.1 ``application/x-www-form-urlencoded`` bodies
+    (RFC 6749 §4.1.3, used by Claude and MCP SDKs) and ``application/json``:
 
     - ``grant_type="authorization_code"``: verifies ``code_verifier`` against
       ``code_challenge`` (S256), consumes the code atomically, and mints a real
@@ -390,65 +808,98 @@ async def oauth_token(
     - ``grant_type="refresh_token"``: rotates the refresh token chain via
       :func:`myntos.auth.agent_keys.refresh`, stopping the key on reuse detection.
     """
-    ua = request.headers.get("user-agent")
-    if payload.grant_type == "authorization_code":
-        if not (
-            payload.client_id and payload.code and payload.redirect_uri and payload.code_verifier
-        ):
-            raise InvalidOAuthRequestError(
-                "client_id, code, redirect_uri og code_verifier kreves for authorization_code"
-            )
-        pair = await oauth_mcp.exchange_oauth_code(
-            db,
-            client_id=payload.client_id,
-            code=payload.code,
-            redirect_uri=payload.redirect_uri,
-            code_verifier=payload.code_verifier,
-            client_ua=ua,
-        )
-        # Notify the account owner whenever an OAuth authorization code is
-        # exchanged for a live agent key pair, matching POST /agent/token.
-        if post.configured:
-            background.add_task(
-                _send_quietly,
-                post,
-                key_first_used_mail(
-                    to=pair.person.email,
-                    full_name=pair.person.full_name,
-                    key_name=pair.key.name,
-                    company_name=pair.company.name,
-                    client=agent_keys.client_name(ua or pair.key.last_used_client),
-                    url=_tilgang_url(),
-                    language=normalize_language(pair.person.preferred_language),
-                ),
-            )
-    else:
-        if not payload.refresh_token:
-            raise InvalidOAuthRequestError("refresh_token mangler")
-        await oauth_mcp.verify_oauth_refresh_client(
-            db,
-            refresh_token=payload.refresh_token,
-            client_id=payload.client_id,
-        )
-        outcome = await agent_keys.refresh(db, payload.refresh_token.strip(), client=ua)
-        if isinstance(outcome, agent_keys.StoppedForReuse):
-            await db.commit()
-            if post.configured:
-                await post.send(
-                    key_stopped_mail(
-                        to=outcome.person.email,
-                        full_name=outcome.person.full_name,
-                        key_name=outcome.key.name,
-                        company_name=outcome.company.name,
-                        reason=AgentKeyStop.REUSE,
-                        url=_tilgang_url(),
-                        language=normalize_language(outcome.person.preferred_language),
-                    )
-                )
-            raise agent_keys.reused_error()
-        pair = outcome
+    parsed = await _parse_oauth_token_request(request)
+    if isinstance(parsed, JSONResponse):
+        return parsed
+    payload = parsed
 
-    return OAuthTokenResponse(
+    ua = request.headers.get("user-agent")
+    try:
+        _validate_resource_indicator(payload.resource, _trusted_api_base(request))
+        if payload.grant_type == "authorization_code":
+            if not (
+                payload.client_id
+                and payload.code
+                and payload.redirect_uri
+                and payload.code_verifier
+            ):
+                raise InvalidOAuthRequestError(
+                    "client_id, code, redirect_uri og code_verifier kreves for authorization_code"
+                )
+            pair = await oauth_mcp.exchange_oauth_code(
+                db,
+                client_id=payload.client_id,
+                code=payload.code,
+                redirect_uri=payload.redirect_uri,
+                code_verifier=payload.code_verifier,
+                client_ua=ua,
+            )
+            # Notify the account owner whenever an OAuth authorization code is
+            # exchanged for a live agent key pair, matching POST /agent/token.
+            if post.configured:
+                background.add_task(
+                    _send_quietly,
+                    post,
+                    key_first_used_mail(
+                        to=pair.person.email,
+                        full_name=pair.person.full_name,
+                        key_name=pair.key.name,
+                        company_name=pair.company.name,
+                        client=agent_keys.client_name(ua or pair.key.last_used_client),
+                        url=_tilgang_url(),
+                        language=normalize_language(pair.person.preferred_language),
+                    ),
+                )
+        else:
+            if not payload.refresh_token:
+                raise InvalidOAuthRequestError("refresh_token mangler")
+            await oauth_mcp.verify_oauth_refresh_client(
+                db,
+                refresh_token=payload.refresh_token,
+                client_id=payload.client_id,
+            )
+            outcome = await agent_keys.refresh(db, payload.refresh_token.strip(), client=ua)
+            if isinstance(outcome, agent_keys.StoppedForReuse):
+                await db.commit()
+                if post.configured:
+                    await post.send(
+                        key_stopped_mail(
+                            to=outcome.person.email,
+                            full_name=outcome.person.full_name,
+                            key_name=outcome.key.name,
+                            company_name=outcome.company.name,
+                            reason=AgentKeyStop.REUSE,
+                            url=_tilgang_url(),
+                            language=normalize_language(outcome.person.preferred_language),
+                        )
+                    )
+                raise agent_keys.reused_error()
+            pair = outcome
+    except (InvalidAuthCodeError, InvalidPkceVerifierError, InvalidGrantError) as exc:
+        return _oauth_error_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            oauth_error="invalid_grant",
+            code=error_code(type(exc)),
+            detail=str(exc),
+        )
+    except OAuthClientNotFoundError as exc:
+        return _oauth_error_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            oauth_error="invalid_client",
+            code=error_code(type(exc)),
+            detail=str(exc),
+        )
+    except InvalidOAuthRequestError as exc:
+        msg = str(exc)
+        oauth_err = "invalid_target" if "resource-parameter" in msg else "invalid_request"
+        return _oauth_error_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            oauth_error=oauth_err,
+            code=error_code(type(exc)),
+            detail=msg,
+        )
+
+    body = OAuthTokenResponse(
         access_token=pair.access_token,
         expires_in=_seconds_until(pair.access_expires_at),
         refresh_token=pair.refresh_token,
@@ -457,6 +908,11 @@ async def oauth_token(
         approval_scope=pair.key.approval_scopes,
         company_id=pair.company.id,
         company_name=pair.company.name,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=body.model_dump(mode="json"),
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
     )
 
 
@@ -505,6 +961,50 @@ def _extract_mcp_error_code(reply: dict[str, Any] | None) -> str | None:
     return None
 
 
+@router.get(
+    "/mcp",
+    tags=["oauth-mcp"],
+    summary="Streamable HTTP Remote MCP auth discovery / GET handler",
+)
+async def mcp_stream_endpoint(request: Request, db: DbSession) -> Response:
+    """Handle ``GET /api/v1/mcp`` probes from Streamable HTTP MCP clients.
+
+    Unauthenticated or expired-token requests receive ``401 Unauthorized`` with
+    an RFC 9728 ``WWW-Authenticate: Bearer resource_metadata="…"`` header so MCP
+    clients automatically discover OAuth metadata. Authenticated callers receive
+    ``405 Method Not Allowed`` (``Allow: POST``) per the Streamable HTTP spec,
+    indicating that Myntos runs a stateless JSON-RPC POST transport without a
+    persistent server-initiated SSE stream.
+    """
+    token = _bearer_token(request)
+    if token is None or not agent_keys.is_agent_credential(token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="MCP-endepunktet krever Authorization: Bearer myntos_at_…",
+            headers={"WWW-Authenticate": _mcp_www_authenticate(request)},
+        )
+    try:
+        await agent_keys.resolve_access_token(db, token)
+    except (InvalidAgentTokenError, NotAnAccessTokenError) as exc:
+        code = error_code(type(exc))
+        detail = translate_error_detail(code, str(exc), language=current_language())
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": detail, "code": code},
+            headers={"WWW-Authenticate": _mcp_www_authenticate(request, error="invalid_token")},
+        )
+    detail = translate_error_detail(
+        "method_not_allowed",
+        "MCP-endepunktet bruker POST med JSON-RPC 2.0 og tilbyr ikke GET-SSE-strøm.",
+        language=current_language(),
+    )
+    return JSONResponse(
+        status_code=status.HTTP_405_METHOD_NOT_ALLOWED,
+        content={"detail": detail, "code": "method_not_allowed"},
+        headers={"Allow": "POST"},
+    )
+
+
 @router.post(
     "/mcp",
     tags=["oauth-mcp"],
@@ -534,9 +1034,18 @@ async def mcp_endpoint(request: Request, db: DbSession, post: OutgoingMail) -> R
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="MCP-endepunktet krever Authorization: Bearer myntos_at_…",
-            headers={"WWW-Authenticate": "Bearer"},
+            headers={"WWW-Authenticate": _mcp_www_authenticate(request)},
         )
-    access = await agent_keys.resolve_access_token(db, token)
+    try:
+        access = await agent_keys.resolve_access_token(db, token)
+    except (InvalidAgentTokenError, NotAnAccessTokenError) as exc:
+        code = error_code(type(exc))
+        detail = translate_error_detail(code, str(exc), language=current_language())
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": detail, "code": code},
+            headers={"WWW-Authenticate": _mcp_www_authenticate(request, error="invalid_token")},
+        )
     db.info[agent_keys.AGENT_KEY_INFO] = access.key.id
     # Enforce per-company mandatory 2FA policy on Remote MCP too (SEC-02).
     company, _ = await ledger_service.get_company_for_user(

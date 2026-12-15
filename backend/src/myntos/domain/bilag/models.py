@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from myntos.core.clock import utc_now
@@ -148,7 +148,12 @@ class Attachment(Base):
     """A stored document belonging to one voucher."""
 
     __tablename__ = "bilag_attachment"
-    __table_args__ = (CheckConstraint("byte_size > 0", name="byte_size_is_positive"),)
+    __table_args__ = (
+        CheckConstraint("byte_size > 0", name="byte_size_is_positive"),
+        # Supports fast per-company duplicate detection by SHA-256 digest
+        # before posting a payment or attaching a receipt.
+        Index("ix_bilag_attachment_company_sha256", "company_id", "sha256"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     # Denormalised from the voucher's journal so that every tenancy check and

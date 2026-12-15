@@ -59,7 +59,8 @@ const schema = [
       <h1>{form.overskrift}</h1>
       <p class="lead">{form.ingress}</p>
       <div class="hero-actions">
-        <a class="btn btn-primary btn-large" href="/registrer/">Kom i gang gratis</a>
+        <a class="btn btn-primary btn-large" href="/registrer/" data-auth-only="ut">Kom i gang gratis</a>
+        <a class="btn btn-primary btn-large" href="/" data-auth-only="inn">Gå til oversikten</a>
         <a class="btn btn-ghost btn-large" href="/gratis-regnskapsprogram/">Sammenlign gratis alternativer</a>
       </div>
     </div>

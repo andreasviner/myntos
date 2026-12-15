@@ -459,6 +459,7 @@ def test_company_logo_upload_validation_pdf_embedding_and_delete(client: TestCli
     initial_co = client.get("/api/v1/companies").json()[0]
     assert initial_co["has_logo"] is False
     assert initial_co["logo_version"] is None
+    assert initial_co["logo_layout"] == "side_by_side"
 
     # Reject non-image bytes and oversized uploads (> 2 MB).
     bad_file = write(
@@ -577,6 +578,77 @@ def test_company_logo_upload_validation_pdf_embedding_and_delete(client: TestCli
     co_after_del = client.get("/api/v1/companies").json()[0]
     assert co_after_del["has_logo"] is False
     assert co_after_del["logo_version"] is None
+
+
+def test_logo_layout_can_be_switched_across_options_and_enforces_permissions(
+    client: TestClient,
+) -> None:
+    """Companies can switch PDF logo header layout via PATCH .../faktura/logo."""
+    session = register(client, "layout@example.no", full_name="Layout Eier")
+    org_id = session["memberships"][0]["organization_id"]
+    company = make_company(client, org_id, orgnr="910000039", name="Layout Test AS")
+    cid = company["id"]
+
+    uploaded = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{cid}/faktura/logo",
+        files={"file": ("logo.png", _make_png_bytes(240, 60), "image/png")},
+    )
+    assert uploaded.status_code == 200
+    assert uploaded.json()["logo_layout"] == "side_by_side"
+
+    # Switch to compact_name and verify GET /companies reflects it.
+    switched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/logo",
+        json={"logo_layout": "compact_name"},
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["logo_layout"] == "compact_name"
+    assert switched.json()["has_logo"] is True
+    assert client.get(f"/api/v1/companies/{cid}").json()["logo_layout"] == "compact_name"
+
+    # Draft invoice PDF embeds the logo in compact_name mode.
+    draft = create_draft(client, cid)
+    compact_pdf = client.get(f"/api/v1/companies/{cid}/faktura/{draft['id']}/pdf")
+    assert compact_pdf.status_code == 200
+    assert b"/Subtype /Image" in compact_pdf.content
+
+    # Switch to none: PDF omits the logo while the company selector still gets it.
+    hidden_pdf = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/logo",
+        json={"logo_layout": "none"},
+    )
+    assert hidden_pdf.status_code == 200
+    assert hidden_pdf.json()["logo_layout"] == "none"
+    assert client.get(f"/api/v1/companies/{cid}/faktura/logo").status_code == 200
+    assert len(client.get("/api/v1/companies/logos").json()["logos"]) == 1
+    text_only_pdf = client.get(f"/api/v1/companies/{cid}/faktura/{draft['id']}/pdf")
+    assert text_only_pdf.status_code == 200
+    assert b"/Subtype /Image" not in text_only_pdf.content
+
+    # Invalid layout rejected with 422.
+    invalid = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/logo",
+        json={"logo_layout": "diagonal"},
+    )
+    assert invalid.status_code == 422
+
+    # Viewer cannot change logo layout (403).
+    join_company(client, cid, email="layout-viewer@example.no", role="viewer")
+    refused = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/logo",
+        json={"logo_layout": "stacked"},
+    )
+    assert refused.status_code == 403
 
 
 def test_multi_company_selector_logos_endpoint_and_isolation(client: TestClient) -> None:
@@ -781,3 +853,261 @@ def test_recurring_invoice_crud_draft_generation_end_date_and_due_batch(client: 
         ).status_code
         == 403
     )
+
+
+def test_invoice_pdf_style_default_override_and_issued_immutability(client: TestClient) -> None:
+    """Companies can set a default PDF look, override per draft, and keep issued looks frozen."""
+    session = register(client, "style@example.no", full_name="Stil Eier")
+    org_id = session["memberships"][0]["organization_id"]
+    company = make_company(client, org_id, orgnr="910000047", name="Stil Test AS")
+    cid = company["id"]
+    assert company["invoice_pdf_style"] == "standard"
+
+    # Update company default to 'klassisk' and verify new drafts inherit it.
+    switched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/utseende",
+        json={"invoice_pdf_style": "klassisk"},
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["invoice_pdf_style"] == "klassisk"
+    assert client.get(f"/api/v1/companies/{cid}").json()["invoice_pdf_style"] == "klassisk"
+
+    inherited = create_draft(client, cid, payment_reference_auto=True)
+    assert inherited["pdf_style"] == "klassisk"
+    klassisk_pdf = client.get(f"/api/v1/companies/{cid}/faktura/{inherited['id']}/pdf")
+    assert klassisk_pdf.status_code == 200
+    assert b"/BaseFont /Times-Roman" in klassisk_pdf.content
+    assert b"KID utkast" in klassisk_pdf.content
+
+    # Override a draft to 'kontrast' via PATCH and issue it.
+    patched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/{inherited['id']}",
+        json={"pdf_style": "kontrast"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["pdf_style"] == "kontrast"
+    issued_doc = issue(client, cid, inherited["id"]).json()
+    assert issued_doc["pdf_style"] == "kontrast"
+    issued_pdf_before = client.get(
+        f"/api/v1/companies/{cid}/faktura/{issued_doc['id']}/pdf"
+    ).content
+
+    # Changing the company default later must not retroactively alter the issued invoice's look.
+    write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/utseende",
+        json={"invoice_pdf_style": "minimalistisk"},
+    )
+    issued_pdf_after = client.get(f"/api/v1/companies/{cid}/faktura/{issued_doc['id']}/pdf").content
+    assert issued_pdf_after == issued_pdf_before
+
+    # Invalid style is rejected with 422.
+    bad = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/utseende",
+        json={"invoice_pdf_style": "neon"},
+    )
+    assert bad.status_code == 422
+
+    # Viewer cannot change company default PDF style (403), but can preview sample PDFs.
+    join_company(client, cid, email="style-viewer@example.no", role="viewer")
+    refused = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/utseende",
+        json={"invoice_pdf_style": "moderne"},
+    )
+    assert refused.status_code == 403
+
+    for style_name in ("standard", "moderne", "klassisk", "minimalistisk", "kontrast"):
+        sample_nb = client.get(
+            f"/api/v1/companies/{cid}/faktura/utseende/eksempel?stil={style_name}&inline=1"
+        )
+        assert sample_nb.status_code == 200, sample_nb.text
+        assert sample_nb.headers["content-type"].startswith("application/pdf")
+        assert sample_nb.content.startswith(b"%PDF-1.4")
+        assert b"Stil Test AS" in sample_nb.content
+        if style_name == "klassisk":
+            assert b"/BaseFont /Times-Roman" in sample_nb.content
+
+    sample_en = client.get(
+        f"/api/v1/companies/{cid}/faktura/utseende/eksempel?stil=moderne&spraak=en"
+    )
+    assert sample_en.status_code == 200
+    assert b"Sample Customer AS" in sample_en.content
+
+    for logo_layout in ("side_by_side", "stacked", "compact_name", "none"):
+        sample_layout = client.get(
+            f"/api/v1/companies/{cid}/faktura/utseende/eksempel"
+            f"?stil=standard&logo_utforming={logo_layout}&inline=1"
+        )
+        assert sample_layout.status_code == 200, sample_layout.text
+        assert sample_layout.content.startswith(b"%PDF-1.4")
+
+    bad_layout = client.get(
+        f"/api/v1/companies/{cid}/faktura/utseende/eksempel?logo_utforming=bogus"
+    )
+    assert bad_layout.status_code == 422
+
+    bad_sample = client.get(f"/api/v1/companies/{cid}/faktura/utseende/eksempel?stil=neon")
+    assert bad_sample.status_code == 422
+
+
+def test_unik_non_pattern_kid_round_trip_and_uniqueness_at_issue(client: TestClient) -> None:
+    """New bank accounts default to 10-digit 'unik' KIDs and issue unique non-pattern references."""
+    session = register(client, "unik-kid@example.no", full_name="KID Eier")
+    org_id = session["memberships"][0]["organization_id"]
+    company = make_company(client, org_id, orgnr="910000047", name="Unik KID AS")
+    cid = company["id"]
+    acct0 = company["bank_accounts"][0]
+    bank_id = acct0["id"]
+    assert acct0["ocr_kid_format"] == "unik"
+    assert acct0["ocr_kid_length"] == 10
+    assert acct0["ocr_kid_modulus"] == "mod10"
+
+    # Length below 8 is refused for 'unik'.
+    too_short = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/bankkontoer/{bank_id}",
+        json={"ocr_enabled": True, "ocr_kid_format": "unik", "ocr_kid_length": 7},
+    )
+    assert too_short.status_code == 422
+
+    saved = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/bankkontoer/{bank_id}",
+        json={
+            "ocr_enabled": True,
+            "ocr_kid_format": "unik",
+            "ocr_kid_length": None,
+            "ocr_kid_modulus": "mod10",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    acct = saved.json()["bank_accounts"][0]
+    assert acct["ocr_kid_format"] == "unik"
+    assert acct["ocr_kid_length"] is None
+
+    # Next-number preview returns a valid 10-digit non-pattern sample KID.
+    preview = client.get(f"/api/v1/companies/{cid}/faktura/neste-nummer").json()
+    assert len(preview["payment_reference"]) == 10
+    assert not preview["payment_reference"].startswith("0")
+
+    # Issuing two invoices produces two distinct, valid 10-digit MOD10 KIDs.
+    d1 = create_draft(client, cid, payment_reference_auto=True)
+    d2 = create_draft(client, cid, payment_reference_auto=True)
+    i1 = issue(client, cid, d1["id"]).json()
+    i2 = issue(client, cid, d2["id"]).json()
+    k1, k2 = i1["payment_reference"], i2["payment_reference"]
+    assert k1 and k2 and k1 != k2
+    assert len(k1) == 10 and len(k2) == 10
+    assert not k1.startswith("0") and not k2.startswith("0")
+    from myntos.domain.faktura import kid as faktura_kid
+
+    assert faktura_kid.is_valid_for_modulus(k1, "mod10")
+    assert faktura_kid.is_valid_for_modulus(k2, "mod10")
+
+    # Explicit 12-digit fixed length also persists and generates 12-digit KIDs.
+    saved12 = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/bankkontoer/{bank_id}",
+        json={"ocr_kid_length": 12},
+    )
+    assert saved12.status_code == 200, saved12.text
+    i3 = issue(client, cid, create_draft(client, cid, payment_reference_auto=True)["id"]).json()
+    assert len(i3["payment_reference"]) == 12
+    assert faktura_kid.is_valid_for_modulus(i3["payment_reference"], "mod10")
+
+
+def test_draft_patch_clears_optional_fields_and_updates_preview_pdf(client: TestClient) -> None:
+    """Clearing draft fields on PATCH actually clears them and updates the preview PDF."""
+    session = register(client, "clear-fields@example.no", full_name="Utkast Eier")
+    org_id = session["memberships"][0]["organization_id"]
+    company = make_company(client, org_id, name="Utkast Test AS")
+    cid = company["id"]
+
+    draft = create_draft(
+        client,
+        cid,
+        currency_code="EUR",
+        exchange_rate="11.5000",
+        exchange_rate_date="2026-03-10",
+        delivery_date="2026-03-10",
+        delivery_place="TRONDHEIM",
+        due_date="2026-03-24",
+        buyer_reference="Ola Nordmann",
+        order_reference="PO-77",
+        note="Første merknad",
+    )
+    doc_id = draft["id"]
+
+    # Omitting optional keys on PATCH must leave existing values untouched.
+    untouched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/{doc_id}",
+        json={"note": "Andre merknad"},
+    )
+    assert untouched.status_code == 200, untouched.text
+    u_body = untouched.json()
+    assert u_body["delivery_date"] == "2026-03-10"
+    assert u_body["delivery_place"] == "TRONDHEIM"
+    assert u_body["due_date"] == "2026-03-24"
+    assert Decimal(u_body["exchange_rate"]) == Decimal("11.5000")
+    assert u_body["exchange_rate_date"] == "2026-03-10"
+
+    # Explicitly clearing dates, delivery_place, exchange_rate, references, note, and buyer_name
+    # updates the draft and the rendered draft preview PDF immediately.
+    cleared = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/{doc_id}",
+        json={
+            "buyer_name": "",
+            "buyer_orgnr": None,
+            "buyer_address_line": None,
+            "buyer_postal_code": None,
+            "buyer_city": None,
+            "buyer_country": "NO",
+            "issue_date": None,
+            "delivery_date": None,
+            "delivery_place": "",
+            "due_date": None,
+            "buyer_reference": "",
+            "order_reference": "",
+            "note": "",
+            "currency_code": "EUR",
+            "exchange_rate": None,
+            "exchange_rate_date": None,
+        },
+    )
+    assert cleared.status_code == 200, cleared.text
+    c_body = cleared.json()
+    assert c_body["buyer_name"] == ""
+    assert c_body["issue_date"] is None
+    assert c_body["delivery_date"] is None
+    assert c_body["delivery_place"] is None
+    assert c_body["due_date"] is None
+    assert c_body["buyer_reference"] is None
+    assert c_body["order_reference"] is None
+    assert c_body["note"] is None
+    assert c_body["exchange_rate"] is None
+    assert c_body["exchange_rate_date"] is None
+
+    pdf_bytes = client.get(f"/api/v1/companies/{cid}/faktura/{doc_id}/pdf").content
+    assert b"TRONDHEIM" not in pdf_bytes
+    assert b"Ola Nordmann" not in pdf_bytes
+    assert b"PO-77" not in pdf_bytes
+    assert b"11,5000" not in pdf_bytes
+    assert b"(Valutakurs)" in pdf_bytes
+    assert b"(Fakturadato)" in pdf_bytes
+    assert b"(utkast)" in pdf_bytes

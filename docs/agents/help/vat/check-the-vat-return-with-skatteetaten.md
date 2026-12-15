@@ -1,16 +1,18 @@
 ---
 title: Check the VAT return with Skatteetaten
-description: How a person has Skatteetaten check (kontrollere) the VAT return on the Mva-melding page in Myntos before sending it, what a note (merknad) is for, and how to read the answer. Use when someone asks how to check or validate the mva-melding, what «Kontroller hos Skatteetaten» does, or whether checking sends anything.
+description: How a person has Skatteetaten check (kontrollere) the VAT return on the Mva-melding page in Myntos without submitting it yet, what a note (merknad) is for, and how to read the answer. Use when someone asks how to check or validate the mva-melding, what «Kun kontroller hos Skatteetaten» does, or whether checking sends anything.
 pages: /mva/
 skill: myntos-mva
 ---
 
 # Check the VAT return with Skatteetaten
 
-Before a melding can be sent, Myntos has Skatteetaten check it. The check
-sends nothing in: Skatteetaten only says whether it would accept the melding,
-and Myntos keeps exactly what was checked. Only that checked melding can then
-be sent.
+Before a melding is filed, Myntos always has Skatteetaten check it. To run a
+dry-run check without submitting anything, press «Kun kontroller hos
+Skatteetaten»: Skatteetaten says whether it would accept the melding, and
+Myntos keeps that checked version so you can review the response before
+deciding. (If you want to validate and submit right away when there are zero
+discrepancies, use «Kontroller og send mva-meldingen (…)» instead.)
 
 ## They might ask
 
@@ -35,10 +37,10 @@ be sent.
 1. Open `https://myntos.no/mva/` and click «Se meldingen» on the termin.
 2. Optional: write in «Merknad til Skatteetaten (valgfritt)». Only when a
    figure needs explaining; the check says so when it wants one.
-3. Press «Kontroller hos Skatteetaten». The page says «Sender meldingen til
+3. Press «Kun kontroller hos Skatteetaten». The page says «Sender meldingen til
    kontroll …». Without a login, it says «Du logger inn med ID-porten først,
-   og kontrollen fortsetter når du er tilbake.» under the button, and the
-   press goes to ID-porten first.
+   og handlingen fortsetter automatisk når du er tilbake.» under the buttons,
+   and the press goes to ID-porten first.
 4. A box «Send inn» appears with Skatteetaten's answer:
    - «Skatteetaten fant ingenting å utsette på meldingen.»: it can be sent.
    - «Skatteetaten sier «avvikende skattemelding». Meldingen kan sendes, men

@@ -1,7 +1,7 @@
 ---
 title: Book an owner outlay, private withdrawal, or private deposit (AS vs. ENK)
-description: How to book business expenses paid privately by the owner (2915/2055), private withdrawals (2060 in ENK), and private capital deposits in Myntos, and why AS owners cannot take informal private withdrawals. Use when someone asks how to book privat utlegg, privatuttak, or privat innskudd.
-pages: /kontantstrom/ /manuelt-bilag/ /private-uttak/
+description: How to book business expenses paid privately by the owner (2910/2915 in AS, 2060/2050 in ENK), private withdrawals (2060 in ENK), and private capital deposits in Myntos, and why AS owners cannot take informal private withdrawals. Use when someone asks how to book privat utlegg, privatuttak, or privat innskudd.
+pages: /kontantstrom/ /manuelt-bilag/ /mva-justeringer/
 skill: myntos-kontantstrom
 ---
 
@@ -25,12 +25,14 @@ loan rules under aksjeloven § 8-7).
 
 - **ENK:** Transfers between your personal bank account and business bank
   account are never income or expenses; they go directly against equity
-  (`2060 Privatuttak` / `2055 Innskudd kontanter`).
+  (`2060 Privatkonto` / `2050 Annen egenkapital`, or `2055` if migrated from
+  another chart of accounts and active on `/kontoplan/`).
 - **AS:** You cannot withdraw money freely as «privatuttak». Payouts to an AS
   owner must be **salary** (`/lonn/`), **dividend** (`/laan/#utbytte`), or
-  **reimbursement of documented outlays** (`2915` / `2930`). Informal
-  withdrawals from an AS are treated as taxable shareholder loans
-  (skatteloven § 10-11).
+  **reimbursement of documented outlays** (`2910` Gjeld til ansatte / `2915`
+  Kortsiktig gjeld til eiere og styremedlemmer; note `2930` is `Skyldig lønn`
+  for payroll, not outlays). Informal withdrawals from an AS are treated as
+  taxable shareholder loans (skatteloven § 10-11).
 
 ## Steps
 
@@ -40,13 +42,15 @@ loan rules under aksjeloven § 8-7).
   1. Either submit the receipt on «Reise og utlegg» (`/reise/`) if you are on
      payroll, OR book it via «Betaling» (`/kontantstrom/`) / «Manuelt bilag»
      (`/manuelt-bilag/`): Debit the expense account (plus any deductible input
-     VAT) / Credit **`2915` Gjeld til ansatte og eiere** (or `2930` / `2255`).
+     VAT) / Credit **`2915` Kortsiktig gjeld til eiere og styremedlemmer** (or
+     `2910` Gjeld til ansatte / `2255` Gjeld til eiere).
   2. When the AS transfers the exact amount from bank (`1920`) back to your
-     personal account, book Debit `2915` / Credit `1920` (no VAT).
+     personal account, book Debit `2915` (or `2910`) / Credit `1920` (no VAT).
 - **In an ENK:**
   1. Book the receipt on «Betaling» (`/kontantstrom/`) or «Manuelt bilag»
      (`/manuelt-bilag/`): Debit the expense account (plus deductible VAT if
-     VAT-registered) / Credit **`2055` Innskudd kontanter / privat innskudd**.
+     VAT-registered) / Credit **`2060` Privatkonto** (or **`2050` Annen
+     egenkapital**; companies that added `2055` on `/kontoplan/` may use `2055`).
   2. Attach the original receipt so the business deduction and VAT are
      documented.
 
@@ -54,19 +58,24 @@ loan rules under aksjeloven § 8-7).
 
 1. Open «Betaling» (`https://myntos.no/kontantstrom/`).
 2. For money transferred **from** the ENK bank account to your personal account:
-   book Debit **`2060` Privatuttak** / Credit `1920 Bankinnskudd` (0 % VAT).
-3. For personal money deposited **into** the ENK bank account: book Debit `1920
-   Bankinnskudd` / Credit **`2055` Innskudd kontanter** (0 % VAT).
+   choose «Privatuttak», which books Debit **`2060` Privatkonto** / Credit
+   `1920 Bankinnskudd` (0 % VAT).
+3. For personal money deposited **into** the ENK bank account: choose «Innskudd
+   fra eier», which books Debit `1920 Bankinnskudd` / Credit **`2050` Annen
+   egenkapital** (or `2060 Privatkonto`, 0 % VAT).
 4. If you take **goods or services** out of the business for private use (for
    example inventory or private use of a company asset where VAT was deducted),
-   use «Private uttak» (`/private-uttak/`) so VAT is calculated correctly.
+   calculate withdrawal VAT under «Mva-justeringer» (`/mva-justeringer/`, or
+   «Private uttak» on `/private-uttak/` for farms with landbruk enabled).
 
 ### 3. Accidental private purchase on an AS company card
 
 1. Do **not** expense the private purchase on a `6xxx`/`7xxx` account and do
    **not** claim VAT.
-2. Book the card transaction as Debit **`1579` / `2915` Mellomværende eier /
-   ansatt** / Credit `1920` (0 % VAT).
+2. Book the card transaction as Debit **`1570` Andre kortsiktige fordringer** (or
+   **`2915` Kortsiktig gjeld til eiere og styremedlemmer** if offsetting an
+   existing credit balance; do not use `1579`, which is `Krav på refusjon fra
+   NAV`) / Credit `1920` (0 % VAT).
 3. Pay the exact amount back immediately from your personal bank account to the
    AS bank account and book Debit `1920` / Credit the same clearing account so
    the balance returns to `0,00 kr`.
@@ -76,7 +85,7 @@ loan rules under aksjeloven § 8-7).
 | What they see | Why | What to do |
 | --- | --- | --- |
 | Account `2060` shows a large debit balance at year-end in an ENK | Normal: `2060` accumulates all private withdrawals during the year | `2060` is closed automatically against `2050 Annen egenkapital` when you run «Årsavslutning» (`/arsavslutning/`) |
-| Owner left a positive receivable (company owed by owner) on `1579`/`2915` in an AS | An unpaid debt from a personal shareholder to an AS triggers dividend taxation as a shareholder loan | Repay the exact amount back to the AS bank account promptly (or settle it against an approved salary/expense reimbursement) |
+| Owner left a positive receivable (company owed by owner) on `1570`/`2915` in an AS | An unpaid debt from a personal shareholder to an AS triggers dividend taxation as a shareholder loan | Repay the exact amount back to the AS bank account promptly (or settle it against an approved salary/expense reimbursement) |
 
 ## Good to know
 

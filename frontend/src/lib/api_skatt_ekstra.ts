@@ -67,15 +67,71 @@ export interface CustomsImportRow {
   vat_amount_nok: string | null;
 }
 
+export type CustomsImportRowResult = CustomsImportRow;
+
 export interface CustomsImportResponse {
   company_id: number;
-  source_format: 'xml' | 'csv';
+  source_format: 'xml' | 'csv' | 'zip';
   dry_run: boolean;
   total_rows: number;
   imported_count: number;
   skipped_count: number;
   error_count: number;
   rows: CustomsImportRow[];
+}
+
+export type AltinnCustomsStatusCode =
+  | 'klar'
+  | 'mangler_orgnr'
+  | 'ikke_konfigurert'
+  | 'mangler_systembruker'
+  | 'mangler_ressurs';
+
+export interface AltinnCustomsStatus {
+  company_id: number;
+  available: boolean;
+  status: AltinnCustomsStatusCode;
+  status_message: string;
+  resource_id: string;
+  altinn_inbox_url: string;
+}
+
+export interface AltinnCustomsPullPayload {
+  year?: number | null;
+  from_date?: string | null;
+  to_date?: string | null;
+  default_mva_code?: string;
+  dry_run?: boolean;
+}
+
+export interface AltinnCustomsCorrespondenceSummary {
+  correspondence_id: string;
+  published_at: string | null;
+  title: string;
+  attachment_names: string[];
+  imported_count: number;
+  skipped_count: number;
+  error_count: number;
+  note: string | null;
+}
+
+export interface AltinnCustomsPullResponse {
+  company_id: number;
+  available: boolean;
+  status: string;
+  status_message: string;
+  dry_run: boolean;
+  from_date: string;
+  to_date: string;
+  correspondences_found: number;
+  correspondences_checked: number;
+  correspondences: AltinnCustomsCorrespondenceSummary[];
+  total_rows: number;
+  imported_count: number;
+  skipped_count: number;
+  error_count: number;
+  rows: CustomsImportRowResult[];
+  altinn_inbox_url: string;
 }
 
 export function listCustomsDeclarations(
@@ -112,6 +168,21 @@ export function importCustomsFile(
   return request<CustomsImportResponse>(
     `/api/v1/companies/${companyId}/utvidet/toll/importer${query ? `?${query}` : ''}`,
     { method: 'POST', body: form },
+  );
+}
+
+export function getAltinnCustomsStatus(companyId: number): Promise<AltinnCustomsStatus> {
+  return request<AltinnCustomsStatus>(`/api/v1/companies/${companyId}/utvidet/toll/altinn-status`);
+}
+
+export function pullCustomsFromAltinn(
+  companyId: number,
+  payload: AltinnCustomsPullPayload = {},
+): Promise<AltinnCustomsPullResponse> {
+  return json<AltinnCustomsPullResponse>(
+    `/api/v1/companies/${companyId}/utvidet/toll/hent-fra-altinn`,
+    'POST',
+    payload,
   );
 }
 

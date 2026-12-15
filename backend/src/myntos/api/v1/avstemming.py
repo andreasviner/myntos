@@ -25,11 +25,11 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -38,6 +38,7 @@ from myntos.api.deps import (
     CurrentCompany,
     CurrentUser,
     DbSession,
+    can_see_psd2,
     key_post,
 )
 from myntos.api.files import file_response
@@ -104,6 +105,27 @@ class SkatteetatenSummaryResponse(BaseModel):
     krav_antall: int
 
 
+class Psd2AccountReconciliationResponse(BaseModel):
+    connected_account_id: int
+    name: str | None
+    account: str | None
+    currency: str
+    booked_balance: Decimal | None
+    available_balance: Decimal | None
+    balance_fetched_at: datetime | None
+    last_synced_at: datetime | None
+    consent_status: str
+
+
+class BankPsd2SummaryResponse(BaseModel):
+    psd2_connected_count: int = 0
+    psd2_booked_total: Decimal | None = None
+    psd2_available_total: Decimal | None = None
+    psd2_last_synced_at: datetime | None = None
+    psd2_expiring_consents: int = 0
+    psd2_accounts: list[Psd2AccountReconciliationResponse] = []
+
+
 class ReconciliationReportResponse(BaseModel):
     company_id: int
     year: int
@@ -111,6 +133,7 @@ class ReconciliationReportResponse(BaseModel):
     organisation_form: str | None
     summary: ReconciliationSummaryResponse
     checks: list[ReconciliationCheckResponse]
+    bank: BankPsd2SummaryResponse
     tax_balances: TaxBalancesResponse
     skatteetaten: SkatteetatenSummaryResponse | None = None
 
@@ -263,6 +286,27 @@ def _report_response(report: ReconciliationReport) -> ReconciliationReportRespon
             account_2540_advance_tax=report.tax_balances.account_2540_advance_tax,
             net_payable=report.tax_balances.net_payable,
         ),
+        bank=BankPsd2SummaryResponse(
+            psd2_connected_count=report.bank_details.psd2_connected_count,
+            psd2_booked_total=report.bank_details.psd2_booked_total,
+            psd2_available_total=report.bank_details.psd2_available_total,
+            psd2_last_synced_at=report.bank_details.psd2_last_synced_at,
+            psd2_expiring_consents=report.bank_details.psd2_expiring_consents,
+            psd2_accounts=[
+                Psd2AccountReconciliationResponse(
+                    connected_account_id=acct.connected_account_id,
+                    name=acct.name,
+                    account=acct.account,
+                    currency=acct.currency,
+                    booked_balance=acct.booked_balance,
+                    available_balance=acct.available_balance,
+                    balance_fetched_at=acct.balance_fetched_at,
+                    last_synced_at=acct.last_synced_at,
+                    consent_status=acct.consent_status,
+                )
+                for acct in report.bank_details.psd2_accounts
+            ],
+        ),
         skatteetaten=skatteetaten_resp,
     )
 
@@ -346,6 +390,7 @@ def _skatteoppgjor_response(
 
 @router.get("/companies/{company_id}/avstemming", openapi_extra=KEY_READ)
 async def get_reconciliation(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     aar: _YearQuery = None,
@@ -358,7 +403,9 @@ async def get_reconciliation(
     ``31.12.<aar>`` for past years or today for the current year) across:
 
     1. **Bank (1920)** vs. the latest imported camt.053 bank statement closing
-       balance plus unmatched bank lines.
+       balance plus unmatched bank lines, enriched additively with live PSD2
+       bank balances, sync timestamps, and expiring-consent alerts in ``bank``
+       when PSD2 bank connections are active.
     2. **Kundereskontro (1500)** vs. open customer receivables.
     3. **Leverandørreskontro (2400)** vs. open supplier payables.
     4. **Merverdiavgift (2700/2710/2711/2740)** vs. filed MVA-meldinger and
@@ -383,6 +430,7 @@ async def get_reconciliation(
         year=year,
         as_of=dato,
         include_skatteetaten=fra_skatteetaten,
+        include_psd2=can_see_psd2(request, context),
     )
     return _report_response(report)
 
@@ -393,6 +441,7 @@ async def get_reconciliation(
     openapi_extra=KEY_READ,
 )
 async def download_reconciliation_zip(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     aar: _YearQuery = None,
@@ -409,6 +458,9 @@ async def download_reconciliation_zip(
     - ``leverandorer-apne.csv`` (open supplier items reconciling to 2400)
     - ``skatt-og-mva.csv`` (VAT clearing accounts, MVA terms, payroll/feriepenger,
       and tax accounts 2500/2540)
+    - ``psd2-bankstatus.csv`` (included automatically when active PSD2 bank
+      accounts are connected, listing balances, sync timestamps, and consent
+      status per account)
     - ``manifest.json`` (metadata and SHA-256 checksums for every file)
 
     Read-only; open to every role with ``ledger:read``, including ``revisor``
@@ -423,6 +475,7 @@ async def download_reconciliation_zip(
         year=year,
         as_of=dato,
         include_skatteetaten=fra_skatteetaten,
+        include_psd2=can_see_psd2(request, context),
     )
     pkg = avstemming_export.build_reconciliation_zip(report, context.company)
     return file_response(

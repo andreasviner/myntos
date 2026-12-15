@@ -6,11 +6,14 @@ file is read, checked to add up, archived whole, and each of its lines is set
 beside the vouchers already posted, so every movement of money is either
 explained by an entry in the books or visibly not.
 
-Code: `backend/src/myntos/domain/bank/` (`camt.py` the parser, `matching.py`
+Code: `backend/src/myntos/domain/bank/` (`camt.py` the camt.053 parser,
+`csv_import.py` the Norwegian/international bank CSV parser, `matching.py`
 the ranking, `rules.py` per-company bank rules, `multi_match.py` 1-to-many
 invoice settlement, `service.py` the database and composite splits),
 `api/v1/bank.py`, `/bank/` in the frontend. Built 2026-10-09; bank rules,
-1-to-many invoice settlement and bank-line-to-composite split added 2026-11-29.
+1-to-many invoice settlement and bank-line-to-composite split added 2026-11-29;
+CSV bank statement preview/import, `has_verified_balance`, and automatic
+stale-aware PSD2 statement fetching on `/bank/` added 2026-12-13.
 
 ## The format
 
@@ -228,18 +231,68 @@ direction, and exact `Decimal` sum equality to the øre. Sets
 removes all multi-voucher links and frees the vouchers again. `GET .../bank/uavstemte-bilag`
 lists available standing unmatched bank vouchers.
 
+**Bank-first Mottatt matching & atomic booking (`domain/bank/matching.py`,
+`domain/bank/service.py`, since 2026-12-14).** Unmatched bank lines also score
+and rank unhandled (`status=ny`) incoming EHF documents
+(`incoming_ehf_suggestions`: KID, exact NOK gross amount respecting
+`faktura` → `ut` / `kreditnota` → `inn`, invoice number, seller name overlap,
+date proximity) and unhandled Mottatt e-mail / directly uploaded receipts
+(`incoming_mail_suggestions`: deterministic local `hint_*` KID/amount/invoice
+number/date plus sender/subject/filename word overlap and `received_at`
+proximity). Three atomic booking routes reconcile a bank line and archive
+documentation in one transaction (each using the line's exact `booking_date`,
+`amount`, `direction`, and mapped GL payment account):
+- `POST .../bank/linjer/{line_id}/ehf/{incoming_id}` locks both rows
+  `FOR UPDATE`, posts the voucher, matches/creates the supplier, archives the
+  EHF PDF(s), marks the EHF `bokfort`, and links the bank line `opprettet`.
+- `POST .../bank/linjer/{line_id}/mottak/{mail_id}` locks both rows
+  `FOR UPDATE`, posts the voucher, copies the Mottatt file into the bilag
+  archive, marks the Mottatt row `bokfort`, and links the bank line `opprettet`.
+- `POST .../bank/linjer/{line_id}/bilag-med-vedlegg` accepts `multipart/form-data`
+  with 1-10 receipt files, validates all magic bytes before posting, books the
+  voucher, archives every attachment, and reconciles the line atomically.
+
 ## Related & follow-ups
 
 - **PSD2 / Open Banking (ZTL Payment V2):** live company onboarding, BankID
-  consents (90/180 days), real-time balances, booked AIS transaction sync into
-  `BankStatement` / `BankStatementLine` using the exact same `camt.dedup_keys`
-  deduplication, plus direct domestic, basket, payroll, and cross-border FX
-  payments are documented in [`docs/integrations/ztl.md`](./ztl.md).
+  consents (90/180 days), real-time balances, instant initial AIS sync on
+  consent activation, booked AIS transaction sync into `BankStatement` /
+  `BankStatementLine` using the exact same `camt.dedup_keys` deduplication,
+  automatic exact KID + exact amount NOK settlement of unambiguous open
+  customer (`1500`) and supplier (`2400`) invoices during AIS sync
+  (`auto_settle_exact_kid_matches`), and direct domestic, basket, payroll, and
+  cross-border FX payments are documented in [`docs/integrations/ztl.md`](./ztl.md).
 - **Foreign-currency statements & multi-account GL mapping:** foreign-currency
   `camt.053` statements (converted via Norges Bank rates), per-account GL
   mappings (`1920`, `1921`, `1925`, `2390`), account-to-GL reconciliation, and
   many-to-one voucher-to-bank-line splits are implemented in
   `domain/bank/payments.py` and `api/v1/bank_payments.py`.
-- **Automated background AIS polling:** currently AIS sync runs on demand via
-  the UI («Synkroniser fra bank (PSD2)») or API (`POST .../synkroniser`);
-  scheduled nightly sync per active consent can be layered on top later.
+- **CSV bank statement import (`domain/bank/csv_import.py`, migration
+  `l2b3c4d5e632`, since 2026-12-13):** supports DNB, SpareBank 1, Nordea,
+  Sbanken, Handelsbanken, Folio, Danske Bank, Bulder, Revolut, Wise, and
+  generic bank CSVs through a two-step preview (`POST .../bank/kontoutskrifter/forhandsvis-csv`,
+  `KEY_PREVIEW`) and confirm (`POST .../bank/kontoutskrifter/csv`, `key_post`)
+  flow with auto-detected dialects, optional column-mapping overrides,
+  cross-source overlap skipping (`skip_existing_matches=true` matches existing
+  `camt.053`/PSD2 lines by `(booking_date, direction, amount)` multiset so
+  switching formats never duplicates lines), and byte-for-byte `text/csv`
+  archiving (`camt_version="csv-v1"`). `BankStatement.has_verified_balance`
+  is `True` only when the CSV includes a running `Saldo` column that verifies
+  row-by-row to the exact øre; balance-less CSVs store `has_verified_balance=False`
+  so `/avstemming/` and bank-to-GL reconciliation never compare ledger `1920`
+  against a fabricated `0.00` closing balance while still surfacing every
+  unmatched CSV bank line.
+- **Automated background & on-visit PSD2 AIS fetching:** implemented in
+  `integrations/ztl_sync.py` (running hourly inside the FastAPI lifespan loop,
+  auto-linking unlinked connected accounts whose BBAN/IBAN matches a registered
+  `CompanyBankAccount`, with manual trigger via
+  `python -m myntos.integrations.ztl_sync sweep`) and automatically on `/bank/`
+  load via `POST .../betalinger/bankkobling/synkroniser-alle` with
+  `only_if_stale_minutes=15` (interactive PSU-present incremental sync with a
+  15-minute per-company `sessionStorage` cooldown). Respects each consent's
+  `auto_sync_enabled` flag, runs background syncs on Oslo wall-clock slots
+  (`ZTL_AUTO_SYNC_TIMES_OSLO`, default `00:15,12:15` with
+  `ZTL_AUTO_SYNC_MAX_PER_DAY=2`, staying safely within PSD2 RTS Art. 36(5)'s
+  4/24h limit), and passes `psu=None` without spoofing PSU headers. On-demand
+  sync remains available via «Synkroniser alle kontoer» / «Synkroniser fra bank
+  (PSD2)» and `POST .../synkroniser`.

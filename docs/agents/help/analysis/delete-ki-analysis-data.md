@@ -31,7 +31,7 @@ archive is changed or deleted.**
 - Role: **«Eier»** or **«Administrator»** (requires company management access).
   A person with «Medlem» or «Leser» does not see the «Lagrede KI-analyser» card.
 - If they do not want Myntos to re-read vouchers the next time someone opens
-  «Analyse», switch KI off first under «Innstillinger» → «KI i Myntos»
+  «Analyse», switch KI off first under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos»
   (`https://myntos.no/organisasjon/#ki`):
   [Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md).
 
@@ -52,7 +52,7 @@ archive is changed or deleted.**
 | --- | --- | --- |
 | The «Lagrede KI-analyser» card is not on the page | Their role is «Medlem» or «Leser» | Ask an «Eier» or «Administrator» of the company to delete the KI analyses |
 | «Det var ingen lagrede KI-analyser å slette.» | There were no stored KI analysis rows for this company | Nothing more to do |
-| Bilag are read again after deleting | KI is still switched on for the company | Switch KI off under «Innstillinger» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) before or after deleting |
+| Bilag are read again after deleting | KI is still switched on for the company | Switch KI off under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) before or after deleting |
 
 ## Good to know
 

@@ -7,9 +7,12 @@
    into a feedback box is whatever is on their screen, which in an accounting
    program is often somebody's books.
 2. :func:`feedback_reply` sends **only the operator's own reply** to a sender
-   who voluntarily supplied a ``contact_email`` when submitting feedback. It
-   never quotes the sender's original submission text, so no accounting data
-   ever travels via outbound mail.
+   who voluntarily supplied a ``contact_email`` when submitting feedback, from
+   the brand's contact mailbox rather than the no-reply one, because it is a
+   person writing and an answer should reach a person. It never quotes the
+   sender's original submission text, so no accounting data ever travels via
+   outbound mail. Both ``triage reply`` and the thank-you sent from ``/drift/``
+   use it.
 """
 
 from __future__ import annotations
@@ -105,15 +108,21 @@ def feedback_reply(
     width = brand.logo_width()
     btn = brand.button_color()
     reply_to = brand.contact_email()
+    review_url = brand.trustpilot_url()
     kind_noun = _KIND_NOUNS[kind]
     date_part = f", sendt {_format_oslo_date(created_at)}" if created_at is not None else ""
-    intro = (
-        f"Du har fått svar på tilbakemeldingen din til {product} "
-        f"(#{number}, {kind_noun}{date_part}):"
-    )
+    # The subject already thanks them, and the operator's own text usually does
+    # too, so the intro only says which item this is about.
+    intro = f"Dette gjelder tilbakemeldingen din til {product} (#{number}, {kind_noun}{date_part}):"
     follow_up = (
         f"Har du oppfølgingsspørsmål, kan du svare direkte på denne e-posten "
         f"eller skrive til {reply_to}."
+    )
+    review_text = (
+        f"\nVil du dele erfaringen din? En kort vurdering av {product} på Trustpilot "
+        f"hjelper andre bedrifter som ser etter regnskapsprogram:\n{review_url}\n"
+        if review_url
+        else ""
     )
     cleaned_reply = reply.strip()
     text = f"""Hei,
@@ -123,7 +132,7 @@ def feedback_reply(
 {cleaned_reply}
 
 {follow_up}
-
+{review_text}
 Hilsen {product}
 """
 
@@ -132,6 +141,16 @@ Hilsen {product}
         f'<p style="margin:0 0 14px;font-size:0.95rem;line-height:1.6;color:{ink};">'
         f"{'<br />'.join(html.escape(line) for line in para.splitlines())}</p>"
         for para in paragraphs
+    )
+    review_html = (
+        f'      <p style="margin:0 0 14px;font-size:0.88rem;color:{_QUIET};">\n'
+        f"        Vil du dele erfaringen din? En kort\n"
+        f'        <a href="{html.escape(review_url, quote=True)}" style="color:{btn};">'
+        f"vurdering av {html.escape(product)} på Trustpilot</a>\n"
+        f"        hjelper andre bedrifter som ser etter regnskapsprogram.\n"
+        f"      </p>\n"
+        if review_url
+        else ""
     )
     html_body = f"""<!doctype html>
 <html lang="nb">
@@ -158,15 +177,15 @@ Hilsen {product}
       </table>
       <p style="margin:0 0 8px;font-size:0.95rem;color:{_QUIET};">Hei,</p>
       <p style="margin:0 0 18px;font-size:0.95rem;color:{_QUIET};">{html.escape(intro)}</p>
-      <div style="margin:0 0 20px;padding:16px 18px;background:#f8f9f8;
-                  border-left:3px solid {btn};border-radius:6px;">
+      <div style="margin:0 0 20px;padding:16px 18px;background:#f6f9f8;
+                  border:1px solid #dfe8e4;border-radius:8px;">
         {reply_html}
       </div>
       <p style="margin:0 0 14px;font-size:0.88rem;color:{_QUIET};">
         Har du oppfølgingsspørsmål, kan du svare direkte på denne e-posten eller skrive til
         <a href="mailto:{reply_to}" style="color:{btn};">{reply_to}</a>.
       </p>
-      <p style="margin:14px 0 0;padding-top:14px;border-top:1px solid {_RULE};
+{review_html}      <p style="margin:14px 0 0;padding-top:14px;border-top:1px solid {_RULE};
                 font-size:0.85rem;color:{_FAINT};">
         Hilsen {html.escape(product)}
       </p>
@@ -176,7 +195,8 @@ Hilsen {product}
 """
     return Mail(
         to=to,
-        subject=f"Svar på tilbakemeldingen din til {product} (#{number})",
+        from_address=reply_to,
+        subject=f"Takk for tilbakemeldingen din til {product} (#{number})",
         text=text,
         html=html_body,
         reply_to=reply_to,

@@ -1057,6 +1057,8 @@ const EXACT: Record<string, string> = {
   'Confirm your e-mail address': 'Confirm your email address',
   'Move to Myntos from DNB Regnskap, SpareBank 1, Visma or another program':
     'Move to Myntos from DNB Regnskap, SpareBank 1, Visma, or another program',
+  'Keep agreements and other documents in the document archive':
+    'Keep agreements and other documents in the document archive',
   'Manage association members, gifts and momskompensasjon':
     'Manage association members, gifts, and VAT compensation (momskompensasjon)',
   'Manage contracts, leases and HMS checklists':
@@ -1137,9 +1139,11 @@ const EXACT: Record<string, string> = {
   'Switch from BankID to e-mail and password': 'Switch from BankID to email and password',
 
   // --- Help article titles already authored in clean English (explicit identity entries) ---
+  'Adjust feriepenger accruals for the year': 'Adjust feriepenger accruals for the year',
   'Change language between Norwegian and English':
     'Change language between Norwegian and English',
   'Change the date of an issued invoice': 'Change the date of an issued invoice',
+  'Change the due date of an unpaid invoice': 'Change the due date of an unpaid invoice',
   'Change the first financial year': 'Change the first financial year',
   'Copy an existing invoice as a template': 'Copy an existing invoice as a template',
   'Fetch or enter an employee tax card (skattekort) and voluntary extra withholding':
@@ -1293,15 +1297,20 @@ const EXACT: Record<string, string> = {
   'Manage CRM contacts and sales pipeline': 'Manage CRM contacts and sales pipeline',
   'Rename a customer or supplier': 'Rename a customer or supplier',
   'See your customers and suppliers': 'See your customers and suppliers',
+  'Connect your bank with Open Banking (PSD2)': 'Connect your bank with Open Banking (PSD2)',
   'Download an imported bank statement': 'Download an imported bank statement',
   'Export an ISO 20022 pain.001 payment file': 'Export an ISO 20022 pain.001 payment file',
   'Get a camt.053 file from the bank': 'Get a camt.053 file from the bank',
+  'Get a camt.053 or CSV file from the bank': 'Get a camt.053 or CSV file from the bank',
   'Handle an invoice payment in the bank': 'Handle an invoice payment in the bank',
   'Import a bank statement': 'Import a bank statement',
   'Import OCR Giro and camt.054 KID payments': 'Import OCR Giro and camt.054 KID payments',
+  'Set up an OCR agreement (KID) with your bank':
+    'Set up an OCR agreement (KID) with your bank',
   'Match a bank line to a voucher': 'Match a bank line to a voucher',
   'Match one bank line to multiple invoices': 'Match one bank line to multiple invoices',
   'Pay a supplier invoice from a bank line': 'Pay a supplier invoice from a bank line',
+  'Pay bills, payroll, VAT and taxes via PSD2': 'Pay bills, payroll, VAT and taxes via PSD2',
   'Post a voucher for a bank line': 'Post a voucher for a bank line',
   'Remove a bank match': 'Remove a bank match',
   'Set up bank rules and confirm posting suggestions':
@@ -1338,6 +1347,8 @@ const EXACT: Record<string, string> = {
   'Understand the VAT settlement voucher': 'Understand the VAT settlement voucher',
   'Book a loan drawdown, instalments, and interest':
     'Book a loan drawdown, instalments, and interest',
+  'Book a loan drawdown, expansions, repayments, and interest':
+    'Book a loan drawdown, expansions, repayments, and interest',
   'Book advance tax (forskuddsskatt) and final tax settlement (skatteoppgjør)':
     'Book advance tax (forskuddsskatt) and final tax settlement (skatteoppgjør)',
   'Bring the documents behind the vouchers over from Tripletex':
@@ -1465,6 +1476,8 @@ const EXACT: Record<string, string> = {
   'Add another company': 'Add another company',
   "Change someone's role": "Change someone's role",
   'Change the main account': 'Change the main account',
+  'Confirm the company (ID-porten or Altinn system user)':
+    'Confirm the company (ID-porten or Altinn system user)',
   'Confirm the company with ID-porten': 'Confirm the company with ID-porten',
   'Correct a bank account number': 'Correct a bank account number',
   'Correct the organisation number': 'Correct the organisation number',

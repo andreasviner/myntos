@@ -8,6 +8,7 @@ the exact HTTP status code (404 / 409 / 422) and machine-readable snake_case
 
 from __future__ import annotations
 
+from myntos.domain.altinn.errors import DialogportenRemoteError
 from myntos.domain.anlegg.errors import FixedAssetNotFoundError
 from myntos.domain.ledger.errors import (
     AlreadyReversedError,
@@ -35,6 +36,10 @@ class CustomsDeclarationStateError(SkattEkstraError, AlreadyReversedError):
 
 class InvalidCustomsDeclarationError(SkattEkstraError, InvalidAmountError):
     """Customs declaration data or Tolletaten XML/CSV input is invalid."""
+
+
+class CustomsAltinnRemoteError(SkattEkstraError, DialogportenRemoteError):
+    """Altinn 3 Correspondence API or Maskinporten could not complete the Tolletaten lookup."""
 
 
 class InvalidProportionalVatError(SkattEkstraError, InvalidAmountError):

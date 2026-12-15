@@ -72,11 +72,16 @@ from myntos.domain.ledger.cashflow import (
     requires_bilag as cashflow_requires_bilag,
 )
 from myntos.domain.ledger.chart import (
+    ADVANCE_TAX_ACCOUNT,
+    AGA_PAYABLE_ACCOUNT,
     CREDIT_CARD_ACCOUNT,
+    DIVIDEND_PAYABLE_ACCOUNT,
     LANDBRUK_ACCOUNTS,
     NO_VAT_CODE,
+    SALARY_PAYABLE_ACCOUNT,
     STANDARD_TAX_CODES,
     TAX_CODES_BY_CODE,
+    TAX_PAYABLE_ACCOUNT,
     SeedTaxCode,
 )
 from myntos.domain.ledger.errors import InvalidCashFlowImportError, LedgerError
@@ -319,7 +324,11 @@ _EN_BASE_CATEGORY_LABELS: dict[str, str] = {
     "avdrag_lan": "Loan repayment",
     "kredittkort_oppgjor": "Credit card bill payment",
     "mva_oppgjor": "VAT payment to Skatteetaten",
+    "lonn_utbetaling": "Net salary paid (payable)",
     "forskuddstrekk": "Withholding tax paid",
+    "arbeidsgiveravgift_oppgjor": "Employer national insurance paid (payable)",
+    "forskuddsskatt": "Advance corporate tax",
+    "skatt_oppgjor": "Corporate tax settlement / payable tax",
     "annen_kostnad": "Other operating expenses",
     "privatuttak": "Owner withdrawal",
     # Farming add-on (landbruk)
@@ -465,6 +474,13 @@ _CATEGORY_ALIASES: dict[str, str] = {
     "lonn": "lonn",
     "salary": "lonn",
     "payroll": "lonn",
+    "nettolonn": "lonn_utbetaling",
+    "utbetalt lonn": "lonn_utbetaling",
+    "utbetalt skyldig nettolonn": "lonn_utbetaling",
+    "lonnsutbetaling": "lonn_utbetaling",
+    "net salary": "lonn_utbetaling",
+    "salary payout": "lonn_utbetaling",
+    "salary payment": "lonn_utbetaling",
     "uttak": "privatuttak",
     "privat": "privatuttak",
     "withdrawal": "privatuttak",
@@ -475,6 +491,17 @@ _CATEGORY_ALIASES: dict[str, str] = {
     "other expenses": "annen_kostnad",
     "mva": "mva_oppgjor",
     "vat payment": "mva_oppgjor",
+    "skyldig arbeidsgiveravgift": "arbeidsgiveravgift_oppgjor",
+    "innbetalt skyldig arbeidsgiveravgift": "arbeidsgiveravgift_oppgjor",
+    "aga payment": "arbeidsgiveravgift_oppgjor",
+    "employer tax payment": "arbeidsgiveravgift_oppgjor",
+    "forskuddsskatt": "forskuddsskatt",
+    "advance tax": "forskuddsskatt",
+    "restskatt": "skatt_oppgjor",
+    "betalbar skatt": "skatt_oppgjor",
+    "selskapsskatt": "skatt_oppgjor",
+    "corporate tax": "skatt_oppgjor",
+    "tax settlement": "skatt_oppgjor",
     "kredittkort": "kredittkort_oppgjor",
     "betaling av kredittkort": "kredittkort_oppgjor",
     "kredittkortregning": "kredittkort_oppgjor",
@@ -577,9 +604,17 @@ async def _company_active_catalogue(
     account_types: dict[str, AccountType] = {
         acct.account_number: acct.account_type for acct in all_accounts if acct.is_active
     }
-    if CREDIT_CARD_ACCOUNT not in known:
-        active_by_number[CREDIT_CARD_ACCOUNT] = None
-        account_types[CREDIT_CARD_ACCOUNT] = AccountType.GJELD
+    for auto_seeded_liability in (
+        CREDIT_CARD_ACCOUNT,
+        TAX_PAYABLE_ACCOUNT,
+        ADVANCE_TAX_ACCOUNT,
+        AGA_PAYABLE_ACCOUNT,
+        DIVIDEND_PAYABLE_ACCOUNT,
+        SALARY_PAYABLE_ACCOUNT,
+    ):
+        if auto_seeded_liability not in known:
+            active_by_number[auto_seeded_liability] = None
+            account_types[auto_seeded_liability] = AccountType.GJELD
     if landbruk.SEGMENT in segments:
         for seed in LANDBRUK_ACCOUNTS:
             if seed.number not in known:
@@ -1092,8 +1127,8 @@ async def build_cashflow_template_xlsx(
         tip = (
             "Date: YYYY-MM-DD (or DD.MM.YYYY). Direction: In or Out. Amount: incl. VAT "
             "(positive number). Leave VAT amount blank to calculate automatically, or enter "
-            "the exact VAT on a mixed-VAT bill (e.g. a mobile phone bill). Payment method: "
-            "Bank, Credit card (2385), or Cash."
+            "the exact VAT from the invoice (for mixed VAT, invoice rounding, or VAT-free "
+            "deductions). Payment method: Bank, Credit card (2385), or Cash."
         )
         headers = [
             "Date",
@@ -1114,8 +1149,8 @@ async def build_cashflow_template_xlsx(
         tip = (
             "Dato: ÅÅÅÅ-MM-DD (eller DD.MM.ÅÅÅÅ). Retning: Inn eller Ut. Beløp: inkl. mva "
             "(positivt tall). La MVA-beløp stå tomt for automatisk beregning, eller skriv inn "
-            "faktisk mva ved delvis mva (f.eks. mobilregning). Betalt via: Bankkonto, "
-            "Kredittkort (2385) eller Kontant."
+            "faktisk mva fra fakturaen (ved delvis mva, øresavrunding eller avgiftsfrie fradrag). "
+            "Betalt via: Bankkonto, Kredittkort (2385) eller Kontant."
         )
         headers = [
             "Dato",
@@ -1348,6 +1383,9 @@ class CashFlowImportRowOutcome:
     message: str
     explicit_vat_amount: Decimal | None = None
     vat_free_amount: Decimal = ZERO
+    high_vat_warning: bool = False
+    reverse_charge: bool = False
+    reverse_charge_deductible: bool = False
     voucher_id: int | None = None
     voucher_no: str | None = None
 
@@ -1367,6 +1405,9 @@ class CashFlowImportResult:
     total_vat: Decimal
     rows: tuple[CashFlowImportRowOutcome, ...]
     total_credit_card: Decimal = ZERO
+    high_vat_warning_count: int = 0
+    total_reverse_charge_vat: Decimal = ZERO
+    reverse_charge_count: int = 0
 
 
 def _extract_rows_with_numbers(raw: bytes) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
@@ -1391,9 +1432,20 @@ def _extract_rows_with_numbers(raw: bytes) -> tuple[list[str], list[tuple[int, d
         chosen = min(sheets, key=lambda s: _sheet_rank(s.name))
         matrix = [list(row) for row in chosen.rows]
     else:
+        if b"\x00" in raw:
+            raise InvalidCashFlowImportError(
+                "Filen inneholder ugyldige binærtegn (NUL) og kan ikke leses som CSV"
+            )
         text = decode_csv_bytes(raw)
+        if "\x00" in text:
+            raise InvalidCashFlowImportError(
+                "Filen inneholder ugyldige binærtegn (NUL) og kan ikke leses som CSV"
+            )
         delimiter = detect_csv_delimiter(text)
-        matrix = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+        try:
+            matrix = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+        except csv.Error as err:
+            raise InvalidCashFlowImportError(f"Ugyldig CSV-fil: {err}") from err
 
     if not matrix or not any(any(cell.strip() for cell in row) for row in matrix):
         raise InvalidCashFlowImportError("Filen er tom")
@@ -2088,10 +2140,13 @@ async def _evaluate_and_book_candidates(
     booked_count = 0
     error_count = 0
     duplicate_warning_count = 0
+    high_vat_warning_count = 0
     missing_bilag_count = 0
     total_in = ZERO
     total_out = ZERO
     total_vat = ZERO
+    total_reverse_charge_vat = ZERO
+    reverse_charge_count = 0
     total_credit_card = ZERO
 
     for cand in candidates:
@@ -2266,6 +2321,13 @@ async def _evaluate_and_book_candidates(
                 )
 
         explicit_vat = cand.explicit_vat_input
+        # Foreign invoices subject to reverse charge (e.g. code 86/87/88/89, 81-84,
+        # 91-92) print 0 % / 0.00 VAT on the invoice itself, so users naturally enter
+        # 0 in the optional VAT amount column. Treat 0 as no override so Myntos
+        # calculates the statutory reverse-charge VAT automatically instead of
+        # failing the row.
+        if explicit_vat == ZERO and seed_tax is not None and seed_tax.reverse_charge:
+            explicit_vat = None
         vat_free_amount = ZERO
         if explicit_vat is not None:
             try:
@@ -2380,6 +2442,20 @@ async def _evaluate_and_book_candidates(
             _name_key(voucher_desc),
         ) in existing_sigs
 
+        is_rounding_vat = ledger_service.is_vat_rounding_adjustment(gross_amount, vat_free_amount)
+        is_high_vat = vat_free_amount < ZERO and not is_rounding_vat
+        # Deductible reverse-charge codes (81, 83, 86, 88, 91) post matching output
+        # (+2700) and input (-2710) VAT so net VAT payable is 0 kr. Summing them
+        # into total_vat made Excel previews look as if extra VAT was being owed on
+        # foreign invoices, so they are accumulated separately instead.
+        is_reverse_charge = seed_tax is not None and seed_tax.reverse_charge
+        is_reverse_charge_deductible = (
+            seed_tax is not None
+            and seed_tax.reverse_charge
+            and seed_tax.deductible
+            and preview_vat > ZERO
+        )
+
         if dry_run:
             try:
                 db_tax = await ledger_service._resolve_tax_code(db, company, tax_code)
@@ -2411,6 +2487,8 @@ async def _evaluate_and_book_candidates(
             valid_count += 1
             if is_possible_dup:
                 duplicate_warning_count += 1
+            if is_high_vat:
+                high_vat_warning_count += 1
             if needs_bilag:
                 missing_bilag_count += 1
             if resolved_direction is CashFlowDirection.INN:
@@ -2421,7 +2499,25 @@ async def _evaluate_and_book_candidates(
                 total_out += gross_amount
                 if payment_method is PaymentMethod.KREDITTKORT:
                     total_credit_card += gross_amount
-            total_vat += preview_vat
+            if is_reverse_charge_deductible:
+                total_reverse_charge_vat += preview_vat
+                reverse_charge_count += 1
+            else:
+                total_vat += preview_vat
+
+            if is_possible_dup:
+                preview_msg = "mulig duplikat av allerede bokført betaling"
+            elif is_high_vat:
+                preview_msg = (
+                    "høy mva: overstiger vanlig sats for beløpet, avgiftsfritt fradrag "
+                    "føres på egen linje. Sjekk mot fakturaen"
+                )
+            elif is_rounding_vat:
+                preview_msg = "øresavrunding, justeres automatisk uten mva"
+            elif vat_free_amount > ZERO:
+                preview_msg = "delvis mva, splittes automatisk i to linjer"
+            else:
+                preview_msg = "klar for bokføring"
 
             outcomes.append(
                 CashFlowImportRowOutcome(
@@ -2442,17 +2538,12 @@ async def _evaluate_and_book_candidates(
                     requires_bilag=needs_bilag,
                     possible_duplicate=is_possible_dup,
                     status="preview",
-                    message=(
-                        "mulig duplikat av allerede bokført betaling"
-                        if is_possible_dup
-                        else (
-                            "delvis mva, splittes automatisk i to linjer"
-                            if vat_free_amount > ZERO
-                            else "klar for bokføring"
-                        )
-                    ),
+                    message=preview_msg,
                     explicit_vat_amount=explicit_vat,
                     vat_free_amount=vat_free_amount,
+                    high_vat_warning=is_high_vat,
+                    reverse_charge=is_reverse_charge,
+                    reverse_charge_deductible=is_reverse_charge_deductible,
                 )
             )
             continue
@@ -2506,6 +2597,8 @@ async def _evaluate_and_book_candidates(
             booked_count += 1
             if is_possible_dup:
                 duplicate_warning_count += 1
+            if is_high_vat:
+                high_vat_warning_count += 1
             if needs_bilag:
                 missing_bilag_count += 1
             if resolved_direction is CashFlowDirection.INN:
@@ -2516,7 +2609,11 @@ async def _evaluate_and_book_candidates(
                 total_out += gross_amount
                 if payment_method is PaymentMethod.KREDITTKORT:
                     total_credit_card += gross_amount
-            total_vat += preview_vat
+            if is_reverse_charge_deductible:
+                total_reverse_charge_vat += preview_vat
+                reverse_charge_count += 1
+            else:
+                total_vat += preview_vat
 
             outcomes.append(
                 CashFlowImportRowOutcome(
@@ -2540,6 +2637,9 @@ async def _evaluate_and_book_candidates(
                     message=f"bokført som bilag {tx.transaction_id}",
                     explicit_vat_amount=explicit_vat,
                     vat_free_amount=vat_free_amount,
+                    high_vat_warning=is_high_vat,
+                    reverse_charge=is_reverse_charge,
+                    reverse_charge_deductible=is_reverse_charge_deductible,
                     voucher_id=tx.id,
                     voucher_no=tx.transaction_id,
                 )
@@ -2574,6 +2674,9 @@ async def _evaluate_and_book_candidates(
         total_vat=total_vat,
         rows=tuple(outcomes),
         total_credit_card=total_credit_card,
+        high_vat_warning_count=high_vat_warning_count,
+        total_reverse_charge_vat=total_reverse_charge_vat,
+        reverse_charge_count=reverse_charge_count,
     )
 
 

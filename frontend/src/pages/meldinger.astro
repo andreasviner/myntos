@@ -183,6 +183,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   <th>KID og konto</th>
                   <th class="num">Beløp</th>
                   <th>Status</th>
+                  <th id="krav-action-th" hidden>Handling</th>
                 </tr>
               </thead>
               <tbody id="krav-rows"></tbody>
@@ -494,6 +495,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     background: var(--accent-soft);
     color: var(--positive);
   }
+  #krav-rows :global(.krav-row-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+  }
 </style>
 
 <script>
@@ -528,7 +535,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     unreadCount,
   } from '../lib/meldinger';
   import { formatOsloDateTime } from '../lib/perioder';
-  import { loadSession, redirectToLogin } from '../lib/session';
+  import {
+    handlePsd2PaymentReturn,
+    inferSkattekravPurposeCode,
+    loadPsd2PaymentReadiness,
+    openPsd2PayDialog,
+    type Psd2PaymentReadiness,
+  } from '../lib/psd2_pay_flow';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const dialogerStatus = el<HTMLParagraphElement>('#dialoger-status');
@@ -545,6 +559,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let activeCompany: Company | null = null;
   let loadedDialogs: DialogSummary[] = [];
   let nextContinuationToken: string | null = null;
+  let psd2Readiness: Psd2PaymentReadiness = {
+    ready: false,
+    accounts: [],
+    defaultAccountId: null,
+  };
+
+  const mayManage = (): boolean =>
+    activeCompany !== null && canInCompany(activeCompany, 'organization:manage');
 
   function textEl<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -795,7 +817,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  function kravRow(item: KravItem, today: string): HTMLTableRowElement {
+  function inferCashFlowTypeForKrav(item: KravItem): string {
+    const text = `${item.kravtype ?? ''} ${item.beskrivelse ?? ''}`.toLowerCase();
+    if (text.includes('mva') || text.includes('merverdiavgift')) return 'mva_oppgjor';
+    if (text.includes('forskuddstrekk') || text.includes('skattetrekk')) return 'forskuddstrekk';
+    if (text.includes('arbeidsgiveravgift') || /\baga\b/.test(text)) {
+      return 'arbeidsgiveravgift_oppgjor';
+    }
+    if (text.includes('forskuddsskatt')) return 'forskuddsskatt';
+    return 'skatt_oppgjor';
+  }
+
+  function kravRow(
+    item: KravItem,
+    today: string,
+    showActionCol: boolean,
+    showPsd2: boolean,
+    mayWrite: boolean,
+  ): HTMLTableRowElement {
     const tr = document.createElement('tr');
 
     const dueTd = document.createElement('td');
@@ -827,9 +866,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       payTd.textContent = 'Ikke oppgitt';
     }
 
+    const totalAmt = kravTotalAmount(item);
     const amountTd = document.createElement('td');
     amountTd.className = 'num';
-    amountTd.textContent = kroner(kravTotalAmount(item));
+    amountTd.textContent = kroner(totalAmt);
 
     const statusTd = document.createElement('td');
     const badge = textEl('span', kravStatusLabel(item, today), 'badge');
@@ -837,6 +877,54 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     statusTd.append(badge);
 
     tr.append(dueTd, whatTd, payTd, amountTd, statusTd);
+    if (showActionCol) {
+      const actionTd = document.createElement('td');
+      const actionsWrap = document.createElement('div');
+      actionsWrap.className = 'krav-row-actions';
+      if (activeCompany !== null && isPositiveAmount(totalAmt)) {
+        if (showPsd2 && item.kontonummer !== null && item.kontonummer.trim() !== '') {
+          const companyId = activeCompany.id;
+          const payBtn = document.createElement('button');
+          payBtn.type = 'button';
+          payBtn.className = 'btn btn-ghost btn-small';
+          payBtn.textContent = 'Betal krav i banken (PSD2)';
+          payBtn.addEventListener('click', () => {
+            openPsd2PayDialog(
+              {
+                kind: 'tax_claim',
+                companyId,
+                title: item.beskrivelse || item.kravtype || 'Skattekrav',
+                amount: totalAmt,
+                dueDate: item.forfallsdato,
+                account: item.kontonummer!,
+                kid: item.kid,
+                purposeCode: inferSkattekravPurposeCode(item.kravtype, item.beskrivelse),
+              },
+              psd2Readiness,
+            );
+          });
+          actionsWrap.append(payBtn);
+        }
+        if (mayWrite) {
+          const cfParams = new URLSearchParams({
+            type: inferCashFlowTypeForKrav(item),
+            belop: totalAmt,
+            tekst: item.kid
+              ? `${item.beskrivelse || item.kravtype || 'Skattekrav'} (KID ${item.kid})`
+              : item.beskrivelse || item.kravtype || 'Skattekrav',
+            part: 'Skatteetaten',
+          });
+          if (item.forfallsdato !== null) cfParams.set('dato', item.forfallsdato);
+          const recordLink = document.createElement('a');
+          recordLink.className = 'btn btn-ghost btn-small';
+          recordLink.href = `/kontantstrom/?${cfParams.toString()}`;
+          recordLink.textContent = 'Før betaling';
+          actionsWrap.append(recordLink);
+        }
+      }
+      if (actionsWrap.childNodes.length > 0) actionTd.append(actionsWrap);
+      tr.append(actionTd);
+    }
     return tr;
   }
 
@@ -903,7 +991,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#krav-period-note').textContent = `${isoDate(data.fra_dato)} til ${isoDate(data.til_dato)}`;
 
     const today = todayIso();
-    el('#krav-rows').replaceChildren(...data.krav.map((item) => kravRow(item, today)));
+    const showPsd2 = mayManage() && psd2Readiness.ready;
+    const mayWrite = activeCompany !== null && canInCompany(activeCompany, 'ledger:write');
+    const showActionCol = showPsd2 || mayWrite;
+    show(el('#krav-action-th'), showActionCol);
+    el('#krav-rows').replaceChildren(
+      ...data.krav.map((item) => kravRow(item, today, showActionCol, showPsd2, mayWrite)),
+    );
     show(el('#krav-empty'), data.krav.length === 0);
 
     el('#tilgode-rows').replaceChildren(...data.tilgode.map((item) => tilgodeRow(item)));
@@ -989,13 +1083,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       activeCompany = company;
       el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
 
-      const [dialoger, krav] = await Promise.all([
+      const [dialoger, krav, readiness] = await Promise.all([
         listAltinnDialoger(company.id),
         getKravOgBetalinger(company.id),
+        mayManage()
+          ? loadPsd2PaymentReadiness(company.id)
+          : Promise.resolve<Psd2PaymentReadiness>({
+              ready: false,
+              accounts: [],
+              defaultAccountId: null,
+            }),
       ]);
+      psd2Readiness = readiness;
       renderDialoger(dialoger, false);
       renderKrav(krav);
       show(el('#meldinger-view'), true);
+      void handlePsd2PaymentReturn(company.id, {
+        canWrite: canInCompany(company, 'ledger:write'),
+      });
     } catch (error: unknown) {
       setStatus(
         pageStatus,

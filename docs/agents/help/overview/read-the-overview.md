@@ -45,22 +45,27 @@ account with no company yet sees «Ingen regnskap ennå» instead:
 3. Directly below the heading (whenever KI is switched on for the company): the
    Myntos mascot beside «Hva kan jeg hjelpe med?» and a KI input box with
    **Send**, «Legg ved bilde» (for roles that can register entries), and the
-   «KI-nivå» selector. Typing a request answers directly or takes the person to
-   the right place:
+   «KI-nivå» selector. Typing a request answers directly or shows a suggestion
+   card with a button you can click (the page never navigates away without you
+   pressing a button):
    - Direct questions about deadlines (including whether an MVA return is already
-     filed and paid), unpaid invoices, VAT/bank balance, or accounting rules are
-     answered right below the box together with clickable links to the relevant
-     Myntos page (for example `/frister/`) and a «Fortsett i KI-chat →» button.
-   - Requests for graphs/charts or deeper comparisons open KI chat
-     (`https://myntos.no/ki/`) and send the question right away
+     filed and paid), unpaid invoices, VAT/bank balance, accounting rules, or
+     short conversational messages are answered right below the box together
+     with clickable links to the relevant Myntos page (for example `/frister/`)
+     and a «Fortsett i KI-chat →» button.
+   - Requests for graphs/charts, generated PDFs, or deeper comparisons show an
+     «Åpne i KI-chat →» button that opens KI chat (`https://myntos.no/ki/`) with
+     your question when you click it
      ([Ask Myntos KI anything about your books](https://myntos.no/llms/help/ai/ask-ki-about-your-books.md)).
    - Asking to send an invoice, create a quote/order, record a payment or
-     expense, or post a manual voucher with details opens the right page
+     expense, or post a manual voucher with details shows a confirmation button
+     (such as «Åpne Faktura og fyll ut →») that opens the matching page
      (`/faktura/`, `/tilbud/`, `/kontantstrom/`, or `/manuelt-bilag/`) and fills
-     in the draft fields for review. Nothing is ever sent or posted
-     automatically.
+     in the draft fields for review when clicked. Nothing is ever sent, posted,
+     or navigated to automatically.
    - Asking to open another page (such as the VAT return, bank reconciliation,
-     payroll, or import from another program) goes straight to that page.
+     payroll, or import from another program) shows a «Gå til … →» link button
+     for that page.
 4. The four cards:
    - «Inn i år» and «Ut i år»: money in and out of the bank accounts and cash
      box this calendar year. That is 1920 and 1900, and any account marked as
@@ -80,8 +85,12 @@ account with no company yet sees «Ingen regnskap ennå» instead:
      so no figure for today can be read off the books. «Mva-meldingen →» opens
      the VAT return.
 5. «Neste frister» shows the next three deadlines with Skatteetaten and
-   Brønnøysund, anything «Over fristen» first. «Alle frister →» opens the
-   whole year:
+   Brønnøysund, anything «Over fristen» first. Clicking any deadline that is
+   filed from Myntos (VAT return, A-melding, annual employee summary,
+   shareholder register return, tax return, or annual accounts) goes straight
+   to that filing page with the right period or year selected. Deadlines paid
+   outside Myntos (such as advance tax) stay plain text. «Alle frister →»
+   opens the whole year:
    [See your deadlines](https://myntos.no/llms/help/overview/see-your-deadlines.md).
 6. «Siste bevegelser» lists the latest payments: «Dato», «Beskrivelse»,
    «Type», «Beløp». A corrected payment is one line with «Rettet. 2 eldre
@@ -112,6 +121,7 @@ account with no company yet sees «Ingen regnskap ennå» instead:
 | «Ingenting er ført i … ennå» (or «Regnskapet er ført til …») above the cards | Nothing has been posted since a VAT deadline passed, typically after importing only last year from the old program. It does not appear just because a new year began: last year's final term counts until its deadline (10 February for two-monthly terms) | «Se regnskapet år for år» shows the years that are there. To catch up, «Hent fra det gamle programmet» imports the rest, or register the payments and import the bank statements under «Bankavstemming» |
 | «–» and «ikke kjent: regnskapet slutter …» under «Merverdiavgift» | Same cause: the VAT payment or refund after that date is not in the books, so the balance would be the old day's | Bring the rest of the year in as above. Once the payment or refund is posted, the card shows a figure again: [Record the VAT payment or refund](https://myntos.no/llms/help/vat/record-the-vat-payment-or-refund.md) |
 | «Inn i år 0,00» and «Ut i år 0,00» although the books brought over from another program have payments | The old program kept the bank on another account than 1920, such as a driftskreditt on 2390, and that account is not marked as a bank account | An «Administrator» or «Eier» presses «Merk som bankkonto» on that account under «Kontoplan»: [Mark an account as a bank account](https://myntos.no/llms/help/chart-of-accounts/mark-an-account-as-a-bank-account.md) |
+| «Ut i år» or «Inn i år» is much higher than actual turnover or profit | «Inn i år» and «Ut i år» sum every posted movement on bank and cash accounts (`1920`, `1900`, and bank-marked accounts), including transfers between own bank accounts, VAT/tax settlements, loan repayments, asset purchases, or duplicate entries | Inspect concrete movements on «Bilag» (`/bilag/`) filtered to account `1920` (or «Kontantstrøm» `/kontantstrom/`), and compare against the income statement on «Regnskapet år for år» (`/regnskap/`) |
 
 ## Good to know
 

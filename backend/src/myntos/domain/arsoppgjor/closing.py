@@ -66,6 +66,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from myntos.core.clock import utc_now
+from myntos.domain.arsoppgjor import accounts as _acc
 from myntos.domain.arsoppgjor import opening
 from myntos.domain.arsoppgjor.errors import (
     FinancialYearNotFoundError,
@@ -82,13 +83,13 @@ from myntos.domain.ledger.chart import (
     CLOSING_JOURNAL_ID,
     CLOSING_JOURNAL_TYPE,
     DEFERRED_TAX_ACCOUNTS_BY_NUMBER,
-    DEFERRED_TAX_ASSET_ACCOUNT,
-    DEFERRED_TAX_CHANGE_ACCOUNT,
-    DEFERRED_TAX_LIABILITY_ACCOUNT,
     DIVIDEND_DISPOSITION_ACCOUNT,
     IMPORT_JOURNAL_ID,
     TAX_JOURNAL_ID,
 )
+from myntos.domain.ledger.chart import DEFERRED_TAX_ASSET_ACCOUNT as DEFERRED_TAX_ASSET
+from myntos.domain.ledger.chart import DEFERRED_TAX_CHANGE_ACCOUNT as DEFERRED_TAX_CHANGE
+from myntos.domain.ledger.chart import DEFERRED_TAX_LIABILITY_ACCOUNT as DEFERRED_TAX_LIABILITY
 from myntos.domain.ledger.errors import ChartIncompleteError
 from myntos.domain.ledger.models import (
     Account,
@@ -104,18 +105,15 @@ from myntos.domain.mva import service as mva_service
 ZERO = Decimal("0.00")
 _CENT = Decimal("0.01")
 
-SHARE_EQUITY = "2050"  # Annen egenkapital
-UNCOVERED_LOSS = "2080"  # Udekket tap (balance)
-PRIVATE_ACCOUNT = "2060"  # Privatkonto
-TAX_PAYABLE = "2500"  # Betalbar skatt, ikke fastsatt
-TAX_COST = "8300"  # Betalbar skatt
-DEFERRED_TAX_ASSET: str = DEFERRED_TAX_ASSET_ACCOUNT  # 1070 Utsatt skattefordel
-DEFERRED_TAX_LIABILITY: str = DEFERRED_TAX_LIABILITY_ACCOUNT  # 2120 Utsatt skatt
-DEFERRED_TAX_CHANGE: str = DEFERRED_TAX_CHANGE_ACCOUNT  # 8320 Endring i utsatt skatt
+SHARE_EQUITY = _acc.SHARE_EQUITY
+UNCOVERED_LOSS = _acc.UNCOVERED_LOSS
+PRIVATE_ACCOUNT = _acc.PRIVATE_ACCOUNT
+TAX_PAYABLE = _acc.TAX_PAYABLE
+TAX_COST = _acc.TAX_COST
 CORPORATE_TAX_RATE = Decimal("0.22")
-ENK_RESULT = "8800"  # Årsresultat overført egenkapital
-AS_TRANSFER = "8960"  # Overføringer annen egenkapital
-AS_UNCOVERED = "8990"  # Udekket tap (disposition)
+ENK_RESULT = _acc.ENK_RESULT
+AS_TRANSFER = _acc.AS_TRANSFER
+AS_UNCOVERED = _acc.AS_UNCOVERED
 
 # Accounts the closing itself posts to on the P&L side. Kept out of the
 # result it computes, so a reopened year (closing plus reversal, netting to

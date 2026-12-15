@@ -197,6 +197,130 @@ def test_a_request_validation_error_is_recorded_without_input_values(client: Tes
     assert NAME not in _kept(kept)
 
 
+def test_external_api_key_validation_errors_stay_warnings_while_first_party_and_replays_record(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """External agent/integration key 422 typos stay WARNING; sessions & replays stay ERROR."""
+    from starlette.requests import Request as StarletteRequest
+
+    from myntos.api.errors import _is_external_api_key_request
+    from myntos.auth.approvals import REPLAY_SCOPE
+    from tests.conftest import agent_header, write
+    from tests.test_faktura_api import signed_in_company
+
+    company = signed_in_company(client)
+    cid = company["id"]
+    key_headers = agent_header(client, cid, scopes=("read", "write", "post"))
+    asking_headers = agent_header(client, cid, scopes=("read",), approval_scopes=("write", "post"))
+    made_ik = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/integrasjonsnokler",
+        json={"name": "Nettbutikk", "allowed_ips": ["127.0.0.1"], "purpose": "faktura"},
+    )
+    assert made_ik.status_code == 201, made_ik.text
+    ik_client = TestClient(client.app, base_url=str(client.base_url), client=("127.0.0.1", 50000))
+    ik_headers = {"Authorization": f"Bearer {made_ik.json()['secret']}"}
+    RECORDER.take()
+    caplog.clear()
+
+    # 1. External agent key omitting required body.items on bokfor-forslag -> 422 WARNING only.
+    with caplog.at_level(logging.WARNING, logger="myntos.api.errors"):
+        agent_422 = client.post(
+            f"/api/v1/companies/{cid}/bank/regler/bokfor-forslag",
+            json={"unexpected": NAME},
+            headers=key_headers,
+        )
+    assert agent_422.status_code == 422
+    assert RECORDER.take() == []
+    api_error_msgs = [rec.getMessage() for rec in caplog.records if rec.name == "myntos.api.errors"]
+    assert len(api_error_msgs) == 1
+    assert "API key request validation failed on" in api_error_msgs[0]
+    assert "body.items:missing" in api_error_msgs[0]
+    assert f"/companies/{cid}/" not in api_error_msgs[0]
+    assert NAME not in api_error_msgs[0]
+
+    # 2. Approval-gated agent key failing _refuse_what_would_be_refused -> 422 WARNING only.
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="myntos.api.errors"):
+        asking_422 = client.post(
+            f"/api/v1/companies/{cid}/bank/regler/bokfor-forslag",
+            json={},
+            headers=asking_headers,
+        )
+    assert asking_422.status_code == 422
+    assert RECORDER.take() == []
+    assert "API key request validation failed on" in caplog.text
+
+    # 3. External agent key sending malformed JSON syntax -> 422 WARNING only.
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="myntos.api.errors"):
+        agent_bad_json = client.post(
+            f"/api/v1/companies/{cid}/bank/regler/bokfor-forslag",
+            content='{"items": [',
+            headers={**key_headers, "Content-Type": "application/json"},
+        )
+    assert agent_bad_json.status_code == 422
+    assert RECORDER.take() == []
+    assert "API key request validation failed on" in caplog.text
+
+    # 4. External integration key (myntos_ik_) sending wrong field type -> 422 WARNING only.
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="myntos.api.errors"):
+        ik_422 = ik_client.post(
+            f"/api/v1/companies/{cid}/faktura",
+            json={"lines": "not-a-list"},
+            headers=ik_headers,
+        )
+    assert ik_422.status_code == 422
+    assert RECORDER.take() == []
+    assert "API key request validation failed on" in caplog.text
+
+    # 5. External agent-only auth endpoints (/agent/token, /agent/revoke) -> 422 WARNING only.
+    token_422 = client.post("/api/v1/agent/token", json={})
+    assert token_422.status_code == 422
+    revoke_422 = client.post("/api/v1/agent/revoke", json={})
+    assert revoke_422.status_code == 422
+    assert RECORDER.take() == []
+
+    # 6. First-party browser session sending missing items MUST still record at ERROR to /drift/.
+    session_422 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/bank/regler/bokfor-forslag",
+        json={},
+    )
+    assert session_422.status_code == 422
+    [kept_session] = RECORDER.take()
+    assert kept_session.exception == "fastapi.exceptions.RequestValidationError"
+    assert kept_session.route == "POST /companies/{company_id}/bank/regler/bokfor-forslag"
+
+    # 7. First-party mobile Bearer session token (unprefixed) MUST still record at ERROR.
+    mobile_token = client.cookies.get("myntos_session")
+    assert mobile_token is not None
+    mobile_client = TestClient(client.app, base_url=str(client.base_url))
+    mobile_422 = mobile_client.post(
+        f"/api/v1/companies/{cid}/bank/regler/bokfor-forslag",
+        json={},
+        headers={"Authorization": f"Bearer {mobile_token}"},
+    )
+    assert mobile_422.status_code == 422
+    [kept_mobile] = RECORDER.take()
+    assert kept_mobile.exception == "fastapi.exceptions.RequestValidationError"
+
+    # 8. Held-approval replay (REPLAY_SCOPE) MUST still record at ERROR even if Bearer were present.
+    replay_req = StarletteRequest(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": f"/api/v1/companies/{cid}/bank/regler/bokfor-forslag",
+            "headers": [(b"authorization", key_headers["Authorization"].encode("ascii"))],
+            REPLAY_SCOPE: object(),
+        }
+    )
+    assert _is_external_api_key_request(replay_req) is False
+
+
 def test_handled_5xx_errors_are_recorded_and_4xx_refusals_stay_warnings(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -274,7 +398,11 @@ def test_a_resolved_failure_that_happens_again_opens_again(database_url: str) ->
     async def resolve(db: AsyncSession) -> None:
         [row] = await service.listing(db)
         assert row.count == 2
-        service.set_status(row, ServerErrorStatus.RESOLVED, now=utc_now() - timedelta(minutes=1))
+        first_resolved = utc_now() - timedelta(minutes=1)
+        service.set_status(row, ServerErrorStatus.RESOLVED, now=first_resolved)
+        # Re-resolving an already-resolved error preserves the original resolved_at timestamp.
+        service.set_status(row, ServerErrorStatus.RESOLVED, now=utc_now())
+        assert row.resolved_at == first_resolved
 
     _in_database(database_url, resolve)
     assert [service.status_of(row) for row in _rows(database_url)] == [ServerErrorStatus.RESOLVED]

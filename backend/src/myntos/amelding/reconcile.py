@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.amelding.errors import InvalidAmeldingDataError
+from myntos.core.i18n import is_english
 from myntos.domain.ledger.chart import (
     AGA_PAYABLE_ACCOUNT,
     PAYROLL_JOURNAL_ID,
@@ -147,22 +148,47 @@ def compare_figures(
     )
     diff_aga = (reported_aga - ledger.account_2770_aga).quantize(Decimal("0.01"))
 
+    en = is_english()
     issues: list[str] = []
     if diff_gross != ZERO:
         issues.append(
-            f"Avvik på bruttolønn (konto 5000): innrapportert {reported_gross:.2f} kr mot "
-            f"bokført {ledger.account_5000_gross:.2f} kr (differanse {diff_gross:+.2f} kr)."
+            (
+                f"Gross salary discrepancy (account 5000): reported {reported_gross:.2f} NOK "
+                f"vs. booked {ledger.account_5000_gross:.2f} NOK "
+                f"(difference {diff_gross:+.2f} NOK)."
+            )
+            if en
+            else (
+                f"Avvik på bruttolønn (konto 5000): innrapportert {reported_gross:.2f} kr mot "
+                f"bokført {ledger.account_5000_gross:.2f} kr (differanse {diff_gross:+.2f} kr)."
+            )
         )
     if diff_tax != ZERO:
         issues.append(
-            f"Avvik på forskuddstrekk (konto 2600): innrapportert {reported_forskuddstrekk:.2f} kr "
-            f"mot bokført {ledger.account_2600_forskuddstrekk:.2f} kr "
-            f"(differanse {diff_tax:+.2f} kr)."
+            (
+                f"Withholding tax discrepancy (account 2600): reported "
+                f"{reported_forskuddstrekk:.2f} NOK vs. booked "
+                f"{ledger.account_2600_forskuddstrekk:.2f} NOK (difference {diff_tax:+.2f} NOK)."
+            )
+            if en
+            else (
+                f"Avvik på forskuddstrekk (konto 2600): innrapportert "
+                f"{reported_forskuddstrekk:.2f} kr mot bokført "
+                f"{ledger.account_2600_forskuddstrekk:.2f} kr (differanse {diff_tax:+.2f} kr)."
+            )
         )
     if diff_aga != ZERO:
         issues.append(
-            f"Avvik på arbeidsgiveravgift (konto 2770): innrapportert {reported_aga:.2f} kr "
-            f"mot bokført {ledger.account_2770_aga:.2f} kr (differanse {diff_aga:+.2f} kr)."
+            (
+                f"Employer national insurance (AGA) discrepancy (account 2770): reported "
+                f"{reported_aga:.2f} NOK vs. booked {ledger.account_2770_aga:.2f} NOK "
+                f"(difference {diff_aga:+.2f} NOK)."
+            )
+            if en
+            else (
+                f"Avvik på arbeidsgiveravgift (konto 2770): innrapportert {reported_aga:.2f} kr "
+                f"mot bokført {ledger.account_2770_aga:.2f} kr (differanse {diff_aga:+.2f} kr)."
+            )
         )
 
     return ReconciliationResult(

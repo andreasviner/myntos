@@ -100,6 +100,7 @@ def test_an_unconfigured_deployment_says_unavailable(client: TestClient) -> None
     assert body == {
         "available": False,
         "logged_in": False,
+        "purposes": [],
         "pid": None,
         "acr": None,
         "expires_at": None,
@@ -143,10 +144,20 @@ class StubIdPorten:
         self.error: Exception | None = None
         self.seen: dict[str, Any] = {}
 
-    async def authorization_url(self, *, state: str, nonce: str, code_challenge: str) -> str:
+    async def authorization_url(
+        self,
+        *,
+        state: str,
+        nonce: str,
+        code_challenge: str,
+        ui_locales: str = "nb",
+        scope: str | None = None,
+    ) -> str:
         self.seen["state"] = state
         self.seen["nonce"] = nonce
         self.seen["code_challenge"] = code_challenge
+        self.seen["ui_locales"] = ui_locales
+        self.seen["scope"] = scope
         return f"https://test.idporten.no/authorize?state={state}"
 
     async def exchange_code(self, *, code: str, code_verifier: str, nonce: str) -> GovernmentLogin:

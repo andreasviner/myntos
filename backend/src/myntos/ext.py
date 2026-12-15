@@ -90,6 +90,11 @@ class BrandConfig:
     public_api_url: str = "https://api.myntos.no"
     website_url: str = "https://myntos.no"
     contact_email: str = "kontakt@myntos.no"
+    # Optional public review URL (e.g. Trustpilot) appended as a quiet footer
+    # note in direct feedback replies. Defaults to None on the dataclass so
+    # sibling or white-label brand plugins never inherit Myntos's review page
+    # unless they explicitly set their own.
+    trustpilot_url: str | None = None
     logo_cid: str = "myntos-logo"
     logo_width: int = 48
     ink_color: str = "#1c1f1e"
@@ -99,6 +104,11 @@ class BrandConfig:
     logo_jpeg_loader: Callable[[], bytes] | None = None
     mobile_scheme: str = "myntos"
     mobile_bundle_id: str = "no.myntos.app"
+    # Supported UI/API response languages for this brand. Norwegian Bokmål
+    # ("nb") is always included; single-language deployments may restrict this
+    # to ("nb",) so stray browser Accept-Language headers never switch responses
+    # or prompts into an unsupported language.
+    supported_languages: tuple[str, ...] = ("nb", "en")
 
 
 @dataclass(frozen=True)
@@ -482,7 +492,9 @@ def clear_plugins() -> None:
 # --- Typed dispatch helpers called by core modules ----------------------------------
 
 
-_DEFAULT_BRAND = BrandConfig()
+_DEFAULT_BRAND = BrandConfig(
+    trustpilot_url="https://no.trustpilot.com/review/myntos.no",
+)
 
 
 def brand() -> BrandConfig:
@@ -550,7 +562,8 @@ async def classify_autopost_line(
 
 
 async def ehf_plan_policy(db: AsyncSession, company_id: int, *, now: datetime) -> EhfPlanPolicy:
-    for plugin in loaded_plugins():
+    """Return the active EHF plan policy (highest-priority plugin wins)."""
+    for plugin in reversed(loaded_plugins()):
         policy = await plugin.ehf_plan_policy(db, company_id, now=now)
         if policy is not None:
             return policy
@@ -560,7 +573,8 @@ async def ehf_plan_policy(db: AsyncSession, company_id: int, *, now: datetime) -
 async def open_banking_plan_policy(
     db: AsyncSession, company_id: int, *, now: datetime
 ) -> OpenBankingPlanPolicy:
-    for plugin in loaded_plugins():
+    """Return the active Open Banking / PSD2 plan policy (highest-priority plugin wins)."""
+    for plugin in reversed(loaded_plugins()):
         policy = await plugin.open_banking_plan_policy(db, company_id, now=now)
         if policy is not None:
             return policy

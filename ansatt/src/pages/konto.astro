@@ -63,10 +63,40 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     </div>
     <div id="keys-list" class="muted-sm" style="margin-top:0.75rem;">Laster …</div>
   </section>
+
+  <dialog class="portal-dialog" id="agent-advarsel-dialog" aria-labelledby="agent-advarsel-tittel">
+    <div class="portal-dialog-head">
+      <h2 id="agent-advarsel-tittel">Viktig om personvern for eksterne KI-modeller</h2>
+      <button type="button" class="portal-dialog-lukk" id="agent-advarsel-lukk" aria-label="Lukk">
+        ×
+      </button>
+    </div>
+    <div class="notice notice-warn portal-advarsel-boks">
+      <p>
+        De fleste KI-selskaper lagrer og trener på data du deler med dem, noe som kan gjøre
+        opplysningene til offentlig kunnskap.
+      </p>
+      <p>
+        Våre egne innebygde KI-modeller lagrer eller trener aldri på dataene dine, men vi kan ikke
+        love det samme for eksterne modeller du inviterer selv. Bruk skjer på eget ansvar.
+      </p>
+    </div>
+    <div class="portal-dialog-knapper">
+      <button type="button" class="btn btn-primary btn-sm" data-agent-advarsel-lukk>
+        Greit, avbryt
+      </button>
+      <button type="button" class="btn btn-gold btn-sm" id="agent-advarsel-fortsett">
+        Fortsett
+      </button>
+      <button type="button" class="btn btn-ghost btn-sm" id="agent-advarsel-ikke-vis">
+        Fortsett og ikke vis igjen
+      </button>
+    </div>
+  </dialog>
 </AnsattLayout>
 
 <script>
-  import { MYNTOS_BASE_URL, api, type Company } from '../lib/api';
+  import { MYNTOS_BASE_URL, api, type Company, type User } from '../lib/api';
   import { ROLE_LABELS, escapeHtml, fmtDateNo } from '../lib/format';
   import {
     LANG_EVENT,
@@ -79,7 +109,29 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   import { canInCompany, requirePortalContext } from '../lib/session';
 
   let company: Company | null = null;
+  let currentUser: User | null = null;
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const INVITE_WARN_KEY_PREFIX = 'myntos_hide_agent_invite_warning:';
+
+  function isInviteWarningHidden(): boolean {
+    if (!currentUser) return false;
+    if (currentUser.hide_agent_invite_warning === true) return true;
+    try {
+      return window.localStorage.getItem(`${INVITE_WARN_KEY_PREFIX}${currentUser.id}`) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function rememberInviteWarningHidden(): void {
+    if (!currentUser) return;
+    currentUser = { ...currentUser, hide_agent_invite_warning: true };
+    try {
+      window.localStorage.setItem(`${INVITE_WARN_KEY_PREFIX}${currentUser.id}`, '1');
+    } catch {
+      // Ignore restricted storage on separated portal origin.
+    }
+  }
 
   function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
     const el = $('acc-banner');
@@ -156,30 +208,65 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       const ctx = await requirePortalContext();
       if (!ctx) return;
       company = ctx.company;
+      currentUser = ctx.session.user;
       sprakSelect.value = currentLanguage();
       $('acc-name').textContent = ctx.session.user.full_name;
       $('acc-email').textContent = ctx.session.user.email;
       $('acc-company').textContent = company ? company.name : t('Ingen', 'None');
-      $('acc-role').textContent = company ? (ROLE_LABELS[company.role] ?? company.role) : '–';
+      $('acc-role').textContent = company ? (Object.hasOwn(ROLE_LABELS, company.role) ? ROLE_LABELS[company.role] : company.role) : '–';
       ($<HTMLAnchorElement>('link-full-account')).href = withLangParam(`${MYNTOS_BASE_URL}/konto/`);
 
-      if (company && company.agent_access_enabled && canInCompany(company, 'agent_key:create')) {
+      if (
+        company &&
+        company.agent_access_enabled &&
+        canInCompany(company, 'agent_key:create') &&
+        !canInCompany(company, 'ledger:read')
+      ) {
         $('agent-card').hidden = false;
-        $('key-form').onsubmit = async (ev) => {
-          ev.preventDefault();
+        const warnDialog = $<HTMLDialogElement>('agent-advarsel-dialog');
+        const submitKey = async () => {
           if (!company) return;
+          const name = $<HTMLInputElement>('key-name').value.trim();
+          const scopes = $<HTMLSelectElement>('key-scope').value.split(',');
+          if (!name) return;
           try {
-            const issued = await api.createAgentKey(
-              company.id,
-              $<HTMLInputElement>('key-name').value.trim(),
-              $<HTMLSelectElement>('key-scope').value.split(','),
-            );
+            const issued = await api.createAgentKey(company.id, name, scopes);
             $<HTMLInputElement>('key-name').value = '';
             $('new-key-secret').textContent = issued.connection_key;
             $('new-key-box').hidden = false;
             await loadKeys();
           } catch (err) {
             showBanner(err instanceof Error ? err.message : 'Kunne ikke opprette nøkkel.', 'err');
+          }
+        };
+        $('agent-advarsel-lukk').onclick = () => warnDialog.close();
+        warnDialog
+          .querySelectorAll<HTMLButtonElement>('[data-agent-advarsel-lukk]')
+          .forEach((btn) => {
+            btn.onclick = () => warnDialog.close();
+          });
+        $('agent-advarsel-fortsett').onclick = () => {
+          warnDialog.close();
+          void submitKey();
+        };
+        $('agent-advarsel-ikke-vis').onclick = () => {
+          warnDialog.close();
+          rememberInviteWarningHidden();
+          void submitKey();
+        };
+        $('key-form').onsubmit = (ev) => {
+          ev.preventDefault();
+          if (!company) return;
+          const keyNameInput = $<HTMLInputElement>('key-name');
+          if (!keyNameInput.value.trim()) {
+            showBanner('Oppgi et navn på nøkkelen.', 'err');
+            keyNameInput.focus();
+            return;
+          }
+          if (isInviteWarningHidden()) {
+            void submitKey();
+          } else {
+            warnDialog.showModal();
           }
         };
         await loadKeys();
@@ -198,4 +285,36 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   .acc-dl dd { margin: 0; color: var(--fg-strong); }
   .key-form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
   .key-form input { flex: 1; min-width: 200px; }
+  .portal-dialog {
+    width: min(36rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.35rem 1.45rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: inherit;
+    overflow-y: auto;
+  }
+  .portal-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+  .portal-dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.85rem;
+  }
+  .portal-dialog-head h2 { margin: 0; font-size: 1.1rem; }
+  .portal-dialog-lukk {
+    flex: none;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 1.5rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .portal-advarsel-boks { margin-bottom: 1rem; color: var(--fg-strong); }
+  .portal-advarsel-boks p { margin: 0; }
+  .portal-advarsel-boks p + p { margin-top: 0.55rem; }
+  .portal-dialog-knapper { display: flex; flex-wrap: wrap; gap: 0.55rem; }
 </style>

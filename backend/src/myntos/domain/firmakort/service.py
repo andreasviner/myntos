@@ -875,11 +875,9 @@ async def book_transaction(
             "86-89 for kjøp av tjenester fra utlandet"
         )
 
-    if code != NO_VAT_CODE and not vatstatus.registered_on(company, book_date):
-        raise TaxCodeNotAllowedError(
-            f"selskapet var ikke mva-registrert {book_date.isoformat()}, så mva-kode {code} "
-            "kan ikke brukes. Bruk mva-kode 0."
-        )
+    allowed = vatstatus.allowed_tax_codes_on(company, book_date)
+    if allowed is not None and code not in allowed:
+        raise TaxCodeNotAllowedError(vatstatus.code_refusal_reason(company, code, book_date))
 
     dim_values = await dimension_service.resolve(
         db, company=company, value_ids=tuple(dimension_value_ids)
@@ -1231,8 +1229,16 @@ async def get_summary(db: AsyncSession, *, company: Company) -> FirmakortSummary
     for tx in txs:
         by_card[tx.card_id].append(tx)
 
-    liab_nums = sorted({c.liability_account for c in cards})
-    balances = await _liability_balances(db, company, liab_nums)
+    card_liab_nums = {c.liability_account for c in cards}
+    query_liab_nums = sorted(card_liab_nums | {DEFAULT_CARD_LIABILITY_ACCOUNT})
+    balances = await _liability_balances(db, company, query_liab_nums)
+    # Surface the default 2385 Kredittkortgjeld balance whenever it exists and
+    # has a non-zero GL balance (for instance from direct credit-card cashflow
+    # bookings), even if no CorporateCard rows have been registered yet.
+    if DEFAULT_CARD_LIABILITY_ACCOUNT not in card_liab_nums:
+        default_entry = balances.get(DEFAULT_CARD_LIABILITY_ACCOUNT)
+        if default_entry is None or default_entry[1] == ZERO:
+            balances.pop(DEFAULT_CARD_LIABILITY_ACCOUNT, None)
 
     unrec_count = 0
     unrec_amount = ZERO

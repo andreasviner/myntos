@@ -43,14 +43,19 @@ restrict the inbox to approved senders only.
 2. In the compact **E-postfaktura** bar at the top, copy your company's `@myntos.no`
    address with **Kopier**.
 3. Send or forward an e-mail with a PDF or image attachment (PDF, PNG, JPEG,
-   WebP, GIF or HEIC, up to 25 MB) to that address.
+   WebP, GIF or HEIC, up to 25 MB) to that address, or drag and drop up to 10
+   receipt photos or PDFs straight into the **Last opp bilag** bar with **Last
+   opp kvitteringer eller fakturaer**. Uploaded files are marked **Egen
+   opplasting** (green) and are immediately available to match on
+   **Bankavstemming** (`/bank/`) or book here.
 4. Use the source toggle above the table to switch between **Alle**, **Kun
-   e-faktura (EHF)**, and **Kun e-postfaktura**, and the status buttons
+   e-faktura (EHF)**, and **E-post og opplastet**, and the status buttons
    (**Nye**, **Bokført**, **Avvist**, **Alle**) to narrow the list.
 5. Click a row (or **Behandle ubehandlede**) to open the invoice across the
    full page width below the top menu, with **Tilbake** and **Neste
    ubehandlede** in the top right. Check the **Avsender og sikkerhet** box on
    the left first:
+   - **Egen opplasting** (green): uploaded directly by a company member.
    - **Egen bruker** (green): sent from a verified member of your company.
    - **Godkjent avsender** (green): matches your company's approved-sender list.
    - **Ukjent avsender** (amber): sender is not recognised yet; verify the
@@ -69,7 +74,12 @@ restrict the inbox to approved senders only.
    enabled for the company; «Medium» and «Smart» require an active KI plan with
    weekly quota left) and press **Les vedlegg med KI** to pre-fill date,
    amount, invoice number, category and VAT code, check every field, and press
-   **Bokfør bilag** (or **Bokfør som ubetalt leverandørfaktura**). The voucher
+   **Bokfør bilag** (or **Bokfør som ubetalt leverandørfaktura**). When booking
+   onto account 2400 with full PSD2 payment initiation (PIS) enabled, owners and
+   administrators also see **Godkjenn og betal nå**, which checks the PSD2 fee
+   agreement (linking to `/organisasjon/#bankgebyr` if not yet accepted), asks
+   to confirm the amount plus transaction fee (with an **Ikke vis denne igjen**
+   option), books the bill, and opens the BankID payment dialog. The voucher
    is posted (irreversible) and the PDF/image is filed in the bilag archive.
 
 To clear spam, duplicates or non-invoices without deleting the audit record,
@@ -101,6 +111,7 @@ buttons on any received e-mail):
 ## Related
 
 - [Receive and book an e-invoice (EHF)](https://myntos.no/llms/help/invoices/receive-and-book-an-e-invoice.md)
+- [Pay bills, payroll, VAT and taxes via PSD2](https://myntos.no/llms/help/bank/pay-bills-payroll-and-vat-via-psd2.md)
 - [Register for e-invoicing](https://myntos.no/llms/help/company-and-access/register-for-e-invoicing.md)
 - An agent with a key can inspect sender security and book received e-mail
   invoices through the API:

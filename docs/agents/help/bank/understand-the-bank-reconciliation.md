@@ -40,14 +40,20 @@ it never changes what has been entered.
    fra banken»), the date the bank booked it, the payment message and any KID
    (a Norwegian payment reference), and the amount, with + for money in and
    − for money out.
-4. Under a line that is not reconciled, Myntos lists up to three vouchers
-   that could be its entry:
-   - «Trolig: bilag 2026-0004, …» is a likely match, «Mulig: …» a possible
-     one. Below each, the reasons: «Samme beløp og retning», «Samme dato»,
-     «Navnet i banken stemmer med bilaget», «Teksten i banken går igjen i
-     bilaget», «KID-en står i beskrivelsen».
-   - «Ingen ført betaling har samme beløp i nærheten av datoen.» means
-     nothing in the books fits.
+4. Under a line that is not reconciled, Myntos lists matching items:
+   - Existing posted vouchers: «Trolig: bilag 2026-0004, …» (likely) or
+     «Mulig: …» (possible), with reasons such as «Samme beløp og retning»,
+     «Samme dato», «Navnet i banken stemmer med bilaget», «Teksten i banken går
+     igjen i bilaget», and «KID-en står i beskrivelsen».
+   - Open customer or supplier invoices matching KID, amount, or supplier name.
+   - Unhandled incoming EHF invoices or receipts waiting in «Mottatt»: «Trolig
+     mottatt EHF …» / «Trolig bilag i Mottatt …», with «Åpne PDF» / «Åpne
+     vedlegg», optional «Les med KI», and one-step «Bokfør og avstem» that
+     posts the voucher, archives the receipt, and reconciles the line at once.
+   - «Ingen ført betaling har samme beløp i nærheten av datoen.» means nothing
+     in the books or Mottatt fits yet. You can still press «Før som nytt bilag»,
+     drop a receipt or pick an open document from «Mottatt», and press «Før og
+     avstem».
    What to do next:
    [Match a bank line to a voucher](https://myntos.no/llms/help/bank/match-a-bank-line-to-a-voucher.md)
    or

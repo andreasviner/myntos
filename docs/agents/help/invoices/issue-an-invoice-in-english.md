@@ -32,9 +32,9 @@ document.
 
 ### On a sales invoice (`/faktura/`)
 
-1. Open `https://myntos.no/faktura/` and fill in «Kjøper» and «Levering og
-   betaling» as usual.
-2. Under «Språk på faktura-PDF», choose «Engelsk (English)».
+1. Open `https://myntos.no/faktura/` and fill in «Kjøper» and dates as usual.
+2. Expand **«Avansert»** and under «Språk på faktura-PDF», choose «Engelsk
+   (English)».
 3. If you are billing in a foreign currency (such as EUR or USD), select the
    currency and click «Hent kurs fra Norges Bank» to populate «Valutakurs».
 4. If the sale is an export of goods or services to a foreign buyer outside

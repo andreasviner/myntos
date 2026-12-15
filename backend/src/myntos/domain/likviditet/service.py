@@ -32,13 +32,21 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.formatting import format_kroner
+from myntos.domain.bank.payment_models import (
+    BankConnectedAccount,
+    BankConsent,
+    BankConsentStatus,
+    BankPaymentInstruction,
+)
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import recurring as recurring_service
 from myntos.domain.faktura import totals as faktura_totals
@@ -71,7 +79,7 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
-from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.posting import ORE, ZERO, quantize_money
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.leverandor.service import SupplierPaymentState
@@ -84,6 +92,7 @@ from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.models import FilingStatus, MvaFiling
 from myntos.domain.mva.periods import termin_for
+from myntos.integrations import open_banking
 
 _OSLO = ZoneInfo("Europe/Oslo")
 
@@ -91,6 +100,12 @@ MIN_HORIZON_DAYS = 7
 MAX_HORIZON_DAYS = 365
 DEFAULT_HORIZON_DAYS = 90
 OVERDUE_RECEIVABLES_WARNING_THRESHOLD = Decimal("10000.00")
+LIVE_BANK_DIFF_WARNING_THRESHOLD = Decimal("1.00")
+
+_ACTIVE_CONSENT_STATUSES = frozenset(
+    {BankConsentStatus.AKTIV.value, BankConsentStatus.UTLOP_SNART.value}
+)
+_FINAL_PSD2_PAYMENT_STATUSES = frozenset({"Completed", "Rejected", "Cancelled", "Failed"})
 
 _MAX_RECURRING_STEPS = 600
 _MVA_OVERDUE_LOOKBACK_DAYS = 365
@@ -159,6 +174,21 @@ class CashAccountBalance:
 
 
 @dataclass(frozen=True)
+class LiveBankAccountSnapshot:
+    """Latest cached PSD2 real-time balance snapshot for one active connected account."""
+
+    connected_account_id: int
+    name: str | None
+    account: str | None
+    currency: str
+    booked_balance: Decimal | None
+    available_balance: Decimal | None
+    balance_fetched_at: datetime | None
+    last_synced_at: datetime | None
+    consent_status: str
+
+
+@dataclass(frozen=True)
 class CashForecastEvent:
     """One expected (or overdue) cash inflow or outflow."""
 
@@ -222,6 +252,14 @@ class CashForecast:
     events: tuple[CashForecastEvent, ...]
     overdue_items: tuple[CashForecastEvent, ...]
     warnings: tuple[str, ...]
+    opening_balance_source: Literal["gl", "live_bank"] = "gl"
+    gl_opening_balance: Decimal = ZERO
+    live_bank_accounts: tuple[LiveBankAccountSnapshot, ...] = ()
+    live_booked_total: Decimal | None = None
+    live_available_total: Decimal | None = None
+    gl_vs_live_bank_diff: Decimal | None = None
+    pending_psd2_payments_count: int = 0
+    pending_psd2_payments_total: Decimal = ZERO
 
 
 def today_in_norway() -> date:
@@ -310,6 +348,110 @@ async def _opening_cash_accounts(
                 )
             )
     return quantize_money(total), tuple(breakdown)
+
+
+async def _live_psd2_context(
+    db: AsyncSession, company: Company
+) -> tuple[tuple[LiveBankAccountSnapshot, ...], Decimal | None, Decimal | None, int, Decimal]:
+    """Read active PSD2 connected-account balances and non-final outgoing payments (DB-only)."""
+    ref_now = as_utc(utc_now())
+    consents = list(
+        await db.scalars(
+            select(BankConsent)
+            .where(BankConsent.company_id == company.id)
+            .order_by(BankConsent.created_at.desc(), BankConsent.id.desc())
+        )
+    )
+    active_status_by_consent: dict[int, str] = {}
+    for consent in consents:
+        health = open_banking.evaluate_consent_health(consent, now=ref_now)
+        if health.effective_status in _ACTIVE_CONSENT_STATUSES:
+            active_status_by_consent[consent.id] = health.effective_status
+
+    snapshots: list[LiveBankAccountSnapshot] = []
+    booked_sum = ZERO
+    has_booked = False
+    avail_sum = ZERO
+    has_avail = False
+
+    if active_status_by_consent:
+        connected_rows = list(
+            await db.scalars(
+                select(BankConnectedAccount)
+                .where(
+                    BankConnectedAccount.company_id == company.id,
+                    BankConnectedAccount.consent_id.in_(tuple(active_status_by_consent)),
+                )
+                .options(selectinload(BankConnectedAccount.company_bank_account))
+                .order_by(BankConnectedAccount.created_at.desc(), BankConnectedAccount.id.desc())
+            )
+        )
+        for acct in connected_rows:
+            ccy = (acct.balance_currency or acct.currency or "NOK").strip().upper()
+            booked = (
+                quantize_money(acct.booked_balance) if acct.booked_balance is not None else None
+            )
+            avail = (
+                quantize_money(acct.available_balance)
+                if acct.available_balance is not None
+                else None
+            )
+            account_no = (
+                acct.company_bank_account.account
+                if acct.company_bank_account is not None
+                else (acct.bban or acct.iban)
+            )
+            snapshots.append(
+                LiveBankAccountSnapshot(
+                    connected_account_id=acct.id,
+                    name=acct.name,
+                    account=account_no,
+                    currency=ccy,
+                    booked_balance=booked,
+                    available_balance=avail,
+                    balance_fetched_at=acct.balance_fetched_at,
+                    last_synced_at=acct.last_synced_at,
+                    consent_status=active_status_by_consent[acct.consent_id],
+                )
+            )
+            if ccy == "NOK":
+                if booked is not None:
+                    booked_sum += booked
+                    has_booked = True
+                if avail is not None:
+                    avail_sum += avail
+                    has_avail = True
+
+    live_booked_total = booked_sum.quantize(ORE) if has_booked else None
+    live_available_total = avail_sum.quantize(ORE) if has_avail else None
+
+    pending_rows = list(
+        await db.scalars(
+            select(BankPaymentInstruction).where(
+                BankPaymentInstruction.company_id == company.id,
+                BankPaymentInstruction.status.notin_(tuple(_FINAL_PSD2_PAYMENT_STATUSES)),
+            )
+        )
+    )
+    pending_count = len(pending_rows)
+    pending_total = ZERO
+    for instr in pending_rows:
+        instr_ccy = (instr.currency or "NOK").strip().upper()
+        if instr_ccy == "NOK":
+            pending_total += quantize_money(instr.amount)
+        elif (
+            instr.cost_amount is not None
+            and (instr.cost_currency or "NOK").strip().upper() == "NOK"
+        ):
+            pending_total += quantize_money(instr.cost_amount)
+
+    return (
+        tuple(snapshots),
+        live_booked_total,
+        live_available_total,
+        pending_count,
+        quantize_money(pending_total),
+    )
 
 
 # --- 1. Open customer invoices (1500) -----------------------------------------------
@@ -1264,14 +1406,25 @@ def _lowest_daily_balance(
 def _build_warnings(
     *,
     opening_balance: Decimal,
+    gl_opening_balance: Decimal,
     lowest_balance: Decimal,
     lowest_balance_date: date,
     goes_negative: bool,
     overdue_receivables_total: Decimal,
     overdue_payables_total: Decimal,
+    live_booked_total: Decimal | None = None,
+    gl_vs_live_bank_diff: Decimal | None = None,
+    pending_psd2_payments_count: int = 0,
+    pending_psd2_payments_total: Decimal = ZERO,
+    missing_live_balance_warning: bool = False,
 ) -> tuple[str, ...]:
     """Generate plain Norwegian Bokmål liquidity warnings."""
     warnings: list[str] = []
+    if missing_live_balance_warning:
+        warnings.append(
+            "Ingen sanntidssaldo i NOK fra bankkobling (PSD2) er tilgjengelig ennå. "
+            "Prognosen starter fra bokført saldo i hovedboken."
+        )
     if goes_negative:
         date_str = lowest_balance_date.strftime("%d.%m.%Y")
         if opening_balance < ZERO:
@@ -1301,6 +1454,35 @@ def _build_warnings(
             "registrert betalt ennå. Disse kommer i tillegg til utbetalingene i prognosen."
         )
 
+    if (
+        live_booked_total is not None
+        and gl_vs_live_bank_diff is not None
+        and abs(gl_vs_live_bank_diff) >= LIVE_BANK_DIFF_WARNING_THRESHOLD
+    ):
+        warnings.append(
+            f"Bokført saldo i banken ({_kroner(live_booked_total)} kr) avviker fra hovedbokens "
+            f"banksaldo ({_kroner(gl_opening_balance)} kr) med {_kroner(gl_vs_live_bank_diff)} kr. "
+            "Kontroller uavstemte bevegelser under Bankavstemming."
+        )
+
+    if pending_psd2_payments_count > 0:
+        noun = (
+            "ventende PSD2-betaling"
+            if pending_psd2_payments_count == 1
+            else "ventende PSD2-betalinger"
+        )
+        if pending_psd2_payments_total > ZERO:
+            warnings.append(
+                f"Du har {pending_psd2_payments_count} {noun} på til sammen "
+                f"{_kroner(pending_psd2_payments_total)} kr som venter på godkjenning eller "
+                "behandling i banken."
+            )
+        else:
+            warnings.append(
+                f"Du har {pending_psd2_payments_count} {noun} som venter på godkjenning eller "
+                "behandling i banken."
+            )
+
     return tuple(warnings)
 
 
@@ -1316,13 +1498,45 @@ async def build_cash_forecast(
     include_recurring: bool = True,
     include_payroll: bool = True,
     include_mva: bool = True,
+    use_live_bank_balance: bool = False,
+    include_psd2: bool = True,
 ) -> CashForecast:
     """Build a complete, deterministic, øre-exact Cash Flow Forecast for ``company``."""
     as_of = today or today_in_norway()
     clamped_days = max(MIN_HORIZON_DAYS, min(MAX_HORIZON_DAYS, horizon_days))
     horizon_end = as_of + timedelta(days=clamped_days)
 
-    opening_balance, cash_accounts = await _opening_cash_accounts(db, company, as_of)
+    gl_opening_balance, cash_accounts = await _opening_cash_accounts(db, company, as_of)
+    if include_psd2:
+        (
+            live_bank_accounts,
+            live_booked_total,
+            live_available_total,
+            pending_psd2_count,
+            pending_psd2_total,
+        ) = await _live_psd2_context(db, company)
+    else:
+        live_bank_accounts = ()
+        live_booked_total = None
+        live_available_total = None
+        pending_psd2_count = 0
+        pending_psd2_total = ZERO
+    gl_vs_live_bank_diff = (
+        (live_booked_total - gl_opening_balance).quantize(ORE)
+        if live_booked_total is not None
+        else None
+    )
+
+    opening_balance_source: Literal["gl", "live_bank"] = "gl"
+    opening_balance = gl_opening_balance
+    missing_live_balance_warning = False
+    if use_live_bank_balance and include_psd2:
+        live_start = live_available_total if live_available_total is not None else live_booked_total
+        if live_start is not None:
+            opening_balance = live_start
+            opening_balance_source = "live_bank"
+        else:
+            missing_live_balance_warning = True
 
     upcoming: list[CashForecastEvent] = []
     overdue: list[CashForecastEvent] = []
@@ -1392,11 +1606,17 @@ async def build_cash_forecast(
     monthly_points = _build_monthly_points(opening_balance, as_of, horizon_end, upcoming)
     warnings = _build_warnings(
         opening_balance=opening_balance,
+        gl_opening_balance=gl_opening_balance,
         lowest_balance=lowest_balance,
         lowest_balance_date=lowest_balance_date,
         goes_negative=goes_negative,
         overdue_receivables_total=overdue_receivables_total,
         overdue_payables_total=overdue_payables_total,
+        live_booked_total=live_booked_total,
+        gl_vs_live_bank_diff=gl_vs_live_bank_diff,
+        pending_psd2_payments_count=pending_psd2_count,
+        pending_psd2_payments_total=pending_psd2_total,
+        missing_live_balance_warning=missing_live_balance_warning,
     )
 
     return CashForecast(
@@ -1423,4 +1643,12 @@ async def build_cash_forecast(
         events=tuple(upcoming),
         overdue_items=tuple(overdue),
         warnings=warnings,
+        opening_balance_source=opening_balance_source,
+        gl_opening_balance=gl_opening_balance,
+        live_bank_accounts=live_bank_accounts,
+        live_booked_total=live_booked_total,
+        live_available_total=live_available_total,
+        gl_vs_live_bank_diff=gl_vs_live_bank_diff,
+        pending_psd2_payments_count=pending_psd2_count,
+        pending_psd2_payments_total=pending_psd2_total,
     )

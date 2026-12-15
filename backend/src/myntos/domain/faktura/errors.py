@@ -129,6 +129,14 @@ class PaymentInFutureError(FakturaError):
     """
 
 
+class PaymentNotFoundError(FakturaError):
+    """No such payment voucher on this invoice in this company.
+
+    Same 404 answer whether the voucher never existed, belongs to another
+    invoice, or belongs to another company, so ids cannot be probed.
+    """
+
+
 class ReminderNotFoundError(FakturaError):
     """No such reminder on this invoice in this company.
 
@@ -177,6 +185,10 @@ class InvalidDiscountError(FakturaError):
 
 class InvalidLanguageError(FakturaError):
     """The invoice language is not one of the supported values ('nb' or 'en')."""
+
+
+class InvalidPdfStyleError(FakturaError):
+    """The invoice PDF style is not one of the supported visual presets."""
 
 
 class LogoNotFoundError(FakturaError):

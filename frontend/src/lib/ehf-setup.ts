@@ -170,7 +170,7 @@ export async function startConfirmAndActivateEhf(
   let govAvailable = false;
   let govLoggedIn = false;
   try {
-    const state = await getGovernmentLoginStatus();
+    const state = await getGovernmentLoginStatus('bekreft');
     govAvailable = state.available;
     govLoggedIn = state.logged_in;
   } catch {
@@ -188,7 +188,7 @@ export async function startConfirmAndActivateEhf(
 
   const redirect = (): ConfirmAndActivateResult => {
     rememberPendingEhfSetup({ companyId: company.id, mode, page: returnPath });
-    window.location.assign(governmentLoginStartUrl(returnPath));
+    window.location.assign(governmentLoginStartUrl(returnPath, 'bekreft'));
     return { status: 'redirecting', company };
   };
 

@@ -49,6 +49,9 @@ cryptographic `manifest.json` with SHA-256 checksums for every file.
    - `kunder-apne.csv`: open customer receivables (`1500`).
    - `leverandorer-apne.csv`: open supplier payables (`2400`).
    - `skatt-og-mva.csv`: tax (`2500`/`2540`) and VAT balances.
+   - `psd2-bankstatus.csv` (included automatically when live PSD2 bank accounts
+     are connected): per-account live balances, sync timestamps, and consent
+     status.
    - `manifest.json`: timestamps and SHA-256 checksums proving file integrity.
 
 ## If something stops them

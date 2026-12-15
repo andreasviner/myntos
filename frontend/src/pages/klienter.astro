@@ -401,6 +401,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
+  .klient-psd2 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.45rem;
+    margin-top: 0.3rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
   .klient-merke {
     display: inline-flex;
     align-items: center;
@@ -540,6 +550,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, orgnummer } from '../lib/format';
   import {
+    clientPsd2Badges,
     filterClients,
     formatDelegatedAccess,
     formatOpenItems,
@@ -696,6 +707,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (row.system_user_approved) {
         meta.append(lagMerke('Systembruker klar', 'ok'));
       }
+      const psd2Badges = clientPsd2Badges(row);
+      const psd2SyncedAt = row.psd2_last_synced_at ?? null;
+      const hasPsd2 = psd2Badges.length > 0 || psd2SyncedAt !== null;
+      let psd2Rad: HTMLDivElement | null = null;
+      if (hasPsd2) {
+        psd2Rad = document.createElement('div');
+        psd2Rad.className = 'klient-psd2';
+        for (const badge of psd2Badges) {
+          const elMerke = lagMerke(badge.label, badge.tone);
+          if (badge.tone === 'varsel' && row.psd2_consent_status === 'utlop_snart' && row.psd2_consent_expires_at) {
+            elMerke.title = `Utløper ${isoDate(row.psd2_consent_expires_at)}`;
+          }
+          psd2Rad.append(elMerke);
+        }
+        if (psd2SyncedAt !== null) {
+          const synkTekst = document.createElement('span');
+          synkTekst.textContent = `Sist synket ${isoDate(psd2SyncedAt)}`;
+          psd2Rad.append(synkTekst);
+        }
+      }
       if (showAvatars) {
         const wrap = document.createElement('div');
         wrap.className = 'klient-identitet';
@@ -715,9 +746,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
         const tekst = document.createElement('div');
         tekst.className = 'klient-identitet-tekst';
-        tekst.append(navn, meta);
+        if (psd2Rad !== null) tekst.append(navn, meta, psd2Rad);
+        else tekst.append(navn, meta);
         wrap.append(avatar, tekst);
         tdSelskap.append(wrap);
+      } else if (psd2Rad !== null) {
+        tdSelskap.append(navn, meta, psd2Rad);
       } else {
         tdSelskap.append(navn, meta);
       }
@@ -949,12 +983,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function settOppAltinnKort(autoFetch: boolean): Promise<void> {
-    const startUrl = governmentLoginStartUrl('/klienter/?altinn=1');
+    const startUrl = governmentLoginStartUrl('/klienter/?altinn=1', 'klienter');
     altinnLogin.href = startUrl;
     altinnRelogin.href = startUrl;
 
     try {
-      const status = await getGovernmentLoginStatus();
+      const status = await getGovernmentLoginStatus('klienter');
       if (!status.available) {
         show(altinnIkkeKonfigurert, true);
         return;

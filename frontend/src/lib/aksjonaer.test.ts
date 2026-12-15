@@ -1,21 +1,34 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  RF1086_RESOURCE,
+  allocateProportionalMoney,
+  allocateSharesEvenly,
+  computeExactLineAmount,
   confirmSentence,
   establishedYearFrom,
   eventTypeLabel,
   filingStatusLabel,
   formatParValue,
+  initialSelectedSystemUserResources,
+  isSupportedOrgForm,
   isSystemUserPending,
+  needsRegisterRefresh,
+  nextAutoFetchStep,
+  recommendedSystemUserResources,
   registerClassPrefill,
   registerPrefillFacts,
   registerStiftelsePrefill,
+  remainingOpeningShares,
+  resolveSelectedResources,
   resolveSystemUserCheck,
+  rf1086OnlyResources,
   shareholderIdentifier,
   shareholderKindLabel,
   skatteetatenPrefillState,
   submissionStep,
   systemUserSentence,
+  unmatchedBookedDividends,
   unmatchedRoleCandidates,
 } from './aksjonaer';
 import type { RegisterPrefill, SystemUserStatus } from './api';
@@ -132,12 +145,23 @@ describe('systemUserSentence', () => {
     system_user: null,
     resource_labels: {
       'ske-innrapportering-aksjonaerregisteroppgave': 'Aksjonærregisteroppgaven (RF-1086)',
+      'app_brg_aarsregnskap-vanlig-202406': 'Årsregnskap til Regnskapsregisteret (RR-0002)',
+      'ske-innrapportering-betalinger-selvstendig-naeringsdrivende':
+        'Betalinger til selvstendig næringsdrivende (RF-1321)',
     },
+    default_resources: [
+      'ske-innrapportering-aksjonaerregisteroppgave',
+      'app_brg_aarsregnskap-vanlig-202406',
+    ],
+    company_verified: true,
   };
 
-  it('describes unconfigured, pending, and approved states', () => {
+  it('describes unconfigured, unverified, verified, pending, and approved states', () => {
     expect(systemUserSentence({ ...base, available: false })).toContain('ikke satt opp');
     expect(systemUserSentence(base)).toContain('godkjent systembruker i Altinn');
+    expect(systemUserSentence(base, { companyVerified: false })).toBe(
+      'For å sende aksjonærregisteroppgaven (RF-1086) og andre oppgaver direkte fra Myntos trenger selskapet en godkjent systembruker i Altinn. Godkjenningen i Altinn bekrefter samtidig selskapet i Myntos, uten separat ID-porten-samtykke.',
+    );
     expect(
       systemUserSentence({
         ...base,
@@ -174,6 +198,50 @@ describe('systemUserSentence', () => {
       }),
     ).toContain('Aksjonærregisteroppgaven (RF-1086)');
   });
+
+  it('computes initial, preset, and normalized resource selections cleanly', () => {
+    expect(recommendedSystemUserResources(base)).toEqual([
+      RF1086_RESOURCE,
+      'app_brg_aarsregnskap-vanlig-202406',
+    ]);
+    expect(initialSelectedSystemUserResources(base)).toEqual([
+      RF1086_RESOURCE,
+      'app_brg_aarsregnskap-vanlig-202406',
+    ]);
+    expect(
+      initialSelectedSystemUserResources({
+        ...base,
+        approved: true,
+        system_user: {
+          id: 1,
+          system_id: '938193045_myntos',
+          status: 'accepted',
+          approved: true,
+          resources: [RF1086_RESOURCE],
+          access_packages: [],
+          confirm_url: null,
+          requested_at: '2026-11-27T12:00:00Z',
+          checked_at: '2026-11-27T12:05:00Z',
+          approved_at: '2026-11-27T12:05:00Z',
+        },
+      }),
+    ).toEqual([RF1086_RESOURCE]);
+    expect(rf1086OnlyResources(base)).toEqual([RF1086_RESOURCE]);
+    expect(resolveSelectedResources([], base)).toBeNull();
+    // Exact default set omits the override.
+    expect(
+      resolveSelectedResources(['app_brg_aarsregnskap-vanlig-202406', RF1086_RESOURCE], base),
+    ).toBeUndefined();
+    // Subset returns ordered list.
+    expect(resolveSelectedResources([RF1086_RESOURCE], base)).toEqual([RF1086_RESOURCE]);
+    // Expanded set including non-default resource preserves resource_labels order.
+    expect(
+      resolveSelectedResources(
+        ['ske-innrapportering-betalinger-selvstendig-naeringsdrivende', RF1086_RESOURCE],
+        base,
+      ),
+    ).toEqual([RF1086_RESOURCE, 'ske-innrapportering-betalinger-selvstendig-naeringsdrivende']);
+  });
 });
 
 describe('isSystemUserPending and resolveSystemUserCheck', () => {
@@ -195,6 +263,8 @@ describe('isSystemUserPending and resolveSystemUserCheck', () => {
       approved_at: null,
     },
     resource_labels: {},
+    default_resources: ['ske-innrapportering-aksjonaerregisteroppgave'],
+    company_verified: false,
   };
 
   const approved: SystemUserStatus = {
@@ -425,5 +495,183 @@ describe('register prefill helpers', () => {
       'Pålydende 1,00 kr',
       'Stiftet 2026-08-24',
     ]);
+  });
+
+  it('plans automatic Brønnøysund and Skatteetaten fetch waterfall safely', () => {
+    const baseData = {
+      year: 2026,
+      organisation_form: 'AS',
+      submission_available: true,
+      systembruker_approved: false,
+      classes: [],
+      shareholders: [],
+      events: [],
+      findings: [],
+      register_prefill: null as RegisterPrefill | null,
+    };
+
+    // Empty register without Altinn: combine Brønnøysund fetch + auto-create class 01 in one call.
+    expect(
+      nextAutoFetchStep({
+        data: baseData,
+        canWrite: true,
+        alreadyFetchedRegister: false,
+        alreadyTriedSkatteetaten: false,
+        alreadyAutoCreatedClass: false,
+        userDeletedClass: false,
+        notFoundForYear: false,
+      }),
+    ).toEqual({ kind: 'fetch_register', createShareClass: true });
+
+    // Empty register with approved Altinn: fetch Brønnøysund first (without creating class yet)
+    // so we know whether the company is newly founded before calling Skatteetaten.
+    expect(
+      nextAutoFetchStep({
+        data: { ...baseData, systembruker_approved: true },
+        canWrite: true,
+        alreadyFetchedRegister: false,
+        alreadyTriedSkatteetaten: false,
+        alreadyAutoCreatedClass: false,
+        userDeletedClass: false,
+        notFoundForYear: false,
+      }),
+    ).toEqual({ kind: 'fetch_register', createShareClass: false });
+
+    // Established AS with Altinn approved & Brreg fetched: auto-import from Skatteetaten.
+    const established: RegisterPrefill = {
+      ...newlyFounded,
+      established_on: '2023-05-10',
+      newly_founded_in_year: false,
+    };
+    expect(
+      nextAutoFetchStep({
+        data: { ...baseData, systembruker_approved: true, register_prefill: established },
+        canWrite: true,
+        alreadyFetchedRegister: true,
+        alreadyTriedSkatteetaten: false,
+        alreadyAutoCreatedClass: false,
+        userDeletedClass: false,
+        notFoundForYear: false,
+      }),
+    ).toEqual({ kind: 'import_skatteetaten' });
+
+    // If Skatteetaten returned 409 not found: fall back to creating class 01 from Brreg.
+    expect(
+      nextAutoFetchStep({
+        data: { ...baseData, systembruker_approved: true, register_prefill: established },
+        canWrite: true,
+        alreadyFetchedRegister: true,
+        alreadyTriedSkatteetaten: true,
+        alreadyAutoCreatedClass: false,
+        userDeletedClass: false,
+        notFoundForYear: true,
+      }),
+    ).toEqual({ kind: 'create_class_from_register' });
+
+    // Newly founded AS with Altinn approved & Brreg fetched: skip Skatteetaten, create class 01.
+    expect(
+      nextAutoFetchStep({
+        data: { ...baseData, systembruker_approved: true, register_prefill: newlyFounded },
+        canWrite: true,
+        alreadyFetchedRegister: true,
+        alreadyTriedSkatteetaten: false,
+        alreadyAutoCreatedClass: false,
+        userDeletedClass: false,
+        notFoundForYear: false,
+      }),
+    ).toEqual({ kind: 'create_class_from_register' });
+
+    // Never recreate after user explicitly deleted the share class.
+    expect(
+      nextAutoFetchStep({
+        data: { ...baseData, register_prefill: newlyFounded },
+        canWrite: true,
+        alreadyFetchedRegister: true,
+        alreadyTriedSkatteetaten: false,
+        alreadyAutoCreatedClass: false,
+        userDeletedClass: true,
+        notFoundForYear: false,
+      }),
+    ).toEqual({ kind: 'none' });
+
+    // Never auto-run for ENK or read-only users.
+    expect(isSupportedOrgForm({ organisation_form: 'ENK', findings: [] })).toBe(false);
+    expect(
+      nextAutoFetchStep({
+        data: { ...baseData, organisation_form: 'ENK' },
+        canWrite: true,
+        alreadyFetchedRegister: false,
+        alreadyTriedSkatteetaten: false,
+        alreadyAutoCreatedClass: false,
+        userDeletedClass: false,
+        notFoundForYear: false,
+      }),
+    ).toEqual({ kind: 'none' });
+    expect(
+      nextAutoFetchStep({
+        data: baseData,
+        canWrite: false,
+        alreadyFetchedRegister: false,
+        alreadyTriedSkatteetaten: false,
+        alreadyAutoCreatedClass: false,
+        userDeletedClass: false,
+        notFoundForYear: false,
+      }),
+    ).toEqual({ kind: 'none' });
+
+    // Incomplete legacy snapshot triggers refresh.
+    expect(
+      needsRegisterRefresh({
+        ...newlyFounded,
+        share_capital: null,
+        role_candidates: [],
+      }),
+    ).toBe(true);
+    expect(needsRegisterRefresh(newlyFounded)).toBe(false);
+  });
+
+  it('allocates shares, exact amounts, dividends, and remaining opening shares cleanly', () => {
+    expect(allocateSharesEvenly(30000, 2)).toEqual([15000, 15000]);
+    expect(allocateSharesEvenly(100, 3)).toEqual([34, 33, 33]);
+    expect(computeExactLineAmount(15000, '1.00')).toBe('15000.00');
+    expect(computeExactLineAmount(160000, '0.1875')).toBe('30000.00');
+    expect(computeExactLineAmount(100, '0,335')).toBe('33.50');
+
+    expect(allocateProportionalMoney('100.00', [1, 1, 1])).toEqual(['33.34', '33.33', '33.33']);
+    expect(allocateProportionalMoney('50000.00', [60, 40])).toEqual(['30000.00', '20000.00']);
+
+    expect(
+      unmatchedBookedDividends(
+        [
+          {
+            id: 1,
+            decision_date: '2026-05-15',
+            fiscal_year: 2025,
+            kind: 'ordinaert',
+            total_amount: '50000.00',
+            notes: null,
+          },
+          {
+            id: 2,
+            decision_date: '2026-09-01',
+            fiscal_year: 2025,
+            kind: 'tilleggsutbytte',
+            total_amount: '10000.00',
+            notes: null,
+          },
+        ],
+        [{ event_type: 'utbytte', event_date: '2026-05-15', total_amount: '50000.00' }],
+      ).map((d) => d.id),
+    ).toEqual([2]);
+
+    expect(
+      remainingOpeningShares(
+        { id: 7, opening_shares: 3000 },
+        [
+          { id: 1, opening_holdings: { '7': 1800 } },
+          { id: 2, opening_holdings: { '7': 200 } },
+        ],
+      ),
+    ).toBe(1000);
   });
 });

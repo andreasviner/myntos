@@ -197,15 +197,18 @@ the invoicing routes.
 A send to the state goes **with the person's own ID-porten login**
 (`key_send(…, id_porten=True)`), which is Skatteetaten's condition for an
 end-user system (ARCHITECTURE.md § The two auth planes): the approve route
-refuses with 409 `id_porten_login_required`, leaving the request waiting,
-until the approving person holds a usable login, and the replay then runs
-with it exactly as if they had pressed the button on the page. The key never
-sees the token. The six such routes are the MVA and skattemelding checks,
-filings and answer fetches; `test_what_goes_as_the_person_waits_for_the_person`
-fails any route that opens the login (`government_login_for`) while letting a
-key in without `key_send(…, id_porten=True)`. Logging in itself, the Altinn
-party list and claiming a company stay closed: they are the person proving
-who they are, not something sent.
+checks `has_usable_login(..., purpose=...)` for the held route's specific
+purpose (`x-myntos-key-id-porten-purpose`, e.g. `mva`, `skattemelding`, or
+`aarsregnskap`) and refuses with 409 `id_porten_login_required`, leaving the
+request waiting, until the approving person holds a usable login covering that
+purpose, and the replay then runs with it exactly as if they had pressed the
+button on the page. The key never sees the token. The ID-porten routes are the
+MVA, skattemelding, and årsregnskap signing sends;
+`test_what_goes_as_the_person_waits_for_the_person` fails any route that opens
+the login (`government_login_for`) while letting a key in without
+`key_send(…, id_porten=True)`. Logging in itself, the Altinn party list and
+claiming a company stay closed: they are the person proving who they are, not
+something sent.
 
 This replaced, on 2026-10-22, the earlier rule that no key may file at all
 and may only *ask* its person to (`POST …/godkjenninger/innsending`, which
@@ -234,9 +237,9 @@ become always-approved like a send, under the owner's rule above, is open
 (Gaps).
 
 **How it holds.** A key reaches a route only if the route says so, with
-`openapi_extra=KEY_READ`, `key_write("…")`, `key_post("…")`,
+`openapi_extra=KEY_READ`, `key_psd2_read("…")`, `key_write("…")`, `key_post("…")`,
 `key_send("…")` or `KEY_PREVIEW` on its decorator (`myntos.api.deps`); the scope is published in the OpenAPI
-document as `x-myntos-key-scope`. The string a writing route passes is what a
+document as `x-myntos-key-scope`. The string a writing or PSD2 route passes is what a
 person is asked to approve (rule 13). Everything is decided in one dependency,
 `get_caller`, before any route body runs: a route that declares nothing
 answers a key 403 `not_for_agent_keys`. So a new route is closed to keys until
@@ -249,8 +252,15 @@ decision about whether its bilag reach a model), `PUT
 /companies/{id}/datadeling` (what the company lets Myntos keep for itself, up
 to the bilag as they are: [data-sharing.md](data-sharing.md)), and the
 register's board list with who has access (`GET /companies/{id}/register`). A send is published as
-`x-myntos-key-send`, and one with the person's login as
-`x-myntos-key-id-porten`. An integration key passes the gate on a second,
+`x-myntos-key-send`, one with the person's login as
+`x-myntos-key-id-porten` alongside its narrow scope requirement
+`x-myntos-key-id-porten-purpose`, and a PSD2 bank-data route as
+`x-myntos-key-psd2`. PSD2 routes (plus general bank/liquidity routes when PSD2
+statements or live bank balances are present) hold for human approval on
+`/godkjenning/` (`202 approval_pending`, `is_psd2=true`) by default until the
+key's owner approves that single request or opts into ongoing PSD2 access on the
+key (`allow_psd2_future=true` on `POST .../godkjenninger/{id}/godkjenn`,
+reversible via human-only `PUT .../agent-keys/{key_id}/psd2`). An integration key passes the gate on a second,
 narrower declaration, `x-myntos-integration` (rule 15), and every other route
 answers it 403 `not_for_integration_keys`.
 
@@ -619,6 +629,7 @@ the same machine, and a key bound to 127.0.0.1 is as safe as the machine.
 | Issuing and stopping keys | `/organisasjon/#tilgang`: «Inviter en KI» beside «Inviter en kollega» opens a window (the consent the first time, then the form), and the card «KI-agenter og API-nøkler» under the members lists the keys once keys are on. A key is access to one company's books, like a membership. `/ki/` links to it. Labels in `frontend/src/lib/agentkeys.ts` |
 | Deciding what keys asked | `/godkjenning/`, in the top menu while the company has keys on, with a count of what waits. Labels in `frontend/src/lib/approvals.ts` |
 | Employee & Timelister self-service isolation | `OrganizationRole.EMPLOYEE` (`ansatt`) may issue `read`/`write` keys (never `post`) when `company.agent_access_enabled` is on. Keys are strictly bounded by `ansatt` permissions: every books endpoint returns 403, `GET /api/v1/agent/me` redacts accounting metadata, and `POST /api/v1/mcp` `tools/list` hides all 7 accounting tools and exposes only the 8 self-scoped employee/timelister tools (`myntos-timelister-ansatt`, `myntos-ansattportal`). Verified by `backend/tests/test_employee_isolation.py`. |
+| OAuth 2.1 + Remote MCP discovery | Root-level `/.well-known/oauth-protected-resource` (RFC 9728, plus `/api/v1/mcp` subpath), `/.well-known/oauth-authorization-server` (RFC 8414, plus `/api/v1/mcp` subpath and `/api/v1/oauth/metadata`), `GET /authorize` redirect to `/oauth-godkjenn/`, RFC 7591 public PKCE dynamic client registration (`POST /api/v1/oauth/register`, per-IP rate-limited, unowned stale rows pruned daily), `POST /api/v1/oauth/token` accepting both `application/x-www-form-urlencoded` and `application/json` with RFC 6749 error codes, and RFC 9728 `WWW-Authenticate` `resource_metadata` challenges on `GET`/`POST /api/v1/mcp`. `_trusted_api_base` upgrades trusted production hosts from `http://` to `https://` when fronted by Caddy without `--proxy-headers`. |
 | Integration keys (rule 15) | `backend/src/myntos/auth/integration_keys.py`, the routes in `backend/src/myntos/api/v1/integration_keys.py`, the gate's branch in `deps.py` (`_admit_integration_key`); tests in `backend/tests/test_integration_keys.py`; the page `/organisasjon/#integrasjoner`, labels in `frontend/src/lib/integrationkeys.ts`; the skill `myntos-integrasjon` |
 
 ## Build plan
@@ -637,7 +648,8 @@ the same machine, and a key bound to 127.0.0.1 is as safe as the machine.
 3. **OAuth 2.1 and an MCP server**, so Claude, ChatGPT and other MCP clients
    connect without anyone pasting a key.
 4. **Developers.** Built 2026-11-29 (except sandbox companies): live signed
-   outbound webhooks across 9 accounting events with delivery retry, public
+   outbound webhooks across 12 accounting and Open Banking events with delivery
+   retry, public
    developer portal and interactive OpenAPI 3.1 explorer (`/api/`),
    machine-readable error and webhook event catalogues, universal
    `Idempotency-Key` support, `X-Request-Id` + `X-RateLimit-*` headers, rich

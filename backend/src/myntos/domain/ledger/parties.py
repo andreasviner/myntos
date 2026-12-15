@@ -157,6 +157,9 @@ async def create_party(
     city: str | None = None,
     country: str = "NO",
     invoice_language: str | None = None,
+    default_buyer_reference: str | None = None,
+    default_order_reference: str | None = None,
+    reference_required: bool = False,
 ) -> Party:
     """Register a customer or a supplier."""
     balance_account = await _balance_account(db, company, party_type)
@@ -173,6 +176,9 @@ async def create_party(
         city=_clean_optional_text(city),
         country=validate_country_code(country),
         invoice_language=_check_invoice_language(invoice_language),
+        default_buyer_reference=_clean_optional_text(default_buyer_reference),
+        default_order_reference=_clean_optional_text(default_order_reference),
+        reference_required=reference_required,
         balance_account_id=balance_account.id,
     )
     db.add(party)
@@ -197,6 +203,11 @@ async def update_party(
     update_country: bool = False,
     invoice_language: str | None = None,
     update_invoice_language: bool = False,
+    default_buyer_reference: str | None = None,
+    update_default_buyer_reference: bool = False,
+    default_order_reference: str | None = None,
+    update_default_order_reference: bool = False,
+    reference_required: bool | None = None,
 ) -> Party:
     """Correct a party's details.
 
@@ -214,5 +225,11 @@ async def update_party(
         party.country = validate_country_code(country)
     if update_invoice_language:
         party.invoice_language = _check_invoice_language(invoice_language)
+    if update_default_buyer_reference:
+        party.default_buyer_reference = _clean_optional_text(default_buyer_reference)
+    if update_default_order_reference:
+        party.default_order_reference = _clean_optional_text(default_order_reference)
+    if reference_required is not None:
+        party.reference_required = reference_required
     await db.flush()
     return party

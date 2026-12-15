@@ -1,25 +1,38 @@
 ---
-title: Confirm the company with ID-porten
-description: How an administrator confirms through ID-porten and Altinn that a company in Myntos really is theirs, which removes the «Ubekreftet» mark and the yellow warning. Use when someone asks what «Ubekreftet» or «Selskapet ditt er ikke bekreftet hos oss» means, or how to get rid of it.
+title: Confirm the company (ID-porten or Altinn system user)
+description: How an administrator confirms through a narrowly scoped ID-porten login or by approving an Altinn 3 systembruker that a company in Myntos really is theirs, which removes the «Ubekreftet» mark and the yellow warning. Use when someone asks what «Ubekreftet» or «Selskapet ditt er ikke bekreftet hos oss» means, how to confirm a company, what scopes ID-porten asks for, or how to confirm via Altinn systembruker without an ID-porten token.
 pages: /organisasjon/
 skill: myntos-selskap
 ---
 
-# Confirm the company with ID-porten
+# Confirm the company (ID-porten or Altinn system user)
 
 Anyone can type nine digits into Myntos, so a new set of books starts out
-unconfirmed («Ubekreftet»). Confirming means the person logs in with
-ID-porten (BankID or similar) and Myntos asks Altinn which companies they may
-act for; if this company is on Altinn's list, it is confirmed. The books work
-the same either way: payments, invoices and everything else can be done
-before it. What it settles is whose company this is, and it should be done
-before the first filing to Skatteetaten.
+unconfirmed («Ubekreftet»). Confirming proves through Altinn that the person
+may act for that organisasjonsnummer, and can be done in **two ways**:
+
+1. **Via ID-porten (narrow scope):** Myntos starts a purpose-scoped ID-porten
+   login that asks only for your identity and Altinn's list of companies you
+   may act for (`authorizedparties`). It does **not** ask for access to your
+   Altinn inbox, archive, signing, or tax filing.
+2. **Via Altinn 3 systembruker (no ID-porten token in Myntos):** Approve a
+   systembruker directly in Altinn (`am.ui.altinn.no`) scoped to that single
+   company and only the services you choose (for example, RF-1086 alone). When
+   Myntos verifies Altinn's approval for that organisasjonsnummer, the company
+   is confirmed automatically with zero ID-porten token held by Myntos.
+
+The books work the same either way before confirmation: payments, invoices and
+everything else can be done first. What confirmation settles is whose company
+this is (and it is required before things like Peppol e-invoicing
+registration).
 
 ## They might ask
 
 - «Hva betyr "Ubekreftet" ved selskapet mitt i Myntos?»
 - «Hvordan bekrefter jeg selskapet?»
 - «Hvordan blir jeg kvitt det gule varselet om at selskapet ikke er bekreftet?»
+- «Hvilke tilganger ber Myntos om i ID-porten når jeg bekrefter selskapet?»
+- «Kan jeg bekrefte selskapet med Altinn-systembruker uten ID-porten-token i Myntos?»
 - "What does 'Ubekreftet' mean in Myntos?"
 
 ## Before they start
@@ -28,10 +41,12 @@ before the first filing to Skatteetaten.
   administrator for dette regnskapet om å gjøre det.»
 - The person must have rights for the company in Altinn: typically the daglig
   leder, the chair of the board, the owner of a sole proprietorship, or
-  someone they have given rights to in Altinn.
+  someone they have given rights / tilgangsstyring to in Altinn.
 - BankID, Buypass or Commfides. MinID is not enough.
 
 ## Steps
+
+### Option 1: Confirm with ID-porten
 
 1. Open the company page: click the company's name at the top right and
    choose «Innstillinger for selskapet» (`https://myntos.no/organisasjon/`).
@@ -39,8 +54,10 @@ before the first filing to Skatteetaten.
    «ubekreftet» next to the name on the overview, lead there too.
 2. At the top of the page, in the yellow box «Selskapet ditt er ikke bekreftet
    hos oss», press «Bekreft selskapet».
-3. If they have not logged in with ID-porten in the last hour, Myntos sends
-   them to ID-porten. They log in with BankID (or Buypass or Commfides).
+3. If they do not already have an active confirmation login in ID-porten,
+   Myntos sends them to ID-porten. They log in with BankID (or Buypass or
+   Commfides). This login asks only for identity and Altinn's authorized
+   parties list (`authorizedparties`), never inbox, archive, or filing scopes.
 4. Back in Myntos, the confirmation continues by itself: the box says «Spør
    Altinn om rollen din …».
 5. If somebody else has already confirmed the same company in their own
@@ -56,6 +73,26 @@ before the first filing to Skatteetaten.
 The same can be done further down, in the «Selskapet» card below the bank
 accounts: «Logg inn med ID-porten», and then «Bekreft eierskap i Altinn».
 
+### Option 2: Confirm via Altinn 3 systembruker
+
+Use this if they want to confirm only this single company (and optionally
+restrict services to, say, RF-1086 alone) without Myntos holding any ID-porten
+token:
+
+1. Open «Innstillinger for selskapet» (`https://myntos.no/organisasjon/#selskap`)
+   and under ownership confirmation click «Bekreft via Altinn-systembruker →»
+   (or go directly to `https://myntos.no/organisasjon/#altinn`).
+2. To restrict the systembruker to specific services, expand «Avansert: velg
+   hvilke tjenester som skal inkluderes» and pick «Kun aksjonærregisteroppgaven
+   (RF-1086)», «Alle anbefalte», or individual checkboxes.
+3. Click «Opprett systembruker i Altinn», then «Godkjenn i Altinn ↗», approve
+   the request for that single company on Altinn's page (`am.ui.altinn.no`),
+   and return to Myntos (or press «Sjekk status i Altinn»).
+4. When Altinn reports the systembruker as approved for the matching
+   organisasjonsnummer, Myntos automatically marks the company as «Bekreftet»
+   and removes the yellow banner. Full steps:
+   [Set up an Altinn system user (systembruker)](https://myntos.no/llms/help/shareholders/set-up-altinn-system-user.md).
+
 ## If something stops them
 
 | What they see | Why | What to do |
@@ -70,22 +107,34 @@ accounts: «Logg inn med ID-porten», and then «Bekreft eierskap i Altinn».
 
 ## Good to know
 
+- **Least privilege on ID-porten:** confirming via ID-porten requests only
+  identity and Altinn's authorized-parties list (`authorizedparties`), never
+  inbox, archive, signing, or tax-filing scopes. Myntos stores no ID-porten
+  refresh token; the short-lived access token expires automatically per
+  ID-porten's lifetime and is pruned daily.
+- **Zero ID-porten token via systembruker:** confirming via Altinn 3
+  systembruker scopes access to that single company and chosen services with
+  zero ID-porten token in Myntos. If they later also want the board list to
+  mark their personal account as «Har tilgang», they can link their identity
+  separately with «Koble til ID-porten» (which asks for identity only and zero
+  Altinn scopes):
+  [Link your ID-porten login](https://myntos.no/llms/help/company-and-access/link-your-id-porten-login.md).
 - Once confirmed, the organisation number can no longer be changed:
   [Correct the organisation number](https://myntos.no/llms/help/company-and-access/correct-the-organisation-number.md).
 - More than one set of books can be confirmed for the same company, but only
-  after the window above has asked. Both can then send the MVA-melding and
+  after the warning above has asked. Both can then send the MVA-melding and
   the skattemelding for the company, and Skatteetaten treats a later filing
   as a correction of the earlier one, so the people keeping the two sets
   should know about each other.
-- Confirming also fetches the company's details from Enhetsregisteret again.
-- Logging in with ID-porten here also links the person's identity, so the
-  board list can say «Har tilgang» about them:
-  [Link your ID-porten login](https://myntos.no/llms/help/company-and-access/link-your-id-porten-login.md).
-- An AI agent with a key cannot confirm the company: it needs the person's
-  own ID-porten login.
+- Confirming via ID-porten also fetches the company's details from
+  Enhetsregisteret again and links the person's identity for the board list.
+- An AI agent with a key cannot confirm the company: confirmation requires the
+  person's own ID-porten login or their own approval of an Altinn 3
+  systembruker in Altinn.
 
 ## Related
 
+- [Set up an Altinn system user (systembruker)](https://myntos.no/llms/help/shareholders/set-up-altinn-system-user.md)
 - [Link your ID-porten login](https://myntos.no/llms/help/company-and-access/link-your-id-porten-login.md)
 - [See what is registered about the company](https://myntos.no/llms/help/company-and-access/see-company-details.md)
 - An agent with a key can read whether the company is confirmed (`verified`),

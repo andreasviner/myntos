@@ -15,9 +15,6 @@
  * backend.
  */
 
-/** Monthly Peppol EHF fair-use cap (sent + received) without a paid KI plan. */
-export const FREE_EHF_MONTHLY_LIMIT = 100;
-
 export interface PrintedKiPlan {
   /** What the API calls it: `PUT …/ki/abonnement` takes `{ plan: code }`. */
   code: string;
@@ -31,8 +28,6 @@ export interface PrintedKiPlan {
   summary: string;
   /** Whether this plan grants access to the top «Ultra» tier (Vertex AI EU). */
   includesUltra: boolean;
-  /** Monthly Peppol EHF fair-use cap (sent + received) while this plan is active. */
-  ehfMonthlyLimit: number;
 }
 
 export const KI_PLANS: readonly PrintedKiPlan[] = [
@@ -44,7 +39,6 @@ export const KI_PLANS: readonly PrintedKiPlan[] = [
     quotaLabel: 'Standard ukekvote',
     summary: 'For enkel og moderat bruk av sterkere KI.',
     includesUltra: false,
-    ehfMonthlyLimit: 500,
   },
   {
     code: 'pluss',
@@ -54,7 +48,6 @@ export const KI_PLANS: readonly PrintedKiPlan[] = [
     quotaLabel: '5× ukekvote',
     summary: 'For jevn bruk av KI i den daglige driften.',
     includesUltra: false,
-    ehfMonthlyLimit: 1500,
   },
   {
     code: 'pro',
@@ -64,7 +57,6 @@ export const KI_PLANS: readonly PrintedKiPlan[] = [
     quotaLabel: '15× ukekvote',
     summary: 'For selskaper som bruker KI aktivt og vil ha «Ultra».',
     includesUltra: true,
-    ehfMonthlyLimit: 5000,
   },
   {
     code: 'ekspert',
@@ -74,7 +66,6 @@ export const KI_PLANS: readonly PrintedKiPlan[] = [
     quotaLabel: '80× ukekvote',
     summary: 'For større, KI-drevne selskaper med høyt volum.',
     includesUltra: true,
-    ehfMonthlyLimit: 20000,
   },
 ];
 

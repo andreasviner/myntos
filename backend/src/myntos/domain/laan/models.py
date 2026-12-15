@@ -44,11 +44,12 @@ class LoanType(enum.StrEnum):
 
 
 class RepaymentType(enum.StrEnum):
-    """Amortization schedule type."""
+    """Amortization schedule type (or ``fleksibelt`` with no fixed schedule)."""
 
     ANNUITET = "annuitet"
     SERIE = "serie"
     AVDRAGSFRITT = "avdragsfritt"
+    FLEKSIBELT = "fleksibelt"
 
 
 class LoanStatus(enum.StrEnum):
@@ -63,8 +64,18 @@ class LoanEventType(enum.StrEnum):
     """Kind of posted voucher event on a company loan."""
 
     UTBETALING = "utbetaling"
+    UTVIDELSE = "utvidelse"
     TERMIN = "termin"
     EKSTRA_AVDRAG = "ekstra_avdrag"
+    RENTER = "renter"
+
+
+class LoanInterestSettlement(enum.StrEnum):
+    """How interest and fees on a loan event are settled in the ledger."""
+
+    BANK = "bank"
+    KAPITALISERT = "kapitalisert"
+    PAALOPT = "paalopt"
 
 
 class DividendKind(enum.StrEnum):
@@ -90,9 +101,21 @@ class CompanyLoan(Base):
 
     __tablename__ = "company_loan"
     __table_args__ = (
-        CheckConstraint("principal_amount > 0", name="positive_principal"),
+        CheckConstraint(
+            "(repayment_type = 'fleksibelt' AND principal_amount >= 0) "
+            "OR (repayment_type <> 'fleksibelt' AND principal_amount > 0)",
+            name="valid_principal",
+        ),
         CheckConstraint("annual_interest_rate >= 0", name="non_neg_rate"),
-        CheckConstraint("term_months >= 1 AND term_months <= 600", name="valid_term"),
+        CheckConstraint(
+            "(repayment_type = 'fleksibelt' AND term_months IS NULL) "
+            "OR (repayment_type <> 'fleksibelt' AND term_months >= 1 AND term_months <= 600)",
+            name="valid_term",
+        ),
+        CheckConstraint(
+            "repayment_type = 'fleksibelt' OR first_payment_date IS NOT NULL",
+            name="valid_first_pay",
+        ),
         CheckConstraint("monthly_fee >= 0", name="non_neg_fee"),
     )
 
@@ -110,12 +133,15 @@ class CompanyLoan(Base):
     )
     loan_type: Mapped[str] = mapped_column(String(24), nullable=False)
     liability_account_number: Mapped[str] = mapped_column(String(32), nullable=False)
+    interest_account_number: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="8150", server_default="8150"
+    )
     principal_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
     annual_interest_rate: Mapped[Decimal] = mapped_column(INTEREST_RATE, nullable=False)
-    term_months: Mapped[int] = mapped_column(Integer, nullable=False)
+    term_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
     repayment_type: Mapped[str] = mapped_column(String(24), nullable=False)
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
-    first_payment_date: Mapped[date] = mapped_column(Date, nullable=False)
+    first_payment_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     monthly_fee: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0.00"))
     drawdown_transaction_pk: Mapped[int | None] = mapped_column(
         ForeignKey("gl_transaction.id", ondelete="SET NULL", name="fk_company_loan_drawdown_tx"),
@@ -167,6 +193,13 @@ class CompanyLoanEvent(Base):
     interest_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
     fee_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
     total_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    settlement_mode: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default=LoanInterestSettlement.BANK.value,
+        server_default=LoanInterestSettlement.BANK.value,
+    )
+    interest_account_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
     transaction_pk: Mapped[int | None] = mapped_column(
         ForeignKey("gl_transaction.id", ondelete="SET NULL", name="fk_loan_event_tx"),
         nullable=True,

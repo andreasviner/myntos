@@ -278,6 +278,8 @@ class SkattemeldingClient:
         identifier: str,
         variant: Variant = "gjeldende",
         id_porten_token: str | None = None,
+        systemuser_org: str | None = None,
+        external_ref: str | None = None,
     ) -> bytes:
         """Fetch a taxpayer's skattemelding for one income year.
 
@@ -287,16 +289,30 @@ class SkattemeldingClient:
 
         Reading is one of the things a machine may do, so ``id_porten_token`` is
         optional here: pass it when the fetch is part of a flow a person is
-        already logged into, and the request goes to the ID-porten host.
+        already logged into (sending the request to the ID-porten host), or pass
+        ``systemuser_org`` + ``external_ref`` to authenticate with an approved
+        Altinn 3 systembruker via Maskinporten.
         """
         path = f"/api/skattemelding/v2/{inntektsaar}/{identifier}"
         if variant != "gjeldende":
             path = f"/api/skattemelding/v2/{variant}/{inntektsaar}/{identifier}"
-        response = await self._request("GET", path, id_porten_token=id_porten_token)
+        response = await self._request(
+            "GET",
+            path,
+            id_porten_token=id_porten_token,
+            systemuser_org=systemuser_org,
+            external_ref=external_ref,
+        )
         return response.content
 
     async def prepare_forhaandsfastsetting(
-        self, *, inntektsaar: int, identifier: str, id_porten_token: str
+        self,
+        *,
+        inntektsaar: int,
+        identifier: str,
+        id_porten_token: str | None = None,
+        systemuser_org: str | None = None,
+        external_ref: str | None = None,
     ) -> str:
         """Ask Skatteetaten to prepare a melding for a forhåndsfastsetting, and say what it said.
 
@@ -311,7 +327,7 @@ class SkattemeldingClient:
         (``PART_HAR_GJELDENDE``, ``FORHAANDSFASTSETTING_ER_IKKE_STOETTET_FOR_INNTEKTSAAR``,
         ``PART_TYPE_ER_IKKE_STOETTET``, ``PART_HAR_UGYLDIG_STATUS_I_ER`` when
         Enhetsregisteret does not mark the company dissolved, ``UKJENT``).
-        Only a person's login: the call is part of a filing they make.
+        Accepts either a person's ID-porten token or an approved AS systembruker.
         """
         path = f"/api/skattemelding/v2/klargjoerforhaandsfastsetting/{inntektsaar}/{identifier}"
         try:
@@ -321,6 +337,8 @@ class SkattemeldingClient:
                 content_type="application/json",
                 accept="application/json",
                 id_porten_token=id_porten_token,
+                systemuser_org=systemuser_org,
+                external_ref=external_ref,
             )
         except SkatteetatenError as error:
             if error.refusal is not None:
@@ -342,6 +360,8 @@ class SkattemeldingClient:
         identifier: str,
         payload: bytes,
         id_porten_token: str | None = None,
+        systemuser_org: str | None = None,
+        external_ref: str | None = None,
     ) -> ValidationResult:
         """Validate a draft and read the result, which includes beregnet skatt.
 
@@ -356,6 +376,8 @@ class SkattemeldingClient:
             content=payload,
             content_type=VALIDATION_CONTENT_TYPE,
             id_porten_token=id_porten_token,
+            systemuser_org=systemuser_org,
+            external_ref=external_ref,
         )
         return ValidationResult(
             content=response.content,
@@ -369,6 +391,8 @@ class SkattemeldingClient:
         identifier: str,
         payload: bytes,
         id_porten_token: str | None = None,
+        systemuser_org: str | None = None,
+        external_ref: str | None = None,
     ) -> AsyncValidationJob:
         """Start an asynchronous validation job for envelopes larger than 10 MB.
 
@@ -385,6 +409,8 @@ class SkattemeldingClient:
             content_type=VALIDATION_CONTENT_TYPE,
             accept="application/json, application/xml",
             id_porten_token=id_porten_token,
+            systemuser_org=systemuser_org,
+            external_ref=external_ref,
         )
         job_id = _extract_job_id(response)
         if not job_id:
@@ -400,6 +426,8 @@ class SkattemeldingClient:
         *,
         job_id: str,
         id_porten_token: str | None = None,
+        systemuser_org: str | None = None,
+        external_ref: str | None = None,
     ) -> AsyncValidationStatus:
         """Poll an asynchronous validation job and return its result once ready.
 
@@ -416,6 +444,8 @@ class SkattemeldingClient:
             path,
             accept="application/xml, application/json",
             id_porten_token=id_porten_token,
+            systemuser_org=systemuser_org,
+            external_ref=external_ref,
         )
         ctype = (response.headers.get("content-type") or "").lower()
         if response.status_code == httpx.codes.ACCEPTED:
@@ -465,6 +495,8 @@ class SkattemeldingClient:
                 f"{path}/resultat",
                 accept="application/xml",
                 id_porten_token=id_porten_token,
+                systemuser_org=systemuser_org,
+                external_ref=external_ref,
             )
             xml_bytes = result_resp.content
             result_ctype = result_resp.headers.get("content-type")
@@ -617,12 +649,17 @@ class SkattemeldingClient:
         content_type: str | None = None,
         accept: str = "application/xml",
         id_porten_token: str | None = None,
+        systemuser_org: str | None = None,
+        external_ref: str | None = None,
     ) -> httpx.Response:
         """One call, on the host that matches the token it is authenticated with.
 
         The pairing of plane and host is the point: a Maskinporten token to the
         ID-porten host, or the other way round, is rejected by a service that has
-        no reason to explain which of the two mistakes was made.
+        no reason to explain which of the two mistakes was made. When
+        ``id_porten_token`` is ``None`` and ``systemuser_org`` is supplied, a
+        Maskinporten systembruker token is requested for that organisation and
+        ``external_ref`` against the Maskinporten host.
         """
         if id_porten_token is not None:
             if self._idporten_base_url is None:
@@ -635,7 +672,14 @@ class SkattemeldingClient:
             token = id_porten_token
         else:
             base_url = self._base_url
-            token = await self._token_provider.get_access_token((SCOPE,))
+            if systemuser_org is not None:
+                token = await self._token_provider.get_access_token(
+                    (SCOPE,),
+                    systemuser_org=systemuser_org,
+                    external_ref=external_ref,
+                )
+            else:
+                token = await self._token_provider.get_access_token((SCOPE,))
 
         headers = {"Authorization": f"Bearer {token}", "Accept": accept}
         if content_type is not None:

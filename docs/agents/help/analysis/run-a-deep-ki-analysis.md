@@ -77,7 +77,7 @@ changed in the books.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «KI er slått av for dette selskapet.» inside «Gå dypere», and no button | KI is switched off for this company | An administrator or owner can switch it on under «Innstillinger» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`). No earlier reports are shown while KI is off |
+| «KI er slått av for dette selskapet.» inside «Gå dypere», and no button | KI is switched off for this company | An administrator or owner can switch it on under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`). No earlier reports are shown while KI is off |
 | No «Gå dypere» card, only «Tidligere analyser» | Their role is «Leser», which can read reports but not start new runs | Read the existing reports, or ask a colleague with write access to start one |
 | «Medium» and «Smart» are greyed out | The company has no active KI plan or this week's quota is spent | Run with «Lite», or have the owner activate or upgrade a plan via «Se KI-planene» (`https://myntos.no/planer/`) |
 | A notice with «Se KI-planene» saying the analysis answered at «Lite» | The plan expired, this week's quota ran out, or the larger model was busy just then | The report is still made at «Lite» and counts against no quota. Wait for Monday's weekly reset, switch plan, or try again later |

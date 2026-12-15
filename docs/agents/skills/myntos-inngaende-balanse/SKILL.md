@@ -219,7 +219,7 @@ Every finding has a `severity` (`feil` blocks, `merknad` informs), a stable
 | `resultatkonto` | An income or cost account (classes 3 to 8) | The saldobalanse was taken before the old year was closed. Ask for the one after the year-end, where the result is already on equity |
 | `mva_konto` | A line on 2700 or 2710 | VAT not settled at the turn of the year goes on 2740 instead, where the payment of it clears it. Move it, after telling the person |
 | `mangler_konto` | Line has no `account_number` | Choose an account from the kontoplan |
-| `ukjent_konto` | The account is not in the company's chart of accounts | Add it to the kontoplan ([myntos-kontoplan](https://myntos.no/llms/skills/myntos-kontoplan.md)) or use the account it belongs with, as the person decides |
+| `ukjent_konto` | The account is not in the company's chart of accounts (or is a class 9 `9000–9999` / non-NS 4102 account that cannot be added) | For `1000–2999`, add it to the kontoplan ([myntos-kontoplan](https://myntos.no/llms/skills/myntos-kontoplan.md)) or use the account it belongs with. For `9000–9999` (e.g. `9999`), never try to add it to kontoplan: remove it if it is a summary line or move the balance to `1000–2999` |
 | `ukjent_part` | `party_id` is not a customer or supplier of this company | Look the party up again, or create it ([myntos-parter](https://myntos.no/llms/skills/myntos-parter.md)) |
 | `part_paa_feil_konto` | The party settles against another account than the line's | Customers go on 1500, suppliers on 2400; move the line or drop the party |
 | `reskontro_ufullstendig` | Some lines on an account have a party, some do not | Give every line on that account a party, or none |

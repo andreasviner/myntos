@@ -42,10 +42,11 @@ All paths below are on `https://api.myntos.no`.
    `orgnr`), whose permissions you act with (`person_name`, `role`), the
    effective `permissions` list, `key_kind` (`agent` or `integration`),
    `rate_limit_per_minute`, `company_features` (`vat_registered`, `landbruk`,
-   `ki_enabled`, `custom_ki_backend`), what the key may do on its own (`scopes`)
-   and what it may only ask for (`approval_scopes`). Tell the person in one
-   sentence which company you are connected to, so they can stop you if it is
-   the wrong one.
+   `ki_enabled`, `custom_ki_backend`), what the key may do on its own (`scopes`),
+   what it may only ask for (`approval_scopes`), and whether ongoing PSD2 bank
+   access is enabled (`psd2_read_allowed`, false by default). Tell the person in
+   one sentence which company you are connected to, so they can stop you if it
+   is the wrong one.
 4. **Work.** Every other call carries `Authorization: Bearer myntos_at_…`, and
    every company path uses the `company_id` from step 3. A key works in exactly
    one company; any other id answers 404.

@@ -95,6 +95,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </form>
   </section>
+
+  <dialog class="oauth-dialog" id="oauth-advarsel-dialog" aria-labelledby="oauth-advarsel-tittel">
+    <div class="oauth-dialog-head">
+      <h2 id="oauth-advarsel-tittel">Viktig om personvern for eksterne KI-modeller</h2>
+      <button type="button" class="oauth-dialog-lukk" id="oauth-advarsel-lukk" aria-label="Lukk">
+        ×
+      </button>
+    </div>
+    <div class="oauth-advarsel-boks">
+      <p>
+        De fleste KI-selskaper lagrer og trener på data du deler med dem, noe som kan gjøre
+        opplysningene til offentlig kunnskap.
+      </p>
+      <p>
+        Våre egne innebygde KI-modeller lagrer eller trener aldri på dataene dine, men vi kan ikke
+        love det samme for eksterne modeller du inviterer selv. Bruk skjer på eget ansvar.
+      </p>
+    </div>
+    <div class="oauth-actions">
+      <button type="button" class="btn btn-primary" data-oauth-advarsel-lukk>Greit, avbryt</button>
+      <button type="button" class="btn btn-soft" id="oauth-advarsel-fortsett">Fortsett</button>
+      <button type="button" class="btn btn-ghost" id="oauth-advarsel-ikke-vis">
+        Fortsett og ikke vis igjen
+      </button>
+    </div>
+  </dialog>
 </BaseLayout>
 
 <style>
@@ -190,10 +216,69 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     flex-wrap: wrap;
     gap: 0.65rem;
   }
+
+  .oauth-dialog {
+    width: min(36rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.4rem 1.5rem 1.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: inherit;
+    overflow-y: auto;
+  }
+
+  .oauth-dialog::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+
+  .oauth-dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .oauth-dialog-head h2 {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+
+  .oauth-dialog-lukk {
+    flex: none;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 1.5rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .oauth-advarsel-boks {
+    padding: 0.95rem 1.05rem;
+    margin-bottom: 1rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--fg-strong);
+  }
+
+  .oauth-advarsel-boks p {
+    margin: 0;
+  }
+
+  .oauth-advarsel-boks p + p {
+    margin-top: 0.6rem;
+  }
 </style>
 
 <script>
-  import { ApiError, type Company } from '../lib/api';
+  import { ApiError, updateAccountPreferences, type Company, type User } from '../lib/api';
+  import {
+    isAgentInviteWarningHidden,
+    rememberAgentInviteWarningHidden,
+  } from '../lib/agentkeys';
   import { authorizeOAuth, getOAuthAuthorizeInfo } from '../lib/api_byraa_dev';
   import {
     buildOAuthCallbackUrl,
@@ -221,7 +306,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const approvalPost = el<HTMLInputElement>('#oauth-approval-post');
   const approveBtn = el<HTMLButtonElement>('#oauth-approve-btn');
   const cancelBtn = el<HTMLButtonElement>('#oauth-cancel-btn');
+  const warningDialog = el<HTMLDialogElement>('#oauth-advarsel-dialog');
+  const warningContinueBtn = el<HTMLButtonElement>('#oauth-advarsel-fortsett');
+  const warningSkipBtn = el<HTMLButtonElement>('#oauth-advarsel-ikke-vis');
 
+  let currentUser: User | null = null;
   let parsedQuery: ParsedOAuthQuery | null = null;
   let verifiedRedirectUri: string | null = null;
   let allCompanies: Company[] = [];
@@ -267,8 +356,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
   });
 
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
+  function submitAuthorization(): void {
     if (parsedQuery === null || verifiedRedirectUri === null) return;
     const company = selectedCompany();
     if (company === undefined) return;
@@ -314,6 +402,39 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         approveBtn.textContent = 'Godkjenn og send tilbake';
         syncScopeControls();
       });
+  }
+
+  el<HTMLButtonElement>('#oauth-advarsel-lukk').addEventListener('click', () =>
+    warningDialog.close(),
+  );
+  for (const btn of warningDialog.querySelectorAll<HTMLButtonElement>('[data-oauth-advarsel-lukk]')) {
+    btn.addEventListener('click', () => warningDialog.close());
+  }
+  warningContinueBtn.addEventListener('click', () => {
+    warningDialog.close();
+    submitAuthorization();
+  });
+  warningSkipBtn.addEventListener('click', () => {
+    warningDialog.close();
+    if (currentUser !== null) {
+      currentUser = { ...currentUser, hide_agent_invite_warning: true };
+      rememberAgentInviteWarningHidden(currentUser.id);
+    }
+    void updateAccountPreferences({ hide_agent_invite_warning: true }).catch(() => {
+      // Lokal lagring holder valget hvis oppdateringen feiler.
+    });
+    submitAuthorization();
+  });
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (parsedQuery === null || verifiedRedirectUri === null) return;
+    if (selectedCompany() === undefined) return;
+    if (isAgentInviteWarningHidden(currentUser)) {
+      submitAuthorization();
+    } else {
+      warningDialog.showModal();
+    }
   });
 
   async function init(): Promise<void> {
@@ -332,6 +453,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         redirectToLogin();
         return;
       }
+      currentUser = session.user;
 
       // Bekreft client_id og nøyaktig registrert redirect_uri hos backend før vi
       // viser samtykkeskjemaet eller lar brukeren sendes tilbake (OAuth 2.1 §4.1.2.1).

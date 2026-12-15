@@ -113,7 +113,7 @@ export function setupOutcomeSentence(outcome: {
       `${prefix}${prefix ? 's' : 'S'}ending av e-faktura (EHF) er aktivert. ` +
       'Mottak kunne ikke slås på ennå fordi organisasjonsnummeret allerede mottar e-faktura i ' +
       'et annet regnskapsprogram. Slå av mottak der først, og slå det på under Innstillinger ' +
-      'for selskapet → E-faktura.'
+      'for selskapet → Tilkoblinger → E-faktura.'
     );
   }
   return (
@@ -366,18 +366,17 @@ function formatCount(value: number): string {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 }
 
-/** One line showing this calendar month's EHF fair-use count against the company's limit. */
+/** One line shown only if the default anti-abuse safeguard for Peppol EHF has been reached. */
 export function ehfQuotaSentence(standing: PeppolStanding): string | null {
   const usage = standing.monthly_usage ?? null;
   if (!standing.available || usage === null || usage.limit === null) return null;
+  if (usage.used < usage.limit) return null;
   const used = formatCount(usage.used);
   const limit = formatCount(usage.limit);
-  if (usage.used >= usage.limit) {
-    return (
-      `Månedsgrensen for EHF er nådd (${used} av ${limit} sendte og mottatte EHF denne måneden). ` +
-      'Innkommende fakturaer mottas som vanlig; nye utgående EHF-er kan sendes igjen neste måned ' +
-      'eller med en høyere plan på KI-planer.'
-    );
-  }
-  return `Månedlig bruk: ${used} av ${limit} EHF denne måneden (sendt og mottatt).`;
+  return (
+    `Standard sikkerhetssperre mot misbruk for EHF er nådd (${used} av ${limit} sendte og ` +
+    'mottatte EHF denne måneden). EHF over Peppol er 100 % gratis i Myntos: send en e-post til ' +
+    'kontakt@myntos.no, så fjerner vi sperren kostnadsfritt. Innkommende fakturaer mottas som ' +
+    'vanlig.'
+  );
 }

@@ -18,7 +18,9 @@ issued the invoice themselves.
 
 It fills in only what the text says. A name, an address or a reference is
 kept only if the same words are in the text, and a date only if the text
-names that day. The organisation number is read from the text by its check
+names that day. A purchase order number the customer calls one
+(«bestillingsnummer», «PO») goes into «Bestillingsnummer (PO)», which opens
+by itself under «Deres referanse». The organisation number is read from the text by its check
 digit. If the buyer is already a registered customer, Myntos chooses them in
 «Kunde» itself, from the company's own customer list.
 
@@ -26,9 +28,13 @@ If the text names the buyer as a company, with its company form («Hapro AS»,
 «Coop Norge SA»), but gives no organisation number, Myntos looks the name up
 in Enhetsregisteret. When exactly one company there has that name, its
 organisation number goes into «Organisasjonsnummer», and «Adresse»,
-«Postnummer» and «Poststed» are filled in from the register. A name written
-without a company form («Hapro», «Ola Hansen») is not looked up, because it
-may be a private person.
+«Postnummer» and «Poststed» are filled in from the register. If the text names
+a buyer without a company form («Lindeman Technologies», «Hapro») and no
+registered customer matches, Myntos never fills in an organisation number
+silently; instead it checks whether Enhetsregisteret has exactly one active
+company with «AS» at the end and asks «Mente du «… AS» (org.nr. …)?» with
+**«Ja, fortsett»** and **«Nei»** so the person decides before the form is
+filled in.
 
 ## They might ask
 
@@ -41,14 +47,16 @@ may be a private person.
 ## Before they start
 
 - The role «Medlem», «Administrator» or «Eier».
-- KI switched on for the company. It is on unless someone ticked «Slå av KI
-  for …» under «Innstillinger» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`).
+- KI switched on for the company. It is on unless someone unticked «Bruk KI i
+  Myntos for …» under «Innstillinger for selskapet» → «Tilpasning» → «KI i
+  Myntos» (`https://myntos.no/organisasjon/#ki`).
 
 ## Steps
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`). The box
-   «Lim inn fakturaopplysningene fra kunden, eller beskriv salget» is the
-   first thing under «Ny faktura».
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`). The
+   **«Fyll ut med KI»** box is open by default at the top of «Ny faktura», with
+   the invoice fields hidden underneath until KI finishes (or until the person
+   clicks **«Fyll inn detaljer manuelt»**).
 2. Paste the customer's e-mail, greeting and signature included, or write
    what was sold, for example «Faktura til Bygg AS for 10 timer rådgivning
    levert 14. oktober, 1 500 kroner timen. Deres ref: Ola Nordmann».
@@ -59,7 +67,13 @@ may be a private person.
 3. Optional: at «KI-nivå» under the box, choose «Medium» or «Smart» if the
    company has a KI plan and the e-mail is long or muddled. «Lite» is chosen
    otherwise ([Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md)).
-4. Press «Fyll ut fakturaen». The page says «Fyller ut fakturaen …».
+4. Press **«Fyll ut fakturaen»** (or Ctrl+Enter / Cmd+Enter). The page says
+   «Fyller ut fakturaen …». If the text named an unregistered buyer without
+   «AS» at the end and Enhetsregisteret has exactly one active company with
+   «AS» at the end, Myntos pauses and asks «Mente du «… AS» (org.nr. …)?»:
+   press **«Ja, fortsett»** to fill in that company's name, organisation number
+   and address, or **«Nei, bruk «…»»** to keep the bare name. Once confirmed
+   (or straight away otherwise), all the invoice fields appear underneath.
 5. Every field it filled in is tinted and marked «KI» after its label, and a
    message under the box says what it filled in, such as «Fylte inn kjøperen
    og referansen.». The mark goes away from a field when they change it.
@@ -67,10 +81,9 @@ may be a private person.
    organisation number, the line under «Organisasjonsnummer» shows the
    registered name and company form, and the address fields fill in from
    Enhetsregisteret a moment later. Check that it is the right company.
-6. If the text had no lines in it, as a customer's e-mail usually does,
-   describe the sale in the second box, under «Linjer»:
-   [Let KI write the lines](https://myntos.no/llms/help/invoices/add-lines-with-ki.md).
-   Or type the lines.
+6. If the text had no lines in it, as a customer's e-mail usually does, enter
+   the lines under «Linjer» (or type what was sold in «Fyll ut med KI» and
+   press «Fyll ut fakturaen» again).
 7. Check everything marked «KI», then carry on:
    [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md).
 
@@ -78,7 +91,7 @@ may be a private person.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No box at the top | KI is switched off for the company, Myntos has no model available, or their role is «Leser» | Fill in the form by hand, or have KI switched on again under «Innstillinger» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) |
+| No box at the top | KI is switched off for the company, Myntos has no model available, or their role is «Leser» | Fill in the form by hand, or have KI switched on again under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) |
 | «Kjøperen sto allerede i skjemaet, så den er ikke endret.» | A customer was chosen, or part of a buyer was typed, before they pressed the button. The KI never changes a buyer someone wrote | Set «Kunde» back to «Skriv inn kjøperen selv» and clear the buyer fields, then press «Fyll ut fakturaen» again |
 | «Kunden er satt til «…», fordi det er den eneste kunden som passer til «…». Kontroller at det er riktig kunde.» | The text named the customer by part of their name | Check «Kunde», and choose another if it is wrong |
 | «Flere kunder passer til «…»: …» | More than one registered customer fits the name | Choose the right one in «Kunde» |
@@ -113,8 +126,9 @@ may be a private person.
   looks the buyer up in Enhetsregisteret as if it were typed, and says under
   the number if the company is deleted or bankrupt. An address the e-mail
   gives is kept; the register only fills in the fields that are empty.
-- Only a company's name is sent to Enhetsregisteret, never a private
-  person's: that is why the name has to carry its company form.
+- A name written without its company form is never auto-filled from
+  Enhetsregisteret, because it may be a private person's: if an exact active
+  «AS» company exists, Myntos always asks the user to confirm first.
 - The person issuing the invoice is responsible for what it says, whoever
   filled it in.
 

@@ -34,7 +34,8 @@ export type FillableField =
   | 'delivery_date'
   | 'delivery_place'
   | 'due_date'
-  | 'buyer_reference';
+  | 'buyer_reference'
+  | 'order_reference';
 
 const BUYER_FIELDS = [
   'buyer_name',
@@ -49,6 +50,7 @@ const TERM_FIELDS = [
   'due_date',
   'delivery_place',
   'buyer_reference',
+  'order_reference',
 ] as const satisfies readonly FillableField[];
 
 /** Every field a proposal may fill, buyer first and then the terms. */
@@ -119,7 +121,8 @@ export function planFill(proposal: FakturaDraft, form: FormState, parties: Party
   }
 
   for (const name of TERM_FIELDS) {
-    const value = proposal[name];
+    // `?? null`: a backend from before a field existed leaves the key out.
+    const value = proposal[name] ?? null;
     if (value !== null && value !== form.values[name] && isUntouched(form, name)) {
       plan.fields[name] = value;
     }
@@ -127,11 +130,88 @@ export function planFill(proposal: FakturaDraft, form: FormState, parties: Party
   return plan;
 }
 
+const digitsOnly = (value: string | null | undefined): string => (value ?? '').replace(/\D+/g, '');
+
+/**
+ * Whether the form should pause and ask "Did you mean '<name> AS' (org.nr. …)?"
+ * before applying `proposal`.
+ *
+ * Only asks when the backend found one unambiguous active AS unit AND the buyer
+ * slot is actually going to be filled from this proposal (never nags over a
+ * buyer the seller already typed or an already matched customer/orgnr).
+ */
+export function shouldAskRegisterBuyerSuggestion(proposal: FakturaDraft, plan: FillPlan): boolean {
+  if (proposal.buyer_register_suggestion == null) return false;
+  if (plan.buyerKept) return false;
+  if (plan.partyId !== null) return false;
+  if (plan.fields.buyer_orgnr !== undefined) return false;
+  return true;
+}
+
+/**
+ * Apply the user's "Yes" confirmation for `proposal.buyer_register_suggestion`.
+ *
+ * Reuses an existing saved customer if one already carries the confirmed orgnr
+ * (avoiding duplicate customers). Otherwise fills the confirmed company's name
+ * and orgnr, keeping any billing address the customer's text already gave and
+ * using Enhetsregisteret's address when the text had none.
+ */
+export function acceptRegisterBuyerSuggestion(
+  proposal: FakturaDraft,
+  parties: readonly Party[],
+): FakturaDraft {
+  const suggestion = proposal.buyer_register_suggestion;
+  if (suggestion == null) return proposal;
+
+  const targetDigits = digitsOnly(suggestion.orgnr);
+  const existing =
+    targetDigits.length === 9
+      ? parties.find((party) => digitsOnly(party.orgnr) === targetDigits)
+      : undefined;
+
+  if (existing !== undefined) {
+    return {
+      ...proposal,
+      party_id: existing.id,
+      party_match: 'orgnr',
+      buyer_name: existing.name,
+      buyer_orgnr: existing.orgnr,
+      buyer_orgnr_source: 'enhetsregisteret',
+      buyer_is_business: true,
+      buyer_register_suggestion: null,
+    };
+  }
+
+  const hasTextAddress =
+    proposal.buyer_address_line !== null ||
+    proposal.buyer_postal_code !== null ||
+    proposal.buyer_city !== null;
+
+  return {
+    ...proposal,
+    buyer_name: suggestion.name,
+    buyer_orgnr: suggestion.orgnr,
+    buyer_orgnr_source: 'enhetsregisteret',
+    buyer_is_business: true,
+    buyer_address_line: hasTextAddress ? proposal.buyer_address_line : suggestion.address_line,
+    buyer_postal_code: hasTextAddress ? proposal.buyer_postal_code : suggestion.postal_code,
+    buyer_city: hasTextAddress ? proposal.buyer_city : suggestion.city,
+    buyer_register_suggestion: null,
+  };
+}
+
+/** Continue with the original bare buyer name after the user declined the AS suggestion. */
+export function dismissRegisterBuyerSuggestion(proposal: FakturaDraft): FakturaDraft {
+  if (proposal.buyer_register_suggestion == null) return proposal;
+  return { ...proposal, buyer_register_suggestion: null };
+}
+
 const FIELD_WORDS: Record<(typeof TERM_FIELDS)[number], string> = {
   delivery_date: 'leveringsdatoen',
   due_date: 'forfallsdatoen',
   delivery_place: 'leveringsstedet',
   buyer_reference: 'referansen',
+  order_reference: 'bestillingsnummeret',
 };
 
 /** «a», «a og b», «a, b og c». */

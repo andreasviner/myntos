@@ -698,8 +698,10 @@ def test_async_validation_job_above_threshold_and_attachment_upload_on_submit(
             )
         return httpx.Response(404)
 
-    async def stub_gov_login(_db: Any, _user: Any, *, missing: str = "") -> tuple[None, str]:
-        del missing
+    async def stub_gov_login(
+        _db: Any, _user: Any, *, missing: str = "", purpose: Any = None
+    ) -> tuple[None, str]:
+        del missing, purpose
         return None, "stub-idporten-token"
 
     async def stub_exchange(_token: str) -> AltinnToken:

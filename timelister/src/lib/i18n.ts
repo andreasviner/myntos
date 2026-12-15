@@ -46,6 +46,7 @@ const PROTECTED_TEXT_IDS = new Set([
   'acc-name',
   'acc-email',
   'acc-company',
+  'already-signed-in-user',
 ]);
 
 const EN_MONTHS_SHORT = [
@@ -340,19 +341,15 @@ export const EN_EXACT: Record<string, string> = {
   'Personer invitert med rollen': 'People invited with the role',
   Ansatt: 'Employee',
   'får kun tilgang til': 'only get access to',
-  ', med null innsyn i regnskap, bank, fakturaer, timesatser, kolleger eller regnskaps-KI.':
-    ', with zero access to accounting, banking, invoices, hourly rates, colleagues, or accounting AI.',
+  ', med null innsyn i regnskap, bank, fakturaer, timesatser, kolleger eller regnskaps-KI. For andre roller med regnskapstilgang, inviter fra':
+    ', with zero access to accounting, banking, invoices, hourly rates, colleagues, or accounting AI. For other roles with accounting access, invite from',
   'kari@bedrift.no': 'name@company.com',
   'Fullt navn (valgfri)': 'Full name (optional)',
   'Kari Nordmann': 'Jane Doe',
-  'Ansatt: kun timelister & ansattportal (anbefalt)':
-    'Employee: timesheets & employee portal only (recommended)',
-  'Medlem: også bokføring': 'Member: also bookkeeping',
-  'Administrator: full tilgang & godkjenning': 'Administrator: full access & approval',
   'Startportal i invitasjonslenken': 'Landing portal in invitation link',
   'timelister.myntos.no (Timelister)': 'timelister.myntos.no (Timesheets)',
   'ansatt.myntos.no (Ansattportal)': 'ansatt.myntos.no (Employee portal)',
-  'myntos.no (Regnskap)': 'myntos.no (Accounting)',
+  'Administrer i Myntos ↗': 'Manage in Myntos ↗',
   'Knytt til ansatt i lønn (valgfri)': 'Link to payroll employee (optional)',
   'Ingen (innleid / kun timelister)': 'None (contractor / timesheets only)',
   'Send invitasjon': 'Send invitation',
@@ -444,6 +441,15 @@ export const EN_EXACT: Record<string, string> = {
   'Kunne ikke trekke tilbake nøkkelen.': 'Could not revoke the key.',
   'Kunne ikke hente agentnøkler.': 'Could not load agent keys.',
   'Kunne ikke laste kontosiden.': 'Could not load account page.',
+  'Viktig om personvern for eksterne KI-modeller':
+    'Important privacy notice for external AI models',
+  'De fleste KI-selskaper lagrer og trener på data du deler med dem, noe som kan gjøre opplysningene til offentlig kunnskap.':
+    'Most AI companies save and train on data you share with them, which can make that information public knowledge.',
+  'Våre egne innebygde KI-modeller lagrer eller trener aldri på dataene dine, men vi kan ikke love det samme for eksterne modeller du inviterer selv. Bruk skjer på eget ansvar.':
+    'Our own built-in AI models never save or train on your data, but we cannot promise the same for external models you invite yourself. Use at your own risk.',
+  'Greit, avbryt': 'Okay, cancel',
+  Fortsett: 'Continue',
+  'Fortsett og ikke vis igjen': "Continue and don't show again",
 
   // --- logg-inn.astro ---
   'Logg inn på Timelister': 'Sign in to Timesheets',
@@ -469,6 +475,9 @@ export const EN_EXACT: Record<string, string> = {
   'Ugyldig kode.': 'Invalid code.',
   'Bekrefter …': 'Verifying …',
   'Logger inn …': 'Signing in …',
+  'Logger ut …': 'Signing out …',
+  'Du er allerede logget inn som': 'You are already signed in as',
+  'Fortsett til Timelister': 'Continue to Timesheets',
   'Fyll ut både e-postadresse og passord.': 'Enter both email address and password.',
   'Skriv inn engangskoden.': 'Enter the one-time code.',
   'Vi fikk ikke hentet innloggingsmetodene. Passord virker fortsatt.':
@@ -549,6 +558,11 @@ export const EN_EXACT: Record<string, string> = {
   'Logg ut og bytt konto': 'Sign out and switch account',
   'Navn på nøkkel': 'Key name',
   Person: 'Person',
+  'Velg en dato.': 'Choose a date.',
+  'Pause må være et helt tall mellom 0 og 480 minutter.':
+    'Break must be a whole number between 0 and 480 minutes.',
+  'Oppgi navn på aktiviteten.': 'Enter an activity name.',
+  'Oppgi et navn på nøkkelen.': 'Enter a name for the key.',
 };
 
 function lookupExact(dict: Readonly<Record<string, string>>, key: string): string | undefined {
@@ -789,26 +803,27 @@ export function storedLanguage(): AppLanguage | null {
 }
 
 /**
- * Append `Accept-Language: en` only when English is active.
+ * Attach `Accept-Language` matching the active UI language (`nb` or `en`).
  *
- * `Accept-Language` is a CORS-safelisted header, so adding it never triggers
- * extra preflight OPTIONS requests, and leaving headers untouched in Norwegian
- * preserves exact existing request shapes and unit tests.
+ * Sending `Accept-Language: nb` explicitly prevents a browser with an English
+ * OS/UI locale (`en-US`) from overriding Norwegian UI API responses. Both `nb`
+ * and `en` are CORS-safelisted values, so no extra preflight OPTIONS requests
+ * are triggered.
  */
-export function applyLanguageHeader(headers?: HeadersInit): HeadersInit | undefined {
-  if (!isEnglish()) return headers;
-  if (headers === undefined) return { 'Accept-Language': 'en' };
+export function applyLanguageHeader(headers?: HeadersInit): HeadersInit {
+  const lang = currentLanguage();
+  if (headers === undefined) return { 'Accept-Language': lang };
   if (typeof Headers !== 'undefined' && headers instanceof Headers) {
     const next = new Headers(headers);
-    if (!next.has('Accept-Language')) next.set('Accept-Language', 'en');
+    if (!next.has('Accept-Language')) next.set('Accept-Language', lang);
     return next;
   }
   if (Array.isArray(headers)) {
     const has = headers.some(([k]) => k.toLowerCase() === 'accept-language');
-    return has ? headers : [...headers, ['Accept-Language', 'en']];
+    return has ? headers : [...headers, ['Accept-Language', lang]];
   }
   const has = Object.keys(headers).some((k) => k.toLowerCase() === 'accept-language');
-  return has ? headers : { ...headers, 'Accept-Language': 'en' };
+  return has ? headers : { ...headers, 'Accept-Language': lang };
 }
 
 /** Append or remove `?lang=en` on a cross-portal URL based on the active language. */
@@ -1111,7 +1126,8 @@ function updateDocumentTitle(lang: AppLanguage): void {
   }
 }
 
-function syncCrossPortalLinks(lang: AppLanguage): void {
+/** Sync cross-portal links (`?lang=en` in English) and OIDC provider start links (`?lang=nb|en`). */
+export function syncCrossPortalLinks(lang: AppLanguage = currentLanguage()): void {
   if (typeof document === 'undefined') return;
   const seen = new Set<HTMLAnchorElement>();
   const explicitSelectors =
@@ -1124,7 +1140,10 @@ function syncCrossPortalLinks(lang: AppLanguage): void {
     if (seen.has(link) || link.hasAttribute('data-fb-link')) continue;
     try {
       const url = new URL(link.href);
-      if (url.hostname === 'myntos.no' || url.hostname === 'ansatt.myntos.no') {
+      if (/\/api\/v1\/auth\/[^/]+\/start$/.test(url.pathname)) {
+        url.searchParams.set('lang', lang);
+        link.href = url.toString();
+      } else if (url.hostname === 'myntos.no' || url.hostname === 'ansatt.myntos.no') {
         link.href = withLangParam(link.href, lang);
       }
     } catch {

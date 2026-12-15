@@ -9,12 +9,13 @@ company and may never see or enumerate any other set of books
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
 from myntos.api.deps import CurrentUser, DbSession
+from myntos.core.clock import as_utc
 from myntos.domain.klienter import service as klienter_service
 
 router = APIRouter(tags=["klienter"])
@@ -46,6 +47,11 @@ class ClientOverviewRowResponse(BaseModel):
     locked_through: str | None
     has_logo: bool = False
     logo_version: str | None = None
+    psd2_connected_accounts: int = 0
+    psd2_consent_status: str | None = None
+    psd2_consent_expires_at: datetime | None = None
+    psd2_last_synced_at: datetime | None = None
+    psd2_pending_payments_count: int = 0
 
 
 class ClientOverviewSummaryResponse(BaseModel):
@@ -82,7 +88,10 @@ async def list_clients(
     verification and systembruker status, nearest statutory deadline, overdue
     deadline count, unbooked incoming documents (Peppol EHF and email), open
     and overdue customer receivables and supplier payables, latest posted
-    voucher date, and latest locked period month in the current year.
+    voucher date, latest locked period month in the current year, and live PSD2
+    bank connection status (connected account count, highest-priority consent
+    health, earliest active consent expiry, latest sync timestamp, and pending
+    BankID payment count).
 
     Pass ``?sok=`` to narrow the list (and its ``summary`` totals) by name,
     organisation number, or organisation form. Closed companies and companies
@@ -133,6 +142,17 @@ async def list_clients(
                 locked_through=row.locked_through,
                 has_logo=row.has_logo,
                 logo_version=row.logo_version,
+                psd2_connected_accounts=row.psd2_connected_accounts,
+                psd2_consent_status=row.psd2_consent_status,
+                psd2_consent_expires_at=(
+                    as_utc(row.psd2_consent_expires_at)
+                    if row.psd2_consent_expires_at is not None
+                    else None
+                ),
+                psd2_last_synced_at=(
+                    as_utc(row.psd2_last_synced_at) if row.psd2_last_synced_at is not None else None
+                ),
+                psd2_pending_payments_count=row.psd2_pending_payments_count,
             )
             for row in overview.clients
         ],

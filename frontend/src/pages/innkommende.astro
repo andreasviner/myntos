@@ -36,6 +36,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <span class="btn-count-pill" id="start-review-count">0</span>
         <span aria-hidden="true">→</span>
       </button>
+      <a class="btn btn-ghost" href="/bank/">Bankavstemming</a>
       <a class="btn btn-ghost" href="/leverandorfaktura/">Leverandørfakturaer</a>
       <a
         class="btn btn-ghost ehf-settings-link"
@@ -171,6 +172,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </form>
     </div>
 
+    <div class="upload-bar" id="mottak-upload-bar" hidden>
+      <div class="upload-bar-row">
+        <div class="upload-bar-copy">
+          <span class="mail-bar-label">Last opp bilag</span>
+          <p class="upload-bar-hint">
+            Slipp kvitteringer eller fakturaer her (PDF eller bilde, opptil 10 filer). De legger
+            seg i Mottatt og kan kobles direkte mot banken eller bokføres herfra.
+          </p>
+        </div>
+        <div class="upload-bar-actions">
+          <input
+            type="file"
+            id="mottak-upload-input"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.heic,application/pdf,image/*"
+            multiple
+            hidden
+          />
+          <button type="button" class="btn btn-soft btn-small" id="mottak-upload-btn">
+            Last opp kvitteringer eller fakturaer
+          </button>
+        </div>
+      </div>
+      <p class="status upload-bar-status" id="mottak-upload-status" role="status" hidden></p>
+    </div>
+
     <div class="toolbar">
       <div class="source-switch" role="radiogroup" aria-label="Velg kilde for mottatte fakturaer">
         <button
@@ -198,7 +224,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           aria-checked="false"
           data-source="epost"
         >
-          Kun e-postfaktura <span class="switch-count" id="count-epost">0</span>
+          E-post og opplastet <span class="switch-count" id="count-epost">0</span>
         </button>
       </div>
 
@@ -208,6 +234,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <button type="button" class="btn btn-small btn-ghost" data-filter="avvist">Avvist</button>
         <button type="button" class="btn btn-small btn-ghost" data-filter="alle">Alle</button>
       </div>
+    </div>
+
+    <div class="inbox-filter-bar" role="search" aria-label="Filtrer mottatte dokumenter">
+      <label class="field inbox-filter-search" for="inbox-search">
+        <span>Søk</span>
+        <input
+          type="search"
+          id="inbox-search"
+          placeholder="Leverandør, fakturanr., emne eller fil …"
+          autocomplete="off"
+        />
+      </label>
+      <label class="field inbox-filter-date" for="inbox-from">
+        <span>Fra dato</span>
+        <input type="date" id="inbox-from" />
+      </label>
+      <label class="field inbox-filter-date" for="inbox-to">
+        <span>Til dato</span>
+        <input type="date" id="inbox-to" />
+      </label>
+      <button
+        type="button"
+        class="btn btn-ghost btn-small inbox-filter-reset"
+        id="inbox-filter-reset"
+        hidden
+      >
+        Nullstill
+      </button>
     </div>
 
     <div class="inbox-list-wrap">
@@ -229,7 +283,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
         <div class="empty-box empty-box-compact" id="incoming-empty" hidden>
           <Mascot pose="levert" width={104} />
-          <p>Ingen mottatte dokumenter i denne visningen.</p>
+          <p id="incoming-empty-text">Ingen mottatte dokumenter i denne visningen.</p>
+        </div>
+        <div class="list-pager" id="inbox-pager" hidden>
+          <span class="muted" id="inbox-pager-info"></span>
+          <button type="button" class="btn btn-ghost btn-small" id="inbox-more-btn">
+            Vis flere
+          </button>
         </div>
       </div>
     </div>
@@ -356,6 +416,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <span class="badge" data-status="bokfort">Bokført</span>
               <p class="fs-state-lead" id="detail-booked-text"></p>
               <div class="form-actions">
+                <button
+                  type="button"
+                  class="btn btn-primary btn-small"
+                  id="detail-pay-psd2-btn"
+                  hidden
+                >
+                  Betal i banken (PSD2)
+                </button>
                 <a class="btn btn-ghost btn-small" id="detail-ap-link" href="/leverandorfaktura/" hidden>
                   Se under Leverandørfakturaer
                 </a>
@@ -426,6 +494,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 <select id="book-tax"></select>
               </label>
             </div>
+            <p class="field-hint tax-reverse-hint" id="ehf-tax-reverse-hint" hidden></p>
 
             <div class="form-row">
               <label class="field" for="book-date">
@@ -486,6 +555,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
             <div class="detail-action-footer">
               <p class="status" id="detail-status" role="status" hidden></p>
+              <button
+                type="button"
+                class="btn btn-primary fs-btn-pay-now"
+                id="book-pay-now-btn"
+                hidden
+              >
+                Godkjenn og betal nå
+              </button>
               <div class="fs-decision-actions">
                 <button type="submit" class="btn btn-primary fs-btn-approve" id="book-submit">
                   Bokfør som ubetalt leverandørfaktura
@@ -540,11 +617,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
           <div class="mail-preview" id="mail-preview-wrap" hidden>
             <div id="mail-preview-img-slot" hidden></div>
-            <object id="mail-preview-pdf" type="application/pdf" hidden>
-              <p class="card-hint">
-                Nettleseren kunne ikke vise PDF-en direkte. Bruk «Åpne vedlegg» eller «Last ned» over.
-              </p>
-            </object>
+            <iframe
+              id="mail-preview-pdf"
+              title="Forhåndsvisning av mottatt vedlegg"
+              hidden
+            ></iframe>
+            <p class="card-hint" id="mail-preview-pdf-fallback" hidden>
+              Nettleseren kunne ikke vise PDF-en direkte. Bruk «Åpne vedlegg» eller «Last ned» over.
+            </p>
           </div>
 
           <div class="mail-excerpt" id="mail-excerpt-wrap" hidden>
@@ -561,6 +641,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <span class="badge" data-status="bokfort">Bokført</span>
               <p class="fs-state-lead" id="mail-booked-text"></p>
               <div class="form-actions">
+                <button
+                  type="button"
+                  class="btn btn-primary btn-small"
+                  id="mail-pay-psd2-btn"
+                  hidden
+                >
+                  Betal i banken (PSD2)
+                </button>
                 <a class="btn btn-ghost btn-small" id="mail-ap-link" href="/leverandorfaktura/" hidden>
                   Se under Leverandørfakturaer
                 </a>
@@ -639,6 +727,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 <select id="mail-book-tax"></select>
               </label>
             </div>
+            <p class="field-hint tax-reverse-hint" id="mail-tax-reverse-hint" hidden></p>
 
             <div class="form-row">
               <label class="field" for="mail-book-date">
@@ -695,6 +784,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
             <div class="detail-action-footer">
               <p class="status" id="mail-detail-status" role="status" hidden></p>
+              <button
+                type="button"
+                class="btn btn-primary fs-btn-pay-now"
+                id="mail-book-pay-now-btn"
+                hidden
+              >
+                Godkjenn og betal nå
+              </button>
               <div class="fs-decision-actions">
                 <button type="submit" class="btn btn-primary fs-btn-approve" id="mail-book-submit">
                   Bokfør bilag
@@ -875,6 +972,59 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .mail-bar-notice {
     margin: 0.5rem 0 0;
   }
+  .upload-bar:not([hidden]) {
+    background: var(--surface);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-small);
+    padding: 0.6rem 0.85rem;
+    margin-bottom: 0.85rem;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease;
+  }
+  .upload-bar:not([hidden]):hover,
+  .upload-bar:not([hidden]):focus-within,
+  .upload-bar[data-dragging='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .upload-bar-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.55rem 0.85rem;
+  }
+  .upload-bar-copy {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 0.65rem;
+    min-width: 0;
+    flex: 1 1 18rem;
+  }
+  .upload-bar-hint {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .upload-bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .upload-bar-status:not([hidden]) {
+    margin: 0.5rem 0 0;
+  }
+  @media (max-width: 720px) {
+    #mottak-upload-btn {
+      min-height: 2.75rem;
+      width: 100%;
+    }
+    .upload-bar-actions {
+      width: 100%;
+    }
+  }
   .efaktura-footnote {
     margin: 1rem 0 0;
     font-size: 0.86rem;
@@ -1041,6 +1191,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     flex-wrap: wrap;
     gap: 0.45rem;
   }
+  .inbox-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.6rem 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .inbox-filter-bar .field {
+    margin-bottom: 0;
+  }
+  .inbox-filter-search {
+    flex: 1 1 16rem;
+    min-width: 12rem;
+  }
+  .inbox-filter-date {
+    flex: 0 1 10.5rem;
+  }
+  .inbox-filter-reset {
+    margin-bottom: 0.1rem;
+  }
+  .list-pager:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.85rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.88rem;
+  }
+  .tax-reverse-hint {
+    margin: 0 0 0.5rem;
+    padding: 0.5rem 0.7rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--fg);
+  }
 
   /* --- Full-width inbox list ----------------------------------------------- */
   .inbox-list-wrap {
@@ -1092,6 +1281,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   :global(.source-badge[data-source='epost']) {
     background: var(--gold-soft);
     color: var(--fg);
+  }
+  :global(.source-badge[data-source='opplasting']) {
+    background: var(--accent-soft);
+    color: var(--fg-strong);
   }
   :global(.badge[data-status='bokfort']) {
     background: var(--accent-soft);
@@ -1369,6 +1562,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .detail-action-footer .status {
     margin: 0 0 0.65rem;
   }
+  .fs-btn-pay-now {
+    width: 100%;
+    justify-content: center;
+    padding: 0.65rem 1rem;
+    font-size: 0.94rem;
+    margin-bottom: 0.55rem;
+  }
   .fs-decision-actions {
     display: flex;
     flex-wrap: nowrap;
@@ -1545,10 +1745,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0 auto;
     object-fit: contain;
   }
-  .mail-preview object {
+  .mail-preview iframe {
     display: block;
     width: 100%;
     height: min(62vh, 42rem);
+    border: 0;
+  }
+  .mail-preview .card-hint {
+    margin: 0.75rem 1rem;
   }
 
   .booked-box {
@@ -1646,6 +1850,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getIncomingEhf,
     getIncomingMail,
     getPeppol,
+    getSupplierInvoice,
     incomingEhfAttachmentUrl,
     incomingEhfPdfUrl,
     incomingEhfXmlUrl,
@@ -1657,10 +1862,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     reopenIncomingEhf,
     reopenIncomingMail,
     updateInboundEmailSettings,
+    uploadMottakFiles,
     type CashFlowType,
     type Company,
     type CompanyCatalogue,
     type InboundEmailSettings,
+    type IncomingCounts,
     type IncomingEhfDetail,
     type IncomingEhfStatus,
     type IncomingEhfSummary,
@@ -1669,6 +1876,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Party,
     type PeppolStanding,
     type SenderPolicy,
+    type SupplierInvoice,
   } from '../lib/api';
   import { currentCompany, loadCompanies, showIncomingCount } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
@@ -1679,6 +1887,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     startConfirmAndActivateEhf,
   } from '../lib/ehf-setup';
   import { companyOrgnrLabel, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
+  import { LANG_EVENT, t, translateText } from '../lib/i18n';
   import { mountKiInputs } from '../lib/kiinput';
   import {
     authResultBadge,
@@ -1709,6 +1918,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type EhfSetupMode,
     type ExternalReceivingState,
   } from '../lib/peppol';
+  import { canPreviewPdfInline } from '../lib/chatpdf';
+  import { parseOre } from '../lib/meldinger';
+  import {
+    confirmPsd2PaymentEntry,
+    estimatePsd2TargetFee,
+    formatMoneyWithCurrency,
+    handlePsd2PaymentReturn,
+    loadPsd2PaymentReadiness,
+    openPsd2PayDialog,
+    type Psd2PaymentReadiness,
+    type Psd2SupplierInvoiceSummary,
+  } from '../lib/psd2_pay_flow';
   import { callbackErrorMessage } from '../lib/providers';
   import { unitLabelForCode } from '../lib/produkter';
   import {
@@ -1718,7 +1939,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     redirectToLogin,
     setActiveCompany,
   } from '../lib/session';
-  import { fillTaxSelect, narrowTaxSelect } from '../lib/taxcodes';
+  import { fillTaxSelect, narrowTaxSelect, reverseChargeHint } from '../lib/taxcodes';
+
+  const PAGE_SIZE = 100;
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const detailStatus = el<HTMLParagraphElement>('#detail-status');
@@ -1732,12 +1955,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const rowsBody = el<HTMLTableSectionElement>('#incoming-rows');
   const ehfTypeSelect = el<HTMLSelectElement>('#book-type');
   const ehfTaxSelect = el<HTMLSelectElement>('#book-tax');
+  const ehfTaxReverseHint = el<HTMLParagraphElement>('#ehf-tax-reverse-hint');
   const mailTypeSelect = el<HTMLSelectElement>('#mail-book-type');
   const mailTaxSelect = el<HTMLSelectElement>('#mail-book-tax');
+  const mailTaxReverseHint = el<HTMLParagraphElement>('#mail-tax-reverse-hint');
   const mailPartySelect = el<HTMLSelectElement>('#mail-book-party');
   const inboxHeader = el<HTMLElement>('#inbox-header');
   const inboxBody = el<HTMLElement>('#inbox-body');
   const detailView = el<HTMLElement>('#detail-fullscreen');
+  const inboxSearchInput = el<HTMLInputElement>('#inbox-search');
+  const inboxFromInput = el<HTMLInputElement>('#inbox-from');
+  const inboxToInput = el<HTMLInputElement>('#inbox-to');
+  const inboxFilterResetBtn = el<HTMLButtonElement>('#inbox-filter-reset');
+  const inboxPager = el<HTMLDivElement>('#inbox-pager');
+  const inboxPagerInfo = el<HTMLSpanElement>('#inbox-pager-info');
+  const inboxMoreBtn = el<HTMLButtonElement>('#inbox-more-btn');
 
   let selskap: Company | null = null;
   let catalogue: CompanyCatalogue | null = null;
@@ -1746,6 +1978,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let externalReceiving: ExternalReceivingState = 'unknown';
   let emailSettings: InboundEmailSettings | null = null;
   let draftAllowlist: string[] = [];
+  let psd2Readiness: Psd2PaymentReadiness = {
+    ready: false,
+    paymentsEnabled: false,
+    accounts: [],
+    defaultAccountId: null,
+    feeStatus: null,
+    feeAgreementRequired: false,
+    feeAgreementAccepted: false,
+    canManageBilling: false,
+    user: null,
+  };
+
+  function canPayViaPsd2(): boolean {
+    if (selskap === null) return false;
+    return (
+      psd2Readiness.ready &&
+      canInCompany(selskap, 'ledger:write') &&
+      canInCompany(selskap, 'organization:manage')
+    );
+  }
+
+  function supplierInvoiceToPsd2Summary(invoice: SupplierInvoice): Psd2SupplierInvoiceSummary {
+    return {
+      id: invoice.id,
+      invoice_number: invoice.invoice_number,
+      supplier_name: invoice.supplier_name,
+      amount: invoice.outstanding,
+      currency: invoice.currency,
+      due_date: invoice.due_date,
+      payment_reference: invoice.payment_reference,
+      supplier_bank_account: invoice.supplier_bank_account,
+      country: invoice.supplier_country ?? null,
+    };
+  }
 
   let activeSource: SourceFilter = parseSourceFilter(
     new URLSearchParams(window.location.search).get('kilde'),
@@ -1756,6 +2022,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let mailItems: IncomingMailSummary[] = [];
   let unreadEhfItems: IncomingEhfSummary[] = [];
   let unreadMailItems: IncomingMailSummary[] = [];
+  let unreadCounts: IncomingCounts | null = null;
+  let ehfOffset = 0;
+  let mailOffset = 0;
+  let ehfHasMore = false;
+  let mailHasMore = false;
+  let listRequestSeq = 0;
+  let searchTimer: number | null = null;
 
   let selectedKey: string | null = null;
   let selectedEhf: IncomingEhfDetail | null = null;
@@ -1826,23 +2099,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function describeQueueItem(item: UnifiedInboxItem): string {
     if (item.source === 'ehf') {
-      return `${item.ehf.seller_name} · nr. ${item.ehf.invoice_number}`;
+      return t(
+        `${item.ehf.seller_name} · nr. ${item.ehf.invoice_number}`,
+        `${item.ehf.seller_name} · no. ${item.ehf.invoice_number}`,
+      );
     }
     return item.mail.subject || item.mail.filename;
   }
 
+  function exactUnreadTotalForSource(): number {
+    if (unreadCounts !== null) {
+      if (activeSource === 'ehf') return unreadCounts.ehf;
+      if (activeSource === 'epost') return unreadCounts.epost;
+      return unreadCounts.total;
+    }
+    return currentUnreadQueue().length;
+  }
+
   function updateUnreadNavigation(): void {
     const queue = currentUnreadQueue();
+    const totalUnread = Math.max(queue.length, exactUnreadTotalForSource());
 
     // Header CTA on the inbox list page
     const startBtn = el<HTMLButtonElement>('#start-review-btn');
     const startCount = el('#start-review-count');
-    startCount.textContent = String(queue.length);
-    show(startBtn, queue.length > 0);
+    startCount.textContent = String(totalUnread);
+    show(startBtn, totalUnread > 0 && queue.length > 0);
 
     // Fullscreen top-right «Neste ubehandlede» button
     const nextItem = findNextUnreadItem(queue, selectedKey, lastUnreadIndex);
-    const otherCount = countOtherUnreadItems(queue, selectedKey);
+    const selectedIsUnread = selectedKey !== null && queue.some((item) => item.key === selectedKey);
+    const otherCount = Math.max(
+      countOtherUnreadItems(queue, selectedKey),
+      Math.max(0, totalUnread - (selectedIsUnread ? 1 : 0)),
+    );
     const topBtn = el<HTMLButtonElement>('#fs-next-unread-btn');
     const topLabel = el('#fs-next-unread-label');
     const topCount = el('#fs-next-unread-count');
@@ -1852,19 +2142,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       topBtn.disabled = false;
       topBtn.classList.add('btn-soft');
       topBtn.classList.remove('btn-ghost');
-      topLabel.textContent = 'Neste ubehandlede';
+      topLabel.textContent = t('Neste ubehandlede', 'Next unprocessed');
       topCount.textContent = String(otherCount);
       show(topCount, true);
       show(topArrow, true);
-      topBtn.title = `Åpne neste ubehandlede: ${describeQueueItem(nextItem)}`;
+      topBtn.title = t(
+        `Åpne neste ubehandlede: ${describeQueueItem(nextItem)}`,
+        `Open next unprocessed: ${describeQueueItem(nextItem)}`,
+      );
     } else {
       topBtn.disabled = true;
       topBtn.classList.remove('btn-soft');
       topBtn.classList.add('btn-ghost');
-      topLabel.textContent = 'Ingen flere ubehandlede';
+      topLabel.textContent = t('Ingen flere ubehandlede', 'No more unprocessed');
       show(topCount, false);
       show(topArrow, false);
-      topBtn.title = 'Det er ingen flere ubehandlede fakturaer i denne visningen.';
+      topBtn.title = t(
+        'Det er ingen flere ubehandlede fakturaer i denne visningen.',
+        'There are no more unprocessed invoices in this view.',
+      );
     }
 
     // Secondary next-unread buttons inside Booked/Dismissed state panels
@@ -1872,7 +2168,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(btn, nextItem !== null);
       if (nextItem !== null) {
         btn.textContent =
-          otherCount > 1 ? `Neste ubehandlede (${otherCount}) →` : 'Neste ubehandlede →';
+          otherCount > 1
+            ? t(`Neste ubehandlede (${otherCount}) →`, `Next unprocessed (${otherCount}) →`)
+            : t('Neste ubehandlede →', 'Next unprocessed →');
       }
     }
   }
@@ -1885,9 +2183,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     currentPreviewBlob = null;
     const imgSlot = el('#mail-preview-img-slot');
     imgSlot.replaceChildren();
-    el<HTMLObjectElement>('#mail-preview-pdf').removeAttribute('data');
+    el<HTMLIFrameElement>('#mail-preview-pdf').removeAttribute('src');
     show(imgSlot, false);
     show(el('#mail-preview-pdf'), false);
+    show(el('#mail-preview-pdf-fallback'), false);
     show(el('#mail-preview-wrap'), false);
   }
 
@@ -1929,13 +2228,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function showDetailLoading(source: 'ehf' | 'epost', titleHint?: string): void {
     const sourceBadge = el('#fs-source-badge');
     sourceBadge.dataset.source = source;
-    sourceBadge.textContent = source === 'ehf' ? 'EHF' : 'E-post';
+    sourceBadge.textContent = source === 'ehf' ? 'EHF' : t('E-post', 'Email');
 
     const statusBadge = el('#fs-status-badge');
     statusBadge.textContent = '';
     show(statusBadge, false);
 
-    el('#fs-title').textContent = titleHint ?? 'Henter faktura …';
+    el('#fs-title').textContent = titleHint ?? t('Henter faktura …', 'Loading invoice …');
     el('#fs-subtitle').textContent = '';
 
     show(el('#ehf-detail-card'), false);
@@ -1981,52 +2280,81 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const confirmed = peppolStanding.company_confirmed;
       const canSend = peppolStanding.can_send;
       el('#ehf-receiving-title').textContent = canSend
-        ? 'Slå på mottak av e-faktura (EHF)'
-        : 'Aktiver sending og mottak av e-faktura (EHF)';
+        ? t('Slå på mottak av e-faktura (EHF)', 'Turn on e-invoice (EHF) receiving')
+        : t('Aktiver sending og mottak av e-faktura (EHF)', 'Enable e-invoice (EHF) sending and receiving');
       el('#ehf-receiving-text').textContent = canSend
-        ? 'Sending av e-faktura er allerede aktivt. Slå på mottak for å få leverandørfakturaer rett inn her under Mottatt, klart for 2027.'
-        : 'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Slå på både sending og mottak nå, så kommer leverandørfakturaer rett inn her.';
-      el('#ehf-receiving-conflict').textContent = taken ? externalReceivingConflictHint() : '';
+        ? t(
+            'Sending av e-faktura er allerede aktivt. Slå på mottak for å få leverandørfakturaer rett inn her under Mottatt, klart for 2027.',
+            'E-invoice sending is already active. Turn on receiving to get supplier invoices straight into Inbox here, ready for 2027.',
+          )
+        : t(
+            'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Slå på både sending og mottak nå, så kommer leverandørfakturaer rett inn her.',
+            'From 1 January 2027, invoices to other businesses must be sent as e-invoices (EHF). Turn on both sending and receiving now so supplier invoices arrive straight in here.',
+          );
+      el('#ehf-receiving-conflict').textContent = taken
+        ? translateText(externalReceivingConflictHint())
+        : '';
       show(el('#ehf-receiving-conflict'), taken);
       const enableBtn = el<HTMLButtonElement>('#ehf-receiving-enable');
       if (!confirmed) {
-        enableBtn.textContent = CONFIRM_AND_ENABLE_RECEIVING_LABEL;
+        enableBtn.textContent = translateText(CONFIRM_AND_ENABLE_RECEIVING_LABEL);
       } else {
-        enableBtn.textContent = canSend ? ENABLE_RECEIVING_LABEL : ACTIVATE_BOTH_LABEL;
+        enableBtn.textContent = translateText(canSend ? ENABLE_RECEIVING_LABEL : ACTIVATE_BOTH_LABEL);
       }
       const sendOnlyBtn = el<HTMLButtonElement>('#ehf-receiving-send-only');
-      sendOnlyBtn.textContent = ACTIVATE_SEND_ONLY_LABEL;
+      sendOnlyBtn.textContent = translateText(ACTIVATE_SEND_ONLY_LABEL);
       show(sendOnlyBtn, !canSend && taken);
     }
 
     if (!peppolStanding || !peppolStanding.available) {
-      ehfBadge.textContent = 'Av';
+      ehfBadge.textContent = t('Av', 'Off');
       ehfBadge.dataset.tone = 'muted';
       show(ehfBadge, true);
-      ehfLink.title = 'E-faktura er ikke satt opp i denne installasjonen av Myntos.';
-      ehfFootnoteText.textContent = 'Mottak av e-faktura er ikke satt opp i denne installasjonen av Myntos.';
+      ehfLink.title = t(
+        'E-faktura er ikke satt opp i denne installasjonen av Myntos.',
+        'E-invoicing is not configured in this Myntos installation.',
+      );
+      ehfFootnoteText.textContent = t(
+        'Mottak av e-faktura er ikke satt opp i denne installasjonen av Myntos.',
+        'E-invoice receiving is not configured in this Myntos installation.',
+      );
       show(ehfFootnoteLink, false);
       show(ehfFootnote, true);
     } else if (peppolStanding.can_receive) {
-      ehfBadge.textContent = 'På';
+      ehfBadge.textContent = t('På', 'On');
       ehfBadge.dataset.tone = 'ok';
       show(ehfBadge, true);
-      ehfLink.title = 'Mottak av e-faktura (EHF) er aktivt. Administrer under E-fakturainnstillinger.';
+      ehfLink.title = t(
+        'Mottak av e-faktura (EHF) er aktivt. Administrer under E-fakturainnstillinger.',
+        'E-invoice (EHF) receiving is active. Manage under E-invoice settings.',
+      );
       show(ehfFootnote, false);
     } else if (peppolStanding.can_send) {
-      ehfBadge.textContent = 'Kun sending';
+      ehfBadge.textContent = t('Kun sending', 'Sending only');
       ehfBadge.dataset.tone = 'warn';
       show(ehfBadge, true);
-      ehfLink.title = 'Sending av e-faktura er på, mottak er av.';
-      ehfFootnoteText.textContent = 'Mottak av e-faktura er slått av (kun sending er aktivert).';
+      ehfLink.title = t(
+        'Sending av e-faktura er på, mottak er av.',
+        'E-invoice sending is on, receiving is off.',
+      );
+      ehfFootnoteText.textContent = t(
+        'Mottak av e-faktura er slått av (kun sending er aktivert).',
+        'E-invoice receiving is turned off (only sending is enabled).',
+      );
       show(ehfFootnoteLink, true);
       show(ehfFootnote, !showReceivingCard);
     } else {
-      ehfBadge.textContent = 'Av';
+      ehfBadge.textContent = t('Av', 'Off');
       ehfBadge.dataset.tone = 'muted';
       show(ehfBadge, true);
-      ehfLink.title = 'Mottak av e-faktura er ikke slått på ennå.';
-      ehfFootnoteText.textContent = 'Mottak av e-faktura er ikke slått på ennå.';
+      ehfLink.title = t(
+        'Mottak av e-faktura er ikke slått på ennå.',
+        'E-invoice receiving is not turned on yet.',
+      );
+      ehfFootnoteText.textContent = t(
+        'Mottak av e-faktura er ikke slått på ennå.',
+        'E-invoice receiving is not turned on yet.',
+      );
       show(ehfFootnoteLink, true);
       show(ehfFootnote, !showReceivingCard);
     }
@@ -2036,21 +2364,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el('#mail-address').textContent = emailSettings.address;
       const mailBadge = el('#mail-channel-badge');
       if (!emailSettings.available) {
-        mailBadge.textContent = 'Reservert';
+        mailBadge.textContent = t('Reservert', 'Reserved');
         mailBadge.dataset.tone = 'muted';
-        el('#mail-channel-hint').textContent = 'Ikke aktivert ennå';
+        el('#mail-channel-hint').textContent = t('Ikke aktivert ennå', 'Not enabled yet');
       } else if (!emailSettings.enabled) {
-        mailBadge.textContent = 'Avskrudd';
+        mailBadge.textContent = t('Avskrudd', 'Turned off');
         mailBadge.dataset.tone = 'muted';
-        el('#mail-channel-hint').textContent = 'Nye e-poster avvises';
+        el('#mail-channel-hint').textContent = t('Nye e-poster avvises', 'New emails are rejected');
       } else if (emailSettings.sender_policy === 'kun_godkjente') {
-        mailBadge.textContent = 'Kun godkjente';
+        mailBadge.textContent = t('Kun godkjente', 'Approved only');
         mailBadge.dataset.tone = 'ok';
-        el('#mail-channel-hint').textContent = 'Send PDF eller bilde hit';
+        el('#mail-channel-hint').textContent = t('Send PDF eller bilde hit', 'Send PDF or image here');
       } else {
-        mailBadge.textContent = 'Aktiv';
+        mailBadge.textContent = t('Aktiv', 'Active');
         mailBadge.dataset.tone = 'ok';
-        el('#mail-channel-hint').textContent = 'Send PDF eller bilde hit';
+        el('#mail-channel-hint').textContent = t('Send PDF eller bilde hit', 'Send PDF or image here');
       }
       show(el('#mail-not-configured'), !emailSettings.available);
       show(el('#mail-settings-toggle-wrap'), mayManage);
@@ -2083,7 +2411,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'chip-remove';
-      btn.setAttribute('aria-label', `Fjern ${entry}`);
+      btn.setAttribute('aria-label', t(`Fjern ${entry}`, `Remove ${entry}`));
       btn.textContent = '×';
       btn.addEventListener('click', () => {
         draftAllowlist = draftAllowlist.filter((item) => item !== entry);
@@ -2094,10 +2422,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
+  function hasActiveListFilters(): boolean {
+    return Boolean(
+      inboxSearchInput.value.trim() || inboxFromInput.value || inboxToInput.value,
+    );
+  }
+
+  function hasMoreForActiveSource(): boolean {
+    if (activeSource === 'ehf') return ehfHasMore;
+    if (activeSource === 'epost') return mailHasMore;
+    return ehfHasMore || mailHasMore;
+  }
+
+  function updateInboxPager(visibleCount: number): void {
+    const showPager = hasMoreForActiveSource() && visibleCount > 0;
+    show(inboxPager, showPager);
+    if (showPager) {
+      inboxPagerInfo.textContent = t(
+        `Viser ${visibleCount} dokumenter. Flere kan lastes inn.`,
+        `Showing ${visibleCount} documents. More can be loaded.`,
+      );
+    }
+  }
+
   function drawSwitchAndFilterButtons(): void {
-    el('#count-alle').textContent = String(ehfItems.length + mailItems.length);
-    el('#count-ehf').textContent = String(ehfItems.length);
-    el('#count-epost').textContent = String(mailItems.length);
+    const ehfTotal = ehfItems.length;
+    const mailTotal = mailItems.length;
+    el('#count-alle').textContent = `${ehfTotal + mailTotal}${ehfHasMore || mailHasMore ? '+' : ''}`;
+    el('#count-ehf').textContent = `${ehfTotal}${ehfHasMore ? '+' : ''}`;
+    el('#count-epost').textContent = `${mailTotal}${mailHasMore ? '+' : ''}`;
 
     for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-source]')) {
       const active = btn.dataset.source === activeSource;
@@ -2114,7 +2467,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     drawSwitchAndFilterButtons();
     const visible = mergeInboxItems(ehfItems, mailItems, activeSource);
     rowsBody.replaceChildren();
+    el('#incoming-empty-text').textContent = hasActiveListFilters()
+      ? t(
+          'Ingen mottatte dokumenter passer med valgt filter.',
+          'No received documents match the selected filter.',
+        )
+      : t(
+          'Ingen mottatte dokumenter i denne visningen.',
+          'No received documents in this view.',
+        );
     show(el('#incoming-empty'), visible.length === 0);
+    updateInboxPager(visible.length);
 
     for (const item of visible) {
       const tr = document.createElement('tr');
@@ -2127,7 +2490,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           void openEhfDetail(
             item.id,
             mode,
-            `${item.ehf.seller_name} – nr. ${item.ehf.invoice_number}`,
+            t(
+              `${item.ehf.seller_name} – nr. ${item.ehf.invoice_number}`,
+              `${item.ehf.seller_name} – no. ${item.ehf.invoice_number}`,
+            ),
           );
         } else {
           void openMailDetail(item.id, mode, item.mail.subject || item.mail.filename);
@@ -2145,8 +2511,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       sourceCell.className = 'col-nowrap';
       const sourceBadge = document.createElement('span');
       sourceBadge.className = 'badge source-badge';
-      sourceBadge.dataset.source = item.source;
-      sourceBadge.textContent = item.source === 'ehf' ? 'EHF' : 'E-post';
+      if (item.source === 'ehf') {
+        sourceBadge.dataset.source = 'ehf';
+        sourceBadge.textContent = 'EHF';
+      } else if (item.mail.source_kind === 'opplasting') {
+        sourceBadge.dataset.source = 'opplasting';
+        sourceBadge.textContent = t('Opplastet', 'Uploaded');
+      } else {
+        sourceBadge.dataset.source = 'epost';
+        sourceBadge.textContent = t('E-post', 'Email');
+      }
       sourceCell.append(sourceBadge);
 
       const dateCell = document.createElement('td');
@@ -2166,36 +2540,48 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         dateCell.textContent = ehf.issue_date
           ? isoDate(ehf.issue_date)
           : isoDate(ehf.received_at.slice(0, 10));
-        mainCell.textContent = `${ehf.seller_name} · nr. ${ehf.invoice_number}`;
+        mainCell.textContent = t(
+          `${ehf.seller_name} · nr. ${ehf.invoice_number}`,
+          `${ehf.seller_name} · no. ${ehf.invoice_number}`,
+        );
 
         const senderLine = document.createElement('span');
         senderLine.className = 'sender-line muted';
         senderLine.textContent = ehf.seller_orgnr
-          ? `Org.nr. ${orgnummer(ehf.seller_orgnr)}`
+          ? t(`Org.nr. ${orgnummer(ehf.seller_orgnr)}`, `Org. no. ${orgnummer(ehf.seller_orgnr)}`)
           : ehf.seller_peppol_id;
         senderCell.append(senderLine);
 
         amountCell.textContent = formatMoney(ehf.gross_amount, ehf.currency);
         statusBadge.dataset.status = ehf.status;
-        statusBadge.textContent = incomingStatusLabel(ehf.status);
+        statusBadge.textContent = translateText(incomingStatusLabel(ehf.status));
       } else {
         const mail = item.mail;
-        dateCell.textContent = isoDate(mail.received_at.slice(0, 10));
-        mainCell.textContent = mail.subject || mail.filename;
+        dateCell.textContent = isoDate(mail.hint_date ?? mail.received_at.slice(0, 10));
+        const baseTitle = mail.subject || mail.filename;
+        mainCell.textContent =
+          mail.hint_vendor && !baseTitle.toLowerCase().includes(mail.hint_vendor.toLowerCase())
+            ? `${mail.hint_vendor} · ${baseTitle}`
+            : baseTitle;
 
         const senderLine = document.createElement('span');
         senderLine.className = 'sender-line';
-        senderLine.textContent = mail.sender_email;
+        senderLine.textContent =
+          mail.source_kind === 'opplasting'
+            ? mail.sender_name || mail.sender_email
+            : mail.sender_email;
         const trust = trustBadge(mail.sender_trust);
         const tBadge = document.createElement('span');
         tBadge.className = 'badge';
         tBadge.dataset.tone = trust.tone;
-        tBadge.textContent = trust.shortLabel;
+        tBadge.textContent = translateText(trust.shortLabel);
         senderCell.append(senderLine, tBadge);
 
-        amountCell.textContent = formatByteSize(mail.byte_size);
+        amountCell.textContent = mail.hint_gross_amount
+          ? formatMoney(mail.hint_gross_amount, 'NOK')
+          : formatByteSize(mail.byte_size);
         statusBadge.dataset.status = mail.status;
-        statusBadge.textContent = incomingStatusLabel(mail.status);
+        statusBadge.textContent = translateText(incomingStatusLabel(mail.status));
       }
 
       statusCell.append(statusBadge);
@@ -2208,12 +2594,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     select.replaceChildren();
     if (catalogue === null) return;
     const wantedDirection = kind === 'kreditnota' ? 'inn' : 'ut';
-    const matching = catalogue.types.filter((t) =>
-      kind === 'kreditnota' ? t.direction === 'inn' && t.reverses !== null : t.direction === wantedDirection,
+    const matching = catalogue.types.filter((entry) =>
+      kind === 'kreditnota'
+        ? entry.direction === 'inn' && entry.reverses !== null
+        : entry.direction === wantedDirection,
     );
     const ordered: CashFlowType[] =
-      matching.length > 0 ? matching : catalogue.types.filter((t) => t.direction === wantedDirection);
-    const rest = catalogue.types.filter((t) => !ordered.includes(t));
+      matching.length > 0
+        ? matching
+        : catalogue.types.filter((entry) => entry.direction === wantedDirection);
+    const rest = catalogue.types.filter((entry) => !ordered.includes(entry));
 
     const addGroup = (label: string, groupTypes: CashFlowType[]): void => {
       if (groupTypes.length === 0) return;
@@ -2222,27 +2612,46 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       for (const item of groupTypes) {
         const option = document.createElement('option');
         option.value = item.code;
-        option.textContent = `${item.label} (${item.account_number})`;
+        option.textContent = `${translateText(item.label)} (${item.account_number})`;
         group.append(option);
       }
       select.append(group);
     };
 
-    addGroup(kind === 'kreditnota' ? 'Kreditering / refusjon' : 'Utgifter og kjøp', ordered);
-    addGroup('Andre kategorier', rest);
+    addGroup(
+      kind === 'kreditnota'
+        ? t('Kreditering / refusjon', 'Credit / refund')
+        : t('Utgifter og kjøp', 'Expenses and purchases'),
+      ordered,
+    );
+    addGroup(t('Andre kategorier', 'Other categories'), rest);
+  }
+
+  function syncEhfReverseChargeHint(): void {
+    const hint = reverseChargeHint(ehfTaxSelect.value);
+    ehfTaxReverseHint.textContent = hint ?? '';
+    show(ehfTaxReverseHint, hint !== null);
+  }
+
+  function syncMailReverseChargeHint(): void {
+    const hint = reverseChargeHint(mailTaxSelect.value);
+    mailTaxReverseHint.textContent = hint ?? '';
+    show(mailTaxReverseHint, hint !== null);
   }
 
   function syncTaxSelect(typeSel: HTMLSelectElement, taxSel: HTMLSelectElement): void {
     if (catalogue === null) return;
-    const chosen = catalogue.types.find((t) => t.code === typeSel.value) ?? null;
+    const chosen = catalogue.types.find((entry) => entry.code === typeSel.value) ?? null;
     narrowTaxSelect(taxSel, chosen ? chosen.books_as : null);
+    if (taxSel === ehfTaxSelect) syncEhfReverseChargeHint();
+    else if (taxSel === mailTaxSelect) syncMailReverseChargeHint();
   }
 
   function populateSupplierSelect(): void {
     mailPartySelect.replaceChildren();
     const none = document.createElement('option');
     none.value = '';
-    none.textContent = 'Ingen leverandør valgt';
+    none.textContent = t('Ingen leverandør valgt', 'No supplier selected');
     mailPartySelect.append(none);
     for (const party of suppliers) {
       const option = document.createElement('option');
@@ -2264,10 +2673,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#book-ap-row'), asAp);
     show(el('#book-method-wrap'), !asAp);
     show(el('#book-supplier-wrap'), !asAp);
-    el('#book-date-label').textContent = asAp ? 'Fakturadato' : 'Betalingsdato';
-    el('#book-submit').textContent = asAp ? 'Bokfør som ubetalt leverandørfaktura' : 'Bokfør bilag';
+    el('#book-date-label').textContent = asAp
+      ? t('Fakturadato', 'Invoice date')
+      : t('Betalingsdato', 'Payment date');
+    const submitBtn = el<HTMLButtonElement>('#book-submit');
+    submitBtn.textContent = asAp
+      ? t('Bokfør som ubetalt leverandørfaktura', 'Post as unpaid supplier invoice')
+      : t('Bokfør bilag', 'Post voucher');
 
     const doc = selectedEhf;
+    const showPayNow = asAp && doc !== null && doc.document_type !== 'kreditnota' && canPayViaPsd2();
+    show(el('#book-pay-now-btn'), showPayNow);
+    submitBtn.classList.toggle('btn-primary', !showPayNow);
+    submitBtn.classList.toggle('btn-soft', showPayNow);
     const isForeign = doc !== null && doc.currency !== 'NOK';
     const isSupportedFx = isForeign && SUPPORTED_EHF_FX_CURRENCIES.has(doc.currency.toUpperCase());
     const amountInput = el<HTMLInputElement>('#book-amount');
@@ -2278,19 +2696,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (asAp && isSupportedFx && doc !== null) {
       show(fxRow, true);
       amountInput.required = false;
-      amountLabel.textContent = 'Beløp i NOK (valgfritt)';
-      currencyHint.textContent = `Fakturaen er i ${doc.currency}. La beløp i NOK stå tomt for å bokføre på konto 2400 i ${doc.currency} med Norges Banks midkurs, eller oppgi valutakurs manuelt.`;
+      amountLabel.textContent = t('Beløp i NOK (valgfritt)', 'Amount in NOK (optional)');
+      currencyHint.textContent = t(
+        `Fakturaen er i ${doc.currency}. La beløp i NOK stå tomt for å bokføre på konto 2400 i ${doc.currency} med Norges Banks midkurs, eller oppgi valutakurs manuelt.`,
+        `This invoice is in ${doc.currency}. Leave the NOK amount empty to post to account 2400 in ${doc.currency} using Norges Bank's exchange rate, or enter an exchange rate manually.`,
+      );
       show(currencyHint, true);
     } else if (isForeign && doc !== null) {
       show(fxRow, false);
       amountInput.required = true;
-      amountLabel.textContent = 'Beløp i NOK (inkl. mva)';
-      currencyHint.textContent = `Fakturaen er i ${doc.currency}. Skriv inn beløpet i norske kroner (NOK) slik det ble betalt fra banken.`;
+      amountLabel.textContent = t('Beløp i NOK (inkl. mva)', 'Amount in NOK (incl. VAT)');
+      currencyHint.textContent = t(
+        `Fakturaen er i ${doc.currency}. Skriv inn beløpet i norske kroner (NOK) slik det ble betalt fra banken.`,
+        `This invoice is in ${doc.currency}. Enter the amount in Norwegian kroner (NOK) as paid from the bank.`,
+      );
       show(currencyHint, true);
     } else {
       show(fxRow, false);
       amountInput.required = true;
-      amountLabel.textContent = 'Beløp i NOK (inkl. mva)';
+      amountLabel.textContent = t('Beløp i NOK (inkl. mva)', 'Amount in NOK (incl. VAT)');
       show(currencyHint, false);
     }
   }
@@ -2299,26 +2723,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const asAp = el<HTMLSelectElement>('#mail-book-mode').value === 'supplier_invoice';
     show(el('#mail-ap-fields'), asAp);
     show(el('#mail-book-method-wrap'), !asAp);
-    el('#mail-book-date-label').textContent = asAp ? 'Fakturadato' : 'Dato';
-    el('#mail-book-party-label').textContent = asAp ? 'Leverandør' : 'Leverandør (valgfritt)';
-    el('#mail-book-submit').textContent = asAp
-      ? 'Bokfør som ubetalt leverandørfaktura'
-      : 'Bokfør bilag';
+    el('#mail-book-date-label').textContent = asAp
+      ? t('Fakturadato', 'Invoice date')
+      : t('Dato', 'Date');
+    el('#mail-book-party-label').textContent = asAp
+      ? t('Leverandør', 'Supplier')
+      : t('Leverandør (valgfritt)', 'Supplier (optional)');
+    const submitBtn = el<HTMLButtonElement>('#mail-book-submit');
+    submitBtn.textContent = asAp
+      ? t('Bokfør som ubetalt leverandørfaktura', 'Post as unpaid supplier invoice')
+      : t('Bokfør bilag', 'Post voucher');
+    const showPayNow = asAp && canPayViaPsd2();
+    show(el('#mail-book-pay-now-btn'), showPayNow);
+    submitBtn.classList.toggle('btn-primary', !showPayNow);
+    submitBtn.classList.toggle('btn-soft', showPayNow);
   }
 
   function updateDetailTopbar(
-    source: 'ehf' | 'epost',
+    source: 'ehf' | 'epost' | 'opplasting',
     status: IncomingEhfStatus,
     title: string,
     subtitle: string,
   ): void {
     const sourceBadge = el('#fs-source-badge');
     sourceBadge.dataset.source = source;
-    sourceBadge.textContent = source === 'ehf' ? 'EHF' : 'E-post';
+    sourceBadge.textContent =
+      source === 'ehf'
+        ? 'EHF'
+        : source === 'opplasting'
+          ? t('Opplastet', 'Uploaded')
+          : t('E-post', 'Email');
 
     const statusBadge = el('#fs-status-badge');
     statusBadge.dataset.status = status;
-    statusBadge.textContent = incomingStatusLabel(status);
+    statusBadge.textContent = translateText(incomingStatusLabel(status));
     show(statusBadge, true);
 
     el('#fs-title').textContent = title;
@@ -2334,9 +2772,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     drawList();
 
     const sellerMeta = doc.seller_orgnr
-      ? `Org.nr. ${orgnummer(doc.seller_orgnr)}`
+      ? t(`Org.nr. ${orgnummer(doc.seller_orgnr)}`, `Org. no. ${orgnummer(doc.seller_orgnr)}`)
       : doc.seller_peppol_id;
-    const title = `${doc.seller_name} – nr. ${doc.invoice_number}`;
+    const title = t(
+      `${doc.seller_name} – nr. ${doc.invoice_number}`,
+      `${doc.seller_name} – no. ${doc.invoice_number}`,
+    );
     updateDetailTopbar('ehf', doc.status, title, sellerMeta);
 
     show(el('#fs-loading'), false);
@@ -2347,13 +2788,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     clearAllEhfStatuses();
 
     const company = activeCompany();
-    const kind = doc.document_type === 'kreditnota' ? 'Innkommende kreditnota' : 'Innkommende faktura';
+    const kind =
+      doc.document_type === 'kreditnota'
+        ? t('Innkommende kreditnota', 'Incoming credit note')
+        : t('Innkommende faktura', 'Incoming invoice');
     el('#detail-kind').textContent = `${kind} · EHF`;
 
     el<HTMLAnchorElement>('#detail-pdf').href = incomingEhfPdfUrl(company.id, doc.id);
     el<HTMLAnchorElement>('#detail-xml').href = incomingEhfXmlUrl(company.id, doc.id);
 
-    el('#detail-gross-label').textContent = doc.document_type === 'kreditnota' ? 'Til gode' : 'Å betale';
+    el('#detail-gross-label').textContent =
+      doc.document_type === 'kreditnota' ? t('Til gode', 'Credit') : t('Å betale', 'Amount due');
     el('#detail-gross').textContent = formatMoney(doc.gross_amount, doc.currency);
     el('#detail-net').textContent = formatMoney(doc.net_amount, doc.currency);
     el('#detail-vat').textContent = formatMoney(doc.vat_amount, doc.currency);
@@ -2369,17 +2814,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       wrap.append(dt, dd);
       meta.append(wrap);
     };
-    addMeta('Fakturadato', doc.issue_date ? isoDate(doc.issue_date) : '–');
-    addMeta('Forfallsdato', doc.due_date ? isoDate(doc.due_date) : '–');
-    if (doc.delivery_date) addMeta('Leveringsdato', isoDate(doc.delivery_date));
-    addMeta('Fakturanummer', doc.invoice_number);
+    addMeta(t('Fakturadato', 'Invoice date'), doc.issue_date ? isoDate(doc.issue_date) : '–');
+    addMeta(t('Forfallsdato', 'Due date'), doc.due_date ? isoDate(doc.due_date) : '–');
+    if (doc.delivery_date) addMeta(t('Leveringsdato', 'Delivery date'), isoDate(doc.delivery_date));
+    addMeta(t('Fakturanummer', 'Invoice number'), doc.invoice_number);
     if (doc.credited_invoice_number) {
-      addMeta('Krediterer faktura', doc.credited_invoice_number);
+      addMeta(t('Krediterer faktura', 'Credits invoice'), doc.credited_invoice_number);
     }
     if (doc.payment_reference) addMeta('KID', doc.payment_reference);
-    if (doc.seller_bank_account) addMeta('Kontonummer', kontonummer(doc.seller_bank_account));
-    if (doc.buyer_reference) addMeta('Deres referanse', doc.buyer_reference);
-    if (doc.order_reference) addMeta('Ordrenummer', doc.order_reference);
+    if (doc.seller_bank_account) {
+      addMeta(t('Kontonummer', 'Account number'), kontonummer(doc.seller_bank_account));
+    }
+    if (doc.buyer_reference) addMeta(t('Deres referanse', 'Your reference'), doc.buyer_reference);
+    if (doc.order_reference) addMeta(t('Ordrenummer', 'Order number'), doc.order_reference);
 
     const linesBody = el<HTMLTableSectionElement>('#detail-lines');
     linesBody.replaceChildren();
@@ -2392,7 +2839,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const q = document.createElement('td');
       q.className = 'num';
       const unitText = unitLabelForCode(line.unit_code);
-      q.textContent = unitText ? `${line.quantity} ${unitText}` : String(line.quantity);
+      q.textContent = unitText ? `${line.quantity} ${translateText(unitText)}` : String(line.quantity);
       const v = document.createElement('td');
       v.className = 'num';
       v.textContent = line.vat_percent !== null ? `${line.vat_percent} %` : '–';
@@ -2405,7 +2852,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     for (const ac of allowances) {
       const tr = document.createElement('tr');
       const d = document.createElement('td');
-      const prefix = ac.is_charge ? 'Tillegg' : 'Rabatt';
+      const prefix = ac.is_charge ? t('Tillegg', 'Charge') : t('Rabatt', 'Discount');
       d.textContent = ac.reason ? `${prefix}: ${ac.reason}` : prefix;
       const q = document.createElement('td');
       q.className = 'num';
@@ -2441,7 +2888,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (att.is_invoice_pdf) {
         const pdfBadge = document.createElement('span');
         pdfBadge.className = 'badge';
-        pdfBadge.textContent = 'Faktura-PDF';
+        pdfBadge.textContent = t('Faktura-PDF', 'Invoice PDF');
         head.append(pdfBadge);
       }
       const metaEl = document.createElement('span');
@@ -2456,7 +2903,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       dlLink.href = incomingEhfAttachmentUrl(company.id, doc.id, att.index);
       dlLink.target = '_blank';
       dlLink.rel = 'noopener';
-      dlLink.textContent = 'Last ned';
+      dlLink.textContent = t('Last ned', 'Download');
       li.append(info, dlLink);
       attList.append(li);
     }
@@ -2464,13 +2911,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const mayWrite = canInCompany(company, 'ledger:write');
     show(el('#detail-booked-box'), doc.status === 'bokfort');
     show(el('#detail-ap-link'), doc.status === 'bokfort' && doc.supplier_invoice_id !== null);
+    show(
+      el('#detail-pay-psd2-btn'),
+      doc.status === 'bokfort' &&
+        doc.supplier_invoice_id !== null &&
+        doc.document_type !== 'kreditnota' &&
+        canPayViaPsd2(),
+    );
     if (doc.status === 'bokfort') {
       const baseText = doc.booked_at
-        ? `Bokført ${isoDate(doc.booked_at.slice(0, 10))}.`
-        : 'Bokført i regnskapet.';
+        ? t(`Bokført ${isoDate(doc.booked_at.slice(0, 10))}.`, `Posted ${isoDate(doc.booked_at.slice(0, 10))}.`)
+        : t('Bokført i regnskapet.', 'Posted in the ledger.');
       el('#detail-booked-text').textContent =
         doc.supplier_invoice_id !== null
-          ? `${baseText} Ført som leverandørfaktura på konto 2400.`
+          ? `${baseText} ${t('Ført som leverandørfaktura på konto 2400.', 'Recorded as a supplier invoice on account 2400.')}`
           : baseText;
     }
     show(el('#detail-reopen-box'), doc.status === 'avvist' && mayWrite);
@@ -2485,6 +2939,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       fillTaxSelect(ehfTaxSelect, catalogue.tax_codes);
       syncTaxSelect(ehfTypeSelect, ehfTaxSelect);
       ehfTaxSelect.value = doc.suggested_tax_code;
+      syncEhfReverseChargeHint();
       const issueIso = doc.issue_date ?? todayIso();
       el<HTMLInputElement>('#book-date').value = issueIso;
       el<HTMLInputElement>('#book-due-date').value = doc.due_date ?? issueIso;
@@ -2505,22 +2960,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateUnreadNavigation();
   }
 
-  async function loadMailPreview(companyId: number, mailId: number, contentType: string): Promise<void> {
+  const SAFE_PREVIEW_IMAGE_TYPES = new Set([
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+  ]);
+
+  async function loadMailPreview(companyId: number, mailId: number, _contentType: string): Promise<void> {
     revokePreview();
     const blob = await fetchIncomingMailBlob(companyId, mailId);
     // Ignore stale preview if user clicked another document while fetching.
     if (blob === null || selectedMail === null || selectedMail.id !== mailId) return;
     currentPreviewBlob = blob;
     currentPreviewUrl = URL.createObjectURL(blob);
-    if (contentType === 'application/pdf') {
-      const obj = el<HTMLObjectElement>('#mail-preview-pdf');
-      obj.data = currentPreviewUrl;
-      show(obj, true);
+    const safeType = blob.type.toLowerCase();
+    if (safeType === 'application/pdf') {
+      const frame = el<HTMLIFrameElement>('#mail-preview-pdf');
+      const fallback = el<HTMLParagraphElement>('#mail-preview-pdf-fallback');
+      if (canPreviewPdfInline()) {
+        frame.src = currentPreviewUrl;
+        show(frame, true);
+        show(fallback, false);
+      } else {
+        show(frame, false);
+        show(fallback, true);
+      }
       show(el('#mail-preview-wrap'), true);
-    } else if (contentType.startsWith('image/')) {
+    } else if (SAFE_PREVIEW_IMAGE_TYPES.has(safeType)) {
       const imgSlot = el('#mail-preview-img-slot');
       const img = document.createElement('img');
-      img.alt = 'Forhåndsvisning av mottatt vedlegg';
+      img.alt = t('Forhåndsvisning av mottatt vedlegg', 'Preview of received attachment');
       img.src = currentPreviewUrl;
       imgSlot.replaceChildren(img);
       show(imgSlot, true);
@@ -2536,8 +3006,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     drawList();
 
     const title = doc.subject || doc.filename;
-    const fileMeta = `${doc.filename} · ${formatByteSize(doc.byte_size)} · Mottatt ${isoDate(doc.received_at.slice(0, 10))}`;
-    updateDetailTopbar('epost', doc.status, title, fileMeta);
+    const isUpload = doc.source_kind === 'opplasting';
+    const fileMeta = t(
+      `${doc.filename} · ${formatByteSize(doc.byte_size)} · ${isUpload ? 'Lastet opp' : 'Mottatt'} ${isoDate(doc.received_at.slice(0, 10))}`,
+      `${doc.filename} · ${formatByteSize(doc.byte_size)} · ${isUpload ? 'Uploaded' : 'Received'} ${isoDate(doc.received_at.slice(0, 10))}`,
+    );
+    updateDetailTopbar(isUpload ? 'opplasting' : 'epost', doc.status, title, fileMeta);
 
     show(el('#fs-loading'), false);
     show(el('#fs-error'), false);
@@ -2555,7 +3029,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const secBox = el('#mail-security-box');
     secBox.dataset.tone = trust.tone;
     const badgeEl = el('#mail-trust-badge');
-    badgeEl.textContent = trust.label;
+    badgeEl.textContent = translateText(trust.label);
     badgeEl.dataset.tone = trust.tone;
 
     const secMeta = el<HTMLDListElement>('#mail-security-meta');
@@ -2569,32 +3043,39 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       wrap.append(dt, dd);
       secMeta.append(wrap);
     };
-    addSec('Sendt av (From)', formatSenderDisplay(doc));
-    addSec('Teknisk avsender (SMTP)', doc.envelope_from);
-    if (doc.reply_to) addSec('Svaradresse (Reply-To)', doc.reply_to);
-    addSec('Mottatt på', doc.recipient_address);
-
     const authRow = el('#mail-auth-row');
     authRow.replaceChildren();
-    const checks: [string, string | null][] = [
-      ['SPF', doc.spf_result],
-      ['DKIM', doc.dkim_result],
-      ['DMARC', doc.dmarc_result],
-    ];
-    for (const [label, value] of checks) {
-      const info = authResultBadge(value);
-      const pill = document.createElement('span');
-      pill.className = 'badge';
-      pill.dataset.tone = info.tone;
-      pill.textContent = `${label}: ${info.label}`;
-      authRow.append(pill);
+    if (isUpload) {
+      addSec(t('Lastet opp av', 'Uploaded by'), formatSenderDisplay(doc));
+      addSec(t('Mottatt', 'Received'), isoDate(doc.received_at.slice(0, 10)));
+      show(authRow, false);
+    } else {
+      addSec(t('Sendt av (From)', 'Sent by (From)'), formatSenderDisplay(doc));
+      addSec(t('Teknisk avsender (SMTP)', 'Technical sender (SMTP)'), doc.envelope_from);
+      if (doc.reply_to) addSec(t('Svaradresse (Reply-To)', 'Reply-To address'), doc.reply_to);
+      addSec(t('Mottatt på', 'Received at'), doc.recipient_address);
+
+      const checks: [string, string | null][] = [
+        ['SPF', doc.spf_result],
+        ['DKIM', doc.dkim_result],
+        ['DMARC', doc.dmarc_result],
+      ];
+      for (const [label, value] of checks) {
+        const info = authResultBadge(value);
+        const pill = document.createElement('span');
+        pill.className = 'badge';
+        pill.dataset.tone = info.tone;
+        pill.textContent = `${label}: ${translateText(info.label)}`;
+        authRow.append(pill);
+      }
+      show(authRow, true);
     }
 
     const warningsEl = el<HTMLUListElement>('#mail-warnings');
     warningsEl.replaceChildren();
     for (const warning of doc.security_warnings) {
       const li = document.createElement('li');
-      li.textContent = warning;
+      li.textContent = translateText(warning);
       warningsEl.append(li);
     }
     show(warningsEl, doc.security_warnings.length > 0);
@@ -2609,13 +3090,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       domainRule !== null &&
       emailSettings !== null &&
       emailSettings.allowed_senders.includes(domainRule);
-    const showApprove = mayManage && !alreadyApproved;
+    const showApprove = !isUpload && mayManage && !alreadyApproved;
     show(el('#mail-approve-row'), showApprove);
     if (showApprove) {
-      el('#approve-sender-btn').textContent = `Godkjenn ${doc.sender_email}`;
+      el('#approve-sender-btn').textContent = t(
+        `Godkjenn ${doc.sender_email}`,
+        `Approve ${doc.sender_email}`,
+      );
       const domainBtn = el<HTMLButtonElement>('#approve-domain-btn');
       if (domainRule !== null && !domainAlreadyApproved) {
-        domainBtn.textContent = `Godkjenn hele ${domainRule}`;
+        domainBtn.textContent = t(`Godkjenn hele ${domainRule}`, `Approve entire ${domainRule}`);
         show(domainBtn, true);
       } else {
         show(domainBtn, false);
@@ -2631,13 +3115,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const mayWrite = canInCompany(company, 'ledger:write');
     show(el('#mail-booked-box'), doc.status === 'bokfort');
     show(el('#mail-ap-link'), doc.status === 'bokfort' && doc.supplier_invoice_id !== null);
+    show(
+      el('#mail-pay-psd2-btn'),
+      doc.status === 'bokfort' && doc.supplier_invoice_id !== null && canPayViaPsd2(),
+    );
     if (doc.status === 'bokfort') {
       const baseText = doc.booked_at
-        ? `Bokført ${isoDate(doc.booked_at.slice(0, 10))}.`
-        : 'Bokført i regnskapet.';
+        ? t(`Bokført ${isoDate(doc.booked_at.slice(0, 10))}.`, `Posted ${isoDate(doc.booked_at.slice(0, 10))}.`)
+        : t('Bokført i regnskapet.', 'Posted in the ledger.');
       el('#mail-booked-text').textContent =
         doc.supplier_invoice_id !== null
-          ? `${baseText} Ført som leverandørfaktura på konto 2400.`
+          ? `${baseText} ${t('Ført som leverandørfaktura på konto 2400.', 'Recorded as a supplier invoice on account 2400.')}`
           : baseText;
     }
     show(el('#mail-reopen-box'), doc.status === 'avvist' && mayWrite);
@@ -2650,15 +3138,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       populateTypeSelect(mailTypeSelect, 'faktura');
       fillTaxSelect(mailTaxSelect, catalogue.tax_codes);
       syncTaxSelect(mailTypeSelect, mailTaxSelect);
+      syncMailReverseChargeHint();
       populateSupplierSelect();
-      const dateIso = doc.received_at.slice(0, 10) || todayIso();
+      const dateIso = doc.hint_date || doc.received_at.slice(0, 10) || todayIso();
       el<HTMLInputElement>('#mail-book-date').value = dateIso;
       el<HTMLInputElement>('#mail-book-due-date').value = dateIso;
-      el<HTMLInputElement>('#mail-book-invoice-number').value = '';
-      el<HTMLInputElement>('#mail-book-kid').value = '';
+      el<HTMLInputElement>('#mail-book-invoice-number').value = doc.hint_invoice_number ?? '';
+      el<HTMLInputElement>('#mail-book-kid').value = doc.hint_kid ?? '';
       el<HTMLInputElement>('#mail-book-bank-account').value = '';
-      el<HTMLInputElement>('#mail-book-amount').value = '';
-      el<HTMLInputElement>('#mail-book-desc').value = (doc.subject || doc.filename).slice(0, 255);
+      el<HTMLInputElement>('#mail-book-amount').value = doc.hint_gross_amount ?? '';
+      const baseDesc = doc.subject || doc.filename;
+      const hintedDesc =
+        doc.hint_vendor && !baseDesc.toLowerCase().includes(doc.hint_vendor.toLowerCase())
+          ? `${doc.hint_vendor}, ${baseDesc}`
+          : baseDesc;
+      el<HTMLInputElement>('#mail-book-desc').value = hintedDesc.slice(0, 255);
       show(el('#mail-ki-btn'), company.ki_enabled);
       show(el('#mail-ki-hint'), false);
     }
@@ -2685,7 +3179,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     } catch (error) {
       if (seq !== detailRequestSeq) return;
       showDetailError(
-        error instanceof ApiError ? error.message : 'Fikk ikke hentet e-fakturaen.',
+        error instanceof ApiError
+          ? error.message
+          : t('Fikk ikke hentet e-fakturaen.', 'Could not load the e-invoice.'),
       );
     }
   }
@@ -2709,7 +3205,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     } catch (error) {
       if (seq !== detailRequestSeq) return;
       showDetailError(
-        error instanceof ApiError ? error.message : 'Fikk ikke hentet e-postfakturaen.',
+        error instanceof ApiError
+          ? error.message
+          : t('Fikk ikke hentet e-postfakturaen.', 'Could not load the email invoice.'),
       );
     }
   }
@@ -2719,49 +3217,147 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       void openEhfDetail(
         item.id,
         historyMode,
-        `${item.ehf.seller_name} – nr. ${item.ehf.invoice_number}`,
+        t(
+          `${item.ehf.seller_name} – nr. ${item.ehf.invoice_number}`,
+          `${item.ehf.seller_name} – no. ${item.ehf.invoice_number}`,
+        ),
       );
     } else {
       void openMailDetail(item.id, historyMode, item.mail.subject || item.mail.filename);
     }
   }
 
-  async function refreshList(): Promise<void> {
+  async function refreshList(append = false): Promise<void> {
     const company = activeCompany();
     const statusParam = activeFilter === 'alle' ? undefined : activeFilter;
-    if (activeFilter === 'ny' || activeFilter === 'alle') {
-      const [ehfs, mails] = await Promise.all([
-        listIncomingEhf(company.id, statusParam),
-        listIncomingMail(company.id, statusParam),
-      ]);
-      ehfItems = ehfs;
-      mailItems = mails;
-      unreadEhfItems = activeFilter === 'ny' ? ehfs : ehfs.filter((item) => item.status === 'ny');
-      unreadMailItems = activeFilter === 'ny' ? mails : mails.filter((item) => item.status === 'ny');
-    } else {
-      const [ehfs, mails, unreadEhfs, unreadMails] = await Promise.all([
-        listIncomingEhf(company.id, statusParam),
-        listIncomingMail(company.id, statusParam),
-        listIncomingEhf(company.id, 'ny'),
-        listIncomingMail(company.id, 'ny'),
-      ]);
-      ehfItems = ehfs;
-      mailItems = mails;
-      unreadEhfItems = unreadEhfs;
-      unreadMailItems = unreadMails;
+    const sok = inboxSearchInput.value.trim() || null;
+    const fra = inboxFromInput.value || null;
+    const til = inboxToInput.value || null;
+    const filtered = Boolean(sok || fra || til);
+    show(inboxFilterResetBtn, filtered);
+
+    const reqSeq = ++listRequestSeq;
+    if (append) {
+      inboxMoreBtn.disabled = true;
+      inboxMoreBtn.textContent = t('Laster …', 'Loading …');
     }
 
-    // Hold den røde telleren ved «Mottatt» i toppmenyen i takt med ubehandlede.
-    if (unreadEhfItems.length < 100 && unreadMailItems.length < 100) {
-      showIncomingCount(unreadEhfItems.length + unreadMailItems.length);
-    } else {
-      void getIncomingCounts(company.id)
-        .then((counts) => showIncomingCount(counts.total))
-        .catch(() => undefined);
-    }
+    try {
+      if (append) {
+        const loadMoreEhf = (activeSource === 'alle' || activeSource === 'ehf') && ehfHasMore;
+        const loadMoreMail = (activeSource === 'alle' || activeSource === 'epost') && mailHasMore;
+        const [moreEhfs, moreMails] = await Promise.all([
+          loadMoreEhf
+            ? listIncomingEhf(company.id, {
+                status: statusParam,
+                sok,
+                fra,
+                til,
+                limit: PAGE_SIZE,
+                offset: ehfOffset,
+              })
+            : Promise.resolve<IncomingEhfSummary[] | null>(null),
+          loadMoreMail
+            ? listIncomingMail(company.id, {
+                status: statusParam,
+                sok,
+                fra,
+                til,
+                limit: PAGE_SIZE,
+                offset: mailOffset,
+              })
+            : Promise.resolve<IncomingMailSummary[] | null>(null),
+        ]);
+        if (reqSeq !== listRequestSeq) return;
+        if (moreEhfs !== null) {
+          const seen = new Set(ehfItems.map((i) => i.id));
+          ehfItems = [...ehfItems, ...moreEhfs.filter((i) => !seen.has(i.id))];
+          ehfOffset += moreEhfs.length;
+          ehfHasMore = moreEhfs.length === PAGE_SIZE;
+          if (activeFilter === 'ny' && !filtered) unreadEhfItems = ehfItems;
+        }
+        if (moreMails !== null) {
+          const seen = new Set(mailItems.map((i) => i.id));
+          mailItems = [...mailItems, ...moreMails.filter((i) => !seen.has(i.id))];
+          mailOffset += moreMails.length;
+          mailHasMore = moreMails.length === PAGE_SIZE;
+          if (activeFilter === 'ny' && !filtered) unreadMailItems = mailItems;
+        }
+      } else {
+        // Bare når vi ser ufiltrerte «Nye» kan vi gjenbruke listen som kø for
+        // ubehandlede; for «Alle» eller ved søk/datofilter hentes «ny» separat
+        // så ubehandlede dokumenter bak rad 100 aldri blir kuttet bort.
+        const reuseAsUnread = activeFilter === 'ny' && !filtered;
+        if (reuseAsUnread) {
+          const [ehfs, mails, counts] = await Promise.all([
+            listIncomingEhf(company.id, { status: 'ny', limit: PAGE_SIZE, offset: 0 }),
+            listIncomingMail(company.id, { status: 'ny', limit: PAGE_SIZE, offset: 0 }),
+            getIncomingCounts(company.id).catch(() => null),
+          ]);
+          if (reqSeq !== listRequestSeq) return;
+          ehfItems = ehfs;
+          mailItems = mails;
+          unreadEhfItems = ehfs;
+          unreadMailItems = mails;
+          unreadCounts = counts;
+        } else {
+          const [ehfs, mails, unreadEhfs, unreadMails, counts] = await Promise.all([
+            listIncomingEhf(company.id, {
+              status: statusParam,
+              sok,
+              fra,
+              til,
+              limit: PAGE_SIZE,
+              offset: 0,
+            }),
+            listIncomingMail(company.id, {
+              status: statusParam,
+              sok,
+              fra,
+              til,
+              limit: PAGE_SIZE,
+              offset: 0,
+            }),
+            listIncomingEhf(company.id, { status: 'ny', limit: PAGE_SIZE, offset: 0 }),
+            listIncomingMail(company.id, { status: 'ny', limit: PAGE_SIZE, offset: 0 }),
+            getIncomingCounts(company.id).catch(() => null),
+          ]);
+          if (reqSeq !== listRequestSeq) return;
+          ehfItems = ehfs;
+          mailItems = mails;
+          unreadEhfItems = unreadEhfs;
+          unreadMailItems = unreadMails;
+          unreadCounts = counts;
+        }
+        ehfOffset = ehfItems.length;
+        mailOffset = mailItems.length;
+        ehfHasMore = ehfItems.length === PAGE_SIZE;
+        mailHasMore = mailItems.length === PAGE_SIZE;
 
-    drawList();
-    updateUnreadNavigation();
+        // Hold den røde telleren ved «Mottatt» i toppmenyen i takt med ubehandlede.
+        showIncomingCount(
+          unreadCounts !== null
+            ? unreadCounts.total
+            : unreadEhfItems.length + unreadMailItems.length,
+        );
+      }
+
+      drawList();
+      updateUnreadNavigation();
+    } catch (error: unknown) {
+      if (reqSeq !== listRequestSeq) return;
+      setStatus(
+        pageStatus,
+        error instanceof ApiError
+          ? error.message
+          : t('Fikk ikke lastet mottatte fakturaer. Prøv igjen.', 'Could not load received invoices. Please try again.'),
+      );
+    } finally {
+      if (append) {
+        inboxMoreBtn.disabled = false;
+        inboxMoreBtn.textContent = t('Vis flere', 'Show more');
+      }
+    }
   }
 
   async function approveSenderEntry(entry: string): Promise<void> {
@@ -2779,12 +3375,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const refreshed = await getIncomingMail(activeCompany().id, mailId);
       if (selectedMail === null || selectedMail.id !== mailId) return;
       drawMailDetail(refreshed);
-      setStatus(mailSecurityStatus, `La til ${entry} i godkjente avsendere.`, 'ok');
+      setStatus(
+        mailSecurityStatus,
+        t(`La til ${entry} i godkjente avsendere.`, `Added ${entry} to approved senders.`),
+        'ok',
+      );
     } catch (error) {
       if (selectedMail === null || selectedMail.id !== mailId) return;
       setStatus(
         mailSecurityStatus,
-        error instanceof ApiError ? error.message : 'Fikk ikke lagret godkjent avsender.',
+        error instanceof ApiError
+          ? error.message
+          : t('Fikk ikke lagret godkjent avsender.', 'Could not save approved sender.'),
       );
     }
   }
@@ -2794,6 +3396,99 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLButtonElement>('#start-review-btn').addEventListener('click', () => {
       const first = currentUnreadQueue()[0] ?? null;
       if (first !== null) openQueueItem(first, 'push');
+    });
+
+    // Direct receipt/invoice upload into Mottatt
+    const uploadBar = el('#mottak-upload-bar');
+    const uploadInput = el<HTMLInputElement>('#mottak-upload-input');
+    const uploadBtn = el<HTMLButtonElement>('#mottak-upload-btn');
+    const uploadStatus = el<HTMLParagraphElement>('#mottak-upload-status');
+
+    const runDirectUpload = async (fileList: FileList | File[]): Promise<void> => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+      if (files.length > 10) {
+        setStatus(
+          uploadStatus,
+          t(
+            'Du kan laste opp høyst 10 filer samtidig.',
+            'You can upload at most 10 files at a time.',
+          ),
+        );
+        return;
+      }
+      uploadBtn.disabled = true;
+      setStatus(
+        uploadStatus,
+        files.length === 1
+          ? t('Laster opp 1 fil …', 'Uploading 1 file …')
+          : t(`Laster opp ${files.length} filer …`, `Uploading ${files.length} files …`),
+        'ok',
+      );
+      let uploaded: IncomingMailSummary[];
+      try {
+        uploaded = await uploadMottakFiles(activeCompany().id, files);
+        uploadInput.value = '';
+      } catch (error: unknown) {
+        uploadBtn.disabled = false;
+        setStatus(
+          uploadStatus,
+          error instanceof ApiError
+            ? error.message
+            : t(
+                'Fikk ikke lastet opp filene. Kontroller at filene er PDF eller bilde (maks 25 MB per fil).',
+                'Could not upload the files. Check that the files are PDF or images (max 25 MB per file).',
+              ),
+        );
+        return;
+      }
+      uploadBtn.disabled = false;
+      setStatus(
+        uploadStatus,
+        uploaded.length === 1
+          ? t(
+              'Lastet opp 1 bilag til Mottatt. Det er klart for bankavstemming eller bokføring.',
+              'Uploaded 1 document to Inbox. It is ready for bank reconciliation or booking.',
+            )
+          : t(
+              `Lastet opp ${uploaded.length} bilag til Mottatt. De er klare for bankavstemming eller bokføring.`,
+              `Uploaded ${uploaded.length} documents to Inbox. They are ready for bank reconciliation or booking.`,
+            ),
+        'ok',
+      );
+      await refreshList(false).catch(() => undefined);
+    };
+
+    uploadBtn.addEventListener('click', () => {
+      uploadInput.click();
+    });
+    uploadInput.addEventListener('change', () => {
+      if (uploadInput.files && uploadInput.files.length > 0) {
+        void runDirectUpload(uploadInput.files);
+      }
+    });
+    let uploadDragDepth = 0;
+    uploadBar.addEventListener('dragenter', (event) => {
+      event.preventDefault();
+      uploadDragDepth += 1;
+      uploadBar.dataset.dragging = 'true';
+    });
+    uploadBar.addEventListener('dragover', (event) => {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    });
+    uploadBar.addEventListener('dragleave', () => {
+      uploadDragDepth = Math.max(0, uploadDragDepth - 1);
+      if (uploadDragDepth === 0) delete uploadBar.dataset.dragging;
+    });
+    uploadBar.addEventListener('drop', (event) => {
+      event.preventDefault();
+      uploadDragDepth = 0;
+      delete uploadBar.dataset.dragging;
+      const dropped = event.dataTransfer?.files;
+      if (dropped && dropped.length > 0) {
+        void runDirectUpload(dropped);
+      }
     });
 
     // Fullscreen top-right navigation: Back & Next Unread
@@ -2853,9 +3548,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       btn.addEventListener('click', () => {
         activeFilter = (btn.dataset.filter as IncomingEhfStatus | 'alle') || 'ny';
         drawSwitchAndFilterButtons();
-        void refreshList();
+        void refreshList(false);
       });
     }
+
+    // Search, date range, and pagination controls
+    inboxSearchInput.addEventListener('input', () => {
+      if (searchTimer !== null) window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(() => {
+        searchTimer = null;
+        void refreshList(false);
+      }, 250);
+    });
+    inboxSearchInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (searchTimer !== null) {
+          window.clearTimeout(searchTimer);
+          searchTimer = null;
+        }
+        void refreshList(false);
+      }
+    });
+    inboxFromInput.addEventListener('change', () => void refreshList(false));
+    inboxToInput.addEventListener('change', () => void refreshList(false));
+    inboxFilterResetBtn.addEventListener('click', () => {
+      inboxSearchInput.value = '';
+      inboxFromInput.value = '';
+      inboxToInput.value = '';
+      void refreshList(false);
+    });
+    inboxMoreBtn.addEventListener('click', () => void refreshList(true));
 
     // Copy @myntos.no address
     const copyBtn = el<HTMLButtonElement>('#copy-address-btn');
@@ -2863,9 +3586,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const addr = emailSettings?.address;
       if (!addr) return;
       void navigator.clipboard.writeText(addr).then(() => {
-        copyBtn.textContent = 'Kopiert!';
+        copyBtn.textContent = t('Kopiert!', 'Copied!');
         window.setTimeout(() => {
-          copyBtn.textContent = 'Kopier';
+          copyBtn.textContent = t('Kopier', 'Copy');
         }, 1800);
       });
     });
@@ -2921,14 +3644,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           }
           setStatus(
             mailSettingsStatus,
-            `Lagret (${senderPolicyLabel(updated.sender_policy)}).`,
+            t(
+              `Lagret (${senderPolicyLabel(updated.sender_policy)}).`,
+              `Saved (${translateText(senderPolicyLabel(updated.sender_policy))}).`,
+            ),
             'ok',
           );
         })
         .catch((error: unknown) => {
           setStatus(
             mailSettingsStatus,
-            error instanceof ApiError ? error.message : 'Fikk ikke lagret innstillingene.',
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke lagret innstillingene.', 'Could not save the settings.'),
           );
         })
         .finally(() => {
@@ -2937,9 +3665,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     });
 
     ehfTypeSelect.addEventListener('change', () => syncTaxSelect(ehfTypeSelect, ehfTaxSelect));
+    ehfTaxSelect.addEventListener('change', syncEhfReverseChargeHint);
     mailTypeSelect.addEventListener('change', () => syncTaxSelect(mailTypeSelect, mailTaxSelect));
+    mailTaxSelect.addEventListener('change', syncMailReverseChargeHint);
     el<HTMLSelectElement>('#book-mode').addEventListener('change', syncEhfBookingMode);
     el<HTMLSelectElement>('#mail-book-mode').addEventListener('change', syncMailBookingMode);
+
+    document.addEventListener(LANG_EVENT, () => {
+      if (selskap === null) return;
+      drawChannelCards();
+      drawList();
+      updateUnreadNavigation();
+      syncEhfReverseChargeHint();
+      syncMailReverseChargeHint();
+    });
 
     // --- EHF actions ---
     const bookForm = el<HTMLFormElement>('#book-form');
@@ -2985,11 +3724,182 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           if (selectedEhf === null || selectedEhf.id !== ehfId) return;
           setStatus(
             detailStatus,
-            error instanceof ApiError ? error.message : 'Fikk ikke bokført e-fakturaen.',
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke bokført e-fakturaen.', 'Could not post the e-invoice.'),
           );
         })
         .finally(() => {
           bookSubmit.disabled = false;
+        });
+    });
+
+    const bookPayNowBtn = el<HTMLButtonElement>('#book-pay-now-btn');
+    bookPayNowBtn.addEventListener('click', () => {
+      if (selectedEhf === null || !canPayViaPsd2()) return;
+      const doc = selectedEhf;
+      const ehfId = doc.id;
+      clearAllEhfStatuses();
+      const rawAmount = el<HTMLInputElement>('#book-amount').value.trim().replace(',', '.');
+      const occurredOn = el<HTMLInputElement>('#book-date').value;
+      const desc = el<HTMLInputElement>('#book-desc').value.trim();
+      const isForeign = doc.currency !== 'NOK';
+      if (!occurredOn || !desc || (!isForeign && !rawAmount)) {
+        setStatus(
+          detailStatus,
+          t(
+            'Oppgi dato, beløp og beskrivelse før du godkjenner og betaler.',
+            'Enter date, amount, and description before approving and paying.',
+          ),
+        );
+        return;
+      }
+
+      const payCurrency = doc.currency.toUpperCase();
+      const cleanedAmount = rawAmount.replace(/\s+/g, '');
+      const payAmount = isForeign ? doc.gross_amount.replace(/^-/, '') : cleanedAmount;
+      const feeEst = estimatePsd2TargetFee(
+        {
+          kind: 'supplier_invoices',
+          companyId: activeCompany().id,
+          invoices: [
+            {
+              id: 0,
+              invoice_number: doc.invoice_number,
+              supplier_name: doc.seller_name,
+              amount: payAmount,
+              currency: payCurrency,
+              due_date: el<HTMLInputElement>('#book-due-date').value || doc.due_date || occurredOn,
+              payment_reference: el<HTMLInputElement>('#book-kid').value.trim() || doc.payment_reference,
+              supplier_bank_account: doc.seller_bank_account,
+              country: payCurrency === 'NOK' ? 'NO' : null,
+            },
+          ],
+        },
+        psd2Readiness.feeStatus,
+      );
+
+      void (async () => {
+        const confirmed = await confirmPsd2PaymentEntry({
+          amountDisplay: formatMoneyWithCurrency(payAmount, payCurrency),
+          feeExclVat: feeEst.totalExclVat,
+          feeExclVatOre: feeEst.totalExclVatOre,
+          readiness: psd2Readiness,
+        });
+        if (!confirmed || selectedEhf === null || selectedEhf.id !== ehfId) return;
+
+        bookPayNowBtn.disabled = true;
+        bookSubmit.disabled = true;
+        bookPayNowBtn.textContent = t('Bokfører …', 'Posting …');
+        try {
+          const isForeignAp = doc.currency !== 'NOK';
+          const rawRate = isForeignAp
+            ? el<HTMLInputElement>('#book-exchange-rate').value.trim().replace(',', '.')
+            : '';
+          const rawRateDate = isForeignAp
+            ? el<HTMLInputElement>('#book-exchange-rate-date').value || null
+            : null;
+          const companyId = activeCompany().id;
+          const updated = await bookIncomingEhf(companyId, ehfId, {
+            type_code: ehfTypeSelect.value,
+            occurred_on: occurredOn,
+            gross_amount: rawAmount || null,
+            tax_code: ehfTaxSelect.value || null,
+            payment_method: el<HTMLSelectElement>('#book-method').value as 'bank' | 'kontant',
+            description: desc,
+            create_supplier: true,
+            as_supplier_invoice: true,
+            due_date: el<HTMLInputElement>('#book-due-date').value || null,
+            payment_reference: el<HTMLInputElement>('#book-kid').value.trim() || null,
+            exchange_rate: rawRate || null,
+            exchange_rate_date: rawRateDate,
+          });
+          if (selectedEhf !== null && selectedEhf.id === ehfId) {
+            drawEhfDetail(updated);
+          }
+          await refreshList();
+
+          if (updated.supplier_invoice_id !== null) {
+            let summary: Psd2SupplierInvoiceSummary;
+            try {
+              const supplierInv = await getSupplierInvoice(companyId, updated.supplier_invoice_id);
+              summary = supplierInvoiceToPsd2Summary(supplierInv);
+            } catch {
+              summary = {
+                id: updated.supplier_invoice_id,
+                invoice_number: updated.invoice_number,
+                supplier_name: updated.seller_name,
+                amount: payAmount,
+                currency: payCurrency,
+                due_date: updated.due_date ?? occurredOn,
+                payment_reference: updated.payment_reference,
+                supplier_bank_account: updated.seller_bank_account,
+                country: payCurrency === 'NOK' ? 'NO' : null,
+              };
+            }
+            openPsd2PayDialog(
+              {
+                kind: 'supplier_invoices',
+                companyId,
+                invoices: [summary],
+              },
+              psd2Readiness,
+              { skipEntryGate: true },
+            );
+          }
+        } catch (error: unknown) {
+          if (selectedEhf === null || selectedEhf.id !== ehfId) return;
+          setStatus(
+            detailStatus,
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke bokført e-fakturaen.', 'Could not post the e-invoice.'),
+          );
+        } finally {
+          bookPayNowBtn.disabled = false;
+          bookSubmit.disabled = false;
+          bookPayNowBtn.textContent = t('Godkjenn og betal nå', 'Approve and pay now');
+        }
+      })();
+    });
+
+    const detailPayPsd2Btn = el<HTMLButtonElement>('#detail-pay-psd2-btn');
+    detailPayPsd2Btn.addEventListener('click', () => {
+      if (selectedEhf === null || selectedEhf.supplier_invoice_id === null || !canPayViaPsd2()) {
+        return;
+      }
+      const companyId = activeCompany().id;
+      const supplierInvId = selectedEhf.supplier_invoice_id;
+      detailPayPsd2Btn.disabled = true;
+      clearStatus(detailBookedStatus);
+      void getSupplierInvoice(companyId, supplierInvId)
+        .then((invoice) => {
+          if (invoice.is_credit_note || invoice.payment_state === 'betalt' || parseOre(invoice.outstanding) <= 0n) {
+            setStatus(
+              detailBookedStatus,
+              t('Leverandørfakturaen er allerede betalt.', 'The supplier invoice is already paid.'),
+            );
+            return;
+          }
+          openPsd2PayDialog(
+            {
+              kind: 'supplier_invoices',
+              companyId,
+              invoices: [supplierInvoiceToPsd2Summary(invoice)],
+            },
+            psd2Readiness,
+          );
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            detailBookedStatus,
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke hentet leverandørfakturaen.', 'Could not load the supplier invoice.'),
+          );
+        })
+        .finally(() => {
+          detailPayPsd2Btn.disabled = false;
         });
     });
 
@@ -3010,7 +3920,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           if (selectedEhf === null || selectedEhf.id !== ehfId) return;
           setStatus(
             detailStatus,
-            error instanceof ApiError ? error.message : 'Fikk ikke avvist e-fakturaen.',
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke avvist e-fakturaen.', 'Could not dismiss the e-invoice.'),
           );
         })
         .finally(() => {
@@ -3035,7 +3947,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           if (selectedEhf === null || selectedEhf.id !== ehfId) return;
           setStatus(
             detailReopenStatus,
-            error instanceof ApiError ? error.message : 'Fikk ikke åpnet e-fakturaen på nytt.',
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke åpnet e-fakturaen på nytt.', 'Could not reopen the e-invoice.'),
           );
         })
         .finally(() => {
@@ -3074,12 +3988,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       mailKiBtn.disabled = true;
       clearStatus(mailDetailStatus);
       const hint = el('#mail-ki-hint');
-      hint.textContent = 'Leser vedlegget med KI (Løynd) …';
+      hint.textContent = t('Leser vedlegget med KI (Løynd) …', 'Reading the attachment with AI (Løynd) …');
       show(hint, true);
       void (async () => {
         const blob =
           currentPreviewBlob ?? (await fetchIncomingMailBlob(activeCompany().id, doc.id));
-        if (blob === null) throw new Error('Fikk ikke hentet vedlegget.');
+        if (blob === null) {
+          throw new Error(t('Fikk ikke hentet vedlegget.', 'Could not fetch the attachment.'));
+        }
         const file = new File([blob], doc.filename, { type: doc.content_type });
         const niva = ki.level('innkommende-vedlegg');
         const suggestion = await interpretDocument(
@@ -3095,7 +4011,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           mailTypeSelect.value = suggestion.type_code;
           syncTaxSelect(mailTypeSelect, mailTaxSelect);
         }
-        if (suggestion.tax_code) mailTaxSelect.value = suggestion.tax_code;
+        if (suggestion.tax_code) {
+          mailTaxSelect.value = suggestion.tax_code;
+          syncMailReverseChargeHint();
+        }
         if (suggestion.occurred_on) {
           el<HTMLInputElement>('#mail-book-date').value = suggestion.occurred_on;
         }
@@ -3114,14 +4033,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         hint.textContent =
           suggestion.warnings.length > 0
             ? suggestion.warnings.join(' ')
-            : 'Forslaget er fylt ut fra vedlegget. Kontroller beløp, dato og mva-kode før bokføring.';
+            : t(
+                'Forslaget er fylt ut fra vedlegget. Kontroller beløp, dato og mva-kode før bokføring.',
+                'The suggestion has been filled from the attachment. Check amount, date, and VAT code before posting.',
+              );
       })()
         .catch((error: unknown) => {
           if (selectedMail === null || selectedMail.id !== doc.id) return;
           show(hint, false);
           setStatus(
             mailDetailStatus,
-            error instanceof ApiError ? error.message : 'Fikk ikke lest vedlegget med KI.',
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke lest vedlegget med KI.', 'Could not read the attachment with AI.'),
           );
         })
         .finally(() => {
@@ -3135,11 +4059,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       event.preventDefault();
       if (selectedMail === null) return;
       const mailId = selectedMail.id;
-      const rawAmount = el<HTMLInputElement>('#mail-book-amount').value.trim().replace(',', '.');
+      const rawAmount = el<HTMLInputElement>('#mail-book-amount')
+        .value.trim()
+        .replace(/\s+/g, '')
+        .replace(',', '.');
       const occurredOn = el<HTMLInputElement>('#mail-book-date').value;
       const asSupplierInvoice = el<HTMLSelectElement>('#mail-book-mode').value === 'supplier_invoice';
       if (!occurredOn || !rawAmount) {
-        setStatus(mailDetailStatus, 'Oppgi både dato og beløp før du bokfører.');
+        setStatus(
+          mailDetailStatus,
+          t(
+            'Oppgi både dato og beløp før du bokfører.',
+            'Enter both date and amount before posting.',
+          ),
+        );
         return;
       }
       const rawParty = mailPartySelect.value;
@@ -3147,7 +4080,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (asSupplierInvoice && (!rawParty || !invoiceNumber)) {
         setStatus(
           mailDetailStatus,
-          'Velg leverandør og oppgi fakturanummer for å bokføre som ubetalt leverandørfaktura.',
+          t(
+            'Velg leverandør og oppgi fakturanummer for å bokføre som ubetalt leverandørfaktura.',
+            'Select a supplier and enter an invoice number to post as an unpaid supplier invoice.',
+          ),
         );
         return;
       }
@@ -3183,11 +4119,180 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           if (selectedMail === null || selectedMail.id !== mailId) return;
           setStatus(
             mailDetailStatus,
-            error instanceof ApiError ? error.message : 'Fikk ikke bokført e-postfakturaen.',
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke bokført e-postfakturaen.', 'Could not post the email invoice.'),
           );
         })
         .finally(() => {
           mailBookSubmit.disabled = false;
+        });
+    });
+
+    const mailBookPayNowBtn = el<HTMLButtonElement>('#mail-book-pay-now-btn');
+    mailBookPayNowBtn.addEventListener('click', () => {
+      if (selectedMail === null || !canPayViaPsd2()) return;
+      const mailId = selectedMail.id;
+      const rawAmount = el<HTMLInputElement>('#mail-book-amount')
+        .value.trim()
+        .replace(/\s+/g, '')
+        .replace(',', '.');
+      const occurredOn = el<HTMLInputElement>('#mail-book-date').value;
+      const rawParty = mailPartySelect.value;
+      const invoiceNumber = el<HTMLInputElement>('#mail-book-invoice-number').value.trim();
+      clearAllMailStatuses();
+      if (!occurredOn || !rawAmount) {
+        setStatus(
+          mailDetailStatus,
+          t(
+            'Oppgi både dato og beløp før du bokfører.',
+            'Enter both date and amount before posting.',
+          ),
+        );
+        return;
+      }
+      if (!rawParty || !invoiceNumber) {
+        setStatus(
+          mailDetailStatus,
+          t(
+            'Velg leverandør og oppgi fakturanummer for å bokføre som ubetalt leverandørfaktura.',
+            'Select a supplier and enter an invoice number to post as an unpaid supplier invoice.',
+          ),
+        );
+        return;
+      }
+
+      const feeEst = estimatePsd2TargetFee(
+        {
+          kind: 'supplier_invoices',
+          companyId: activeCompany().id,
+          invoices: [
+            {
+              id: 0,
+              invoice_number: invoiceNumber,
+              supplier_name: mailPartySelect.selectedOptions[0]?.textContent?.trim() ?? '',
+              amount: rawAmount,
+              currency: 'NOK',
+              due_date: el<HTMLInputElement>('#mail-book-due-date').value || occurredOn,
+              payment_reference: el<HTMLInputElement>('#mail-book-kid').value.trim() || null,
+              supplier_bank_account:
+                el<HTMLInputElement>('#mail-book-bank-account').value.trim() || null,
+              country: 'NO',
+            },
+          ],
+        },
+        psd2Readiness.feeStatus,
+      );
+
+      void (async () => {
+        const confirmed = await confirmPsd2PaymentEntry({
+          amountDisplay: formatMoneyWithCurrency(rawAmount, 'NOK'),
+          feeExclVat: feeEst.totalExclVat,
+          feeExclVatOre: feeEst.totalExclVatOre,
+          readiness: psd2Readiness,
+        });
+        if (!confirmed || selectedMail === null || selectedMail.id !== mailId) return;
+
+        mailBookPayNowBtn.disabled = true;
+        mailBookSubmit.disabled = true;
+        mailBookPayNowBtn.textContent = t('Bokfører …', 'Posting …');
+        try {
+          const companyId = activeCompany().id;
+          const updated = await bookIncomingMail(companyId, mailId, {
+            type_code: mailTypeSelect.value,
+            occurred_on: occurredOn,
+            gross_amount: rawAmount,
+            tax_code: mailTaxSelect.value || null,
+            payment_method: el<HTMLSelectElement>('#mail-book-method').value as 'bank' | 'kontant',
+            party_id: Number(rawParty),
+            description: el<HTMLInputElement>('#mail-book-desc').value.trim() || null,
+            as_supplier_invoice: true,
+            invoice_number: invoiceNumber,
+            due_date: el<HTMLInputElement>('#mail-book-due-date').value || occurredOn,
+            payment_reference: el<HTMLInputElement>('#mail-book-kid').value.trim() || null,
+            supplier_bank_account:
+              el<HTMLInputElement>('#mail-book-bank-account').value.trim() || null,
+          });
+          if (selectedMail !== null && selectedMail.id === mailId) {
+            drawMailDetail(updated);
+          }
+          await refreshList();
+
+          if (updated.supplier_invoice_id !== null) {
+            try {
+              const supplierInv = await getSupplierInvoice(companyId, updated.supplier_invoice_id);
+              openPsd2PayDialog(
+                {
+                  kind: 'supplier_invoices',
+                  companyId,
+                  invoices: [supplierInvoiceToPsd2Summary(supplierInv)],
+                },
+                psd2Readiness,
+                { skipEntryGate: true },
+              );
+            } catch {
+              setStatus(
+                mailBookedStatus,
+                t(
+                  'Fakturaen ble bokført som leverandørfaktura, men betalingsvinduet kunne ikke åpnes automatisk. Trykk «Betal i banken (PSD2)» over.',
+                  'The invoice was posted as a supplier invoice, but the payment dialog could not be opened automatically. Click "Pay in bank (PSD2)" above.',
+                ),
+              );
+            }
+          }
+        } catch (error: unknown) {
+          if (selectedMail === null || selectedMail.id !== mailId) return;
+          setStatus(
+            mailDetailStatus,
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke bokført e-postfakturaen.', 'Could not post the email invoice.'),
+          );
+        } finally {
+          mailBookPayNowBtn.disabled = false;
+          mailBookSubmit.disabled = false;
+          mailBookPayNowBtn.textContent = t('Godkjenn og betal nå', 'Approve and pay now');
+        }
+      })();
+    });
+
+    const mailPayPsd2Btn = el<HTMLButtonElement>('#mail-pay-psd2-btn');
+    mailPayPsd2Btn.addEventListener('click', () => {
+      if (selectedMail === null || selectedMail.supplier_invoice_id === null || !canPayViaPsd2()) {
+        return;
+      }
+      const companyId = activeCompany().id;
+      const supplierInvId = selectedMail.supplier_invoice_id;
+      mailPayPsd2Btn.disabled = true;
+      clearStatus(mailBookedStatus);
+      void getSupplierInvoice(companyId, supplierInvId)
+        .then((invoice) => {
+          if (invoice.is_credit_note || invoice.payment_state === 'betalt' || parseOre(invoice.outstanding) <= 0n) {
+            setStatus(
+              mailBookedStatus,
+              t('Leverandørfakturaen er allerede betalt.', 'The supplier invoice is already paid.'),
+            );
+            return;
+          }
+          openPsd2PayDialog(
+            {
+              kind: 'supplier_invoices',
+              companyId,
+              invoices: [supplierInvoiceToPsd2Summary(invoice)],
+            },
+            psd2Readiness,
+          );
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            mailBookedStatus,
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke hentet leverandørfakturaen.', 'Could not load the supplier invoice.'),
+          );
+        })
+        .finally(() => {
+          mailPayPsd2Btn.disabled = false;
         });
     });
 
@@ -3208,7 +4313,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           if (selectedMail === null || selectedMail.id !== mailId) return;
           setStatus(
             mailDetailStatus,
-            error instanceof ApiError ? error.message : 'Fikk ikke avvist e-postfakturaen.',
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke avvist e-postfakturaen.', 'Could not dismiss the email invoice.'),
           );
         })
         .finally(() => {
@@ -3229,8 +4336,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(
         ehfReceivingStatus,
         needsConfirm
-          ? 'Bekrefter selskapet i Altinn og aktiverer e-faktura …'
-          : 'Aktiverer e-faktura …',
+          ? t(
+              'Bekrefter selskapet i Altinn og aktiverer e-faktura …',
+              'Confirming company in Altinn and enabling e-invoicing …',
+            )
+          : t('Aktiverer e-faktura …', 'Enabling e-invoicing …'),
         'ok',
       );
       const execute = async (): Promise<void> => {
@@ -3250,7 +4360,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           if (result.status === 'cancelled') {
             setStatus(
               ehfReceivingStatus,
-              'Eierskapet ble ikke bekreftet. Du kan prøve igjen eller bekrefte under «Innstillinger for selskapet».',
+              t(
+                'Eierskapet ble ikke bekreftet. Du kan prøve igjen eller bekrefte under «Innstillinger for selskapet».',
+                'Ownership was not confirmed. You can try again or confirm under "Company settings".',
+              ),
             );
             return;
           }
@@ -3260,11 +4373,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           drawChannelCards();
           setStatus(
             pageStatus,
-            setupOutcomeSentence({
-              canReceive: activation.standing.can_receive,
-              receivingConflictFallback: activation.receivingConflictFallback,
-              confirmedNow: true,
-            }),
+            translateText(
+              setupOutcomeSentence({
+                canReceive: activation.standing.can_receive,
+                receivingConflictFallback: activation.receivingConflictFallback,
+                confirmedNow: true,
+              }),
+            ),
             'ok',
           );
           return;
@@ -3275,11 +4390,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         drawChannelCards();
         setStatus(
           pageStatus,
-          setupOutcomeSentence({
-            canReceive: activation.standing.can_receive,
-            receivingConflictFallback: activation.receivingConflictFallback,
-            confirmedNow: false,
-          }),
+          translateText(
+            setupOutcomeSentence({
+              canReceive: activation.standing.can_receive,
+              receivingConflictFallback: activation.receivingConflictFallback,
+              confirmedNow: false,
+            }),
+          ),
           'ok',
         );
       };
@@ -3293,7 +4410,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             ehfReceivingStatus,
             error instanceof ApiError
               ? error.message
-              : 'Fikk ikke aktivert mottak av e-faktura akkurat nå. Prøv igjen.',
+              : t(
+                  'Fikk ikke aktivert mottak av e-faktura akkurat nå. Prøv igjen.',
+                  'Could not enable e-invoice receiving right now. Please try again.',
+                ),
           );
         })
         .finally(() => {
@@ -3325,7 +4445,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           if (selectedMail === null || selectedMail.id !== mailId) return;
           setStatus(
             mailReopenStatus,
-            error instanceof ApiError ? error.message : 'Fikk ikke åpnet e-postfakturaen på nytt.',
+            error instanceof ApiError
+              ? error.message
+              : t('Fikk ikke åpnet e-postfakturaen på nytt.', 'Could not reopen the email invoice.'),
           );
         })
         .finally(() => {
@@ -3340,7 +4462,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       clearPendingEhfSetup();
       setStatus(
         pageStatus,
-        callbackErrorMessage(callbackErrorMarker) ?? 'Innloggingen feilet. Prøv en gang til.',
+        callbackErrorMessage(callbackErrorMarker) ??
+          t('Innloggingen feilet. Prøv en gang til.', 'Sign-in failed. Please try again.'),
       );
       const cleanUrl = new URL(window.location.href);
       cleanUrl.searchParams.delete('error');
@@ -3363,18 +4486,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       void ki.refresh();
 
-      const [standing, settings, cat, parties] = await Promise.all([
+      const mayManage = canInCompany(company, 'organization:manage');
+      const mayWrite = canInCompany(company, 'ledger:write');
+      const [standing, settings, cat, parties, readiness] = await Promise.all([
         getPeppol(company.id),
         getInboundEmailSettings(company.id),
         getCompanyCatalogue(company.id),
         listParties(company.id),
+        mayManage && mayWrite
+          ? loadPsd2PaymentReadiness(company.id, {
+              canManageBilling: canInCompany(company, 'billing:manage'),
+            })
+          : Promise.resolve(psd2Readiness),
       ]);
       peppolStanding = standing;
       emailSettings = settings;
       catalogue = cat;
       suppliers = parties.filter((party) => party.party_type === 'leverandor');
+      psd2Readiness = readiness;
 
-      const mayManage = canInCompany(company, 'organization:manage');
       const pendingEhf =
         callbackErrorMarker === null && mayManage
           ? takePendingEhfSetup('/innkommende/', company.id)
@@ -3397,17 +4527,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             if (result.activation.receivingConflictFallback) externalReceiving = 'taken';
             setStatus(
               pageStatus,
-              setupOutcomeSentence({
-                canReceive: result.activation.standing.can_receive,
-                receivingConflictFallback: result.activation.receivingConflictFallback,
-                confirmedNow: !company.verified,
-              }),
+              translateText(
+                setupOutcomeSentence({
+                  canReceive: result.activation.standing.can_receive,
+                  receivingConflictFallback: result.activation.receivingConflictFallback,
+                  confirmedNow: !company.verified,
+                }),
+              ),
               'ok',
             );
           } else if (result.status === 'cancelled') {
             setStatus(
               pageStatus,
-              'Eierskapet ble ikke bekreftet. Du kan prøve igjen når du vil slå på mottak av e-faktura.',
+              t(
+                'Eierskapet ble ikke bekreftet. Du kan prøve igjen når du vil slå på mottak av e-faktura.',
+                'Ownership was not confirmed. You can try again whenever you want to turn on e-invoice receiving.',
+              ),
             );
           }
         } catch (ehfError: unknown) {
@@ -3418,12 +4553,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             pageStatus,
             ehfError instanceof ApiError
               ? ehfError.message
-              : 'Fikk ikke aktivert mottak av e-faktura. Prøv igjen.',
+              : t(
+                  'Fikk ikke aktivert mottak av e-faktura. Prøv igjen.',
+                  'Could not enable e-invoice receiving. Please try again.',
+                ),
           );
         }
       }
 
       drawChannelCards();
+      show(el('#mottak-upload-bar'), mayWrite);
       wireControls();
       if (
         needsReceivingNudge(peppolStanding, {
@@ -3449,13 +4588,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       } else {
         show(inboxBody, true);
       }
+      void handlePsd2PaymentReturn(company.id, {
+        canWrite: mayWrite,
+        onBooked: async () => {
+          await refreshList();
+          if (selectedEhf !== null) {
+            void openEhfDetail(selectedEhf.id, 'none');
+          } else if (selectedMail !== null) {
+            void openMailDetail(selectedMail.id, 'none');
+          }
+        },
+      });
     } catch (error) {
       show(el('#loading'), false);
       setStatus(
         pageStatus,
         error instanceof ApiError
           ? error.message
-          : 'Fikk ikke lastet mottatte fakturaer. Prøv igjen.',
+          : t(
+              'Fikk ikke lastet mottatte fakturaer. Prøv igjen.',
+              'Could not load received invoices. Please try again.',
+            ),
       );
     }
   }

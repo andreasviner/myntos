@@ -1,0 +1,1747 @@
+{/* --- Bankintegrasjon (PSD2) ---------------------------------------------
+
+    Ligger rett under Altinn-tilkobling i fanen «Tilkoblinger» på /organisasjon/.
+    Bruker ZTL Payment V2 bak kulissene i to naturlige steg:
+    1) Koble til bank (kun kontoutskrifter og saldo / AIS, aktiveres direkte her
+       + BankID i banken uten ekstern ZTL-side).
+    2) Valgfri oppgradering til direkte betalinger (full AIS + PIS med engangs
+       kundekontroll hos ZTL), vist som en rolig stripe når steg 1 er aktivt.
+    Hvis et organisasjonsnummer allerede har en påbegynt eller avbrutt full
+    ZTL-onboarding, vises «Start oppsett hos ZTL ↗» direkte som fallback.
+    Detaljer for samtykker, kontoer, gebyravtale, direkte betalinger og
+    avslutning ligger samlet i sammenfoldet «Avansert».
+
+    Stilarket bruker `is:global` og henger alt under `.org-bank`, fordi rader
+    for signatarer, samtykker, kontoer og betalinger bygges i TypeScript og
+    aldri får Astro sin data-astro-cid. */}
+
+<section id="bankintegrasjon" class="org-bank" hidden>
+  <div class="org-section-head">
+    <h2>Bankintegrasjon</h2>
+    <div class="org-section-tools">
+      <span class="org-merke" id="bank-env-merke" data-tone="vent" hidden></span>
+      <span class="org-merke" id="bank-merke" hidden></span>
+    </div>
+  </div>
+
+  <div class="card org-bank-card" id="bank-card" data-locked="false">
+    <p class="status" id="bank-callback-notice" role="status" hidden></p>
+
+    <p class="card-hint org-bank-intro" id="bank-intro">
+      Koble selskapets bankkontoer til Myntos for sanntidssaldo og automatisk kontoutskriftssynk.
+      Godkjennes direkte med BankID i banken.
+    </p>
+
+    <p class="card-hint" id="bank-les" hidden>
+      Bare eiere og administratorer kan sette opp eller endre bankintegrasjon for selskapet.
+    </p>
+
+    <p class="org-bank-eligibility" id="bank-company-type-note" hidden></p>
+
+    {/* Hovedknapper:
+        - Før aktivering (standard): «Koble til bank» (aktiverer AIS-lesetilgang direkte)
+        - Fallback ved allerede påbegynt/avbrutt full ZTL-onboarding: ZTL-oppsett / signering
+        - Etter aktivering: «Koble til bank» (åpner BankID-samtykke) + «Synkroniser alle kontoer»
+        - Gratisplan: grået ut «Koble til bank» + lenke til betalte planer */}
+    <div class="org-knapperad org-bank-primary-row" id="bank-primary-actions">
+      <button type="button" class="btn btn-primary org-bank-main-btn" id="bank-start-ais-btn">
+        Koble til bank
+      </button>
+      <button
+        type="button"
+        class="btn btn-primary org-bank-main-btn"
+        id="bank-start-full-btn"
+        hidden
+      >
+        Start oppsett hos ZTL ↗
+      </button>
+      <a class="btn btn-primary" id="bank-sign-link" href="#" rel="noreferrer" hidden>
+        Åpne signering hos ZTL ↗
+      </a>
+      <button type="button" class="btn btn-primary org-bank-main-btn" id="bank-connect-btn" hidden>
+        Koble til bank
+      </button>
+      <button type="button" class="btn btn-ghost" id="bank-sync-all-top" hidden>
+        Synkroniser alle kontoer
+      </button>
+      <button type="button" class="btn btn-ghost" id="bank-refresh-btn" hidden>
+        Oppdater status
+      </button>
+      <button type="button" class="btn btn-ghost" id="bank-cancel-onboarding-top" hidden>
+        Avbryt
+      </button>
+      <a class="btn btn-ghost" id="bank-plan-link" href="/planer/" hidden>
+        Se betalte planer →
+      </a>
+    </div>
+
+    <p class="card-hint org-bank-step-note" id="bank-step-note">
+      Vil du også sende betalinger direkte fra Myntos? Det aktiverer du i neste steg etter at banken
+      er koblet til.
+    </p>
+
+    <p class="card-hint org-bank-plan-hint" id="bank-plan-hint" hidden></p>
+    <p class="status" id="bank-main-status" role="status" hidden></p>
+
+    {/* Signatarliste når selskapsgodkjenning venter på signering */}
+    <ul class="org-bank-staged-list" id="bank-signers-list" hidden></ul>
+
+    {/* Kort oppsummering av tilkoblede kontoer når bankintegrasjonen er aktiv */}
+    <div class="org-bank-summary" id="bank-summary" hidden></div>
+
+    {/* Rolig oppgraderingsstripe (steg 2) når kun kontoutskrifter og saldo er aktiv */}
+    <div class="org-bank-upgrade-strip" id="bank-upgrade-strip" hidden>
+      <div class="org-bank-upgrade-copy">
+        <strong id="bank-upgrade-strip-title">Vil du også betale fra Myntos?</strong>
+        <p class="card-hint org-bank-small" id="bank-upgrade-strip-desc">
+          Aktiver direkte betaling av faktura, lønn og MVA. Eksisterende bankkoblinger og kontoer
+          beholdes. Krever engangs kundekontroll hos vår betalingspartner ZTL (åpnes eksternt).
+        </p>
+      </div>
+      <div class="org-knapperad org-bank-upgrade-actions">
+        <button type="button" class="btn btn-ghost btn-small" id="bank-upgrade-strip-btn">
+          Start oppsett hos ZTL ↗
+        </button>
+        <a
+          class="btn btn-primary btn-small"
+          id="bank-upgrade-sign-link"
+          href="#"
+          rel="noreferrer"
+          hidden
+        >
+          Åpne signering hos ZTL ↗
+        </a>
+        <button type="button" class="btn btn-ghost btn-small" id="bank-upgrade-refresh-btn" hidden>
+          Oppdater status
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" id="bank-upgrade-cancel-btn" hidden>
+          Avbryt
+        </button>
+      </div>
+    </div>
+
+    {/* Inline skjema for nytt BankID-samtykke (åpnes via «Bankintegrasjon» når
+        selskapet er godkjent). Ingen leverandørvelger: alltid ZTL bak kulissene. */}
+    <form id="bank-consent-form" class="org-bank-consent-form" hidden novalidate>
+      <div class="org-bank-subhead">
+        <h3>Koble til bank med BankID</h3>
+        <button type="button" class="btn btn-ghost btn-small" id="bank-consent-close">Lukk</button>
+      </div>
+      <p class="card-hint">
+        Samtykket er personlig, gjelder per bank og organisasjonsnummer, og varer normalt i 180
+        dager. Når samtykket er gyldig, hentes autoriserte kontoer automatisk.
+      </p>
+      <div class="org-bank-form-grid">
+        <label class="field" id="bank-consent-country-field">
+          <span>Bankland</span>
+          <select id="bank-consent-country">
+            <option value="NO">Norge (NO)</option>
+            <option value="DK">Danmark (DK)</option>
+            <option value="SE">Sverige (SE)</option>
+          </select>
+        </label>
+        <label class="field" id="bank-consent-bank-field">
+          <span>Bank</span>
+          <select id="bank-consent-bank">
+            <option value="">Henter støttede banker …</option>
+          </select>
+        </label>
+        <label class="field" id="bank-consent-branch-field" hidden>
+          <span>Bankgren</span>
+          <select id="bank-consent-branch"></select>
+        </label>
+        <div class="field" id="bank-consent-userid-field">
+          <div class="org-bank-field-label-row">
+            <label for="bank-consent-user-id" id="bank-consent-user-id-label">
+              Bruker-ID i banken
+            </label>
+            <button
+              type="button"
+              class="org-bank-info-btn"
+              id="bank-userid-help-btn"
+              aria-expanded="false"
+              aria-controls="bank-userid-help-box"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="6.5"></circle>
+                <line x1="8" y1="7.2" x2="8" y2="11.2"></line>
+                <circle cx="8" cy="4.8" r="0.6" fill="currentColor" stroke="none"></circle>
+              </svg>
+              <span>Hvor finner jeg denne?</span>
+            </button>
+          </div>
+          <input
+            type="text"
+            id="bank-consent-user-id"
+            maxlength="64"
+            autocomplete="off"
+            placeholder="F.eks. TB12345 eller TX12345"
+          />
+        </div>
+        <label class="field" id="bank-consent-usage-field">
+          <span>Kontotype</span>
+          <select id="bank-consent-usage">
+            <option value="BUSINESS">Bedriftskonto (BUSINESS)</option>
+            <option value="PRIVATE">Privatkonto for ENK (PRIVATE)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Knytt til registrert bankkonto (valgfritt)</span>
+          <select id="bank-consent-account">
+            <option value="">Alle registrerte kontoer</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Gyldighetstid</span>
+          <select id="bank-consent-valid-days">
+            <option value="180">180 dager (anbefalt PSD2 RTS)</option>
+            <option value="90">90 dager</option>
+          </select>
+        </label>
+      </div>
+      <div class="org-bank-userid-help" id="bank-userid-help-box" hidden>
+        <div class="org-bank-userid-help-head">
+          <strong id="bank-userid-help-title">Slik finner du bruker-ID i DNB Bedrift</strong>
+          <button type="button" class="btn btn-ghost btn-small" id="bank-userid-help-close">
+            Skjul
+          </button>
+        </div>
+        <p class="org-bank-small" id="bank-userid-help-summary">
+          DNB Bedrift bruker en 7-tegns bruker-ID (2 bokstaver og 5 siffer, f.eks. TB12345 eller
+          TX12345), ikke fødselsnummer.
+        </p>
+        <ol class="org-bank-userid-steps" id="bank-userid-help-steps"></ol>
+      </div>
+      <p class="card-hint org-bank-small" id="bank-consent-constraints" hidden></p>
+      <div class="org-knapperad">
+        <button type="submit" class="btn btn-primary btn-small" id="bank-consent-submit">
+          Start bankkobling
+        </button>
+      </div>
+      <p class="status" id="bank-consent-status" role="status" hidden></p>
+    </form>
+
+    <div id="bank-sca-qr-box" class="org-bank-qr-box" hidden>
+      <p class="org-bank-small">
+        <strong>Skann QR-koden med bankappen for å fullføre godkjenning:</strong>
+      </p>
+      <div id="bank-sca-qr-slot"></div>
+    </div>
+
+    {/* --- Sammenfoldet «Avansert» (kompakt 5-delt trekkspill) ------------ */}
+    <details class="org-altinn-advanced org-bank-advanced" id="bank-avansert">
+      <summary id="bank-avansert-tittel">
+        Avansert: samtykker, kontoer, gebyravtale og direkte betalinger
+      </summary>
+      <div class="org-bank-advanced-body">
+        <div class="org-bank-sections">
+          {/* 1. Banksamtykker */}
+          <details class="org-bank-section" id="bank-consents-panel">
+            <summary class="org-bank-section-summary">
+              <div class="org-bank-section-heading">
+                <h3>Banksamtykker (BankID)</h3>
+                <span class="org-bank-section-sub">
+                  Forny samtykker og styr automatisk kontoutskriftssynk.
+                </span>
+              </div>
+              <div class="org-bank-section-meta">
+                <span class="org-bank-pill org-bank-pill-neutral" id="bank-consents-summary-pill">
+                  Ingen aktive
+                </span>
+                <svg
+                  class="org-bank-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 6l4 4 4-4"></path>
+                </svg>
+              </div>
+            </summary>
+            <div class="org-bank-section-body">
+              <div class="org-knapperad" id="bank-consents-actions">
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  id="bank-open-consent-btn"
+                  hidden
+                >
+                  Nytt banksamtykke
+                </button>
+              </div>
+              <p class="status" id="bank-consents-panel-status" role="status" hidden></p>
+              <div id="bank-consents-list" class="org-bank-stack"></div>
+              <p class="card-hint org-bank-small org-bank-prose" id="bank-consents-empty" hidden>
+                Ingen aktive bankkoblinger ennå. I mellomtiden kan du importere{' '}
+                <a href="/bank/">camt.053-kontoutskrifter</a> og OCR/camt.054-filer manuelt.
+              </p>
+            </div>
+          </details>
+
+          {/* 2. Tilkoblede bankkontoer og transaksjonssynk */}
+          <details class="org-bank-section" id="bank-accounts-panel">
+            <summary class="org-bank-section-summary">
+              <div class="org-bank-section-heading">
+                <h3>Tilkoblede bankkontoer og transaksjonssynk</h3>
+                <span class="org-bank-section-sub">
+                  Registrer kontoer i selskapet og hent bokførte bevegelser.
+                </span>
+              </div>
+              <div class="org-bank-section-meta">
+                <span class="org-bank-pill org-bank-pill-neutral" id="bank-accounts-summary-pill">
+                  Ingen kontoer
+                </span>
+                <svg
+                  class="org-bank-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 6l4 4 4-4"></path>
+                </svg>
+              </div>
+            </summary>
+            <div class="org-bank-section-body">
+              <p class="card-hint org-bank-small org-bank-prose">
+                Hent sanntidssaldo (bokført og disponibel) og synkroniser bokførte bevegelser rett
+                inn i <a href="/bank/">Bankavstemming</a> uten duplikater.
+              </p>
+              <div class="org-knapperad">
+                <button
+                  type="button"
+                  class="btn btn-primary btn-small"
+                  id="bank-accounts-sync-all"
+                  hidden
+                >
+                  Synkroniser alle kontoer
+                </button>
+                <button type="button" class="btn btn-ghost btn-small" id="bank-accounts-refresh">
+                  Hent kontoer fra bank
+                </button>
+              </div>
+
+              <div class="org-bank-form-grid org-bank-date-grid" id="bank-sync-range-row">
+                <label class="field">
+                  <span>Synkroniser fra dato (valgfritt)</span>
+                  <input type="date" id="bank-sync-from" />
+                </label>
+                <label class="field">
+                  <span>Synkroniser til dato (valgfritt)</span>
+                  <input type="date" id="bank-sync-to" />
+                </label>
+              </div>
+              <p class="status" id="bank-accounts-status" role="status" hidden></p>
+              <div id="bank-accounts-list" class="org-bank-stack"></div>
+              <p class="card-hint org-bank-small org-bank-prose" id="bank-accounts-empty" hidden>
+                Ingen tilkoblede kontoer funnet ennå. Fullfør banksamtykke over og trykk «Oppdater
+                status» på samtykket for å hente kontoene.
+              </p>
+            </div>
+          </details>
+
+          {/* 3. Priser og gebyravtale for bankbetalinger */}
+          <details class="org-bank-section" id="bank-fee-panel" hidden>
+            <summary class="org-bank-section-summary">
+              <div class="org-bank-section-heading">
+                <h3>Priser og gebyravtale for bankbetalinger</h3>
+                <span class="org-bank-section-sub" id="bank-fee-summary-sub">
+                  Priser per betaling, påløpte gebyrer og godkjenning av vilkår.
+                </span>
+              </div>
+              <div class="org-bank-section-meta">
+                <span class="org-bank-pill org-bank-pill-neutral" id="bank-fee-badge">
+                  Ikke godkjent
+                </span>
+                <svg
+                  class="org-bank-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 6l4 4 4-4"></path>
+                </svg>
+              </div>
+            </summary>
+
+            <div class="org-bank-section-body org-bank-fee-body">
+              <div class="org-bank-fee-block">
+                <h4 class="org-bank-block-title">Priser per gjennomført betaling</h4>
+                <dl class="org-bank-fee-rates">
+                  <div class="org-bank-fee-rate-item">
+                    <dt>Innenlands betaling</dt>
+                    <dd class="org-bank-fee-rate-val" id="bank-fee-rate-domestic">2,50 kr</dd>
+                    <dd class="card-hint org-bank-small">eks. mva per gjennomført betaling</dd>
+                  </div>
+                  <div class="org-bank-fee-rate-item">
+                    <dt>Innenlands lønn</dt>
+                    <dd class="org-bank-fee-rate-val" id="bank-fee-rate-payroll">5,00 kr</dd>
+                    <dd class="card-hint org-bank-small">eks. mva per lønnstransaksjon</dd>
+                  </div>
+                  <div class="org-bank-fee-rate-item">
+                    <dt>Utenlandsbetaling</dt>
+                    <dd class="org-bank-fee-rate-val" id="bank-fee-rate-intl">0 kr</dd>
+                    <dd class="card-hint org-bank-small">per gjennomført betaling</dd>
+                  </div>
+                </dl>
+                <p class="card-hint org-bank-small org-bank-prose">
+                  Avbrutte, avviste eller ufullførte betalinger koster 0 kr.
+                </p>
+              </div>
+
+              <div class="org-bank-fee-block">
+                <h4 class="org-bank-block-title">Fakturering og påløpt beløp</h4>
+                <p class="card-hint org-bank-small org-bank-prose" id="bank-fee-intro">
+                  Gebyrer samles opp fra måned til måned og faktureres først når ufakturert beløp
+                  når 100,00 kr (eks. mva).
+                </p>
+                <div class="org-bank-fee-accrual">
+                  <div class="org-bank-fee-accrual-head">
+                    <span id="bank-fee-accrual-line">
+                      Påløpt ufakturert: 0,00 kr av 100,00 kr (eks. mva)
+                    </span>
+                    <span class="card-hint org-bank-small" id="bank-fee-threshold-note"></span>
+                  </div>
+                  <meter
+                    id="bank-fee-meter"
+                    class="org-bank-fee-meter"
+                    min="0"
+                    max="100"
+                    value="0"
+                    aria-label="Påløpte betalingsgebyrer mot månedlig faktureringsterskel"
+                  ></meter>
+                  <p class="card-hint org-bank-small org-bank-fee-breakdown" id="bank-fee-breakdown">
+                  </p>
+                </div>
+                <details class="org-bank-inner-details" id="bank-fee-entries-details" hidden>
+                  <summary>Siste registrerte transaksjonsgebyrer</summary>
+                  <ul class="org-bank-staged-list" id="bank-fee-entries-list"></ul>
+                </details>
+              </div>
+
+              <div class="org-bank-fee-block">
+                <h4 class="org-bank-block-title" id="bank-fee-agreement-heading">
+                  Godkjenn gebyravtale
+                </h4>
+
+                <div id="bank-fee-agreement-accept-box" class="org-bank-fee-action-stack" hidden>
+                  <div class="org-bank-narrow-field">
+                    <label class="field">
+                      <span>Faktura-e-post (valgfritt)</span>
+                      <input
+                        type="email"
+                        id="bank-fee-email"
+                        maxlength="320"
+                        placeholder="Standard e-post fra selskapet eller abonnementet"
+                      />
+                    </label>
+                  </div>
+                  <label class="org-bank-fee-consent-check">
+                    <input type="checkbox" id="bank-fee-accept-checkbox" />
+                    <span id="bank-fee-accept-text">
+                      Jeg bekrefter at jeg har fullmakt til å binde selskapet, og godtar at
+                      gjennomførte bankbetalinger faktureres med 2,50 kr per innenlands betaling,
+                      5,00 kr per innenlands lønnstransaksjon og 0 kr for utenlandsbetaling (eks.
+                      mva), samlet månedlig når beløpet når 100 kr.
+                    </span>
+                  </label>
+                  <div class="org-knapperad">
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-small"
+                      id="bank-fee-accept-btn"
+                      disabled
+                    >
+                      Godta betalingsgebyrer
+                    </button>
+                  </div>
+                </div>
+
+                <p class="card-hint org-bank-small org-bank-prose" id="bank-fee-role-note" hidden>
+                </p>
+
+                <div id="bank-fee-agreement-active-box" class="org-bank-fee-action-stack" hidden>
+                  <p class="card-hint org-bank-small org-bank-prose" id="bank-fee-accepted-meta">
+                  </p>
+                  <div class="org-knapperad" id="bank-fee-revoke-actions" hidden>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-small org-bank-danger-ghost"
+                      id="bank-fee-revoke-open"
+                    >
+                      Trekk tilbake gebyravtale
+                    </button>
+                  </div>
+                  <div class="org-bank-danger-confirm" id="bank-fee-revoke-confirm" hidden>
+                    <p class="org-bank-small org-bank-prose">
+                      Hvis du trekker tilbake gebyravtalen, blokkeres nye utgående bankbetalinger
+                      til en eier godtar vilkårene på nytt. Allerede påløpte gebyrer påvirkes ikke.
+                    </p>
+                    <div class="org-knapperad">
+                      <button
+                        type="button"
+                        class="btn btn-fare btn-small"
+                        id="bank-fee-revoke-submit"
+                      >
+                        Bekreft tilbaketrekking
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-ghost btn-small"
+                        id="bank-fee-revoke-cancel"
+                      >
+                        Avbryt
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <p class="status" id="bank-fee-status" role="status" hidden></p>
+              </div>
+            </div>
+          </details>
+
+          {/* 4. Direkte bankbetaling (flyttet fra /betalinger/) */}
+          <details class="org-bank-section" id="bank-payments-panel">
+            <summary class="org-bank-section-summary">
+              <div class="org-bank-section-heading">
+                <h3>Direkte bankbetaling</h3>
+                <span class="org-bank-section-sub">
+                  Opprett manuelle betalinger og godkjenn ventende betalinger med BankID.
+                </span>
+              </div>
+              <div class="org-bank-section-meta">
+                <span class="org-bank-pill org-bank-pill-neutral" id="bank-payments-summary-pill">
+                  Ingen ventende
+                </span>
+                <svg
+                  class="org-bank-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 6l4 4 4-4"></path>
+                </svg>
+              </div>
+            </summary>
+
+            <div class="org-bank-section-body">
+              <div class="org-bank-upgrade-inline" id="bank-pay-ais-only-notice" hidden>
+                <p class="card-hint org-bank-small org-bank-prose">
+                  Selskapet er koblet til med kun kontoutskrifter og saldo. Start oppsett hos vår
+                  betalingspartner ZTL for å betale faktura, lønn og MVA direkte fra Myntos.
+                </p>
+                <button type="button" class="btn btn-ghost btn-small" id="bank-pay-upgrade-btn">
+                  Start oppsett hos ZTL ↗
+                </button>
+              </div>
+              <p class="card-hint org-bank-small org-bank-prose">
+                Opprett innenlandsbetalinger, betalingskurver, utenlandsbetalinger med valutakurs
+                eller lønnsutbetalinger direkte mot banken. Opprettelse og BankID-godkjenning er to
+                separate steg, slik at avbrutt signering eller to-personers godkjenning alltid kan
+                gjenopptas her.
+              </p>
+
+              <div id="bank-pay-creator" class="org-bank-pay-creator" hidden>
+                <h4 class="org-bank-block-title">Opprett ny betaling</h4>
+                <div class="org-bank-fee-gate-cue" id="bank-pay-fee-gate-notice" hidden>
+                  <p class="org-bank-small org-bank-prose">
+                    Godta gebyravtalen i «Priser og gebyravtale for bankbetalinger» over før du
+                    sender utgående betalinger.
+                  </p>
+                  <button type="button" class="btn btn-ghost btn-small" id="bank-pay-jump-fee">
+                    Gå til gebyravtale
+                  </button>
+                </div>
+                <p class="card-hint org-bank-small org-bank-fee-est" id="bank-pay-fee-estimate"></p>
+                <div class="org-bank-narrow-field org-bank-select-field">
+                  <label class="field">
+                    <span>Betal fra tilkoblet bankkonto</span>
+                    <select id="bank-pay-source-account">
+                      <option value="">Ingen aktiv konto ennå</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div
+                  class="org-bank-mode-bar"
+                  role="group"
+                  aria-label="Betalingstype for bankbetaling"
+                >
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-small org-bank-mode-btn"
+                    data-bank-pay-mode="domestic"
+                    aria-pressed="true"
+                  >
+                    Innenlands / kurv
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-small org-bank-mode-btn"
+                    data-bank-pay-mode="cross_border"
+                    aria-pressed="false"
+                  >
+                    Utland / valuta
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-small org-bank-mode-btn"
+                    data-bank-pay-mode="payroll"
+                    aria-pressed="false"
+                  >
+                    Lønnsutbetaling
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-small org-bank-mode-btn"
+                    data-bank-pay-mode="batch"
+                    aria-pressed="false"
+                  >
+                    Send godkjent bunt
+                  </button>
+                </div>
+
+                {/* Innenlands / betalingskurv */}
+                <form id="bank-domestic-form" class="org-bank-subform" novalidate>
+                  <div class="org-bank-form-grid">
+                    <label class="field">
+                      <span>Mottakers navn</span>
+                      <input
+                        type="text"
+                        id="bank-dom-name"
+                        maxlength="140"
+                        placeholder="F.eks. Leverandør AS"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Kontonummer (11 sifre eller IBAN)</span>
+                      <input
+                        type="text"
+                        id="bank-dom-account"
+                        maxlength="34"
+                        placeholder="1234.56.78903"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Beløp</span>
+                      <input
+                        type="text"
+                        id="bank-dom-amount"
+                        inputmode="decimal"
+                        placeholder="0,00"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Forfallsdato</span>
+                      <input type="date" id="bank-dom-due" />
+                    </label>
+                    <label class="field">
+                      <span>KID (valgfritt)</span>
+                      <input
+                        type="text"
+                        id="bank-dom-kid"
+                        maxlength="25"
+                        inputmode="numeric"
+                        placeholder="Brukes i stedet for melding"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Melding (hvis uten KID)</span>
+                      <input
+                        type="text"
+                        id="bank-dom-msg"
+                        maxlength="140"
+                        placeholder="Faktura 1042"
+                      />
+                    </label>
+                  </div>
+                  <div class="org-knapperad">
+                    <button type="button" class="btn btn-ghost btn-small" id="bank-dom-add-basket">
+                      Legg til i kurv
+                    </button>
+                    <button type="submit" class="btn btn-primary btn-small" id="bank-dom-submit">
+                      Opprett betaling i bank
+                    </button>
+                  </div>
+                  <ul class="org-bank-staged-list" id="bank-basket-list" hidden></ul>
+                </form>
+
+                {/* Utenlandsbetaling / valuta (SPOT / FWD) */}
+                <form id="bank-intl-form" class="org-bank-subform" hidden novalidate>
+                  <p class="card-hint org-bank-small org-bank-prose">
+                    Internasjonal betalingstjeneste er stengt fredag kl. 23:00 til mandag kl. 08:00.
+                    SPOT-betalinger etter fredag kl. 16:00 utføres mandag. Ved valutaveksling inngås
+                    bindende valutakursavtale med tidsbegrenset kurs og kanselleringsgebyr ved
+                    avbrudd.
+                  </p>
+                  <div class="org-bank-form-grid">
+                    <label class="field">
+                      <span>Mottakers navn</span>
+                      <input
+                        type="text"
+                        id="bank-intl-name"
+                        maxlength="140"
+                        placeholder="F.eks. Example GmbH"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Mottakerland (ISO-2)</span>
+                      <select id="bank-intl-country">
+                        <option value="SE">Sverige (SE)</option>
+                        <option value="DK">Danmark (DK)</option>
+                        <option value="DE">Tyskland (DE)</option>
+                        <option value="GB">Storbritannia (GB)</option>
+                        <option value="US">USA (US)</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Valuta</span>
+                      <select id="bank-intl-currency">
+                        <option value="EUR">EUR</option>
+                        <option value="SEK">SEK</option>
+                        <option value="DKK">DKK</option>
+                        <option value="USD">USD</option>
+                        <option value="GBP">GBP</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>IBAN eller kontonummer</span>
+                      <input
+                        type="text"
+                        id="bank-intl-account"
+                        maxlength="34"
+                        placeholder="DE89370400440532013000"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>BIC/SWIFT</span>
+                      <input
+                        type="text"
+                        id="bank-intl-bic"
+                        maxlength="11"
+                        placeholder="COBADEFFXXX"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Beløp i mottakervaluta</span>
+                      <input
+                        type="text"
+                        id="bank-intl-amount"
+                        inputmode="decimal"
+                        placeholder="0,00"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Forfallsdato (SPOT eller termin FWD)</span>
+                      <input type="date" id="bank-intl-due" />
+                    </label>
+                    <label class="field">
+                      <span>Melding til mottaker</span>
+                      <input
+                        type="text"
+                        id="bank-intl-msg"
+                        maxlength="140"
+                        placeholder="Invoice 2026-88"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Mottakers gateadresse</span>
+                      <input
+                        type="text"
+                        id="bank-intl-street"
+                        maxlength="70"
+                        placeholder="Hauptstrasse"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Postnummer og by</span>
+                      <input
+                        type="text"
+                        id="bank-intl-city"
+                        maxlength="50"
+                        placeholder="10115 Berlin"
+                      />
+                    </label>
+                  </div>
+                  <div class="org-knapperad">
+                    <button type="button" class="btn btn-ghost btn-small" id="bank-intl-add-basket">
+                      Legg til i kurv
+                    </button>
+                    <button type="submit" class="btn btn-primary btn-small" id="bank-intl-submit">
+                      Hent kurs og opprett utenlandsbetaling
+                    </button>
+                  </div>
+                </form>
+
+                {/* Lønnsutbetaling */}
+                <form id="bank-payroll-form" class="org-bank-subform" hidden novalidate>
+                  <p class="card-hint org-bank-small org-bank-prose">
+                    Lønn med utbetaling i dag må opprettes før kl. 11:00 (krediteres ca. kl. 15:30).
+                    Lønn opprettet før kl. 23:59 med forfall i morgen krediteres normalt kl.
+                    09:30–10:00. Norske og utenlandske lønnsutbetalinger splittes automatisk i to
+                    separate BankID-signeringer.
+                  </p>
+                  <div class="org-bank-form-grid">
+                    <label class="field">
+                      <span>Utbetalingsdato</span>
+                      <input type="date" id="bank-pay-sal-due" />
+                    </label>
+                    <label class="field">
+                      <span>Ansatt navn</span>
+                      <input
+                        type="text"
+                        id="bank-pay-sal-name"
+                        maxlength="140"
+                        placeholder="Kari Nordmann"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Kontonummer / IBAN</span>
+                      <input
+                        type="text"
+                        id="bank-pay-sal-acct"
+                        maxlength="34"
+                        placeholder="1234.56.78903"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Beløp</span>
+                      <input
+                        type="text"
+                        id="bank-pay-sal-amount"
+                        inputmode="decimal"
+                        placeholder="0,00"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Land</span>
+                      <select id="bank-pay-sal-country">
+                        <option value="NO">Norge (NO)</option>
+                        <option value="SE">Sverige (SE)</option>
+                        <option value="DK">Danmark (DK)</option>
+                        <option value="DE">Tyskland (DE)</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Valuta</span>
+                      <select id="bank-pay-sal-currency">
+                        <option value="NOK">NOK</option>
+                        <option value="EUR">EUR</option>
+                        <option value="SEK">SEK</option>
+                        <option value="DKK">DKK</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="org-knapperad">
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-small"
+                      id="bank-sal-add-recipient"
+                    >
+                      Legg til ansatt
+                    </button>
+                    <button type="submit" class="btn btn-primary btn-small" id="bank-sal-submit">
+                      Opprett lønnsutbetaling
+                    </button>
+                  </div>
+                  <ul class="org-bank-staged-list" id="bank-sal-list" hidden></ul>
+                </form>
+
+                {/* Send godkjent betalingsbunt */}
+                <form id="bank-batch-form" class="org-bank-subform" hidden novalidate>
+                  <div class="org-bank-narrow-field org-bank-select-field">
+                    <label class="field">
+                      <span>Velg godkjent betalingsbunt</span>
+                      <select id="bank-batch-select">
+                        <option value="">Ingen godkjente betalingsbunter</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="org-knapperad">
+                    <button type="submit" class="btn btn-primary btn-small" id="bank-batch-submit">
+                      Send betalingsbunt til bank
+                    </button>
+                  </div>
+                </form>
+
+                <p class="status" id="bank-pay-create-status" role="status" hidden></p>
+                <ul class="org-bank-warnings" id="bank-pay-warnings" hidden></ul>
+              </div>
+
+              <div class="org-bank-pay-list-block">
+                <h4 class="org-bank-block-title">Opprettede bankbetalinger</h4>
+                <div id="bank-approve-bar" class="org-bank-approve-bar" hidden>
+                  <label class="org-agent-check" id="bank-fx-terms-wrap" hidden>
+                    <input type="checkbox" id="bank-fx-terms-check" />
+                    <span>
+                      Jeg bekrefter at jeg inngår en bindende valutakursavtale og er kjent med at
+                      kansellering kan medføre kanselleringsgebyr.
+                    </span>
+                  </label>
+                  <div class="org-knapperad">
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-small"
+                      id="bank-approve-selected-btn"
+                    >
+                      Godkjenn valgte i bank (BankID)
+                    </button>
+                  </div>
+                </div>
+                <p class="status" id="bank-payments-status" role="status" hidden></p>
+                <div id="bank-payments-list" class="org-bank-stack"></div>
+                <p class="card-hint org-bank-small org-bank-prose" id="bank-payments-empty" hidden>
+                  Ingen direkte bankbetalinger opprettet ennå.
+                </p>
+              </div>
+            </div>
+          </details>
+
+          {/* 5. Selskapsgodkjenning, utenlandsbetalinger og avslutning */}
+          <details class="org-bank-section" id="bank-onboarding-panel">
+            <summary class="org-bank-section-summary">
+              <div class="org-bank-section-heading">
+                <h3>Selskapsgodkjenning og avslutning</h3>
+                <span class="org-bank-section-sub">
+                  Status hos betalingspartner, utenlandsbetalinger og avslutning.
+                </span>
+              </div>
+              <div class="org-bank-section-meta">
+                <span class="org-bank-pill org-bank-pill-neutral" id="bank-onboarding-badge">
+                  Ikke startet
+                </span>
+                <svg
+                  class="org-bank-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 6l4 4 4-4"></path>
+                </svg>
+              </div>
+            </summary>
+
+            <div class="org-bank-section-body">
+              <p class="card-hint org-bank-small org-bank-prose" id="bank-onboarding-meta" hidden>
+              </p>
+
+              <details class="org-bank-inner-details" id="bank-sandbox-opts" hidden>
+                <summary>Sandbox-testvalg (kun i testmiljø)</summary>
+                <p class="card-hint org-bank-small org-bank-prose">
+                  Bruk reserverte testnumre for forutsigbart utfall (111111111 = Accepted, 222222222
+                  = ManualHandling, 333333333 = Rejected) eller et gyldig Tenor-organisasjonsnummer.
+                </p>
+                <div class="org-bank-form-grid">
+                  <label class="field">
+                    <span>Test-land</span>
+                    <select id="bank-onboarding-country">
+                      <option value="NO">Norge (NO)</option>
+                      <option value="DK">Danmark (DK)</option>
+                      <option value="SE">Sverige (SE)</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Overstyr organisasjonsnummer i sandbox (valgfritt)</span>
+                    <input
+                      type="text"
+                      id="bank-onboarding-orgnr"
+                      maxlength="12"
+                      inputmode="numeric"
+                      placeholder="F.eks. 111111111 eller Tenor-orgnr"
+                    />
+                  </label>
+                </div>
+              </details>
+
+              <div class="org-knapperad" id="bank-onboarding-actions">
+                <button type="button" class="btn btn-ghost btn-small" id="bank-onboarding-refresh">
+                  Oppdater godkjenningsstatus
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  id="bank-onboarding-cancel"
+                  hidden
+                >
+                  Avbryt godkjenning
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  id="bank-onboarding-intl"
+                  hidden
+                >
+                  Aktiver utenlandsbetalinger
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small org-bank-danger-ghost"
+                  id="bank-sub-deactivate-open"
+                  hidden
+                >
+                  Avslutt bankintegrasjon
+                </button>
+              </div>
+              <p class="status" id="bank-onboarding-status" role="status" hidden></p>
+
+              <div class="org-bank-danger-confirm" id="bank-sub-deactivate-confirm" hidden>
+                <p class="org-bank-small org-bank-prose">
+                  Avslutning stopper bankintegrasjonen for dette selskapet og tilbakekaller alle
+                  aktive banksamtykker lokalt. Du kan starte på nytt senere ved behov.
+                </p>
+                <div class="org-knapperad">
+                  <button
+                    type="button"
+                    class="btn btn-fare btn-small"
+                    id="bank-sub-deactivate-submit"
+                  >
+                    Bekreft avslutning
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-small"
+                    id="bank-sub-deactivate-cancel"
+                  >
+                    Avbryt
+                  </button>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+    </details>
+  </div>
+</section>
+
+<style is:global>
+  .org-bank {
+    margin-top: 1.75rem;
+    scroll-margin-top: 5.5rem;
+  }
+  .org-bank-intro {
+    margin: 0 0 0.9rem;
+    max-width: 65ch;
+  }
+  .org-bank-primary-row {
+    align-items: center;
+  }
+  .org-bank-step-note {
+    margin: 0.75rem 0 0;
+    max-width: 65ch;
+    font-size: 0.86rem;
+    line-height: 1.48;
+  }
+  /* Grået ut på gratisplan: nøytral grå knapp med tydelig lesbar kontrast. */
+  .org-bank-card[data-locked='true'] .org-bank-main-btn:disabled {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    color: var(--muted);
+    box-shadow: none;
+    cursor: not-allowed;
+    opacity: 1;
+  }
+  .org-bank-upgrade-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.7rem 1.1rem;
+    margin-top: 0.9rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .org-bank-upgrade-copy {
+    flex: 1 1 20rem;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .org-bank-upgrade-copy strong {
+    font-size: 0.93rem;
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+  .org-bank-upgrade-actions {
+    align-items: center;
+  }
+  .org-bank-upgrade-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem 1rem;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .org-bank-upgrade-inline p {
+    flex: 1 1 18rem;
+    min-width: 0;
+  }
+  .org-bank-plan-hint {
+    margin: 0.7rem 0 0;
+    max-width: 65ch;
+  }
+  .org-bank-eligibility {
+    margin: 0 0 0.85rem;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.88rem;
+  }
+  .org-bank-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.9rem;
+    align-items: center;
+    margin-top: 0.9rem;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.88rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .org-bank-summary strong {
+    color: var(--fg-strong);
+    font-family: var(--font-numeric);
+  }
+  .org-bank-consent-form {
+    margin-top: 1.1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+  .org-bank-field-label-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 0.5rem;
+    margin-bottom: 0.35rem;
+  }
+  .org-bank-field-label-row label {
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: var(--fg-strong);
+    margin: 0;
+  }
+  .org-bank-info-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    padding: 0.12rem 0.45rem;
+    min-height: 1.65rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-family: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease;
+  }
+  .org-bank-info-btn:hover {
+    border-color: var(--accent);
+  }
+  .org-bank-info-btn[aria-expanded='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+  @media (pointer: coarse) {
+    .org-bank-info-btn {
+      min-height: 2.75rem;
+      padding: 0.35rem 0.75rem;
+    }
+  }
+  .org-bank-userid-help {
+    margin: 0.2rem 0 0.75rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    max-width: 65ch;
+  }
+  .org-bank-userid-help-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 0.75rem;
+    margin-bottom: 0.35rem;
+  }
+  .org-bank-userid-help-head strong {
+    font-size: 0.92rem;
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+  .org-bank-userid-steps {
+    margin: 0.45rem 0 0;
+    padding-left: 1.25rem;
+    display: grid;
+    gap: 0.25rem;
+    font-size: 0.86rem;
+    line-height: 1.5;
+    color: var(--fg);
+  }
+  .org-bank-subhead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.35rem;
+  }
+  .org-bank-subhead h3 {
+    margin: 0;
+  }
+  .org-bank-qr-box {
+    margin-top: 1rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    text-align: center;
+  }
+  .org-bank-advanced-body {
+    margin-top: 0.7rem;
+  }
+  .org-bank-sections {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .org-bank-section {
+    scroll-margin-top: 6rem;
+  }
+  .org-bank-section + .org-bank-section {
+    border-top: 1px solid var(--border);
+  }
+  .org-bank-section-summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    min-height: 3.6rem;
+    padding: 0.95rem 1.25rem;
+    cursor: pointer;
+    transition: background-color 140ms ease;
+  }
+  .org-bank-section-summary::-webkit-details-marker {
+    display: none;
+  }
+  .org-bank-section-summary:hover {
+    background: var(--surface-2);
+  }
+  .org-bank-section-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .org-bank-section[open] > .org-bank-section-summary {
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .org-bank-section-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 0.16rem;
+    flex: 1 1 16rem;
+    min-width: 0;
+  }
+  .org-bank-section-heading h3 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.08rem;
+    font-weight: 700;
+    line-height: 1.28;
+    letter-spacing: -0.016em;
+    color: var(--fg-strong);
+    text-wrap: balance;
+  }
+  .org-bank-section-sub {
+    font-size: 0.85rem;
+    line-height: 1.42;
+    color: var(--muted);
+    max-width: 62ch;
+  }
+  .org-bank-section-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-shrink: 0;
+  }
+  .org-bank-chevron {
+    flex: none;
+    color: var(--muted);
+    transition:
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 140ms ease;
+  }
+  .org-bank-section[open] > .org-bank-section-summary .org-bank-chevron {
+    transform: rotate(180deg);
+    color: var(--fg-strong);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .org-bank-chevron {
+      transition: none;
+    }
+  }
+  .org-bank-section-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.95rem;
+    padding: 1.3rem 1.4rem 1.5rem;
+    background: var(--surface);
+  }
+  @media (max-width: 44rem) {
+    .org-bank-section-summary {
+      flex-wrap: wrap;
+      padding: 0.85rem 1rem;
+    }
+    .org-bank-section-body {
+      padding: 1.05rem 1rem 1.25rem;
+    }
+  }
+  .org-bank-prose {
+    max-width: 64ch;
+    text-wrap: pretty;
+    line-height: 1.58;
+  }
+  .org-bank-small {
+    margin: 0;
+    font-size: 0.87rem;
+    line-height: 1.5;
+  }
+  .org-bank-block-title {
+    margin: 0 0 0.2rem;
+    font-family: var(--font-display);
+    font-size: 1.02rem;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: -0.014em;
+    color: var(--fg-strong);
+    text-wrap: balance;
+  }
+  .org-bank-fee-body {
+    max-width: 56rem;
+    gap: 0;
+  }
+  .org-bank-fee-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .org-bank-fee-block + .org-bank-fee-block {
+    margin-top: 1.65rem;
+    padding-top: 1.55rem;
+    border-top: 1px solid var(--border);
+  }
+  .org-bank-fee-body .field > span {
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .org-bank-fee-action-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .org-bank-narrow-field {
+    max-width: 26rem;
+  }
+  .org-bank-select-field {
+    max-width: 32rem;
+  }
+  .org-bank-date-grid {
+    max-width: 34rem;
+  }
+  .org-bank-pay-creator,
+  .org-bank-pay-list-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding-top: 1.15rem;
+    border-top: 1px solid var(--border);
+  }
+  .org-bank-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
+    align-items: end;
+    gap: 0.75rem;
+    margin: 0.2rem 0 0.4rem;
+  }
+  .org-bank-stack {
+    display: grid;
+    gap: 0.65rem;
+  }
+  .org-bank-item {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.85rem 0.95rem;
+    background: var(--surface-2);
+  }
+  .org-bank-item-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 0.35rem;
+  }
+  .org-bank-item-meta {
+    margin: 0.15rem 0 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .org-bank-mono {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+  }
+  .org-bank-item-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin-top: 0.55rem;
+  }
+  .org-bank-staged-list {
+    list-style: none;
+    padding: 0;
+    margin: 0.5rem 0 0;
+    display: grid;
+    gap: 0.45rem;
+  }
+  .org-bank-staged-item {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.55rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.88rem;
+  }
+  .org-bank-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.62rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.76rem;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .org-bank-pill-ok {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+  }
+  .org-bank-pill-warn {
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    border: 1px solid var(--gold-line);
+  }
+  .org-bank-pill-error {
+    background: var(--danger-bg);
+    color: var(--danger);
+    border: 1px solid var(--danger-line);
+  }
+  .org-bank-pill-neutral {
+    background: var(--surface-2);
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+  .org-bank-autosync-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.8rem;
+    margin: 0.45rem 0;
+    padding: 0.45rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+  .org-bank-autosync-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.87rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .org-bank-fee-rates {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: 0.1rem 0 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+  .org-bank-fee-rate-item {
+    margin: 0;
+    padding: 0.9rem 1.05rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+  }
+  .org-bank-fee-rate-item + .org-bank-fee-rate-item {
+    border-left: 1px solid var(--border);
+  }
+  @media (max-width: 44rem) {
+    .org-bank-fee-rates {
+      grid-template-columns: 1fr;
+    }
+    .org-bank-fee-rate-item + .org-bank-fee-rate-item {
+      border-left: 0;
+      border-top: 1px solid var(--border);
+    }
+  }
+  .org-bank-fee-rate-item dt {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--muted);
+    margin: 0;
+  }
+  .org-bank-fee-rate-item dd {
+    margin: 0;
+  }
+  .org-bank-fee-rate-val {
+    font-family: var(--font-numeric);
+    font-size: 1.28rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+    color: var(--fg-strong);
+    margin: 0.1rem 0 0.05rem !important;
+  }
+  .org-bank-fee-accrual {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 0.95rem 1.05rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .org-bank-fee-accrual-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.35rem 0.9rem;
+    font-size: 0.9rem;
+    font-weight: 620;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-strong);
+  }
+  .org-bank-fee-meter {
+    display: block;
+    width: 100%;
+    height: 0.55rem;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--border);
+    overflow: hidden;
+  }
+  .org-bank-fee-meter::-webkit-meter-bar {
+    background: var(--border);
+    border: 0;
+    border-radius: var(--radius-pill);
+  }
+  .org-bank-fee-meter::-webkit-meter-optimum-value {
+    background: var(--accent);
+    border-radius: var(--radius-pill);
+  }
+  .org-bank-fee-meter::-moz-meter-bar {
+    background: var(--accent);
+    border-radius: var(--radius-pill);
+  }
+  .org-bank-fee-breakdown {
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+  .org-bank-fee-consent-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    max-width: 46rem;
+    margin: 0;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.9rem;
+    line-height: 1.55;
+    color: var(--fg);
+    cursor: pointer;
+    transition:
+      border-color 140ms ease,
+      background-color 140ms ease;
+  }
+  .org-bank-fee-consent-check:hover {
+    border-color: var(--accent-line);
+  }
+  .org-bank-fee-consent-check:has(input:focus-visible) {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .org-bank-fee-consent-check:has(input:checked) {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  .org-bank-fee-consent-check input[type='checkbox'] {
+    flex: none;
+    margin-top: 0.22rem;
+    width: 1.05rem;
+    height: 1.05rem;
+    accent-color: var(--accent);
+  }
+  .org-bank-fee-gate-cue {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem 1rem;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+  }
+  .org-bank-fee-gate-cue p {
+    margin: 0;
+    color: var(--fg-strong);
+  }
+  .org-bank-fee-est {
+    font-variant-numeric: tabular-nums;
+  }
+  .org-bank-mode-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  .org-bank-mode-btn[aria-pressed='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+  .org-bank-subform {
+    padding: 0.95rem 1.05rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .org-bank-approve-bar {
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+  }
+  .org-bank-warnings {
+    margin: 0.5rem 0 0;
+    padding: 0.6rem 0.9rem 0.6rem 1.6rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.86rem;
+  }
+  .org-bank-pay-left {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+  }
+  .org-bank-quote-timer {
+    font-weight: 600;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
+  .org-bank-quote-expired {
+    color: var(--danger);
+    font-weight: 600;
+  }
+  .org-bank-booked-link {
+    text-decoration: none;
+  }
+  .org-bank-booked-link:hover,
+  .org-bank-booked-link:focus-visible {
+    text-decoration: underline;
+  }
+  .org-bank-inner-details > summary {
+    cursor: pointer;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--accent);
+    padding: 0.25rem 0;
+  }
+  .org-bank-danger-ghost {
+    color: var(--danger);
+    border-color: var(--danger-line);
+  }
+  .org-bank-danger-confirm {
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--danger-line);
+    border-radius: var(--radius-small);
+    background: var(--danger-bg);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+</style>

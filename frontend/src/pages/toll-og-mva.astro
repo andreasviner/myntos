@@ -66,6 +66,101 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
 
     {/* --- Fane 1: Tolldeklarasjon 81-85 --- */}
     <section id="panel-toll" class="tab-panel" role="tabpanel">
+      <section class="card altinn-card" id="toll-altinn-card">
+        <div class="altinn-head">
+          <h2 class="card-title">Hent deklarasjonsoversikt fra Altinn (Tolletaten)</h2>
+          <span class="badge" id="toll-altinn-badge" hidden></span>
+        </div>
+        <p class="card-hint">
+          Hent månedlige deklarasjonsoversikter (TVINN) direkte fra Tolletaten via Altinn.
+          Importerte deklarasjoner lagres som registrerte og bokføres først når du trykker «Bokfør
+          innførselsmva».
+        </p>
+
+        <div class="altinn-notice" id="toll-altinn-notice" hidden>
+          <p id="toll-altinn-notice-text"></p>
+          <div class="altinn-notice-actions">
+            <a
+              class="btn btn-soft btn-small"
+              id="toll-altinn-setup-link"
+              href="/organisasjon/#altinn"
+              hidden
+            >
+              Sett opp Altinn-tilkobling
+            </a>
+            <a
+              class="btn btn-soft btn-small"
+              id="toll-altinn-company-link"
+              href="/organisasjon/#selskap"
+              hidden
+            >
+              Gå til Innstillinger for selskapet
+            </a>
+            <a
+              class="btn btn-ghost btn-small"
+              id="toll-altinn-inbox-link"
+              href="https://af.altinn.no"
+              target="_blank"
+              rel="noopener noreferrer"
+              hidden
+            >
+              Åpne innboks i Altinn ↗
+            </a>
+          </div>
+        </div>
+
+        <p class="altinn-readonly-note" id="toll-altinn-readonly" hidden>
+          Du har lesetilgang. Rollen din kan ikke hente eller importere tolldeklarasjoner.
+        </p>
+
+        <form id="toll-altinn-form" novalidate hidden>
+          <div class="field-row">
+            <label class="field">
+              <span>År</span>
+              <select id="toll-altinn-year" name="year"></select>
+            </label>
+            <label class="field">
+              <span>Standard mva-kode</span>
+              <select id="toll-altinn-code" name="default_mva_code">
+                {CUSTOMS_CODE_OPTIONS.map((opt) => (
+                  <option value={opt.code}>{opt.label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <details class="altinn-advanced" id="toll-altinn-advanced">
+            <summary>Avansert</summary>
+            <div class="altinn-advanced-body">
+              <p class="card-hint">
+                Overstyr årsvalget med et bestemt tidsrom (maks 366 dager per henting). La feltene
+                stå tomme for å hente hele valgt år.
+              </p>
+              <div class="field-row">
+                <label class="field">
+                  <span>Fra dato</span>
+                  <input type="date" id="toll-altinn-from" name="from_date" />
+                </label>
+                <label class="field">
+                  <span>Til dato</span>
+                  <input type="date" id="toll-altinn-to" name="to_date" />
+                </label>
+              </div>
+            </div>
+          </details>
+          <div class="actions">
+            <button type="button" class="btn btn-soft" id="toll-altinn-preview" disabled>
+              Forhåndsvis fra Altinn
+            </button>
+            <button type="submit" class="btn btn-primary" id="toll-altinn-import" disabled>
+              Hent og importer fra Altinn
+            </button>
+          </div>
+        </form>
+
+        <p class="status" id="toll-altinn-status" hidden></p>
+        <div class="altinn-result-block" id="toll-altinn-result" hidden aria-live="polite"></div>
+      </section>
+
       <div class="split-grid" id="toll-write-cards" hidden>
         <section class="card">
           <h2 class="card-title">Registrer tolldeklarasjon</h2>
@@ -122,15 +217,20 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
         </section>
 
         <section class="card">
-          <h2 class="card-title">Importer fra Tolletaten (XML eller CSV)</h2>
+          <h2 class="card-title">Importer fra Tolletaten (XML, CSV eller ZIP)</h2>
           <p class="card-hint">
-            Last opp deklarasjonsoversikt i XML fra Altinn/Tolletaten eller CSV med semikolon eller
-            komma. Forhåndsvis først for å kontrollere kodene.
+            Last opp deklarasjonsoversikt i XML, CSV (semikolon eller komma) eller ZIP fra Altinn og
+            Tolletaten. Utførselsdeklarasjoner hoppes over automatisk. Forhåndsvis først for å
+            kontrollere kodene.
           </p>
           <form id="toll-import-form" novalidate>
             <label class="field">
-              <span>Tolletaten XML- eller CSV-fil</span>
-              <input type="file" id="toll-import-file" accept=".xml,.csv,text/csv,application/xml" />
+              <span>Tolletaten XML-, CSV- eller ZIP-fil</span>
+              <input
+                type="file"
+                id="toll-import-file"
+                accept=".xml,.csv,.zip,text/csv,application/xml,application/zip"
+              />
             </label>
             <label class="field">
               <span>Standard mva-kode</span>
@@ -652,6 +752,92 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
   .split-grid > .card {
     margin-top: 0;
   }
+  .altinn-card {
+    margin-top: 0;
+    margin-bottom: 1.25rem;
+  }
+  .altinn-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.35rem;
+  }
+  .altinn-head .card-title {
+    margin: 0;
+  }
+  .altinn-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    padding: 0.85rem 1rem;
+    margin-top: 0.85rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--fg);
+  }
+  .altinn-notice p {
+    margin: 0;
+    max-width: 58ch;
+    font-size: 0.93rem;
+    line-height: 1.5;
+  }
+  .altinn-notice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .altinn-readonly-note {
+    margin: 0.75rem 0 0;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  .altinn-advanced {
+    margin: 0.65rem 0 0.25rem;
+  }
+  .altinn-advanced > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 2.25rem;
+    padding: 0.25rem 0;
+    color: var(--accent);
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+  .altinn-advanced > summary::-webkit-details-marker {
+    display: none;
+  }
+  .altinn-advanced > summary::after {
+    content: '▾';
+    font-size: 0.8em;
+    transition: transform 150ms ease;
+  }
+  .altinn-advanced[open] > summary::after {
+    transform: rotate(180deg);
+  }
+  .altinn-advanced > summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+  .altinn-advanced-body {
+    margin-top: 0.5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .altinn-advanced > summary::after {
+      transition: none;
+    }
+  }
   .toolbar {
     display: flex;
     flex-wrap: wrap;
@@ -722,6 +908,110 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
     border-color: var(--accent-line);
     color: var(--accent);
   }
+  #utvidet-rot :global(.badge-warn) {
+    background: var(--gold-soft);
+    border-color: var(--gold-line);
+    color: var(--gold-ink);
+  }
+  #utvidet-rot :global(.badge-danger) {
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+    color: var(--danger);
+  }
+  #utvidet-rot :global(.altinn-result-block) {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+  #utvidet-rot :global(.altinn-meta) {
+    margin: 0 0 0.75rem;
+    font-size: 0.88rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  #utvidet-rot :global(.altinn-result-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin: 0.9rem 0 0.5rem;
+  }
+  #utvidet-rot :global(.altinn-result-head .sub-title) {
+    margin: 0;
+  }
+  #utvidet-rot :global(.altinn-inline-link) {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--accent);
+    text-underline-offset: 0.2em;
+  }
+  #utvidet-rot :global(.altinn-inline-link:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  #utvidet-rot :global(.altinn-corr-list) {
+    list-style: none;
+    margin: 0 0 1rem;
+    padding: 0;
+    border-top: 1px solid var(--border);
+  }
+  #utvidet-rot :global(.altinn-corr-item) {
+    padding: 0.65rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  #utvidet-rot :global(.altinn-corr-top) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 0.75rem;
+  }
+  #utvidet-rot :global(.altinn-corr-date) {
+    font-size: 0.84rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  #utvidet-rot :global(.altinn-corr-title) {
+    font-size: 0.93rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  #utvidet-rot :global(.altinn-corr-attachments) {
+    margin: 0.3rem 0 0;
+    font-size: 0.84rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  #utvidet-rot :global(.altinn-corr-note) {
+    margin: 0.35rem 0 0;
+    font-size: 0.86rem;
+    color: var(--gold-ink);
+  }
+  #utvidet-rot :global(.row-status-cell) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.5rem;
+  }
+  #utvidet-rot :global(.row-detail) {
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+  #utvidet-rot :global(.import-row-list) {
+    list-style: none;
+    margin: 0.85rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0.45rem;
+  }
+  #utvidet-rot :global(.import-row-list li) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.55rem;
+    font-size: 0.88rem;
+  }
   #utvidet-rot :global(.deduction-row) {
     display: grid;
     grid-template-columns: 10rem 1fr 8rem 7rem auto;
@@ -747,6 +1037,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
     createLineQuantity,
     downloadMvaCompensationXml,
     downloadOssVoecCsv,
+    getAltinnCustomsStatus,
     getAssetScopeSummary,
     getLineQuantitiesSummary,
     getMvaCompensation,
@@ -756,7 +1047,10 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
     listLineQuantities,
     previewFishingSettlement,
     previewProportionalVat,
+    pullCustomsFromAltinn,
     putAssetScopeTag,
+    type AltinnCustomsPullPayload,
+    type AltinnCustomsPullResponse,
     type CustomsMvaCode,
     type FishingDeductionInput,
     type FishingDeductionKind,
@@ -768,6 +1062,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyFileSlug, companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
+  import { safeExternalHttpsUrl } from '../lib/links';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     FISHING_DEDUCTION_LABELS,
@@ -783,10 +1078,357 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
 
   let company: Company;
   let year = new Date().getFullYear();
+  let altinnReady = false;
   let lastPropPayload: ProportionalVatPayload | null = null;
   let lastFishingPayload: FishingSettlementPayload | null = null;
 
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function customsImportRowBadge(status: string): { label: string; className: string } {
+    switch (status) {
+      case 'imported':
+        return { label: 'Importert', className: 'badge badge-ok' };
+      case 'preview':
+        return { label: 'Klar for import', className: 'badge badge-ok' };
+      case 'skipped_duplicate':
+        return { label: 'Duplikat', className: 'badge' };
+      case 'skipped_export':
+        return { label: 'Utførsel (hoppet over)', className: 'badge' };
+      case 'error':
+        return { label: 'Feilet', className: 'badge badge-danger' };
+      default:
+        return { label: status, className: 'badge' };
+    }
+  }
+
+  function populateAltinnYearSelect(activeYear: number): void {
+    const select = el<HTMLSelectElement>('#toll-altinn-year');
+    const currentYear = new Date().getFullYear();
+    const maxYear = Math.min(2100, Math.max(currentYear, activeYear));
+    const minYear = Math.max(2000, Math.min(currentYear - 6, activeYear));
+    const options: HTMLOptionElement[] = [];
+    for (let yr = maxYear; yr >= minYear; yr -= 1) {
+      const opt = document.createElement('option');
+      opt.value = String(yr);
+      opt.textContent = String(yr);
+      options.push(opt);
+    }
+    select.replaceChildren(...options);
+    select.value = String(activeYear);
+  }
+
+  function applyAltinnStatus(
+    status: string,
+    statusMessage: string,
+    inboxUrl: string | null | undefined,
+  ): void {
+    const badge = el('#toll-altinn-badge');
+    const notice = el('#toll-altinn-notice');
+    const noticeText = el('#toll-altinn-notice-text');
+    const setupLink = el<HTMLAnchorElement>('#toll-altinn-setup-link');
+    const companyLink = el<HTMLAnchorElement>('#toll-altinn-company-link');
+    const inboxLink = el<HTMLAnchorElement>('#toll-altinn-inbox-link');
+    const form = el<HTMLFormElement>('#toll-altinn-form');
+    const readonlyNote = el('#toll-altinn-readonly');
+    const previewBtn = el<HTMLButtonElement>('#toll-altinn-preview');
+    const importBtn = el<HTMLButtonElement>('#toll-altinn-import');
+
+    const safeInbox = safeExternalHttpsUrl(inboxUrl);
+    if (safeInbox !== null) {
+      inboxLink.href = safeInbox;
+    }
+
+    const isReady = status === 'klar';
+    altinnReady = isReady;
+
+    if (isReady) {
+      badge.className = 'badge badge-ok';
+      badge.textContent = 'Klar';
+    } else if (status === 'mangler_systembruker' || status === 'mangler_ressurs') {
+      badge.className = 'badge badge-warn';
+      badge.textContent = 'Mangler tilkobling';
+    } else if (status === 'mangler_orgnr') {
+      badge.className = 'badge badge-warn';
+      badge.textContent = 'Mangler org.nr.';
+    } else {
+      badge.className = 'badge';
+      badge.textContent = 'Ikke konfigurert';
+    }
+    show(badge, true);
+
+    const writable = mayWrite();
+    if (isReady) {
+      show(notice, false);
+      show(form, writable);
+      show(readonlyNote, !writable);
+      previewBtn.disabled = !writable;
+      importBtn.disabled = !writable;
+    } else {
+      noticeText.textContent = statusMessage;
+      show(notice, true);
+      show(setupLink, status === 'mangler_systembruker' || status === 'mangler_ressurs');
+      show(companyLink, status === 'mangler_orgnr');
+      show(
+        inboxLink,
+        safeInbox !== null &&
+          (status === 'ikke_konfigurert' ||
+            status === 'mangler_systembruker' ||
+            status === 'mangler_ressurs'),
+      );
+      show(form, false);
+      show(readonlyNote, false);
+      previewBtn.disabled = true;
+      importBtn.disabled = true;
+    }
+  }
+
+  async function loadAltinnStatus(): Promise<void> {
+    const statusNode = el('#toll-altinn-status');
+    setStatus(statusNode, '');
+    try {
+      const st = await getAltinnCustomsStatus(company.id);
+      applyAltinnStatus(st.status, st.status_message, st.altinn_inbox_url);
+    } catch (err) {
+      altinnReady = false;
+      show(el('#toll-altinn-form'), false);
+      el<HTMLButtonElement>('#toll-altinn-preview').disabled = true;
+      el<HTMLButtonElement>('#toll-altinn-import').disabled = true;
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke sjekke Altinn-status for Tolletaten.'));
+    }
+  }
+
+  function renderAltinnPullResult(res: AltinnCustomsPullResponse): void {
+    const statusNode = el('#toll-altinn-status');
+    const resultBox = el('#toll-altinn-result');
+
+    if (!res.available) {
+      applyAltinnStatus(res.status, res.status_message, res.altinn_inbox_url);
+      setStatus(statusNode, '');
+      resultBox.replaceChildren();
+      show(resultBox, false);
+      return;
+    }
+
+    setStatus(statusNode, res.status_message, res.error_count === 0 ? 'ok' : 'error');
+
+    const safeInbox = safeExternalHttpsUrl(res.altinn_inbox_url);
+    const fragments: HTMLElement[] = [];
+
+    const meta = document.createElement('p');
+    meta.className = 'altinn-meta';
+    meta.textContent = `Tidsrom: ${isoDate(res.from_date)} til ${isoDate(res.to_date)} (${res.correspondences_checked} av ${res.correspondences_found} meldinger kontrollert)`;
+    fragments.push(meta);
+
+    if (res.correspondences.length > 0) {
+      const head = document.createElement('div');
+      head.className = 'altinn-result-head';
+      const title = document.createElement('h3');
+      title.className = 'sub-title';
+      title.textContent = 'Kontrollerte meldinger fra Altinn';
+      head.append(title);
+      if (safeInbox !== null) {
+        const link = document.createElement('a');
+        link.className = 'altinn-inline-link';
+        link.href = safeInbox;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Åpne innboks i Altinn ↗';
+        head.append(link);
+      }
+      fragments.push(head);
+
+      const list = document.createElement('ul');
+      list.className = 'altinn-corr-list';
+      for (const corr of res.correspondences) {
+        const li = document.createElement('li');
+        li.className = 'altinn-corr-item';
+
+        const top = document.createElement('div');
+        top.className = 'altinn-corr-top';
+        const pub = document.createElement('span');
+        pub.className = 'altinn-corr-date';
+        pub.textContent = corr.published_at ? isoDate(corr.published_at) : '–';
+        const corrTitle = document.createElement('strong');
+        corrTitle.className = 'altinn-corr-title';
+        if (corr.title) {
+          corrTitle.dataset.noTranslate = 'true';
+          corrTitle.textContent = corr.title;
+        } else {
+          corrTitle.textContent = 'Deklarasjonsoversikt';
+        }
+        top.append(pub, corrTitle);
+        li.append(top);
+
+        if (corr.attachment_names.length > 0) {
+          const attLine = document.createElement('p');
+          attLine.className = 'altinn-corr-attachments';
+          const attLabel = document.createElement('span');
+          attLabel.textContent = 'Vedlegg:';
+          const attVal = document.createElement('span');
+          attVal.dataset.noTranslate = 'true';
+          attVal.textContent = corr.attachment_names.join(', ');
+          attLine.append(attLabel, document.createTextNode(' '), attVal);
+          li.append(attLine);
+        }
+
+        if (corr.note) {
+          const noteEl = document.createElement('p');
+          noteEl.className = 'altinn-corr-note';
+          noteEl.textContent = corr.note;
+          li.append(noteEl);
+          if (safeInbox !== null && corr.note.toLowerCase().includes('pdf')) {
+            const pdfLink = document.createElement('a');
+            pdfLink.className = 'altinn-inline-link';
+            pdfLink.href = safeInbox;
+            pdfLink.target = '_blank';
+            pdfLink.rel = 'noopener noreferrer';
+            pdfLink.textContent = 'Åpne i Altinn ↗';
+            li.append(pdfLink);
+          }
+        }
+
+        list.append(li);
+      }
+      fragments.push(list);
+    }
+
+    if (res.rows.length > 0) {
+      const rowsTitle = document.createElement('h3');
+      rowsTitle.className = 'sub-title';
+      rowsTitle.textContent = res.dry_run
+        ? 'Forhåndsvisning av deklarasjoner'
+        : 'Resultat per deklarasjon';
+      fragments.push(rowsTitle);
+
+      const scroll = document.createElement('div');
+      scroll.className = 'table-scroll';
+      const table = document.createElement('table');
+      table.className = 'data';
+
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      const headers: Array<[string, boolean]> = [
+        ['Deklarasjon', false],
+        ['Mva-kode', false],
+        ['Tollverdi', true],
+        ['Innførselsmva', true],
+        ['Status', false],
+      ];
+      for (const [label, isNum] of headers) {
+        const th = document.createElement('th');
+        if (isNum) th.className = 'num';
+        th.textContent = label;
+        headRow.append(th);
+      }
+      thead.append(headRow);
+
+      const tbody = document.createElement('tbody');
+      for (const row of res.rows) {
+        const tr = document.createElement('tr');
+
+        const declTd = document.createElement('td');
+        if (row.declaration_number) {
+          declTd.dataset.noTranslate = 'true';
+          declTd.textContent = row.declaration_number;
+        } else {
+          declTd.textContent = '(mangler nr)';
+        }
+
+        const codeTd = document.createElement('td');
+        codeTd.textContent = row.mva_code ?? '–';
+
+        const valTd = document.createElement('td');
+        valTd.className = 'num';
+        valTd.textContent =
+          row.customs_value_nok !== null ? kroner(row.customs_value_nok) : '–';
+
+        const vatTd = document.createElement('td');
+        vatTd.className = 'num';
+        vatTd.textContent = row.vat_amount_nok !== null ? kroner(row.vat_amount_nok) : '–';
+
+        const statusTd = document.createElement('td');
+        const statusWrap = document.createElement('div');
+        statusWrap.className = 'row-status-cell';
+        const badgeInfo = customsImportRowBadge(row.status);
+        const badge = document.createElement('span');
+        badge.className = badgeInfo.className;
+        badge.textContent = badgeInfo.label;
+        statusWrap.append(badge);
+        if (row.status === 'error' && row.message) {
+          const detail = document.createElement('span');
+          detail.className = 'row-detail';
+          detail.textContent = row.message;
+          statusWrap.append(detail);
+        }
+        statusTd.append(statusWrap);
+
+        tr.append(declTd, codeTd, valTd, vatTd, statusTd);
+        tbody.append(tr);
+      }
+
+      table.append(thead, tbody);
+      scroll.append(table);
+      fragments.push(scroll);
+    }
+
+    resultBox.replaceChildren(...fragments);
+    show(resultBox, fragments.length > 0);
+  }
+
+  async function runAltinnPull(dryRun: boolean): Promise<void> {
+    if (!altinnReady || !mayWrite()) return;
+    const statusNode = el('#toll-altinn-status');
+    const previewBtn = el<HTMLButtonElement>('#toll-altinn-preview');
+    const importBtn = el<HTMLButtonElement>('#toll-altinn-import');
+    setStatus(statusNode, '');
+
+    const yearVal = Number(el<HTMLSelectElement>('#toll-altinn-year').value);
+    const code = el<HTMLSelectElement>('#toll-altinn-code').value as CustomsMvaCode;
+    const fromVal = el<HTMLInputElement>('#toll-altinn-from').value.trim();
+    const toVal = el<HTMLInputElement>('#toll-altinn-to').value.trim();
+
+    if (fromVal && toVal && fromVal > toVal) {
+      setStatus(statusNode, 'Fra-dato kan ikke være etter til-dato.');
+      return;
+    }
+
+    const payload: AltinnCustomsPullPayload = {
+      year: Number.isInteger(yearVal) ? yearVal : year,
+      from_date: fromVal || null,
+      to_date: toVal || null,
+      default_mva_code: code,
+      dry_run: dryRun,
+    };
+
+    previewBtn.disabled = true;
+    importBtn.disabled = true;
+    if (dryRun) {
+      previewBtn.textContent = 'Henter fra Altinn …';
+    } else {
+      importBtn.textContent = 'Importerer fra Altinn …';
+    }
+
+    let shouldReload = false;
+    try {
+      const res = await pullCustomsFromAltinn(company.id, payload);
+      renderAltinnPullResult(res);
+      shouldReload = !dryRun && res.imported_count > 0;
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke hente tolldeklarasjoner fra Altinn.'));
+    } finally {
+      previewBtn.textContent = 'Forhåndsvis fra Altinn';
+      importBtn.textContent = 'Hent og importer fra Altinn';
+      const canRun = altinnReady && mayWrite();
+      previewBtn.disabled = !canRun;
+      importBtn.disabled = !canRun;
+    }
+
+    // Reloading the declarations table is separate from the pull itself so a
+    // table-refresh error never overwrites a successful import confirmation.
+    if (shouldReload) {
+      await loadCustoms();
+    }
+  }
 
   function makeTile(label: string, value: string): HTMLElement {
     const box = document.createElement('div');
@@ -983,34 +1625,71 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
     setStatus(statusNode, '');
     const file = fileInput.files?.[0];
     if (!file) {
-      setStatus(statusNode, 'Velg en XML- eller CSV-fil først.');
+      setStatus(statusNode, 'Velg en XML-, CSV- eller ZIP-fil først.');
       return;
     }
     btnPreview.disabled = true;
     btnImport.disabled = true;
+    if (dryRun) {
+      btnPreview.textContent = 'Forhåndsviser …';
+    } else {
+      btnImport.textContent = 'Importerer …';
+    }
+    let shouldReload = false;
     try {
       const code = el<HTMLSelectElement>('#toll-import-code').value as CustomsMvaCode;
       const res = await importCustomsFile(company.id, file, { defaultMvaCode: code, dryRun });
       const msg = dryRun
-        ? `Forhåndsvisning (${res.source_format.toUpperCase()}): ${res.total_rows} rader, ${res.skipped_count} duplikater, ${res.error_count} feil.`
+        ? `Forhåndsvisning (${res.source_format.toUpperCase()}): ${res.total_rows} rader, ${res.skipped_count} hoppet over, ${res.error_count} feil.`
         : `Importerte ${res.imported_count} tolldeklarasjoner (${res.skipped_count} hoppet over, ${res.error_count} feil).`;
       setStatus(statusNode, msg, res.error_count === 0 ? 'ok' : 'error');
       const list = document.createElement('ul');
+      list.className = 'import-row-list';
       for (const r of res.rows.slice(0, 20)) {
         const li = document.createElement('li');
-        li.textContent = `Rad ${r.row_number}: ${r.declaration_number || '(mangler nr)'} – ${r.message}`;
+        const badgeInfo = customsImportRowBadge(r.status);
+        const badge = document.createElement('span');
+        badge.className = badgeInfo.className;
+        badge.textContent = badgeInfo.label;
+
+        const rowLabel = document.createElement('span');
+        rowLabel.textContent = `Rad ${r.row_number}: ${r.declaration_number || '(mangler nr)'}`;
+        li.append(badge, rowLabel);
+
+        if (
+          r.message &&
+          (r.status === 'error' ||
+            r.status === 'skipped_export' ||
+            r.status === 'skipped_duplicate')
+        ) {
+          const detail = document.createElement('span');
+          detail.className = 'row-detail';
+          detail.textContent = r.message;
+          li.append(detail);
+        }
         list.append(li);
       }
       resultBox.replaceChildren(list);
       show(resultBox, res.rows.length > 0);
-      if (!dryRun && res.imported_count > 0) await loadCustoms();
+      shouldReload = !dryRun && res.imported_count > 0;
     } catch (err) {
       setStatus(statusNode, errorMessage(err, 'Kunne ikke lese Tolletaten-filen.'));
     } finally {
+      btnPreview.textContent = 'Forhåndsvis fil';
+      btnImport.textContent = 'Importer deklarasjoner';
       btnPreview.disabled = false;
       btnImport.disabled = false;
     }
+    if (shouldReload) {
+      await loadCustoms();
+    }
   }
+
+  el('#toll-altinn-preview').addEventListener('click', () => void runAltinnPull(true));
+  el<HTMLFormElement>('#toll-altinn-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    void runAltinnPull(false);
+  });
 
   el('#toll-import-preview').addEventListener('click', () => void runCustomsImport(true));
   el<HTMLFormElement>('#toll-import-form').addEventListener('submit', (ev) => {
@@ -1480,6 +2159,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
 
   async function refreshAll(): Promise<void> {
     el('#year').textContent = String(year);
+    populateAltinnYearSelect(year);
     const writable = mayWrite();
     show(el('#toll-write-cards'), writable);
     show(el('#scope-form'), writable);
@@ -1517,7 +2197,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
       el<HTMLInputElement>('#prop-date').value = today;
       el<HTMLInputElement>('#fiskeri-date').value = today;
       addDeductionRow('lagavgift');
-      await refreshAll();
+      await Promise.all([loadAltinnStatus(), refreshAll()]);
       show(loadingBox, false);
       show(root, true);
     } catch (err) {

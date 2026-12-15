@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  aarsregnskapReceiptToAutoPoll,
   awaitingSignature,
   documentTypeLabel,
   filingStatusLabel,
   filingStatusTone,
   formatBoardMembersText,
   formatWholeKr,
+  isAarsregnskapStatusFinal,
   isSubmitted,
   parseBoardMembersText,
   parseWholeKrInput,
@@ -91,5 +93,47 @@ describe('submissionReadinessText', () => {
     expect(submissionReadinessText({ ...base, id_porten_logged_in: true })).toContain(
       'logget inn med ID-porten',
     );
+    expect(submissionReadinessText(base)).toContain('innlogging skjer automatisk underveis');
+  });
+});
+
+describe('årsregnskap receipt polling helpers', () => {
+  it('recognizes final Altinn statuses and selects signed filings for auto-polling', () => {
+    expect(isAarsregnskapStatusFinal('mottatt')).toBe(true);
+    expect(isAarsregnskapStatusFinal('avvist')).toBe(true);
+    expect(isAarsregnskapStatusFinal('feilet')).toBe(true);
+    expect(isAarsregnskapStatusFinal('signert')).toBe(false);
+    expect(isAarsregnskapStatusFinal('laast')).toBe(false);
+
+    const signed = { id: 4, status: 'signert' as const, altinn_instance_id: '501/abc' };
+    const received = { id: 5, status: 'mottatt' as const, altinn_instance_id: '501/def' };
+    expect(
+      aarsregnskapReceiptToAutoPoll(
+        { submission_available: true, id_porten_logged_in: true, filings: [signed] },
+        true,
+      ),
+    ).toEqual(signed);
+    expect(
+      aarsregnskapReceiptToAutoPoll(
+        { submission_available: true, id_porten_logged_in: false, filings: [signed] },
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      aarsregnskapReceiptToAutoPoll(
+        { submission_available: true, id_porten_logged_in: true, filings: [received, signed] },
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      aarsregnskapReceiptToAutoPoll(
+        {
+          submission_available: true,
+          id_porten_logged_in: true,
+          filings: [{ id: 6, status: 'signert', altinn_instance_id: null }],
+        },
+        true,
+      ),
+    ).toBeNull();
   });
 });

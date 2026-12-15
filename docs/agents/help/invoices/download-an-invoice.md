@@ -30,13 +30,15 @@ way to see the invoice before issuing it.
 
 ## Steps
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`) and switch to
+   the «Fakturaer» tab (readers land on «Fakturaer» automatically).
 2. In the list «Utstedte fakturaer og utkast» (scrollable with sticky column
    headers, filterable by status, document type, year, «Skjul krediterte», or
    search, and sortable by clicking «Nr.», «Dato», «Kjøper», «Beløp», or
    «Status»; choosing «Faktura» in the type dropdown also excludes fully
-   credited invoices unless the «Kreditert» status tab is selected), click the
-   invoice number or its row to select it. The list compacts while the invoice
+   credited invoices unless the «Kreditert» status tab is selected, and your
+   selected filters and sort order are remembered in the browser per company),
+   click the invoice number or its row to select it. The list compacts while the invoice
    detail card is open below it, showing «Kjøper», «Dokument og betaling»,
    «Varelinjer» with quantities, unit prices, VAT and totals, any
    «Innbetalinger» or «Vedlegg på fakturaen», and action buttons for «Last ned
@@ -48,8 +50,9 @@ way to see the invoice before issuing it.
    «Last ned EHF» in the detail card.
 4. Right after issuing, the card «Faktura … er utstedt» shows the PDF on the
    page and has the same files as «Last ned PDF» and «Last ned EHF».
-5. For a draft, the review («Se over fakturaen») shows the PDF on the page
-   before it is issued, and «Last ned utkastet som PDF» downloads it.
+5. For a draft, the fullscreen review («Se over fakturaen») shows the PDF on
+   the screen before it is issued, and «Last ned PDF» in the top bar downloads
+   it.
 
 ## If something stops them
 

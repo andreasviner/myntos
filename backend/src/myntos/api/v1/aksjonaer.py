@@ -86,6 +86,7 @@ from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import SystemUserNotApprovedError
 from myntos.domain.arsoppgjor.findings import Finding, Severity
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.register_match import name_key, short_key
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.integrations import brreg
@@ -295,6 +296,15 @@ class RegisterPrefillResponse(BaseModel):
     role_candidates: list[RegisterRoleCandidateResponse]
 
 
+class BookedDividendHintResponse(BaseModel):
+    id: int
+    decision_date: date
+    fiscal_year: int
+    kind: str
+    total_amount: Decimal
+    notes: str | None = None
+
+
 class AksjonaerYearResponse(BaseModel):
     company_id: int
     company_name: str
@@ -305,6 +315,8 @@ class AksjonaerYearResponse(BaseModel):
     systembruker_approved: bool
     contact_email_default: str | None
     contact_name_default: str | None
+    contact_role_default: str | None = None
+    contact_phone_default: str | None = None
     company_opening_capital: Decimal
     company_closing_capital: Decimal
     ledger_share_capital: Decimal | None
@@ -316,6 +328,7 @@ class AksjonaerYearResponse(BaseModel):
     filings: list[AksjonaerFilingResponse]
     codes: AksjonaerCodesResponse
     register_prefill: RegisterPrefillResponse | None = None
+    booked_dividends: list[BookedDividendHintResponse] = Field(default_factory=list)
 
 
 class PrefillResultResponse(BaseModel):
@@ -538,6 +551,8 @@ def _event_response(
 
 
 def _filing_response(filing: AksjonaerFiling) -> AksjonaerFilingResponse:
+    from myntos.core.error_messages_en import localize_text
+
     return AksjonaerFilingResponse(
         id=filing.id,
         company_id=filing.company_id,
@@ -552,9 +567,19 @@ def _filing_response(filing: AksjonaerFiling) -> AksjonaerFilingResponse:
         forsendelse_id=filing.forsendelse_id,
         contact_email=filing.contact_email,
         contact_name=filing.contact_name,
-        findings=[FindingResponse(**item) for item in filing.findings],
+        findings=[
+            FindingResponse(
+                **{
+                    **item,
+                    "message": localize_text(str(item.get("message", ""))),
+                }
+            )
+            if isinstance(item, dict) and "message" in item
+            else FindingResponse(**item)
+            for item in filing.findings
+        ],
         submitted_at=filing.submitted_at,
-        error=filing.error,
+        error=localize_text(filing.error) if filing.error else None,
         documents=[
             AksjonaerFilingDocumentResponse(
                 document_type=doc.document_type,
@@ -635,6 +660,44 @@ def _role_to_response(role: brreg.Role) -> RoleResponse:
     )
 
 
+def _contact_role_default(
+    user_name: str | None,
+    prefill: register_prefill.RegisterPrefill | None,
+) -> str | None:
+    """Suggest the signed-in person's board/management role from Enhetsregisteret.
+
+    Advisory default for the optional RF-1086 contact role field; never grants
+    access or enforces permissions (docs/register-access.md).
+    """
+    if not user_name or not user_name.strip() or prefill is None:
+        return None
+    person_cands = [cand for cand in prefill.role_candidates if cand.kind == "person"]
+    if not person_cands:
+        return None
+    full = name_key(user_name)
+    for cand in person_cands:
+        if name_key(cand.name) == full:
+            return cand.role_description.split(",", 1)[0].strip()[:40] or None
+    short = short_key(user_name)
+    for cand in person_cands:
+        cand_short = short_key(cand.name)
+        if cand_short and (cand_short == full or (short is not None and cand_short == short)):
+            return cand.role_description.split(",", 1)[0].strip()[:40] or None
+        if short is not None and name_key(cand.name) == short:
+            return cand.role_description.split(",", 1)[0].strip()[:40] or None
+    return None
+
+
+def _snapshot_str(unit: dict[str, Any] | None, *keys: str) -> str | None:
+    if not isinstance(unit, dict):
+        return None
+    for key in keys:
+        val = unit.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
 # --- Year overview ----------------------------------------------------------------
 
 
@@ -654,9 +717,12 @@ async def get_aksjonaer_year(
     and transfer events in ``aar``, a cross-check against ledger account 2000
     (Aksjekapital), all pre-flight findings (``feil`` blocks submission;
     ``merknad`` is advisory), Altinn 3 systembruker readiness, past RF-1086
-    filings for the year, and cached Brønnøysundregistrene prefill data
+    filings for the year, cached Brønnøysundregistrene prefill data
     (``register_prefill`` with registered share capital, share count, derived
-    par value, founding date, and active board/management role candidates).
+    par value, founding date, and active board/management role candidates),
+    auto-filled contact defaults (email, name, role from Enhetsregisteret, and
+    phone), and resolved AS dividends from ``/laan/`` decided in ``aar``
+    (``booked_dividends``) so they can be pre-filled into RF-1086.
 
     ``aar`` defaults to last year in January through June (for the 31 January
     deadline) and the current year from July through December. Needs
@@ -670,24 +736,33 @@ async def get_aksjonaer_year(
     shareholders = await service.list_shareholders(db, company)
     ledger_cap = await service.ledger_share_capital_for_year(db, company, year)
     filings = await service.list_filings(db, company, year=year)
+    prev_email, prev_name = await service.latest_filing_contact(db, company)
+    booked_dividends = await service.list_booked_dividends_for_year(db, company, year)
     sysuser = await systemuser_service.approved_for_resource(
         db, company, systemregister.AKSJONAERREGISTER_RESOURCE
     )
     snapshot = await ledger_service.get_register_snapshot(db, company=company)
-    reg_prefill = (
-        _register_prefill_response(
-            register_prefill.build_register_prefill(
-                unit=snapshot.unit,
-                roles=snapshot.roles,
-                fetched_at=as_utc(snapshot.fetched_at),
-                year=year,
-            )
+    built_prefill = (
+        register_prefill.build_register_prefill(
+            unit=snapshot.unit,
+            roles=snapshot.roles,
+            fetched_at=as_utc(snapshot.fetched_at),
+            year=year,
         )
         if snapshot is not None
         else None
     )
+    reg_prefill = _register_prefill_response(built_prefill) if built_prefill is not None else None
 
-    contact_email_default = (company.email or user.email or "").strip() or None
+    snapshot_unit = snapshot.unit if snapshot is not None else None
+    contact_email_default = (
+        company.email or prev_email or user.email or _snapshot_str(snapshot_unit, "email") or ""
+    ).strip() or None
+    contact_name_default = (user.full_name or prev_name or "").strip() or None
+    contact_role_default = _contact_role_default(contact_name_default, built_prefill)
+    contact_phone_default = (
+        company.phone or _snapshot_str(snapshot_unit, "mobile", "phone") or ""
+    ).strip()[:30] or None
     computed = compute.compute_year(
         company=company,
         year=year,
@@ -758,7 +833,9 @@ async def get_aksjonaer_year(
         submission_available=is_submission_available(),
         systembruker_approved=sysuser is not None,
         contact_email_default=contact_email_default,
-        contact_name_default=user.full_name,
+        contact_name_default=contact_name_default,
+        contact_role_default=contact_role_default,
+        contact_phone_default=contact_phone_default,
         company_opening_capital=computed.company_opening_capital,
         company_closing_capital=computed.company_closing_capital,
         ledger_share_capital=computed.ledger_share_capital,
@@ -770,6 +847,17 @@ async def get_aksjonaer_year(
         filings=[_filing_response(f) for f in filings],
         codes=_codes_response(),
         register_prefill=reg_prefill,
+        booked_dividends=[
+            BookedDividendHintResponse(
+                id=d.id,
+                decision_date=d.decision_date,
+                fiscal_year=d.fiscal_year,
+                kind=d.kind,
+                total_amount=d.total_amount,
+                notes=d.notes,
+            )
+            for d in booked_dividends
+        ],
     )
 
 
@@ -1432,12 +1520,14 @@ async def import_aksjonaer_xml(
 
 def _failed_submission(filing: AksjonaerFiling, detail: str) -> JSONResponse:
     """Return HTTP 502 while letting DbSession commit the ``feilet`` filing row."""
+    from myntos.api.errors import localized_error_detail
+
     filing.status = AksjonaerFilingStatus.FEILET.value
     filing.error = detail[:1000]
     return JSONResponse(
         status_code=status.HTTP_502_BAD_GATEWAY,
         content={
-            "detail": detail,
+            "detail": localized_error_detail("aksjonaer_remote", detail),
             "code": "aksjonaer_remote",
             "filing": _filing_response(filing).model_dump(mode="json"),
         },

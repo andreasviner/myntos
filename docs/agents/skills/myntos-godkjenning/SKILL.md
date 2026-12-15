@@ -23,6 +23,16 @@ The voucher it posts says it came via your key, as if you had posted it.
 
 This is the same for an AI assistant and for a program or script using a key.
 
+**Open Banking / PSD2 bank details wait by default too**, even on a key with
+`read` or `post` in `scopes`. Calls to PSD2 bank-connection routes
+(`x-myntos-key-psd2`), bank-statement listings containing PSD2-synced
+(`ztl-v2`) statements, or cash forecasts requesting live bank balances
+(`bruk_banksaldo=true`) answer `202 approval_pending` (`is_psd2: true`) unless
+the person enabled ongoing PSD2 bank access on the key (`psd2_read_allowed:
+true` on `GET /api/v1/agent/me`). On «Godkjenning», the person can approve one
+request or choose «Godkjenn og tillat fremover» so future PSD2 reads run
+directly until they turn it off under «Innstillinger → Tilgang».
+
 **Whatever is sent out of Myntos always waits for the person**, even when
 your key may post on its own: a check with Skatteetaten, a filing of the
 MVA-melding or the skattemelding, fetching Skatteetaten's answer. The request
@@ -97,7 +107,8 @@ have its id yet. Wait for `done`, read the id from `result`, then continue.
 ## Steps
 
 - **List what you asked:** `GET /api/v1/companies/{company_id}/godkjenninger`,
-  newest first; `?status=pending` for what still waits. A key sees only its
+  newest first; `?status=pending` for what still waits, plus optional `limit`
+  (1 to 500, default 200) and `offset` for paging. A key sees only its
   own requests.
 - **One request:** `GET /api/v1/companies/{company_id}/godkjenninger/{approval_id}`.
 - **Withdraw one that still waits:**

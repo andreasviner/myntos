@@ -22,9 +22,10 @@ normalised automatically and appears in two places:
 
 - «Hvordan legger jeg til firmalogo på fakturaene mine?»
 - «Hvordan får jeg firmalogo i selskapsvelgeren?»
+- «Kan jeg endre hvordan logoen og firmanavnet vises på faktura-PDF?»
 - «Kan jeg endre eller fjerne logoen på faktura-PDF?»
 - «Hvordan lager jeg en faktura på engelsk?»
-- "How do I upload a company logo for invoices and the company selector in Myntos?"
+- "How do I upload a company logo or change the logo layout on invoices in Myntos?"
 
 ## Before they start
 
@@ -36,12 +37,26 @@ normalised automatically and appears in two places:
 
 1. Click the company's name at the top right of any page and choose
    «Innstillinger for selskapet» (`https://myntos.no/organisasjon/`).
-2. Under the «Selskapet» tab, scroll to «Firmalogo».
+2. Open the «Tilpasning» tab (`/organisasjon/#selskap-logo`) and expand
+   «Firmalogo» at the top of the tab.
 3. Press «Last opp firmalogo» (or click or drag a PNG, JPEG or WebP file onto
    the upload bar). The logo uploads immediately.
 4. A preview appears both as it looks on paper and under «I selskapsvelgeren»,
    and the header company selector updates immediately.
-5. To replace the logo later, press «Bytt logo» or drop a new image onto the
+5. To change how the logo and company name appear on new PDFs, expand
+   «Utseende på faktura-PDF» (`/organisasjon/#utseende`) under «Fakturering og
+   betaling» and scroll to «Firmalogo på PDF-toppen» (which includes its own
+   «Vis eksempel» preview modal for comparing the 4 placements, plus an «Endre
+   logo» shortcut back to the upload section at the top):
+   - **«Ved siden av navn»** (default): logo, thin vertical divider and company
+     name beside it.
+   - **«Over navn»**: classic layout with the logo on top and the full-size
+     company name underneath.
+   - **«Kun logo øverst»**: only the larger logo at the top of the page, with
+     the legal company name in the page footer (ideal when the logo already
+     contains the company name).
+   - **«Ingen logo»**: no logo on PDFs, only the company name.
+6. To replace the logo later, press «Bytt logo» or drop a new image onto the
    preview bar. To remove it, press «Fjern logo».
 
 ## Steps: upload or remove the company logo from Faktura
@@ -50,12 +65,23 @@ normalised automatically and appears in two places:
 2. Click the tab «Innstillinger» at the top of the page, then scroll to «Firmalogo på faktura-PDF og i selskapsvelgeren».
 3. Press «Last opp firmalogo» (or click or drag a PNG, JPEG or WebP file onto
    the upload bar). The logo uploads immediately.
-4. To replace the logo later, press «Bytt logo» or drop a new image onto the
+4. Optionally expand «Utforming på PDF-toppen» and choose the preferred header
+   arrangement («Ved siden av navn», «Over navn», «Kun logo øverst» or «Ingen
+   logo»). The choice saves immediately.
+5. To replace the logo later, press «Bytt logo» or drop a new image onto the
    preview bar. To remove it, press «Fjern logo».
+
+You can also expand «Avansert» on the «Ny faktura» tab and open «Firmalogo på
+PDF» to upload, replace, or remove the logo or switch between the four PDF
+header layouts right while drafting an invoice, or choose the invoice PDF look
+under «Utseende på faktura-PDF» («Standard», «Moderne», «Klassisk»,
+«Minimalistisk», or «Kontrast», with a «Vis eksempel» button that previews a
+real sample invoice PDF with your company's details and logo; the company
+default is under «Innstillinger for selskapet» → «Tilpasning» (`/organisasjon/#utseende`) as well as under the «Innstillinger» tab on `/faktura/`).
 
 ## Steps: create an English invoice PDF
 
-1. On the «Fakturaer» tab under «Levering og betaling», change «Språk på
+1. On the «Ny faktura» tab, expand **«Avansert»** and change «Språk på
    faktura-PDF» from «Norsk (bokmål)» to «Engelsk (English)».
 2. Preview the result in «Se over fakturaen». All headings, columns and totals
    appear in English (`INVOICE`, `Invoice no.`, `Due date`, `Total due`,

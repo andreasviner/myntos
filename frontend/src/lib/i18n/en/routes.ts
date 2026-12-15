@@ -21,8 +21,10 @@ export async function loadRouteBundle(pathname: string): Promise<TranslationBund
     path === '/funksjoner/' ||
     path === '/gratis-regnskapsprogram/' ||
     path === '/priser/' ||
+    path === '/betalte-tillegg/' ||
     path === '/planer/' ||
     path === '/bankpriser/' ||
+    path === '/kid-og-ocr/' ||
     path === '/ki/about/' ||
     path === '/ki/selvhosting/' ||
     path === '/selvhosting/' ||
@@ -36,6 +38,7 @@ export async function loadRouteBundle(pathname: string): Promise<TranslationBund
     path === '/tilbakemelding/' ||
     path === '/404/' ||
     path === '/404.html/' ||
+    path.startsWith('/kalkulator/') ||
     path.startsWith('/kom-i-gang/') ||
     path.startsWith('/ordbok/') ||
     path.startsWith('/regnskapsprogram/') ||
@@ -52,6 +55,7 @@ export async function loadRouteBundle(pathname: string): Promise<TranslationBund
     path === '/glemt-passord/' ||
     path === '/nytt-passord/' ||
     path === '/bekreft-epost/' ||
+    path === '/frigjor-epost/' ||
     path === '/bytt-til-epost/' ||
     path === '/fullfor-registrering/' ||
     path === '/invitasjon/' ||
@@ -82,6 +86,7 @@ export async function loadRouteBundle(pathname: string): Promise<TranslationBund
   if (
     path === '/kontantstrom/' ||
     path === '/bilag/' ||
+    path === '/dokumentarkiv/' ||
     path === '/manuelt-bilag/' ||
     path === '/regnskap/' ||
     path === '/kontoplan/' ||

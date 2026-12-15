@@ -37,7 +37,7 @@ be deleted under bokføringsloven (only reversed or corrected in the register).
 
 1. Open «Inn og ut» (`/kontantstrom/`, «Betaling» in the top menu).
 2. Click «Importer fra Excel» in the top-right corner of the page (or click
-   «Importer mange fra Excel» under the upload box). The «Importer betalinger
+   «Importer mange fra Excel» under «Beskrivelse»). The «Importer betalinger
    fra Excel» panel opens at the top of the page.
 3. Click «Last ned importmal (.xlsx)» to download the Excel template (the
    headers and dropdown lists match the active UI language, Norwegian Bokmål or
@@ -50,11 +50,17 @@ be deleted under bokføringsloven (only reversed or corrected in the register).
      Beløp inkl. mva, MVA-kode, MVA-beløp (optional), Motpart, and Betalt via
      (Bankkonto, Kredittkort, or Kontant).
    - Leave `MVA-beløp` blank to calculate VAT automatically from the VAT code.
-     For a mixed-VAT bill (for example a mobile phone bill where only some items
-     carry 25 % VAT), enter the total amount in `Beløp inkl. mva`, `1` in
-     `MVA-kode`, and the exact VAT printed on the bill in `MVA-beløp`. Myntos
-     automatically splits that voucher into a taxable line (code `1`) and a
-     VAT-free line (code `0`) so the books and SAF-T remain exact.
+     If the invoice prints a different VAT amount (for example a mixed-VAT
+     mobile phone bill, a whole-krone rounded invoice with `øresavrunding`, or
+     a bill with a VAT-free deduction such as *strømstøtte* or a prior
+     overpayment), enter the total amount paid in `Beløp inkl. mva`, the VAT
+     code in `MVA-kode`, and the exact VAT printed on the invoice in
+     `MVA-beløp`. Myntos automatically splits that voucher into a taxable line
+     (`MVA-beløp / rate`) and a VAT-free addition or deduction line (code `0`)
+     so the books, MVA-melding, and SAF-T remain exact. Rows whose VAT exceeds
+     the standard rate by more than `1,00 kr` of rounding are marked with
+     «Høy mva» / «Sjekk mva» so you can verify them against the invoice before
+     posting.
    - For bills paid with a credit card, choose «Kredittkort» under `Betalt via`
      (credits `2385 Kredittkortgjeld` instead of `1920 Bankinnskudd`, while
      booking the expense and VAT in the purchase period).
@@ -67,9 +73,14 @@ be deleted under bokføringsloven (only reversed or corrected in the register).
    to create new counterparties automatically, or untick it to post without
    creating new party records.
 7. Review and adjust rows in the preview table:
-   - Check the summary totals («Inn», «Ut», «Netto», «Mva», and «Kredittkort»
-     when credit-card rows are present), any «Mulig duplikat» warnings, and any
-     «Feil» rows (use «Alle», «Klare», and «Feil» to filter).
+   - Check the summary totals («Inn», «Ut», «Netto», «Mva», «Omvendt mva (0 kr netto)»
+     when deductible reverse-charge rows such as code `86` are present, and
+     «Kredittkort» when credit-card rows are present), any «Mulig duplikat» or
+     «Sjekk mva» warnings, and any «Feil» rows (use «Alle», «Klare», and «Feil»
+     to filter). Deductible reverse-charge rows (`81`, `83`, `86`, `88`, `91`)
+     are marked «Omvendt (0 netto)» and excluded from the regular «Mva» total
+     because output and input VAT cancel out to `0 kr` payable while still
+     reporting on the MVA-melding.
    - Untick the checkbox on any row you want to skip (for example a duplicate or
      example row).
    - Click «Tilpass» (or «Rett» on an error row) on any item to edit its date,

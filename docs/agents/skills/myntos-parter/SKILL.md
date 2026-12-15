@@ -54,7 +54,9 @@ All paths are on `https://api.myntos.no`.
      from 10000 for customers and from 20000 for suppliers.
    - `party_type`, `name`, `orgnr`, `address_line`, `postal_code`, `city`,
      `country` (two-letter ISO 3166-1 alpha-2 code, default `"NO"`),
-     `invoice_language` (`"nb"`, `"en"`, or `null`).
+     `invoice_language` (`"nb"`, `"en"`, or `null`),
+     `default_buyer_reference` (string or `null`), `default_order_reference`
+     (string or `null`) and `reference_required` (boolean).
    - `balance_account_id`: the ledger account the party settles against
      (1500 kundefordringer for customers, 2400 leverandørgjeld for
      suppliers), as an internal id.
@@ -108,6 +110,18 @@ All paths are on `https://api.myntos.no`.
      `"NO"`).
    - `invoice_language` («Standard fakturaspråk (valgfritt)»): `"nb"` (Norwegian
      Bokmål), `"en"` (English), or omitted/`null` for the default (`"nb"`).
+   - Customers only, under «Referanse på fakturaer»:
+     `default_buyer_reference` («Standard «Deres referanse» (valgfritt)»), up
+     to 128 characters, copied as «Deres referanse» onto new invoice drafts
+     that get no reference of their own; `default_order_reference`
+     («Standard bestillingsnummer (PO) (valgfritt)»), the customer's standing
+     purchase order number (a framework agreement's PO), copied under the same
+     rule; and `reference_required` («Kunden
+     krever referanse på fakturaen»), default `false`, which makes issue
+     refuse an invoice to the customer without «Deres referanse» or a PO
+     number. Set them when the person says the customer's accounts payable
+     rejects invoices without their reference. They never change an invoice
+     that is already issued.
    - `party_id`: leave it out, and Myntos numbers it. Only set it when the
      person brings their own numbering from another program. **Permanent.**
 
@@ -124,10 +138,14 @@ All paths are on `https://api.myntos.no`.
    where `party_pk` is the party's `id`. Needs `write`; may answer 202
    `approval_pending` (myntos-godkjenning). The body is `name` (required),
    `orgnr`, `address_line`, `postal_code`, `city`, optional `country`, and
-   optional `invoice_language`. **`name`, `orgnr`, `address_line`,
+   optional `invoice_language`, `default_buyer_reference`,
+   `default_order_reference` and
+   `reference_required`. **`name`, `orgnr`, `address_line`,
    `postal_code` and `city` are replaced together: any of those left out is
-   emptied.** `country` and `invoice_language` are changed only when included
-   in the body. Send the current value of every field you are not changing,
+   emptied.** `country`, `invoice_language`, `default_buyer_reference`,
+   `default_order_reference` and
+   `reference_required` are changed only when included in the body
+   (a default sent as `null` is cleared). Send the current value of every field you are not changing,
    read from step 1.
 
    The type and the number cannot be changed. If a party was registered as the

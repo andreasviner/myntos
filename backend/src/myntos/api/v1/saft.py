@@ -83,8 +83,11 @@ def _version(year: int, asked: export.SaftVersion | None) -> export.SaftVersion:
 
 
 def _findings(findings: list[Finding]) -> list[FindingResponse]:
+    from myntos.core.error_messages_en import localize_text
+
     return [
-        FindingResponse(severity=f.severity.value, code=f.code, message=f.message) for f in findings
+        FindingResponse(severity=f.severity.value, code=f.code, message=localize_text(f.message))
+        for f in findings
     ]
 
 
@@ -196,10 +199,12 @@ async def download_year(
             if not context.company.has_orgnr
             else "SAF-T-filen ville ikke holdt ved et bokettersyn. Se funnene."
         )
+        from myntos.api.errors import localized_error_detail
+
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={
-                "detail": detail,
+                "detail": localized_error_detail("saft_not_exportable", detail),
                 "code": "saft_not_exportable",
                 "findings": [f.model_dump() for f in _findings(blocking)],
             },

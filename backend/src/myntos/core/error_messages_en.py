@@ -14,20 +14,129 @@ Norwegian string untouched with zero overhead.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
-from myntos.core.i18n import Language
+from myntos.core.i18n import Language, current_language
 
 # Exact-string translations for the most common domain & HTTP messages.
 _EXACT_EN: dict[str, str] = {
     "ikke innlogget": "Not signed in.",
+    "innlogging med ID-porten er ikke satt opp for dette formålet": (
+        "ID-porten sign-in is not configured for this purpose."
+    ),
+    "du har opprettet for mange forespørsler om Altinn-systembruker den siste timen. "
+    "Vent litt og prøv igjen.": (
+        "You have created too many Altinn system user requests in the last hour. "
+        "Please wait a while and try again."
+    ),
+    "selskapet har opprettet for mange forespørsler om Altinn-systembruker den siste "
+    "timen. Vent litt og prøv igjen.": (
+        "This company has created too many Altinn system user requests in the last hour. "
+        "Please wait a while and try again."
+    ),
+    "Forespørselen om systembruker i Altinn gjelder et annet organisasjonsnummer "
+    "enn selskapet har nå. Opprett en ny forespørsel.": (
+        "The Altinn system user request is for a different organisation number than the "
+        "company currently has. Create a new request."
+    ),
     "forespørselen kom fra et ukjent opphav": "The request came from an untrusted origin.",
+    "fra ansatt- eller timelisteportalen kan du bare invitere med rollen Ansatt. "
+    "Inviter andre roller under Innstillinger og Tilgang i Myntos.": (
+        "From the employee or timesheets portal you can only invite people with the Employee "
+        "role. Invite other roles under Settings and Access in Myntos."
+    ),
+    "fra ansatt- eller timelisteportalen kan du bare administrere invitasjoner "
+    "med rollen Ansatt. Administrer andre roller under Innstillinger og Tilgang i Myntos.": (
+        "From the employee or timesheets portal you can only manage invitations with the "
+        "Employee role. Manage other roles under Settings and Access in Myntos."
+    ),
+    "agentnøkler for roller med regnskapstilgang må opprettes under "
+    "Innstillinger og Tilgang i Myntos, ikke fra ansatt- eller timelisteportalen.": (
+        "Agent keys for roles with accounting access must be created under Settings and Access "
+        "in Myntos, not from the employee or timesheets portal."
+    ),
+    "direkte PSD2-banktilgang for agentnøkler må administreres i Myntos, "
+    "ikke fra ansatt- eller timelisteportalen.": (
+        "Direct PSD2 bank access for agent keys must be managed in Myntos, not from the "
+        "employee or timesheets portal."
+    ),
+    "sikkerhets- og varselinnstillinger må endres i Myntos, "
+    "ikke fra ansatt- eller timelisteportalen.": (
+        "Security and warning preferences must be changed in Myntos, not from the employee "
+        "or timesheets portal."
+    ),
     "ukjent innloggingsmetode": "Unknown sign-in method.",
     "denne installasjonen sender ikke e-post": "This deployment does not send email.",
     "finner ikke selskapet": "Company not found.",
+    "velg minst en fil å laste opp til Mottatt": "Choose at least one file to upload to Mottatt.",
+    "du kan laste opp høyst 10 filer samtidig til Mottatt": (
+        "You can upload at most 10 files at once to Mottatt."
+    ),
+    "velg minst ett vedlegg for å føre bilag med vedlegg": (
+        "Choose at least one attachment to post a voucher with receipts."
+    ),
+    "du kan legge ved høyst 10 filer samtidig": "You can attach at most 10 files at once.",
+    "banklinjen er en utbetaling, mens en innkommende kreditnota gir penger inn": (
+        "The bank line is an outgoing payment, while an incoming credit note represents money in."
+    ),
+    "banklinjen er en innbetaling, mens en innkommende leverandørfaktura gir penger ut": (
+        "The bank line is an incoming payment, while an incoming supplier invoice "
+        "represents money out."
+    ),
+    "ugyldig JSON i dimension_value_ids": "Invalid JSON in dimension_value_ids.",
+    "dimension_value_ids må være en liste med heltall": (
+        "dimension_value_ids must be a list of integers."
+    ),
+    "dimension_value_ids må inneholde heltall": "dimension_value_ids must contain integers.",
+    "du kan velge høyst ni dimensjonsverdier": "You can select at most nine dimension values.",
+    "Fant ikke selskapet.": "Company not found.",
+    "Ugyldig enhets-ID (installation_id).": "Invalid device installation ID.",
+    "Minst ett gyldig push-token (expo_push_token eller native_push_token) må oppgis.": (
+        "At least one valid push token (expo_push_token or native_push_token) is required."
+    ),
+    "Ugyldig format på Expo push-token.": "Invalid Expo push token format.",
+    "Ugyldig format på enhetstoken.": "Invalid native device push token format.",
+    "Ugyldig påminnelsestidspunkt. Tillatte verdier er 48, 24, 6 og 0 timer.": (
+        "Invalid reminder interval. Allowed values are 48, 24, 6, and 0 hours."
+    ),
+    "Ugyldig fristpåminnelse valgt.": "Invalid statutory deadline reminder stage selected.",
+    "Ugyldig påminnelsessteg for ubetalte fakturaer.": (
+        "Invalid unpaid invoice reminder stage selected."
+    ),
     "finner ikke økten": "Session not found.",
+    "fremtidig banktilgang kan bare gis når du godkjenner en PSD2-forespørsel om bankdata": (
+        "Ongoing bank access can only be granted when approving a PSD2 bank data request."
+    ),
+    "bare den som laget nøkkelen kan gi direkte PSD2-banktilgang": (
+        "Only the person who created the API key can enable direct PSD2 bank access."
+    ),
+    "nøkkelen er stoppet eller utløpt, så direkte banktilgang kan ikke slås på": (
+        "This API key is stopped or expired, so direct bank access cannot be turned on."
+    ),
     "kontoen logger allerede inn med BankID": "This account already signs in with BankID.",
     "Noe gikk galt hos oss.": "Something went wrong on our end.",
     "Det er ikke driftsnøkkelen.": "Invalid operator key.",
+    "Tilbakemeldingen har ingen registrert e-postadresse.": (
+        "This feedback item has no registered email address."
+    ),
+    "Skriv en melding før du sender e-post.": "Write a message before sending an email.",
+    "Meldingen kan være høyst 5000 tegn.": "The message can be at most 5000 characters.",
+    "Skriv en gyldig e-postadresse, eller la feltet stå tomt.": (
+        "Enter a valid email address, or leave the field blank."
+    ),
+    "Det har kommet mange tilbakemeldinger den siste timen. Prøv igjen om en time.": (
+        "Many feedback submissions have arrived in the last hour. Please try again in an hour."
+    ),
+    "Vi har mange tilbakemeldinger vi ikke har lest ennå, og tar ikke imot flere før vi "
+    "har det. Prøv igjen om noen dager, eller skriv til kontakt@myntos.no.": (
+        "We have many unread feedback submissions and cannot accept more until we catch up. "
+        "Try again in a few days, or write to kontakt@myntos.no."
+    ),
+    "Finner ingen tilbakemelding med den referansen. Den kan være trukket tilbake, "
+    "eller slettet etter at den var ferdig behandlet.": (
+        "No feedback item was found with that reference. It may have been withdrawn, or "
+        "deleted after it was closed."
+    ),
     "fant ikke driftsmeldingen": "Status incident not found.",
     "tittel på driftsmelding må være mellom 1 og 200 tegn": (
         "Incident title must be between 1 and 200 characters."
@@ -36,6 +145,338 @@ _EXACT_EN: dict[str, str] = {
         "Incident body must be between 1 and 4000 characters."
     ),
     "feil e-postadresse eller passord": "Incorrect email address or password.",
+    "feil nåværende passord": "Incorrect current password.",
+    "ugyldig eller utløpt innloggingskode": "Invalid or expired sign-in code.",
+    "vi fikk ikke bekreftet innloggingen med Apple. Prøv igjen.": (
+        "We could not verify your Sign in with Apple. Please try again."
+    ),
+    "innloggingen med Apple er allerede brukt. Prøv igjen.": (
+        "This Apple sign-in has already been used. Please try again."
+    ),
+    "Apple delte ikke e-postadressen din. Prøv igjen og tillat deling av e-post.": (
+        "Apple did not share your email address. Try again and allow sharing your email."
+    ),
+    "finner ikke den valgte ansatte i dette selskapet": (
+        "The selected employee was not found in this company."
+    ),
+    "denne ansattprofilen er allerede koblet til en bruker": (
+        "This employee profile is already linked to a user account."
+    ),
+    "ugyldig portalvalg for invitasjonen": "Invalid portal selection for the invitation.",
+    "denne e-postadressen har allerede tilgang til selskapet": (
+        "This email address already has access to the company."
+    ),
+    "invitasjonen er ugyldig eller utløpt": "This invitation is invalid or has expired.",
+    "kontoen logger ikke inn med BankID, så det er ingenting å bytte fra": (
+        "This account does not sign in with BankID, so there is nothing to switch from."
+    ),
+    "kontoen har ingen e-postadresse ennå. Legg inn e-postadressen din under «Din konto» først.": (
+        "This account does not have an email address yet. "
+        "Enter your email address under 'Your account' first."
+    ),
+    "e-postadressen er allerede bekreftet og kan ikke endres her": (
+        "This email address is already verified and cannot be changed here."
+    ),
+    "bare BankID-kontoer med ubekreftet e-postadresse kan oppdatere adressen her": (
+        "Only BankID accounts with an unconfirmed email address can update their address here."
+    ),
+    "det finnes allerede en konto med denne e-postadressen.": (
+        "An account with this email address already exists."
+    ),
+    "bare en konto i klasse 1 (eiendeler) eller 2 (gjeld, som en driftskreditt) kan være "
+    "en bankkonto": (
+        "Only an account in class 1 (assets) or class 2 (liabilities, such as a credit facility) "
+        "can be marked as a bank account."
+    ),
+    "privatperson uten organisasjonsnummer skal ikke ha organisasjonsnummer. "
+    "La feltet være tomt, eller opprett et vanlig foretak": (
+        "A private individual profile must not have an organisation number. "
+        "Leave the field blank, or set up a regular company instead."
+    ),
+    "organisasjonsnummer må være ni siffer": "Organisation number must be 9 digits.",
+    "organisasjonsnummeret har feil kontrollsiffer": (
+        "The organisation number has an invalid check digit."
+    ),
+    "oppgi enten organisasjonsnummer (orgnr) eller party_pk": (
+        "Provide either an organisation number (orgnr) or party_pk."
+    ),
+    "et reverseringsbilag kan ikke reverseres på nytt": (
+        "A reversal voucher cannot be reversed again."
+    ),
+    "valutakurs kan ha maksimalt 6 desimaler": "Exchange rate can have at most 6 decimal places.",
+    "valutakurs kan ha maksimalt 8 desimaler": "Exchange rate can have at most 8 decimal places.",
+    "valutakurs må være 1 for leverandørfakturaer i NOK": (
+        "Exchange rate must be 1 for supplier invoices in NOK."
+    ),
+    "logofilen er tom": "The logo file is empty.",
+    "firmalogoen kan være maks 2 MB": "The company logo can be at most 2 MB.",
+    "ugyldig størrelse på logo": "Invalid logo dimensions.",
+    "kunne ikke lese bildestørrelse fra logo": "Could not read image dimensions from the logo.",
+    "kunne ikke behandle logobildet i tide": "Could not process the logo image in time.",
+    "filen er tom": "The file is empty.",
+    "bare PDF-filer kan lastes opp": "Only PDF files can be uploaded.",
+    "filtypen stemmer ikke med innholdet": "The file type does not match its content.",
+    "last opp minst én fil eller skriv en beskrivelse": (
+        "Upload at least one file or enter a description."
+    ),
+    "fikk ikke lest bilaget": "Could not read the document.",
+    "filen inneholder binære data og kan ikke leses som tekst": (
+        "The file contains binary data and cannot be read as text."
+    ),
+    "PDF-en er passordbeskyttet og kan ikke leses.": (
+        "The PDF is password-protected and cannot be read."
+    ),
+    "vi tar imot PDF, PNG, JPEG, WebP, GIF, HEIC, TXT, MD, CSV, JSON og XML": (
+        "Supported file types are PDF, PNG, JPEG, WebP, GIF, HEIC, TXT, MD, CSV, JSON, and XML."
+    ),
+    "en annen import av den samme kontoen ble lagret samtidig. Prøv igjen": (
+        "Another import for the same bank account was saved at the same time. Please try again."
+    ),
+    "ingen åpne kundefakturaer matcher KID-betalingene i denne OCR-filen": (
+        "No open customer invoices match the KID payments in this OCR file."
+    ),
+    "dette er en integrasjonsnøkkel, ikke en nøkkel for en agent": (
+        "This is an integration key, not an AI agent key."
+    ),
+    "en integrasjonsnøkkel venter aldri på godkjenning": (
+        "An integration key never waits for approval."
+    ),
+    "nøkkelen er stoppet, så det den ba om kan ikke kjøres": (
+        "This key has been stopped, so its pending request cannot be executed."
+    ),
+    "å lese trenger ingen godkjenning; det gjør hver nøkkel selv": (
+        "Read access never needs approval; every key reads directly."
+    ),
+    "en tilgang kan ikke både brukes fritt og kreve godkjenning på samme nøkkel": (
+        "A scope cannot be both unrestricted and require approval on the same key."
+    ),
+    "å bokføre kan ikke være friere enn å forberede: velg minst like mye for «forberede» "
+    "som for «bokføre»": (
+        "Posting access cannot be broader than write access: grant at least the same level "
+        "for write as for post."
+    ),
+    "rollen din i selskapet kan ikke gi en nøkkel denne tilgangen. En nøkkel kan aldri gjøre "
+    "mer enn den som lager den.": (
+        "Your role in this company cannot grant a key this access. A key can never do more "
+        "than the person who created it."
+    ),
+    "selskapet har allerede maksimalt antall aktive API-nøkler (50). "
+    "Stopp en gammel nøkkel før du lager en ny.": (
+        "This company already has the maximum number of active API keys (50). "
+        "Revoke an existing key before creating a new one."
+    ),
+    "skriv minst en IP-adresse nøkkelen skal brukes fra": (
+        "Enter at least one IP address this key may be used from."
+    ),
+    "selskapet har allerede maksimalt antall aktive integrasjonsnøkler (20). "
+    "Stopp en gammel nøkkel før du lager en ny.": (
+        "This company already has the maximum number of active integration keys (20). "
+        "Revoke an existing key before creating a new one."
+    ),
+    "brukerkontoen er ikke lenger aktiv": "This user account is no longer active.",
+    "vi kunne ikke lese tofaktoroppsettet ditt. Kontakt den som drifter installasjonen.": (
+        "We could not read your two-factor setup. Contact the system administrator."
+    ),
+    "reverseringen må ha en begrunnelse": "Reversing a manual voucher requires a written reason.",
+    "Selskapet mangler godkjent Altinn-systembruker med tilgang til "
+    "«Skattekort til arbeidsgiver». Opprett eller oppdater systembruker under "
+    "Innstillinger for selskapet → Altinn-tilkobling.": (
+        "The company lacks an approved Altinn system user with access to employer tax cards. "
+        "Create or update the system user under Company settings -> Altinn connection."
+    ),
+    "denne brukerkontoen er allerede koblet til en annen ansatt i selskapet": (
+        "This user account is already linked to another employee in this company."
+    ),
+    "kunne ikke dekryptere fødselsnummer. Kontroller PAYROLL_PII_ENCRYPTION_KEY.": (
+        "Could not decrypt the national ID number. Check PAYROLL_PII_ENCRYPTION_KEY."
+    ),
+    "Selskapet mangler godkjent Altinn-systembruker med tilgang til «A-melding». "
+    "Opprett eller oppdater systembruker under Innstillinger for selskapet → "
+    "Altinn-tilkobling.": (
+        "The company lacks an approved Altinn system user with access to A-melding. "
+        "Create or update the system user under Company settings -> Altinn connection."
+    ),
+    "a-meldingen mangler forsendelsesId og kan ikke oppdateres fra Skatteetaten": (
+        "This A-melding has no submission ID and cannot be refreshed from Skatteetaten."
+    ),
+    "Selskapet mangler godkjent Altinn-systembruker for «A-melding»": (
+        "The company lacks an approved Altinn system user for A-melding."
+    ),
+    "finner ikke lagret A02 XML for denne a-meldingen": (
+        "No stored A02 XML was found for this A-melding."
+    ),
+    "finner ikke lagret A02 XML i dokumentlageret": (
+        "The archived A02 XML could not be found in document storage."
+    ),
+    "Selskapet mangler godkjent Altinn-systembruker med tilgang til "
+    "«A-melding avstemmingsinformasjon (A07)».": (
+        "The company lacks an approved Altinn system user with access to A-melding "
+        "reconciliation data (A07)."
+    ),
+    "Selskapet mangler godkjent Altinn-systembruker med tilgang til "
+    "«A-melding avstemmingsinformasjon (A07)». Oppdater systembruker under "
+    "Innstillinger for selskapet → Altinn-tilkobling, eller last opp en A07-fil.": (
+        "The company lacks an approved Altinn system user with access to A-melding "
+        "reconciliation data (A07). Update the system user under Company settings -> "
+        "Altinn connection, or upload an A07 file."
+    ),
+    "kunne ikke dekryptere signeringshemmeligheten for webhook-endepunktet. "
+    "Roter hemmeligheten eller kontakt den som drifter installasjonen": (
+        "Could not decrypt the signing secret for this webhook endpoint. "
+        "Rotate the secret or contact the system administrator."
+    ),
+    "finner ikke webhook-leveringen": "Webhook delivery not found.",
+    "En selskapsbundet API-nøkkel kan ikke lese regnskapstall på tvers av "
+    "selskaper i konsernet. Logg inn i Myntos for å kjøre konsernkonsolidering.": (
+        "A company-scoped API key cannot read accounting figures across group companies. "
+        "Sign in to Myntos to run group consolidation."
+    ),
+    "filen er ikke lagret her lenger": "The file is no longer stored here.",
+    "bare den som laget nøkkelen kan trekke tilbake det den ba om": (
+        "Only the person who created the API key can withdraw its pending request."
+    ),
+    "bare den som laget nøkkelen kan legge til i det den ba om": (
+        "Only the person who created the API key can attach files to its pending request."
+    ),
+    "brukerkontoen din er ikke koblet til en ansattprofil i dette selskapet": (
+        "Your user account is not linked to an employee profile in this company."
+    ),
+    "vakten ble nettopp tatt av en annen ansatt": (
+        "This shift was just claimed by another employee."
+    ),
+    "finner ikke feriesaldo for den ansatte": "Holiday balance for this employee was not found.",
+    "finner ikke vedlegget på denne e-fakturaen": (
+        "The attachment on this incoming e-invoice was not found."
+    ),
+    "finner ikke aktivitetsmalen": "Activity preset not found.",
+    "kunden er ikke medlem av denne kundegruppen": (
+        "This customer is not a member of this customer group."
+    ),
+    "finner ikke tilbudet": "Quote not found.",
+    "finner ikke den innkommende e-fakturaen": "Incoming e-invoice not found.",
+    "e-fakturaen er allerede behandlet": "This incoming e-invoice has already been processed.",
+    "det er allerede sendt aksjonærregisteroppgave for denne aksjeklassen": (
+        "A shareholder register return has already been submitted for this share class."
+    ),
+    "Altinn-systembruker er ikke satt opp i denne installasjonen.": (
+        "Altinn 3 system user integration is not configured in this deployment."
+    ),
+    "Innsendingen har ingen Altinn-instans-ID å hente status for.": (
+        "This submission has no Altinn instance ID to check status for."
+    ),
+    "Klarte ikke å klargjøre årsregnskapet i Altinn. Kontroller feilen og prøv igjen.": (
+        "Could not prepare the annual accounts in Altinn. Check the error and try again."
+    ),
+    "Klarte ikke å sende årsregnskapet til Altinn. Kontroller feilen og prøv igjen.": (
+        "Could not submit the annual accounts to Altinn. Check the error and try again."
+    ),
+    "Signeringen i Altinn feilet. Kontroller rettigheter i Altinn og prøv igjen.": (
+        "Signing in Altinn failed. Verify your Altinn permissions and try again."
+    ),
+    "Klarte ikke å hente status fra Altinn. Prøv igjen senere.": (
+        "Could not fetch status from Altinn. Please try again later."
+    ),
+    "Ingenting ble sendt: Altinn fikk ikke opprettet innsendingen. "
+    "Kontroller meldingen på nytt og send igjen.": (
+        "Nothing was submitted: Altinn could not create the submission. "
+        "Re-validate the return and try again."
+    ),
+    "Innsendingen stoppet underveis. Ingenting er bekreftet sendt. "
+    "Se i innboksen til selskapet på altinn.no før du prøver igjen, "
+    "og kontroller meldingen på nytt.": (
+        "The submission stopped partway through. Nothing is confirmed sent. "
+        "Check the company's inbox on altinn.no before trying again, and re-validate the return."
+    ),
+    "Ingenting ble sendt: Altinn fikk ikke opprettet innsendingen. "
+    "Kontroller skattemeldingen på nytt og send igjen.": (
+        "Nothing was submitted: Altinn could not create the submission. "
+        "Re-validate the tax return and try again."
+    ),
+    "Innsendingen stoppet underveis. Ingenting er bekreftet sendt. "
+    "Se i innboksen til selskapet på altinn.no før du prøver igjen, "
+    "og kontroller skattemeldingen på nytt.": (
+        "The submission stopped partway through. Nothing is confirmed sent. "
+        "Check the company's inbox on altinn.no before trying again, "
+        "and re-validate the tax return."
+    ),
+    "denne meldingen er ikke sendt, så det finnes ingen kvittering": (
+        "This VAT return has not been submitted yet, so there is no receipt."
+    ),
+    "denne skattemeldingen er ikke sendt, så Skatteetaten har ikke svart på den": (
+        "This tax return has not been submitted yet, so Skatteetaten has not replied to it."
+    ),
+    "et aksjeselskap kan bare levere komplett skattemelding": (
+        "A limited company (AS) can only file a complete tax return."
+    ),
+    "Myntos klarte ikke å lage skattemeldingen fra regnskapet. Det er en feil i Myntos; "
+    "meld den gjerne under Meld feil eller ønsker.": (
+        "Myntos could not build the tax return from the ledger. This is a bug in Myntos; "
+        "please report it under Feedback."
+    ),
+    "SAF-T Financial XML krever et 9-sifret organisasjonsnummer. "
+    "Bruk portabel regnskapsdump (ZIP) eller Excel-eksport (.xlsx) i stedet.": (
+        "SAF-T Financial XML requires a 9-digit organisation number. "
+        "Use the portable accounting dump (ZIP) or Excel export (.xlsx) instead."
+    ),
+    "SAF-T-filen ville ikke holdt ved et bokettersyn. Se funnene.": (
+        "The SAF-T file would not pass an audit. Review the findings."
+    ),
+    "innlesingen er i gang og kan ikke forkastes nå": (
+        "This import is currently running and cannot be discarded right now."
+    ),
+    "innlesingen er ført, og står som et spor av hva som ble hentet inn": (
+        "This import has already been posted and is kept as an audit trail."
+    ),
+    "innlesingen er ikke klar til å føres": "This import is not ready to be posted yet.",
+    "innlesingen kan ikke føres slik den står": (
+        "This import cannot be posted in its current state."
+    ),
+    "selskapet har allerede 10 aktive eller upostede importer. "
+    "Slett eller fullfør en eksisterende import før du laster opp en ny.": (
+        "This company already has 10 active or unposted imports. "
+        "Discard or complete an existing import before uploading a new one."
+    ),
+    "Betalingen stemmer ikke med kjøpet.": "The payment does not match this purchase.",
+    "Kunne ikke lese den lagrede nøkkelen for egen KI-backend. "
+    "Legg inn nøkkelen på nytt eller kontakt den som drifter installasjonen.": (
+        "Could not read the stored key for your custom AI backend. "
+        "Re-enter the key or contact the system administrator."
+    ),
+    "KI-adressen kan ikke inneholde spørrestreng (?) eller anker (#).": (
+        "The custom AI backend URL cannot contain a query string (?) or fragment (#)."
+    ),
+    "Egen KI-backend er ikke tilgjengelig i denne tjenesten.": (
+        "Custom AI backends are not available in this service."
+    ),
+    "dette handlingsforslaget er allerede under utføring": (
+        "This AI chat action proposal is already being executed."
+    ),
+    "ukjent rapporttype": "Unknown report type.",
+    "Tilkoblingen ble startet av en annen innlogget konto.": (
+        "This connection flow was started by a different signed-in account."
+    ),
+    "Du har ikke lenger tilgang til dette selskapet.": (
+        "You no longer have access to this company."
+    ),
+    "Bare eiere og administratorer kan koble til e-postbokser.": (
+        "Only owners and administrators can connect mailboxes."
+    ),
+    "Kunne ikke åpne lagrede påloggingsdata for e-postboksen. Koble til e-postboksen på nytt.": (
+        "Could not decrypt stored credentials for this mailbox. Reconnect the mailbox."
+    ),
+    "Lagrede påloggingsdata for e-postboksen har ugyldig format.": (
+        "Stored mailbox credentials have an invalid format. Reconnect the mailbox."
+    ),
+    # Custom Pydantic validator messages (RequestValidationError value_error)
+    "nøkkelen må ha et navn": "The key must have a name.",
+    "oppgi enten amount eller paid_nok": "Provide either amount or paid_nok.",
+    "Skriv en melding eller legg ved en fil.": "Write a message or attach a file.",
+    "Ugyldig bildevedlegg (støtter JPEG, PNG, WebP og GIF opptil 4 MB).": (
+        "Invalid image attachment (supports JPEG, PNG, WebP, and GIF up to 4 MB)."
+    ),
+    "Vedlegget må inneholde enten tekst eller et gyldig bilde.": (
+        "The attachment must contain either text or a valid image."
+    ),
     "kontoen er deaktivert": "This account is disabled.",
     "for mange mislykkede forsøk": "Too many failed attempts. Please try again later.",
     "denne handlingen kan ikke vente på godkjenning": "This action cannot be held for approval.",
@@ -243,9 +684,43 @@ _EXACT_EN: dict[str, str] = {
         "or Opening balance for historical accounting figures."
     ),
     "det finnes ingen innbetalinger å overføre": "There are no payments to transfer.",
+    "finner ikke denne innbetalingen på fakturaen": "Payment voucher not found on this invoice.",
+    (
+        "en kreditnota har ingen innbetalinger å reversere: "
+        "reverser eventuelle utbetalinger i stedet"
+    ): ("A credit note has no incoming payments to reverse: reverse any outgoing refunds instead."),
+    "fakturaen er ikke utstedt ennå og har ingen innbetalinger å reversere": (
+        "The invoice has not been issued yet and has no payments to reverse."
+    ),
+    (
+        "innbetalinger som er omført ved datoendring kan ikke reverseres direkte her: "
+        "reverser det opprinnelige betalingsbilaget under Betaling i stedet"
+    ): (
+        "Payments reallocated during an invoice date change cannot be reversed directly here: "
+        "reverse the original payment voucher under Payments instead."
+    ),
     "neste fakturanummer må være minst 1": "Next invoice number must be at least 1.",
     "neste fakturanummer er for høyt": "Next invoice number is too high.",
     "årstallet må være et firesifret årstall": "The year must be a four-digit year.",
+    "forfallsdatoen må ha et firesifret årstall": "The due date must have a four-digit year.",
+    "et utkast kan endres direkte i fakturaskjemaet": (
+        "A draft invoice can be edited directly in the invoice form."
+    ),
+    "en kreditnota har ingen forfallsdato": "A credit note does not have a due date.",
+    "forfallsdato kan bare endres på en ubetalt eller delvis betalt faktura": (
+        "Due date can only be changed on an unpaid or partially paid invoice."
+    ),
+    "bokføringsdatoen må ligge i inntektsåret som justeres.": (
+        "The posting date must be within the income year being adjusted."
+    ),
+    "notatet kan ikke være lengre enn 500 tegn.": "The note cannot be longer than 500 characters.",
+    "reversering av en feriepengejustering krever en skriftlig begrunnelse (minst 5 tegn)": (
+        "Reversing a holiday pay adjustment requires a written reason (at least 5 characters)."
+    ),
+    "finner ikke feriepengejusteringen": "Holiday pay adjustment not found.",
+    "feriepengejusteringen er allerede reversert": (
+        "This holiday pay adjustment has already been reversed."
+    ),
     "finner ikke fakturaen": "Invoice not found.",
     "finner ikke lønnskjøringen": "Payroll run not found.",
     "finner ikke bankkontoen": "Bank account not found.",
@@ -275,6 +750,21 @@ _EXACT_EN: dict[str, str] = {
         "VAT amount cannot have more than two decimal places."
     ),
     "mva-beløpet kan ikke være negativt": "VAT amount cannot be negative.",
+    "dato mangler": "Date is missing.",
+    "beløp mangler": "Amount is missing.",
+    "kategori mangler": "Category is missing.",
+    "ugyldig kategori": "Invalid category.",
+    "ugyldig mva-kode": "Invalid VAT code.",
+    "negativt beløp kan ikke kombineres med retning «Inn»": (
+        'A negative amount cannot be combined with direction "In".'
+    ),
+    (
+        "negativt beløp kan ikke kombineres med retning «Inn» "
+        "(skriv positivt beløp og velg riktig kategori)"
+    ): (
+        'A negative amount cannot be combined with direction "In" '
+        "(enter a positive amount and pick the right category)."
+    ),
     "mode må være 'utkast' eller 'utstedt'": "Mode must be 'utkast' or 'utstedt'.",
     "dokumentlagring mangler for utstedelse av fakturaer": (
         "Document storage is not configured for issuing invoices."
@@ -297,8 +787,65 @@ _EXACT_EN: dict[str, str] = {
     "Klarte ikke å nå Skatteetatens MVA-melding API.": (
         "Could not reach Skatteetaten's VAT return API."
     ),
+    "A07-filen er tom.": "The A07 file is empty.",
     "A07-filen er for stor (maks 25 MB).": "The A07 file is too large (max 25 MB).",
     "Ugyldig XML-format i A07-filen.": "Invalid XML format in the A07 file.",
+    "PDF-filen er passordbeskyttet og kan ikke leses.": (
+        "The PDF file is password-protected and cannot be read."
+    ),
+    (
+        "Klarte ikke å lese PDF-filen. Kontroller at den ikke er skadet, eller last opp "
+        "A07 i JSON- eller XML-format fra Altinn."
+    ): (
+        "Could not read the PDF file. Check that it is not corrupted, or upload A07 in JSON "
+        "or XML format from Altinn."
+    ),
+    (
+        "PDF-filen inneholder ingen lesbar tekst (ser ut som et skannet bilde). Last ned "
+        "A07-rapporten som JSON eller XML fra Altinn, eller bruk direkte henting fra "
+        "Skatteetaten."
+    ): (
+        "The PDF file contains no readable text (it looks like a scanned image). Download the "
+        "A07 report as JSON or XML from Altinn, or fetch it directly from Skatteetaten."
+    ),
+    (
+        "PDF-filen ser ikke ut som en a-melding eller avstemmingsrapport (A07/A03) "
+        "fra Skatteetaten eller Altinn."
+    ): (
+        "The PDF file does not appear to be an A-melding or reconciliation report (A07/A03) "
+        "from Skatteetaten or Altinn."
+    ),
+    (
+        "Fant ingen periode eller beløp i a-melding PDF-en. Kontroller at PDF-en er en "
+        "oppsummering eller avstemmingsrapport (A07/A03) fra Skatteetaten/Altinn, eller "
+        "last opp A07 i JSON- eller XML-format."
+    ): (
+        "No period or amounts were found in the A-melding PDF. Check that the PDF is a summary "
+        "or reconciliation report (A07/A03) from Skatteetaten/Altinn, or upload A07 in JSON "
+        "or XML format."
+    ),
+    (
+        "Ukjent filformat. Last opp en a-melding eller A07-avstemmingsrapport i PDF-, JSON- "
+        "eller XML-format fra Altinn."
+    ): (
+        "Unknown file format. Upload an A-melding or A07 reconciliation report in PDF, JSON, "
+        "or XML format from Altinn."
+    ),
+    (
+        "terminen har allerede et importert mva-oppgjørsbilag, så det skal ikke bokføres "
+        "et nytt oppgjør"
+    ): (
+        "This VAT period already has an imported VAT settlement voucher, so a new settlement "
+        "must not be posted."
+    ),
+    "kan ikke merke en fremtidig måned som sendt fra et annet program": (
+        "Cannot mark a future month as submitted from another program."
+    ),
+    "innsendingsdato kan ikke være i fremtiden": "Submission date cannot be in the future.",
+    "bare en a-melding som er merket som sendt fra et annet program, kan angres": (
+        "Only an A-melding marked as submitted from another program can be withdrawn."
+    ),
+    "beløp på a-melding kan ikke være negative": "A-melding amounts cannot be negative.",
     "Ugyldig JSON-format i A07-filen.": "Invalid JSON format in the A07 file.",
     "A07 JSON-filen må inneholde et JSON-objekt.": "The A07 JSON file must contain a JSON object.",
     "ZTL Payment returnerte en ugyldig bankliste.": "ZTL Payment returned an invalid bank list.",
@@ -337,6 +884,394 @@ _EXACT_EN: dict[str, str] = {
     "Banksamtykket mangler ekstern samtykke-ID.": (
         "The bank consent is missing an external consent ID."
     ),
+    "ZTL Payment returnerte et ufullstendig webhook-svar.": (
+        "ZTL Payment returned an incomplete webhook response."
+    ),
+    "ZTL Payment returnerte ikke en gyldig signeringshemmelighet for webhook.": (
+        "ZTL Payment did not return a valid webhook signing secret."
+    ),
+    "Bearer-token for webhook kan ikke være tomt.": "Webhook bearer token cannot be empty.",
+    "Oppgi minst en hendelsestype for webhook-abonnementet.": (
+        "Specify at least one event type for the webhook subscription."
+    ),
+    "ZTL Payment returnerte et ufullstendig leveringssvar for webhook.": (
+        "ZTL Payment returned an incomplete webhook delivery response."
+    ),
+    "ZTL Payment returnerte et ufullstendig testsvar for webhook.": (
+        "ZTL Payment returned an incomplete webhook test response."
+    ),
+    "Banksamtykket for denne kontoen er ikke aktivt.": (
+        "The bank consent for this account is not active."
+    ),
+    "Bankkontoen er ikke koblet til en registrert firmakonto under Selskapet.": (
+        "The bank account is not linked to a registered company bank account under Company."
+    ),
+    "Uventet feil ved synkronisering av bankkontoen.": (
+        "Unexpected error while syncing the bank account."
+    ),
+    "Støttede land for ZTL-selskapstyper er NO, SE og DK.": (
+        "Supported countries for ZTL company types are NO, SE, and DK."
+    ),
+    "Støttede land for ZTL er NO, SE og DK.": "Supported countries for ZTL are NO, SE, and DK.",
+    (
+        "Kun norske bankkontoer med gyldig 11-sifret kontonummer kan registreres "
+        "automatisk i selskapet."
+    ): (
+        "Only Norwegian bank accounts with a valid 11-digit account number can be registered "
+        "automatically on the company."
+    ),
+    "Transaksjons-ID mangler.": "Transaction ID is missing.",
+    "Betalingen mangler ekstern betalings-ID hos ZTL og har ikke betalingsbevis.": (
+        "The payment has no external payment ID at ZTL and has no payment proof PDF."
+    ),
+    "Betalingsbevis (PDF) fra ZTL er kun tilgjengelig for utenlandsbetalinger (FX).": (
+        "Payment proof PDF from ZTL is only available for cross-border FX payments."
+    ),
+    "Utenlandsbetaling krever at avsenderkontoen har både BBAN og BIC.": (
+        "Cross-border payments require the source account to have both BBAN and BIC."
+    ),
+    "Utenlandsbetaling uten IBAN krever mottakerens BIC/SWIFT-kode.": (
+        "Cross-border payments without an IBAN require the recipient's BIC/SWIFT code."
+    ),
+    "Forfallsdato kan ikke ligge tilbake i tid. Velg dagens dato eller senere.": (
+        "Due date cannot be in the past. Choose today's date or later."
+    ),
+    "ZTL Payment returnerte en ugyldig selskapsliste.": (
+        "ZTL Payment returned an invalid company list."
+    ),
+    "ZTL Payment returnerte et ugyldig transaksjonsdetaljsvar.": (
+        "ZTL Payment returned an invalid transaction details response."
+    ),
+    "ZTL Payment returnerte ikke en gyldig PDF for betalingsbeviset.": (
+        "ZTL Payment did not return a valid PDF file for the payment proof."
+    ),
+    "Uventet feil fra ZTL Payment ved validering av utenlandsbetaling.": (
+        "Unexpected error from ZTL Payment while validating the cross-border payment."
+    ),
+    "ZTL Payment returnerte et uleselig svar ved mottakerkontroll.": (
+        "ZTL Payment returned an unreadable response for Verification of Payee."
+    ),
+    "ZTL Payment returnerte et ufullstendig svar ved mottakerkontroll.": (
+        "ZTL Payment returned an incomplete response for Verification of Payee."
+    ),
+    "Uventet feil fra ZTL Payment ved mottakerkontroll.": (
+        "Unexpected error from ZTL Payment during Verification of Payee."
+    ),
+    "Internasjonal betaling kan ikke opprettes i helger eller på bankhelligdager.": (
+        "International payments cannot be created on weekends or bank holidays."
+    ),
+    "Avsender- og mottakerkonto kan ikke være samme kontonummer.": (
+        "Source and recipient account numbers cannot be identical."
+    ),
+    "Avsenderland stemmer ikke med BIC-koden for avsenderbanken.": (
+        "Source country does not match the BIC code of the sending bank."
+    ),
+    "En eller flere adressefelter for mottaker er ugyldige eller mangler.": (
+        "One or more recipient address fields are invalid or missing."
+    ),
+    "Mottakers IBAN og BBAN kan ikke være identiske.": (
+        "Recipient IBAN and BBAN cannot be identical."
+    ),
+    "Oppgi enten IBAN eller BBAN for mottakerkontoen.": (
+        "Provide either IBAN or BBAN for the recipient account."
+    ),
+    "Oppgitt IBAN stemmer ikke overens med oppgitt BIC/SWIFT-kode.": (
+        "The provided IBAN does not match the provided BIC/SWIFT code."
+    ),
+    "Mottakerlandet støttes ikke for utenlandsbetaling.": (
+        "The destination country is not supported for cross-border payments."
+    ),
+    "Fant ikke leverandørfakturaen som betalingen peker på.": (
+        "The referenced supplier invoice was not found."
+    ),
+    "Fant ikke mva-meldingen som betalingen peker på.": (
+        "The referenced VAT return was not found."
+    ),
+    "Fant ikke lønnskjøringen som betalingen peker på.": (
+        "The referenced payroll run was not found."
+    ),
+    "Fant ikke PSD2-betalingen for dette selskapet.": (
+        "PSD2 payment instruction not found for this company."
+    ),
+    "PSD2-betalingen er allerede bokført i regnskapet.": (
+        "This PSD2 payment has already been posted to the ledger."
+    ),
+    "Valgt betalingstype må gjelde penger ut for en utgående PSD2-betaling.": (
+        "The selected payment type must be an outgoing payment for an outgoing PSD2 transfer."
+    ),
+    (
+        "Utenlandsbetalingen mangler belastet NOK-beløp eller valutakurs fra banken. "
+        "Bokfør betalingen fra Bankavstemming når transaksjonen er synkronisert."
+    ): (
+        "The cross-border payment is missing a debited NOK amount or exchange rate from the "
+        "bank. Post the payment from Bank reconciliation once the transaction has synced."
+    ),
+    (
+        "Utenlandsbetalingen mangler belastet NOK-beløp eller valutakurs fra banken. "
+        "Registrer betalingen manuelt på leverandørfakturaen."
+    ): (
+        "The cross-border payment is missing a debited NOK amount or exchange rate from the "
+        "bank. Record the payment manually on the supplier invoice."
+    ),
+    (
+        "PSD2-betalingen er ikke koblet til en leverandørfaktura, mva-melding eller "
+        "lønnskjøring. Velg en betalingstype (cashflow_type_code) eller bokfør "
+        "betalingen fra Bankavstemming."
+    ): (
+        "This PSD2 payment is not linked to a supplier invoice, VAT return, or payroll run. "
+        "Choose a payment type (cashflow_type_code) or post the payment from Bank reconciliation."
+    ),
+    "Beløpet overstiger tillatt grense for valgt valuta og forfallsdato.": (
+        "The amount exceeds the permitted limit for the selected currency and due date."
+    ),
+    "Ugyldig antall desimaler for valgt mottakervaluta.": (
+        "Invalid number of decimal places for the selected recipient currency."
+    ),
+    "Valgt valuta godtas ikke for oppgitt mottakerland.": (
+        "The selected currency is not accepted for the specified recipient country."
+    ),
+    "Belastningsvaluta og mottakervaluta kan ikke være identiske.": (
+        "Funding currency and recipient currency cannot be identical."
+    ),
+    "Mottakeropplysningene oppfyller ikke landspesifikke krav for valgt mottakerland.": (
+        "Recipient details do not meet country-specific requirements for the selected country."
+    ),
+    "Betalingsmelding eller tilleggsinformasjon er ugyldig.": (
+        "Payment message or additional remittance information is invalid."
+    ),
+    "Velg minst en leverandørfaktura å betale.": ("Select at least one supplier invoice to pay."),
+    "Du kan betale maksimalt 500 leverandørfakturaer samtidig.": (
+        "You can pay at most 500 supplier invoices at once."
+    ),
+    "Lønnskjøringen må være bokført før utbetaling kan sendes til banken via PSD2.": (
+        "The payroll run must be posted before payout can be sent to the bank via PSD2."
+    ),
+    "Lønnskjøringen har ingen ansatte med positiv nettolønn til utbetaling.": (
+        "This payroll run has no employees with positive net salary to pay out."
+    ),
+    (
+        "Forfallsdato for forskuddstrekk kan ikke ligge tilbake i tid. "
+        "Velg dagens dato eller senere."
+    ): (
+        "The due date for withholding tax (forskuddstrekk) cannot be in the past. "
+        "Choose today or a later date."
+    ),
+    "Fant ikke mva-meldingen for dette selskapet.": "VAT return not found for this company.",
+    "Mva-meldingen har ikke mottatt betalingsinformasjon fra Skatteetaten ennå.": (
+        "This VAT return has not received payment details from Skatteetaten yet."
+    ),
+    "Mva-meldingen viser beløp til gode eller null å betale og skal ikke betales via bank.": (
+        "This VAT return shows a refund or zero balance due and should not be paid via bank."
+    ),
+    "Mva-meldingen mangler kontonummer i betalingsinformasjonen fra Skatteetaten.": (
+        "The VAT return is missing a bank account number in Skatteetaten's payment details."
+    ),
+    "Mva-meldingen mangler KID-nummer i betalingsinformasjonen fra Skatteetaten.": (
+        "The VAT return is missing a KID reference in Skatteetaten's payment details."
+    ),
+    "Skattekrav må betales til et norsk 11-sifret kontonummer.": (
+        "Tax claims must be paid to a Norwegian 11-digit bank account number."
+    ),
+    (
+        "Ugyldig eller utdatert versjon av gebyrvilkårene. "
+        "Last siden på nytt og godta gjeldende priser."
+    ): ("Invalid or outdated fee terms version. Reload the page and accept the current pricing."),
+    (
+        "Dette organisasjonsnummeret er allerede koblet til bankintegrasjon i et annet selskap "
+        "i Myntos."
+    ): (
+        "This organisation number is already connected to bank integration in another company in "
+        "Myntos."
+    ),
+    (
+        "Dette organisasjonsnummeret finnes allerede hos bankleverandøren. Bekreft selskapet "
+        "med Altinn før du kan koble det til her."
+    ): (
+        "This organisation number already exists with the bank integration provider. Verify the "
+        "company with Altinn before connecting it here."
+    ),
+    "Nøkkelen har ikke tilgang til kontoutskrifter fra PSD2.": (
+        "This API key does not have access to PSD2 bank statements."
+    ),
+    "Nøkkelen har ikke tilgang til PSD2-kontoer eller samtykker.": (
+        "This API key does not have access to PSD2 bank accounts or consents."
+    ),
+    "Kontoen ble synkronisert nylig og er allerede oppdatert.": (
+        "This account was synced recently and is already up to date."
+    ),
+    "filen er en PDF, ikke en CSV-fil. Last ned CSV eller camt.053 (XML) fra nettbanken": (
+        "The file is a PDF, not a CSV file. Download CSV or camt.053 (XML) from online banking."
+    ),
+    (
+        "filen er en Excel- eller ZIP-fil, ikke en CSV-fil. Eksporter som CSV (.csv) eller "
+        "camt.053 (.xml) fra nettbanken"
+    ): (
+        "The file is an Excel or ZIP file, not a CSV file. Export as CSV (.csv) or "
+        "camt.053 (.xml) from online banking."
+    ),
+    (
+        "filen er en gammel Excel-fil (.xls), ikke en CSV-fil. Lagre som CSV (.csv) eller "
+        "last ned camt.053 (.xml)"
+    ): (
+        "The file is a legacy Excel (.xls) file, not a CSV file. Save as CSV (.csv) or download "
+        "camt.053 (.xml)."
+    ),
+    "filen er et bilde, ikke en CSV-fil": "The file is an image, not a CSV file.",
+    "filen ser ut til å være en binærfil, ikke en tekstbasert CSV-fil": (
+        "The file appears to be a binary file, not a text-based CSV file."
+    ),
+    "filen er en XML-fil (camt.053), ikke en CSV-fil. Importer den som camt.053 i stedet": (
+        "The file is an XML file (camt.053), not a CSV file. Import it as camt.053 instead."
+    ),
+    "kunne ikke lese tegnkodingen i CSV-filen. Eksporter som UTF-8 eller Windows-1252": (
+        "Could not decode the character encoding of the CSV file. Export as UTF-8 or Windows-1252."
+    ),
+    "fant færre enn to kolonner i CSV-filen. Sjekk skilletegn (semikolon, komma eller tab)": (
+        "Found fewer than two columns in the CSV file. Check the delimiter (semicolon, comma, "
+        "or tab)."
+    ),
+    "filen ser ikke ut som en gyldig CSV-kontoutskrift med kolonneoverskrifter": (
+        "The file does not look like a valid CSV bank statement with column headers."
+    ),
+    "ugyldig skilletegn for CSV: velg semikolon (;), komma (,) eller tabulator": (
+        "Invalid CSV delimiter: choose semicolon (;), comma (,), or tab."
+    ),
+    (
+        "fant ingen datokolonne i CSV-filen. Velg bokføringsdato-kolonnen manuelt under "
+        "«Tilpass kolonner»"
+    ): (
+        "No date column was found in the CSV file. Choose the booking date column manually under "
+        "'Customise columns'."
+    ),
+    (
+        "fant ingen beløpskolonne (eller Inn/Ut-kolonner) i CSV-filen. Velg kolonnene manuelt "
+        "under «Tilpass kolonner»"
+    ): (
+        "No amount column (or In/Out columns) was found in the CSV file. Choose the columns "
+        "manually under 'Customise columns'."
+    ),
+    "CSV-filen inneholder ingen gyldige transaksjonslinjer": (
+        "The CSV file contains no valid transaction rows."
+    ),
+    "ugyldig JSON i kolonneoppsettet (mapping_json)": (
+        "Invalid JSON in column mapping (mapping_json)."
+    ),
+    "kolonneoppsettet (mapping_json) må være et JSON-objekt": (
+        "Column mapping (mapping_json) must be a JSON object."
+    ),
+    "ugyldige felt i kolonneoppsettet (mapping_json)": (
+        "Invalid fields in column mapping (mapping_json)."
+    ),
+    (
+        "valgt bankkonto finnes ikke på dette selskapet. Legg kontoen til under Selskapet først, "
+        "eller sjekk at du har valgt riktig selskap"
+    ): (
+        "The selected bank account does not exist on this company. Add the account under Company "
+        "settings first, or verify you selected the right company."
+    ),
+    "velg hvilken registrert bankkonto CSV-filen gjelder før du importerer": (
+        "Choose which registered bank account the CSV file belongs to before importing."
+    ),
+    (
+        "CSV-filen har ingen saldokolonne. Bevegelsene importeres som vanlig, men utgående "
+        "banksaldo kontrolleres ikke i Avstemming før du importerer en kontoutskrift med saldo "
+        "eller kobler banken med PSD2."
+    ): (
+        "This CSV file has no balance column. Transactions will import normally, but the closing "
+        "bank balance will not be checked in Reconciliation until you import a statement with a "
+        "balance or connect your bank via PSD2."
+    ),
+    (
+        "Saldokolonnen i CSV-filen kunne ikke bekreftes rad for rad mot bevegelsene "
+        "(for eksempel fordi filen er filtrert eller har flere poster på samme dag i annen "
+        "rekkefølge). Bevegelsene importeres som vanlig, men saldoen lagres ikke som bekreftet "
+        "sluttbeholdning."
+    ): (
+        "The balance column in this CSV file could not be verified row by row against the "
+        "transactions (for example because the export was filtered or same-day rows were "
+        "reordered). Transactions will import normally, but the balance will not be stored as a "
+        "verified closing balance."
+    ),
+    (
+        "Noen rader i saldokolonnen manglet gyldig tall, så saldoen lagres ikke som bekreftet "
+        "sluttbeholdning."
+    ): (
+        "Some rows in the balance column lacked a valid number, so the balance will not be stored "
+        "as a verified closing balance."
+    ),
+    (
+        "Selskapet har ingen registrert bankkonto ennå. Legg til kontoen under Selskapet før du "
+        "importerer CSV-filen."
+    ): (
+        "This company has no registered bank account yet. Add the account under Company settings "
+        "before importing the CSV file."
+    ),
+    "Denne nøyaktige CSV-filen er importert fra før. Ingenting nytt vil bli lagret.": (
+        "This exact CSV file has already been imported. Nothing new will be saved."
+    ),
+    (
+        "Importerte CSV-kontoutskrifter mangler bekreftet sluttbeholdning. Importer en "
+        "camt.053-fil, en CSV-fil med saldokolonne eller koble banken med PSD2 for å dokumentere "
+        "banksaldoen."
+    ): (
+        "Imported CSV bank statements lack a verified closing balance. Import a camt.053 file, a "
+        "CSV with a balance column, or connect your bank via PSD2 to document the bank balance."
+    ),
+    (
+        "Last opp camt.053- eller CSV-kontoutskrift fra banken (eller koble banken med PSD2) for "
+        "å dokumentere banksaldoen."
+    ): (
+        "Upload a camt.053 or CSV bank statement from your bank (or connect your bank via PSD2) "
+        "to document the bank balance."
+    ),
+    "Ugyldig e-postadresse for fakturering.": "Invalid billing email address.",
+    "Automatisk bankkobling (PSD2) krever et aktivt betalt abonnement.": (
+        "Automatic PSD2 bank integration requires an active paid subscription."
+    ),
+    (
+        "Automatisk bankkobling (PSD2) krever et aktivt betalt abonnement og er ikke "
+        "inkludert i gratis prøveperiode. Oppgrader til et aktivt betalt abonnement "
+        "for å koble banken direkte, eller bruk camt.053- og CSV-kontoutskrifter, "
+        "OCR/camt.054 og pain.001-betalingsfiler gratis."
+    ): (
+        "Automatic PSD2 bank integration requires an active paid subscription and is not "
+        "included during a free trial. Upgrade to an active paid plan to connect your bank "
+        "directly, or continue using camt.053 and CSV bank statements, OCR/camt.054, and "
+        "pain.001 payment files for free."
+    ),
+    (
+        "Automatisk bankkobling (PSD2) krever et aktivt betalt abonnement fordi hver "
+        "tilkoblet bedrift medfører løpende kostnad hos bankleverandøren. På gratisplanen "
+        "kan du fortsatt importere camt.053- og CSV-kontoutskrifter, OCR/camt.054 og "
+        "eksportere ISO 20022 pain.001-betalingsfiler helt gratis."
+    ): (
+        "Automatic PSD2 bank integration requires an active paid subscription because each "
+        "connected company incurs an ongoing fee from the banking provider. On the free plan "
+        "you can still import camt.053 and CSV bank statements, OCR/camt.054, and export "
+        "ISO 20022 pain.001 payment files completely free."
+    ),
+    (
+        "Automatisk bankkobling (PSD2) krever et aktivt betalt abonnement og er ikke "
+        "inkludert i gratis prøveperiode. Oppgrader til et aktivt betalt abonnement "
+        "for å koble banken direkte, eller bruk camt.053-kontoutskrifter, OCR/camt.054 "
+        "og pain.001-betalingsfiler gratis."
+    ): (
+        "Automatic PSD2 bank integration requires an active paid subscription and is not "
+        "included during a free trial. Upgrade to an active paid plan to connect your bank "
+        "directly, or continue using camt.053 bank statements, OCR/camt.054, and pain.001 "
+        "payment files for free."
+    ),
+    (
+        "Automatisk bankkobling (PSD2) krever et aktivt betalt abonnement fordi hver "
+        "tilkoblet bedrift medfører løpende kostnad hos bankleverandøren. På gratisplanen "
+        "kan du fortsatt importere camt.053-kontoutskrifter, OCR/camt.054 og eksportere "
+        "ISO 20022 pain.001-betalingsfiler helt gratis."
+    ): (
+        "Automatic PSD2 bank integration requires an active paid subscription because each "
+        "connected company incurs an ongoing fee from the banking provider. On the free plan "
+        "you can still import camt.053 bank statements, OCR/camt.054, and export ISO 20022 "
+        "pain.001 payment files completely free."
+    ),
     # HTTPException details from API routes
     "innloggingen kunne ikke starte. Det er en feil hos oss, ikke hos deg.": (
         "Could not start sign-in. This is an error on our end, not yours."
@@ -346,11 +1281,26 @@ _EXACT_EN: dict[str, str] = {
     ),
     "kalenderlenken er ugyldig eller deaktivert": "The calendar link is invalid or disabled.",
     "finner ikke dokumentet": "Document not found.",
+    "ugyldig sha256-verdi (forventet 64 heksadesimale tegn)": (
+        "Invalid sha256 value (expected 64 hexadecimal characters)."
+    ),
+    "finner ikke dokumentet i dokumentarkivet": "Document not found in the document archive.",
+    "tittelen kan ikke være tom": "The title cannot be empty.",
     "innsending av mva-melding er ikke satt opp på denne installasjonen": (
         "VAT return submission is not configured in this deployment."
     ),
     "Skatteetatens kontroll av mva-meldingen svarte ikke. Prøv igjen om litt.": (
         "Skatteetaten's VAT return validation did not respond. Please try again shortly."
+    ),
+    "bekreft at du har gjennomgått mva-meldingen før kontroll og innsending": (
+        "Confirm that you have reviewed the VAT return before validation and submission."
+    ),
+    (
+        "regnskapet for terminen er endret siden beløpet ble vist; "
+        "last inn terminen på nytt og kontroller tallene før innsending"
+    ): (
+        "The ledger for this period has changed since the amount was shown; "
+        "reload the period and review the figures before submitting."
     ),
     "MCP-endepunktet krever Authorization: Bearer myntos_at_…": (
         "The MCP endpoint requires Authorization: Bearer myntos_at_…"
@@ -481,6 +1431,29 @@ _EXACT_EN: dict[str, str] = {
         "client_id, code, redirect_uri, and code_verifier are required for authorization_code."
     ),
     "refresh_token mangler": "Missing refresh_token.",
+    "grant_type mangler": "Missing grant_type.",
+    "støttede grant_types er authorization_code og refresh_token": (
+        "Supported grant_types are authorization_code and refresh_token."
+    ),
+    'bare response_types=["code"] støttes': 'Only response_types=["code"] is supported.',
+    (
+        "Myntos støtter bare offentlige OAuth 2.1 + PKCE-klienter (token_endpoint_auth_method=none)"
+    ): ("Myntos only supports public OAuth 2.1 + PKCE clients (token_endpoint_auth_method=none)."),
+    "forespørselen må være et gyldig JSON-objekt": "The request must be a valid JSON object.",
+    "ugyldig UTF-8 i token-forespørselen": "Invalid UTF-8 in the token request.",
+    "token-forespørselen må sendes som form-urlencoded eller JSON": (
+        "The token request must be sent as application/x-www-form-urlencoded or JSON."
+    ),
+    "ugyldige parametere i token-forespørselen": "Invalid parameters in the token request.",
+    "ugyldig resource-parameter: peker ikke mot denne Myntos MCP-serveren": (
+        "Invalid resource parameter: does not match this Myntos MCP server."
+    ),
+    ("for mange OAuth-klientregistreringer fra denne tilkoblingen. Vent litt og prøv igjen."): (
+        "Too many OAuth client registrations from this connection. Please wait and try again."
+    ),
+    "MCP-endepunktet bruker POST med JSON-RPC 2.0 og tilbyr ikke GET-SSE-strøm.": (
+        "The MCP endpoint uses POST with JSON-RPC 2.0 and does not offer a GET SSE stream."
+    ),
     (
         "nøkler for KI-agenter og API er ikke slått på for dette selskapet. "
         "Slå på API-tilgang under Innstillinger for selskapet → Tilgang først."
@@ -534,10 +1507,792 @@ _EXACT_EN: dict[str, str] = {
     "Microsoft Graph returnerte en feil ved oppslag i postboksen.": (
         "Microsoft Graph returned an error while checking the mailbox."
     ),
+    "lånet er avsluttet og kan ikke endres": "The loan is closed and cannot be edited.",
+    "kan ikke endre gjeldskonto når lånet har aktive bokførte hendelser": (
+        "Cannot change the liability account while the loan has active posted events."
+    ),
+    ("kan ikke endre hovedstol når utbetalingen er bokført. Reverser utbetalingen først"): (
+        "Cannot change principal after drawdown has been posted. Reverse the drawdown first."
+    ),
+    (
+        "kan ikke slette et lån som har aktive bokførte hendelser. "
+        "Reverser hendelsene først, eller slett lånet med reversering og begrunnelse"
+    ): (
+        "Cannot delete a loan with active posted events. "
+        "Reverse the events first, or delete the loan with reversal and a written reason."
+    ),
+    "lånet har ingen aktive bokførte hendelser å reversere. Slett lånet direkte i stedet": (
+        "The loan has no active posted events to reverse. Delete the loan directly instead."
+    ),
+    "første forfallsdato kan ikke være før startdatoen": (
+        "First due date cannot be earlier than the start date."
+    ),
+    "fleksible lån har ingen fast nedbetalingsplan": (
+        "Flexible loans do not have a fixed amortisation schedule."
+    ),
+    "løpetid (måneder) må oppgis for lån med nedbetalingsplan": (
+        "Term (months) is required for loans with an amortisation schedule."
+    ),
+    "første forfallsdato må oppgis for lån med nedbetalingsplan": (
+        "First due date is required for loans with an amortisation schedule."
+    ),
+    "rentekonto må oppgis": "Interest account must be specified.",
+    "lånet har opprinnelig hovedstol 0,00 kr. Bruk utvidelse av lån i stedet": (
+        "The loan has an initial principal of 0.00 NOK. Use loan expansion instead."
+    ),
+    "lånet er avsluttet og kan ikke utvides": "The loan is closed and cannot be expanded.",
+    "lånet er avsluttet og kan ikke bokføre renter eller gebyr": (
+        "The loan is closed and cannot post interest or fees."
+    ),
+    "summen av renter og gebyr må være større enn null": (
+        "The sum of interest and fees must be greater than zero."
+    ),
+    (
+        "påløpt rente mot konto 2960 kan ikke kombineres med gebyr. "
+        "Før gebyret som betaling eller lagt til lånet"
+    ): (
+        "Accrued interest against account 2960 cannot be combined with fees. "
+        "Post the fee as a bank payment or added to the loan."
+    ),
+    (
+        "kan ikke reversere utvidelsen eller kapitaliserte renter før avdrag som "
+        "dekker beløpet er reversert"
+    ): (
+        "Cannot reverse the loan expansion or capitalised interest before "
+        "repayments covering the amount are reversed."
+    ),
+    "Returadresse (redirect_url) må oppgis for selskapsgodkjenning.": (
+        "A redirect URL (redirect_url) is required for company onboarding."
+    ),
+    "Støttede land for bankintegrasjon er NO, SE og DK.": (
+        "Supported countries for bank integration are NO, SE, and DK."
+    ),
+    ("Selskapet må først ha fullført selskapsgodkjenning før utenlandsbetalinger kan aktiveres."): (
+        "The company must complete company approval before international payments can be enabled."
+    ),
+    (
+        "Selskapet er registrert med kun kontoinformasjon (AIS). "
+        "Oppgrader til full bankintegrasjon før utenlandsbetalinger kan aktiveres."
+    ): (
+        "The company is registered for account information only (AIS). "
+        "Upgrade to full bank integration before enabling international payments."
+    ),
+    (
+        "Selskapet bruker «Kun kontoinformasjon (AIS)» (kun lesetilgang). "
+        "Aktiver direkte betalinger under Innstillinger → Tilkoblinger → "
+        "Bankintegrasjon for å sende direkte bankbetalinger."
+    ): (
+        "The company uses 'Account information only (AIS)' (read-only). "
+        "Enable direct payments under Settings -> Connections -> "
+        "Bank integration to send direct bank payments."
+    ),
+    (
+        "Selskapet har allerede full bankintegrasjon (kontoinformasjon og direkte "
+        "betalinger). Avslutt bankintegrasjonen først hvis du vil registrere på nytt "
+        "med kun kontoinformasjon."
+    ): (
+        "This company already has full bank integration (account information and direct "
+        "payments). Cancel the bank integration first if you want to re-register with "
+        "account information only."
+    ),
+    (
+        "Selskapet har allerede en pågående selskapsgodkjenning hos ZTL. "
+        "Fullfør den eller avbryt den først."
+    ): (
+        "This company already has an active company approval at ZTL. Finish it or cancel it first."
+    ),
+    (
+        "Dette organisasjonsnummeret finnes allerede i ZTLs onboarding-register "
+        "(for eksempel fra en tidligere påbegynt eller avbrutt selskapsgodkjenning). "
+        "Fullfør selskapsgodkjenningen hos ZTL for å koble til banken, eller kontakt "
+        "kontakt@myntos.no for hjelp."
+    ): (
+        "This organisation number already exists in ZTL's onboarding registry "
+        "(for example from an earlier started or cancelled company approval). "
+        "Complete company approval at ZTL to connect your bank, or contact "
+        "kontakt@myntos.no for help."
+    ),
+    (
+        "DNB Bedrift krever din 7-tegns bruker-ID (2 bokstaver og 5 siffer, "
+        "f.eks. TB12345 eller TX12345), ikke fødselsnummer. Du finner den i "
+        "DNB Nettbank Bedrift under navnet ditt."
+    ): (
+        "DNB Business requires your 7-character corporate user ID (2 letters and 5 digits, "
+        "e.g. TB12345 or TX12345), not your national ID number. You can find it in "
+        "DNB Nettbank Bedrift under your name."
+    ),
+    ("Ugyldig bruker-ID for valgt bank. Kontroller at bruker-ID-en stemmer med bankens format."): (
+        "Invalid user ID for the selected bank. Check that the user ID matches the bank's format."
+    ),
+    (
+        "Privatkonto (PRIVATE) støttes ikke for denne selskapsformen eller banken. "
+        "Velg «Bedriftskonto (BUSINESS)»."
+    ): (
+        "Private accounts (PRIVATE) are not supported for this company type or bank. "
+        "Choose 'Business account (BUSINESS)'."
+    ),
+    ("Ugyldig organisasjonsnummer for valgt bank. Kontroller at organisasjonsnummeret stemmer."): (
+        "Invalid organisation number for the selected bank. Check that the org. number matches."
+    ),
+    (
+        "Banken fant ingen konto for oppgitt bruker-ID og organisasjonsnummer. "
+        "Kontroller bruker-ID i banken og eventuelt valg av bankgren."
+    ): (
+        "The bank found no account for the given user ID and organisation number. "
+        "Check the bank user ID and bank branch selection if applicable."
+    ),
+    (
+        "Bankens innlogging er midlertidig opptatt "
+        "(ofte fordi en annen godkjenning allerede pågår). "
+        "Vent et øyeblikk og prøv igjen."
+    ): (
+        "Bank authentication is temporarily unavailable (often because another approval is already "
+        "in progress). Wait a moment and try again."
+    ),
+    (
+        "Bankens daglige grense for automatiske oppdateringer uten innlogget bruker "
+        "(PSD2, maks 4 per døgn) er nådd. Prøv igjen fra nettleseren din, eller vent til "
+        "neste døgn."
+    ): (
+        "The bank's daily limit for automatic updates without a signed-in user "
+        "(PSD2, max 4 per 24 hours) has been reached. Try again from your browser, "
+        "or wait until the next day."
+    ),
+    # Cash-flow spreadsheet import row statuses & validation messages
+    "klar for bokføring": "ready to post",
+    "mulig duplikat av allerede bokført betaling": (
+        "possible duplicate of an already-posted payment"
+    ),
+    (
+        "høy mva: overstiger vanlig sats for beløpet, avgiftsfritt fradrag føres på egen linje. "
+        "Sjekk mot fakturaen"
+    ): (
+        "high VAT: exceeds the standard rate for the amount; the VAT-free deduction is booked "
+        "on a separate line. Check against the invoice"
+    ),
+    "øresavrunding, justeres automatisk uten mva": (
+        "rounding difference, adjusted automatically without VAT"
+    ),
+    "delvis mva, splittes automatisk i to linjer": (
+        "partial VAT, split automatically into two lines"
+    ),
+    "Excel-filen inneholder ingen ark": "The Excel file contains no sheets.",
+    "Filen er tom": "The file is empty.",
+    "Filen inneholder ingen betalingsrader under kolonneoverskriftene": (
+        "The file contains no payment rows below the column headers."
+    ),
+    (
+        "Fant ikke kolonneoverskriftene (Dato, Retning, Kategori, Beløp inkl. mva). "
+        "Bruk importmalen uten å endre kolonneoverskriftene i rad 3."
+    ): (
+        "Could not find the column headers (Date, Direction, Category, Amount incl. VAT). "
+        "Use the import template without changing the column headers in row 3."
+    ),
+    # Open Banking / ZTL FX warnings, timing notes, and failure messages
+    (
+        "Nettleserens User-Agent mangler. "
+        "Denne bankoperasjonen må utføres fra en aktiv brukersesjon."
+    ): (
+        "The browser User-Agent header is missing. "
+        "This bank operation must be performed from an active user session."
+    ),
+    "Forfallsdato for utenlandsbetaling kan ikke ligge tilbake i tid.": (
+        "Due date for a cross-border payment cannot be in the past."
+    ),
+    (
+        "Internasjonal betalingstjeneste er stengt i helgen "
+        "(fredag kl. 23:00 til mandag kl. 08:00). Prøv igjen fra mandag kl. 08:00."
+    ): (
+        "International payments are closed over the weekend "
+        "(Friday 23:00 to Monday 08:00 Oslo time). Try again from Monday at 08:00."
+    ),
+    (
+        "Internasjonal betalingstjeneste er stengt i helgen "
+        "(fredag kl. 23:00 til mandag kl. 08:00)."
+    ): (
+        "International payments are closed over the weekend "
+        "(Friday 23:00 to Monday 08:00 Oslo time)."
+    ),
+    "SPOT-betaling som opprettes fredag etter kl. 16:00 blir utført førstkommende mandag.": (
+        "SPOT payments created on Friday after 16:00 (Oslo time) are executed on the "
+        "following Monday."
+    ),
+    (
+        "Dette er en terminbetaling (FWD) med bindende valutakursavtale. "
+        "Kansellering etter godkjenning vil medføre kanselleringsgebyr."
+    ): (
+        "This is a forward (FWD) payment with a binding foreign-exchange contract. "
+        "Cancelling after approval will incur a cancellation fee."
+    ),
+    (
+        "Ved godkjenning av utenlandsbetaling med valutaveksling inngår du en bindende "
+        "valutakursavtale. Kansellering kan medføre kanselleringsgebyr."
+    ): (
+        "By approving a cross-border payment with currency conversion, you enter a binding "
+        "foreign-exchange contract. Cancellation may incur a cancellation fee."
+    ),
+    (
+        "Forfallsdato for lønn kan ikke ligge tilbake i tid. "
+        "Velg i dag eller en fremtidig virkedag."
+    ): ("Payroll due date cannot be in the past. Choose today or a future business day."),
+    (
+        "Fristen for lønnsutbetaling med utbetaling i dag var kl. 11:00. "
+        "Sett forfallsdato til neste virkedag og prøv igjen."
+    ): (
+        "The cutoff for same-day salary payout was 11:00 (Oslo time). "
+        "Set the due date to the next business day and try again."
+    ),
+    "Lønn godkjent før kl. 11:00 utbetales normalt til ansattkonto ca. kl. 15:30 i dag.": (
+        "Payroll approved before 11:00 is normally credited to employee accounts "
+        "around 15:30 today."
+    ),
+    (
+        "Lønn opprettet før kl. 23:59 med forfall i morgen krediteres normalt "
+        "ansattkonto mellom kl. 09:30 og 10:00."
+    ): (
+        "Payroll created before 23:59 with due date tomorrow is normally credited to employee "
+        "accounts between 09:30 and 10:00."
+    ),
+    (
+        "Norske og utenlandske lønnsutbetalinger må signeres separat "
+        "med to egne BankID-godkjenninger."
+    ): (
+        "Norwegian and international salary payouts must be signed separately "
+        "with two BankID approvals."
+    ),
+    (
+        "Lønnsutbetaling og forskuddstrekk til Skatteetaten må godkjennes i to separate "
+        "BankID-signeringer."
+    ): (
+        "Salary payout and withholding tax (forskuddstrekk) to Skatteetaten must be approved "
+        "in two separate BankID signings."
+    ),
+    "Oppgi minst en betalingslinje.": "Provide at least one payment line.",
+    "Oppgi enten KID eller betalingsmelding, ikke begge deler samtidig.": (
+        "Provide either a KID reference or a payment message, not both."
+    ),
+    "Organisasjonsnummer kan ikke overstyres i produksjon.": (
+        "Organisation number cannot be overridden in production."
+    ),
+    "Test-organisasjonsnummer må bestå av 8 til 12 sifre.": (
+        "Test organisation number must consist of 8 to 12 digits."
+    ),
+    (
+        "Selskapet mangler organisasjonsnummer. "
+        "Registrer organisasjonsnummer under Selskapet først."
+    ): (
+        "The company has no organisation number. "
+        "Register an organisation number under Company settings first."
+    ),
+    "Mottakers kontonummer mangler. Oppgi et gyldig kontonummer eller IBAN.": (
+        "Recipient account number is missing. Provide a valid bank account number or IBAN."
+    ),
+    "Kontonummeret er ugyldig eller støttes ikke av banken.": (
+        "The bank account number is invalid or not supported by the bank."
+    ),
+    "Ugyldig norsk kontonummer (BBAN). Kontroller at alle 11 sifre stemmer.": (
+        "Invalid Norwegian bank account number (BBAN). Check that all 11 digits are correct."
+    ),
+    "Ugyldig IBAN-kontonummer. Kontroller landkode og kontrollsifre.": (
+        "Invalid IBAN account number. Check the country code and check digits."
+    ),
+    "Ugyldig BIC/SWIFT-kode for banken.": "Invalid BIC/SWIFT code for the bank.",
+    "Forfallsdato kan ikke ligge tilbake i tid eller være ugyldig.": (
+        "Due date cannot be in the past or invalid."
+    ),
+    "KID-nummeret ble avvist av banken. Kontroller at mottakerkontoen har OCR-avtale.": (
+        "The KID reference was rejected by the bank. Check that the recipient account has an "
+        "OCR agreement."
+    ),
+    "KID/OCR-referansen er ugyldig eller mottakerkontoen mangler OCR-avtale.": (
+        "The KID/OCR reference is invalid or the recipient account lacks an OCR agreement."
+    ),
+    "Mottakerkontoen har ikke OCR-avtale for KID. Bruk vanlig melding i stedet.": (
+        "The recipient account does not have an OCR agreement for KID. Use a regular payment "
+        "message instead."
+    ),
+    (
+        "ugyldig KID-format. Velg «dato_faktura» (dato + fakturanummer), "
+        "«aar_faktura» (år + fakturanummer), «faktura» (kun fakturanummer) "
+        "eller «unik» (unik KID uten mønster)"
+    ): (
+        "invalid KID format. Choose 'dato_faktura' (date + invoice number), "
+        "'aar_faktura' (year + invoice number), 'faktura' (invoice number only), "
+        "or 'unik' (unique KID without pattern)"
+    ),
+    "ugyldig kontrollsiffermetode for KID. Velg «mod10» eller «mod11»": (
+        "invalid KID check-digit scheme. Choose 'mod10' or 'mod11'"
+    ),
+    "KID-lengde må være et heltall mellom 4 og 25 siffer": (
+        "KID length must be a whole number between 4 and 25 digits"
+    ),
+    (
+        "KID-lengde for dato + fakturanummer må være mellom 10 og 25 siffer. "
+        "Velg formatet «År + fakturanummer» eller «Kun fakturanummer» for kortere KID"
+    ): (
+        "KID length for date + invoice number must be between 10 and 25 digits. "
+        "Choose 'Year + invoice number' or 'Invoice number only' for a shorter KID"
+    ),
+    (
+        "KID-lengde for år + fakturanummer må være mellom 6 og 25 siffer. "
+        "Velg formatet «Kun fakturanummer» for kortere KID"
+    ): (
+        "KID length for year + invoice number must be between 6 and 25 digits. "
+        "Choose 'Invoice number only' for a shorter KID"
+    ),
+    (
+        "KID-lengde for unik KID uten mønster må være mellom 8 og 25 siffer. "
+        "Velg formatet «Kun fakturanummer» for kortere KID"
+    ): (
+        "KID length for unique non-pattern KID must be between 8 and 25 digits. "
+        "Choose 'Invoice number only' for a shorter KID"
+    ),
+    "KID-lengde må være mellom 4 og 25 siffer": ("KID length must be between 4 and 25 digits"),
+    "Selskapet er allerede onboardet hos ZTL.": "This company is already onboarded with ZTL.",
+    "Selskapet er deaktivert hos ZTL. Kontakt ZTL support for å åpne det igjen.": (
+        "This company is disabled at ZTL. Contact ZTL support to re-enable it."
+    ),
+    (
+        "Utenlandsbetalinger er ikke aktivert for dette selskapet hos ZTL ennå. "
+        "Start aktivering av utenlandsbetalinger først."
+    ): (
+        "International payments are not enabled for this company at ZTL yet. "
+        "Start international payments activation first."
+    ),
+    "Banksamtykket har utløpt. Opprett et nytt samtykke med BankID.": (
+        "The bank consent has expired. Create a new consent with BankID."
+    ),
+    "Banksamtykket er tilbakekalt. Opprett et nytt samtykke med BankID.": (
+        "The bank consent has been revoked. Create a new consent with BankID."
+    ),
+    "Banksamtykket er ikke gyldig for denne operasjonen. Forny samtykket med BankID.": (
+        "The bank consent is not valid for this operation. Renew the consent with BankID."
+    ),
+    "Det er ikke tilstrekkelig dekning på kontoen for denne betalingen.": (
+        "Insufficient funds in the account for this payment."
+    ),
+    "Valutamarkedet er stengt i helgen. Prøv igjen fra mandag kl. 08:00.": (
+        "The foreign exchange market is closed over the weekend. Try again from Monday at 08:00."
+    ),
+    "Valutakursen har utløpt. Hent en ny valutakurs før du godkjenner betalingen.": (
+        "The exchange rate quote has expired. Refresh the quote before approving the payment."
+    ),
+    # Direct JSONResponse 422/502 error details
+    "asynkron validering feilet hos Skatteetaten": (
+        "Asynchronous validation failed at Skatteetaten."
+    ),
+    # MVA registration / submission & A-melding / A07 / payroll warnings
+    (
+        "Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret. "
+        "Et selskap som ikke er registrert, sender ikke ordinær mva-melding "
+        "(velg omvendt avgiftsplikt for kjøp av fjernleverbare tjenester fra utlandet)."
+    ): (
+        "This company is not marked as registered in the Norwegian VAT Register. "
+        "An unregistered company does not submit an ordinary VAT return "
+        "(choose reverse charge for remote services purchased from abroad)."
+    ),
+    "Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret for denne terminen.": (
+        "This company is not marked as registered in the Norwegian VAT Register for this period."
+    ),
+    "Klarte ikke å hente tilgangstoken fra Maskinporten for a-melding.": (
+        "Could not obtain an access token from Maskinporten for A-melding."
+    ),
+    (
+        "PDF-importen registrerer bekreftede måneder og sumtall til avstemming. "
+        "For å importere ansatte og arbeidsforhold-ID automatisk, bruk "
+        "«Hent direkte fra Skatteetaten (A07)» eller last opp A07 som JSON eller XML."
+    ): (
+        "PDF import records confirmed months and totals for reconciliation. "
+        "To import employees and employment IDs automatically, use "
+        "'Fetch directly from Skatteetaten (A07)' or upload A07 as JSON or XML."
+    ),
+    (
+        "A07-rapporten inneholder ingen inntektsmottakere. Kontroller at rapporten er "
+        "bestilt med inntektsmottakere inkludert."
+    ): (
+        "The A07 report contains no income recipients. Check that the report was ordered "
+        "with income recipients included."
+    ),
+    (
+        "Virksomhetsnummer (underenhet) mangler i lønnsinnstillingene. Det kreves før "
+        "a-meldingen kan sendes til Skatteetaten."
+    ): (
+        "Sub-entity organisation number (virksomhetsnummer) is missing in payroll settings. "
+        "It is required before A-melding can be submitted to Skatteetaten."
+    ),
+    # Sales invoice VAT exemption reasons & date-change warnings
+    "Avgiftsfritt salg, jf. merverdiavgiftsloven kapittel 6.": (
+        "Zero-rated supply, cf. Norwegian VAT Act Chapter 6."
+    ),
+    "Omsetningen er unntatt fra merverdiavgiftsloven, jf. lovens kapittel 3.": (
+        "Supply exempt from the Norwegian VAT Act, cf. Chapter 3."
+    ),
+    "Utførsel av varer og tjenester, jf. merverdiavgiftsloven §§ 6-21 og 6-22.": (
+        "Export of goods and services, cf. Norwegian VAT Act §§ 6-21 and 6-22."
+    ),
+    "Selger er ikke registrert i Merverdiavgiftsregisteret.": (
+        "Seller is not registered in the Norwegian VAT Register."
+    ),
+    "Omvendt avgiftsplikt \u2013 Merverdiavgift ikke beregnet": (
+        "Reverse charge \u2013 VAT not calculated"
+    ),
+    (
+        "et nytt salgsdokument skal som hovedregel dateres på utstedelsesdatoen "
+        "(bokføringsforskriften § 5-1-3). Tilbakedatering er bare lov innen de "
+        "første 15 virkedagene i måneden, og da til siste dato i forrige måned "
+        "dersom leveringen skjedde før månedsskiftet. Ble fakturaen opprinnelig "
+        "utstedt i et annet program på denne datoen, bør den i stedet bokføres med "
+        "originalfakturaen som bilag under Betalinger eller Hent regnskap"
+    ): (
+        "A new sales document must generally be dated on its issue date "
+        "(Bookkeeping Regulation § 5-1-3). Backdating is only permitted within the "
+        "first 15 business days of the month, and only to the last day of the previous month "
+        "if delivery took place before month-end. If the invoice was originally issued in "
+        "another program on this date, book it with the original invoice as voucher under "
+        "Payments or Import books instead."
+    ),
+    (
+        "finner ingen åpen periode å overføre eksisterende innbetalinger i. "
+        "Lås opp perioden under Periodelås først"
+    ): (
+        "No open period found to transfer existing payments into. "
+        "Unlock the period under Period lock first."
+    ),
+    # Common manual voucher / opening balance findings
+    "det manuelle bilaget kan ikke føres slik det er. Se funnene": (
+        "The manual voucher cannot be posted as entered. See the findings."
+    ),
+    "Bilaget mangler tekst. Skriv kort hva det er, som «Avskrivning 2026».": (
+        "The voucher is missing a description. Write briefly what it is, such as "
+        "'Depreciation 2026'."
+    ),
+    (
+        "Skriv hvorfor bilaget føres. Et bilag uten kvittering eller faktura skal "
+        "dokumenteres med årsaken til føringen (bokføringsforskriften § 5-12), og for et "
+        "anslag også hvordan det er beregnet (§ 6-4)."
+    ): (
+        "Explain why this voucher is being posted. A voucher without a receipt or invoice "
+        "must document the reason for the entry (Bookkeeping Regulation § 5-12), and for "
+        "an estimate also how it was calculated (§ 6-4)."
+    ),
+    (
+        "Skriv hvorfor bilaget reverseres. En retting skal dokumenteres med årsaken "
+        "(bokføringsforskriften § 5-12)."
+    ): (
+        "Explain why the voucher is being reversed. A correction must document the reason "
+        "(Bookkeeping Regulation § 5-12)."
+    ),
+    "Et bilag har minst to linjer: noe i debet og noe i kredit.": (
+        "A voucher must have at least two lines: debit and credit."
+    ),
+    "Inngående balanse har ingen linjer.": "The opening balance has no lines.",
+    # Tolletaten (Altinn 3 Correspondence API)
+    "tolldeklarasjonsfilen gjelder et annet organisasjonsnummer enn dette selskapet": (
+        "This customs declaration file belongs to a different organisation number than "
+        "this company."
+    ),
+    "ZIP-filen inneholder ugyldig filsti": "The ZIP archive contains an invalid file path.",
+    "ZIP-filen er skadet eller ugyldig": "The ZIP archive is corrupted or invalid.",
+    "Passordbeskyttede ZIP-filer støttes ikke": (
+        "Password-protected ZIP archives are not supported."
+    ),
+    "Nøstede ZIP-arkiver støttes ikke": "Nested ZIP archives are not supported.",
+    "En fil i ZIP-arkivet er for stor (maks 10 MB)": (
+        "A file inside the ZIP archive is too large (max 10 MB)."
+    ),
+    "ZIP-arkivet er for stort utpakket (maks 20 MB)": (
+        "The extracted ZIP archive is too large (max 20 MB)."
+    ),
+    "ZIP-filen inneholder ingen XML- eller CSV-filer": (
+        "The ZIP archive does not contain any XML or CSV files."
+    ),
+    "ugyldig år for henting av tolldeklarasjoner": (
+        "Invalid year for fetching customs declarations."
+    ),
+    "tidsrommet kan ikke overstige 366 dager per henting": (
+        "The date range cannot exceed 366 days per pull."
+    ),
+    (
+        "Altinn avviste tilgangen til Tolletatens deklarasjonsoversikt. "
+        "Kontroller at systembrukeren har godkjent ressursen deklarasjonsoversikt-altinn3."
+    ): (
+        "Altinn refused access to Norwegian Customs' declaration summary. "
+        "Verify that the system user has approved the resource deklarasjonsoversikt-altinn3."
+    ),
+    "Klarte ikke å hente deklarasjonsoversikt fra Altinn og Tolletaten akkurat nå.": (
+        "Could not fetch the declaration summary from Altinn and Norwegian Customs right now."
+    ),
+    (
+        "Klarte ikke å hente tilgang fra Maskinporten for Tolletaten. "
+        "Kontroller at systembrukeren er aktiv i Altinn."
+    ): (
+        "Could not obtain Maskinporten access for Norwegian Customs. "
+        "Verify that the system user is active in Altinn."
+    ),
+    "Klarte ikke å veksle token hos Altinn for henting fra Tolletaten.": (
+        "Could not exchange the token with Altinn for fetching from Norwegian Customs."
+    ),
+    "Ugyldig Altinn-referanse (UUID).": "Invalid Altinn reference (UUID).",
+    "Ugyldig organisasjonsnummer for Altinn-oppslag.": (
+        "Invalid organisation number for Altinn lookup."
+    ),
+    "Klarte ikke å nå Altinn Correspondence API.": (
+        "Could not reach the Altinn Correspondence API."
+    ),
+    "Uventet svar fra Altinn Correspondence API.": (
+        "Unexpected response from the Altinn Correspondence API."
+    ),
+    "Vedlegget fra Altinn er for stort (maks 10 MB).": (
+        "The attachment from Altinn is too large (max 10 MB)."
+    ),
+    # NAV LPS Inntektsmelding & Sykmelding
+    "NAV-integrasjonen (Maskinporten) er ikke konfigurert i denne installasjonen.": (
+        "The NAV integration (Maskinporten) is not configured in this deployment."
+    ),
+    (
+        "Selskapet mangler godkjent Altinn-systembruker med tilgang til NAV Inntektsmelding. "
+        "Opprett eller oppdater systembruker under Innstillinger for selskapet → Altinn-tilkobling."
+    ): (
+        "The company lacks an approved Altinn system user with access to NAV Inntektsmelding. "
+        "Create or update the system user under Company settings → Altinn connection."
+    ),
+    "Klarte ikke å hente tilgangstoken fra Maskinporten for NAV.": (
+        "Could not obtain a Maskinporten access token for NAV."
+    ),
+    "finner ikke NAV-forespørselen om inntektsmelding": (
+        "NAV income report request (forespørsel) not found."
+    ),
+    "finner ikke NAV-sykmeldingen": "NAV medical certificate (sykmelding) not found.",
+    "ugyldig NAV-tjeneste; velg sykepenger, foreldrepenger eller sif": (
+        "Invalid NAV service; choose sykepenger, foreldrepenger, or sif."
+    ),
+    "velg minst en NAV-tjeneste (sykepenger, foreldrepenger eller sif)": (
+        "Select at least one NAV service (sykepenger, foreldrepenger, or sif)."
+    ),
+    "til-dato kan ikke være før fra-dato": "To date cannot be earlier than from date.",
+    "sykmeldingen er allerede importert til fraværslisten": (
+        "This medical certificate has already been imported to the absence list."
+    ),
+    (
+        "sykmeldingen er ikke koblet til en ansatt i Myntos ennå; legg til den ansatte "
+        "under Lønn først eller oppgi employee_id"
+    ): (
+        "This medical certificate is not matched to an employee in Myntos yet; add the employee "
+        "under Payroll first or supply employee_id."
+    ),
+    (
+        "forespørselen er ikke koblet til en ansatt i Myntos ennå; legg til den ansatte "
+        "under Lønn først eller oppgi employee_id"
+    ): (
+        "This request is not matched to an employee in Myntos yet; add the employee under Payroll "
+        "first or supply employee_id."
+    ),
+    "forespørselen mangler første fraværsdag; opprett utkastet manuelt med startdato": (
+        "This request is missing a first absence day; create the draft manually with a start date."
+    ),
+    "det finnes allerede et inntektsmeldingsutkast for denne NAV-forespørselen": (
+        "An income report draft already exists for this NAV request."
+    ),
+    (
+        "utkastet må være koblet til en NAV-forespørsel (nav_forespoersel_id) for å "
+        "hente A-inntekt fra NAV"
+    ): (
+        "The draft must be linked to a NAV request (nav_forespoersel_id) to fetch A-inntekt "
+        "figures from NAV."
+    ),
+    "aarsak_innsending må være «Ny» eller «Endring»": (
+        "aarsak_innsending must be «Ny» or «Endring»."
+    ),
+    (
+        "inntektsmeldingen er allerede sendt til NAV; oppgi aarsak_innsending='Endring' "
+        "for å sende en endringsmelding"
+    ): (
+        "This income report has already been sent to NAV; set aarsak_innsending='Endring' to "
+        "submit a revised report."
+    ),
+    "refusjonskrav for omsorgspenger uten NAV-forespørsel krever omsorgspenger_info": (
+        "Care benefit refund claims without a NAV request require omsorgspenger_info."
+    ),
+    (
+        "utkastet mangler kobling til en NAV-forespørsel (nav_forespoersel_id); "
+        "hent forespørsler fra NAV først"
+    ): (
+        "The draft is not linked to a NAV request (nav_forespoersel_id); fetch requests from "
+        "NAV first."
+    ),
+    "oppgi telefonnummer for kontaktperson (contact_phone) før innsending til NAV": (
+        "Enter a contact phone number (contact_phone) before submitting to NAV."
+    ),
+    "månedsinntekt må være større enn 0 kr før innsending til NAV": (
+        "Monthly income must be greater than 0 NOK before submitting to NAV."
+    ),
+    "NAV avviste inntektsmeldingen fordi den allerede er sendt inn (duplikat).": (
+        "NAV rejected the income report because it has already been submitted (duplicate)."
+    ),
+    "utkastet er ikke sendt til NAV ennå (mangler nav_innsending_id)": (
+        "The draft has not been submitted to NAV yet (missing nav_innsending_id)."
+    ),
+    "ugyldig UUID for NAV-forespørsels-ID": "Invalid UUID for NAV request ID.",
+    "ugyldig NAV-tjeneste for inntektsmelding": "Invalid NAV service for income report.",
+    "Uventet svar fra NAV (ugyldig JSON).": "Unexpected response from NAV (invalid JSON).",
+    "Uventet svar fra NAV ved henting av A-inntekt.": (
+        "Unexpected response from NAV when fetching A-inntekt."
+    ),
+    (
+        "NAV avviste tilgangen. Kontroller at Altinn-systembrukeren har tilgang til "
+        "riktig NAV-tjeneste."
+    ): (
+        "NAV refused access. Verify that the Altinn system user has access to the required "
+        "NAV service."
+    ),
+    "Klarte ikke å nå NAVs tjeneste for sykmeldinger.": (
+        "Could not reach NAV's medical certificate service."
+    ),
+    "Uventet svar fra NAV ved henting av sykmeldinger.": (
+        "Unexpected response from NAV when fetching medical certificates."
+    ),
+    "Sykmeldings-PDF fra NAV overstiger maksgrensen på 10 MB.": (
+        "The medical certificate PDF from NAV exceeds the 10 MB limit."
+    ),
+    "Klarte ikke å hente sykmeldings-PDF fra NAV.": (
+        "Could not fetch the medical certificate PDF from NAV."
+    ),
+    "NAV returnerte ikke en gyldig PDF-fil for sykmeldingen.": (
+        "NAV did not return a valid PDF file for the medical certificate."
+    ),
+    "Klarte ikke å nå NAVs tjeneste for inntektsmeldingsforespørsler (sykepenger).": (
+        "Could not reach NAV's sickness benefit income report request service."
+    ),
+    "Uventet svar fra NAV ved henting av forespørsler (sykepenger).": (
+        "Unexpected response from NAV when fetching sickness benefit requests."
+    ),
+    "Klarte ikke å hente A-inntekt-grunnlag fra NAV (sykepenger).": (
+        "Could not fetch A-inntekt figures from NAV (sickness benefit)."
+    ),
+    "Klarte ikke å sende inntektsmelding til NAV (sykepenger).": (
+        "Could not submit the sickness benefit income report to NAV."
+    ),
+    "NAV returnerte ingen innsendings-ID for inntektsmeldingen.": (
+        "NAV did not return a submission ID for the income report."
+    ),
+    "Klarte ikke å hente status for inntektsmelding fra NAV (sykepenger).": (
+        "Could not fetch income report status from NAV (sickness benefit)."
+    ),
+    "Uventet svar fra NAV ved statussjekk for inntektsmelding.": (
+        "Unexpected response from NAV when checking income report status."
+    ),
+    "Klarte ikke å nå NAVs tjeneste for inntektsmeldingsforespørsler (foreldrepenger).": (
+        "Could not reach NAV's parental benefit income report request service."
+    ),
+    "Uventet svar fra NAV ved henting av forespørsler (foreldrepenger).": (
+        "Unexpected response from NAV when fetching parental benefit requests."
+    ),
+    "Klarte ikke å hente A-inntekt-grunnlag fra NAV (foreldrepenger).": (
+        "Could not fetch A-inntekt figures from NAV (parental benefit)."
+    ),
+    "Klarte ikke å sende inntektsmelding til NAV (foreldrepenger).": (
+        "Could not submit the parental benefit income report to NAV."
+    ),
+    "Uventet svar fra NAV ved innsending av inntektsmelding (foreldrepenger).": (
+        "Unexpected response from NAV when submitting the parental benefit income report."
+    ),
+    "NAV returnerte ingen inntektsmeldings-ID (foreldrepenger).": (
+        "NAV did not return an income report ID (parental benefit)."
+    ),
+    "Klarte ikke å hente status for inntektsmelding fra NAV (foreldrepenger).": (
+        "Could not fetch income report status from NAV (parental benefit)."
+    ),
+    "Uventet svar fra NAV ved statussjekk (foreldrepenger).": (
+        "Unexpected response from NAV when checking parental benefit status."
+    ),
+    "Klarte ikke å nå NAVs tjeneste for inntektsmeldingsforespørsler (sykdom i familien).": (
+        "Could not reach NAV's family illness income report request service."
+    ),
+    "Uventet svar fra NAV ved henting av forespørsler (sykdom i familien).": (
+        "Unexpected response from NAV when fetching family illness requests."
+    ),
+    "Klarte ikke å hente A-inntekt-grunnlag fra NAV (sykdom i familien).": (
+        "Could not fetch A-inntekt figures from NAV (family illness)."
+    ),
+    "Klarte ikke å sende inntektsmelding til NAV (sykdom i familien).": (
+        "Could not submit the family illness income report to NAV."
+    ),
+    "Klarte ikke å sende refusjonskrav for omsorgspenger til NAV.": (
+        "Could not submit the care benefit refund claim to NAV."
+    ),
+    "NAV returnerte ingen inntektsmeldings-ID (sykdom i familien).": (
+        "NAV did not return an income report ID (family illness)."
+    ),
+    "Klarte ikke å hente status for inntektsmelding fra NAV (sykdom i familien).": (
+        "Could not fetch income report status from NAV (family illness)."
+    ),
+    "Uventet svar fra NAV ved statussjekk (sykdom i familien).": (
+        "Unexpected response from NAV when checking family illness status."
+    ),
 }
 
 # Pattern-based translations that preserve dynamic values (numbers, emails, scopes, dates).
 _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"^Debet (\S+) og kredit (\S+) går ikke i null \(differanse (\S+)\)\.?$"),
+        r"Debit \1 and credit \2 do not balance (difference \3).",
+    ),
+    (
+        re.compile(
+            r"^Debet (\S+) og kredit (\S+) går ikke i null \(differanse (\S+)\)\. "
+            r"Inngående balanse må balansere: eiendeler \(1000-1999, f\.eks\. bank 1920\) "
+            r"føres i debet, mens egenkapital \(f\.eks\. 2000/2050\) og gjeld \(2000-2999\) "
+            r"føres i kredit\.$"
+        ),
+        r"Debit \1 and credit \2 do not balance (difference \3). An opening balance must "
+        r"balance: assets (1000-1999, e.g. bank 1920) go on debit, while equity "
+        r"(e.g. 2000/2050) and liabilities (2000-2999) go on credit.",
+    ),
+    (
+        re.compile(
+            r"^Debet (\S+) og kredit (\S+) går ikke i null \(differanse (\S+)\)\. "
+            r"En (?:inngående )?balanse som ikke balanserer, er nesten alltid en konto "
+            r"som mangler eller står på feil side\.$"
+        ),
+        r"Debit \1 and credit \2 do not balance (difference \3). An opening balance that "
+        r"does not balance almost always has a missing account or an amount on the wrong side.",
+    ),
+    (
+        re.compile(r"^Begrunnelsen kan være høyst (\d+) tegn\.?$"),
+        r"The explanation can be at most \1 characters.",
+    ),
+    (
+        re.compile(r"^Et bilag kan ha høyst (\d+) linjer\.?$"),
+        r"A voucher can have at most \1 lines.",
+    ),
+    (
+        re.compile(r"^ZTL Payment avviste forespørselen ved (.+?): (.+)$"),
+        r"ZTL Payment rejected the request: \2",
+    ),
+    (
+        re.compile(r"^tittelen kan være maks (\d+) tegn$"),
+        r"The title can be at most \1 characters.",
+    ),
+    (
+        re.compile(
+            r"^konto (\S+) kan ikke brukes som rentekonto; bruk en aktiv finanskostnadskonto "
+            r"i 81xx-serien \(for eksempel 8150, 8159 eller 8130\)$"
+        ),
+        r"Account \1 cannot be used as an interest account; use an active financial expense "
+        r"account in the 81xx series (for example 8150, 8159, or 8130).",
+    ),
+    (
+        re.compile(
+            r"^kontoplanen har ingen rentekonto (\S+)\. Opprett kontoen under Kontoplan, "
+            r"eller bruk en standard rentekonto \(8150, 8159 eller 8130\)$"
+        ),
+        r"The chart of accounts has no interest account \1. Create the account under Chart of "
+        r"accounts, or use a standard interest account (8150, 8159, or 8130).",
+    ),
+    (
+        re.compile(r"^kontoplanen har ingen rentekonto (\S+)$"),
+        r"The chart of accounts has no interest account \1.",
+    ),
     (
         re.compile(r"^utbetalingsdato \(([^)]+)\) må ligge i lønnsperioden (\d{4}-\d{2})$"),
         r"Payday (\1) must fall within the payroll period \2.",
@@ -645,6 +2400,32 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
     ),
     (
+        re.compile(
+            r"^A-melding for (\d{4}-\d{2}) er allerede sendt og godkjent fra Myntos, og kan ikke "
+            r"merkes som sendt fra et annet program\.$"
+        ),
+        (
+            r"A-melding for \1 has already been submitted and accepted from Myntos, and cannot be "
+            r"marked as submitted from another program."
+        ),
+    ),
+    (
+        re.compile(
+            r"^A-melding for (\d{4}-\d{2}) er allerede merket som sendt fra et annet program\.$"
+        ),
+        r"A-melding for \1 is already marked as submitted from another program.",
+    ),
+    (
+        re.compile(
+            r"^A-melding for (\d{4}-\d{2}) er merket som sendt fra et annet program\. Angre "
+            r"merkingen først hvis du vil sende en erstatningsmelding fra Myntos\.$"
+        ),
+        (
+            r"A-melding for \1 is marked as submitted from another program. Withdraw the mark "
+            r"first if you want to submit a replacement A-melding from Myntos."
+        ),
+    ),
+    (
         re.compile(r"^nøkkelen har ikke tilgangen «([^»]+)»\..*$"),
         (
             r"This key does not have the '\1' scope. The user can create a new key with wider "
@@ -663,7 +2444,10 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Sign-in with \1 is not configured in this deployment.",
     ),
     (
-        re.compile(r"^Klarte ikke å hente skattemelding for (\d{4}) fra Skatteetaten: (.+)$"),
+        re.compile(
+            r"^Klarte ikke å hente skattemelding for (\d{4}) fra Skatteetaten: (.+)$",
+            re.DOTALL,
+        ),
         r"Could not fetch tax return for \1 from Skatteetaten: \2",
     ),
     (
@@ -687,8 +2471,12 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
     ),
     (
-        re.compile(r"^Passordet må være minst (\d+) tegn.*$"),
+        re.compile(r"^Passordet må være minst (\d+) tegn.*$", re.IGNORECASE),
         r"The password must be at least \1 characters long.",
+    ),
+    (
+        re.compile(r"^passordet kan ikke være lengre enn (\d+) tegn.*$", re.IGNORECASE),
+        r"The password cannot be longer than \1 characters.",
     ),
     (
         re.compile(
@@ -697,11 +2485,25 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         "An account with this email address already exists.",
     ),
     (
-        re.compile(r"^Perioden (\d{4}-\d{2}) er låst.*$"),
+        re.compile(r"^Perioden (\d{4}-\d{2}) er låst.*$", re.IGNORECASE),
         r"Period \1 is locked. Unlock the period under Period lock to make changes.",
     ),
     (
-        re.compile(r"^Regnskapsåret (\d{4}) er avsluttet.*$"),
+        re.compile(
+            r"^regnskapsåret (\d{4}) er avsluttet, så mva-oppgjør kan ikke bokføres der$",
+            re.IGNORECASE,
+        ),
+        (
+            r"Financial year \1 is closed, so VAT settlement vouchers cannot be posted there. "
+            r"Leave VAT settlement posting unchecked for closed years."
+        ),
+    ),
+    (
+        re.compile(r"^ingen terminer i (\d{4}) er avsluttet ennå$", re.IGNORECASE),
+        r"No VAT periods in \1 have ended yet.",
+    ),
+    (
+        re.compile(r"^Regnskapsåret (\d{4}) er avsluttet.*$", re.IGNORECASE),
         r"Financial year \1 is closed. Reopen the year under Year-end closing to make changes.",
     ),
     (
@@ -711,6 +2513,10 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(r"^Ugyldig organisasjonsnummer:?\s*(.*)$"),
         r"Invalid Norwegian organisation number (must be 9 digits passing mod-11 check): \1",
+    ),
+    (
+        re.compile(r"^mva-beløpet \(([^)]+) kr\) må være lavere enn totalbeløpet \(([^)]+) kr\)$"),
+        r"The VAT amount (\1 NOK) must be lower than the total amount (\2 NOK).",
     ),
     (
         re.compile(
@@ -747,6 +2553,92 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
     ),
     (
+        re.compile(r"^ugyldig dato (.+) \(bruk ÅÅÅÅ-MM-DD eller DD\.MM\.ÅÅÅÅ\)$"),
+        r"Invalid date \1 (use YYYY-MM-DD or DD.MM.YYYY).",
+    ),
+    (
+        re.compile(r"^ugyldig beløp (.+) \(må være et tall over 0 med høyst to desimaler\)$"),
+        r"Invalid amount \1 (must be greater than 0 with at most two decimals).",
+    ),
+    (
+        re.compile(r"^ugyldig nettobeløp (.+)$"),
+        r"Invalid net amount \1.",
+    ),
+    (
+        re.compile(
+            r"^ugyldig mva-beløp (.+) "
+            r"\(må være et tall på 0 eller mer med høyst to desimaler\)$"
+        ),
+        r"Invalid VAT amount \1 (must be 0 or higher with at most two decimals).",
+    ),
+    (
+        re.compile(r"^ukjent kategori (.+) \(velg en kategori fra arket «Kategorier»\)$"),
+        r'Unknown category \1 (choose a category from the "Categories" sheet).',
+    ),
+    (
+        re.compile(r"^ugyldig mva-kode (.+) \(se arket «MVA-koder»\)$"),
+        r'Invalid VAT code \1 (see the "VAT codes" sheet).',
+    ),
+    (
+        re.compile(
+            r"^mva-kode (\d+) kan ikke brukes når selskapet ikke er mva-registrert på denne "
+            r"datoen \(bruk (?:kode )?0\)$"
+        ),
+        (
+            r"VAT code \1 cannot be used when the company is not VAT-registered on this date "
+            r"(use code 0)."
+        ),
+    ),
+    (
+        re.compile(
+            r"^mva-kode (\d+) gjelder kjøp, ikke salg \(bruk f\.eks\. 3, 31, 33, 6 eller 0\)$"
+        ),
+        r"VAT code \1 is for purchases, not sales (use e.g. 3, 31, 33, 6, or 0).",
+    ),
+    (
+        re.compile(r"^mva-kode (\d+) gjelder salg, ikke kjøp \(bruk f\.eks\. 1, 11, 13 eller 0\)$"),
+        r"VAT code \1 is for sales, not purchases (use e.g. 1, 11, 13, or 0).",
+    ),
+    (
+        re.compile(r"^konto (\d{4}) kan gjelde både Inn og Ut; oppgi retning på raden$"),
+        r"Account \1 can apply to both In and Out; specify direction on the row.",
+    ),
+    (
+        re.compile(r"^konto (\d{4}) kan ikke brukes direkte i Inn og ut$"),
+        r"Account \1 cannot be used directly in In and out.",
+    ),
+    (
+        re.compile(r"^ugyldig kontonummer (.+)$"),
+        r"Invalid account number \1.",
+    ),
+    (
+        re.compile(r"^konto (\d{4}) er reservert av Myntos$"),
+        r"Account \1 is reserved by Myntos.",
+    ),
+    (
+        re.compile(r"^konto (\d{4}) finnes ikke eller er deaktivert$"),
+        r"Account \1 does not exist or is deactivated.",
+    ),
+    (
+        re.compile(r"^konto (\d{4}) har en annen kontotype enn kategorien «(.+)»$"),
+        r'Account \1 has a different account type than category "\2".',
+    ),
+    (
+        re.compile(r"^motpartens navn er lengre enn (\d+) tegn$"),
+        r"Counterparty name exceeds \1 characters.",
+    ),
+    (
+        re.compile(r"^ugyldig organisasjonsnummer (.+)$"),
+        r"Invalid organisation number \1.",
+    ),
+    (
+        re.compile(
+            r"^perioden (\d{4}-\d{2}) er låst\. Lås den opp under Periodelås "
+            r"før du bokfører i denne måneden$"
+        ),
+        r"Period \1 is locked. Unlock it under Period lock before posting in this month.",
+    ),
+    (
         re.compile(
             r"^for mva-kode (\d+) er hele beløpet mva, så mva-beløpet må være lik "
             r"totalbeløpet \(([^)]+) kr\)$"
@@ -765,6 +2657,942 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
             r"Account \1 is deactivated. Re-enable it in the chart of accounts, or choose "
             r"another payment method."
         ),
+    ),
+    (
+        re.compile(r"^ny forfallsdato \(([^)]+)\) kan ikke være før fakturadato \(([^)]+)\)$"),
+        r"New due date (\1) cannot be earlier than the invoice date (\2).",
+    ),
+    (
+        re.compile(r"^ny forfallsdato \(([^)]+)\) er den samme som dagens forfallsdato$"),
+        r"New due date (\1) is the same as the current due date.",
+    ),
+    (
+        re.compile(r"^Feriepengeavsetningen stemmer allerede med valgt sats for (\d{4})\.$"),
+        r"Holiday pay accrual already matches the selected rate for \1.",
+    ),
+    (
+        re.compile(
+            r"^(.+) har allerede fått utbetalt feriepenger for (\d{4}) i (\d{4}) "
+            r"som overstiger ny avsetning\.$"
+        ),
+        r"\1 has already been paid holiday pay for \2 in \3 exceeding the new accrual.",
+    ),
+    (
+        re.compile(
+            r"^hovedstolen \(([^)]+)\) kan ikke være lavere enn "
+            r"allerede nedbetalt avdrag \(([^)]+)\)$"
+        ),
+        r"Principal (\1) cannot be lower than already repaid principal (\2).",
+    ),
+    (
+        re.compile(
+            r"^Selskapsformen «([^»]+)» støttes ikke (?:av ZTL )?for automatisk "
+            r"(?:bankkobling \(PSD2\)|bankintegrasjon) i Norge\. "
+            r"Støttede norske selskapsformer er: (.+)\.$"
+        ),
+        r"The legal form '\1' is not supported for automatic bank integration "
+        r"in Norway. Supported Norwegian company types are: \2.",
+    ),
+    (
+        re.compile(
+            r"^Kontonummeret fra banken \(([^)]+)\) er ikke et gyldig norsk "
+            r"11-sifret kontonummer: (.+)$"
+        ),
+        r"The bank account number (\1) is not a valid Norwegian 11-digit account number: \2",
+    ),
+    (
+        re.compile(
+            r"^Betalingsbevis \(PDF\) er kun tilgjengelig når utenlandsbetalingen har status "
+            r"«InProgress» eller «Completed» \(nåværende status: «([^»]+)»\)\.$"
+        ),
+        r"Payment proof PDF is only available when the cross-border payment has status "
+        r"'InProgress' or 'Completed' (current status: '\1').",
+    ),
+    (
+        re.compile(r"^Valideringsfeil fra ZTL Payment: (.+)$"),
+        r"Validation error from ZTL Payment: \1",
+    ),
+    (
+        re.compile(
+            r"^Kun fullførte PSD2-betalinger kan bokføres\. Nåværende status er «([^»]+)»\.$"
+        ),
+        r"Only completed PSD2 payments can be posted. Current status is '\1'.",
+    ),
+    (
+        re.compile(r"^Leverandørkreditnota (.+) kan ikke betales som utbetaling\.$"),
+        r"Supplier credit note \1 cannot be paid as an outgoing transfer.",
+    ),
+    (
+        re.compile(r"^Leverandørfaktura (.+) er reversert og kan ikke betales\.$"),
+        r"Supplier invoice \1 is reversed and cannot be paid.",
+    ),
+    (
+        re.compile(r"^Leverandørfaktura (.+) er allerede betalt\.$"),
+        r"Supplier invoice \1 is already paid.",
+    ),
+    (
+        re.compile(r"^faktura (.+) har ingen registrerte innbetalinger å reversere$"),
+        r"Invoice \1 has no recorded payments to reverse.",
+    ),
+    (
+        re.compile(
+            r"^Betalingsbeløpet for leverandørfaktura (.+) må være mellom "
+            r"0,01 og gjenstående beløp \(([^)]+)\)\.$"
+        ),
+        r"The payment amount for supplier invoice \1 must be between 0.01 and the "
+        r"remaining amount (\2).",
+    ),
+    (
+        re.compile(r"^Leverandørfaktura (.+) \(([^)]+)\) mangler leverandørens kontonummer\.$"),
+        r"Supplier invoice \1 (\2) is missing the supplier's bank account number.",
+    ),
+    (
+        re.compile(r"^Ansatt (.+) mangler registrert bankkontonummer for lønnsutbetaling\.$"),
+        r"Employee \1 does not have a registered bank account number for salary payout.",
+    ),
+    (
+        re.compile(
+            r"^leverandørfaktura (.+) krever godkjent attestering før betaling "
+            r"\(regel «([^»]+)»\)\. Send fakturaen til attestering og få den godkjent først$"
+        ),
+        r"Supplier invoice \1 requires purchase approval before payment "
+        r"(rule '\2'). Submit the invoice for approval first.",
+    ),
+    (
+        re.compile(r"^Skriv litt mer, minst (\d+) tegn, så vi forstår hva det gjelder\.$"),
+        r"Write a bit more, at least \1 characters, so we understand what it is about.",
+    ),
+    (
+        re.compile(
+            r"^Teksten kan være høyst (\d+) tegn\. Del det opp, eller skriv det viktigste først\.$"
+        ),
+        (
+            r"The text can be at most \1 characters. Split it up, or put the most important "
+            r"part first."
+        ),
+    ),
+    (
+        re.compile(r"^E-postadressen kan være høyst (\d+) tegn\.$"),
+        r"The email address can be at most \1 characters.",
+    ),
+    (
+        re.compile(r"^Siden kan være høyst (\d+) tegn\.$"),
+        r"The page can be at most \1 characters.",
+    ),
+    (
+        re.compile(r"^Navnet på agenten kan være høyst (\d+) tegn\.$"),
+        r"The agent name can be at most \1 characters.",
+    ),
+    (
+        re.compile(r"^Ingen tilbakemelding har nummer (\d+)\.$"),
+        r"No feedback item has number \1.",
+    ),
+    (
+        re.compile(r"^konto (\d{4}) brukes av Myntos til noe annet og kan ikke være en bankkonto$"),
+        r"Account \1 is reserved for another purpose in Myntos and cannot be a bank account.",
+    ),
+    (
+        re.compile(r"^konto (\d{4}) brukes av Myntos selv og kan ikke deaktiveres$"),
+        r"Account \1 is used internally by Myntos and cannot be deactivated.",
+    ),
+    (
+        re.compile(
+            r"^konto (\d{4}) er der Myntos fører betalinger, og regnes alltid med i banken$"
+        ),
+        r"Account \1 is where Myntos posts payments and is always counted as a bank account.",
+    ),
+    (
+        re.compile(r"^konto (\d{4}) brukes av Myntos selv og kan ikke velges for en betaling$"),
+        r"Account \1 is reserved by Myntos and cannot be selected for a payment.",
+    ),
+    (
+        re.compile(
+            r"^konto (\d{4}) er en (.+?)skonto, og typen du valgte føres på en (.+?)skonto$"
+        ),
+        r"Account \1 is a \2 account, while the selected entry type must post to a \3 account.",
+    ),
+    (
+        re.compile(r"^en konto i klasse (\d) kan ikke være «([^»]+)»$"),
+        r"An account in class \1 cannot have type '\2'.",
+    ),
+    (
+        re.compile(r"^året (-?\d+) er utenfor gyldig område \(2000-2100\)$"),
+        r"Year \1 is outside the valid range (2000-2100).",
+    ),
+    (
+        re.compile(r"^måneden må være mellom 1 og 12, ikke (-?\d+)$"),
+        r"Month must be between 1 and 12, not \1.",
+    ),
+    (
+        re.compile(
+            r"^ingen driftsmidler har månedlig regnskapsmessig avskrivning å føre for "
+            r"(\d{4}-\d{2})$"
+        ),
+        r"No fixed assets have monthly accounting depreciation to post for \1.",
+    ),
+    (
+        re.compile(r"^det er ingen førte avskrivninger for (\d{4}) å rette$"),
+        r"There are no posted depreciations for \1 to correct.",
+    ),
+    (
+        re.compile(
+            r"^faktura (.+) er allerede delvis kreditert med ([^;]+); oppgi egne linjer "
+            r"for å kreditere restbeløpet på (.+)$"
+        ),
+        (
+            r"Invoice \1 has already been partially credited by \2; specify explicit lines "
+            r"to credit the remaining balance of \3."
+        ),
+    ),
+    (
+        re.compile(r"^faktura (.+) er allerede betalt$"),
+        r"Invoice \1 has already been paid.",
+    ),
+    (
+        re.compile(r"^kreditnota (.+) er allerede utbetalt i sin helhet$"),
+        r"Credit note \1 has already been refunded in full.",
+    ),
+    (
+        re.compile(
+            r"^Fant ikke valutakurs fra Norges Bank for ([A-Z]{3}) per (\d{4}-\d{2}-\d{2})\. "
+            r"Oppgi en manuell valutakurs og prøv igjen$"
+        ),
+        (
+            r"No exchange rate was found from Norges Bank for \1 on \2. "
+            r"Enter a manual exchange rate and try again."
+        ),
+    ),
+    (
+        re.compile(
+            r"^konto (\d{4}) \(([^)]+)\) er ikke en balansekonto for bank eller driftskreditt\..*$"
+        ),
+        (
+            r"Account \1 (\2) is not a balance-sheet account for a bank or credit facility. "
+            r"Choose an asset or liability account (such as 1920, 1921, 1925, or 2390)."
+        ),
+    ),
+    (
+        re.compile(
+            r"^faktura (.+) er i ([A-Z]{3}) og kan ikke bokføres automatisk fra en NOK OCR-fil "
+            r"uten valutabeløp$"
+        ),
+        (
+            r"Invoice \1 is in \2 and cannot be settled automatically from a NOK OCR file "
+            r"without a currency amount."
+        ),
+    ),
+    (
+        re.compile(r"^ugyldig linjeindeks i OCR-import: (.+)$"),
+        r"Invalid line index in OCR import: \1.",
+    ),
+    (
+        re.compile(r"^en nøkkel kan ha høyst (\d+) adresser eller adresseområder$"),
+        r"A key can have at most \1 IP addresses or address ranges.",
+    ),
+    (
+        re.compile(
+            r"^«([^»]+)» er for mange adresser for en nøkkel\. Det største området som godtas "
+            r"er (/[\d]+):.*$"
+        ),
+        (
+            r"'\1' covers too many addresses for a key. The widest allowed range is \2: "
+            r"enter your server's own address or a small subnet around it."
+        ),
+    ),
+    (
+        re.compile(
+            r"^krav nr\. (\d+) krever godkjent attestering før bokføring eller utbetaling "
+            r"\(regel «([^»]+)»\)\. Send kravet til attestering og få det godkjent først$"
+        ),
+        (
+            r"Claim #\1 requires purchase approval before posting or payout "
+            r"(rule '\2'). Submit the claim for approval first."
+        ),
+    ),
+    (
+        re.compile(
+            r"^krav nr\. (\d+) omfattes av attesteringsregel «([^»]+)» og må godkjennes via "
+            r"attestering i stedet for direkte godkjenning$"
+        ),
+        (
+            r"Claim #\1 is covered by approval rule '\2' and must be approved through "
+            r"the approval workflow rather than directly."
+        ),
+    ),
+    (
+        re.compile(r"^arbeidsforhold-ID «([^»]+)» er allerede i bruk i dette selskapet$"),
+        r"Employment ID '\1' is already in use in this company.",
+    ),
+    (
+        re.compile(
+            r"^reiseregning nr\. (\d+) er allerede koblet til en lønnskjøring og kan ikke "
+            r"utbetales to ganger$"
+        ),
+        r"Expense claim #\1 is already linked to a payroll run and cannot be paid twice.",
+    ),
+    (
+        re.compile(
+            r"^reiseregning nr\. (\d+) er allerede utbetalt og kan ikke utbetales på nytt via lønn$"
+        ),
+        r"Expense claim #\1 has already been paid out and cannot be paid again via payroll.",
+    ),
+    (
+        re.compile(r"^reiseregning nr\. (\d+) er reversert og kan ikke tas med i lønn$"),
+        r"Expense claim #\1 has been reversed and cannot be included in payroll.",
+    ),
+    (
+        re.compile(r"^reiseregning nr\. (\d+) må godkjennes før den kan tas med i lønn$"),
+        r"Expense claim #\1 must be approved before it can be included in payroll.",
+    ),
+    (
+        re.compile(
+            r"^reiseregning nr\. (\d+) er allerede utbetalt eller reversert og kan ikke "
+            r"bokføres i lønn$"
+        ),
+        r"Expense claim #\1 has already been paid out or reversed and cannot be posted in payroll.",
+    ),
+    (
+        re.compile(r"^skattemeldingen for (\d{4}) kan kontrolleres fra (\d{2}\.\d{2}\.\d{4})$"),
+        r"The tax return for \1 can be validated starting \2.",
+    ),
+    (
+        re.compile(r"^skattemeldingen for (\d{4}) kan sendes fra (\d{2}\.\d{2}\.\d{4})$"),
+        r"The tax return for \1 can be submitted starting \2.",
+    ),
+    (
+        re.compile(r"^ugyldig næringstype «([^»]+)» for (\d{4})$"),
+        r"Invalid business type '\1' for \2.",
+    ),
+    (
+        re.compile(
+            r"^Skatteetaten har gjort klar skattemeldingen for (\d{4}) som forhåndsfastsetting, "
+            r"for et selskap som er oppløst, men regnskapet i Myntos løper til 31\. desember\..*$"
+        ),
+        (
+            r"Skatteetaten has prepared the \1 tax return for advance assessment (dissolved "
+            r"company), but the books in Myntos run through 31 December. Wind up the books "
+            r"under Year-end closing and validate again."
+        ),
+    ),
+    (
+        re.compile(r"^Klarte å logge inn, men fant ikke mappen «([^»]+)»\.$"),
+        r"Signed in to the mailbox, but could not find folder '\1'.",
+    ),
+    (
+        re.compile(
+            r"^Du må godta prisene for bankbetalinger før du kan sende eller godkjenne "
+            r"utgående betalinger via PSD2: (.+?) per innenlands betaling, "
+            r"(.+?) per innenlands lønnstransaksjon og (.+?) for utenlandsbetaling "
+            r"\(eks\. mva\), fakturert månedlig når samlet beløp når (.+)\.$"
+        ),
+        r"You must accept the bank payment fee terms before initiating or approving "
+        r"outgoing PSD2 payments: \1 per domestic payment, \2 per domestic salary "
+        r"transaction, and \3 for international payments (excl. VAT), invoiced monthly "
+        r"once accrued fees reach \4.",
+    ),
+    # Cash-flow spreadsheet import row patterns
+    (
+        re.compile(r"^bokført som bilag (.+)$"),
+        r"posted as voucher \1",
+    ),
+    (
+        re.compile(r"^ugyldig retning (.+) \(bruk Inn eller Ut\)$"),
+        r"invalid direction \1 (use In or Out)",
+    ),
+    (
+        re.compile(r"^ugyldig betalingsmåte (.+) \(bruk Bankkonto, Kredittkort eller Kontant\)$"),
+        r"invalid payment method \1 (use Bank, Credit card, or Cash)",
+    ),
+    (
+        re.compile(r"^kategorien «([^»]+)» krever tillegget «([^»]+)»$"),
+        r'category "\1" requires the "\2" add-on',
+    ),
+    (
+        re.compile(
+            r"^selskapet er ikke mva-registrert på denne datoen, så «([^»]+)» kan ikke "
+            r"brukes\. Velg «Salg uten mva» i stedet\.$"
+        ),
+        (
+            r'the company is not VAT-registered on this date, so "\1" cannot be used. '
+            r'Choose "Sales without VAT" instead.'
+        ),
+    ),
+    (
+        re.compile(r"^kontoen for kategorien «([^»]+)» \((\d{4})\) er deaktivert$"),
+        r'the account for category "\1" (\2) is deactivated',
+    ),
+    (
+        re.compile(r"^kategorien «([^»]+)» gjelder «Inn», men retningen på raden er «Ut»$"),
+        r'category "\1" is for "In", but the row direction is "Out"',
+    ),
+    (
+        re.compile(r"^kategorien «([^»]+)» gjelder «Ut», men retningen på raden er «Inn»$"),
+        r'category "\1" is for "Out", but the row direction is "In"',
+    ),
+    (
+        re.compile(
+            r"^kategorien «([^»]+)» gjelder «([^»]+)», men retningen på raden er «([^»]+)»$"
+        ),
+        r'category "\1" is for "\2", but the row direction is "\3"',
+    ),
+    (
+        re.compile(
+            r"^selskapet er oppløst, og regnskapet sluttet (\d{2}\.\d{2}\.\d{4}); "
+            r"det går ikke an å føre etter det$"
+        ),
+        (
+            r"the company is dissolved, and the books ended on \1; "
+            r"entries cannot be posted after that date"
+        ),
+    ),
+    (
+        re.compile(r"^regnskapsåret (\d{4}) er avsluttet$"),
+        r"financial year \1 is closed",
+    ),
+    (
+        re.compile(
+            r"^selskapets første regnskapsår i Myntos er (\d{4}); "
+            r"det går ikke an å føre på (\d{4})$"
+        ),
+        r"the company's first financial year in Myntos is \1; entries cannot be posted in \2",
+    ),
+    (
+        re.compile(
+            r"^Filen har (\d+) rader, som er over grensen på (\d+) rader per opplasting\. "
+            r"Del filen opp og last inn i flere omganger\.$"
+        ),
+        (
+            r"The file has \1 rows, exceeding the limit of \2 rows per upload. "
+            r"Split the file and upload in smaller batches."
+        ),
+    ),
+    # Open Banking / ZTL timing, balance, consent health, and account validation patterns
+    (
+        re.compile(
+            r"^Lønn er planlagt for utbetaling (\d{4}-\d{2}-\d{2}) \(normalt kl\. 09:30-10:00\)\.$"
+        ),
+        r"Payroll is scheduled for payout on \1 (normally 09:30-10:00).",
+    ),
+    (
+        re.compile(
+            r"^Betalingsbeløpet \(([^)]+)\) overstiger disponibel saldo på konto \(([^)]+)\)\.$"
+        ),
+        r"The payment amount (\1) exceeds the available account balance (\2).",
+    ),
+    (
+        re.compile(
+            r"^Samlet lønnsutbetaling \(([^)]+)\) overstiger disponibel saldo "
+            r"på konto \(([^)]+)\)\.$"
+        ),
+        r"Total salary payout (\1) exceeds the available account balance (\2).",
+    ),
+    (
+        re.compile(r"^KID-nummeret \(([^)]+)\) feilet MOD10/MOD11-kontroll\.$"),
+        r"The KID reference (\1) failed MOD10/MOD11 checksum validation.",
+    ),
+    (
+        re.compile(
+            r"^Mottakerkontoen til (.+?) mangler OCR-avtale for KID \(([^)]+)\)\. "
+            r"Betalingen er i stedet klargjort med betalingsmelding «(.+?)»\. "
+            r"Kontroller før du godkjenner med BankID\.$"
+        ),
+        r"The recipient account for \1 does not have an OCR agreement for KID (\2). "
+        r"The payment was prepared with the payment message '\3' instead. "
+        r"Review the details before approving with BankID.",
+    ),
+    (
+        re.compile(r"^Betalingsmeldingen er for lang for valgt bank \(maks (\d+) tegn\)\.$"),
+        r"The payment message is too long for the selected bank (max \1 characters).",
+    ),
+    (
+        re.compile(
+            r"^Kurven inneholder (\d+) betalinger, men (.+?) støtter maksimalt (\d+) "
+            r"betalinger per kurv\. Del betalingene i mindre puljer\.$"
+        ),
+        (
+            r"The basket contains \1 payments, but \2 supports at most \3 payments per basket. "
+            r"Split the payments into smaller batches."
+        ),
+    ),
+    (
+        re.compile(
+            r"^Bankkontoen (.+?) er ikke registrert på dette selskapet ennå\. "
+            r"Legg kontoen til under Selskapet \(/organisasjon/#selskap\) "
+            r"før du synkroniserer transaksjoner\.$"
+        ),
+        (
+            r"Bank account \1 is not registered on this company yet. "
+            r"Add the account under Company settings (/organisasjon/#selskap) "
+            r"before syncing transactions."
+        ),
+    ),
+    (
+        re.compile(r"^Ugyldig IBAN-kontonummer \(([^)]+)\)\. Kontroller kontrollsifrene\.$"),
+        r"Invalid IBAN account number (\1). Check the check digits.",
+    ),
+    (
+        re.compile(
+            r"^Ugyldig norsk kontonummer \(([^)]+)\)\. Et norsk kontonummer må ha 11 sifre\.$"
+        ),
+        (
+            r"Invalid Norwegian bank account number (\1). "
+            r"A Norwegian bank account must have 11 digits."
+        ),
+    ),
+    (
+        re.compile(
+            r"^Ugyldig norsk kontonummer \(([^)]+)\): kontrollsifferet \(mod-11\) stemmer ikke\.$"
+        ),
+        r"Invalid Norwegian bank account number (\1): the mod-11 check digit does not match.",
+    ),
+    (
+        re.compile(r"^Ugyldig kontonummerformat \(([^)]+)\)\.$"),
+        r"Invalid bank account number format (\1).",
+    ),
+    (
+        re.compile(
+            r"^PSD2-samtykket \((\d+) dager\) har utløpt\. Forny samtykket med BankID "
+            r"for å gjenoppta automatisk banksynkronisering\.$"
+        ),
+        (
+            r"The PSD2 consent (\1 days) has expired. Renew the consent with BankID "
+            r"to resume automatic bank syncing."
+        ),
+    ),
+    (
+        re.compile(
+            r"^PSD2-samtykket utløper om (\d+) dager\. Forny samtykket snart for å unngå "
+            r"opphold i banktransaksjonene\.$"
+        ),
+        (
+            r"The PSD2 consent expires in \1 days. Renew the consent soon to avoid an "
+            r"interruption in bank transactions."
+        ),
+    ),
+    (
+        re.compile(r"^(.+?) er konfigurert og klar for PSD2-samtykke\.$"),
+        r"\1 is configured and ready for PSD2 consent.",
+    ),
+    (
+        re.compile(r"^(.+?) \(sandbox\) er konfigurert og klar for PSD2-bankkobling\.$"),
+        r"\1 (sandbox) is configured and ready for PSD2 bank integration.",
+    ),
+    (
+        re.compile(r"^(.+?) \(produksjon\) er konfigurert og klar for PSD2-bankkobling\.$"),
+        r"\1 (production) is configured and ready for PSD2 bank integration.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) er ikke aktivert ennå\. Legg inn (.+?) i serverens \.env-fil "
+            r"for å slå på automatisk bankkobling \(PSD2\)\. I mellomtiden kan du importere "
+            r"camt\.053-kontoutskrifter og OCR/camt\.054-filer manuelt\.$"
+        ),
+        (
+            r"\1 is not enabled yet. Add \2 to the server .env file to enable automatic "
+            r"bank integration (PSD2). In the meantime, you can import camt.053 bank "
+            r"statements and OCR/camt.054 files manually."
+        ),
+    ),
+    # MVA / Altinn / A07 / Payroll preview warning patterns
+    (
+        re.compile(r"^opprettelse av instans: (.+)$"),
+        r"instance creation failed: \1",
+    ),
+    (
+        re.compile(r"^Meldingen er sendt, men oppgjøret mot 2740 ble ikke ført: (.+)$"),
+        r"The return was submitted, but settlement against account 2740 was not posted: \1",
+    ),
+    (
+        re.compile(
+            r"^Selskapet var ikke mva-registrert i denne terminen \(registrert fra ([^)]+)\)\. "
+            r"Juster «Mva-registrert fra» hvis registreringen gjaldt tidligere\.$"
+        ),
+        (
+            r"This company was not VAT-registered during this period (registered from \1). "
+            r"Adjust 'VAT-registered from' if registration applied earlier."
+        ),
+    ),
+    (
+        re.compile(
+            r"^Selskapet var ikke mva-registrert i denne terminen "
+            r"\(registrert til og med ([^)]+)\)\.$"
+        ),
+        r"This company was not VAT-registered during this period (registered through \1).",
+    ),
+    (
+        re.compile(
+            r"^Virksomhetsnummeret «([^»]+)» i A07-rapporten har ugyldig kontrollsiffer "
+            r"og ble ikke lagt inn i lønnsinnstillingene\.$"
+        ),
+        (
+            r"Sub-entity number '\1' in the A07 report has an invalid check digit "
+            r"and was not saved to payroll settings."
+        ),
+    ),
+    (
+        re.compile(
+            r"^Hoppet over (\d+) inntektsmottaker\(e\) med ugyldig fødselsnummer eller "
+            r"D-nummer i A07-rapporten\.$"
+        ),
+        (
+            r"Skipped \1 income recipient(s) with an invalid Norwegian national ID "
+            r"or D-number in the A07 report."
+        ),
+    ),
+    (
+        re.compile(
+            r"^(.+?) mangler registrert skattekort: det trekkes 50 % skatt "
+            r"\(skattebetalingsloven § 5-5\)\.$"
+        ),
+        r"\1 has no registered tax card: 50% tax is withheld (Tax Payment Act § 5-5).",
+    ),
+    (
+        re.compile(
+            r"^Frivillig ekstra skattetrekk for (.+?) ble begrenset til ([^ ]+) kr "
+            r"\(totalt forskuddstrekk ([^ ]+) kr\) slik at utbetalt nettolønn ikke blir negativ\.$"
+        ),
+        (
+            r"Voluntary extra tax withholding for \1 was capped at \2 NOK "
+            r"(total withholding tax \3 NOK) so net pay does not become negative."
+        ),
+    ),
+    (
+        re.compile(
+            r"^Satser for naturalytelser \(firmabil/EKOM\) for (\d{4}) er ikke bekreftet ennå; "
+            r"foreløpige (\d{4})-satser er brukt\.$"
+        ),
+        (
+            r"Taxable benefit rates (company car/electronic communications) for \1 are not "
+            r"confirmed yet; provisional \2 rates were used."
+        ),
+    ),
+    (
+        re.compile(
+            r"^Selskapet er oppløst per (\d{2}\.\d{2}\.\d{4}), "
+            r"og det kan ikke bokføres etter dette\.$"
+        ),
+        r"The company was dissolved on \1, and entries cannot be posted after that date.",
+    ),
+    (
+        re.compile(r"^Regnskapsåret (\d{4}) er avsluttet og kan ikke bokføres i\.$"),
+        r"Financial year \1 is closed and cannot be posted to.",
+    ),
+    (
+        re.compile(r"^Perioden (\d{4}-\d{2}) er låst\. Velg en åpen bokføringsdato i (\d{4})\.$"),
+        r"Period \1 is locked. Choose an open posting date in \2.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) har allerede fått utbetalt ([^ ]+) kr i feriepenger for (\d{4}) i (\d{4}), "
+            r"som er mer enn ny avsetning \(([^)]+) kr\)\.$"
+        ),
+        (
+            r"\1 has already been paid \2 NOK in holiday pay for \3 in \4, "
+            r"which exceeds the new accrual (\5 NOK)."
+        ),
+    ),
+    (
+        re.compile(r"^Ingen bokførte lønnskjøringer med feriepengegrunnlag funnet for (\d{4})\.$"),
+        r"No posted payroll runs with holiday pay basis found for \1.",
+    ),
+    # Sales invoice date-change warning & blocking patterns
+    (
+        re.compile(
+            r"^regnskapsåret (\d{4}) er lukket\. Åpne året på nytt under Årsavslutning "
+            r"før du kan bokføre en faktura med denne datoen$"
+        ),
+        (
+            r"Financial year \1 is closed. Reopen the year under Year-end closing "
+            r"before posting an invoice with this date."
+        ),
+    ),
+    (
+        re.compile(
+            r"^regnskapsåret (\d{4}) er lukket\. Åpne året under Årsavslutning "
+            r"før du kan utstede kreditnota i dag$"
+        ),
+        (
+            r"Financial year \1 is closed. Reopen the year under Year-end closing "
+            r"before issuing a credit note today."
+        ),
+    ),
+    (
+        re.compile(
+            r"^perioden (\d{4}-\d{2}) er låst\. Lås opp perioden under Periodelås "
+            r"før du kan bokføre en faktura med denne datoen$"
+        ),
+        (
+            r"Period \1 is locked. Unlock the period under Period lock "
+            r"before posting an invoice with this date."
+        ),
+    ),
+    (
+        re.compile(
+            r"^inneværende periode \((\d{4}-\d{2})\) er låst\. Lås opp perioden under Periodelås "
+            r"før kreditnotaen kan bokføres$"
+        ),
+        (
+            r"Current period (\1) is locked. Unlock the period under Period lock "
+            r"before the credit note can be posted."
+        ),
+    ),
+    (
+        re.compile(
+            r"^fakturadatoen \(([^)]+)\) er tidligere enn leveringsdatoen \(([^)]+)\)\. "
+            r"Salgsdokument med merverdiavgift kan som hovedregel ikke utstedes før levering$"
+        ),
+        (
+            r"The invoice date (\1) is earlier than the delivery date (\2). "
+            r"A sales document with VAT cannot generally be issued before delivery."
+        ),
+    ),
+    (
+        re.compile(
+            r"^mva-meldingen for (.+?) er allerede sendt inn\. "
+            r"Kontroller om du må sende en endringsmelding under Mva etterpå$"
+        ),
+        (
+            r"The VAT return for \1 has already been submitted. "
+            r"Check whether you need to file a corrected return under VAT afterwards."
+        ),
+    ),
+    (
+        re.compile(
+            r"^det finnes allerede utstedte dokumenter i (\d{4}) med en senere dato \(([^)]+)\)\. "
+            r"Kontroller at fakturadato og nummerrekkefølge er i samsvar med bokføringsreglene$"
+        ),
+        (
+            r"Issued documents already exist in \1 with a later date (\2). "
+            r"Verify that the invoice date and numbering sequence comply with "
+            r"Norwegian bookkeeping rules."
+        ),
+    ),
+    (
+        re.compile(
+            r"^kreditnotaen får dagens dato \(([^)]+)\) etter bokføringsforskriften § 5-2-7 og "
+            r"GBS 1 \(kreditnotaer tilbakedateres ikke\)\. Fordi opprinnelig faktura var datert "
+            r"([^,]+), føres kreditnotaen i inneværende periode og ikke i den opprinnelige måneden$"
+        ),
+        (
+            r"The credit note receives today's date (\1) under Bookkeeping Regulation § 5-2-7 and "
+            r"GBS 1 (credit notes are not backdated). Because the original invoice was dated \2, "
+            r"the credit note is posted in the current period rather than the original month."
+        ),
+    ),
+    (
+        re.compile(
+            r"^ny fakturadato \(([^)]+)\) er den samme som dagens fakturadato\. "
+            r"Velg en annen dato for å flytte fakturaen$"
+        ),
+        (
+            r"The new invoice date (\1) is the same as the current invoice date. "
+            r"Choose a different date to move the invoice."
+        ),
+    ),
+    (
+        re.compile(
+            r"^faktura (.+?) er allerede sendt til kunden via (.+?)\. "
+            r"Når du endrer dato, opprettes både en kreditnota og en ny faktura med nytt "
+            r"fakturanummer og ny KID\. Husk å sende begge dokumentene til kunden$"
+        ),
+        (
+            r"Invoice \1 has already been sent to the customer via \2. "
+            r"Changing the date creates both a credit note and a new invoice with a new "
+            r"invoice number and KID. Remember to send both documents to the customer."
+        ),
+    ),
+    # Common manual voucher / year-end closing findings
+    (
+        re.compile(r"^Regnskapsåret (\d{4}) er allerede avsluttet\.$"),
+        r"Financial year \1 is already closed.",
+    ),
+    (
+        re.compile(r"^Et bilag kan ha høyst (\d+) linjer\.$"),
+        r"A voucher can have at most \1 lines.",
+    ),
+    (
+        re.compile(r"^Begrunnelsen kan være høyst (\d+) tegn\.$"),
+        r"The explanation can be at most \1 characters.",
+    ),
+    (
+        re.compile(r"^Linje (\d+): kunden eller leverandøren finnes ikke\.$"),
+        r"Line \1: customer or supplier not found.",
+    ),
+    (
+        re.compile(r"^ZIP-filen inneholder for mange filer \(maks (\d+)\)\.?$"),
+        r"The ZIP archive contains too many files (max \1).",
+    ),
+    (
+        re.compile(r"^Altinn Correspondence API svarte HTTP (\d+)\.?$"),
+        r"Altinn Correspondence API responded with HTTP \1.",
+    ),
+    (
+        re.compile(
+            r"^Selskapet mangler godkjent Altinn-systembruker med tilgang til "
+            r"«([^»]+)» \(([^)]+)\)\. Opprett eller oppdater systembruker under "
+            r"Innstillinger for selskapet → Altinn-tilkobling\.$"
+        ),
+        r"The company lacks an approved Altinn system user with access to «\1» (\2). "
+        r"Create or update the system user under Company settings → Altinn connection.",
+    ),
+    (
+        re.compile(r"^ugyldig status «([^»]+)» for manuell oppdatering av inntektsmelding\.?$"),
+        r"Invalid status «\1» for manual update of an income report.",
+    ),
+    (
+        re.compile(r"^Ugyldig UUID for (.+)\.$"),
+        r"Invalid UUID for \1.",
+    ),
+    (
+        re.compile(r"^NAV svarte med HTTP (\d+)\.$"),
+        r"NAV responded with HTTP \1.",
+    ),
+    (
+        re.compile(r"^skip_rows \((\d+)\) er utenfor antall linjer i filen$"),
+        r"skip_rows (\1) is outside the number of lines in the file.",
+    ),
+    (
+        re.compile(r"^kolonnen «([^»]+)» for (.+) finnes ikke i CSV-filen$"),
+        r"Column «\1» for \2 does not exist in the CSV file.",
+    ),
+    (
+        re.compile(r"^CSV-filen har flere enn (\d+) rader\. Eksporter en kortere periode$"),
+        r"The CSV file has more than \1 rows. Export a shorter period.",
+    ),
+    (
+        re.compile(r"^rad (\d+) i CSV-filen har en ugyldig dato: «([^»]*)»$"),
+        r"Row \1 in the CSV file has an invalid date: «\2».",
+    ),
+    (
+        re.compile(r"^rad (\d+) i CSV-filen mangler gyldig beløp: «([^»]*)»$"),
+        r"Row \1 in the CSV file is missing a valid amount: «\2».",
+    ),
+    (
+        re.compile(r"^rad (\d+) i CSV-filen har ugyldig beløp inn: «([^»]*)»$"),
+        r"Row \1 in the CSV file has an invalid incoming amount: «\2».",
+    ),
+    (
+        re.compile(r"^rad (\d+) i CSV-filen har ugyldig beløp ut: «([^»]*)»$"),
+        r"Row \1 in the CSV file has an invalid outgoing amount: «\2».",
+    ),
+    (
+        re.compile(r"^rad (\d+) i CSV-filen har både inn- og ut-beløp på samme linje$"),
+        r"Row \1 in the CSV file has both incoming and outgoing amounts on the same line.",
+    ),
+    (
+        re.compile(r"^rad (\d+) i CSV-filen har en ugyldig valutakode: «([^»]*)»$"),
+        r"Row \1 in the CSV file has an invalid currency code: «\2».",
+    ),
+    (
+        re.compile(r"^rad (\d+) er i ([A-Z]{3}), som ikke er en støttet kontoutskriftsvaluta$"),
+        r"Row \1 is in \2, which is not a supported statement currency.",
+    ),
+    (
+        re.compile(
+            r"^CSV-filen inneholder ingen bokførte bevegelser "
+            r"\((\d+) reserverte/ubokførte rader ble hoppet over\)$"
+        ),
+        r"The CSV file contains no booked transactions (\1 reserved/unbooked rows were skipped).",
+    ),
+    (
+        re.compile(
+            r"^CSV-filen blander flere valutaer \(([^)]+)\)\. "
+            r"Importer hver valuta i en egen kontoutskrift$"
+        ),
+        r"The CSV file mixes multiple currencies (\1). "
+        r"Import each currency in a separate statement.",
+    ),
+    (
+        re.compile(
+            r"^(\d+) reserverte eller ubokførte linjer ble utelatt og importeres "
+            r"når banken har bokført dem\.$"
+        ),
+        r"\1 reserved or unbooked lines were skipped and will import once booked by the bank.",
+    ),
+    (
+        re.compile(
+            r"^CSV-filen nevner konto ([^,]+), som ikke er registrert på dette selskapet\. "
+            r"Sjekk at riktig bankkonto er valgt før du importerer\.$"
+        ),
+        r"The CSV file references account \1, which is not registered on this company. "
+        r"Verify that the right bank account is selected before importing.",
+    ),
+    (
+        re.compile(
+            r"^Kontoen har allerede (\d+) bevegelser i perioden "
+            r"(\d{2}\.\d{2}\.\d{4})\u2013(\d{2}\.\d{2}\.\d{4})\. "
+            r"(\d+) linje\(r\) med samme dato, retning og beløp hoppes over for å "
+            r"unngå duplikater\.$"
+        ),
+        r"This account already has \1 transactions in the period \2\u2013\3. "
+        r"\4 line(s) with matching date, direction, and amount will be skipped to avoid "
+        r"duplicates.",
+    ),
+    (
+        re.compile(
+            r"^Kontoen har allerede (\d+) bevegelser fra tidligere import eller PSD2 i perioden "
+            r"(\d{2}\.\d{2}\.\d{4})\u2013(\d{2}\.\d{2}\.\d{4})\. "
+            r"Kontroller at du ikke importerer duplikater\.$"
+        ),
+        r"This account already has \1 transactions from an earlier import or PSD2 in the period "
+        r"\2\u2013\3. Check carefully that you are not importing duplicates.",
+    ),
+    (
+        re.compile(
+            r"^(\d+) CSV-kontoutskrift\(er\) uten bekreftet saldokolonne er importert per "
+            r"(\d{2}\.\d{2}\.\d{4})\. Hovedbok 1920 viser (.+)\.$"
+        ),
+        r"\1 CSV bank statement(s) without a verified balance column have been imported as of \2. "
+        r"Ledger account 1920 shows \3.",
+    ),
+    (
+        re.compile(
+            r"^Ingen kontoutskrift med bekreftet saldo er importert per (\d{2}\.\d{2}\.\d{4})\. "
+            r"Hovedbok 1920 viser (.+)\.$"
+        ),
+        r"No bank statement with a verified balance has been imported as of \1. "
+        r"Ledger account 1920 shows \2.",
+    ),
+    (
+        re.compile(
+            r"^Linje (\d+) \(konto ([^)]+)\): kontoen finnes ikke i kontoplanen\. "
+            r"Legg den til i kontoplanen, eller før saldoen på kontoen den hører sammen med\.$"
+        ),
+        r"Line \1 (account \2): this account is not in your chart of accounts. "
+        r"Add it to the chart of accounts, or post the balance to the account it belongs with.",
+    ),
+    (
+        re.compile(
+            r"^Linje (\d+) \(konto ([^)]+)\): konto (\d{4}) er en resultatkonto \(klasse 3-8\) "
+            r"og hører ikke hjemme i inngående balanse\. Bruk saldobalansen etter årsoppgjøret, "
+            r"eller importer årets bilag under «Tidligere program» \(/tidligere-program/\) "
+            r"hvis du bytter midt i året\.$"
+        ),
+        r"Line \1 (account \2): account \3 is an income or expense account (classes 3-8) and "
+        r"does not belong in the opening balance. Use the post-closing trial balance, or import "
+        r'this year\'s vouchers under "Previous program" (/tidligere-program/) if switching '
+        r"mid-year.",
+    ),
+    (
+        re.compile(
+            r"^Linje (\d+) \(konto ([^)]+)\): klasse 9 \(9000-9999\) er interne kontroll- eller "
+            r"sumkontoer og kan ikke legges til i kontoplanen\. Fjern linjen hvis den er en sum- "
+            r"eller kontrollinje, eller før saldoen på riktig balansekonto \(1000-2999\)\.$"
+        ),
+        r"Line \1 (account \2): class 9 (9000-9999) accounts are internal control or summary "
+        r"accounts and cannot be added to the chart of accounts. Remove the row if it is a "
+        r"summary or control line, or move the balance to the matching balance-sheet account "
+        r"(1000-2999).",
+    ),
+    (
+        re.compile(
+            r"^Linje (\d+) \(konto ([^)]+)\): ugyldig kontonummer for NS 4102 \(fire siffer i "
+            r"klasse 1-2 for balansekontoer\)\. Fjern linjen hvis den er en sumlinje, eller før "
+            r"saldoen på riktig balansekonto \(1000-2999\)\.$"
+        ),
+        r"Line \1 (account \2): invalid NS 4102 account number (four digits in classes 1-2 for "
+        r"balance-sheet accounts). Remove the row if it is a summary line, or move the balance "
+        r"to the matching balance-sheet account (1000-2999).",
     ),
 )
 
@@ -794,7 +3622,7 @@ _BY_CODE_EN: dict[str, str] = {
     "invalid_provider_signup": (
         "The registration link is invalid or has expired. Please start again."
     ),
-    "invalid_invitation": "This invitation is invalid, already used, or has expired.",
+    "invalid_invitation": "Invalid invitation.",
     "invitation_not_found": "Invitation not found.",
     "invitation_email_mismatch": (
         "This invitation was sent to a different email address than the one you are signed in with."
@@ -818,6 +3646,10 @@ _BY_CODE_EN: dict[str, str] = {
     ),
     "invalid_email_token": "This link is invalid, already used, or has expired.",
     "email_already_verified": "This email address is already verified.",
+    "released_email_missing": (
+        "This account does not have an email address yet. "
+        "Enter your email address under 'Your account' first."
+    ),
     "account_mail_rate_limited": (
         "Too many email requests. Please wait a while before trying again."
     ),
@@ -873,7 +3705,7 @@ _BY_CODE_EN: dict[str, str] = {
     ),
     "missing_scope": "This API key does not have the required scope for this action.",
     "agent_key_required": "This endpoint requires an API key.",
-    "invalid_agent_scope": "Invalid API key scope.",
+    "invalid_agent_scope": "Invalid API key configuration or scope.",
     "agent_key_not_found": "API key not found.",
     "agent_rate_limited": "Rate limit exceeded for this API key. Wait a moment and try again.",
     "invalid_integration_key": "Invalid or revoked integration key.",
@@ -881,7 +3713,7 @@ _BY_CODE_EN: dict[str, str] = {
     "not_for_integration_keys": "This action is not allowed for an invoicing integration key.",
     "invalid_integration_address": "Invalid IP address or CIDR range in the allowlist.",
     # Feedback
-    "invalid_feedback": "Please enter a valid feedback message (minimum length required).",
+    "invalid_feedback": "Please check your feedback input and try again.",
     "feedback_not_found": "Feedback item not found.",
     "feedback_busy": "Too many feedback submissions this hour. Please try again later.",
     "feedback_inbox_full": "The feedback inbox is temporarily full. Please try again later.",
@@ -911,7 +3743,10 @@ _BY_CODE_EN: dict[str, str] = {
     "recipient_not_on_peppol": (
         "The customer is not registered to receive EHF invoices on the Peppol network."
     ),
-    "ehf_monthly_limit": "Monthly EHF sending limit reached for this company.",
+    "ehf_monthly_limit": (
+        "Default anti-abuse safeguard reached for Peppol EHF this month. EHF is 100% free in "
+        "Myntos: email kontakt@myntos.no and we will remove the safeguard free of charge."
+    ),
     "incoming_invoice_already_booked": "This incoming invoice has already been booked.",
     "incoming_invoice_dismissed": "This incoming invoice has already been dismissed.",
     "incoming_invoice_invalid": "Invalid booking data for this incoming invoice.",
@@ -932,7 +3767,7 @@ _BY_CODE_EN: dict[str, str] = {
     "approval_changed": (
         "This approval request was updated while you were reviewing it. Refresh and try again."
     ),
-    "not_your_agent": "Only the user who issued the API key can approve or decline its requests.",
+    "not_your_agent": "Only the user who issued the API key can manage its approval requests.",
     "approval_too_large": "The request payload is too large to hold for approval.",
     "too_many_pending_approvals": (
         "Too many pending approval requests. Review existing approvals first."
@@ -1005,14 +3840,12 @@ _BY_CODE_EN: dict[str, str] = {
     ),
     "period_lock_conflict": "Period lock state conflict. Refresh and try again.",
     "already_reversed": "This voucher has already been reversed.",
-    "invalid_orgnr": (
-        "Invalid Norwegian organisation number (must be 9 digits passing the mod-11 check)."
-    ),
+    "invalid_orgnr": "Invalid organisation number.",
     "invalid_country_code": (
         "Invalid country code. Use a two-letter ISO 3166-1 alpha-2 code "
         "(for example NO, SE, DE, GB, or US)."
     ),
-    "invalid_period_month": "Invalid accounting month (must be between 1 and 12).",
+    "invalid_period_month": "Invalid accounting year or month.",
     "unlock_reason_required": "A written reason is required to unlock a locked period.",
     "invalid_report_period": "Invalid report date range.",
     "invalid_reconciliation_period": "Invalid reconciliation period.",
@@ -1023,17 +3856,13 @@ _BY_CODE_EN: dict[str, str] = {
     "unknown_tax_code": "Unknown VAT code.",
     "period_outside_books": "The date is outside the company's open financial years.",
     "tax_rate_not_found": "No VAT rate is configured for this VAT code on the given date.",
-    "unsupported_document": (
-        "Unsupported file type. Upload a PDF, PNG, JPEG, WebP, GIF, or HEIC file."
-    ),
+    "unsupported_document": "Unsupported or unreadable file.",
     "document_too_large": "The uploaded file exceeds the maximum allowed size.",
     # Bank & reconciliation
     "bank_statement_not_found": "Bank statement not found.",
     "bank_line_not_found": "Bank statement line not found.",
     "bank_rule_not_found": "Bank rule not found.",
-    "invalid_bank_statement": (
-        "Could not read the bank statement file. Verify it is a valid camt.053 XML file."
-    ),
+    "invalid_bank_statement": "Invalid bank statement or bank account configuration.",
     "unbalanced_bank_statement": (
         "The bank statement opening balance, transactions, and closing balance do not add up."
     ),
@@ -1052,16 +3881,16 @@ _BY_CODE_EN: dict[str, str] = {
     # Chart of accounts & dimensions
     "account_not_found": "Account not found in the chart of accounts.",
     "duplicate_account": "An account with this number already exists.",
-    "account_in_use": "This account is in use and cannot be deleted.",
+    "account_in_use": "This account is in use or reserved and cannot be changed or deleted.",
     "inactive_account": "This account is deactivated. Activate it in the chart of accounts first.",
-    "invalid_account_number": "Invalid account number (must be 4 digits per NS 4102).",
+    "invalid_account_number": "Invalid account number or account type.",
     "invalid_grouping": "Invalid SAF-T / tax return grouping code.",
     "tax_code_not_allowed": "This VAT code cannot be used for this company on the given date.",
     "invalid_vat_period": "Invalid VAT period configuration.",
     "invalid_composite_entry": "Invalid multi-line entry.",
     "segment_not_enabled": "This industry add-on is not enabled for the company.",
     "dimension_not_found": "Department or project dimension not found.",
-    "duplicate_dimension": "A dimension with this code already exists.",
+    "duplicate_dimension": "A dimension with this code or name already exists.",
     "dimension_in_use": "This dimension is used on posted vouchers and cannot be deleted.",
     "inactive_dimension": "This dimension is deactivated.",
     "invalid_dimension": "Invalid department or project dimension.",
@@ -1086,6 +3915,7 @@ _BY_CODE_EN: dict[str, str] = {
     "not_payable": "Payments can only be recorded against open issued invoices.",
     "payment_exceeds_outstanding": "The payment amount exceeds the remaining unpaid balance.",
     "payment_in_future": "The payment date cannot be in the future.",
+    "payment_not_found": "Payment voucher not found on this invoice.",
     "reminder_not_found": "Payment reminder not found.",
     "reminder_not_allowed": (
         "A payment reminder cannot be issued for this invoice in its current state."
@@ -1102,16 +3932,20 @@ _BY_CODE_EN: dict[str, str] = {
     "invalid_line": "Invalid invoice line item.",
     "invalid_discount": "Invalid discount amount or percentage.",
     "invalid_language": "Unsupported document language. Choose 'nb' (Norwegian) or 'en' (English).",
+    "invalid_pdf_style": (
+        "Unsupported invoice PDF style. Choose 'standard', 'moderne', 'klassisk', "
+        "'minimalistisk', or 'kontrast'."
+    ),
     "credit_exceeds_invoice": (
         "The credit note amount exceeds the remaining creditable balance on the invoice."
     ),
     "logo_not_found": "No company logo is uploaded.",
-    "invalid_logo": "Invalid logo image. Upload a valid PNG, JPEG, or WebP file.",
+    "invalid_logo": "Invalid logo image.",
     "recurring_invoice_not_found": "Recurring invoice template not found.",
     "invalid_recurring_invoice": "Invalid recurring invoice configuration.",
     "not_a_customer": "The selected party is not registered as a customer.",
     "unsupported_currency": "Unsupported currency code.",
-    "invalid_exchange_rate": "Invalid exchange rate (must be a positive number).",
+    "invalid_exchange_rate": "Invalid exchange rate.",
     "exchange_rate_unavailable": (
         "Could not fetch the exchange rate from Norges Bank right now. Enter a rate manually or "
         "try again."
@@ -1163,16 +3997,14 @@ _BY_CODE_EN: dict[str, str] = {
     "already_approved_by_user": (
         "You have already approved step 1. A different person must complete step 2."
     ),
-    "approval_required_before_payment": (
-        "This invoice requires purchase approval before it can be paid."
-    ),
+    "approval_required_before_payment": ("This item requires purchase approval before proceeding."),
     # VAT, Tax, SAF-T, Year-end
     "filing_not_found": "VAT return filing not found.",
     "adjustment_not_found": "VAT adjustment record not found.",
     "invalid_adjustment": "Invalid VAT adjustment data.",
     "invalid_period": "Invalid VAT period.",
     "unsupported_category": "Unsupported VAT return category.",
-    "melding_not_buildable": "The VAT return could not be built from the current ledger entries.",
+    "melding_not_buildable": "The VAT return could not be built or parsed.",
     "confirmation_required": "Confirm the filing details before submitting.",
     "not_vat_registered": "This company is not VAT-registered for the selected period.",
     "period_not_over": "This VAT period has not ended yet.",
@@ -1201,9 +4033,12 @@ _BY_CODE_EN: dict[str, str] = {
     "saft_year_not_found": "No accounting data found for the requested SAF-T year.",
     "unsupported_saft_version": "Unsupported SAF-T version.",
     "saft_import": "Could not read or validate the SAF-T file.",
+    "saft_not_exportable": (
+        "The SAF-T file has blocking findings and cannot be exported yet. Review the findings."
+    ),
     "import_not_found": "Import job not found.",
     "imported_document_not_found": "Imported document not found.",
-    "import_busy": "Another import is already in progress for this company.",
+    "import_busy": "This import cannot be modified in its current state.",
     "import_not_postable": "This import has blocking issues and cannot be posted yet.",
     "financial_year_not_found": "Financial year not found.",
     "opening_balance_not_allowed": "An opening balance cannot be posted for this financial year.",
@@ -1216,7 +4051,7 @@ _BY_CODE_EN: dict[str, str] = {
     "year_not_closable": (
         "This financial year cannot be closed yet. Check the closing review findings."
     ),
-    "invalid_manual_voucher": "The manual voucher does not balance or contains invalid lines.",
+    "invalid_manual_voucher": "Invalid manual voucher request.",
     "invalid_saldobalanse": "Could not parse the trial balance file.",
     "reopening_reason_required": "A written reason is required to reopen a closed financial year.",
     "invalid_winding_up_date": "Invalid winding-up date.",
@@ -1234,7 +4069,7 @@ _BY_CODE_EN: dict[str, str] = {
     "depreciation_not_postable": "Depreciation cannot be posted due to blocking findings.",
     "register_year_closed": "This financial year is closed in the fixed asset register.",
     "depreciation_exists": "Depreciation has already been posted for this period.",
-    "no_depreciation": "No posted depreciation found to reverse.",
+    "no_depreciation": "No depreciation found for this period.",
     "later_year_depreciated": (
         "A later year has already been depreciated. Reverse the later year first."
     ),
@@ -1290,7 +4125,7 @@ _BY_CODE_EN: dict[str, str] = {
     "ki_backend_not_available": (
         "Custom AI backend encryption is not configured in this deployment."
     ),
-    "invalid_ki_backend_url": "Invalid custom AI backend URL (must be HTTPS).",
+    "invalid_ki_backend_url": "Invalid custom AI backend URL.",
     "invalid_ki_backend_config": "Invalid custom AI backend configuration.",
     "ki_backend_privacy_consent_required": (
         "You must accept privacy and EEA responsibility before enabling a custom AI backend."
@@ -1309,6 +4144,14 @@ _BY_CODE_EN: dict[str, str] = {
     ),
     "system_user_request_not_found": "Altinn 3 system user request not found.",
     "system_user_not_approved": "The Altinn 3 system user has not been approved in Altinn yet.",
+    "system_user_orgnr_mismatch": (
+        "The Altinn 3 system user request is for a different organisation number than this "
+        "company. Create a new request."
+    ),
+    "system_user_rate_limited": (
+        "Too many Altinn 3 system user requests in the last hour. Please wait a while and "
+        "try again."
+    ),
     "invalid_system_user_resource": "Invalid Altinn 3 system user resource.",
     "system_user_remote": "Could not reach Altinn 3 right now. Please try again shortly.",
     "dialog_not_found": "Altinn dialog not found.",
@@ -1325,8 +4168,8 @@ _BY_CODE_EN: dict[str, str] = {
     "share_event_not_found": "Share event not found.",
     "aksjonaer_filing_not_found": "Shareholder register return (RF-1086) not found.",
     "aksjonaer_document_not_found": "Shareholder register document not found.",
-    "duplicate_share_class": "A share class with this name already exists.",
-    "share_class_in_use": "This share class has shareholders or events and cannot be deleted.",
+    "duplicate_share_class": "A share class with this code already exists.",
+    "share_class_in_use": "This share class is in use or has been filed and cannot be deleted.",
     "shareholder_in_use": "This shareholder has recorded share events and cannot be deleted.",
     "aksjonaer_not_ready": "The shareholder register return (RF-1086) has blocking issues.",
     "aksjonaer_prefill_not_found": "No prefilled RF-1086 data found from Skatteetaten.",
@@ -1367,7 +4210,7 @@ _BY_CODE_EN: dict[str, str] = {
     "invalid_timer_data": "Invalid time tracking or project data.",
     "webhook_not_found": "Webhook endpoint not found.",
     "webhook_not_available": "Outbound webhooks are not configured in this deployment.",
-    "invalid_webhook_url": "Invalid webhook URL (must be a public HTTPS URL).",
+    "invalid_webhook_url": "Invalid webhook URL.",
     "invalid_webhook_events": "Invalid webhook event selection.",
     "invalid_webhook_data": "Invalid webhook configuration.",
     "employee_not_found": "Employee not found.",
@@ -1378,10 +4221,17 @@ _BY_CODE_EN: dict[str, str] = {
     "amelding_not_found": "A-melding submission not found.",
     "duplicate_employee": "An employee with these details already exists.",
     "payroll_run_state": "This payroll run cannot be modified in its current state.",
-    "payroll_run_conflict": "A payroll run conflict occurred for this period.",
+    "payroll_run_conflict": "A payroll conflict occurred.",
     "nav_refund_state": "This NAV refund cannot be modified in its current state.",
     "amelding_not_ready": (
         "The A-melding is not ready for submission. Resolve any blocking findings first."
+    ),
+    "amelding_already_closed": (
+        "An A-melding for this month is already accepted or marked as submitted "
+        "from another program."
+    ),
+    "amelding_not_filed_elsewhere": (
+        "Only an A-melding marked as submitted from another program can be withdrawn."
     ),
     "invalid_payroll_data": "Invalid payroll data.",
     "invalid_amelding_data": "Invalid A-melding data.",
@@ -1416,12 +4266,20 @@ _BY_CODE_EN: dict[str, str] = {
     ),
     "open_banking_remote": "Could not reach the Open Banking / PSD2 provider right now.",
     "open_banking_not_found": "Open Banking resource not found.",
+    "open_banking_ocr_not_supported": (
+        "The KID/OCR reference was rejected or the recipient account does not have an OCR "
+        "agreement. Send a regular payment message instead."
+    ),
     "open_banking_plan_required": (
-        "Automatic PSD2 bank integration requires a paid subscription plan in production. "
-        "Manual camt.053, OCR/camt.054, and pain.001 exports remain free."
+        "Automatic PSD2 bank integration requires an active paid subscription (excluding free "
+        "plans and free trials). Manual camt.053, OCR/camt.054, and pain.001 exports remain free."
+    ),
+    "open_banking_fee_agreement_required": (
+        "You must accept the PSD2 bank payment fee terms before initiating or approving "
+        "outgoing PSD2 payments."
     ),
     "open_banking_onboarding_required": (
-        "Complete ZTL company onboarding (status Accepted) before continuing."
+        "Complete company approval for bank integration (status Accepted) before continuing."
     ),
     "open_banking_consent_required": (
         "An active (VALID) bank consent is required before accessing accounts or paying."
@@ -1429,6 +4287,12 @@ _BY_CODE_EN: dict[str, str] = {
     "open_banking_conflict": (
         "This Open Banking resource cannot perform that action in its current state."
     ),
+    "open_banking_rate_limited": (
+        "The bank's daily limit for automatic PSD2 updates without a signed-in user has been "
+        "reached. Try again from your browser or wait until the next day."
+    ),
+    "invalid_push_device": "Invalid push notification device registration or preference.",
+    "push_company_not_found": "Company not found for push notification preferences.",
     "invoice_extra_attachment_not_found": "Invoice attachment not found.",
     "invalid_invoice_attachment": "Invalid invoice attachment.",
     "locked_ehf_attachment": (
@@ -1521,6 +4385,8 @@ _BY_CODE_EN: dict[str, str] = {
     "climate_override_not_found": "Climate activity override not found.",
     "invalid_climate_data": "Invalid climate accounting scope, unit, quantity, or CO2e value.",
     "contract_not_found": "Contract not found.",
+    "archive_document_not_found": "Document not found in the document archive.",
+    "invalid_archive_document": "The document's title or filing is not valid.",
     "property_lease_not_found": "Property lease not found.",
     "control_checklist_not_found": "Control or HSE checklist not found.",
     "control_checklist_item_not_found": "Control checklist item not found.",
@@ -1632,7 +4498,7 @@ _BY_CODE_EN: dict[str, str] = {
     "invalid_vaktplan_data": "Invalid work shift, swap request, or capacity allocation data.",
     "ocr_import_not_found": "OCR or camt.054 payment import not found.",
     "ocr_already_settled": "Every matchable payment in this OCR import has already been settled.",
-    "invalid_ocr_file": "The uploaded file is not a valid Nets OCR Giro or camt.054 file.",
+    "invalid_ocr_file": "Could not process the OCR or camt.054 payment file.",
     "invalid_open_banking_request": (
         "Invalid Open Banking provider, redirect URL, bank, or payment data."
     ),
@@ -1645,9 +4511,11 @@ _BY_CODE_EN: dict[str, str] = {
     "invalid_pain002": (
         "The uploaded pain.002 status report is invalid or belongs to a different payment batch."
     ),
-    "invalid_saft_file": "The uploaded file is not a readable SAF-T Financial XML file.",
+    "invalid_saft_file": "Could not read the uploaded accounting import file.",
     "saft_wrong_company": "This SAF-T file belongs to a different company.",
-    "saft_wrong_year": "This SAF-T file covers a year that does not match the opening balance.",
+    "saft_wrong_year": (
+        "The accounting export file covers an unsupported or mismatched financial year."
+    ),
     "saft_not_printout": (
         "This looks like a SAF-T XML file rather than a voucher printout. "
         "Upload it under SAF-T import."
@@ -1666,8 +4534,7 @@ _BY_CODE_EN: dict[str, str] = {
     "ki_plan_required": "This feature requires an active AI plan.",
     "ki_subscription_required": "An active AI subscription is required for this action.",
     "ki_quota_exhausted": (
-        "Your company's weekly AI quota is exhausted. "
-        "Upgrade your plan or wait for the weekly reset."
+        "Your company's AI quota is exhausted. Upgrade your plan or wait for the quota to reset."
     ),
     "ki_mail_not_available": (
         "Email connections for AI are not available in this deployment (encryption key missing)."
@@ -1682,9 +4549,7 @@ _BY_CODE_EN: dict[str, str] = {
     "ki_mail_privacy_consent_required": (
         "Confirm that this is a shared company mailbox and that you accept read-only AI access."
     ),
-    "ki_mailbox_connection": (
-        "Could not connect to the mailbox server. Check host, port, and credentials."
-    ),
+    "ki_mailbox_connection": "Could not connect to or read from the mailbox.",
     "ki_mailbox_o_auth": (
         "Microsoft 365 OAuth sign-in failed or expired. Please try connecting again."
     ),
@@ -1693,8 +4558,35 @@ _BY_CODE_EN: dict[str, str] = {
     "chat_action_already_executed": "This AI chat action proposal has already been executed.",
     "ki": "Could not complete the AI request.",
     "ki_mail": "Could not complete the AI mailbox request.",
+    "customs_altinn_remote": (
+        "Could not fetch customs declarations from Altinn and Norwegian Customs right now."
+    ),
+    "nav_forespoersel_not_found": "NAV income report request not found.",
+    "nav_sykmelding_not_found": "NAV medical certificate not found.",
+    "nav_inntektsmelding_state": (
+        "This income report or NAV request cannot perform that action in its current state."
+    ),
+    "nav_inntektsmelding_not_available": (
+        "NAV integration or required Altinn system user access is not configured."
+    ),
+    "nav_inntektsmelding_remote": "Could not complete the request to NAV right now.",
     "internal_error": "Something went wrong on our end.",
 }
+
+
+# Case- and trailing-period-insensitive secondary lookup so minor capitalization
+# or punctuation differences between raised domain strings and _EXACT_EN keys
+# never silently fall through to a generic _BY_CODE_EN fallback.
+_EXACT_EN_FOLDED: dict[str, str] = {
+    k.strip().rstrip(".").casefold(): v for k, v in _EXACT_EN.items()
+}
+
+
+def _lookup_exact(stripped: str) -> str | None:
+    hit = _EXACT_EN.get(stripped)
+    if hit is not None:
+        return hit
+    return _EXACT_EN_FOLDED.get(stripped.rstrip(".").casefold())
 
 
 def translate_error_detail(code: str, detail: str, *, language: Language) -> str:
@@ -1702,8 +4594,9 @@ def translate_error_detail(code: str, detail: str, *, language: Language) -> str
     if language != "en":
         return detail
     stripped = detail.strip()
-    if stripped in _EXACT_EN:
-        return _EXACT_EN[stripped]
+    exact = _lookup_exact(stripped)
+    if exact is not None:
+        return exact
     for pattern, replacement in _PATTERNS_EN:
         if pattern.match(stripped):
             return pattern.sub(replacement, stripped)
@@ -1713,13 +4606,32 @@ def translate_error_detail(code: str, detail: str, *, language: Language) -> str
     return detail
 
 
+def localize_text(text: str, *, language: Language | None = None) -> str:
+    """Translate a Norwegian status, warning, or finding string when English is active.
+
+    Always passes ``code=""`` so unmatched or already-English text is returned
+    verbatim rather than clobbered by a generic ``_BY_CODE_EN`` fallback.
+    """
+    lang = current_language() if language is None else language
+    return translate_error_detail("", text, language=lang)
+
+
+def localize_list(items: Iterable[str], *, language: Language | None = None) -> list[str]:
+    """Translate every string in ``items`` via :func:`localize_text`."""
+    lang = current_language() if language is None else language
+    if lang != "en":
+        return list(items)
+    return [localize_text(item, language=lang) for item in items]
+
+
 def translate_http_detail(detail: object, *, language: Language) -> object:
     """Translate string ``HTTPException.detail`` values when ``language == 'en'``."""
     if language != "en" or not isinstance(detail, str):
         return detail
     stripped = detail.strip()
-    if stripped in _EXACT_EN:
-        return _EXACT_EN[stripped]
+    exact = _lookup_exact(stripped)
+    if exact is not None:
+        return exact
     for pattern, replacement in _PATTERNS_EN:
         if pattern.match(stripped):
             return pattern.sub(replacement, stripped)

@@ -307,7 +307,7 @@ floats. Write them the Norwegian way for the person: «412 000 kr», «12 %».
 | 404 `unknown_dataset` | No dataset by that `navn` | Read the list in step 2 and use a `name` from it |
 | 404 `analysis_run_not_found` | No run by that id in this company | Use the `id` from `ki.lesing`, `aktiv_kjoring` or `POST …/analyse/kjoringer` in this company |
 | 404 `analysis_report_not_found` | No report by that id in this company | Use an `id` from `GET …/analyse/rapporter` or `report_id` from a finished run |
-| 409 `ki_turned_off` | A dataset with `needs_tags: true` or starting a `dyp` or `revisor` run while the company's KI is off | Use the split by account, supplier or `faste_kostnader`. An administrator switches KI on under Innstillinger → KI i Myntos (`https://myntos.no/organisasjon/#ki`); you cannot |
+| 409 `ki_turned_off` | A dataset with `needs_tags: true` or starting a `dyp` or `revisor` run while the company's KI is off | Use the split by account, supplier or `faste_kostnader`. An administrator switches KI on under Innstillinger for selskapet → Tilpasning → KI i Myntos (`https://myntos.no/organisasjon/#ki`); you cannot |
 | 422 `invalid_analysis_period` | `fra` after `til`, or more than 60 months | Ask for a shorter period, or split it in several |
 | 422 `chart_request` | A `visning` the dataset does not have, or `topp` too high for a donut, bars or `hva_per_maned` | Use one of the dataset's `views`; at most 5 for `smultring` and `hva_per_maned`, 9 for `stolper` |
 | 422 (no code) | A parameter is not a date, `type` is not `"dyp"`, `"revisor"` or `"rydding"`, `kode`/`emne` is empty, or `topp` is outside 2-10 | Send dates as `YYYY-MM-DD`, `type` as `"dyp"`, `"revisor"` or `"rydding"`, non-empty `kode`/`emne`, and `topp` between 2 and 10 |
@@ -337,7 +337,7 @@ analysis data (an owner or administrator can permanently delete all stored KI
 analyses with «Slett KI-analysene» at the bottom of «Analyse», see
 [Delete stored KI analysis data](https://myntos.no/llms/help/analysis/delete-ki-analysis-data.md)),
 or switch KI on or off for the company: that is an administrator's choice under
-Innstillinger → KI i Myntos (`https://myntos.no/organisasjon/#ki`). The person
+Innstillinger for selskapet → Tilpasning → KI i Myntos (`https://myntos.no/organisasjon/#ki`). The person
 sees the same figures, deep analyses and KI-revisor reviews on the «Analyse»
 page:
 [See how the business is going, month by month](https://myntos.no/llms/help/analysis/see-income-and-costs.md),

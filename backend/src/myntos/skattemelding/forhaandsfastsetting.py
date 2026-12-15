@@ -56,13 +56,31 @@ _REFUSALS = {
 
 
 async def _fetch(
-    client: skattemelding_integration.SkattemeldingClient, orgnr: str, year: int, token: str
+    client: skattemelding_integration.SkattemeldingClient,
+    orgnr: str,
+    year: int,
+    token: str | None,
+    *,
+    systemuser_org: str | None = None,
+    external_ref: str | None = None,
 ) -> envelope.FetchedMelding | None:
     """Gjeldende, or None when Skatteetaten has none for the taxpayer and year."""
     try:
-        return envelope.parse_fetch(
-            await client.fetch(inntektsaar=year, identifier=orgnr, id_porten_token=token)
-        )
+        if systemuser_org is not None:
+            raw = await client.fetch(
+                inntektsaar=year,
+                identifier=orgnr,
+                id_porten_token=token,
+                systemuser_org=systemuser_org,
+                external_ref=external_ref,
+            )
+        else:
+            raw = await client.fetch(
+                inntektsaar=year,
+                identifier=orgnr,
+                id_porten_token=token,
+            )
+        return envelope.parse_fetch(raw)
     except skattemelding_integration.SkatteetatenError as error:
         if error.status_code in _NOT_THERE:
             return None
@@ -74,9 +92,11 @@ async def fetch_for_check(
     *,
     orgnr: str,
     year: int,
-    token: str,
+    token: str | None,
     final: bool,
     today: date,
+    systemuser_org: str | None = None,
+    external_ref: str | None = None,
 ) -> envelope.FetchedMelding:
     """The melding to complete and check: gjeldende, prepared first when it has to be.
 
@@ -87,18 +107,48 @@ async def fetch_for_check(
     melding is the one to file and is used as it comes.
     """
     if not final:
-        return envelope.parse_fetch(
-            await client.fetch(inntektsaar=year, identifier=orgnr, id_porten_token=token)
-        )
-    fetched = await _fetch(client, orgnr, year, token)
+        if systemuser_org is not None:
+            raw = await client.fetch(
+                inntektsaar=year,
+                identifier=orgnr,
+                id_porten_token=token,
+                systemuser_org=systemuser_org,
+                external_ref=external_ref,
+            )
+        else:
+            raw = await client.fetch(
+                inntektsaar=year,
+                identifier=orgnr,
+                id_porten_token=token,
+            )
+        return envelope.parse_fetch(raw)
+    fetched = await _fetch(
+        client,
+        orgnr,
+        year,
+        token,
+        systemuser_org=systemuser_org,
+        external_ref=external_ref,
+    )
     if fetched is not None and (
         fetched.forhaandsfastsetting_format is not None or today > date(year, 12, 31)
     ):
         return fetched
 
-    answer = await client.prepare_forhaandsfastsetting(
-        inntektsaar=year, identifier=orgnr, id_porten_token=token
-    )
+    if systemuser_org is not None:
+        answer = await client.prepare_forhaandsfastsetting(
+            inntektsaar=year,
+            identifier=orgnr,
+            id_porten_token=token,
+            systemuser_org=systemuser_org,
+            external_ref=external_ref,
+        )
+    else:
+        answer = await client.prepare_forhaandsfastsetting(
+            inntektsaar=year,
+            identifier=orgnr,
+            id_porten_token=token,
+        )
     if answer not in (skattemelding_integration.PREPARED, "PART_HAR_GJELDENDE"):
         message = _REFUSALS.get(answer)
         if message is None:
@@ -135,7 +185,14 @@ async def fetch_for_check(
         )
     for wait in WAITS:
         await asyncio.sleep(wait)
-        fetched = await _fetch(client, orgnr, year, token)
+        fetched = await _fetch(
+            client,
+            orgnr,
+            year,
+            token,
+            systemuser_org=systemuser_org,
+            external_ref=external_ref,
+        )
         if fetched is None:
             continue
         # After PART_HAR_GJELDENDE there is nothing to wait for: what is there

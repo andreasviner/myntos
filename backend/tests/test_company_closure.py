@@ -563,6 +563,14 @@ def test_the_purge_deletes_the_books_and_their_files_the_day_after(
     assert (
         upload(client, company["id"], entry["id"], PDF_BYTES, "kvittering.pdf").status_code == 201
     )
+    # A paper in the document archive goes with the books, file and row.
+    archived = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/dokumentarkiv",
+        files={"file": ("laneavtale.pdf", PDF_BYTES, "application/pdf")},
+    )
+    assert archived.status_code == 201, archived.text
     storage_root = tmp_path / "bilag"
     files_before = [path for path in storage_root.rglob("*") if path.is_file()]
     assert files_before
@@ -582,6 +590,7 @@ def test_the_purge_deletes_the_books_and_their_files_the_day_after(
         "supplier_invoice",
         "party",
         "bilag_attachment",
+        "company_document",
         "account",
     ):
         # The table names are the literals above, never input.
@@ -629,6 +638,33 @@ def test_empty_company_deletion_removes_uploaded_logo_immediately(
     response = close(client, company["id"])
     assert response.status_code == 200, response.text
     assert response.json()["outcome"] == "deleted"
+    assert [path for path in storage_root.rglob("*") if path.is_file()] == []
+
+
+def test_books_holding_only_archive_papers_are_deleted_at_once_with_their_files(
+    client: TestClient, database: sa.Engine, tmp_path: Path
+) -> None:
+    """The document archive does not make books, so it does not keep them locked.
+
+    And its files go with the rows: the cascade takes the rows, and after that
+    nothing would name the files for any purge to find.
+    """
+    company = books_of(client)
+    archived = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/dokumentarkiv",
+        files={"file": ("laneavtale.pdf", PDF_BYTES, "application/pdf")},
+    )
+    assert archived.status_code == 201, archived.text
+    storage_root = tmp_path / "bilag"
+    assert [path for path in storage_root.rglob("*") if path.is_file()]
+    assert plan_of(client, company["id"]).json()["outcome"] == "deleted"
+
+    response = close(client, company["id"])
+    assert response.status_code == 200, response.text
+    assert response.json()["outcome"] == "deleted"
+    assert scalar(database, "SELECT count(*) FROM company_document") == 0
     assert [path for path in storage_root.rglob("*") if path.is_file()] == []
 
 

@@ -2,8 +2,6 @@
 import Mascot from '../components/Mascot.astro';
 import UltraBadge from '../components/UltraBadge.astro';
 import {
-  formatPlanCount,
-  FREE_EHF_MONTHLY_LIMIT,
   KI_PLANS,
   KI_PLANS_FROM,
   planPrice,
@@ -34,7 +32,8 @@ const schema = [
       {
         '@type': 'Offer',
         name: 'Gratis (KI Lite)',
-        description: `Hele regnskapsprogrammet og KI-nivå «Lite» til 0 kr for alltid, med inntil ${formatPlanCount(FREE_EHF_MONTHLY_LIMIT)} Peppol EHF/mnd.`,
+        description:
+          'Hele regnskapsprogrammet, 100 % gratis Peppol EHF (sending og mottak) og KI-nivå «Lite» til 0 kr for alltid.',
         price: '0',
         priceCurrency: 'NOK',
         availability: 'https://schema.org/InStock',
@@ -43,7 +42,7 @@ const schema = [
       ...KI_PLANS.map((plan) => ({
         '@type': 'Offer',
         name: plan.name,
-        description: `${plan.summary} ${plan.quotaLabel}, inntil ${formatPlanCount(plan.ehfMonthlyLimit)} Peppol EHF/mnd.`,
+        description: `${plan.summary} ${plan.quotaLabel} og direkte PSD2-bankkobling.`,
         price: plan.priceExclVat,
         priceCurrency: 'NOK',
         availability: 'https://schema.org/InStock',
@@ -75,7 +74,7 @@ const schema = [
         Myntos er bygget med fokus på <strong>personvern og sikker KI</strong> i Norge og EU/EØS.
         Planene gir sterkere KI-modeller og større ukekvote, mens hele regnskapsprogrammet og
         nivået «Lite» alltid koster <strong>0 kr</strong>. Du kan også selvhoste egne modeller
-        uten plan.
+        uten plan. <a href="/betalte-tillegg/">Les hvorfor enkelte tillegg koster penger</a>.
       </p>
     </div>
     <div class="page-banner-art">
@@ -88,6 +87,12 @@ const schema = [
     <meter id="plan-meter" min="0" max="1" value="0" hidden></meter>
     <p class="plan-next" id="plan-next" hidden></p>
     <p class="plan-note" id="plan-note"></p>
+    <div class="plan-bank-next" id="plan-bank-next" hidden>
+      <span>Betalt abonnement gir tilgang til automatisk bankintegrasjon (PSD2).</span>
+      <a class="btn btn-soft btn-small" href="/organisasjon/#bankintegrasjon">
+        Sett opp bankintegrasjon →
+      </a>
+    </div>
     <div class="plan-manage" id="plan-manage" hidden>
       <div class="plan-manage-actions">
         <button type="button" class="btn btn-ghost btn-small" id="plan-cancel" hidden>
@@ -95,6 +100,24 @@ const schema = [
         </button>
       </div>
     </div>
+  </div>
+  <div class="plan-company" id="plan-no-company" role="status" hidden>
+    <p class="plan-month">Sett opp et selskap først for å velge KI-plan</p>
+    <p class="plan-note">
+      KI-plan velges per selskap. Hele regnskapsprogrammet og KI-nivået «Lite» er alltid 0 kr.
+    </p>
+    <div class="plan-notice-actions" id="plan-add-company-wrap">
+      <a class="btn btn-primary btn-small" href="/nytt-selskap/" id="plan-add-company">
+        Sett opp selskap
+      </a>
+    </div>
+  </div>
+  <div class="plan-company" id="plan-no-books" role="status" hidden>
+    <p class="plan-month">KI-plan administreres av eier eller administrator</p>
+    <p class="plan-note">
+      Kontoen din har kun tilgang til ansattportalene for dette selskapet, og kan ikke endre
+      KI-plan.
+    </p>
   </div>
   <p class="status" id="plan-status" role="status" hidden></p>
 
@@ -148,7 +171,10 @@ const schema = [
                 ? 'Tilgang til «Medium», «Smart» og lukket toppmodell «Ultra» i EU'
                 : 'Tilgang til «Medium» og «Smart» i Norge og EU'}
             </li>
-            <li>Inntil {formatPlanCount(plan.ehfMonthlyLimit)} EHF over Peppol i måneden</li>
+            <li>
+              Direkte PSD2-bankkobling (90 norske banker; utgående betaling 2,50 kr, lønn 5,00 kr,
+              utland 0 kr eks. mva)
+            </li>
             <li>«Lite» svarer automatisk videre hvis ukekvoten når 0 %</li>
           </ul>
 
@@ -246,7 +272,7 @@ const schema = [
   </dialog>
 
   <section class="card plan-invoices" id="plan-invoices" hidden>
-    <h2>Fakturaer for KI-plan</h2>
+    <h2>Fakturaer for KI-plan og bankbetalinger</h2>
     <div class="invoice-table-wrap">
       <table class="invoice-table">
         <thead>
@@ -294,9 +320,13 @@ const schema = [
       <p class="clarity-tag">Full funksjonalitet uten plan</p>
       <h2>Hele regnskapsprogrammet virker uten plan</h2>
       <p>
-        Ingen regnskapsfunksjoner, innleveringer eller KI-verktøy er låst bak en plan. Alt i Myntos,
-        inkludert KI-chat, bilagslesing, Analyse, KI-revisor, fullt API og inntil
-        {formatPlanCount(FREE_EHF_MONTHLY_LIMIT)} EHF/md, virker på nivået «Lite» i Norge.
+        Hele kjerneregnskapet, alle offentlige innleveringer, sending og mottak av EHF over Peppol,
+        filbasert bankavstemming (camt.053, OCR og pain.001), KI-chat, bilagslesing, Analyse,
+        KI-revisor og fullt API virker til 0 kr på nivået «Lite» i Norge.
+        Direkte PSD2-bankkobling krever et aktivt betalt abonnement (ikke gratisplan eller
+        prøveperiode). Utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands
+        lønnstransaksjon og 0 kr for utland (eks. mva), og faktureres månedlig først når samlet
+        påløpt beløp når 100 kr.
       </p>
     </article>
 
@@ -306,7 +336,7 @@ const schema = [
       <p>
         Ukekvoten reflekterer løpende kostnader for selskapet, først og fremst betalt KI-bruk
         (inkludert «Ultra» i EU på <strong>KI Pro</strong> og <strong>KI Ekspert</strong>), samt
-        direkte integrasjoner som bank og EHF over Peppol.
+        direkte bankintegrasjon (PSD2).
       </p>
     </article>
 
@@ -324,9 +354,10 @@ const schema = [
   <footer class="card planer-foot">
     <div class="planer-foot-copy">
       <p>
-        <strong>Månedlig norsk faktura, uten kort og uten bindingstid.</strong> KI-planer faktureres
-        månedlig fra Lindeman Technologies AS etter bokføringsforskriften § 5-1, som e-faktura (EHF)
-        når selskapet kan motta EHF og som PDF på e-post.
+        <strong>Månedlig norsk faktura, uten kort og uten bindingstid.</strong> KI-planer og
+        eventuelle påløpte PSD2-betalingsgebyrer (fra 100 kr eks. mva) faktureres månedlig fra
+        Lindeman Technologies AS etter bokføringsforskriften § 5-1, som e-faktura (EHF) når
+        selskapet kan motta EHF og som PDF på e-post.
       </p>
     </div>
     <div class="planer-foot-links">
@@ -677,6 +708,10 @@ const schema = [
     color: var(--muted);
   }
 
+  .plan-notice-actions {
+    margin-top: 0.8rem;
+  }
+
   .plan-manage {
     margin-top: 0.9rem;
     padding-top: 0.8rem;
@@ -1009,6 +1044,19 @@ const schema = [
     flex-wrap: wrap;
     gap: 0.55rem;
   }
+
+  .plan-bank-next {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem 1rem;
+    margin-top: 0.8rem;
+    padding-top: 0.8rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.9rem;
+    color: var(--fg);
+  }
 </style>
 
 <script>
@@ -1027,7 +1075,7 @@ const schema = [
     type KiBillingInvoice,
     type KiStatus,
   } from '../lib/api';
-  import { currentCompany, loadCompanies } from '../lib/company';
+  import { currentCompany, hasBooksAccess, loadCompanies, refreshSetupBadge } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { isKiAvailable } from '../lib/features';
   import { t } from '../lib/i18n';
@@ -1045,7 +1093,7 @@ const schema = [
     returnedReference,
     STILL_OPEN,
   } from '../lib/kiplan';
-  import { loadSession } from '../lib/session';
+  import { can, loadSession } from '../lib/session';
 
   const planStatus = el<HTMLParagraphElement>('#plan-status');
   const chooseButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-choose]')];
@@ -1143,6 +1191,13 @@ const schema = [
     show(el('#plan-company'), true);
 
     const activeCode = ki.subscription?.plan ?? null;
+    const hasPaidPlan =
+      (ki.subscription !== null &&
+        (ki.subscription.status === 'active' || ki.subscription.status === 'canceling')) ||
+      ki.current !== null ||
+      ki.is_billing_company === true;
+    show(el('#plan-bank-next'), hasPaidPlan);
+
     const canSub = mayManageSubscription(ki);
     const canAny = mayBuy(ki);
     const canCancel = canSub && ki.subscription !== null && !ki.subscription.cancel_at_period_end;
@@ -1245,7 +1300,7 @@ const schema = [
   }
 
   async function refreshPlans(company: Company): Promise<void> {
-    if (!isKiAvailable()) {
+    if (!isKiAvailable() || !hasBooksAccess(company)) {
       show(el('#plan-company'), false);
       return;
     }
@@ -1298,7 +1353,18 @@ const schema = [
 
     const companies = await loadCompanies();
     const company = currentCompany(companies);
-    if (company === undefined) return;
+    if (company === undefined) {
+      const mayAdd = session.memberships.some((m) =>
+        can(session, m.organization_id, 'organization:manage'),
+      );
+      show(el('#plan-add-company-wrap'), mayAdd);
+      show(el('#plan-no-company'), true);
+      return;
+    }
+    if (!hasBooksAccess(company)) {
+      show(el('#plan-no-books'), true);
+      return;
+    }
 
     confirmAccept.addEventListener('change', () => {
       confirmSubmit.disabled = !confirmAccept.checked;
@@ -1355,6 +1421,12 @@ const schema = [
           'ok',
         );
         await refreshPlans(targetCompany);
+        void loadCompanies(true)
+          .then((fresh) => {
+            const updated = fresh.find((item) => item.id === targetCompany.id);
+            if (updated !== undefined) refreshSetupBadge(updated);
+          })
+          .catch(() => undefined);
       } catch (error) {
         setStatus(
           confirmStatus,

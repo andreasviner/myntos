@@ -1,0 +1,197 @@
+---
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+{/* Frigjør ubekreftet e-postadresse: siden lenken fra /glemt-passord/ åpner
+    når en BankID-konto har oppgitt e-postadressen din uten å bekrefte den.
+
+    I motsetning til /bekreft-epost/ skal denne siden ALDRI sende POST ved
+    sidelasting: e-postskannere i bedrifter åpner ofte lenker i innkommende
+    e-post automatisk, og må ikke kunne frigjøre en ekte brukers ubekreftede
+    adresse ved et uhell. Personen må selv trykke på bekreftelsesknappen.
+
+    Tokenet står i fragmentet (#token=…) så det aldri havner i serverlogger,
+    og blir stående til knappen har fullført eller lenken er avvist, slik at
+    en omlasting før trykket ikke koster en ny e-post. */}
+
+<BaseLayout
+  title="Frigjør e-postadresse | Myntos"
+  description="Frigjør en ubekreftet e-postadresse fra en BankID-konto du ikke eier, slik at du kan opprette din egen konto i Myntos."
+>
+  <div class="auth-page">
+    <div class="auth-head">
+      <div>
+        <h1 id="head-title">Frigjør e-postadressen</h1>
+        <p class="lead" id="head-lead">
+          Noen oppga e-postadressen din da de registrerte seg med BankID, uten å bekrefte den.
+        </p>
+      </div>
+      <span class="auth-head-mascot" id="head-mascot">
+        <Mascot pose="skjold" width={100} />
+      </span>
+    </div>
+
+    <div class="card">
+      <p class="status" id="status" role="alert" hidden></p>
+
+      <div id="confirm-step">
+        <p class="release-copy">
+          Når du trykker på knappen under, løsnes e-postadressen din fra den ubekreftede kontoen,
+          slik at du kan opprette din egen konto i Myntos.
+        </p>
+        <p class="card-hint release-hint">
+          Dette gir ingen tilgang til den andre kontoen og sletter ingen data der. Var det ikke du
+          som ba om denne lenken, kan du lukke siden uten å gjøre noe.
+        </p>
+        <button class="btn btn-primary btn-block" type="button" id="release-btn">
+          Frigjør e-postadressen
+        </button>
+      </div>
+
+      <div id="done" class="empty-box" hidden>
+        <Mascot pose="levert" width={96} />
+        <p>
+          E-postadressen din er løsnet fra den ubekreftede kontoen. Nå kan du opprette din egen
+          konto i Myntos.
+        </p>
+        <div class="release-actions">
+          <a class="btn btn-primary btn-block" href="/registrer/">Opprett konto</a>
+          <a class="btn btn-ghost btn-block" href="/logg-inn/">Logg inn</a>
+        </div>
+      </div>
+
+      {/* Brukt, utløpt, ugyldig eller allerede bekreftet: personen kan be om en
+          ny lenke via /glemt-passord/. */}
+      <div id="dead" class="empty-box" hidden>
+        <Mascot pose="feil" width={96} />
+        <p>
+          Denne lenken virker ikke lenger. Den kan være brukt allerede, for gammel, eller så er
+          e-postadressen allerede bekreftet.
+        </p>
+        <a class="btn btn-primary btn-block" href="/glemt-passord/">Be om ny lenke</a>
+      </div>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .auth-page {
+    max-width: 26rem;
+    margin: 0 auto;
+  }
+  .auth-head-mascot {
+    flex-shrink: 0;
+    line-height: 0;
+  }
+  .release-copy {
+    margin: 0 0 0.75rem;
+  }
+  .release-hint {
+    margin: 0 0 1.25rem;
+  }
+  .release-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    width: 100%;
+  }
+</style>
+
+<script>
+  import { ApiError, releaseUnconfirmedEmail } from '../lib/api';
+  import { el, setStatus, show } from '../lib/dom';
+  import { LANG_EVENT, t } from '../lib/i18n';
+  import { forgetFragment, tokenFromFragment } from '../lib/links';
+
+  const headTitle = el<HTMLHeadingElement>('#head-title');
+  const headLead = el<HTMLParagraphElement>('#head-lead');
+  const headMascot = el<HTMLSpanElement>('#head-mascot');
+  const status = el<HTMLParagraphElement>('#status');
+  const confirmStep = el<HTMLDivElement>('#confirm-step');
+  const releaseBtn = el<HTMLButtonElement>('#release-btn');
+  const doneBox = el<HTMLDivElement>('#done');
+  const deadBox = el<HTMLDivElement>('#dead');
+
+  // Lenken blir stående i adresselinjen til den er brukt eller avvist: en
+  // omlasting før trykket skal ikke koste en ny e-post.
+  const token = tokenFromFragment(window.location.hash);
+
+  type ViewState = 'confirm' | 'submitting' | 'done' | 'dead';
+  let state: ViewState = 'confirm';
+
+  function syncDynamicCopy(): void {
+    if (state === 'done') {
+      headTitle.textContent = t('E-postadressen er frigjort', 'Email address released');
+    } else if (state === 'dead') {
+      headTitle.textContent = t('Lenken virker ikke lenger', 'Link no longer works');
+    } else {
+      headTitle.textContent = t('Frigjør e-postadressen', 'Release email address');
+      releaseBtn.textContent =
+        state === 'submitting'
+          ? t('Frigjør e-postadressen …', 'Releasing email address …')
+          : t('Frigjør e-postadressen', 'Release email address');
+    }
+  }
+
+  function showDead(): void {
+    state = 'dead';
+    forgetFragment();
+    syncDynamicCopy();
+    show(headLead, false);
+    show(headMascot, false);
+    show(confirmStep, false);
+    show(doneBox, false);
+    setStatus(status, '');
+    show(deadBox, true);
+  }
+
+  function showDone(): void {
+    state = 'done';
+    forgetFragment();
+    syncDynamicCopy();
+    show(headLead, false);
+    show(headMascot, false);
+    show(confirmStep, false);
+    show(deadBox, false);
+    setStatus(status, '');
+    show(doneBox, true);
+  }
+
+  if (token === null) showDead();
+
+  document.addEventListener(LANG_EVENT, syncDynamicCopy);
+
+  releaseBtn.addEventListener('click', () => {
+    if (token === null || state === 'submitting') return;
+    state = 'submitting';
+    releaseBtn.disabled = true;
+    syncDynamicCopy();
+    setStatus(status, '');
+
+    void releaseUnconfirmedEmail(token)
+      .then(() => {
+        showDone();
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.code === 'invalid_email_token') {
+          showDead();
+          return;
+        }
+        // Nettverks- eller midlertidig feil: behold tokenet i adresselinjen
+        // slik at personen kan prøve knappen på nytt.
+        state = 'confirm';
+        releaseBtn.disabled = false;
+        syncDynamicCopy();
+        setStatus(
+          status,
+          error instanceof ApiError
+            ? error.message
+            : t(
+                'Vi fikk ikke frigjort e-postadressen. Prøv en gang til.',
+                'We could not release the email address. Please try again.',
+              ),
+        );
+      });
+  });
+</script>

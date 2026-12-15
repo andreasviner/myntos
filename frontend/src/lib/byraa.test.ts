@@ -85,13 +85,28 @@ describe('OAuth 2.1 + PKCE and MCP helpers', () => {
     expect(bad.ok).toBe(false);
 
     const good = parseOAuthQueryParams(
-      `?client_id=myntos_oc_1&redirect_uri=http://localhost:8080/cb&code_challenge=${challenge}&code_challenge_method=S256&scope=write&state=st42`,
+      `?response_type=code&client_id=myntos_oc_1&redirect_uri=http://localhost:8080/cb&code_challenge=${challenge}&code_challenge_method=S256&scope=write&state=st42`,
     );
     expect(good.ok).toBe(true);
     if (good.ok) {
       expect(good.value.requestedScopes).toEqual(['read', 'write']);
       expect(good.value.state).toBe('st42');
     }
+
+    const claude = parseOAuthQueryParams(
+      `?response_type=code&client_id=myntos_oc_claude&redirect_uri=${encodeURIComponent('https://claude.ai/api/mcp/auth_callback')}&code_challenge=${challenge}&code_challenge_method=S256&scope=claudeai&resource=${encodeURIComponent('https://api.myntos.no/api/v1/mcp')}&state=st99`,
+    );
+    expect(claude.ok).toBe(true);
+    if (claude.ok) {
+      expect(claude.value.redirectUri).toBe('https://claude.ai/api/mcp/auth_callback');
+      expect(claude.value.requestedScopes).toEqual(['read']);
+      expect(claude.value.state).toBe('st99');
+    }
+
+    const badResponseType = parseOAuthQueryParams(
+      `?response_type=token&client_id=myntos_oc_1&redirect_uri=http://localhost:8080/cb&code_challenge=${challenge}&code_challenge_method=S256`,
+    );
+    expect(badResponseType.ok).toBe(false);
   });
 
   it('builds safe OAuth callback URLs and parses redirect URI lists', () => {

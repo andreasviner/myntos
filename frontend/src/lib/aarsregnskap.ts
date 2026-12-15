@@ -76,6 +76,29 @@ export function isSubmitted(filing: Pick<AarsregnskapFiling, 'status'>): boolean
   return filing.status === 'signert' || filing.status === 'mottatt';
 }
 
+/** True once an Altinn status poll has reached a final state (receipt received or failed/rejected). */
+export function isAarsregnskapStatusFinal(status: string): boolean {
+  return status === 'mottatt' || status === 'avvist' || status === 'feilet';
+}
+
+/**
+ * Returns the latest signed årsregnskap filing to auto-poll for its Altinn
+ * receipt PDF on load, or null when polling should not start automatically.
+ */
+export function aarsregnskapReceiptToAutoPoll<
+  T extends Pick<AarsregnskapFiling, 'id' | 'status' | 'altinn_instance_id'>,
+>(
+  data: Pick<AarsregnskapOverview, 'submission_available' | 'id_porten_logged_in'> & {
+    filings: readonly T[];
+  },
+  mayWrite: boolean,
+): T | null {
+  if (!mayWrite || !data.submission_available || !data.id_porten_logged_in) return null;
+  const latest = data.filings[0];
+  if (latest === undefined || latest.status !== 'signert' || !latest.altinn_instance_id) return null;
+  return latest;
+}
+
 /**
  * Plain-language summary of which submission path is ready right now.
  *
@@ -109,7 +132,7 @@ export function submissionReadinessText(
     return 'Du er logget inn med ID-porten og kan både klargjøre og signere årsregnskapet direkte i Altinn.';
   }
   if (data.id_porten_available) {
-    return 'Logg inn med ID-porten for å sende og signere årsregnskapet, eller koble til Altinn-systembruker under Innstillinger for å klargjøre først.';
+    return 'Du kan sende og signere årsregnskapet direkte med ID-porten (innlogging skjer automatisk underveis), eller koble til Altinn-systembruker under Innstillinger for å klargjøre først.';
   }
   return 'Verken Altinn-systembruker eller ID-porten er tilgjengelig i denne installasjonen.';
 }

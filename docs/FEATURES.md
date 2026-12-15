@@ -66,10 +66,17 @@ Inside a tier, items are ordered by how many customers they touch.
   (`7830`), unpaid supplier invoices/credit notes/prepayments on `2400`
   (`/leverandorfaktura/`), and configurable purchase/expense approval flows with
   two-person double approval (`/attestering/`).
-- **Bank, settlements & cash:** `camt.053` bank import (`/bank/`) with
-  arithmetic verification, deduplication, KID/supplier/1-to-many/multi-voucher
-  matching, bank rules and direct composite splitting; Vipps/Stripe/Klarna CSV
-  payment settlements and daily cash Z-reports (`/oppgjor/`).
+- **Bank, payments, settlements & cash:** live Open Banking / PSD2 bank
+  integration via ZTL Payment V2 (`/organisasjon/#bankintegrasjon`, `/bank/`,
+  `/leverandorfaktura/`, `/lonn/`, `/mva/`, `/meldinger/`, dashboard &
+  `/likviditet/`): 90 Norwegian banks, live booked/available balances, scheduled
+  AIS sync up to 4×/day (PSD2 RTS Art. 36(5)), direct BankID domestic/FX/payroll/
+  supplier/MVA/tax payments, `EndToEndId` reconciliation & 1-click booking,
+  and signed webhooks (available on paid plans in production; open in sandbox /
+  self-hosted); permanent `0 kr` manual `camt.053` import (`/bank/`), Nets OCR /
+  `camt.054` KID matching, and ISO 20022 `pain.001`/`pain.002` payment batches
+  (`/betalinger/`); Vipps/Stripe/Klarna/Zettle/SumUp/Shopify CSV settlements
+  and daily cash Z-reports (`/oppgjor/`).
 - **Payroll, travel & expenses:** Fixed and variable-line payroll (`/lonn/`)
   implementing the 2026 forskuddstrekk reform, AGA zones, tabelltrekk/prosent/
   frikort/kildeskatt, electronic Skattekort, feriepenger (incl. 60+ 6G cap and
@@ -129,7 +136,6 @@ is tracked under `#61`, and RF-1321 / RF-1199 under `#62`.
 
 | # | Feature | What remains (external dependency) | Who has it |
 |---|---|---|---|
-| 9 | **Live bank integration (PSD2)** *(framework built)* | Commercial agreement & production PSD2 credentials with a licensed EEA aggregator (ZTL, Aritma or Neonomics) to activate live transaction & balance syncing (`integrations/open_banking.py` and consent UI on `/betalinger/` are built) | Fiken, Tripletex, PowerOffice, Uni/DNB, Conta, Visma, Luca |
 | 15 | **Debt collection API hand-off** *(auto-purring & inkasso export built)* | Direct API partner agreements with Norwegian inkasso agencies (Kravia, Kredinor, Intrum, Svea) for 1-click live case submission & status sync | All of them |
 | 29 | **eFaktura 2.0 (B2C), AvtaleGiro, Vipps invoice, SMS & postal delivery** | Commercial agreements with Nets/Mastercard (eFaktura 2.0 / AvtaleGiro), Vipps MobilePay, EEA SMS gateway and print/postal dispatch partner | Fiken, Tripletex, PowerOffice Go, Conta, Uni, Luca |
 | 75 | **Full mobile app module parity (`myntos-mobile`)** | Add mobile `timelister`/stopwatch, travel/GPS kjørebok, push `attestering` approvals, mobile invoicing/quotes and employee self-service in the separate private `myntos-mobile` Expo repository | Tripletex, PowerOffice Go, Fiken, Visma, Conta, 24SevenOffice |
@@ -140,10 +146,8 @@ is tracked under `#61`, and RF-1321 / RF-1199 under `#62`.
 
 | # | Feature | What remains (external dependency) | Who has it |
 |---|---|---|---|
-| 76 | **Live NAV Inntektsmelding & Sykmelding API** *(XML/PDF built)* | Apply for NAV vendor Maskinporten scopes to submit Inntektsmelding XML directly and poll digital `sykmelding` from Altinn/NAV | PowerOffice Go, 24SevenOffice, Visma Payroll |
-| 40 | **Live Altinn / TVINN customs feed** *(register, import & 81–85 booking built)* | Apply for Tolletaten TVINN Maskinporten scope to pull monthly customs declarations automatically | Fiken, Tripletex, PowerOffice Go |
-| 81 | **Electronic signing with BankID (`e-signering`)** | Commercial onboarding with BankID Signering / Idura / Signicat to enable legally binding BankID signing on minutes, HR contracts, engagement letters & quotes | Tripletex (Penneo), PowerOffice Go, Fiken |
-| 52 | **Start a company (`stiftelse`)** | Brønnøysundregistrene stiftelse API agreement + BankID signing (`#81`) + bank share-capital verification partner | Fiken, Tripletex (Stiftemaskinen) |
+| 81 | **Electronic signing with BankID (`e-signering`)** *(parked for now, 2026-12-13)* | Moved away from BankID signing for now; printable PDFs and online quote acceptance cover the workflow without Idura/Signicat signing brokerage | Tripletex (Penneo), PowerOffice Go, Fiken |
+| 52 | **Start a company (`stiftelse`)** *(parked for now)* | Brønnøysundregistrene stiftelse API agreement + electronic signing (`#81`, parked) + bank share-capital verification partner | Fiken, Tripletex (Stiftemaskinen) |
 | 39 | **Paid credit bureau checks** *(free Brreg check built)* | Commercial API contract with Creditsafe, Dun & Bradstreet (Bisnode) or Experian | Fiken, Tripletex, PowerOffice Go |
 | 84 | **Cloud storage sync & scheduled archive backup** | Live OAuth apps for Dropbox, Google Drive, and Microsoft OneDrive / SharePoint | Fiken, PowerOffice / Tripletex connectors |
 | 63 | **OTP pension provider API sync** | Partner API agreements with Duvi, Storebrand, DNB, Gjensidige or Nordea Liv | Fiken (Duvi), Tripletex, PowerOffice Go |
@@ -181,7 +185,7 @@ comments remain unambiguous):
 
 | # | Feature | Built | Where / Notes |
 |---|---|---|---|
-| 1 | Send and receive EHF over Peppol | 2026-11-25 / 28 | Ademico Software ([integrations/peppol.md](integrations/peppol.md)); DPA & `/personvern/` notice pending before external customers |
+| 1 | Send and receive EHF over Peppol | 2026-11-25 / 28 | Ademico Software ([integrations/peppol.md](integrations/peppol.md)); DPA (Annex 2) countersigned 2026-11-25, listed on `/personvern/` & `/databehandleravtale/` |
 | 2 | Skattemelding for AS and ENK, with næringsspesifikasjon | 2026-10-22 / 11-28 | `/skattemelding/`, `/verdipapirer/` ([integrations/skatteetaten.md](integrations/skatteetaten.md)); TT02 ENK smoke test pending |
 | 3 | Aksjonærregisteroppgaven (RF-1086) | 2026-11-27 | `/aksjonaer/`, `/organisasjon/#altinn` ([integrations/aksjonaer.md](integrations/aksjonaer.md)) |
 | 4 | Årsregnskap to Regnskapsregisteret (RR-0002) | 2026-11-28 | `/aarsregnskap/` ([integrations/aarsregnskap.md](integrations/aarsregnskap.md)); BankID minutes e-signing tracked in `#81` |
@@ -189,6 +193,7 @@ comments remain unambiguous):
 | 6 | Settle invoices against payments (`kundereskontro`) | 2026-11-19 / 29 | `/faktura/`, `/bank/` (full, partial, 1-to-many, `2900` overpayments, credit-note refunds, `7830` bad-debt write-off) |
 | 7 | Fixed assets and depreciation (`anleggsregister`) | 2026-10-15 / 11-29 | `/anlegg/` ([anlegg.md](anlegg.md)); per-næring/kommune saldo tracked in `#83` |
 | 8 | Prove MVA filing in production | 2026-11-02 | Filed live in production ([integrations/mva.md](integrations/mva.md)) |
+| 9 | Live bank integration (PSD2 / Open Banking via ZTL Payment V2) | 2026-12-12 | `/organisasjon/#bankintegrasjon`, `/bank/`, `/leverandorfaktura/`, `/lonn/`, `/mva/`, `/meldinger/`, `/likviditet/`, `/avstemming/`, `/klienter/` ([integrations/ztl.md](integrations/ztl.md)); 90 Norwegian banks, live balances, scheduled AIS sync (max 4×/day), direct BankID domestic/FX/payroll/tax payments, `EndToEndId` 1-click booking, webhooks (paid plans in production; `camt.053`/OCR/`pain.001` remain `0 kr` forever) |
 | 10 | Supplier invoices and unpaid purchases (`leverandørreskontro`) | 2026-11-28 / 29 | `/leverandorfaktura/` (`2400`, prepayments, credit notes); non-NOK supplier invoices tracked in `#74` |
 | 12 | Inbox for incoming documents (`Mottatt`) | 2026-11-25 | `/innkommende/` (EHF + `@myntos.no` email intake, [integrations/mottak.md](integrations/mottak.md)); cloud-drive sync in `#84` |
 | 13 | Receive EHF | 2026-11-25 | Opt-in ELMA registration + Ademico webhook + `/innkommende/` |
@@ -226,7 +231,7 @@ comments remain unambiguous):
 | 26 | Delivery notes (`pakkseddel`) & online quote acceptance | 2026-11-30 | `/massefakturering/`, `/vis-dokument/` (A4 `pakkseddel` PDF + 1-click online quote acceptance) |
 | 30 | Customer invoice & quote portal (`fakturalenke`) | 2026-11-30 | `/vis-dokument/` (opaque 256-bit share links, PDF/attachments, read receipts, quote acceptance) |
 | 32 | Zettle, SumUp & Shopify Payments CSV settlement parsers | 2026-11-30 | `/oppgjor/` (alongside Vipps, Stripe, Klarna CSV with VAT-free fee splitting) |
-| 40 | Customs declarations & import VAT codes `81`–`85` | 2026-11-30 | `/toll-og-mva/` (register, CSV/XML import, 1-click booking; live TVINN feed awaits scope) |
+| 40 | Customs declarations & live Tolletaten Altinn 3 TVINN feed (`81`–`85`) | 2026-11-30 / 12-13 | `/toll-og-mva/` (register, XML/CSV/ZIP import, export skipping, live Altinn 3 Correspondence `deklarasjonsoversikt-altinn3` pull, 1-click booking) |
 | 46 | Opt-in automatic invoice posting (`autopost`) & EHF line coding | 2026-11-30 | `/autopost/` (off by default, supplier coding rules, confidence/amount caps, audit log) |
 | 50 | Standalone AS year-end checklist from SAF-T | 2026-11-30 | `/avvikling/` (guides SAF-T import -> årsavslutning -> skattemelding/RF-1086/RR-0002) |
 | 51 | Actionable AI assistant proposals in `/ki/` chat | 2026-11-30 | `/ki/` (confirm-before-execute invoice, quote, cashflow & manual voucher draft cards) |
@@ -247,7 +252,7 @@ comments remain unambiguous):
 | 72 | Complete Norwegian payroll depth & employee portal (`Min lønn`) | 2026-11-30 | `/lonn/`, `/min-lonn/` (`naturalytelser`, `utleggstrekk`, custom `lønnsarter`, `styrehonorar`/`frilanser`/`kår`) |
 | 73 | Multi-bank-account GL mapping, FX `camt.053` & voucher splits | 2026-11-30 | `/betalinger/`, `/bank/` (GL account per bank account, FX statements, many-to-one voucher splits) |
 | 74 | Foreign-currency supplier invoices (`2400`) & year-end `valutavurdering` | 2026-11-30 | `/leverandorfaktura/` (FX bills, `8060`/`8160` realized agio/disagio, year-end revaluation) |
-| 76 | NAV Inntektsmelding XML & PDF draft generator | 2026-11-30 | `/fravaer/` (3-month payroll prefill, XML + A4 PDF; live NAV API awaits vendor scope) |
+| 76 | Live NAV Inntektsmelding & Sykmelding LPS API integration | 2026-11-30 / 12-13 | `/fravaer/` (live Sykepenger, Foreldrepenger & K9/SIF LPS API sync, sykmelding import/PDF, A-inntekt comparison, direct NAV submission & status polling, plus XML/A4 PDF fallback; [integrations/nav-inntektsmelding.md](integrations/nav-inntektsmelding.md)) |
 | 77 | Corporate credit cards (`firmakort`) | 2026-11-30 | `/firmakort/` (Eurocard/DNB/Nordea/Pleo/Mynt CSV, receipt matching, `2490`/`1920`, settlement) |
 | 78 | Full project accounting (`prosjektregnskap`, fastpris, WIP & margin) | 2026-11-30 | `/timer/` (a-konto milestones, NOK budgets, internal cost rates, gross margin, WIP, sub-projects) |
 | 79 | Foreign travel per diem (`utenlandsdietter`), FX outlays & AutoPASS CSV | 2026-11-30 | `/reise/` (country per diem rates, Norges Bank FX outlays, AutoPASS CSV import) |
@@ -257,6 +262,7 @@ comments remain unambiguous):
 | 85 | HR & personnel module (`HR / personal`) | 2026-11-30 | `/hr/` (`personalmappe`, aml. § 14-6 contract PDF, onboarding checklists, certificates, equipment) |
 | 86 | CRM & sales pipeline (`salgspipeline`) | 2026-11-30 | `/crm/` (contact persons, deal stages, weighted forecast, activities) |
 | 88 | Contract vault & property/lease management (`avtaler og utleie`) | 2026-11-30 | `/avtaler/` (renewal alerts, leases, SSB KPI rent indexation, batch monthly rent invoicing) |
+| 89 | Company document archive (`dokumentarkiv`) | 2026-12-11 | `/dokumentarkiv/` plus inline «Dokumenter» panels on `/laan/`, `/avtaler/`, and `/parter/` (PDF, images, DOCX/XLSX/PPTX/ODT/ODS up to 25 MB, rename/refile/delete, included in complete export) |
 
 ---
 

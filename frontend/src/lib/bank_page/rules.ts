@@ -1,0 +1,387 @@
+import {
+  createBankRule,
+  deleteBankRule,
+  installStarterBankRules,
+  listBankRules,
+  updateBankRule,
+  type BankRule,
+  type BankRuleDirection,
+} from '../api';
+import { validateRuleDraft } from '../bank-rules';
+import { el, setStatus, show } from '../dom';
+import { kroner } from '../format';
+import { t, translateText } from '../i18n';
+import { narrowTaxSelect } from '../taxcodes';
+import {
+  findEntryType,
+  mayWrite,
+  message,
+  node,
+  populateGroupedTypeSelect,
+  populatePartySelect,
+  populateTaxSelectWithDefault,
+  readDimensionPickers,
+  renderDimensionPickers,
+  type BankPageContext,
+} from './state';
+
+export interface RulesController {
+  refreshRules(): Promise<void>;
+}
+
+export function createRulesController(ctx: BankPageContext): RulesController {
+  const ruleForm = el<HTMLFormElement>('#rule-form');
+  const ruleDirectionEl = el<HTMLSelectElement>('#rule-direction');
+  const ruleTypeEl = el<HTMLSelectElement>('#rule-type');
+  const ruleTaxEl = el<HTMLSelectElement>('#rule-tax-code');
+  const rulePartyEl = el<HTMLSelectElement>('#rule-party');
+  const ruleDimsEl = el<HTMLDivElement>('#rule-dimensions');
+
+  function syncRuleTypeAndTax(keepType?: string, keepTax?: string): void {
+    const dir = ruleDirectionEl.value as BankRuleDirection;
+    const currentType = keepType ?? ruleTypeEl.value;
+    populateGroupedTypeSelect(ctx, ruleTypeEl, dir);
+    if (currentType && Array.from(ruleTypeEl.options).some((opt) => opt.value === currentType)) {
+      ruleTypeEl.value = currentType;
+    }
+    const entry = findEntryType(ctx, ruleTypeEl.value);
+    narrowTaxSelect(ruleTaxEl, entry?.books_as ?? null);
+    if (keepTax !== undefined) {
+      ruleTaxEl.value = keepTax;
+    }
+  }
+
+  ruleDirectionEl.addEventListener('change', () => syncRuleTypeAndTax());
+  ruleTypeEl.addEventListener('change', () => {
+    const entry = findEntryType(ctx, ruleTypeEl.value);
+    narrowTaxSelect(ruleTaxEl, entry?.books_as ?? null);
+  });
+
+  function openRuleForm(rule: BankRule | null): void {
+    ctx.editingRuleId = rule?.id ?? null;
+    setStatus(ctx.ruleFormStatus, '');
+    el('#rule-form-title').textContent =
+      rule === null
+        ? t('Ny bankregel', 'New bank rule')
+        : t(`Rediger «${rule.name}»`, `Edit "${rule.name}"`);
+    el('#rule-submit').textContent =
+      rule === null
+        ? t('Lagre bankregel', 'Save bank rule')
+        : t('Oppdater bankregel', 'Update bank rule');
+
+    el<HTMLInputElement>('#rule-name').value = rule?.name ?? '';
+    el<HTMLInputElement>('#rule-priority').value = String(rule?.priority ?? 100);
+    ruleDirectionEl.value = rule?.direction ?? 'ut';
+    populateTaxSelectWithDefault(
+      ctx,
+      ruleTaxEl,
+      t('Standard for kategorien', 'Default for category'),
+    );
+    populatePartySelect(ctx, rulePartyEl, t('Ingen fast motpart', 'No fixed counterparty'));
+    syncRuleTypeAndTax(rule?.type_code, rule?.tax_code ?? '');
+    el<HTMLInputElement>('#rule-match-text').value = rule?.match_text ?? '';
+    el<HTMLInputElement>('#rule-match-counterparty').value = rule?.match_counterparty ?? '';
+    el<HTMLInputElement>('#rule-min-amount').value =
+      rule?.min_amount !== null && rule?.min_amount !== undefined
+        ? rule.min_amount.replace('.', ',')
+        : '';
+    el<HTMLInputElement>('#rule-max-amount').value =
+      rule?.max_amount !== null && rule?.max_amount !== undefined
+        ? rule.max_amount.replace('.', ',')
+        : '';
+    rulePartyEl.value =
+      rule?.party_id !== null && rule?.party_id !== undefined ? String(rule.party_id) : '';
+    el<HTMLInputElement>('#rule-desc-template').value = rule?.description_template ?? '';
+    el<HTMLInputElement>('#rule-active').checked = rule?.active ?? true;
+    renderDimensionPickers(ctx, ruleDimsEl, rule?.dimension_value_ids ?? []);
+
+    show(ruleForm, true);
+    el<HTMLInputElement>('#rule-name').focus();
+  }
+
+  function closeRuleForm(): void {
+    ctx.editingRuleId = null;
+    show(ruleForm, false);
+    setStatus(ctx.ruleFormStatus, '');
+  }
+
+  el<HTMLButtonElement>('#rules-new-btn').addEventListener('click', () => {
+    if (!ruleForm.hidden && ctx.editingRuleId === null) {
+      closeRuleForm();
+    } else {
+      openRuleForm(null);
+    }
+  });
+
+  el<HTMLButtonElement>('#rule-cancel').addEventListener('click', () => closeRuleForm());
+
+  el<HTMLButtonElement>('#rules-starter-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#rules-starter-btn');
+    btn.disabled = true;
+    setStatus(ctx.rulesStatus, '');
+    installStarterBankRules(ctx.company.id)
+      .then(async (result) => {
+        const createdCount = result.created.length;
+        const msg =
+          createdCount === 0
+            ? t(
+                'Alle standardreglene finnes allerede for dette selskapet.',
+                'All default rules already exist for this company.',
+              )
+            : t(
+                `La til ${createdCount} standardregler${result.skipped > 0 ? ` (${result.skipped} fantes fra før)` : ''}.`,
+                `Added ${createdCount} default rules${result.skipped > 0 ? ` (${result.skipped} already existed)` : ''}.`,
+              );
+        setStatus(ctx.rulesStatus, msg, 'ok');
+        await Promise.all([refreshRules(), ctx.actions.refreshLines()]);
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          ctx.rulesStatus,
+          message(
+            error,
+            t('Vi fikk ikke lagt til standardreglene.', 'Could not add default rules.'),
+          ),
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  ruleForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(ctx.ruleFormStatus, '');
+    const name = el<HTMLInputElement>('#rule-name').value.trim();
+    const priority = Number.parseInt(el<HTMLInputElement>('#rule-priority').value, 10);
+    const direction = ruleDirectionEl.value as BankRuleDirection;
+    const typeCode = ruleTypeEl.value;
+    const matchText = el<HTMLInputElement>('#rule-match-text').value.trim();
+    const matchCounterparty = el<HTMLInputElement>('#rule-match-counterparty').value.trim();
+    const minRaw = el<HTMLInputElement>('#rule-min-amount').value;
+    const maxRaw = el<HTMLInputElement>('#rule-max-amount').value;
+    const taxCode = ruleTaxEl.value || null;
+    const partyId = rulePartyEl.value === '' ? null : Number(rulePartyEl.value);
+    const descTemplate = el<HTMLInputElement>('#rule-desc-template').value.trim() || null;
+    const active = el<HTMLInputElement>('#rule-active').checked;
+    const dimensionValueIds = readDimensionPickers(ruleDimsEl);
+
+    if (!Number.isInteger(priority) || priority < 0 || priority > 10000) {
+      setStatus(
+        ctx.ruleFormStatus,
+        t(
+          'Prioritet må være et heltall mellom 0 og 10 000.',
+          'Priority must be an integer between 0 and 10,000.',
+        ),
+      );
+      return;
+    }
+
+    const entry = findEntryType(ctx, typeCode);
+    const check = validateRuleDraft({
+      name,
+      matchText,
+      matchCounterparty,
+      minAmount: minRaw,
+      maxAmount: maxRaw,
+      typeCode,
+      typeDirection: entry?.direction ?? null,
+      ruleDirection: direction,
+    });
+    if (check.error !== null) {
+      setStatus(ctx.ruleFormStatus, translateText(check.error));
+      return;
+    }
+
+    const payload = {
+      name,
+      priority,
+      direction,
+      match_text: matchText || null,
+      match_counterparty: matchCounterparty || null,
+      min_amount: check.minAmount,
+      max_amount: check.maxAmount,
+      type_code: typeCode,
+      tax_code: taxCode,
+      party_id: partyId,
+      dimension_value_ids: dimensionValueIds,
+      description_template: descTemplate,
+      active,
+    };
+
+    const submit = el<HTMLButtonElement>('#rule-submit');
+    submit.disabled = true;
+    const wasNew = ctx.editingRuleId === null;
+    const saving = wasNew
+      ? createBankRule(ctx.company.id, payload)
+      : updateBankRule(ctx.company.id, ctx.editingRuleId as number, payload);
+
+    saving
+      .then(async (saved) => {
+        closeRuleForm();
+        setStatus(
+          ctx.rulesStatus,
+          wasNew
+            ? t(`Opprettet bankregelen «${saved.name}».`, `Created bank rule "${saved.name}".`)
+            : t(`Oppdaterte bankregelen «${saved.name}».`, `Updated bank rule "${saved.name}".`),
+          'ok',
+        );
+        await Promise.all([refreshRules(), ctx.actions.refreshLines()]);
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          ctx.ruleFormStatus,
+          message(error, t('Vi fikk ikke lagret bankregelen.', 'Could not save the bank rule.')),
+        );
+      })
+      .finally(() => {
+        submit.disabled = false;
+      });
+  });
+
+  function formatRuleCriteria(rule: BankRule): string {
+    const dirLabel =
+      rule.direction === 'inn'
+        ? t('Inn på konto', 'Into account')
+        : rule.direction === 'ut'
+          ? t('Ut fra konto', 'Out of account')
+          : t('Inn og ut', 'In and out');
+    const parts: string[] = [dirLabel];
+    if (rule.match_text) {
+      parts.push(t(`tekst inneholder «${rule.match_text}»`, `text contains "${rule.match_text}"`));
+    }
+    if (rule.match_counterparty) {
+      parts.push(
+        t(
+          `motpart inneholder «${rule.match_counterparty}»`,
+          `counterparty contains "${rule.match_counterparty}"`,
+        ),
+      );
+    }
+    if (rule.min_amount !== null && rule.max_amount !== null) {
+      parts.push(
+        t(
+          `beløp ${kroner(rule.min_amount)} til ${kroner(rule.max_amount)}`,
+          `amount ${kroner(rule.min_amount)} to ${kroner(rule.max_amount)}`,
+        ),
+      );
+    } else if (rule.min_amount !== null) {
+      parts.push(t(`minst ${kroner(rule.min_amount)}`, `at least ${kroner(rule.min_amount)}`));
+    } else if (rule.max_amount !== null) {
+      parts.push(t(`høyst ${kroner(rule.max_amount)}`, `at most ${kroner(rule.max_amount)}`));
+    }
+    return parts.join(' · ');
+  }
+
+  function ruleRow(rule: BankRule): HTMLLIElement {
+    const item = node('li', undefined, `rule-row${rule.active ? '' : ' rule-row-paused'}`);
+    const body = node('div');
+    const head = node('div', undefined, 'rule-head');
+    head.append(
+      node('strong', rule.name),
+      node('span', t(`Prioritet ${rule.priority}`, `Priority ${rule.priority}`), 'rule-pill'),
+      node(
+        'span',
+        rule.active ? t('Aktiv', 'Active') : t('Pauset', 'Paused'),
+        `rule-pill${rule.active ? ' rule-pill-active' : ''}`,
+      ),
+    );
+    const criteria = formatRuleCriteria(rule);
+    const targetLabel = rule.type_label ? translateText(rule.type_label) : rule.type_code;
+    const targetParts = [
+      t(`Foreslår: ${rule.type_label ?? rule.type_code}`, `Suggests: ${targetLabel}`),
+    ];
+    if (rule.tax_code) targetParts.push(t(`mva-kode ${rule.tax_code}`, `VAT code ${rule.tax_code}`));
+    if (rule.party_name) targetParts.push(rule.party_name);
+    if (rule.description_template) {
+      targetParts.push(
+        t(`mal «${rule.description_template}»`, `template "${rule.description_template}"`),
+      );
+    }
+    body.append(
+      head,
+      node('div', criteria, 'muted rule-meta'),
+      node('div', targetParts.join(' · '), 'rule-meta'),
+    );
+    item.append(body);
+
+    if (mayWrite(ctx)) {
+      const buttons = node('div', undefined, 'rule-buttons');
+
+      const edit = node('button', t('Rediger', 'Edit'), 'btn btn-ghost btn-small');
+      edit.type = 'button';
+      edit.addEventListener('click', () => openRuleForm(rule));
+
+      const toggle = node(
+        'button',
+        rule.active ? t('Paus', 'Pause') : t('Aktiver', 'Activate'),
+        'btn btn-ghost btn-small',
+      );
+      toggle.type = 'button';
+      toggle.addEventListener('click', () => {
+        toggle.disabled = true;
+        updateBankRule(ctx.company.id, rule.id, { active: !rule.active })
+          .then(() => Promise.all([refreshRules(), ctx.actions.refreshLines()]))
+          .catch((error: unknown) => {
+            toggle.disabled = false;
+            setStatus(
+              ctx.rulesStatus,
+              message(
+                error,
+                t('Vi fikk ikke endret bankregelen.', 'Could not update the bank rule.'),
+              ),
+            );
+          });
+      });
+
+      const del = node('button', t('Slett', 'Delete'), 'btn btn-ghost btn-small');
+      del.type = 'button';
+      del.addEventListener('click', () => {
+        const confirmed = window.confirm(
+          t(
+            `Slette bankregelen «${rule.name}»?\n\n` +
+              'Bilag som allerede er ført fra denne regelen, blir ikke påvirket.',
+            `Delete bank rule "${rule.name}"?\n\n` +
+              'Vouchers already posted from this rule will not be affected.',
+          ),
+        );
+        if (!confirmed) return;
+        del.disabled = true;
+        deleteBankRule(ctx.company.id, rule.id)
+          .then(async () => {
+            if (ctx.editingRuleId === rule.id) closeRuleForm();
+            await Promise.all([refreshRules(), ctx.actions.refreshLines()]);
+          })
+          .catch((error: unknown) => {
+            del.disabled = false;
+            setStatus(
+              ctx.rulesStatus,
+              message(
+                error,
+                t('Vi fikk ikke slettet bankregelen.', 'Could not delete the bank rule.'),
+              ),
+            );
+          });
+      });
+
+      buttons.append(edit, toggle, del);
+      item.append(buttons);
+    }
+    return item;
+  }
+
+  async function refreshRules(): Promise<void> {
+    try {
+      const rules = await listBankRules(ctx.company.id);
+      el('#rules-list').replaceChildren(...rules.map(ruleRow));
+      show(el('#rules-empty'), rules.length === 0);
+    } catch (error: unknown) {
+      setStatus(
+        ctx.rulesStatus,
+        message(error, t('Vi fikk ikke hentet bankreglene.', 'Could not load bank rules.')),
+      );
+    }
+  }
+
+  return { refreshRules };
+}

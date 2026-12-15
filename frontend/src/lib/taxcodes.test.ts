@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import type { TaxCode } from './api';
-import { fitsSide, percent, taxCodeGroups, taxCodeLabel } from './taxcodes';
+import {
+  fitsSide,
+  isDeductibleReverseCharge,
+  isNonDeductibleReverseCharge,
+  percent,
+  reverseChargeHint,
+  taxCodeGroups,
+  taxCodeLabel,
+} from './taxcodes';
 
 const CODES: TaxCode[] = [
   { code: '0', description: 'Ingen merverdiavgiftsbehandling', rate_percent: '0.000000', kind: null },
@@ -94,5 +102,39 @@ describe('the groups', () => {
     // codes without a deduction.
     const groups = taxCodeGroups([CODES[0], { ...CODES[6], code: '87' }]);
     expect(groups.map((group) => group.label)).toEqual([null, 'Import og omvendt avgiftsplikt']);
+  });
+});
+
+describe('reverseChargeHint', () => {
+  it('explains reverse-charge codes in plain language without em dashes', () => {
+    for (const code of ['81', '82', '83', '84', '85', '86', '87', '88', '89', '91', '92']) {
+      const hint = reverseChargeHint(code);
+      expect(hint).toContain(`Kode ${code}`);
+      expect(hint).not.toContain('\u2014');
+    }
+    expect(reverseChargeHint('86')).toContain('0 kr ekstra');
+  });
+
+  it('returns null for domestic and zero codes', () => {
+    for (const code of ['0', '1', '3', '5', '11', null, undefined, '']) {
+      expect(reverseChargeHint(code)).toBeNull();
+    }
+  });
+});
+
+describe('reverse-charge classification helpers', () => {
+  it('classifies deductible net-zero reverse-charge codes separately from non-deductible ones', () => {
+    for (const code of ['81', '83', '86', '88', '91']) {
+      expect(isDeductibleReverseCharge(code)).toBe(true);
+      expect(isNonDeductibleReverseCharge(code)).toBe(false);
+    }
+    for (const code of ['82', '84', '87', '89', '92']) {
+      expect(isDeductibleReverseCharge(code)).toBe(false);
+      expect(isNonDeductibleReverseCharge(code)).toBe(true);
+    }
+    for (const code of ['0', '1', '3', '5', '6', '14', '85', null, undefined, '']) {
+      expect(isDeductibleReverseCharge(code)).toBe(false);
+      expect(isNonDeductibleReverseCharge(code)).toBe(false);
+    }
   });
 });

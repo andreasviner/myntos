@@ -70,8 +70,9 @@ Then, under «Slik starter du i Myntos»:
    One file per year, as far back as they want the books in Myntos, and the
    running year's file up to today: SAF-T (XML/ZIP), Fiken or Visma
    eAccounting complete exports, Tripletex Årsregnskap dumps (ZIP/CSV), SIE4,
-   GBAT10, or general ledger CSV/Excel (`.xlsx`); Myntos auto-detects the
-   format and program. Myntos reads them on its server, so the
+   GBAT10, general ledger or flat sales/expense CSV/Excel (`.xlsx`) lists, or a
+   generic voucher PDF ZIP archive; Myntos auto-detects the format and program.
+   Myntos reads them on its server, so the
    page can be closed while it works, and shows what will be posted: the
    opening balance from the earliest file, each year's vouchers, and the
    accounts and customers and suppliers it will add:
@@ -96,7 +97,7 @@ Then, under «Slik starter du i Myntos»:
 | What they see | Why | What to do |
 | --- | --- | --- |
 | A menu in the old program that does not match the guide | Vendors move menus. The guides were checked against the vendors' help pages on 13 August 2026. | Each guide lists its sources under «Kilder»; the vendor's help page is newer than the guide. Searching the vendor's help for «SAF-T» is fastest. |
-| No export at all in the old program | Desktop programs and spreadsheets have no SAF-T. | The saldobalanse for the last closed year and the folder of bilag are what they need. |
+| No export at all in the old program | Desktop programs and spreadsheets have no SAF-T. | Upload flat CSV/Excel (`.xlsx`) sales and expense sheets or a generic voucher ZIP archive on `/tidligere-program/`, and import the saldobalanse for the last closed year on `/inngaende-balanse/`. |
 
 ## Good to know
 

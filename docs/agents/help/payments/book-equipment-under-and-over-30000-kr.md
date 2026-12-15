@@ -73,8 +73,12 @@ useful life.
 
 ## Good to know
 
-- Software subscriptions (`6420`) and repairs/maintenance (`6600`–`6620`) are
-  operating costs, not fixed assets, regardless of amount.
+- Software subscriptions (`6810` Datakostnad og programvare) and
+  repairs/maintenance (`6600`–`6620`) are operating costs, not fixed assets,
+  regardless of amount.
+- Direct expensing under 30 000 kr is never lost if your business has low
+  income in the purchase year: any resulting tax loss carries forward without
+  time limit under skatteloven § 14-6 (`fremførbart underskudd`).
 - When you later sell or scrap a capitalized asset, record both the sale payment
   and the disposal («Avgang») in «Anleggsregister» (`/anlegg/`).
 

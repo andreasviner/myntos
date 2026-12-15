@@ -108,28 +108,105 @@ export function postGroups(posts: SkattemeldingPost[]): PostGroup[] {
 }
 
 /**
+ * True when Skattemelding validation and prior-year fetch can run through
+ * Maskinporten systembruker without an ID-porten login (AS with approved
+ * `app_skd_formueinntekt-skattemelding-v2` systembruker). ENK always uses
+ * personal ID-porten, and final submission always uses personal ID-porten.
+ */
+export function canValidateWithoutIdPorten(
+  year: Pick<SkattemeldingYear, 'er_enk' | 'systembruker_approved'>,
+): boolean {
+  return year.er_enk !== true && year.systembruker_approved === true;
+}
+
+/**
  * What the action area offers for the year.
  *
  * - `not_over`: the year is still running; Skatteetaten has no melding for it.
  * - `blocked`: the review has a feil; the findings say what, with links.
  * - `read_only`: the person may read the books but not file for them.
  * - `not_configured`: this installation cannot check or file at all.
- * - `login`: ID-porten first.
- * - `check`: the question and «Kontroller hos Skatteetaten».
+ * - `check`: the form and «Kontroller hos Skatteetaten». When ID-porten is
+ *   needed and not yet logged in, pressing the button routes through ID-porten
+ *   and resumes on return (lib/errand.ts).
  */
-export type NextStep = 'not_over' | 'blocked' | 'read_only' | 'not_configured' | 'login' | 'check';
+export type NextStep = 'not_over' | 'blocked' | 'read_only' | 'not_configured' | 'check';
 
 export function nextStep(
-  year: Pick<SkattemeldingYear, 'is_over' | 'blocked' | 'submission_available'>,
+  year: Pick<
+    SkattemeldingYear,
+    'is_over' | 'blocked' | 'submission_available' | 'er_enk' | 'systembruker_approved'
+  >,
   government: { available: boolean; logged_in: boolean },
   mayWrite: boolean,
 ): NextStep {
   if (!year.is_over) return 'not_over';
   if (year.blocked) return 'blocked';
   if (!mayWrite) return 'read_only';
-  if (!(government.available && year.submission_available)) return 'not_configured';
-  if (!government.logged_in) return 'login';
+  if (!year.submission_available) return 'not_configured';
+  if (!government.available && !canValidateWithoutIdPorten(year)) return 'not_configured';
   return 'check';
+}
+
+/**
+ * Decide whether smart background pre-validation should run for an AS with an
+ * approved systembruker, and return the known `ytelser_til_aksjonaerer` answer
+ * to send. Never guesses `ytelser_til_aksjonaerer` or dissolved-company answers.
+ */
+export function autoPreValidateAnswer(
+  year: Pick<
+    SkattemeldingYear,
+    | 'er_enk'
+    | 'systembruker_approved'
+    | 'submission_available'
+    | 'is_over'
+    | 'blocked'
+    | 'forhaandsfastsetting'
+    | 'revisor_unknown'
+    | 'filings'
+  >,
+  mayWrite: boolean,
+  selectedYtelser: boolean | null,
+): boolean | null {
+  if (!mayWrite || !canValidateWithoutIdPorten(year)) return null;
+  if (!year.submission_available || !year.is_over || year.blocked) return null;
+  if (year.forhaandsfastsetting || year.revisor_unknown) return null;
+  if (year.filings.some((item) => isFiled(item.status))) return null;
+
+  const latest = year.filings[0];
+  const answer =
+    selectedYtelser !== null
+      ? selectedYtelser
+      : typeof latest?.ytelser_til_aksjonaerer === 'boolean'
+        ? latest.ytelser_til_aksjonaerer
+        : null;
+  if (answer === null) return null;
+
+  // Already checked for the current books with the exact same ytelser answer.
+  if (
+    latest !== undefined &&
+    latest.matches_books === true &&
+    latest.ytelser_til_aksjonaerer === answer &&
+    (latest.status === 'validert' || latest.status === 'avvist')
+  ) {
+    return null;
+  }
+  return answer;
+}
+
+/**
+ * Returns the latest filed skattemelding to auto-poll for Skatteetaten's answer
+ * on page load, or null when polling should not run (never polls `hos_revisor`).
+ */
+export function skattemeldingAnswerToAutoPoll<T extends Pick<SkattemeldingFiling, 'id' | 'status'>>(
+  filings: readonly T[],
+  governmentLoggedIn: boolean,
+  mayWrite: boolean,
+): T | null {
+  if (!mayWrite || !governmentLoggedIn) return null;
+  const latest = filings[0];
+  if (latest === undefined || latest.status !== 'sendt') return null;
+  return latest;
 }
 
 /**

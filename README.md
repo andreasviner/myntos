@@ -228,9 +228,9 @@ decides:
 - The license grants no rights to the name or the logo.
 
 Myntos itself is offered as a hosted service at [myntos.no](https://myntos.no),
-free for good (including «Lite» KI and up to 100 Peppol EHF documents per
-month); optional monthly KI plans offer larger KI models and higher EHF quotas,
-billed monthly by Norwegian invoice with cancel any time
+free for good (including «Lite» KI and free Peppol EHF sending and receiving
+with no EHF limit); optional monthly KI plans offer larger KI models and direct
+PSD2 bank integration, billed monthly by Norwegian invoice with cancel any time
 ([myntos.no/priser](https://myntos.no/priser/)); see
 [docs/ROADMAP.md](docs/ROADMAP.md). The Elastic License is not OSI-approved, so
 please don't describe Myntos as open source (it isn't).

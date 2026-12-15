@@ -36,19 +36,35 @@ the button: there is no confirmation step.
 1. Open «Oversikt» in the top menu, then the link «Bankavstemming»
    (`https://myntos.no/bank/`).
 2. Under «Bevegelser på kontoen», with «Vis» on «Ikke avstemt», find the line.
-3. Press «Før som nytt bilag» under it. A small form opens.
-4. At «Hva var dette?», choose what the payment was, for example «Bank- og
+   - If Myntos already matched an unhandled EHF or receipt waiting in «Mottatt»
+     («Trolig mottatt EHF …» or «Trolig bilag i Mottatt …»), you can inspect it
+     with «Åpne PDF» / «Åpne vedlegg», optionally click «Les med KI» (when KI
+     is enabled), check «Kategori», «Mva-kode», and «Beskrivelse», and press
+     **«Bokfør og avstem»** right on the card to book the voucher, archive the
+     receipt, and reconcile the line in one step.
+3. Otherwise press «Før som nytt bilag» under the line. A compact form opens.
+4. Optional receipt or Mottatt link:
+   - Drop or pick 1-10 receipt files under «Slipp kvittering eller PDF her
+     (valgfritt, maks 10 filer)» / «Velg kvittering». When KI is enabled for the
+     company, Myntos automatically reads the dropped file with KI to pre-fill
+     category, VAT code, party, and description (never posting automatically),
+     or you can press «Les med KI» manually.
+   - Or choose an unhandled item from «Eller koble til bilag i Mottatt» to link
+     and archive an existing EHF or uploaded/e-mailed receipt from «Mottatt».
+5. At «Hva var dette?», choose what the payment was, for example «Bank- og
    kortgebyr». Only categories going the same way as the money are offered.
    The hint under the field explains the chosen category.
-5. At «Beskrivelse», check the text. It is filled in from what the bank wrote;
-   change it so it says what the payment was.
-6. Read «Beløp, dato og retning kommer fra banken: …». Those cannot be
+6. Check «Mva-kode», optional «Motpart (valgfritt)», and «Beskrivelse» (filled
+   in from the bank text, receipt, or KI suggestion; edit it so it clearly says
+   what the payment was).
+7. Read «Beløp, dato og retning kommer fra banken: …». Those cannot be
    changed here.
-7. Press «Før bilaget». The voucher is posted, and the line says «Ført fra
-   denne linjen som bilag …».
-8. If there is a receipt or invoice for it, attach it to the new voucher
-   under «Betaling» in the top menu: find the voucher number in the list and
-   choose «Legg ved bilag».
+8. Press «Før og avstem». The voucher is posted, any attached receipt or
+   selected Mottatt document is archived in the bilag archive, and the line says
+   «Ført fra denne linjen som bilag …».
+9. If you posted without attaching a receipt and get one later, attach it to
+   the new voucher under «Betaling» in the top menu: find the voucher number in
+   the list and choose «Legg ved bilag».
 
 ## If something stops them
 
@@ -64,12 +80,14 @@ the button: there is no confirmation step.
 
 ## Good to know
 
-- The form uses the category's usual VAT code and account, and names no
-  customer or supplier. To choose another mva-kode, book to an account the
-  company added to its chart of accounts, or name the supplier, enter the
-  payment under «Betaling» instead («Registrer betaling», with «Betalt via»
-  «Bankkonto», the bank's date and exactly the bank's amount), then come back
-  and press «Bekreft» on the suggestion.
+- The form defaults to the category's usual VAT code and account, and lets you
+  pick another «Mva-kode», an optional «Motpart (valgfritt)», active
+  dimensions, and 1-10 receipt files (or link an unhandled item from
+  «Mottatt») directly before pressing «Før og avstem». To book to a custom
+  account you added to the chart of accounts, enter the payment under
+  «Betaling» («Registrer betaling», with «Betalt via» «Bankkonto», the bank's
+  date and exactly the bank's amount), then come back and press «Bekreft» on
+  the suggestion.
 - A posted voucher cannot be edited or deleted. If it was wrong:
   [Undo a voucher posted from a bank line](https://myntos.no/llms/help/bank/undo-a-voucher-posted-from-a-bank-line.md).
 - If an AI with a key posts for the person, the voucher may wait for their

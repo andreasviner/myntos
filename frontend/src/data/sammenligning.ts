@@ -18,11 +18,11 @@
 
 /**
  * ISO-dato for når konkurrentenes priser sist ble kontrollert mot programmenes
- * egne prissider og tilgjengelig dokumentasjon. Alle seks sammenligningene
- * (Fiken, Tripletex, Conta, PowerOffice Go, Visma eAccounting og
- * Gratisregnskap.no) ble kontrollert på datoen under.
+ * egne prissider og tilgjengelig dokumentasjon. Alle sju sammenligningene
+ * (Fiken, Tripletex, Conta, PowerOffice Go, Visma eAccounting,
+ * Gratisregnskap.no og Regnio) ble kontrollert på datoen under.
  */
-export const SJEKKET = '2026-12-03';
+export const SJEKKET = '2026-12-14';
 
 export interface Kilde {
   tekst: string;
@@ -104,7 +104,7 @@ export const sammenligninger: Sammenligning[] = [
         dem: '1 590 kr/år, med årsregnskap og aksjonærregisteroppgave',
       },
       { hva: 'Skattemelding for enkeltpersonforetak', myntos: '0 kr', dem: '1 290 kr/år' },
-      { hva: 'Bank', myntos: 'Kontoutskrift (camt.053) og betalingsfil (pain.001), 0 kr', dem: 'Bankkobling, 69 kr/mnd' },
+      { hva: 'Bank', myntos: 'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd', dem: 'Bankkobling, 69 kr/mnd' },
       { hva: 'KID på fakturaen', myntos: '0 kr', dem: '69 kr/mnd' },
       { hva: 'EHF (sende og motta)', myntos: 'Inkludert, 0 kr', dem: 'Inkludert' },
       { hva: 'Lønn og a-melding', myntos: 'Inkludert, 0 kr (uansett antall ansatte)', dem: '69 kr per bruker/mnd' },
@@ -113,10 +113,10 @@ export const sammenligninger: Sammenligning[] = [
     regnestykke: {
       dem: 'Et aksjeselskap uten ansatte som leverer skattemeldingen fra Fiken, betaler 4 218 kr i året (219 kr × 12 + 1 590 kr), og 5 046 kr med bankkobling. Med en ansatt på lønn kommer 828 kr i året i tillegg. Alle Fikens priser er uten mva.',
       myntos:
-        'I Myntos koster det samme 0 kr, inkludert lønn med a-melding, timelister, prosjekter, reiseregninger, HR, skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.',
+        'I Myntos koster kjerneregnskapet 0 kr (med camt.053/pain.001, lønn, a-melding, timelister, prosjekter, reiseregninger, HR, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling.',
     },
     demForan: [
-      'Direkte bankkobling som henter transaksjoner og betaler regninger uten filopplasting',
+      'Direkte bankavtale per bank uten 180-dagers PSD2-samtykke, samt utsendelse av B2C eFaktura',
       'Egen mobilapp for bilag og timeføring (Myntos er en nettapp som virker i mobilnettleseren)',
       'Lengre fartstid i markedet og større utvalg ferdige tredjepartsintegrasjoner',
     ],
@@ -130,7 +130,7 @@ export const sammenligninger: Sammenligning[] = [
       'du vil bruke hele API-et eller din egen KI-assistent i regnskapet uten et tillegg i prisen',
     ],
     velgDem: [
-      'du vil ha direkte bankkobling som henter transaksjonene automatisk uten kontoutskrift som fil',
+      'du ønsker ferdige integrasjoner mot nettbutikk/kassasystem eller B2C eFaktura ut av boksen',
       'du foretrekker en egen mobilapp og et etablert økosystem av tredjepartsintegrasjoner',
     ],
     flytteguide: '/kom-i-gang/fiken/',
@@ -168,11 +168,11 @@ export const sammenligninger: Sammenligning[] = [
       },
       {
         hva: 'Bank',
-        myntos: 'Kontoutskrift (camt.053) og betalingsfil (pain.001), 0 kr',
+        myntos: 'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (0 kr per betaling)',
         dem: 'Bankintegrasjon 49 kr/mnd, og 4 kr per betaling fra programmet',
       },
       { hva: 'Innbetaling med KID', myntos: 'KID på fakturaen, 0 kr', dem: '4 kr per innbetaling' },
-      { hva: 'EHF (sende og motta)', myntos: 'Inkludert (inntil 100/mnd gratis)', dem: '5 kr per faktura, sendt eller mottatt' },
+      { hva: 'EHF (sende og motta)', myntos: 'Inkludert, 0 kr', dem: '5 kr per faktura, sendt eller mottatt' },
       {
         hva: 'Lønn og a-melding',
         myntos: 'Inkludert, 0 kr (uansett antall ansatte)',
@@ -190,7 +190,7 @@ export const sammenligninger: Sammenligning[] = [
         'I Myntos koster det samme 0 kr, inkludert lønn med a-melding, timer, prosjekter, reiseregninger, lager, attestering, skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.',
     },
     demForan: [
-      'Direkte bankintegrasjon, med automatisk betaling av regninger rett fra programmet uten betalingsfil',
+      'Utsendelse av B2C eFaktura, AvtaleGiro og brevpost',
       'Egen mobilapp for timeføring, utlegg og godkjenning',
       'Spesialiserte bransjeløsninger (f.eks. elektro og VVS) og et stort økosystem av ferdige partnerintegrasjoner',
     ],
@@ -205,9 +205,8 @@ export const sammenligninger: Sammenligning[] = [
       'du vil kunne lese koden som fører regnskapet ditt, eller drifte det selv',
     ],
     velgDem: [
-      'du vil betale regningene direkte fra regnskapsprogrammet via automatisk bankintegrasjon uten betalingsfil',
       'du trenger bransjespesifikke moduler for eksempelvis elektro eller VVS',
-      'du er avhengig av ferdige partnerintegrasjoner eller en egen mobilapp fra Tripletex',
+      'du er avhengig av ferdige partnerintegrasjoner, B2C eFaktura eller en egen mobilapp fra Tripletex',
     ],
     flytteguide: '/kom-i-gang/tripletex/',
     kilder: [
@@ -234,8 +233,8 @@ export const sammenligninger: Sammenligning[] = [
         dem: '1 499 kr/år (aksjonærregisteroppgave er 0 kr)',
       },
       { hva: 'Skattemelding for ENK', myntos: '0 kr', dem: '1 290 kr/år' },
-      { hva: 'Bank', myntos: 'Kontoutskrift (camt.053) og betalingsfil (pain.001), 0 kr', dem: 'Bankintegrasjon 79 kr/mnd' },
-      { hva: 'EHF (sende og motta)', myntos: 'Inkludert (inntil 100/mnd gratis)', dem: 'Fra 3,38 kr/stk i Standard; inkludert i Smart' },
+      { hva: 'Bank', myntos: 'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd', dem: 'Bankintegrasjon 79 kr/mnd' },
+      { hva: 'EHF (sende og motta)', myntos: 'Inkludert, 0 kr', dem: 'Fra 3,38 kr/stk i Standard; inkludert i Smart' },
       { hva: 'KID på fakturaen', myntos: '0 kr', dem: 'Inkludert i Smart (ikke i Standard)' },
       { hva: 'Lønn og a-melding', myntos: 'Inkludert, 0 kr (uansett antall ansatte)', dem: '49 kr per ansatt/mnd' },
       { hva: 'Timeregistrering', myntos: 'Inkludert, 0 kr', dem: '79 kr per bruker/mnd' },
@@ -246,7 +245,7 @@ export const sammenligninger: Sammenligning[] = [
         'I Myntos koster det samme 0 kr, inkludert EHF, KID, lønn med a-melding, timelister, tilbud, skattemelding for AS og ENK, RF-1086 og årsregnskap (RR-0002).',
     },
     demForan: [
-      'Direkte bankintegrasjon som henter transaksjoner og betaler regninger automatisk',
+      'Utsendelse av B2C eFaktura og fysisk brevpost',
       'Egen mobilapp og chat-/telefonsupport i Smart-pakken',
       'Lang fartstid i det norske småbedriftsmarkedet og stort økosystem av tjenester',
     ],
@@ -260,7 +259,7 @@ export const sammenligninger: Sammenligning[] = [
       'du styrer flere selskaper og vil samle dem gratis på samme konto',
     ],
     velgDem: [
-      'du vil ha direkte bankkobling uten å laste opp camt.053-kontoutskrift',
+      'du sender B2C eFaktura eller fysisk brevpost til privatkunder',
       'du ønsker telefon- og chatsupport og en ferdig mobilapp fra en etablert aktør',
     ],
     flytteguide: '/kom-i-gang/conta/',
@@ -282,7 +281,7 @@ export const sammenligninger: Sammenligning[] = [
       { hva: 'Grunnpris', myntos: '0 kr, for alltid', dem: 'Ca. 425 kr/mnd + transaksjonspriser (egne Mikro/Nano-pakker for svært små foretak)' },
       { hva: 'Bilag og faktura', myntos: 'Ubegrenset, 0 kr', dem: 'Stykkpris per bilag og faktura i standardplanen' },
       { hva: 'Brukere', myntos: 'Ubegrenset, 0 kr', dem: 'Ubegrenset inkludert' },
-      { hva: 'Bank og AutoPay', myntos: 'Kontoutskrift (camt.053) og betalingsfil (pain.001), 0 kr', dem: 'Direkte bankkobling og AutoPay inkludert' },
+      { hva: 'Bank og AutoPay', myntos: 'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd', dem: 'Direkte bankkobling og AutoPay inkludert' },
       { hva: 'Lønn og a-melding', myntos: 'Inkludert, 0 kr', dem: 'Tilleggsmodul med fastpris og pris per ansatt/lønnskjøring' },
       {
         hva: 'Årsoppgjør for AS',
@@ -297,7 +296,7 @@ export const sammenligninger: Sammenligning[] = [
         'I Myntos koster regnskapet, lønn, timelister, byråoversikt og alle lovpålagte innleveringer 0 kr uansett antall bilag og brukere.',
     },
     demForan: [
-      'Direkte bankintegrasjon med AutoPay for automatisk betaling og remittering',
+      'Innebygd AutoPay-remittering med direkte bankavtale og bred støtte for storbedrifter',
       'Bransjeledende utbredelse blant norske regnskapsbyråer og svært mange tredjepartsintegrasjoner',
       'Moden mobilapp for bilag, utlegg, timer og attestering',
     ],
@@ -335,8 +334,8 @@ export const sammenligninger: Sammenligning[] = [
       { hva: 'Bilag', myntos: 'Ubegrenset, 0 kr', dem: '250 bilag/år i Start; ubegrenset i Smart' },
       { hva: 'Brukere', myntos: 'Ubegrenset, 0 kr', dem: 'Ekstra bruker 89 kr/mnd' },
       { hva: 'Årsoppgjør (AS eller ENK)', myntos: '0 kr', dem: '109 kr/mnd som tilleggsmodul (1 308 kr/år)' },
-      { hva: 'Bank og integrasjoner', myntos: 'camt.053 og pain.001, 0 kr', dem: '129 kr/mnd' },
-      { hva: 'EHF (sende og motta)', myntos: 'Inkludert (inntil 100/mnd gratis)', dem: '4 kr per sendt/mottatt EHF' },
+      { hva: 'Bank og integrasjoner', myntos: 'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd', dem: '129 kr/mnd' },
+      { hva: 'EHF (sende og motta)', myntos: 'Inkludert, 0 kr', dem: '4 kr per sendt/mottatt EHF' },
       { hva: 'Tilbud, ordre og lager', myntos: 'Inkludert, 0 kr', dem: 'Tilbud/ordre 119 kr/mnd; lager 149 kr/mnd' },
     ],
     regnestykke: {
@@ -345,13 +344,13 @@ export const sammenligninger: Sammenligning[] = [
         'I Myntos koster hele regnskapet med ubegrenset antall brukere og bilag, tilbud, lager, lønn og årsoppgjør 0 kr uten bindingstid.',
     },
     demForan: [
-      'Direkte bankintegrasjon mot de fleste norske banker',
+      'Utsendelse av B2C eFaktura, AvtaleGiro og brevpost',
       'Egen mobilapp og bred støtte i Visma/Spiris-økosystemet med mange ferdige partnerintegrasjoner',
       'Etablert kundestøtte og bred kjennskap blant norske regnskapsførere',
     ],
     myntosAnnerledes: [
       'Ingen 12 måneders bindingstid, ingen forhåndsfakturering og ingen ekstra kostnad per bruker',
-      'Tilbud, lager, lønn, prosjekter, EHF (inntil 100/mnd) og årsoppgjør er inkludert til 0 kr',
+      'Tilbud, lager, lønn, prosjekter, EHF over Peppol og årsoppgjør er inkludert til 0 kr',
     ],
     velgMyntos: [
       'du vil unngå bindingstid, bilagsgrenser og mange månedlige tilleggsmoduler',
@@ -359,7 +358,7 @@ export const sammenligninger: Sammenligning[] = [
       'du vil ha offentlig kildekode, lagring i EØS og åpent API',
     ],
     velgDem: [
-      'du vil ha automatisk bankintegrasjon og en ferdig kobling mot Visma-økosystemet',
+      'du vil ha en ferdig kobling mot Visma-økosystemet eller utsendelse av B2C eFaktura',
       'du foretrekker en tradisjonell nordisk programvareleverandør med egen mobilapp',
     ],
     flytteguide: '/kom-i-gang/annet-program/',
@@ -379,12 +378,12 @@ export const sammenligninger: Sammenligning[] = [
     kortTekst: 'Permanent gratis grunnpakke med norsk datasenter og telefonsupport, men uten lønn og ENK-skattemelding.',
     priser: [
       { hva: 'Grunnpakke regnskap', myntos: '0 kr, for alltid', dem: '0 kr i grunnpakken' },
-      { hva: 'EHF over Peppol', myntos: '0 kr (inntil 100/mnd gratis)', dem: '0 kr (EDI over Peppol)' },
+      { hva: 'EHF over Peppol', myntos: '0 kr (sending og mottak)', dem: '0 kr (EDI over Peppol)' },
       { hva: 'B2C eFaktura, AvtaleGiro, Digipost', myntos: 'Ikke bygget ennå', dem: '5 kr/stk (brevpost 12 kr/stk)' },
       { hva: 'Mva-melding og AS-årsoppgjør', myntos: '0 kr (mva, skattemelding, RF-1086, RR-0002)', dem: '0 kr (mva, AS-skattemelding, RF-1086, RR-0002)' },
       { hva: 'Skattemelding for ENK', myntos: '0 kr, innebygd', dem: 'Ikke tilgjengelig foreløpig' },
       { hva: 'Lønn, a-melding og timelister', myntos: 'Inkludert, 0 kr', dem: 'Ikke tilgjengelig foreløpig' },
-      { hva: 'Bankavstemming', myntos: 'Filimport (camt.053) og pain.001, 0 kr', dem: 'Filbasert bankavstemming (ikke Open Banking)' },
+      { hva: 'Bankavstemming', myntos: 'camt.053 og pain.001 (0 kr), pluss direkte PSD2 fra 49 kr/mnd', dem: 'Filbasert bankavstemming (ikke Open Banking)' },
       { hva: 'Kildekode og API', myntos: 'Offentlig kildekode (selvdrift mulig) og åpent REST-API/MCP', dem: 'Lukket kildekode' },
     ],
     regnestykke: {
@@ -414,6 +413,55 @@ export const sammenligninger: Sammenligning[] = [
     flytteguide: '/kom-i-gang/annet-program/',
     kilder: [
       { tekst: 'Gratisregnskap.no: funksjoner og priser', href: 'https://gratisregnskap.no/' },
+    ],
+  },
+  {
+    slug: 'regnio',
+    navn: 'Regnio',
+    tittel: 'Myntos eller Regnio? Gratis regnskap sammenlignet',
+    beskrivelse:
+      'Myntos og Regnio side om side: priser, KI-kreditter, antall selskaper, EHF, SAF-T-eksport, klinikkmodul og kildekode for AS og ENK.',
+    ingress:
+      'Både Myntos og Regnio markedsfører seg som gratis norske regnskapsprogrammer for AS og ENK uten månedlig abonnement. Forskjellen ligger i hva som koster stykkpris per bruk, hvordan innleveringer og EHF håndteres, og om kildekoden er offentlig.',
+    kortTekst:
+      '0 kr i manuell kjerne for inntil 2 selskaper, med 2–10 kr per bruk for KI-bilag, e-postfaktura og SAF-T.',
+    priser: [
+      { hva: 'Grunnpakke regnskap', myntos: '0 kr, for alltid', dem: '0 kr/mnd for manuelt kjerneregnskap' },
+      { hva: 'Antall selskaper inkludert', myntos: 'Ubegrenset, 0 kr', dem: '2 selskaper gratis, deretter 10 kr engangs per ekstra selskap' },
+      { hva: 'KI-bilagstolkning', myntos: '0 kr ubegrenset («Lite» i Norge/EØS); valgfrie planer fra 49 kr/mnd', dem: '2,50 kr per bilag (30 kr startkreditt inkludert)' },
+      { hva: 'Bankavstemming', myntos: 'camt.053/OCR/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd', dem: 'Manuell gratis; KI-bankavstemming 5 kr per kjøring' },
+      { hva: 'Faktura på e-post og EHF', myntos: '0 kr e-post og 0 kr Peppol EHF', dem: 'PDF-nedlasting gratis; e-postutsendelse 2 kr per faktura' },
+      { hva: 'SAF-T-eksport (XML)', myntos: '0 kr, ubegrenset', dem: '10 kr per SAF-T-fil' },
+      { hva: 'Skatt, mva, RF-1086 og årsregnskap', myntos: '0 kr direkte via Altinn (mva, AS/ENK skattemelding, RF-1086, RR-0002, a-melding)', dem: 'Mva-beregning, Altinn-oppstilling, lønn og årsoppgjør i grunnpakken' },
+      { hva: 'Kildekode og API', myntos: 'Offentlig kildekode (ELv2, selvdrift mulig) og åpent REST-API (0 kr)', dem: 'Lukket kildekode; aktivering av AI-agent 10 kr per selskap' },
+    ],
+    regnestykke: {
+      dem: 'For et selskap med 300 bilag, 12 bankavstemminger, 60 sendte e-postfakturaer og 1 SAF-T-eksport i året blir forbrukskostnaden i Regnio rundt 940 kr/år etter at startkreditten på 30 kr er brukt (eller 0 kr hvis alt føres 100 % manuelt uten KI, e-postutsendelse og SAF-T).',
+      myntos:
+        'I Myntos koster alle 300 bilag med KI «Lite», ubegrenset antall selskaper, filbasert bankavstemming, Peppol EHF, e-postutsendelse, SAF-T-eksport og alle Altinn-innleveringer 0 kr i året.',
+    },
+    demForan: [
+      'Egen bransjemodul for klinikker og helseaktører (Regnio Helse med timebestilling, Helfo-oppgjør, terminaloppgjør og behandlerlønn)',
+      'Forbruksbasert betaling uten fast månedsplan hvis du bare trenger sporadiske KI-kjøringer på toppmodeller',
+    ],
+    myntosAnnerledes: [
+      'Innebygd KI «Lite» for bilagstolkning, e-postutsendelse, Peppol EHF, ubegrenset antall selskaper og SAF-T-eksport er 0 kr uten stykkpris',
+      'Offentlig kildekode (Elastic License 2.0) som kan ettergås og driftes på egen server, samt fullt åpent REST-API og webhooks uten aktiveringsgebyr',
+      'Direkte PSD2-bankkobling mot 90 norske banker med sanntidssaldo og BankID-betalinger på valgfrie planer fra 49 kr/mnd eks. mva',
+    ],
+    velgMyntos: [
+      'du vil ha 0 kr på KI-bilagstolkning, Peppol EHF, SAF-T-eksport og ubegrenset antall selskaper uten mikrotransaksjoner',
+      'du vil ha direkte Altinn-innlevering for AS eller ENK kombinert med offentlig kildekode og åpent API',
+      'du driver et regnskapsbyrå eller har flere selskaper og vil slippe stykkpriser per bilag og selskap',
+    ],
+    velgDem: [
+      'du driver en helseklinikk (fysioterapeut, kiropraktor, psykolog, tannlege eller fastlege) og trenger innebygd Helfo-oppgjør og pasientbooking',
+      'du foretrekker en ren forhåndsbetalt saldo for sporadisk bruk i stedet for en fast månedlig KI-plan',
+    ],
+    flytteguide: '/kom-i-gang/annet-program/',
+    kilder: [
+      { tekst: 'Regnio: priser og forbruksbaserte kreditter', href: 'https://regnio.no/priser' },
+      { tekst: 'Regnio: funksjoner og Regnio Helse', href: 'https://regnio.no/' },
     ],
   },
 ];

@@ -60,10 +60,16 @@ from sqlalchemy import CursorResult, select, update
 
 from myntos.api.deps import CurrentUser, DbSession, OptionalUser, bind_flow, started_here
 from myntos.auth.idporten.client import (
+    IDPORTEN_PURPOSES,
     IdPortenError,
+    IdPortenPurpose,
+    IdPortenScopeNotConfiguredError,
     get_client,
     is_configured,
     new_pkce_pair,
+    required_scopes_for,
+    resolve_scope_for_purpose,
+    satisfied_purposes,
 )
 from myntos.auth.idporten.vault import (
     TokenVaultError,
@@ -114,6 +120,12 @@ _MOBILE_LAUNCH_LIFETIME = timedelta(minutes=2)
 _MOBILE_LAUNCH_HKDF_INFO = b"myntos.idporten.mobile_launch.v1"
 
 
+class MobileIdPortenStartRequest(BaseModel):
+    """Optional purpose narrowing the scopes asked of ID-porten from mobile."""
+
+    purpose: IdPortenPurpose | None = None
+
+
 class MobileIdPortenStartResponse(BaseModel):
     """One-time launch URL for completing ID-porten in a mobile auth sheet."""
 
@@ -128,8 +140,12 @@ class GovernmentLoginStatus(BaseModel):
     # False when ID-porten or the token key is unconfigured. The UI must not
     # offer a login it cannot complete.
     available: bool
-    # Whether a usable authorization exists right now.
+    # Whether a usable authorization exists right now (matching ``purpose`` when
+    # the caller asked for a specific purpose).
     logged_in: bool
+    # Ordered list of ID-porten purposes covered across all live unspent logins
+    # currently held by this user (e.g. ``["identitet", "bekreft"]``).
+    purposes: list[str] = Field(default_factory=list)
     # The person who authorized, when there is one. Shown so a user can see
     # *who* is about to file - a regnskapsforer may hold several logins.
     pid: str | None = None
@@ -267,12 +283,22 @@ def _failed(marker: str, *, redirect_to: str | None = None) -> RedirectResponse:
     return RedirectResponse(_frontend_url(target), status_code=status.HTTP_303_SEE_OTHER)
 
 
-async def _active_attempt(db: DbSession, user: User) -> GovernmentLoginAttempt | None:
-    """The caller's usable government login, if they have one.
+def _attempt_scopes(attempt: GovernmentLoginAttempt) -> set[str] | None:
+    if attempt.granted_scope is None:
+        return None
+    return set(attempt.granted_scope.split())
 
-    "Usable" is four conditions, and every one of them has to hold: a token was
-    stored, it has not been spent, ID-porten's own expiry has not passed, and it
-    belongs to this user. Anything less is not an authorization.
+
+def _configured_scope_set() -> set[str]:
+    return set(get_settings().idporten_scopes.split())
+
+
+async def _active_attempts(db: DbSession, user: User) -> list[GovernmentLoginAttempt]:
+    """All live, unspent government logins held by ``user``, newest first.
+
+    No ``LIMIT`` cap: a user may hold concurrent purpose-scoped logins (for
+    example ``bekreft`` and ``mva``) alongside earlier expired attempts within
+    the same day, so capping the query could silently hide a still-valid token.
     """
     now = utc_now()
     rows = await db.scalars(
@@ -283,12 +309,52 @@ async def _active_attempt(db: DbSession, user: User) -> GovernmentLoginAttempt |
             GovernmentLoginAttempt.used_at.is_(None),
         )
         .order_by(GovernmentLoginAttempt.id.desc())
-        .limit(5)
     )
-    for row in rows:
-        if row.token_expires_at is not None and as_utc(row.token_expires_at) > now:
+    return [
+        row
+        for row in rows
+        if row.token_expires_at is not None and as_utc(row.token_expires_at) > now
+    ]
+
+
+def _pick_attempt(
+    attempts: list[GovernmentLoginAttempt],
+    *,
+    purpose: IdPortenPurpose | None = None,
+    configured: set[str] | None = None,
+) -> GovernmentLoginAttempt | None:
+    if not attempts:
+        return None
+    if purpose is None:
+        return attempts[0]
+    required = required_scopes_for(purpose)
+    cfg = _configured_scope_set() if configured is None else configured
+    for row in attempts:
+        granted = _attempt_scopes(row)
+        if granted is None:
+            if purpose in satisfied_purposes(None, configured_scopes=cfg):
+                return row
+        elif required <= granted:
             return row
     return None
+
+
+async def _active_attempt(
+    db: DbSession,
+    user: User,
+    *,
+    purpose: IdPortenPurpose | None = None,
+) -> GovernmentLoginAttempt | None:
+    """The caller's newest usable government login, optionally narrowed to ``purpose``.
+
+    "Usable" is four conditions, and every one of them has to hold: a token was
+    stored, it has not been spent, ID-porten's own expiry has not passed, and it
+    belongs to this user. When ``purpose`` is given, the token's ``granted_scope``
+    must also cover every scope required for that purpose (legacy rows with
+    ``granted_scope IS NULL`` count as full-scope).
+    """
+    attempts = await _active_attempts(db, user)
+    return _pick_attempt(attempts, purpose=purpose)
 
 
 def open_attempt_pid(attempt: GovernmentLoginAttempt | None) -> str | None:
@@ -317,13 +383,19 @@ def mask_pid(pid: str | None) -> str | None:
 
 
 @router.get("/status")
-async def government_login_status(user: CurrentUser, db: DbSession) -> GovernmentLoginStatus:
+async def government_login_status(
+    user: CurrentUser,
+    db: DbSession,
+    purpose: IdPortenPurpose | None = None,
+) -> GovernmentLoginStatus:
     """Report whether this user currently holds a live ID-porten login for government filings.
 
     Returns whether ID-porten is configured in this deployment (``available``),
-    whether a usable login token is active (``logged_in``), and whether the
-    user's national identity is linked (``linked``). Browser sessions only; closed
-    to API keys (403 ``not_for_agent_keys``).
+    whether a usable login token is active (``logged_in``), all purposes covered
+    across active tokens (``purposes``), and whether the user's national
+    identity is linked (``linked``). Pass ``purpose`` to check whether a live
+    login covers that specific purpose. Browser sessions only; closed to API
+    keys (403 ``not_for_agent_keys``).
     """
     available = is_configured() and vault_is_configured()
     # The link is reported whether or not ID-porten is configured *now*: a
@@ -337,15 +409,23 @@ async def government_login_status(user: CurrentUser, db: DbSession) -> Governmen
         return GovernmentLoginStatus(
             available=False,
             logged_in=False,
+            purposes=[],
             linked=linked,
             linked_name=linked_name,
             linked_at=linked_at,
         )
-    attempt = await _active_attempt(db, user)
+    live = await _active_attempts(db, user)
+    configured = _configured_scope_set()
+    covered: set[str] = set()
+    for row in live:
+        covered.update(satisfied_purposes(_attempt_scopes(row), configured_scopes=configured))
+    purposes = [p for p in IDPORTEN_PURPOSES if p in covered]
+    attempt = _pick_attempt(live, purpose=purpose, configured=configured)
     if attempt is None:
         return GovernmentLoginStatus(
             available=True,
             logged_in=False,
+            purposes=purposes,
             linked=linked,
             linked_name=linked_name,
             linked_at=linked_at,
@@ -353,6 +433,7 @@ async def government_login_status(user: CurrentUser, db: DbSession) -> Governmen
     return GovernmentLoginStatus(
         available=True,
         logged_in=True,
+        purposes=purposes,
         pid=mask_pid(open_attempt_pid(attempt)),
         acr=attempt.acr,
         expires_at=(
@@ -482,20 +563,30 @@ def _reportable(
     return offered
 
 
-async def has_usable_login(db: DbSession, user: User) -> bool:
+async def has_usable_login(
+    db: DbSession,
+    user: User,
+    *,
+    purpose: IdPortenPurpose | None = None,
+) -> bool:
     """Whether ``user`` holds a government login a request could spend now.
 
     For approving what a key asked to send to Skatteetaten: checked before the
-    request is claimed, so a person without a login is asked to log in and the
-    request still waits, rather than running and failing on the route's 409.
+    request is claimed, so a person without a login (or with a login for an
+    unrelated purpose) is asked to log in and the request still waits, rather
+    than running and failing on the route's 409.
     """
     if not is_configured() or not vault_is_configured():
         return False
-    return await _active_attempt(db, user) is not None
+    return await _active_attempt(db, user, purpose=purpose) is not None
 
 
 async def government_login_for(
-    db: DbSession, user: User, *, missing: str
+    db: DbSession,
+    user: User,
+    *,
+    missing: str,
+    purpose: IdPortenPurpose | None = None,
 ) -> tuple[GovernmentLoginAttempt, str]:
     """The caller's usable government login and its unsealed ID-porten token.
 
@@ -503,14 +594,16 @@ async def government_login_for(
     one: the Altinn party list here, and the MVA-melding's validation and
     submission. ``missing`` is the sentence the person sees when there is no
     login, because "log in to fetch your companies" and "log in to file" are
-    different requests for the same thing.
+    different requests for the same thing. ``purpose`` ensures a token minted
+    for a narrower flow (such as ``bekreft`` or ``identitet``) can never be
+    spent on a filing endpoint.
 
     Raises :class:`HTTPException`: 503 when the deployment cannot do this at
     all, 409 when the person has to log in (again).
     """
     if not is_configured() or not vault_is_configured():
         raise _unavailable()
-    attempt = await _active_attempt(db, user)
+    attempt = await _active_attempt(db, user, purpose=purpose)
     if attempt is None or attempt.sealed_token is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=missing)
     try:
@@ -540,7 +633,10 @@ async def authorized_parties_for(db: DbSession, user: User) -> list[AuthorizedPa
     deployment (503), no usable government login (409), Altinn refusing (502).
     """
     _, government_token = await government_login_for(
-        db, user, missing="logg inn med ID-porten for å hente selskapene fra Altinn"
+        db,
+        user,
+        missing="logg inn med ID-porten for å hente selskapene fra Altinn",
+        purpose="bekreft",
     )
     try:
         altinn_token = await exchange_id_porten_token(government_token)
@@ -615,7 +711,10 @@ async def delegated_clients_for(db: DbSession, user: User) -> list[DelegatedClie
     authorization.
     """
     _, government_token = await government_login_for(
-        db, user, missing="logg inn med ID-porten for å hente klienter fra Altinn"
+        db,
+        user,
+        missing="logg inn med ID-porten for å hente klienter fra Altinn",
+        purpose="klienter",
     )
     configured_scopes = get_settings().idporten_scopes.split()
     if configured_scopes and CLIENT_DELEGATIONS_SCOPE not in configured_scopes:
@@ -678,14 +777,28 @@ async def idporten_start(
     user: CurrentUser,
     db: DbSession,
     redirect_to: str | None = None,
+    purpose: IdPortenPurpose | None = None,
+    lang: str | None = None,
 ) -> RedirectResponse:
-    """Begin the ID-porten login that authorizes a submission.
+    """Begin the ID-porten login that authorizes a submission or confirmation.
+
+    Pass ``purpose`` (``identitet``, ``bekreft``, ``klienter``, ``mva``,
+    ``skattemelding``, ``aarsregnskap``) to request only the scopes needed for
+    that task. Omitting ``purpose`` requests the deployment's full configured
+    scope set for backward compatibility.
 
     503 rather than a redirect when the feature is not configured: sending a
     person to BankID and failing afterwards wastes a real authentication.
     """
     if not is_configured() or not vault_is_configured():
         raise _unavailable()
+
+    safe_redirect = _safe_redirect_path(redirect_to)
+    try:
+        scope_str = resolve_scope_for_purpose(purpose)
+    except IdPortenScopeNotConfiguredError as err:
+        logger.warning("ID-porten start refused for purpose=%s: %s", purpose, err)
+        return _failed("innlogging_ikke_mulig", redirect_to=safe_redirect)
 
     pkce = new_pkce_pair()
     now = utc_now()
@@ -694,25 +807,52 @@ async def idporten_start(
         state=generate_token(),
         nonce=generate_token(),
         code_verifier=pkce.verifier,
-        redirect_to=_safe_redirect_path(redirect_to),
+        redirect_to=safe_redirect,
+        requested_scope=scope_str,
         created_at=now,
         expires_at=now + ATTEMPT_LIFETIME,
     )
     db.add(attempt)
     await db.flush()
 
-    from myntos.core.i18n import pick_language
+    from myntos.core.i18n import normalize_language, parse_language_tag, pick_language
 
-    ui_locales = pick_language(user_language=user.preferred_language)
-    if ui_locales != "nb":
-        url = await get_client().authorization_url(
+    # Prefer explicit ?lang= from the page, then the account's saved language
+    # over the browser's Accept-Language header on top-level GET navigations so
+    # a Norwegian user in an English browser stays on Norwegian ID-porten.
+    explicit_lang = parse_language_tag(lang)
+    if explicit_lang is not None:
+        ui_locales = pick_language(explicit_lang)
+    elif user.preferred_language:
+        ui_locales = pick_language(normalize_language(user.preferred_language))
+    else:
+        ui_locales = pick_language()
+    client = get_client()
+    if purpose is not None:
+        if ui_locales != "nb":
+            url = await client.authorization_url(
+                state=attempt.state,
+                nonce=attempt.nonce,
+                code_challenge=pkce.challenge,
+                ui_locales=ui_locales,
+                scope=scope_str,
+            )
+        else:
+            url = await client.authorization_url(
+                state=attempt.state,
+                nonce=attempt.nonce,
+                code_challenge=pkce.challenge,
+                scope=scope_str,
+            )
+    elif ui_locales != "nb":
+        url = await client.authorization_url(
             state=attempt.state,
             nonce=attempt.nonce,
             code_challenge=pkce.challenge,
             ui_locales=ui_locales,
         )
     else:
-        url = await get_client().authorization_url(
+        url = await client.authorization_url(
             state=attempt.state,
             nonce=attempt.nonce,
             code_challenge=pkce.challenge,
@@ -729,6 +869,7 @@ async def idporten_mobile_start(
     response: Response,
     user: CurrentUser,
     db: DbSession,
+    body: MobileIdPortenStartRequest | None = None,
 ) -> MobileIdPortenStartResponse:
     """Start a mobile ID-porten flow for Bearer-authenticated native app clients.
 
@@ -738,11 +879,24 @@ async def idporten_mobile_start(
     redirects to ID-porten; the existing ``/idporten/callback`` then stores the
     government token on ``user.id`` and redirects back to ``<scheme>://idporten/callback``.
 
-    Closed to agent keys (403 ``not_for_agent_keys``). Returns 503 when
-    ID-porten or the token vault is unconfigured.
+    Optional JSON body ``{"purpose": ...}`` narrows the requested scopes to that
+    purpose; omitting the body preserves full configured scopes for existing
+    mobile binaries. Closed to agent keys (403 ``not_for_agent_keys``). Returns
+    503 when ID-porten, the token vault, or the requested purpose's scopes are
+    unconfigured.
     """
     if not is_configured() or not vault_is_configured():
         raise _unavailable()
+
+    purpose = body.purpose if body is not None else None
+    try:
+        scope_str = resolve_scope_for_purpose(purpose)
+    except IdPortenScopeNotConfiguredError as err:
+        logger.warning("Mobile ID-porten start refused for purpose=%s: %s", purpose, err)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="innlogging med ID-porten er ikke satt opp for dette formålet",
+        ) from None
 
     from myntos.core.i18n import pick_language
 
@@ -754,6 +908,7 @@ async def idporten_mobile_start(
         nonce=generate_token(),
         code_verifier=pkce.verifier,
         redirect_to=_MOBILE_PENDING,
+        requested_scope=scope_str,
         created_at=now,
         expires_at=now + ATTEMPT_LIFETIME,
     )
@@ -817,16 +972,33 @@ async def idporten_mobile_launch(
         return _mobile_failed("innlogging_utlopt")
 
     challenge = _pkce_challenge(attempt.code_verifier)
+    client = get_client()
     try:
-        if ui_locales != "nb":
-            url = await get_client().authorization_url(
+        if attempt.requested_scope:
+            if ui_locales != "nb":
+                url = await client.authorization_url(
+                    state=attempt.state,
+                    nonce=attempt.nonce,
+                    code_challenge=challenge,
+                    ui_locales=ui_locales,
+                    scope=attempt.requested_scope,
+                )
+            else:
+                url = await client.authorization_url(
+                    state=attempt.state,
+                    nonce=attempt.nonce,
+                    code_challenge=challenge,
+                    scope=attempt.requested_scope,
+                )
+        elif ui_locales != "nb":
+            url = await client.authorization_url(
                 state=attempt.state,
                 nonce=attempt.nonce,
                 code_challenge=challenge,
                 ui_locales=ui_locales,
             )
         else:
-            url = await get_client().authorization_url(
+            url = await client.authorization_url(
                 state=attempt.state,
                 nonce=attempt.nonce,
                 code_challenge=challenge,
@@ -985,6 +1157,7 @@ async def idporten_callback(
     attempt.token_expires_at = login.expires_at
     attempt.pid = None
     attempt.acr = login.acr
+    attempt.granted_scope = login.scope or attempt.requested_scope
     # And remember *who this account belongs to*, beyond the hour this token
     # lives. The attempt is an authorization and expires like one; the link is a
     # fact about the account, and it is what lets the member list say a

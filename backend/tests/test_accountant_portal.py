@@ -831,7 +831,16 @@ def test_fetch_my_clients_raises_auth_error_naming_scope_on_403(
 
 
 class _StubIdPorten:
-    async def authorization_url(self, *, state: str, nonce: str, code_challenge: str) -> str:
+    async def authorization_url(
+        self,
+        *,
+        state: str,
+        nonce: str,
+        code_challenge: str,
+        ui_locales: str = "nb",
+        scope: str | None = None,
+    ) -> str:
+        del nonce, code_challenge, ui_locales, scope
         return f"https://test.idporten.no/authorize?state={state}"
 
     async def exchange_code(self, *, code: str, code_verifier: str, nonce: str) -> GovernmentLogin:

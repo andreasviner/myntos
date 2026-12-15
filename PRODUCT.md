@@ -18,7 +18,7 @@ Myntos is a permanent free Norwegian accounting program (`0 kr` forever) with pu
 
 ## Positioning
 
-- **Permanent `0 kr` core accounting:** Unlimited vouchers, users, and companies, up to 100 free Peppol EHF e-invoices per month, built-in EEA AI («Lite»), and `0 kr` statutory filings (MVA, A-melding, Skattemelding AS/ENK, RF-1086, RR-0002). Paid tiers exist strictly as optional larger AI models and higher Peppol quotas.
+- **Permanent `0 kr` core accounting:** Unlimited vouchers, users, and companies, 100% free Peppol EHF e-invoicing (sending and receiving, with no EHF limit; only a default anti-abuse safeguard lifted free of charge on email to `kontakt@myntos.no`), built-in EEA AI («Lite»), file-based bank reconciliation (`camt.053`, Nets OCR / `camt.054`, `pain.001`/`pain.002`), and `0 kr` statutory filings (MVA, A-melding, Skattemelding AS/ENK, RF-1086, RR-0002). Paid tiers exist strictly as optional larger AI models and live Open Banking / PSD2 bank integration (which carries a recurring per-company aggregator fee).
 - **Public source code (Elastic License 2.0):** Verifiable and self-hostable (referred to as *offentlig kildekode* / *public source code*, never *åpen kildekode* / *open source*).
 - **Strict EEA privacy and zero-retention AI:** Accounting databases and receipts stay inside the EEA; built-in AI runs in Norway/EU-EEA with zero model training, zero provider retention, and a per-company off switch.
 - **API-first and agent-ready:** Every page uses documented `/api/v1` endpoints, accompanied by agent skills and help articles in `docs/agents/`.
@@ -43,7 +43,7 @@ Myntos is a permanent free Norwegian accounting program (`0 kr` forever) with pu
   - Signed-in dashboard markup on `/` lives inside `<template id="dashboard-view">` so crawlers index only the public landing page.
 - **Privacy & security:** Zero external third-party font CDNs or trackers on accounting pages; strict CSP (`_headers`); Google Ads Consent Mode v2 only on eligible signed-out marketing pages and stripped at the edge for signed-in sessions.
 - **Copy rules:** Norwegian Bokmål default; never use em dashes (U+2014) anywhere in user-facing copy (use commas, colons, periods, parentheses, middle dots `·`, or en dashes `–` for ranges/empty cells); never use stress accents (`én`/`étt`); never use «åpen kildekode» / «open source»; only reference `kontakt@myntos.no` (or `conduct@myntos.no` for Code of Conduct).
-- **Explicitly not built yet:** Direct bank API connection (bank statements use `camt.053` / OCR `camt.054` import and `pain.001` export). Never imply direct bank sync exists.
+- **Bank integration (live PSD2 + permanent `0 kr` file flows):** Live Open Banking / PSD2 bank integration via ZTL Payment V2 (90 Norwegian banks, live booked/available balances, scheduled AIS sync up to 4×/day per PSD2 RTS, direct BankID domestic/FX/payroll/supplier/MVA/tax payments, and 1-click booking) is built and available on paid plans in production (and open in sandbox / self-hosted setups with own credentials), while manual `camt.053`, Nets OCR / `camt.054`, and `pain.001`/`pain.002` remain `0 kr` forever. Remaining unbuilt channels (e.g. B2C eFaktura 2.0, AvtaleGiro, and postal letter dispatch) are disclosed openly.
 - **Public repo boundary:** Zero references to private sibling products in `myntos/`.
 
 ## Brand Commitments

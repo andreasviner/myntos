@@ -40,6 +40,7 @@ from myntos.api.deps import (
     KEY_APPROVAL_LABEL_EXTENSION,
     KEY_ID_PORTEN_EXTENSION,
     KEY_PREVIEW_EXTENSION,
+    KEY_PSD2_EXTENSION,
     KEY_SCOPE_EXTENSION,
     KEY_SEND_EXTENSION,
 )
@@ -182,6 +183,8 @@ _PLUGIN_NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/companies/{company_id}/ki/betaling": _KI_PURCHASE,
     "GET /api/v1/companies/{company_id}/ki/betaling/{reference}": _KI_PURCHASE,
     "GET /api/v1/drift/ki-sporsmal": _OPERATOR,
+    "PUT /api/v1/drift/ki-sporsmal/{number}/status": _OPERATOR,
+    "POST /api/v1/drift/ki-sporsmal/klassifiser": _OPERATOR,
 }
 
 # Routes documented in public docs/agents/skills/ (published to myntos.no/llms/)
@@ -236,6 +239,11 @@ _SHAREHOLDER_XML = (
 _AMELDING_XML = (
     "Returns unmasked employee national IDs (fødselsnummer) in A-melding A02 XML; "
     "restricted to human users with ledger:write and never open to agent keys (docs/gdpr.md)."
+)
+_NAV_SYKMELDING_PDF = (
+    "Returns NAV's official sykmelding PDF containing unmasked employee fødselsnummer (fnr) "
+    "and sensitive sick-leave details; restricted to human users with ledger:write and never "
+    "open to agent keys (docs/gdpr.md)."
 )
 _CALENDAR_FEED_TOKEN = (
     "Creates, revokes or serves a secret unauthenticated iCal subscription URL; "
@@ -308,11 +316,29 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/companies/{company_id}/betalinger/bankkobling/onboarding/utland": (
         _OPEN_BANKING_HUMAN
     ),
+    "POST /api/v1/companies/{company_id}/betalinger/bankkobling/gebyravtale": _OPEN_BANKING_HUMAN,
+    "POST /api/v1/companies/{company_id}/betalinger/bankkobling/abonnement/avslutt": (
+        _OPEN_BANKING_HUMAN
+    ),
     "DELETE /api/v1/companies/{company_id}/betalinger/bankkobling/samtykke/{consent_id}": (
         _OPEN_BANKING_HUMAN
     ),
+    (
+        "POST /api/v1/companies/{company_id}/betalinger/bankkobling/"
+        "kontoer/{connected_account_id}/registrer-bankkonto"
+    ): _OPEN_BANKING_HUMAN,
     "POST /api/v1/companies/{company_id}/betalinger/bankkobling/betalinger": _OPEN_BANKING_HUMAN,
     "POST /api/v1/companies/{company_id}/betalinger/bankkobling/lonn": _OPEN_BANKING_HUMAN,
+    (
+        "POST /api/v1/companies/{company_id}/betalinger/bankkobling/leverandorfakturaer"
+    ): _OPEN_BANKING_HUMAN,
+    (
+        "POST /api/v1/companies/{company_id}/betalinger/bankkobling/lonnskjoringer/{payroll_run_id}"
+    ): _OPEN_BANKING_HUMAN,
+    "POST /api/v1/companies/{company_id}/betalinger/bankkobling/mva/{filing_id}": (
+        _OPEN_BANKING_HUMAN
+    ),
+    "POST /api/v1/companies/{company_id}/betalinger/bankkobling/skattekrav": _OPEN_BANKING_HUMAN,
     "POST /api/v1/companies/{company_id}/betalinger/bankkobling/betalinger/godkjenn": (
         _OPEN_BANKING_HUMAN
     ),
@@ -324,7 +350,6 @@ _NOT_FOR_AGENTS: dict[str, str] = {
         "POST /api/v1/companies/{company_id}/betalinger/bankkobling/"
         "betalinger/{instruction_id}/avbryt"
     ): _OPEN_BANKING_HUMAN,
-    "POST /api/v1/webhooks/ztl": _ZTL_WEBHOOK,
     "POST /api/v1/companies/{company_id}/reise/{claim_id}/godkjenn": _PAYMENT_APPROVAL,
     "POST /api/v1/auth/{provider}/link": _SIGN_IN,
     "PUT /api/v1/companies/{company_id}/lonn/ansatte/{employee_id}/bruker": _ACCESS,
@@ -341,12 +366,19 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "DELETE /api/v1/account/passkeys/{passkey_id}": _ACCOUNT,
     "POST /api/v1/auth/passkeys/login/begin": _SIGN_IN,
     "POST /api/v1/auth/passkeys/login/finish": _SIGN_IN,
+    "GET /.well-known/oauth-protected-resource": _OAUTH_MCP,
+    "GET /.well-known/oauth-protected-resource/api/v1/mcp": _OAUTH_MCP,
+    "GET /.well-known/oauth-authorization-server": _OAUTH_MCP,
+    "GET /.well-known/oauth-authorization-server/api/v1/mcp": _OAUTH_MCP,
+    "GET /authorize": _OAUTH_MCP,
+    "POST /api/v1/oauth/register": _OAUTH_MCP,
     "GET /api/v1/oauth/clients": _OAUTH_MCP,
     "POST /api/v1/oauth/clients": _OAUTH_MCP,
     "DELETE /api/v1/oauth/clients/{client_id}": _OAUTH_MCP,
     "GET /api/v1/oauth/authorize/info": _OAUTH_MCP,
     "POST /api/v1/oauth/authorize": _OAUTH_MCP,
     "POST /api/v1/oauth/token": _OAUTH_MCP,
+    "GET /api/v1/mcp": _OAUTH_MCP,
     "POST /api/v1/mcp": _OAUTH_MCP,
     "GET /api/v1/sandbox": _SANDBOX_MGMT,
     "POST /api/v1/sandbox": _SANDBOX_MGMT,
@@ -356,6 +388,13 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/account/devices": _ACCOUNT,
     "DELETE /api/v1/account/devices/{device_id}": _ACCOUNT,
     "POST /api/v1/account/devices/revoke-all": _ACCOUNT,
+    "GET /api/v1/account/notifications/preferences": _ACCOUNT,
+    "PATCH /api/v1/account/notifications/preferences": _ACCOUNT,
+    "GET /api/v1/account/notifications/devices": _ACCOUNT,
+    "PUT /api/v1/account/notifications/devices": _ACCOUNT,
+    "DELETE /api/v1/account/notifications/devices/{installation_id}": _ACCOUNT,
+    "POST /api/v1/account/notifications/test": _ACCOUNT,
+    "PUT /api/v1/account/email": _ACCOUNT,
     "GET /api/v1/account/erasure": _ACCOUNT,
     "POST /api/v1/account/erasure": _ACCOUNT,
     "GET /api/v1/account/identities": _ACCOUNT,
@@ -375,6 +414,7 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/auth/bankid/link": _SIGN_IN,
     "POST /api/v1/auth/biometric/challenge": _SIGN_IN,
     "POST /api/v1/auth/biometric/verify": _SIGN_IN,
+    "POST /api/v1/auth/email/release": _SIGN_IN,
     "POST /api/v1/auth/email/verification": _SIGN_IN,
     "POST /api/v1/auth/email/verify": _SIGN_IN,
     "POST /api/v1/auth/invitations/accept": _SIGN_IN,
@@ -411,6 +451,7 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/companies/{company_id}/agent-keys": _ACCESS,
     "POST /api/v1/companies/{company_id}/agent-keys": _ACCESS,
     "DELETE /api/v1/companies/{company_id}/agent-keys/{key_id}": _ACCESS,
+    "PUT /api/v1/companies/{company_id}/agent-keys/{key_id}/psd2": _ACCESS,
     "PUT /api/v1/companies/{company_id}/agent-access": _ACCESS,
     "GET /api/v1/companies/{company_id}/integrasjonsnokler": _ACCESS,
     "POST /api/v1/companies/{company_id}/integrasjonsnokler": _ACCESS,
@@ -462,14 +503,15 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     ),
     "GET /api/v1/companies/{company_id}/amelding/xml": _AMELDING_XML,
     "GET /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}/xml": _AMELDING_XML,
+    "GET /api/v1/companies/{company_id}/fravaer/nav/sykmeldinger/{sykmelding_id}/pdf": (
+        _NAV_SYKMELDING_PDF
+    ),
     "POST /api/v1/companies/{company_id}/frister/kalender": _CALENDAR_FEED_TOKEN,
     "DELETE /api/v1/companies/{company_id}/frister/kalender": _CALENDAR_FEED_TOKEN,
     "GET /api/v1/frister/kalender/{token}.ics": _CALENDAR_FEED_TOKEN,
     "POST /api/v1/companies/{company_id}/peppol": _PEPPOL_REGISTRATION,
     "PUT /api/v1/companies/{company_id}/peppol/mottak": _PEPPOL_REGISTRATION,
     "PUT /api/v1/companies/{company_id}/mottak/epost-innstillinger": _EMAIL_INBOX_SECURITY,
-    "POST /api/v1/webhooks/inbound-email": _INBOUND_EMAIL_WEBHOOK,
-    "POST /api/v1/webhooks/ademico": _ADEMICO_WEBHOOK,
     "GET /api/v1/skatt/altinn/authorized-parties": _GOVERNMENT,
     "GET /api/v1/skatt/altinn/klienter": _GOVERNMENT,
     "GET /api/v1/skatt/idporten/callback": _GOVERNMENT,
@@ -478,11 +520,21 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/skatt/idporten/start": _GOVERNMENT,
     "GET /api/v1/skatt/status": _GOVERNMENT,
     "POST /api/v1/klientfeil": _CLIENT_ERRORS,
+}
+
+# Internal operator (/drift/*) and server-to-server inbound webhook routes that
+# are intentionally excluded from the public /api/v1/openapi.json schema. None
+# may take a {company_id} or declare a key scope.
+_HIDDEN_INTERNAL_ROUTES: dict[str, str] = {
+    "POST /api/v1/webhooks/ztl": _ZTL_WEBHOOK,
+    "POST /api/v1/webhooks/inbound-email": _INBOUND_EMAIL_WEBHOOK,
+    "POST /api/v1/webhooks/ademico": _ADEMICO_WEBHOOK,
     "GET /api/v1/drift/feil": _OPERATOR,
     "PUT /api/v1/drift/feil/{number}/status": _OPERATOR,
     "GET /api/v1/drift/statistikk": _OPERATOR,
     "GET /api/v1/drift/tilbakemeldinger": _OPERATOR,
     "PUT /api/v1/drift/tilbakemeldinger/{number}/status": _OPERATOR,
+    "POST /api/v1/drift/tilbakemeldinger/{number}/epost": _OPERATOR,
     "GET /api/v1/drift/status/hendelser": _OPERATOR,
     "POST /api/v1/drift/status/hendelser": _OPERATOR,
     "PATCH /api/v1/drift/status/hendelser/{incident_id}": _OPERATOR,
@@ -606,19 +658,35 @@ def test_a_route_in_a_skill_is_recognised() -> None:
 
 
 def test_no_route_is_hidden_from_the_schema() -> None:
-    """A route left out of the OpenAPI document is a frontend-only surface.
+    """Only explicit internal operator and server-to-server webhook routes may omit OpenAPI.
 
-    That is the private API rule 1 forbids, and it would also walk past every
-    check in this file and in both company-boundary tests, which read the same
-    document. Searched in the source because the routers are mounted lazily
-    and the application object does not hold them flat.
+    Any other route left out of the OpenAPI document would be a frontend-only
+    surface (rule 1) and would walk past the company-boundary and agent-surface
+    checks that read the schema.
     """
-    offenders = [
-        str(path.relative_to(REPO_ROOT))
-        for path in SOURCE_DIR.rglob("*.py")
-        if "include_in_schema" in path.read_text(encoding="utf-8")
-    ]
-    assert not offenders, f"Routes hidden from /api/v1/openapi.json in: {offenders}"
+    app = create_app()
+    schema_ops = _operations()
+    hidden_ops: dict[str, APIRoute] = {}
+    for context in iter_route_contexts(app.routes):
+        route = context.original_route
+        if not isinstance(route, APIRoute) or route.include_in_schema:
+            continue
+        for method in sorted(route.methods or ()):
+            if method.lower() in _METHODS:
+                hidden_ops[f"{method.upper()} {context.path}"] = route
+
+    assert set(hidden_ops) == set(_HIDDEN_INTERNAL_ROUTES), (
+        "Unexpected routes hidden from /api/v1/openapi.json. Only internal /drift/* "
+        "operator routes and server-to-server inbound webhooks may use include_in_schema=False. "
+        f"unexpected={sorted(set(hidden_ops) - set(_HIDDEN_INTERNAL_ROUTES))}, "
+        f"missing={sorted(set(_HIDDEN_INTERNAL_ROUTES) - set(hidden_ops))}"
+    )
+    for op, route in hidden_ops.items():
+        assert "{company_id}" not in op, f"Company-scoped route must never be hidden: {op}"
+        assert (route.openapi_extra or {}).get(KEY_SCOPE_EXTENSION) is None, (
+            f"Hidden internal route must remain closed to agent keys: {op}"
+        )
+        assert op not in schema_ops, f"Hidden internal route leaked into OpenAPI schema: {op}"
 
 
 # --- Rule 2: described -----------------------------------------------------------
@@ -875,6 +943,21 @@ def test_every_writing_route_says_what_it_asks() -> None:
     )
 
 
+def test_every_psd2_route_says_what_it_asks() -> None:
+    """Every PSD2 bank-data route waiting on /godkjenning/ must carry a bokmål approval label."""
+    unlabelled = sorted(
+        op
+        for op, operation in _schema_operations().items()
+        if operation.get(KEY_PSD2_EXTENSION) is True
+        and not str(operation.get(KEY_APPROVAL_LABEL_EXTENSION) or "").strip()
+    )
+    assert not unlabelled, (
+        "These PSD2 routes hold for human approval on /godkjenning/ but have no bokmål label. "
+        f"Declare them with key_psd2_read('…') or psd2=True on key_write/key_post/key_send: "
+        f"{unlabelled}"
+    )
+
+
 # --- Rule 14: every page has its help ---------------------------------------------
 
 # Pages no help article explains, each with the reason. A page a person uses
@@ -885,6 +968,9 @@ _PAGES_WITHOUT_HELP: dict[str, str] = {
     "/about/": "About the company behind Myntos; nothing to do there.",
     "/ansvar/": "The disclaimer, read rather than used.",
     "/bankpriser/": "A public price comparison of Norwegian banks, read rather than used.",
+    "/betalte-tillegg/": (
+        "Public breakdown of optional paid add-ons and free alternatives; read rather than used."
+    ),
     "/drift/": (
         "The operator's page (docs/operator.md), opened by the deployment's operator key. "
         "Nobody keeping books uses it, and its workflow is in docs/operator.md."
@@ -892,6 +978,10 @@ _PAGES_WITHOUT_HELP: dict[str, str] = {
     "/funksjoner/": "The public feature list, which describes what the help explains.",
     "/gratis-regnskapsprogram/": (
         "Public overview of free accounting programs in Norway, read rather than used."
+    ),
+    "/kalkulator/": (
+        "Public interactive Norwegian accounting calculators (VAT, AGA, mileage, "
+        "salary vs. dividend, hourly rate), used without a company account."
     ),
     "/ordbok/": (
         "Public Norwegian accounting glossary index, read rather than used; interactive "

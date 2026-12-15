@@ -37,21 +37,42 @@ class AmeldingStatus(enum.StrEnum):
     GODKJENT = "godkjent"
     AVVIST = "avvist"
     FEILET = "feilet"
+    # Statement (recorded by a person or synced from Skatteetaten's A07) that the
+    # month's A-melding was filed from another program or directly in Altinn.
+    # Not a filing from Myntos, and undoable to OPPHEVET so a replacement can be
+    # filed from Myntos later if needed.
+    ANNET_PROGRAM = "annet_program"
+    # An ANNET_PROGRAM statement taken back. Kept for audit history rather than
+    # deleted, mirroring MvaFiling.
+    OPPHEVET = "opphevet"
 
     @property
     def is_accepted(self) -> bool:
         return self is AmeldingStatus.GODKJENT
 
+    @property
+    def is_filed_elsewhere(self) -> bool:
+        return self is AmeldingStatus.ANNET_PROGRAM
+
+    @property
+    def is_closed(self) -> bool:
+        return self in (AmeldingStatus.GODKJENT, AmeldingStatus.ANNET_PROGRAM)
+
 
 class AmeldingSubmission(Base):
-    """One monthly A-melding submission (A02) and its A03 feedback / payment details."""
+    """One monthly A-melding submission (A02/A03) or filed-elsewhere statement."""
 
     __tablename__ = "amelding_submission"
     __table_args__ = (
         CheckConstraint("month BETWEEN 1 AND 12", name="month"),
         CheckConstraint(
-            "status IN ('utkast', 'sendt', 'godkjent', 'avvist', 'feilet')",
+            "status IN ('utkast', 'sendt', 'godkjent', 'avvist', 'feilet', "
+            "'annet_program', 'opphevet')",
             name="status",
+        ),
+        CheckConstraint(
+            "filed_elsewhere_source IS NULL OR filed_elsewhere_source IN ('manuell', 'a07')",
+            name="filed_elsewhere_source",
         ),
         Index("ix_amelding_sub_company_period", "company_id", "year", "month"),
     )
@@ -96,6 +117,17 @@ class AmeldingSubmission(Base):
     a02_xml_storage_key: Mapped[str | None] = mapped_column(String(255))
     a03_storage_key: Mapped[str | None] = mapped_column(String(255))
     error_message: Mapped[str | None] = mapped_column(String(1000))
+
+    # Set on rows with status ``annet_program`` or ``opphevet``: when the other
+    # program filed the month, whether confirmed via A07 or entered manually,
+    # optional note, and withdrawal audit trail.
+    filed_elsewhere_on: Mapped[date | None] = mapped_column(Date)
+    filed_elsewhere_source: Mapped[str | None] = mapped_column(String(32))
+    filed_elsewhere_note: Mapped[str | None] = mapped_column(String(500))
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    withdrawn_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL")
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now

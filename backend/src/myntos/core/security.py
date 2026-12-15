@@ -7,9 +7,11 @@ And a ceiling on request bodies, applied before anything reads one.
 """
 
 import json
+import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from urllib.parse import urlsplit
 
 from fastapi import Request, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -138,7 +140,7 @@ class BodySizeLimitMiddleware:
             # Reject duplicate or conflicting Content-Length headers and invalid values.
             cleaned = [v.strip() for v in declared_values]
             if len(set(cleaned)) != 1 or not cleaned[0].isdigit() or int(cleaned[0]) > limit:
-                await _too_large(send, named)
+                await _too_large(send, named, scope=scope)
                 return
 
         received = 0
@@ -155,7 +157,7 @@ class BodySizeLimitMiddleware:
                 if received > limit:
                     refused = True
                     if not started:
-                        await _too_large(send, named)
+                        await _too_large(send, named, scope=scope)
                     return {"type": "http.disconnect"}
             return message
 
@@ -191,9 +193,30 @@ def _named(limit: int) -> str:
     return f"{kilobytes} KB"
 
 
-async def _too_large(send: Send, limit: int) -> None:
+def _scope_is_english(scope: Scope | None) -> bool:
+    """Resolve request language from raw ASGI headers (runs outside request_language_middleware)."""
+    if scope is None:
+        return False
+    from myntos.core.i18n import is_english, parse_accept_language, parse_language_tag
+
+    explicit = parse_language_tag(_header(scope, b"x-myntos-language"))
+    if explicit is not None:
+        return is_english(explicit)
+    from_accept = parse_accept_language(_header(scope, b"accept-language"))
+    if from_accept is not None:
+        return is_english(from_accept)
+    return False
+
+
+async def _too_large(send: Send, limit: int, *, scope: Scope | None = None) -> None:
+    size_label = _named(limit)
+    detail = (
+        f"The request exceeds {size_label}."
+        if _scope_is_english(scope)
+        else f"forespørselen er større enn {size_label}"
+    )
     body = json.dumps(
-        {"detail": f"forespørselen er større enn {_named(limit)}", "code": "request_too_large"},
+        {"detail": detail, "code": "request_too_large"},
         ensure_ascii=False,
     ).encode()
     await send(
@@ -214,18 +237,18 @@ async def _too_large(send: Send, limit: int) -> None:
 
 # Routes that separated portals (ansatt.myntos.no and timelister.myntos.no) are
 # allowed to call with credentialed CORS / CSRF Origin headers. Accounting,
-# banking, tax, payroll-run, and operator routes stay reachable ONLY from the
-# primary accounting origin (myntos.no).
+# banking, tax, payroll-run, account-security, PSD2-grant, and operator routes
+# stay reachable ONLY from the primary accounting origin (myntos.no).
 _PORTAL_COMMON_PATH_RE = re.compile(
     r"^/api/v1/(?:"
     r"health"
     r"|auth(?:/|$)"
-    r"|account(?:/|$)"
+    r"|account/preferences$"
     r"|companies$"
     r"|companies/logos$"
     r"|klientfeil$"
     r"|tilbakemeldinger(?:/|$)"
-    r"|companies/\d+/(?:agent-keys(?:/|$)|ansatt/ki(?:/|$))"
+    r"|companies/\d+/(?:agent-keys(?:/\d+)?$|ansatt/ki(?:/|$))"
     r")"
 )
 _ANSATT_PORTAL_PATH_RE = re.compile(r"^/api/v1/companies/\d+/(?:ansatt(?:/|$)|min-lonn(?:/|$))")
@@ -240,31 +263,17 @@ _TIMELISTER_PORTAL_PATH_RE = re.compile(
 )
 
 
-def origin_allowed_for_path(
-    origin: str | None, path: str, settings: Settings | None = None
-) -> bool:
-    """Whether ``origin`` is trusted for ``path`` (SEC-31).
-
-    Primary frontend origins in ``cors_origins`` may call any API path.
-    Separated employee/timesheets portal origins (``ansatt_base_url`` and
-    ``timelister_base_url``, when distinct from ``frontend_base_url``) are
-    confined to their portal, auth, account, and feedback endpoints so a
-    compromise on a portal subdomain cannot drive accounting or payment APIs.
-    """
+def _portal_origin_flags(origin: str | None, settings: Settings | None = None) -> tuple[bool, bool]:
+    """Return ``(is_ansatt_only, is_timelister_only)`` for an ``Origin`` header value."""
     if not origin:
-        return False
+        return False, False
     cfg = settings or get_settings()
-    normalized = origin.strip().rstrip("/")
-    allowed = {o.strip().rstrip("/") for o in cfg.all_cors_origins if o != "*"}
-    if normalized not in allowed:
-        return False
-
-    frontend_origin = cfg.frontend_base_url.strip().rstrip("/")
-    ansatt_origin = cfg.ansatt_base_url.strip().rstrip("/") if cfg.ansatt_base_url else None
+    normalized = origin.strip().rstrip("/").lower()
+    frontend_origin = cfg.frontend_base_url.strip().rstrip("/").lower()
+    ansatt_origin = cfg.ansatt_base_url.strip().rstrip("/").lower() if cfg.ansatt_base_url else None
     timelister_origin = (
-        cfg.timelister_base_url.strip().rstrip("/") if cfg.timelister_base_url else None
+        cfg.timelister_base_url.strip().rstrip("/").lower() if cfg.timelister_base_url else None
     )
-
     is_ansatt_only = bool(
         ansatt_origin and normalized == ansatt_origin and ansatt_origin != frontend_origin
     )
@@ -273,6 +282,37 @@ def origin_allowed_for_path(
         and normalized == timelister_origin
         and timelister_origin != frontend_origin
     )
+    return is_ansatt_only, is_timelister_only
+
+
+def is_portal_origin(request: Request, settings: Settings | None = None) -> bool:
+    """Whether ``request`` came from a separated portal origin (``ansatt`` or ``timelister``)."""
+    is_ansatt_only, is_timelister_only = _portal_origin_flags(
+        request.headers.get("Origin"), settings
+    )
+    return is_ansatt_only or is_timelister_only
+
+
+def origin_allowed_for_path(
+    origin: str | None, path: str, settings: Settings | None = None
+) -> bool:
+    """Whether ``origin`` is trusted for ``path`` (SEC-31).
+
+    Primary frontend origins in ``cors_origins`` may call any API path.
+    Separated employee/timesheets portal origins (``ansatt_base_url`` and
+    ``timelister_base_url``, when distinct from ``frontend_base_url``) are
+    confined to their portal, auth, preferences, and feedback endpoints so a
+    compromise on a portal subdomain cannot drive accounting or payment APIs.
+    """
+    if not origin:
+        return False
+    cfg = settings or get_settings()
+    normalized = origin.strip().rstrip("/").lower()
+    allowed = {o.strip().rstrip("/").lower() for o in cfg.all_cors_origins if o != "*"}
+    if normalized not in allowed:
+        return False
+
+    is_ansatt_only, is_timelister_only = _portal_origin_flags(origin, cfg)
     if not is_ansatt_only and not is_timelister_only:
         return True
     if _PORTAL_COMMON_PATH_RE.match(path):
@@ -280,6 +320,159 @@ def origin_allowed_for_path(
     if is_ansatt_only and _ANSATT_PORTAL_PATH_RE.match(path):
         return True
     return bool(is_timelister_only and _TIMELISTER_PORTAL_PATH_RE.match(path))
+
+
+# --- Production CORS origin sanitization -----------------------------------------
+
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # noqa: S104
+
+
+def is_insecure_production_origin(origin: str) -> bool:
+    """Whether ``origin`` uses plain HTTP or loopback/localhost (forbidden in production)."""
+    cleaned = origin.strip()
+    if not cleaned or cleaned == "*":
+        return True
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() != "https":
+        return True
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return not host or host in _LOOPBACK_HOSTS or host.endswith(".localhost")
+
+
+def split_production_cors_origins(origins: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Split ``origins`` into ``(safe_https_origins, stripped_insecure_origins)``."""
+    safe: list[str] = []
+    stripped: list[str] = []
+    for origin in origins:
+        if is_insecure_production_origin(origin):
+            stripped.append(origin)
+        else:
+            safe.append(origin)
+    return safe, stripped
+
+
+def raw_cors_origins(settings: Settings) -> list[str]:
+    """Deduplicated configured CORS/CSRF origins including separated portal base URLs."""
+    origins: list[str] = []
+    for candidate in (
+        *settings.cors_origins,
+        settings.timelister_base_url,
+        settings.ansatt_base_url,
+    ):
+        if candidate and (cleaned := candidate.strip().rstrip("/")) and cleaned not in origins:
+            origins.append(cleaned)
+    return origins
+
+
+def resolve_cors_origins(settings: Settings) -> list[str]:
+    """Trusted CORS/CSRF origins for ``settings`` (strips plain HTTP/loopback in production)."""
+    origins = raw_cors_origins(settings)
+    if settings.environment != "production":
+        return origins
+    safe, _ = split_production_cors_origins(origins)
+    return safe
+
+
+def enforce_production_settings(settings: Settings) -> None:
+    """Validate production guardrails and warn if insecure CORS origins were stripped."""
+    if settings.environment != "production":
+        return
+    origins = raw_cors_origins(settings)
+    if "*" in origins:
+        raise ValueError("Wildcard CORS ('*') is forbidden in production")
+    _, stripped = split_production_cors_origins(origins)
+    if stripped:
+        logging.getLogger("myntos.core.config").warning(
+            "Stripped %d insecure CORS origin(s) in production: %s",
+            len(stripped),
+            ", ".join(stripped),
+        )
+    if settings.webhook_allow_insecure_urls:
+        raise ValueError("WEBHOOK_ALLOW_INSECURE_URLS must be false in production")
+    if (
+        settings.smtp_host
+        and settings.smtp_tls_mode == "none"
+        and settings.smtp_host.strip().lower() not in {"localhost", "127.0.0.1", "::1"}
+    ):
+        raise ValueError("SMTP_TLS_MODE=none is forbidden for non-loopback SMTP in production")
+    if settings.database_url == "postgresql+asyncpg://myntos:myntos@localhost:5432/myntos":
+        raise ValueError("Default development DATABASE_URL credentials are forbidden in production")
+
+
+# --- Access log redaction for bearer URL tokens & OAuth query params -------------
+
+_VIS_DOKUMENT_TOKEN_RE = re.compile(r"(/vis-dokument/)([^/?#\s\"']+)")
+_CALENDAR_TOKEN_RE = re.compile(r"(/frister/kalender/)([^/?#\s\"']+)")
+_SENSITIVE_QUERY_PARAM_RE = re.compile(
+    r"([?&](?:t|code|state|token|access_token|refresh_token|id_token)=)([^&\s\"'#]*)",
+    re.IGNORECASE,
+)
+
+
+def _redact_calendar_match(match: re.Match[str]) -> str:
+    prefix, segment = match.group(1), match.group(2)
+    if segment.endswith(".ics"):
+        return f"{prefix}[REDACTED].ics"
+    return f"{prefix}[REDACTED]"
+
+
+def redact_access_log_value(value: str) -> str:
+    """Scrub long-lived path bearer tokens and sensitive OAuth/token query params."""
+    redacted = _VIS_DOKUMENT_TOKEN_RE.sub(r"\g<1>[REDACTED]", value)
+    redacted = _CALENDAR_TOKEN_RE.sub(_redact_calendar_match, redacted)
+    return _SENSITIVE_QUERY_PARAM_RE.sub(r"\g<1>[REDACTED]", redacted)
+
+
+class _RedactSensitiveAccessLog(logging.Filter):
+    """Redact bearer path tokens and OAuth query params from ``uvicorn.access`` records."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = redact_access_log_value(record.msg)
+        args = record.args
+        if isinstance(args, tuple):
+            record.args = tuple(
+                redact_access_log_value(arg) if isinstance(arg, str) else arg for arg in args
+            )
+        elif isinstance(args, dict):
+            record.args = {
+                key: redact_access_log_value(val) if isinstance(val, str) else val
+                for key, val in args.items()
+            }
+        return True
+
+
+def redact_sensitive_access_logs() -> None:
+    """Install :class:`_RedactSensitiveAccessLog` on ``uvicorn.access`` once."""
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(existing, _RedactSensitiveAccessLog) for existing in access.filters):
+        access.addFilter(_RedactSensitiveAccessLog())
+
+
+# --- Bounded streaming body reader -----------------------------------------------
+
+
+async def read_bounded_body(request: Request, *, max_bytes: int) -> bytes | None:
+    """Read ``request`` body up to ``max_bytes``; return ``None`` if exceeded."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared = int(content_length.strip())
+        except ValueError:
+            return None
+        if declared < 0 or declared > max_bytes:
+            return None
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 class PortalScopedCorsMiddleware:

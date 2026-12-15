@@ -316,6 +316,112 @@ def test_systembruker_lifecycle_permissions_and_agent_keys(
     assert member_post.status_code == 403
 
 
+def test_unverified_company_systembruker_rf1086_only_auto_confirms_and_submits(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Creating and approving an RF-1086-only systembruker confirms an unverified company.
+
+    No ID-porten login is required at any point in the flow: approving the
+    systembruker in Altinn proves authority over the orgnr, marks the company
+    verified, and lets RF-1086 submit directly on the Maskinporten plane.
+    """
+    _configure_altinn_and_ske(monkeypatch)
+    company = _as_company(client, verified=False)
+    cid = company["id"]
+    assert client.get(f"/api/v1/companies/{cid}").json()["verified"] is False
+    _seed_register(client, cid)
+
+    req_id = str(uuid.uuid4())
+    remote_status = {"value": "New"}
+
+    def altinn_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and "/systemuser/request/vendor" in str(request.url):
+            body = request.read().decode("utf-8")
+            assert systemregister.AKSJONAERREGISTER_RESOURCE in body
+            assert systemregister.SKATTEMELDING_RESOURCE not in body
+            return httpx.Response(
+                201,
+                json={
+                    "id": req_id,
+                    "systemId": "938193045_myntos",
+                    "partyOrgNo": ORGNR,
+                    "status": "New",
+                    "confirmUrl": f"https://am.ui.tt02.altinn.no/request?id={req_id}",
+                },
+            )
+        if request.method == "GET" and f"/systemuser/request/vendor/{req_id}" in str(request.url):
+            return httpx.Response(
+                200,
+                json={
+                    "id": req_id,
+                    "systemId": "938193045_myntos",
+                    "partyOrgNo": ORGNR,
+                    "status": remote_status["value"],
+                    "confirmUrl": f"https://am.ui.tt02.altinn.no/request?id={req_id}",
+                },
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        systemuser,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(altinn_handler)),
+    )
+
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/altinn/systembruker",
+        json={"resources": [systemregister.AKSJONAERREGISTER_RESOURCE]},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["company_verified"] is False
+    assert created.json()["default_resources"] == list(systembruker_api.DEFAULT_RESOURCES)
+
+    remote_status["value"] = "Accepted"
+    refreshed = write(client, "POST", f"/api/v1/companies/{cid}/altinn/systembruker/oppdater")
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["approved"] is True
+    assert refreshed.json()["company_verified"] is True
+    assert client.get(f"/api/v1/companies/{cid}").json()["verified"] is True
+
+    # Submit RF-1086 straight away without any ID-porten login.
+    hoved_uuid = str(uuid.uuid4())
+    dialog_uuid = str(uuid.uuid4())
+    forsendelse_uuid = str(uuid.uuid4())
+
+    def ske_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/2026/1086H"):
+            HOVED_XSD.assertValid(etree.fromstring(request.content))
+            return httpx.Response(200, json={"hovedskjemaId": hoved_uuid})
+        if path.endswith(f"/2026/{hoved_uuid}/1086U"):
+            UNDER_XSD.assertValid(etree.fromstring(request.content))
+            return httpx.Response(200, content=b"")
+        if path.endswith(f"/2026/{hoved_uuid}/bekreft"):
+            return httpx.Response(
+                200,
+                json={"dialogId": dialog_uuid, "forsendelseId": forsendelse_uuid},
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        ske_aksjonaer,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(ske_handler)),
+    )
+
+    submitted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/aksjonaer/send",
+        json={"aar": 2026, "bekreftet": True},
+    )
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["status"] == "bekreftet"
+    assert submitted.json()["dialog_id"] == dialog_uuid
+
+
 # --- Aksjeeierbok CRUD, ledger 2000 check & XML preview ---------------------------
 
 
@@ -1075,3 +1181,136 @@ def test_register_prefill_non_exact_par_value_and_viewer_boundary(
     readable = client.get(f"/api/v1/companies/{cid}/aksjonaer", params={"aar": 2026})
     assert readable.status_code == 200
     assert readable.json()["register_prefill"]["share_capital"] == "100000.00"
+
+
+def test_contact_defaults_and_booked_dividends_autofill(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GET /aksjonaer derives contact role/phone from Brreg and surfaces /laan/ dividends."""
+    from decimal import Decimal
+
+    from myntos.domain.laan.models import DividendDecision, DividendKind, DividendStatus
+
+    company = _as_company(client, name="Utbytte Test AS")
+    cid = company["id"]
+    other_org_id = client.get("/api/v1/auth/me").json()["memberships"][0]["organization_id"]
+    sibling = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": other_org_id,
+            "orgnr": SIBLING_ORGNR,
+            "name": "Søster AS",
+            "first_financial_year": 2026,
+            "vat_registered": False,
+            "organisation_form": "AS",
+        },
+    ).json()
+
+    async def fake_lookup(target: str) -> brreg.RegisteredUnit:
+        return brreg.RegisteredUnit(
+            orgnr=target,
+            name="Utbytte Test AS",
+            organisation_form="AS",
+            organisation_form_description="Aksjeselskap",
+            address_line="Storgata 1",
+            postal_code="0155",
+            city="OSLO",
+            registered_in_vat_register=True,
+            registered_in_foretaksregisteret=True,
+            bankrupt=False,
+            under_liquidation=False,
+            established_on="2023-01-10",
+            mobile="91234567",
+            capital=brreg.Capital(amount="30000.00", currency="NOK", shares=3000),
+        )
+
+    async def fake_roles(target: str, *, parent_orgnr: str | None = None) -> list[brreg.Role]:
+        return [
+            brreg.Role(
+                group="STYR",
+                group_description="Styre",
+                code="LEDE",
+                description="Styrets leder",
+                name="Kari Synnøve Nordmann",
+            ),
+        ]
+
+    monkeypatch.setattr(brreg, "lookup_unit", fake_lookup)
+    monkeypatch.setattr(brreg, "fetch_roles", fake_roles)
+
+    res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/aksjonaer/hent-fra-register",
+        json={"aar": 2026},
+    )
+    assert res.status_code == 200, res.text
+
+    # Seed dividend decisions: one active in 2026 (should appear), one draft, one reversed,
+    # one in 2025, and one in sibling company (all four must stay hidden).
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+
+    async def seed_dividends() -> None:
+        async with sessions() as db:
+            db.add_all(
+                [
+                    DividendDecision(
+                        company_id=cid,
+                        fiscal_year=2025,
+                        decision_date=date(2026, 5, 15),
+                        kind=DividendKind.ORDINAERT.value,
+                        total_amount=Decimal("50000.00"),
+                        status=DividendStatus.AVSATT.value,
+                        notes="Ordinært utbytte for 2025",
+                    ),
+                    DividendDecision(
+                        company_id=cid,
+                        fiscal_year=2025,
+                        decision_date=date(2026, 6, 1),
+                        kind=DividendKind.TILLEGGSUTBYTTE.value,
+                        total_amount=Decimal("10000.00"),
+                        status=DividendStatus.UTKAST.value,
+                    ),
+                    DividendDecision(
+                        company_id=cid,
+                        fiscal_year=2025,
+                        decision_date=date(2026, 6, 2),
+                        kind=DividendKind.EKSTRAORDINAERT.value,
+                        total_amount=Decimal("12000.00"),
+                        status=DividendStatus.REVERSERT.value,
+                    ),
+                    DividendDecision(
+                        company_id=cid,
+                        fiscal_year=2024,
+                        decision_date=date(2025, 5, 10),
+                        kind=DividendKind.ORDINAERT.value,
+                        total_amount=Decimal("25000.00"),
+                        status=DividendStatus.UTBETALT.value,
+                    ),
+                    DividendDecision(
+                        company_id=sibling["id"],
+                        fiscal_year=2025,
+                        decision_date=date(2026, 5, 20),
+                        kind=DividendKind.ORDINAERT.value,
+                        total_amount=Decimal("99000.00"),
+                        status=DividendStatus.UTBETALT.value,
+                    ),
+                ]
+            )
+            await db.commit()
+
+    assert client.portal is not None
+    client.portal.call(seed_dividends)
+
+    overview = client.get(f"/api/v1/companies/{cid}/aksjonaer", params={"aar": 2026})
+    assert overview.status_code == 200, overview.text
+    body = overview.json()
+    # Middle-name matching matches "Kari Nordmann" to "Kari Synnøve Nordmann".
+    assert body["contact_role_default"] == "Styrets leder"
+    assert body["contact_phone_default"] == "91234567"
+    assert len(body["booked_dividends"]) == 1
+    assert body["booked_dividends"][0]["decision_date"] == "2026-05-15"
+    assert body["booked_dividends"][0]["total_amount"] == "50000.00"
+    assert body["booked_dividends"][0]["kind"] == "ordinaert"

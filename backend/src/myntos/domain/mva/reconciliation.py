@@ -38,6 +38,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import as_utc
+from myntos.core.i18n import is_english
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.chart import (
@@ -132,22 +133,27 @@ class _TermSnapshot:
     has_activity: bool
 
 
-def _fmt_nok(amount: Decimal) -> str:
-    """Format a Decimal amount in Norwegian bokmål (whole kroner when .00, else øre)."""
+def _fmt_nok(amount: Decimal, *, en: bool = False) -> str:
+    """Format a Decimal amount (whole kroner when .00, else øre)."""
     quantized = amount.quantize(_ORE, rounding=ROUND_HALF_UP)
     sign = "-" if quantized < ZERO else ""
     abs_val = abs(quantized)
     whole = int(abs_val)
     ore = int((abs_val - Decimal(whole)) * _HUNDRED)
+    if en:
+        grouped = f"{whole:,}"
+        if ore == 0:
+            return f"{sign}{grouped} NOK"
+        return f"{sign}{grouped}.{ore:02d} NOK"
     grouped = f"{whole:,}".replace(",", " ")
     if ore == 0:
         return f"{sign}{grouped} kr"
     return f"{sign}{grouped},{ore:02d} kr"
 
 
-def _fmt_pct(ratio: Decimal) -> str:
+def _fmt_pct(ratio: Decimal, *, en: bool = False) -> str:
     pct = (abs(ratio) * _HUNDRED).quantize(_ONE, rounding=ROUND_HALF_UP)
-    return f"{int(pct)} %"
+    return f"{int(pct)}%" if en else f"{int(pct)} %"
 
 
 def _parse_decimal(value: object) -> Decimal:
@@ -305,23 +311,7 @@ async def _uncoded_vat_vouchers(
 
 async def _settlement_account_balance(db: AsyncSession, company: Company) -> Decimal:
     """Cumulative posted balance on 2740 Oppgjørskonto mva (credit - debit; positive = owed)."""
-    row = (
-        await db.execute(
-            select(func.sum(TransactionLine.debit), func.sum(TransactionLine.credit))
-            .join(Account, Account.id == TransactionLine.account_id)
-            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .where(
-                Journal.company_id == company.id,
-                Account.company_id == company.id,
-                Account.account_number == VAT_SETTLEMENT_ACCOUNT,
-                Transaction.posted_at.is_not(None),
-            )
-        )
-    ).one()
-    debit = row[0] or ZERO
-    credit = row[1] or ZERO
-    return credit - debit
+    return await mva_service.settlement_account_balance(db, company)
 
 
 async def _expected_not_yet_due_2740(
@@ -464,11 +454,13 @@ async def _unbooked_inbox_bills(
     return count, (total_gross if has_gross else None), refs
 
 
-def _format_refs(refs: list[str]) -> str | None:
+def _format_refs(refs: list[str], *, en: bool = False) -> str | None:
     if not refs:
         return None
     shown = refs[:_MAX_REFS]
-    suffix = f" (+{len(refs) - _MAX_REFS} til)" if len(refs) > _MAX_REFS else ""
+    suffix = (
+        f" (+{len(refs) - _MAX_REFS} {'more' if en else 'til'})" if len(refs) > _MAX_REFS else ""
+    )
     return ", ".join(shown) + suffix
 
 
@@ -517,6 +509,7 @@ async def reconcile_term(
 
     oppgjorskonto_saldo = await _settlement_account_balance(db, company)
 
+    en = is_english()
     findings: list[Finding] = []
 
     # --- 1. Ledger vs. Melding balance check -----------------------------------------
@@ -531,11 +524,25 @@ async def reconcile_term(
             Finding(
                 kode="mva_uten_registrering",
                 alvor="advarsel",
-                tittel="Mva er ført på et selskap uten mva-registrering",
+                tittel=(
+                    "VAT posted on a company that is not VAT-registered"
+                    if en
+                    else "Mva er ført på et selskap uten mva-registrering"
+                ),
                 forklaring=(
-                    f"Selskapet er ikke registrert i Merverdiavgiftsregisteret, men det er ført "
-                    f"{_fmt_nok(utgaaende_konto)} på konto 2700 og {_fmt_nok(inngaaende_konto)} "
-                    "på konto 2710/2711 i terminen. Kontroller mva-registreringen eller bilagene."
+                    (
+                        f"This company is not registered in the Norwegian VAT Register, yet "
+                        f"{_fmt_nok(utgaaende_konto, en=True)} is posted to account 2700 and "
+                        f"{_fmt_nok(inngaaende_konto, en=True)} to account 2710/2711 in this "
+                        "period. Check VAT registration or the underlying vouchers."
+                    )
+                    if en
+                    else (
+                        "Selskapet er ikke registrert i Merverdiavgiftsregisteret, men det er "
+                        f"ført {_fmt_nok(utgaaende_konto)} på konto 2700 og "
+                        f"{_fmt_nok(inngaaende_konto)} på konto 2710/2711 i terminen. "
+                        "Kontroller mva-registreringen eller bilagene."
+                    )
                 ),
                 belop=utgaaende_konto - inngaaende_konto,
                 referanse="2700 / 2710",
@@ -544,22 +551,37 @@ async def reconcile_term(
 
     if utgaaende_diff != ZERO:
         uncoded_out = await _uncoded_vat_vouchers(db, company, termin, OUTPUT_VAT_ACCOUNTS)
-        ref = _format_refs(uncoded_out)
-        voucher_hint = (
-            f" Sjekk bilag uten mva-kode: {ref}."
-            if ref
-            else " Sjekk manuelle føringer direkte på konto 2700 uten mva-kode."
-        )
+        ref = _format_refs(uncoded_out, en=en)
+        if en:
+            voucher_hint = (
+                f" Check vouchers without a VAT code: {ref}."
+                if ref
+                else " Check manual entries posted directly to account 2700 without a VAT code."
+            )
+            title_out = "Discrepancy between account 2700 and output VAT on the return"
+            expl_out = (
+                f"Account 2700 shows {_fmt_nok(utgaaende_konto, en=True)} for the period, while "
+                f"the return has {_fmt_nok(utgaaende_melding, en=True)} "
+                f"(difference {_fmt_nok(utgaaende_diff, en=True)}).{voucher_hint}"
+            )
+        else:
+            voucher_hint = (
+                f" Sjekk bilag uten mva-kode: {ref}."
+                if ref
+                else " Sjekk manuelle føringer direkte på konto 2700 uten mva-kode."
+            )
+            title_out = "Avvik mellom konto 2700 og utgående mva i meldingen"
+            expl_out = (
+                f"Konto 2700 viser {_fmt_nok(utgaaende_konto)} i terminen, mens meldingen har "
+                f"{_fmt_nok(utgaaende_melding)} (avvik {_fmt_nok(utgaaende_diff)})."
+                f"{voucher_hint}"
+            )
         findings.append(
             Finding(
                 kode="avvik_utgaaende_konto",
                 alvor="advarsel",
-                tittel="Avvik mellom konto 2700 og utgående mva i meldingen",
-                forklaring=(
-                    f"Konto 2700 viser {_fmt_nok(utgaaende_konto)} i terminen, mens meldingen har "
-                    f"{_fmt_nok(utgaaende_melding)} (avvik {_fmt_nok(utgaaende_diff)})."
-                    f"{voucher_hint}"
-                ),
+                tittel=title_out,
+                forklaring=expl_out,
                 belop=utgaaende_diff,
                 referanse=ref or OUTPUT_VAT_ACCOUNT,
             )
@@ -567,22 +589,39 @@ async def reconcile_term(
 
     if inngaaende_diff != ZERO:
         uncoded_in = await _uncoded_vat_vouchers(db, company, termin, INPUT_VAT_ACCOUNTS)
-        ref = _format_refs(uncoded_in)
-        voucher_hint = (
-            f" Sjekk bilag uten mva-kode: {ref}."
-            if ref
-            else " Sjekk manuelle føringer direkte på konto 2710/2711 uten mva-kode."
-        )
+        ref = _format_refs(uncoded_in, en=en)
+        if en:
+            voucher_hint = (
+                f" Check vouchers without a VAT code: {ref}."
+                if ref
+                else (
+                    " Check manual entries posted directly to account 2710/2711 without a VAT code."
+                )
+            )
+            title_in = "Discrepancy between account 2710/2711 and input VAT on the return"
+            expl_in = (
+                f"Account 2710/2711 shows {_fmt_nok(inngaaende_konto, en=True)} for the period, "
+                f"while the return has {_fmt_nok(inngaaende_melding, en=True)} "
+                f"(difference {_fmt_nok(inngaaende_diff, en=True)}).{voucher_hint}"
+            )
+        else:
+            voucher_hint = (
+                f" Sjekk bilag uten mva-kode: {ref}."
+                if ref
+                else " Sjekk manuelle føringer direkte på konto 2710/2711 uten mva-kode."
+            )
+            title_in = "Avvik mellom konto 2710/2711 og inngående mva i meldingen"
+            expl_in = (
+                f"Konto 2710/2711 viser {_fmt_nok(inngaaende_konto)} i terminen, mens "
+                f"meldingen har {_fmt_nok(inngaaende_melding)} "
+                f"(avvik {_fmt_nok(inngaaende_diff)}).{voucher_hint}"
+            )
         findings.append(
             Finding(
                 kode="avvik_inngaaende_konto",
                 alvor="advarsel",
-                tittel="Avvik mellom konto 2710/2711 og inngående mva i meldingen",
-                forklaring=(
-                    f"Konto 2710/2711 viser {_fmt_nok(inngaaende_konto)} i terminen, mens "
-                    f"meldingen har {_fmt_nok(inngaaende_melding)} "
-                    f"(avvik {_fmt_nok(inngaaende_diff)}).{voucher_hint}"
-                ),
+                tittel=title_in,
+                forklaring=expl_in,
                 belop=inngaaende_diff,
                 referanse=ref or INPUT_VAT_ACCOUNT,
             )
@@ -621,45 +660,76 @@ async def reconcile_term(
             if unsettled_prior:
                 count_u = len(unsettled_prior)
                 labels = ", ".join(p.label for p in unsettled_prior)
-                title = (
-                    f"1 tidligere termin i {termin.year} er ikke levert"
-                    if count_u == 1
-                    else f"{count_u} tidligere terminer i {termin.year} er ikke levert"
-                )
+                if en:
+                    title = (
+                        f"1 earlier period in {termin.year} has not been filed"
+                        if count_u == 1
+                        else f"{count_u} earlier periods in {termin.year} have not been filed"
+                    )
+                    expl_prior = (
+                        f"The following earlier periods in {termin.year} do not have a filed "
+                        f"VAT return: {labels}. Submit them or mark them as filed from another "
+                        "program before continuing."
+                    )
+                    ref_prior = ", ".join(f"Period {p.index}" for p in unsettled_prior)
+                else:
+                    title = (
+                        f"1 tidligere termin i {termin.year} er ikke levert"
+                        if count_u == 1
+                        else f"{count_u} tidligere terminer i {termin.year} er ikke levert"
+                    )
+                    expl_prior = (
+                        f"Følgende tidligere terminer i {termin.year} står uten levert "
+                        f"mva-melding: {labels}. Lever eller merk dem som levert fra et "
+                        "annet program før du går videre."
+                    )
+                    ref_prior = ", ".join(f"{p.index}. termin" for p in unsettled_prior)
                 findings.append(
                     Finding(
                         kode="uoppgjorte_tidligere_terminer",
                         alvor="advarsel",
                         tittel=title,
-                        forklaring=(
-                            f"Følgende tidligere terminer i {termin.year} står uten levert "
-                            f"mva-melding: {labels}. Lever eller merk dem som levert fra et "
-                            "annet program før du går videre."
-                        ),
+                        forklaring=expl_prior,
                         belop=None,
-                        referanse=", ".join(f"{p.index}. termin" for p in unsettled_prior),
+                        referanse=ref_prior,
                     )
                 )
 
     expected_open_2740 = await _expected_not_yet_due_2740(db, company, today=as_of)
     unexpected_2740 = oppgjorskonto_saldo - expected_open_2740
     if unexpected_2740 != ZERO:
-        direction = (
-            "skyldig til Skatteetaten"
-            if oppgjorskonto_saldo > ZERO
-            else "til gode fra Skatteetaten"
-        )
+        if en:
+            direction = (
+                "owed to Skatteetaten"
+                if oppgjorskonto_saldo > ZERO
+                else "refundable from Skatteetaten"
+            )
+            title_2740 = "Unexpected open balance on account 2740 VAT settlement"
+            expl_2740 = (
+                f"Account 2740 (VAT settlement account) has an open balance of "
+                f"{_fmt_nok(abs(oppgjorskonto_saldo), en=True)} ({direction}) not explained by "
+                "a recently filed period before its payment deadline. Check whether a previous "
+                "VAT settlement is missing payment or reconciliation."
+            )
+        else:
+            direction = (
+                "skyldig til Skatteetaten"
+                if oppgjorskonto_saldo > ZERO
+                else "til gode fra Skatteetaten"
+            )
+            title_2740 = "Uventet åpen saldo på 2740 Oppgjørskonto mva"
+            expl_2740 = (
+                f"Konto 2740 Oppgjørskonto merverdiavgift har en åpen saldo på "
+                f"{_fmt_nok(abs(oppgjorskonto_saldo))} ({direction}) som ikke forklares av "
+                "en nylig levert termin før betalingsfrist. Kontroller om et tidligere "
+                "mva-oppgjør mangler betaling eller avstemming."
+            )
         findings.append(
             Finding(
                 kode="aapen_oppgjorskonto",
                 alvor="advarsel",
-                tittel="Uventet åpen saldo på 2740 Oppgjørskonto mva",
-                forklaring=(
-                    f"Konto 2740 Oppgjørskonto merverdiavgift har en åpen saldo på "
-                    f"{_fmt_nok(abs(oppgjorskonto_saldo))} ({direction}) som ikke forklares av "
-                    "en nylig levert termin før betalingsfrist. Kontroller om et tidligere "
-                    "mva-oppgjør mangler betaling eller avstemming."
-                ),
+                tittel=title_2740,
+                forklaring=expl_2740,
                 belop=oppgjorskonto_saldo,
                 referanse=VAT_SETTLEMENT_ACCOUNT,
             )
@@ -677,18 +747,32 @@ async def reconcile_term(
             diff_sales = current_snap.sales_basis - avg_sales
             ratio_sales = abs(diff_sales) / avg_sales
             if abs(diff_sales) > SWING_MIN_AMOUNT and ratio_sales > SWING_MIN_RATIO:
-                verb = "høyere" if diff_sales > ZERO else "lavere"
+                if en:
+                    verb = "higher" if diff_sales > ZERO else "lower"
+                    title_sales = "Large change in taxable sales basis"
+                    expl_sales = (
+                        f"The sales basis for this period "
+                        f"({_fmt_nok(current_snap.sales_basis, en=True)}) is "
+                        f"{_fmt_pct(ratio_sales, en=True)} {verb} than the average of the last "
+                        f"{len(prior_snaps)} period(s) ({_fmt_nok(avg_sales, en=True)}). "
+                        "Check that all sales invoices for this period are booked in the right "
+                        "period."
+                    )
+                else:
+                    verb = "høyere" if diff_sales > ZERO else "lavere"
+                    title_sales = "Stor endring i mva-grunnlag for salg"
+                    expl_sales = (
+                        f"Salgsgrunnlaget i terminen ({_fmt_nok(current_snap.sales_basis)}) er "
+                        f"{_fmt_pct(ratio_sales)} {verb} enn snittet for de siste "
+                        f"{len(prior_snaps)} terminene ({_fmt_nok(avg_sales)}). Kontroller at "
+                        "alle salgsfakturaer for terminen er bokført i riktig periode."
+                    )
                 findings.append(
                     Finding(
                         kode="avvik_omsetning",
                         alvor="advarsel",
-                        tittel="Stor endring i mva-grunnlag for salg",
-                        forklaring=(
-                            f"Salgsgrunnlaget i terminen ({_fmt_nok(current_snap.sales_basis)}) er "
-                            f"{_fmt_pct(ratio_sales)} {verb} enn snittet for de siste "
-                            f"{len(prior_snaps)} terminene ({_fmt_nok(avg_sales)}). Kontroller at "
-                            "alle salgsfakturaer for terminen er bokført i riktig periode."
-                        ),
+                        tittel=title_sales,
+                        forklaring=expl_sales,
                         belop=diff_sales,
                         referanse=termin.label,
                     )
@@ -698,17 +782,28 @@ async def reconcile_term(
             diff_net = current_snap.net_vat - avg_net
             ratio_net = abs(diff_net) / abs(avg_net)
             if abs(diff_net) > SWING_MIN_AMOUNT and ratio_net > SWING_MIN_RATIO:
-                verb = "høyere" if diff_net > ZERO else "lavere"
+                if en:
+                    verb = "higher" if diff_net > ZERO else "lower"
+                    title_net = "Large change in net VAT compared to previous periods"
+                    expl_net = (
+                        f"Net VAT for this period ({_fmt_nok(current_snap.net_vat, en=True)}) is "
+                        f"{_fmt_pct(ratio_net, en=True)} {verb} than the average of the last "
+                        f"{len(prior_snaps)} period(s) ({_fmt_nok(avg_net, en=True)})."
+                    )
+                else:
+                    verb = "høyere" if diff_net > ZERO else "lavere"
+                    title_net = "Stor endring i netto mva sammenlignet med tidligere terminer"
+                    expl_net = (
+                        f"Netto mva i terminen ({_fmt_nok(current_snap.net_vat)}) er "
+                        f"{_fmt_pct(ratio_net)} {verb} enn snittet for de siste "
+                        f"{len(prior_snaps)} terminene ({_fmt_nok(avg_net)})."
+                    )
                 findings.append(
                     Finding(
                         kode="avvik_netto_mva",
                         alvor="advarsel",
-                        tittel="Stor endring i netto mva sammenlignet med tidligere terminer",
-                        forklaring=(
-                            f"Netto mva i terminen ({_fmt_nok(current_snap.net_vat)}) er "
-                            f"{_fmt_pct(ratio_net)} {verb} enn snittet for de siste "
-                            f"{len(prior_snaps)} terminene ({_fmt_nok(avg_net)})."
-                        ),
+                        tittel=title_net,
+                        forklaring=expl_net,
                         belop=diff_net,
                         referanse=termin.label,
                     )
@@ -719,11 +814,26 @@ async def reconcile_term(
                 Finding(
                     kode="mva_til_gode_uvanlig",
                     alvor="advarsel",
-                    tittel="Mva-meldingen gir penger til gode, ulikt tidligere terminer",
+                    tittel=(
+                        "VAT return shows a refund, unlike previous periods"
+                        if en
+                        else "Mva-meldingen gir penger til gode, ulikt tidligere terminer"
+                    ),
                     forklaring=(
-                        f"Denne terminen gir {_fmt_nok(abs(current_snap.net_vat))} til gode, mens "
-                        f"de siste {len(prior_snaps)} terminene ga mva å betale. Kontroller om det "
-                        "skyldes større innkjøp, kreditnotaer eller manglende salgsbilag."
+                        (
+                            f"This period results in a "
+                            f"{_fmt_nok(abs(current_snap.net_vat), en=True)} "
+                            f"refund, whereas the last {len(prior_snaps)} period(s) had VAT "
+                            "payable. Check whether this is due to larger purchases, credit "
+                            "notes, or missing sales vouchers."
+                        )
+                        if en
+                        else (
+                            f"Denne terminen gir {_fmt_nok(abs(current_snap.net_vat))} til gode, "
+                            f"mens de siste {len(prior_snaps)} terminene ga mva å betale. "
+                            "Kontroller om det skyldes større innkjøp, kreditnotaer eller "
+                            "manglende salgsbilag."
+                        )
                     ),
                     belop=current_snap.net_vat,
                     referanse=termin.label,
@@ -743,15 +853,28 @@ async def reconcile_term(
                     Finding(
                         kode="mva_kode_borte",
                         alvor="info",
-                        tittel=f"Tidligere brukt mva-kode {code} er 0 i denne terminen",
+                        tittel=(
+                            f"Previously used VAT code {code} is 0 in this period"
+                            if en
+                            else f"Tidligere brukt mva-kode {code} er 0 i denne terminen"
+                        ),
                         forklaring=(
-                            f"SAF-T mva-kode {code} ble brukt i forrige termin "
-                            f"({latest_prior.termin.label}, {_fmt_nok(last_amount)}), men har "
-                            "ingen føringer i denne terminen. Kontroller at ingenting mangler "
-                            "eller er ført med feil mva-kode."
+                            (
+                                f"SAF-T VAT code {code} was used in the previous period "
+                                f"({latest_prior.termin.label}, {_fmt_nok(last_amount, en=True)}), "
+                                "but has no entries in this period. Check that nothing is missing "
+                                "or booked with the wrong VAT code."
+                            )
+                            if en
+                            else (
+                                f"SAF-T mva-kode {code} ble brukt i forrige termin "
+                                f"({latest_prior.termin.label}, {_fmt_nok(last_amount)}), men har "
+                                "ingen føringer i denne terminen. Kontroller at ingenting mangler "
+                                "eller er ført med feil mva-kode."
+                            )
                         ),
                         belop=last_amount,
-                        referanse=f"Kode {code}",
+                        referanse=f"Code {code}" if en else f"Kode {code}",
                     )
                 )
 
@@ -772,38 +895,70 @@ async def reconcile_term(
                 Finding(
                     kode="fritatt_eller_unntatt_salg",
                     alvor="info",
-                    tittel="Salg med mva-fritak eller unntak i terminen",
+                    tittel=(
+                        "Zero-rated or VAT-exempt sales in this period"
+                        if en
+                        else "Salg med mva-fritak eller unntak i terminen"
+                    ),
                     forklaring=(
-                        f"Det er ført {_fmt_nok(exempt_total)} i salg med mva-kode {codes_text} "
-                        "(0 % mva) på et mva-registrert selskap. Kontroller at grunnlaget for "
-                        "fritak eller unntak (for eksempel utførsel eller unntatt omsetning) "
-                        "er dokumentert."
+                        (
+                            f"{_fmt_nok(exempt_total, en=True)} in sales was booked with VAT code "
+                            f"{codes_text} (0% VAT) on a VAT-registered company. Verify that the "
+                            "basis for zero-rating or exemption (for example exports or exempt "
+                            "turnover) is documented."
+                        )
+                        if en
+                        else (
+                            f"Det er ført {_fmt_nok(exempt_total)} i salg med mva-kode "
+                            f"{codes_text} (0 % mva) på et mva-registrert selskap. Kontroller "
+                            "at grunnlaget for fritak eller unntak (for eksempel utførsel eller "
+                            "unntatt omsetning) "
+                            "er dokumentert."
+                        )
                     ),
                     belop=exempt_total,
-                    referanse=f"Kode {codes_text}",
+                    referanse=f"Code {codes_text}" if en else f"Kode {codes_text}",
                 )
             )
 
     unbooked_count, unbooked_total, unbooked_refs = await _unbooked_inbox_bills(db, company, termin)
     if unbooked_count > 0:
-        title = (
-            "1 ubokført leverandørfaktura i Mottatt"
-            if unbooked_count == 1
-            else f"{unbooked_count} ubokførte leverandørfakturaer i Mottatt"
-        )
-        amount_note = f" på til sammen {_fmt_nok(unbooked_total)}" if unbooked_total else ""
+        if en:
+            title = (
+                "1 unbooked supplier invoice in Inbox"
+                if unbooked_count == 1
+                else f"{unbooked_count} unbooked supplier invoices in Inbox"
+            )
+            amount_note = (
+                f" totalling {_fmt_nok(unbooked_total, en=True)}" if unbooked_total else ""
+            )
+            expl_unbooked = (
+                f"There are {unbooked_count} unbooked document(s){amount_note} in Inbox "
+                f"dated in {termin.label}. Book them before submitting the VAT return if they "
+                "entitle the company to input VAT deduction in this period."
+            )
+            ref_unbooked = _format_refs(unbooked_refs, en=True) or "Inbox"
+        else:
+            title = (
+                "1 ubokført leverandørfaktura i Mottatt"
+                if unbooked_count == 1
+                else f"{unbooked_count} ubokførte leverandørfakturaer i Mottatt"
+            )
+            amount_note = f" på til sammen {_fmt_nok(unbooked_total)}" if unbooked_total else ""
+            expl_unbooked = (
+                f"Det ligger {unbooked_count} ubokført(e) dokument(er){amount_note} i Mottatt "
+                f"datert i {termin.label}. Bokfør dem før du sender mva-meldingen hvis de "
+                "gir fradrag for inngående mva i denne terminen."
+            )
+            ref_unbooked = _format_refs(unbooked_refs) or "Mottatt"
         findings.append(
             Finding(
                 kode="ubokforte_innkommende_fakturaer",
                 alvor="advarsel",
                 tittel=title,
-                forklaring=(
-                    f"Det ligger {unbooked_count} ubokført(e) dokument(er){amount_note} i Mottatt "
-                    f"datert i {termin.label}. Bokfør dem før du sender mva-meldingen hvis de "
-                    "gir fradrag for inngående mva i denne terminen."
-                ),
+                forklaring=expl_unbooked,
                 belop=unbooked_total,
-                referanse=_format_refs(unbooked_refs) or "Mottatt",
+                referanse=ref_unbooked,
             )
         )
 

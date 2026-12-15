@@ -29,7 +29,8 @@ and a fresh KID when issued.
 
 ## Steps: copy any existing invoice into a new draft
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`) and click the
+   «Fakturaer» tab.
 2. Find the invoice you want to reuse in «Utstedte fakturaer og utkast» (you can
    filter by status such as «Betalt» or «Ubetalt», document type, year, or use
    the search box, and sort by clicking «Nr.», «Dato», «Kjøper», «Beløp», or
@@ -37,17 +38,17 @@ and a fresh KID when issued.
 3. Click any invoice row in the list to open its detail card and press
    **«Kopier som ny faktura»** (paid, credited, and written-off rows also show a
    direct **«Kopier»** shortcut in the list).
-4. Myntos creates a fresh unnumbered draft, opens it in the editor, and confirms
-   «Kopi opprettet som nytt utkast fra … Kontroller datoer, linjer og beløp før
-   du utsteder.»
+4. Myntos creates a fresh unnumbered draft, switches to the «Ny faktura» tab
+   with it loaded in the editor, and confirms «Kopi opprettet som nytt utkast
+   fra … Kontroller datoer, linjer og beløp før du utsteder.»
 5. Adjust dates, quantities, descriptions, or notes as needed, then press
    «Se over fakturaen» to check and issue:
    [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md).
 
 ## Alternative: copy only the lines inside a new invoice form
 
-If you have already opened «+ Ny faktura» and selected a customer (or typed
-their «Organisasjonsnummer»), a button **«Kopier linjene fra faktura …»** (or
+On the «Ny faktura» tab, once you select a customer (or type their
+«Organisasjonsnummer»), a button **«Kopier linjene fra faktura …»** (or
 «Kopier linjene fra forrige utkast») appears under «Linjer». Pressing it
 replaces the form's lines with the lines from the latest invoice to that
 customer and fills in «Deres referanse» if empty.

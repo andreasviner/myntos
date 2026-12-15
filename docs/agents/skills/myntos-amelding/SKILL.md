@@ -1,6 +1,6 @@
 ---
 name: myntos-amelding
-description: Preview and submit monthly Norwegian A-melding (A02) to Skatteetaten via Altinn 3 systembruker, poll A03 feedback and payment info (KID, account 7694 05 24802, due dates), reconcile A07 avstemmingsrapport against LONN ledger accounts (5000, 2600, 2770), bootstrap employees, employments, settings, and A07 reconciliation snapshots (live or uploaded JSON/XML), and generate annual Sammenstillingsoppgave PDFs in Myntos. Use when the person asks about A-melding, A03 KID/payment deadlines, A07 reconciliation, importing employees from Altinn A07, or annual employee summaries due 1 February.
+description: Preview and submit monthly Norwegian A-melding (A02) to Skatteetaten via Altinn 3 systembruker, poll A03 feedback and payment info (KID, account 7694 05 24802, due dates), reconcile A07 avstemmingsrapport against LONN ledger accounts (5000, 2600, 2770), bootstrap employees, employments, settings, and A07 reconciliation snapshots (live or uploaded PDF/JSON/XML), and generate annual Sammenstillingsoppgave PDFs in Myntos. Use when the person asks about A-melding, A03 KID/payment deadlines, A07 reconciliation, importing A-melding PDFs or employees from Altinn A07, or annual employee summaries due 1 February.
 ---
 
 # A-melding (A02/A03/A07) and Sammenstillingsoppgave
@@ -33,6 +33,7 @@ Key 2026 rules to communicate accurately:
 - «Send a-meldingen til Skatteetaten»
 - «Hent A03-tilbakemelding og KID for forskuddstrekk og arbeidsgiveravgift»
 - «Avstem a-meldingen / hent A07 mot regnskapet (konto 5000, 2600 og 2770)»
+- «Marker tidligere a-meldinger som sendt fra et annet program» / «Angre merkingen av a-meldingen»
 - «Importer ansatte og arbeidsforhold fra Altinn A07»
 - «Lag sammenstillingsoppgave for de ansatte for i fjor»
 
@@ -68,18 +69,31 @@ Send a one-sentence `Myntos-Note` header on every write.
 3. **Show the preview totals, employee summary, and any warnings to the person
    and wait for their confirmation before submitting.**
 
-### 2. Submit A-melding (A02) and poll A03 feedback
+### 2. Submit A-melding (A02), record filed-elsewhere months, and poll A03 feedback
 
 1. `POST /api/v1/companies/{company_id}/amelding/send`: body
    `{"year": 2026, "month": 3}`. Generates canonical A02 XML with a unique
    `idempotencyKey`, archives it, sets `is_replacement=true` automatically if an
    accepted submission already exists for the month, and sends it through the
    company's approved Altinn 3 systembruker (`ske-innrapportering-amelding`).
+   Refused with 409 `amelding_already_closed` if the month is marked
+   `annet_program` (withdraw the mark first before sending a replacement).
    Always returns 202 `approval_pending` for a key.
-2. `GET /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}`:
+2. `POST /api/v1/companies/{company_id}/amelding/annet-program`: body
+   `{"year": 2026, "month": 1, "filed_on": "2026-02-05", "note": "Fiken"}`
+   (optional decimal string fields `total_gross`, `total_forskuddstrekk`,
+   `total_aga` default to the month's posted `LONN` balances). Records a past
+   month as «Sendt fra et annet program» (`status: "annet_program"`) without
+   sending anything to Skatteetaten or posting vouchers, clearing the month's
+   overdue deadline on «Frister». Needs `write` scope (`key_write`).
+3. `POST /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}/angre`:
+   withdraws an `annet_program` mark (`status: "opphevet"`, kept for audit
+   history) so the month can be re-marked or submitted from Myntos. Needs
+   `write` scope (`key_write`).
+4. `GET /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}`:
    inspect a stored submission's status, `forsendelses_id`, A03 messages, KIDs,
    and due dates.
-3. `POST /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}/oppdater`:
+5. `POST /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}/oppdater`:
    poll Skatteetaten for A03 feedback and payment info (`betaling_kontonummer`,
    `forskuddstrekk_kid`, `forskuddstrekk_forfall`, `aga_kid`, `aga_forfall`).
    Always returns 202 `approval_pending` for a key. Once status becomes
@@ -89,14 +103,22 @@ Send a one-sentence `Myntos-Note` header on every write.
 
 1. `GET /api/v1/companies/{company_id}/amelding/avstemming`: pass
    `?year=2026&month_from=1&month_to=12`. Compares the latest stored A07 report
-   (or accepted A-melding submissions if no A07 has been fetched yet) against
-   posted `LONN` journal balances on `5000`, `2600`, and `2770`. Any difference
-   of `0.01` kr or more sets `is_balanced: false` and lists every discrepancy.
+   (or accepted / filed-elsewhere A-melding submissions if no A07 has been
+   fetched yet) against posted `LONN` journal balances on `5000`, `2600`, and
+   `2770`. Any difference of `0.01` kr or more sets `is_balanced: false` and
+   lists every discrepancy. `confirmed_months` lists the `YYYY-MM` months
+   confirmed in the stored A07 snapshot.
 2. `POST /api/v1/companies/{company_id}/amelding/avstemming/hent`: body
    `{"year": 2026, "month_from": 1, "month_to": 12}`. Fetches the official A07
-   avstemmingsrapport from Skatteetaten (`ske-avstemmingsinformasjon-amelding`)
-   and stores the reconciliation snapshot. Always returns 202 `approval_pending`
-   for a key.
+   avstemmingsrapport from Skatteetaten (`ske-avstemmingsinformasjon-amelding`),
+   stores the reconciliation snapshot, and idempotently records any unclosed
+   past months confirmed in Skatteetaten's A07 as `annet_program`
+   (`filed_elsewhere_source: "a07"`, count in `synced_external_count`) so
+   historical A-melding deadlines clear automatically on «Frister». Always
+   returns 202 `approval_pending` for a key. Note: A07 proves what was
+   *reported* to Skatteetaten; actual tax and AGA *payments* are documented via
+   bank reconciliation (`myntos-bank`) against `2600`/`2770` and live
+   Skatteetaten claims/payments (`myntos-meldinger`).
 
 ### 4. Bootstrap employees, employments, settings, and A07 reconciliation from A07
 
@@ -120,12 +142,17 @@ plaintext fødselsnummer.
    Always returns 202 `approval_pending` for a key (`key_send`). Re-run with
    `"dry_run": false` after the person confirms the preview.
 2. `POST /api/v1/companies/{company_id}/amelding/import-a07/fil`: multipart
-   `file` upload of an Altinn A07 JSON or XML file (max 25 MB, works without a
-   systembruker) with query parameters `?dry_run=true&save_reconciliation=true`
-   (and optional `year`, `month_from`, `month_to`). Refuses any file whose
-   `opplysningspliktig` organisation number does not match the company
-   (422 `invalid_amelding_data`). Needs `post` scope (`key_post`). Re-run with
-   `dry_run=false` to apply.
+   `file` upload of an Altinn / Skatteetaten A-melding or A07 file in **PDF,
+   JSON, or XML** format (max 25 MB, works without a systembruker) with query
+   parameters `?dry_run=true&save_reconciliation=true` (and optional `year`,
+   `month_from`, `month_to`). PDF uploads (`source: "pdf"`) deterministically
+   extract organisation number, sub-unit number, AGA zone, confirmed calendar
+   month(s), and summary totals (gross salary, forskuddstrekk, AGA) to save the
+   reconciliation snapshot and auto-mark confirmed past months as
+   `annet_program`; JSON and XML uploads additionally import employees and exact
+   `arbeidsforhold_id` values. Refuses any file whose `opplysningspliktig`
+   organisation number does not match the company (422 `invalid_amelding_data`).
+   Needs `post` scope (`key_post`). Re-run with `dry_run=false` to apply.
 
 ### 5. Annual Sammenstillingsoppgave (due 1 February)
 
@@ -142,7 +169,9 @@ plaintext fødselsnummer.
 | --- | --- | --- |
 | 404 `amelding_not_found` | Submission id does not belong to this company | Read `GET /api/v1/companies/{company_id}/amelding` |
 | 409 `amelding_not_ready` | Blocking pre-flight findings (e.g. missing `underenhet_orgnr` or no employments/runs) | Fix settings in `myntos-lonn` or post the month's payroll run, then preview again |
-| 422 `invalid_amelding_data` | Invalid year/month range, malformed A07 JSON/XML, A07 file belongs to a different organisation number, or `import_ytd_payroll=true` was passed | Correct period parameters, verify the A07 report matches this company's orgnr, and omit `import_ytd_payroll` (historical accounting figures go through SAF-T or opening balance) |
+| 409 `amelding_already_closed` | The month already has an accepted Myntos A-melding or is marked `annet_program` | Do not re-submit over an external filing; if sending a replacement from Myntos is intentional, call `POST /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}/angre` first |
+| 409 `amelding_not_filed_elsewhere` | Tried to withdraw a row that is not an active `annet_program` mark | Only rows with `status: "annet_program"` can be withdrawn; real submissions are replaced by submitting a new A-melding |
+| 422 `invalid_amelding_data` | Invalid year/month range, malformed or scanned/encrypted PDF or A07 JSON/XML, file belongs to a different organisation number, or `import_ytd_payroll=true` was passed | Correct period parameters, verify the report matches this company's orgnr (or use JSON/XML for scanned PDFs), and omit `import_ytd_payroll` (historical accounting figures go through SAF-T or opening balance) |
 | 502 `amelding_remote` | Skatteetaten or Maskinporten rejected or failed the call | Read `detail` (and `a03_messages` if rejected), fix any validation error, and send a replacement |
 | 503 `amelding_not_available` | A-melding API unconfigured or systembruker lacks `ske-innrapportering-amelding` / `ske-avstemmingsinformasjon-amelding` | Ask an owner/admin to update Altinn systembruker under «Innstillinger for selskapet» → «Altinn-tilkobling», or download A02 XML manually on `/amelding/` |
 

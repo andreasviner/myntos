@@ -76,6 +76,8 @@ export function mergeInboxItems(
 
 export function trustBadge(trust: SenderTrust): TrustBadgeInfo {
   switch (trust) {
+    case 'egen_opplasting':
+      return { label: 'Egen opplasting', shortLabel: 'Egen opplasting', tone: 'ok' };
     case 'egen_bruker':
       return { label: 'Egen bruker', shortLabel: 'Egen bruker', tone: 'ok' };
     case 'godkjent':

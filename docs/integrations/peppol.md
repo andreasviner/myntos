@@ -245,6 +245,18 @@ every commit completes **before** `DELETE /api/peppol/v2/notifications/{id}`
 sweep store the same document at the same moment. So the push, the queue and
 the sweep may all see one document, and it is stored once.
 
+### Pricing and anti-abuse safeguard
+
+Sending and receiving EHF over Peppol is **100% free (0 kr)** in Myntos, with no
+paid EHF tiers or EHF volume limits. To prevent automated abuse of the shared
+access point, unverified/new free deployments apply an internal default
+anti-abuse threshold (100 sent + received EHFs per calendar month) via
+`ext.ehf_plan_policy`: incoming supplier invoices are never rejected, and any
+company that hits the anti-abuse safeguard simply emails `kontakt@myntos.no` to
+have it removed free of charge. Never market this anti-abuse safeguard as a
+"100 EHF/month limit" or advertise paid KI plans as higher EHF tiers on public
+pages or in `docs/agents/`.
+
 ### Booking received EHFs
 
 Received supplier invoices and credit notes appear under `/innkommende/` with
@@ -319,9 +331,14 @@ refused and left to the sweep.
 2. **One real invoice in PROD** between two companies the owner controls:
    verify sending, delivery status update, receiving into `/innkommende/`, and
    booking with archived PDF.
-3. **Signed DPA (*databehandleravtale*) with Ademico Software** and EEA hosting
-   confirmation before serving third-party customer companies (required by
-   `/personvern/` § 6 and CLAUDE.md rule 5).
+3. **Signed DPA (*databehandleravtale*) with Ademico Software:** **done (2026-11-25)**.
+   Peppol Service Agreement including Annex 2 Data Processing Agreement (GDPR
+   art. 28, EU hosting and backups in AWS Ireland, 48-hour breach notice,
+   1-year default operational copy retention) countersigned 2026-11-25; Ademico
+   Software is listed as a subprocessor in `underdatabehandlere.ts`
+   (`/personvern/` and `/databehandleravtale/`). Note Article 4.5 requires
+   retaining dated end-user verification history (covered by `Company.verified_at`
+   via Altinn/ID-porten + Enhetsregisteret) and periodic annual checks.
 4. **PROD + TEST OAuth2 credentials:** **done (2026-12-01)**. Client
    credentials wired into `ademico.py`, PROD configured in `.env`, TEST in
    `secrets/ademico-test.env`.

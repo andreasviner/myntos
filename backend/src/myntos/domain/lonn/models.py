@@ -874,3 +874,58 @@ class PayrollRunDeductionLine(Base):
     amount: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
 
     payroll_run_line: Mapped[PayrollRunLine] = relationship(back_populates="deduction_lines")
+
+
+class FeriepengerAdjustment(Base):
+    """Per-employee year-to-date feriepenger accrual adjustment booked to LONN.
+
+    Posted when a company corrects holiday-pay rates for already-posted payroll
+    runs in the same income year without altering immutable posted runs or
+    creating synthetic zero-salary runs. Linked to one balanced ``LONN``
+    voucher (``5020/2940`` and ``5401/2780``). Reversing that voucher in the
+    general ledger automatically neutralises this adjustment everywhere accruals
+    are summed (YTD payslips, June settlement, Sammenstillingsoppgave, and
+    account 2940 reconciliation).
+    """
+
+    __tablename__ = "feriepenger_adjustment"
+    __table_args__ = (
+        CheckConstraint("year BETWEEN 2020 AND 2100", name="year"),
+        CheckConstraint("new_rate >= 0 AND new_rate <= 0.3000", name="new_rate"),
+        Index("ix_fp_adj_company_year", "company_id", "year"),
+        Index("ix_fp_adj_company_emp_year", "company_id", "employee_id", "year"),
+        Index("ix_fp_adj_tx", "transaction_pk"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_fp_adj_company"),
+        nullable=False,
+    )
+    employee_id: Mapped[int] = mapped_column(
+        ForeignKey("employee.id", ondelete="RESTRICT", name="fk_fp_adj_employee"),
+        nullable=False,
+    )
+    year: Mapped[int] = mapped_column(Integer, nullable=False)
+    entry_date: Mapped[date] = mapped_column(Date, nullable=False)
+    feriepenger_basis: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
+    previous_accrued: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
+    new_rate: Mapped[Decimal] = mapped_column(RATE, nullable=False)
+    new_accrued: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
+    feriepenger_delta: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
+    aga_rate: Mapped[Decimal] = mapped_column(RATE, nullable=False)
+    aga_feriepenger_delta: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
+    transaction_pk: Mapped[int] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="RESTRICT", name="fk_fp_adj_tx"),
+        nullable=False,
+    )
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_fp_adj_created_by"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    employee: Mapped[Employee] = relationship()

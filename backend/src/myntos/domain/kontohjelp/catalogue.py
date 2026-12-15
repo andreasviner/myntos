@@ -2535,6 +2535,11 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         glossary_ids=("kundefordringer", "kreditnota", "ehf-og-peppol", "utgaende-mva"),
         help_articles=(
             HelpArticleRef("invoices/issue-an-invoice", "Utsted en faktura"),
+            HelpArticleRef("invoices/use-a-kid-on-an-invoice", "Bruk KID på faktura"),
+            HelpArticleRef(
+                "bank/set-up-ocr-and-kid-with-your-bank",
+                "Sett opp OCR-avtale (KID) i banken",
+            ),
             HelpArticleRef("invoices/send-an-invoice-to-the-customer", "Send faktura (EHF og PDF)"),
             HelpArticleRef(
                 "invoices/attach-files-to-an-invoice", "Legg ved vedlegg på faktura (EHF)"
@@ -2642,8 +2647,9 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         route="/bank/",
         page_title="Bankavstemming",
         summary=(
-            "Last opp kontoutskrift (camt.053), koble banklinjer mot bilag og fakturaer, sett "
-            "opp bankregler for faste kostnader og splitt sammensatte innbetalinger."
+            "Last opp kontoutskrift (camt.053 eller CSV) eller hent direkte fra banken (PSD2), "
+            "koble banklinjer mot bilag og fakturaer, sett opp bankregler for faste kostnader og "
+            "splitt sammensatte innbetalinger."
         ),
         scenario_ids=(
             "bankgebyr-kortgebyr",
@@ -2654,7 +2660,9 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         glossary_ids=("bankavstemming", "bilag", "likviditet"),
         help_articles=(
             HelpArticleRef("bank/understand-the-bank-reconciliation", "Forstå bankavstemmingen"),
-            HelpArticleRef("bank/import-a-bank-statement", "Importer kontoutskrift (camt.053)"),
+            HelpArticleRef(
+                "bank/import-a-bank-statement", "Importer kontoutskrift (camt.053 eller CSV)"
+            ),
             HelpArticleRef("bank/match-a-bank-line-to-a-voucher", "Koble banklinje til bilag"),
             HelpArticleRef("bank/set-up-bank-rules", "Sett opp bankregler"),
             HelpArticleRef("bank/split-a-bank-line-into-composite-entry", "Del opp en banklinje"),
@@ -3167,14 +3175,21 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         route="/organisasjon/",
         page_title="Innstillinger for selskapet",
         summary=(
-            "Oppdater bankkontonumre, mva-registrering, e-faktura (Peppol), Altinn-systembruker, "
-            "medlemmer, revisor, KI-innstillinger og API-/integrasjonsnøkler."
+            "Oppdater bankkontonumre, første regnskapsår, mva-registrering, e-faktura (Peppol), "
+            "Altinn-systembruker, medlemmer, revisor, KI-innstillinger og API-/integrasjonsnøkler."
         ),
         scenario_ids=("stiftelseskostnader", "mva-oppgjor"),
         glossary_ids=("mva", "ehf-og-peppol"),
         help_articles=(
             HelpArticleRef("company-and-access/edit-company-details", "Endre selskapsopplysninger"),
+            HelpArticleRef(
+                "company-and-access/change-first-financial-year", "Endre første regnskapsår"
+            ),
             HelpArticleRef("company-and-access/add-a-bank-account", "Legg til bankkonto"),
+            HelpArticleRef(
+                "bank/set-up-ocr-and-kid-with-your-bank",
+                "Sett opp OCR-avtale (KID) i banken",
+            ),
             HelpArticleRef("company-and-access/set-vat-registration", "Sett mva-registrering"),
             HelpArticleRef(
                 "company-and-access/register-for-e-invoicing", "Registrer for e-faktura (EHF)"

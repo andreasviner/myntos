@@ -14,7 +14,11 @@ can silently regress:
   never grant free quota or double-bill.
 - H-4: Skatteetaten error messages and logs redact 11-digit national IDs and
   omit raw taxpayer response bodies.
-- M-1: Unverified companies refused on Altinn systembruker creation/refresh.
+- M-1: Altinn 3 systembruker direct creation and auto-confirmation security
+  invariants (unverified stays unverified while pending/rejected, mismatched
+  ``partyOrgNo`` refused, duplicate claim refused unless acknowledged, hourly
+  rate limits enforced, matching approval locks orgnr and unlocks RF-1086 +
+  Peppol).
 - M-2: Peppol SMP lookup rejects non-global IPs, non-standard ports, redirects,
   and oversized XML responses.
 - M-4: Peppol sync requires write permission/scope and throttles repeat sweeps.
@@ -78,7 +82,7 @@ from myntos.domain.mottak.errors import InvalidInboundEmailError
 from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
 from myntos.integrations import aarsregnskap as aarsregnskap_integration
 from myntos.integrations import ademico, peppol_smp, peppol_sync
-from myntos.integrations.altinn import systemuser
+from myntos.integrations.altinn import systemregister, systemuser
 from myntos.integrations.altinn.instances import AppInstanceClient, InstanceRef
 from myntos.integrations.skatteetaten.client import SkatteetatenError, SkattemeldingClient
 from tests.conftest import (
@@ -747,23 +751,169 @@ async def test_h4_skatteetaten_redacts_fodselsnummer_and_raw_error_bodies(
     assert "Hemmelig" not in str(xml_exc.value)
 
 
-# --- M-1 (Altinn systembruker requires company.is_verified) ---------------------------
+# --- M-1 (Altinn systembruker direct creation, orgnr binding, claims & caps) ---------
 
 
-def test_m1_unverified_company_refused_on_altinn_systembruker(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+def test_m1_altinn_systembruker_security_invariants_and_auto_confirm(
+    client: TestClient,
+    stand_in: AdemicoStandIn,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Unverified companies may start systembruker directly, guarded by strict invariants.
+
+    1. Creating a systembruker on an unverified company leaves ``verified == False``
+       while pending or rejected.
+    2. Polling an ``Accepted`` response carrying a mismatched ``partyOrgNo`` is
+       refused with 409 ``system_user_orgnr_mismatch``, leaving both company
+       verification and systembruker approval false.
+    3. Creating a systembruker when another account already verified the orgnr
+       is refused with 409 ``company_already_claimed`` unless ``even_if_claimed``
+       is true.
+    4. Exceeding the rolling-hour creation cap returns 429
+       ``system_user_rate_limited`` with ``Retry-After``.
+    5. Polling an ``Accepted`` response with matching ``partyOrgNo`` approves
+       the systembruker, confirms the company, locks ``orgnr``, and unlocks
+       Peppol and RF-1086 without needing a separate ID-porten login.
+    """
+    del stand_in
     _configure_altinn_and_ske(monkeypatch)
-    company = _as_company(client, verified=False)
+    monkeypatch.setenv("SYSTEM_USER_MAX_PER_COMPANY_PER_HOUR", "3")
+    get_settings.cache_clear()
+
+    company = _as_company(client, orgnr="910000004", verified=False)
     cid = company["id"]
+    assert client.get(f"/api/v1/companies/{cid}").json()["verified"] is False
 
-    created = write(client, "POST", f"/api/v1/companies/{cid}/altinn/systembruker")
-    assert created.status_code == 409
-    assert created.json()["code"] == "company_not_confirmed"
+    # Before approval, Peppol registration still refuses with company_not_confirmed.
+    pre_peppol = write(client, "POST", f"/api/v1/companies/{cid}/peppol")
+    assert pre_peppol.status_code == 409
+    assert pre_peppol.json()["code"] == "company_not_confirmed"
 
-    refreshed = write(client, "POST", f"/api/v1/companies/{cid}/altinn/systembruker/oppdater")
-    assert refreshed.status_code == 409
-    assert refreshed.json()["code"] == "company_not_confirmed"
+    remote_state = {"status": "New", "party_orgnr": "910000004", "last_id": ""}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and "/systemuser/request/vendor" in str(request.url):
+            req_id = str(uuid.uuid4())
+            remote_state["last_id"] = req_id
+            return httpx.Response(
+                201,
+                json={
+                    "id": req_id,
+                    "systemId": "938193045_myntos",
+                    "partyOrgNo": "910000004",
+                    "status": "New",
+                    "confirmUrl": f"https://am.ui.tt02.altinn.no/request?id={req_id}",
+                },
+            )
+        if (
+            request.method == "GET"
+            and f"/systemuser/request/vendor/{remote_state['last_id']}" in str(request.url)
+        ):
+            return httpx.Response(
+                200,
+                json={
+                    "id": remote_state["last_id"],
+                    "systemId": "938193045_myntos",
+                    "partyOrgNo": remote_state["party_orgnr"],
+                    "status": remote_state["status"],
+                    "confirmUrl": (
+                        f"https://am.ui.tt02.altinn.no/request?id={remote_state['last_id']}"
+                    ),
+                },
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        systemuser,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+    # 1. Unverified company creates RF-1086-only systembruker; stays unverified while New/Rejected.
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/altinn/systembruker",
+        json={"resources": [systemregister.AKSJONAERREGISTER_RESOURCE]},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["approved"] is False
+    assert created.json()["company_verified"] is False
+    assert created.json()["system_user"]["resources"] == [systemregister.AKSJONAERREGISTER_RESOURCE]
+    assert client.get(f"/api/v1/companies/{cid}").json()["verified"] is False
+
+    remote_state["status"] = "Rejected"
+    rejected = write(client, "POST", f"/api/v1/companies/{cid}/altinn/systembruker/oppdater")
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["approved"] is False
+    assert rejected.json()["company_verified"] is False
+    assert client.get(f"/api/v1/companies/{cid}").json()["verified"] is False
+
+    # 2. Mismatched partyOrgNo on Accepted refuses with 409 and leaves both unverified & unapproved.
+    remote_state["status"] = "Accepted"
+    remote_state["party_orgnr"] = "910000012"
+    mismatch = write(client, "POST", f"/api/v1/companies/{cid}/altinn/systembruker/oppdater")
+    assert mismatch.status_code == 409, mismatch.text
+    assert mismatch.json()["code"] == "system_user_orgnr_mismatch"
+    assert client.get(f"/api/v1/companies/{cid}").json()["verified"] is False
+    assert client.get(f"/api/v1/companies/{cid}/altinn/systembruker").json()["approved"] is False
+
+    # 3. Matching partyOrgNo on Accepted confirms company AND approves systembruker, locking orgnr.
+    remote_state["party_orgnr"] = "910000004"
+    approved = write(client, "POST", f"/api/v1/companies/{cid}/altinn/systembruker/oppdater")
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["approved"] is True
+    assert approved.json()["company_verified"] is True
+    assert client.get(f"/api/v1/companies/{cid}").json()["verified"] is True
+
+    locked = write(client, "PATCH", f"/api/v1/companies/{cid}", json={"orgnr": "910000012"})
+    assert locked.status_code == 409
+    assert locked.json()["code"] == "company_orgnr_locked"
+
+    # Peppol registration is now unlocked (no company_not_confirmed refusal).
+    post_peppol = write(client, "POST", f"/api/v1/companies/{cid}/peppol")
+    assert post_peppol.status_code in (200, 201), post_peppol.text
+
+    # 4. Rate limit on creation returns 429 system_user_rate_limited with Retry-After.
+    for _ in range(2):
+        ok = write(client, "POST", f"/api/v1/companies/{cid}/altinn/systembruker")
+        assert ok.status_code == 201, ok.text
+    limited = write(client, "POST", f"/api/v1/companies/{cid}/altinn/systembruker")
+    assert limited.status_code == 429, limited.text
+    assert limited.json()["code"] == "system_user_rate_limited"
+    assert "Retry-After" in limited.headers
+
+    # 5. Another account holding an unverified company with the same orgnr is refused
+    #    with 409 company_already_claimed unless even_if_claimed=True.
+    client.cookies.clear()
+    other_session = register(client, "annen-systembruker@example.no")
+    other_res = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": other_session["memberships"][0]["organization_id"],
+            "orgnr": "910000004",
+            "name": "Duplikat AS",
+            "first_financial_year": 2026,
+            "vat_registered": False,
+            "organisation_form": "AS",
+        },
+    )
+    assert other_res.status_code == 201, other_res.text
+    other_cid = other_res.json()["id"]
+    claimed = write(client, "POST", f"/api/v1/companies/{other_cid}/altinn/systembruker")
+    assert claimed.status_code == 409, claimed.text
+    assert claimed.json()["code"] == "company_already_claimed"
+
+    acked = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{other_cid}/altinn/systembruker",
+        json={"even_if_claimed": True},
+    )
+    assert acked.status_code == 201, acked.text
+    assert acked.json()["company_verified"] is False
 
 
 # --- M-2 (Peppol SMP SSRF & size cap) -------------------------------------------------

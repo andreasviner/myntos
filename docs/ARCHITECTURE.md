@@ -119,15 +119,35 @@ account, so what it actually granted was invisible. See
 ### Confirmed ownership
 
 Creating a company proves nothing: anyone can type nine digits into a form. So a
-set of books starts **unconfirmed**, and `POST /api/v1/companies/{id}/bekreft`
-is what turns it into a claim: the caller's ID-porten login is spent on
-Altinn's own list of parties they may act for
-(`integrations/altinn/authorized_parties.py`), and only an orgnr on that list
-may be confirmed. It is the same evidence a submission later rests on, which is
-the point: the confirmation is not a second, weaker check of our own invention.
+set of books starts **unconfirmed**, and turns into a confirmed claim through
+either of two Altinn-backed proofs:
 
-Three columns record it (`verified_at`, `verified_by_user_id`,
-`altinn_party_id`).
+1. **Purpose-scoped ID-porten confirmation (`POST /api/v1/companies/{id}/bekreft`):**
+   the caller starts an ID-porten login with `purpose=bekreft`, which requests
+   only `openid` (+ `profile` if configured) and
+   `altinn:accessmanagement/authorizedparties` — never
+   `altinn:instances.read`/`.write` (inbox/archive/signing) or
+   `skatteetaten:*`. That token is spent on Altinn's own list of parties the
+   caller may act for (`integrations/altinn/authorized_parties.py`), and only an
+   orgnr on that list may be confirmed. Sets `verified_at`,
+   `verified_by_user_id`, and `altinn_party_id`.
+2. **Altinn 3 systembruker approval (`POST /api/v1/companies/{id}/altinn/systembruker`
+   followed by `POST /api/v1/companies/{id}/altinn/systembruker/oppdater`):** a
+   company does **not** need a prior ID-porten confirmation to create an Altinn
+   3 systembruker. Creating a request is rate-limited (rolling-hour per user and
+   per company) and runs the same `company_already_claimed` check below when the
+   company is not yet confirmed. A representative with access-management
+   authority approves the systembruker directly in Altinn (`am.ui.altinn.no`)
+   for that single company (`partyOrgNo`) and chosen services (all recommended
+   services by default, or a narrower subset such as RF-1086 alone). When Myntos
+   polls Altinn (`oppdater`) and sees an approved systembruker whose Altinn
+   `partyOrgNo` matches the company's `orgnr`, Myntos automatically confirms the
+   company (`verified_at`, `verified_by_user_id`) without ever holding an
+   ID-porten token for the user.
+
+Both paths rest on Altinn's own authority check rather than a weaker check of
+our own invention. Three columns record confirmation (`verified_at`,
+`verified_by_user_id`, and — when confirmed via ID-porten — `altinn_party_id`).
 
 **More than one set of books may be confirmed for an orgnr, and never without a
 warning.** Until 2026-10-22 a unique index allowed one confirmed claim per orgnr
@@ -136,11 +156,12 @@ when Altinn, through that person's own login, said they may act for the
 company. The owner changed that: a person Altinn lets file for a company must
 not be stopped from doing it from Myntos by somebody else's books, often books
 they cannot even name. So the rule became a question (migration
-`c3e7a1f95d20`). The first attempt on an orgnr another account has confirmed is
+`c3e7a1f95d20`). The first attempt on an orgnr another account has confirmed
+(via `bekreft` or when creating a systembruker for an unconfirmed company) is
 refused with 409 `company_already_claimed`; the page asks «Er du sikker på at
-du vil fortsette?», and «Ja» sends `even_if_claimed`, which confirms these
-books too. Altinn is asked either way: the yes waives the warning about other
-books, never the rights.
+du vil fortsette?», and «Ja» sends `even_if_claimed`, which proceeds and
+confirms these books too once Altinn verifies authority. Altinn is asked either
+way: the yes waives the warning about other books, never the rights.
 
 The warning is the part that is load-bearing. Two confirmed sets of books can
 both file the MVA-melding and the skattemelding, and Skatteetaten takes the
@@ -157,13 +178,15 @@ other way forward the message names, asking an administrator there for access,
 is still usually the better one; a regnskapsfører keeping their own copy of a
 client's books can also simply leave them unconfirmed.
 
-Nothing is gated on it. An unconfirmed company books, invoices and reports
-exactly like a confirmed one; bookkeeping does not wait for BankID on a Sunday
-evening. What the confirmation settles is *whose* company it is. Until it is
-settled, the header carries a small red dot beside the company name and
-`/organisasjon/` opens with a yellow banner and a **Bekreft selskapet** button.
-The dot says only "look here"; the banner says the rest, at full size, where the
-button that fixes it is.
+Nothing is gated on it for basic bookkeeping. An unconfirmed company books,
+invoices and reports exactly like a confirmed one; bookkeeping does not wait for
+BankID on a Sunday evening. What the confirmation settles is *whose* company it
+is (and gates external identity bindings such as Peppol registration). Until it
+is settled, the header carries a small red dot beside the company name and
+`/organisasjon/` opens with a yellow banner and a **Bekreft selskapet** button
+(plus a **Bekreft via Altinn-systembruker →** link to `#altinn` under ownership
+confirmation). The dot says only "look here"; the banner says the rest, at full
+size, where the actions that fix it live.
 
 ### What comes from Enhetsregisteret
 
@@ -419,7 +442,13 @@ invitation link does, so it never reaches a server log or a Referer.
   (`INVITATION_UNVERIFIED_MAX_PER_HOUR`), and optional Cloudflare Turnstile
   verification activates automatically whenever both `TURNSTILE_SITE_KEY` and
   `TURNSTILE_SECRET_KEY` are configured (`core/turnstile.py`, exposed via
-  `GET /auth/providers`).
+  `GET /auth/providers`). Token-verified signups are intentionally exempt from
+  Turnstile (while keeping IP rate limiting): `POST /auth/provider-signup`
+  requires a single-use BankID-verified signup hold and keeps zero third-party
+  scripts on `/fullfor-registrering/#token=...`, and `POST /auth/register`
+  accepts an optional `invitation_token` that bypasses Turnstile only when it
+  names a live, unaccepted company invitation for that exact `email` (used by
+  `ansatt` and `timelister` invitation signup forms).
 - **Outbound reputation guard (`core/mail_guard.py`):** sits directly in front
   of `CloudflareMailer` and `SmtpMailer` and blocks reserved/placeholder
   domains (`example.com`, `example.no`, `*.test`, `*.invalid`, `*.localhost`,
@@ -467,7 +496,10 @@ text is read outside the EEA:
 - **What it sees:** the recipient address, the subject, the body and the
   sender. For an invitation that is the inviter's name and, once they have
   confirmed it, their address, the company's name, the role and the link; for
-  the account mails, the person's first name and the link. The operator's
+  the account mails, the person's first name and the link. A reply to
+  feedback (docs/feedback.md) carries the operator's own words and the item's
+  number, never what the sender wrote, and goes only to the address the sender
+  chose to leave. The operator's
   failure notice (docs/operator.md) carries code only: the route and log
   templates and the exception type, never a value, and goes to the operator
   alone.
@@ -799,6 +831,16 @@ that deletes a stored file is the daily purge of companies an owner deleted
 from Myntos, and only once those five years are over
 ([gdpr.md § Deleting a company](gdpr.md#deleting-a-company)).
 
+**Dokumentarkiv** (`company_document`, `/dokumentarkiv/`) is deliberately
+separate from the bilag archive. It holds supporting papers kept beside the
+books (shareholder loan agreements, signed contracts, leases, board
+resolutions) that are not the primary documentation of a posted voucher, each
+optionally linked to a party, loan, or contract (`ON DELETE SET NULL`). Unlike
+bilag attachments, archive documents accept office formats (DOCX, XLSX, PPTX,
+ODT, ODS) in addition to PDF and images, and **can be renamed, refiled, and
+deleted** because removing a misfiled or superseded reference paper does not
+alter any posted accounting entry.
+
 The original is kept **byte for byte**, EXIF and all, because it is the
 primary documentation and a stripped copy would no longer be the file that was
 uploaded. What *is* stripped is every copy made from it
@@ -1128,7 +1170,7 @@ everywhere is no easier to find than one present where you are.
 | --- | --- |
 | `/` | Marketing when signed out; overview, totals and recent entries when signed in |
 | `/kontantstrom/` | The register: entry form, listing, reversal, bilag upload (several files at once, PDF or photograph, with a box for what the documents do not say) |
-| `/faktura/` | Salgsdokument: line editor with product quick-picker, line and document-level discounts, Norwegian/English PDF toggle, review step showing § 5-1 findings before issue, full and partial kreditnota, PDF (with optional company logo) and EHF download, sending as EHF over Peppol by default («Utsted og send som EHF» / «Send som EHF») with delivery status ([integrations/peppol.md](integrations/peppol.md)), plus tabs for recurring invoice templates («Faste fakturaer») and invoice settings («Innstillinger»: `YYYY-XXXX` / sequential numbering and company logo) |
+| `/faktura/` | Salgsdokument with four tabs: «Ny faktura» (first and active by default for writers: line editor with product quick-picker, line and document-level discounts, Norwegian/English PDF toggle, review step showing § 5-1 findings before issue, sending as EHF over Peppol by default with «Utsted og send som EHF» / «Send som EHF» ([integrations/peppol.md](integrations/peppol.md))), «Fakturaer» (default for readers: issued invoices and drafts list, detail card, payments, reminders, write-offs, full and partial kreditnota, redating, PDF and EHF download), «Faste fakturaer» (recurring invoice templates), and «Innstillinger» (`YYYY-XXXX` / sequential numbering and company logo) |
 | `/produkter/` | Reusable product and service catalogue (`domain/produkter/`): product number, name, description, unit, net price, cost price, margin, SAF-T VAT code and sales account, linked from the company menu and `/faktura/` |
 | `/tilbud/` | Quotes (`tilbud`) and order confirmations (`ordrebekreftelse`) (`domain/tilbud/`): customer and product pickers, line and document discounts, Norwegian/English pure-Python PDF with optional company logo, live BigInt øre totals, lifecycle tracking (`utkast`, `sendt`, `akseptert`, `avslatt`, `utlopt`, `fakturert`), and 1-click conversion into a draft invoice on `/faktura/` (zero ledger impact until the draft invoice is issued) |
 | `/saft/` | The SAF-T Financial file for one financial year: the backend's cross-reference findings first, the download only when none of them blocks, the version offered only for years that accept two. Reached from the note under the overview's figures, and per year from `/slett-selskap/` with `?aar=`. See [integrations/saf-t.md](integrations/saf-t.md#what-myntos-does-built-2026-10-09) |
@@ -1163,7 +1205,7 @@ everywhere is no easier to find than one present where you are.
 | `/konto/` | The **person**, not a company: how they sign in (password, linked providers, «Koble til BankID», and removing one while another way in remains), where they are signed in (end one device, or all the others), and deleting the account, with what is deleted and what stays with each company stated before the button. Reached from the company menu as «Din konto». See [gdpr.md](gdpr.md) |
 | `/slett-selskap/` | Deleting the active company, for an owner: a SAF-T link for every year with entries, what will happen (deleted at once when nothing is entered, otherwise locked until the date bokføringsloven § 13 sets and purged the day after), the same proof as deleting the account, and two boxes. Reached from the red «Slett selskapet …» in the last section of `/organisasjon/`, owners only; a deleted company is opened again from «Slettede selskaper» on `/konto/`. See [gdpr.md § Deleting a company](gdpr.md#deleting-a-company) |
 | `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/` | Address confirmation and password reset, from links in the fragment. The front page carries a notice (`components/VerifyEmailNotice.astro`) while the address is unconfirmed and the deployment sends mail. See [Credentials and sessions](#credentials-and-sessions) |
-| `/organisasjon/` | Everything about **one company**: its own details (the only place its bank accounts, VAT registration, Foretaksregisteret and the address are edited), its subscription, who may open it and who has been invited to it, the Altinn confirmation of who it belongs to, its registration for sending e-invoices over Peppol (owners and admins, only once confirmed: [integrations/peppol.md](integrations/peppol.md)), what it lets Myntos use to improve Myntos (`Company.data_sharing`, owners and admins, the top level in red: [data-sharing.md](data-sharing.md)), and everything Enhetsregisteret holds about it including the board and the revisor. The board list marks who can open the books and offers to invite whoever cannot: [register-access.md](register-access.md). No account is shown here: see [company-isolation.md](company-isolation.md#the-account-is-not-a-company) |
+| `/organisasjon/` | Everything about **one company**, organised into five tabs (`Oppsett`, `Selskapet`, `Tilpasning`, `Tilgang`, `Tilkoblinger`) with an instant bilingual settings search bar (`lib/orgsearch.ts`) at the end of the tab bar. `Selskapet` holds company details (the only place bank accounts, VAT registration, Foretaksregisteret and address are edited), Altinn ownership confirmation, `Fra Enhetsregisteret` (board list with access marks: [register-access.md](register-access.md), plus full registry dump), data sharing (`Company.data_sharing`: [data-sharing.md](data-sharing.md)), and `Slett selskapet` (owners only). `Tilpasning` (`#tilpasning`) collects company logo and PDF header layout (`#selskap-logo`), default invoice PDF style (`#utseende`), invoice numbering series (`#nummerserie`), inline KID/OCR configuration (`#kid`), automatic reminder schedule (`#purreplan`), the built-in KI toggle (`#ki`), and the farming add-on (`#landbruk`). `Tilgang` (`#tilgang`) manages members, invitations, AI agent keys, and owner server integration keys. `Tilkoblinger` (`#tilkoblinger`) holds Altinn 3 system user (`#altinn`), E-faktura / Peppol (`#efaktura`, [integrations/peppol.md](integrations/peppol.md)), PSD2 bank integration (`#bankintegrasjon`), and read-only connected email mailboxes for KI (`#ki-epost`). Legacy deep links (`#ki`, `#efaktura`, `#enhetsregisteret`, `#logo`) remain backward-compatible. No account is shown here: see [company-isolation.md](company-isolation.md#the-account-is-not-a-company) |
 | `/tilbakemelding/` | Bug reports, improvements and wishes from anybody, signed in or not, kept without a name: the form, the reference shown once, one item read back or withdrawn by its `#ref=`, and the list the operator chose to publish in its own words. Linked from the footer and from `/funksjoner/`. See [feedback.md](feedback.md) |
 | `/drift/` | The operator's page, opened by the deployment's operator key and by no session or company key: aggregate deployment statistics (companies, KI tiers, invoices, EHF, bookkeeping and filings, without naming any company or person), every feedback item with the sender's text and its status, and the server's recorded failures, kept without anybody's data, with the `journalctl` command for the details. Not linked from anywhere, noindex. See [operator.md](operator.md) |
 | `/priser/`, `/bankpriser/`, `/funksjoner/`, `/about/`, `/kom-i-gang/` (and one guide per program under it), `/ansvar/`, `/personvern/`, `/databehandleravtale/`, `/vilkar/` | Marketing and legal pages, readable signed out: prices, a comparison of business banks, features, moving from another program, the disclaimer, the privacy policy, the GDPR Art. 28 data processing agreement and the terms. `/personvern/`, `/databehandleravtale/` (fed from `frontend/src/data/underdatabehandlere.ts`) and `/ki/about/` carry the public promise about KI ([§ KI](#ki-optional-in-process-plugin-myntos-ki-løynd-by-default--vertex-ai-eu-for-ultra)) |
@@ -1197,9 +1239,19 @@ HTML, and supports opt-in English (`en`) end-to-end:
   language in precedence order: `X-Myntos-Language` header, RFC 9110
   `Accept-Language` header, the authenticated user's `app_user.preferred_language`
   (updated via `PATCH /api/v1/account/preferences`, closed to agent keys), and
-  finally `"nb"`.
+  finally `"nb"`, clamped to `BrandConfig.supported_languages` (`ext.py`) so
+  single-language plugin brands never leak English to Norwegian users whose
+  browser sends `Accept-Language: en-US`. Direct browser navigations (OIDC
+  start URLs, ID-porten start URLs, payslip PDF downloads) also accept an
+  explicit `?lang=nb|en` query parameter so they never fall back to the raw
+  browser `Accept-Language` header.
 - **Localized backend outputs:** API error details (`core/error_messages_en.py`,
-  keeping every machine-readable error `code` unchanged), session device
+  keeping every machine-readable error `code` unchanged; domain exceptions that
+  already format localized prose set `localized=True` so the handler does not
+  replace them with a generic fallback; direct `JSONResponse` error returns call
+  `translate_error_detail()` explicitly; FastAPI/Pydantic 422 responses are
+  localized in both `nb` and `en`, and user-facing email/text fields prefer
+  domain validation over raw Pydantic `EmailStr` / `min_length`), session device
   descriptions (`auth/devices.py`), account / invitation / agent-key / KI-invoice
   emails, BankID and ID-porten `ui_locales=en`, KI chat / employee KI chat /
   deep analysis prompts and quota notices, and generated PDFs (invoices, quotes,
@@ -1207,8 +1259,11 @@ HTML, and supports opt-in English (`en`) end-to-end:
 - **Frontend & portals (`frontend/`, `ansatt/`, `timelister/`):** client-side
   `lib/i18n.ts` switches live between `nb` and `en` via code-split per-route
   English bundles (`frontend/src/lib/i18n/en/`), locale-aware number/date
-  formatting, `Accept-Language: en` on API requests, and `?lang=en` cross-portal
-  links while leaving prerendered crawler HTML and `check:seo` untouched.
+  formatting, explicit `Accept-Language: nb|en` on every API/XHR request (never
+  omitting `Accept-Language` in Norwegian mode, or English-locale browsers send
+  `Accept-Language: en-US` and get English backend errors on Norwegian pages),
+  and `?lang=nb|en` on OAuth/ID-porten/PDF/cross-portal links while leaving
+  prerendered crawler HTML and `check:seo` untouched.
 
 ## The two auth planes (this is the part everyone gets wrong)
 
@@ -1216,24 +1271,31 @@ Skatteetaten's policy as of 2026:
 
 | Operation | Auth required |
 | --- | --- |
-| Retrieve current skattemelding, PDFs, information APIs | **Maskinporten** (machine-to-machine JWT grant) |
-| **Validate + submit** MVA-melding and skattemelding | **ID-porten** (a real person logs in, OIDC authorization-code) |
+| Machine-to-machine filing & retrieval: RF-1086 (Aksjonærregisteroppgaven), A-melding, Skattekort, Frister, Krav og betalinger, Dialogporten, årsregnskap preparation | **Maskinporten + Altinn 3 systembruker** (JWT grant with RFC 9396 `authorization_details`; no ID-porten login required) |
+| **Validate + submit** MVA-melding and skattemelding, **sign** årsregnskap (RR-0002), personal identity linking, authorized-parties / client-delegations lookup | **ID-porten** (a real person logs in, OIDC authorization-code, scoped per `purpose`) |
 
-A fully headless "accounting robot" that submits filings without a human is
-**not permitted**; this is a policy wall, not a technical one. Both token
-types are exchanged for an **Altinn token**
+A fully headless "accounting robot" that submits MVA-melding or skattemelding
+without a human is **not permitted**; this is a policy wall, not a technical
+one. Both token types are exchanged for an **Altinn token**
 (`platform.altinn.no/authentication/api/v1/exchange/{maskinporten|id-porten}`)
 before calling the Altinn 3 instance APIs that carry the actual submission.
 
 Consequences for the code:
 
-- `auth/maskinporten/`: m2m token provider (JWT grant, RFC 7523). The
+- `auth/maskinporten/`: m2m token provider (JWT grant, RFC 7523), including
+  company-scoped Altinn 3 systembruker grants (`urn:altinn:systemuser`). The
   protocol details and sharp edges live in
   [integrations/maskinporten.md](integrations/maskinporten.md).
-- `auth/idporten/`: end-user OIDC flow (frontend redirect → backend
-  callback → token exchange). Needed before any submission milestone. It is
-  never a sign-in to Myntos (Digdir's terms do not allow that for a private
-  service); "Logg inn med BankID" is a separate broker, in `auth/oidc/`.
+- `auth/idporten/`: end-user OIDC flow (frontend redirect → backend callback →
+  token exchange). `GET /api/v1/skatt/idporten/start` and
+  `GET /api/v1/skatt/status` accept an optional `purpose` (`identitet`,
+  `bekreft`, `klienter`, `mva`, `skattemelding`, `aarsregnskap`) so each flow
+  requests only the minimal scopes it needs rather than all configured scopes;
+  `GET /api/v1/skatt/status` also returns `purposes: list[str]`. Agent approval
+  replay checks `has_usable_login(..., purpose=...)` against the held route's
+  `x-myntos-key-id-porten-purpose`. ID-porten is never a sign-in to Myntos
+  (Digdir's terms do not allow that for a private service); "Logg inn med
+  BankID" is a separate broker, in `auth/oidc/`.
 - The domain layer never sees tokens; integrations receive a
   `TokenProvider` and handle exchange internally.
 
@@ -1638,8 +1700,10 @@ For MA-3D's invoice that looked like the answer until "Penger ut" replaced it.
 Now no direction and no category is selected until the bilag or the user picks
 one (or they arrive from «Registrer inntekt» (`?retning=inn`) or «Registrer
 betaling» (`?retning=ut`) on the overview), and the form will not post without
-both. The submit button mirrors the chosen direction («Registrer inntekt» for
-money in and «Registrer betaling» for money out), so a misread direction stands
+both. The form heading («Registrer en inntekt» / «Registrer en betaling»),
+description placeholder («Hva gjaldt inntekten?» / «Hva gjaldt betalingen?»),
+and submit button («Registrer inntekt» / «Registrer betaling») mirror the
+chosen direction, so a misread direction stands
 out before posting, and after posting the form closes back up with a
 confirmation card («Betaling registrert» / «Inntekt registrert», voucher number,
 amount, direction, category, file count, «Vis i registeret» and «Rediger») and
@@ -2195,13 +2259,20 @@ ordered to store in Norway after a compliance breach.
   installations, never in the repo. `.gitignore` + gitleaks (pre-commit and
   CI) enforce the repo side.
 - **Least privilege:** one Maskinporten client and one ID-porten client per
-  environment, each meant to hold only scopes some code path requests. Not one
-  client per API: a Maskinporten token is already requested with just the scope
-  its call needs, and one ID-porten login has to carry every scope the person's
-  errand uses, so splitting clients would add keys to rotate and logins to sit
-  through without narrowing any token. A scope registered beyond that is unused
-  rather than dangerous, since no token carries a scope nobody asked for
-  ([integrations/maskinporten.md](integrations/maskinporten.md#scopes-to-put-on-the-maskinporten-client)).
+  environment, each holding only scopes some code path requests, and **both
+  planes request minimal per-operation scopes at runtime**. Maskinporten tokens
+  carry only the single scope (and, for systembruker, the single company
+  `systemuser_org` and customer-approved resource subset) that the call needs.
+  ID-porten logins accept an explicit `purpose` (`identitet`, `bekreft`,
+  `klienter`, `mva`, `skattemelding`, `aarsregnskap`), so linking personal
+  identity requests zero Altinn scopes, company confirmation (`bekreft`)
+  requests only `openid` (+ `profile`) and
+  `altinn:accessmanagement/authorizedparties` — never `altinn:instances.*` or
+  `skatteetaten:*` — and filing/signing scopes are requested only for the
+  specific filing flow. Omitting `purpose` keeps backward-compatible full
+  configured scopes. Splitting clients per API would add keys to rotate without
+  narrowing any issued token further
+  ([integrations/maskinporten.md](integrations/maskinporten.md#purpose-scoped-id-porten-logins-least-privilege)).
 - **Transport/API hardening:** security headers middleware on every response
   (`core/security.py`), explicit CORS allow-list, `Cache-Control: no-store` on
   API responses. The OpenAPI document is served in production too, at
@@ -2215,12 +2286,16 @@ ordered to store in Norway after a compliance breach.
   dependency audits (`pip-audit`, `pnpm audit --prod`), Dependabot security
   alerts, GitHub Actions pinned to commit SHAs, secret scanning in CI.
 - **Tokens:** Maskinporten tokens are cached in memory only. A person's
-  ID-porten token has to survive between the callback and the submission, so
-  it is stored Fernet-encrypted under `GOVERNMENT_TOKEN_KEY`
-  (`government_login_attempt.sealed_token`, `auth/idporten/vault.py`) until
-  ID-porten's own `exp`, and with no key configured the feature is off rather
-  than the token stored readable. Neither kind is ever logged. Application
-  credentials are never stored in usable form:
+  ID-porten access token has to survive between the callback and the action it
+  was started for, so it is stored Fernet-encrypted under `GOVERNMENT_TOKEN_KEY`
+  (`government_login_attempt.sealed_token`, `auth/idporten/vault.py`) alongside
+  `requested_scope` and `granted_scope` until ID-porten's own `expires_in`
+  (`exp`), and expired rows are pruned daily. **No ID-porten `refresh_token` is
+  ever stored**, and with no key configured the feature is off rather than the
+  token stored readable. Approving an Altinn 3 systembruker confirms company
+  ownership and authorizes machine-to-machine services (such as RF-1086) with
+  zero ID-porten token held by Myntos. Neither token kind is ever logged.
+  Application credentials are never stored in usable form:
   passwords as Argon2id hashes, session, invitation, confirmation and reset
   tokens, agent keys and their tokens, and the operator key, as SHA-256
   digests of 256-bit random values.
@@ -2243,7 +2318,7 @@ ordered to store in Norway after a compliance breach.
   the company chooses and is responsible for its own receiver URL (which may
   lie outside the EEA).
 - **Connected read-only company mailboxes for KI (`domain/ki_mail/`, `api/v1/ki_mail.py`,
-  `/organisasjon/#ki`):** owners and administrators (`organization:manage`, strictly
+  `/organisasjon/#ki-epost` under Tilkoblinger):** owners and administrators (`organization:manage`, strictly
   closed to all agent and integration keys) can connect up to 5 shared company
   mailboxes via **Microsoft Graph** (separate OAuth 2.0 PKCE + `bind_flow` cookie flow
   requesting only `User.Read`, `Mail.Read`, `offline_access` with `prompt=select_account`)

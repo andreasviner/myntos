@@ -104,8 +104,10 @@ providers read it when reviewing access requests.
 - One Maskinporten client and one ID-porten client per environment, each
   meant to hold only scopes some code path requests; never copy a client's key
   across installations. Not one client per API: a Maskinporten token is already
-  requested with just the scope its call needs, so more clients would mean more
-  keys to rotate and no narrower token
+  requested with just the scope its call needs, and an ID-porten login is
+  requested with only the scopes its `purpose` needs (see
+  [Purpose-scoped ID-porten logins](#purpose-scoped-id-porten-logins-least-privilege)),
+  so more clients would mean more keys to rotate and no narrower token
   ([ARCHITECTURE.md § Security model](../ARCHITECTURE.md#security-model)).
 
 ## Altinn token exchange
@@ -156,6 +158,52 @@ Two things this fails on, both verified 2026-08-24:
 
   Only the *person* plane is affected: the Maskinporten exchange works without
   any of this, because those tokens carry `altinn:instances.*`.
+
+## Purpose-scoped ID-porten logins (least privilege)
+
+`IDPORTEN_SCOPES` configures the **ceiling** of scopes registered and enabled on
+the deployment's ID-porten client. At runtime, however, `GET /api/v1/skatt/idporten/start`
+and `GET /api/v1/skatt/status` accept an optional `purpose` parameter so each
+workflow asks ID-porten only for the minimal scopes it actually uses:
+
+| `purpose` | Requested scopes (intersected with configured `IDPORTEN_SCOPES`) | Used for |
+| --- | --- | --- |
+| `identitet` | `openid` (+ `profile` if configured) | Personal identity link («Koble til ID-porten» on `/organisasjon/#tilgang`); **zero Altinn scopes** |
+| `bekreft` | `openid`, `altinn:accessmanagement/authorizedparties` (+ `profile`) | Company ownership confirmation (`POST /api/v1/companies/{id}/bekreft`) and the Altinn authorized-parties picker on `/nytt-selskap/`; **never** requests `altinn:instances.read`/`.write` (inbox/archive/signing) or `skatteetaten:*` |
+| `klienter` | `openid`, `altinn:clientdelegations/myclients.read` (+ `profile`, `altinn:accessmanagement/authorizedparties`) | Fetching delegated accountant clients on `/klienter/` |
+| `mva` | `openid`, `skatteetaten:mvameldingvalidering`, `altinn:instances.read`, `altinn:instances.write` (+ `profile`) | Validating and submitting MVA-melding |
+| `skattemelding` | `openid`, `skatteetaten:formueinntekt/skattemelding`, `altinn:instances.read`, `altinn:instances.write` (+ `profile`) | Fetching, validating, and submitting skattemelding + næringsspesifikasjon |
+| `aarsregnskap` | `openid`, `altinn:instances.read`, `altinn:instances.write` (+ `profile`) | Creating and board-signing årsregnskap (RR-0002) in Altinn 3 |
+| *(omitted)* | Full configured `IDPORTEN_SCOPES` | Backward-compatible fallback for callers that do not pass `purpose` |
+
+**Why `bekreft` never asks for `altinn:instances.*` or `skatteetaten:*`:**
+confirming a company or listing the companies a person may act for only calls
+Altinn's `authorizedparties` API, which requires only
+`altinn:accessmanagement/authorizedparties` (and as § Altinn token exchange
+above proves, that single `altinn:*` scope already gives the token the Altinn
+audience needed for token exchange). Asking for inbox/instance read-write or
+tax-filing scopes during onboarding or company confirmation violates least
+privilege and makes ID-porten's consent screen request far broader permissions
+than the action uses.
+
+**Scope recording, short lifetime, and agent approvals:**
+
+- `GovernmentLoginAttempt` records both `requested_scope` and `granted_scope`.
+- **No `refresh_token` is ever stored.** Only the short-lived `access_token` is
+  Fernet-sealed (`sealed_token`), expires strictly per ID-porten's own
+  `expires_in` (`exp`), and expired attempts are pruned daily.
+- `GET /api/v1/skatt/status` accepts optional `?purpose=...` (reporting
+  `logged_in: true` only when the user holds an unexpired login whose granted
+  scopes satisfy that purpose) and returns `purposes: list[str]` listing every
+  purpose currently satisfied by the caller's usable login(s).
+- Held agent-key requests that require ID-porten (`key_send(..., id_porten=True)`)
+  declare their required purpose in OpenAPI as `x-myntos-key-id-porten-purpose`,
+  and approval checks `has_usable_login(..., purpose=...)` so a narrow
+  `identitet` or `bekreft` login never satisfies an `mva`, `skattemelding`, or
+  `aarsregnskap` approval.
+- Note also that **Altinn 3 systembruker approval confirms company ownership
+  without any ID-porten login in Myntos at all** (see
+  [The approval is the customer's, in Altinn, and cannot be ours](#the-approval-is-the-customers-in-altinn-and-cannot-be-ours)).
 
 ## Which companies a person may report for: `altinn:accessmanagement/authorizedparties`
 
@@ -329,9 +377,12 @@ does nothing for `f8293b48`, which is a test client. The table below is the
 | `altinn:clientdelegations.read` / `.write` | usable | not registered |
 | `altinn:authentication/systemregister.write` | usable | not registered |
 | `altinn:authentication/systemuser.request.read` / `.write` | usable | not registered |
-| `altinn:correspondence.read` | granted, not on client | not registered |
+| `altinn:correspondence.read` | usable (issued 2026-12-13; prod `a7693ab9` still needs ticking in Samarbeidsportalen) | not registered |
 | `altinn:events.subscribe` | granted, not on client | not registered |
 | `digdir:dialogporten` | usable (issued 2026-11-25) | not registered |
+| `nav:helseytelser/sykepenger` | usable (issued 2026-12-13, prod + test) | not registered |
+| `nav:inntektsmelding/foreldrepenger` | usable (issued 2026-12-13, prod + test) | not registered |
+| `nav:inntektsmelding/sif` | usable (issued 2026-12-13, prod + test) | not registered |
 | `skatteetaten:mvameldinginnsending` | **retired** - see mva.md | **retired** |
 
 **2026-11-25, with a new key on `f8293b48`** (its first since the 2026-09-06
@@ -485,6 +536,19 @@ package opens that, logs in, and approves. **The vendor cannot approve on their
 behalf** - which is the entire point, since the approval is what authorizes us
 to act with nobody watching.
 
+**Approving a systembruker also confirms company ownership in Myntos:** a
+company no longer needs a separate ID-porten confirmation before creating a
+systembruker request. Creating a request (`POST /api/v1/companies/{id}/altinn/systembruker`)
+is rate-limited (rolling-hour per user and per company) and checks
+`company_already_claimed` (requiring explicit `even_if_claimed` confirmation)
+when the company is not yet confirmed. When Myntos polls the approved request
+(`POST .../altinn/systembruker/oppdater`, «Sjekk status i Altinn»), it verifies
+that Altinn's approved `partyOrgNo` matches the company's `orgnr` and
+automatically stamps `verified_at` and `verified_by_user_id` on the company —
+scoping access to that single company and chosen services (the recommended
+default set, or a narrower subset such as RF-1086 alone under «Avansert» on
+`/organisasjon/#altinn`) while Myntos holds zero ID-porten token.
+
 Tried and confirmed (2026-08-28): the end user can `GET` the request with an
 exchanged ID-porten token (200), but `POST .../approve` answers **403**. The
 approve endpoints belong to the access-management API, which requires
@@ -529,10 +593,14 @@ it sent.
 
 ### What remains for unattended submission
 
-Retrieval is done. Submission still requires a person by Skatteetaten's own
-policy, so systembruker does not change that half - see skatteetaten.md. What it
-changes is everything before the signature: fetching, validating, creating the
-instance and uploading can now run on a schedule.
+Retrieval and AS skattemelding validation are wired up: `SkattemeldingClient`
+passes `systemuser_org` and `external_ref` to `JwtGrantTokenProvider` so AS
+companies with an approved systembruker covering
+`app_skd_formueinntekt-skattemelding-v2` can fetch prior-year returns and
+validate their skattemelding without an active ID-porten session (while ENK
+always requires ID-porten). Final submission still requires a person by
+Skatteetaten's own policy, so systembruker does not change `.../send` - see
+skatteetaten.md.
 
 The grant side is **done**: `JwtGrantTokenProvider.get_access_token` takes
 `systemuser_org` and emits RFC 9396 `authorization_details` of type
@@ -576,7 +644,9 @@ No maintained Python library exists, so this is a thin module over `PyJWT`
 | Aksjonærregisteroppgaven (RF-1086) prefill & submission | `myntos.integrations.skatteetaten.aksjonaer` |
 | Registering the system in Altinn's systemregister | `myntos.integrations.altinn.systemregister` |
 | System-user requests and approval polling | `myntos.integrations.altinn.systemuser`, `myntos.domain.altinn`, `myntos.api.v1.systembruker` |
-| Tests (Digdir and Altinn stubbed) | `tests/test_digdir_auth.py`, `tests/test_altinn_submission.py`, `tests/test_altinn_authorized_parties.py`, `tests/test_altinn_systemregister.py`, `tests/test_altinn_systemuser.py`, `tests/test_aksjonaer_xml.py`, `tests/test_aksjonaer_api.py` |
+| Altinn 3 Correspondence API (Tolletaten `deklarasjonsoversikt-altinn3`, requires Altinn token exchange) | `myntos.integrations.altinn.correspondence`, `myntos.domain.skatt_ekstra.toll` |
+| NAV LPS APIs (Sykepenger, Foreldrepenger, K9/SIF, raw Maskinporten systembruker JWT) | `myntos.integrations.nav.*`, `myntos.domain.fravaer.nav_sync` ([nav-inntektsmelding.md](nav-inntektsmelding.md)) |
+| Tests (Digdir, Altinn and NAV stubbed) | `tests/test_digdir_auth.py`, `tests/test_altinn_submission.py`, `tests/test_altinn_authorized_parties.py`, `tests/test_altinn_systemregister.py`, `tests/test_altinn_systemuser.py`, `tests/test_altinn_correspondence.py`, `tests/test_aksjonaer_xml.py`, `tests/test_aksjonaer_api.py`, `tests/test_nav_lps_clients.py`, `tests/test_nav_inntektsmelding_api.py` |
 
 Key handling: the private key is read from `MASKINPORTEN_JWK_PATH` (or an
 injected secret env var); never from the repo; never logged, and neither are

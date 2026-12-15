@@ -20,19 +20,40 @@ using Maskinporten and an Altinn 3 systembruker.
 
 ## Authentication & Altinn 3 systembruker
 
+- **No ID-porten login required:** RF-1086 prefill, validation, and submission
+  run entirely over Maskinporten with the company's approved Altinn 3
+  systembruker. Myntos never needs or holds an ID-porten token for RF-1086.
 - **Maskinporten scope:** `skatteetaten:innrapporteringaksjonaerregisteroppgave`
   (granted on production client `a7693ab9` and test client `f8293b48` on
   2026-11-25)
 - **Altinn resource:** `ske-innrapportering-aksjonaerregisteroppgave`
   (registered on `938193045_myntos` in both production and TT02 on 2026-11-25)
-- **Per-company authorization (`company_system_user`):**
-  1. Company admin calls `POST /api/v1/companies/{company_id}/altinn/systembruker`
-     (on `/organisasjon/#altinn`), which calls Altinn's vendor request API and
-     persists `external_ref`, `altinn_request_id`, and `confirm_url`.
-  2. Representative approves Myntos on Altinn's `confirm_url`.
-  3. Admin calls `POST /api/v1/companies/{company_id}/altinn/systembruker/oppdater`
-     to poll Altinn until `status == "accepted"`.
-  4. RF-1086 calls request a Maskinporten token with `systemuser_org=company.orgnr`
+- **Per-company authorization & automatic company confirmation (`company_system_user`):**
+  1. Companies do **not** need a prior ID-porten confirmation before creating a
+     systembruker. On `/organisasjon/#altinn`, an owner or admin clicks
+     «Opprett systembruker i Altinn» (`POST /api/v1/companies/{company_id}/altinn/systembruker`),
+     which requests the recommended set of resources for that single company
+     by default. To grant access to RF-1086 alone (or any custom subset), the
+     admin can expand the collapsed «Avansert: velg hvilke tjenester som skal
+     inkluderes» section and choose the preset «Kun aksjonærregisteroppgaven
+     (RF-1086)» (or «Alle anbefalte» / individual checkboxes); once approved,
+     services can be changed later under «Avansert: endre tilganger for
+     systembruker» → «Opprett ny forespørsel med valgte tjenester». Creation is
+     rate-limited (rolling-hour per user and per company) and checks
+     `company_already_claimed` (with explicit `even_if_claimed` confirmation)
+     when the company is not yet confirmed.
+  2. Myntos calls Altinn's vendor request API and persists `external_ref`,
+     `altinn_request_id`, and `confirm_url`.
+  3. The company's representative approves Myntos directly in Altinn
+     (`am.ui.altinn.no` via `confirm_url`) for that single company
+     (`partyOrgNo`).
+  4. Admin polls status via «Sjekk status i Altinn»
+     (`POST /api/v1/companies/{company_id}/altinn/systembruker/oppdater`) until
+     `status == "accepted"`. Myntos verifies that Altinn's `partyOrgNo` matches
+     the company's `orgnr` and **automatically confirms the company in Myntos**
+     (`verified_at`, `verified_by_user_id`), without holding any ID-porten
+     token.
+  5. RF-1086 calls request a Maskinporten token with `systemuser_org=company.orgnr`
      and `external_ref=system_user.external_ref`.
 
 ## Endpoints implemented (`myntos.integrations.skatteetaten.aksjonaer`)
@@ -89,6 +110,19 @@ Base URL: `{SKATTEETATEN_API_BASE_URL}/api/aksjonaerregister/v1`
   >25 % beneficial owners in RRH, which only stores ownership bands and is
   restricted by hvitvaskingsloven), multiple share classes, or paid-in share
   premium (`overkurs`), so Myntos never guesses share splits or personal IDs.
+- **Automatic autofill on `/aksjonaer/`:**
+  - `GET /api/v1/companies/{company_id}/aksjonaer` also derives advisory
+    `contact_role_default` (matching the signed-in person against
+    Enhetsregisteret `STYR`/`DAGL` roles via `register_match`),
+    `contact_phone_default` (from company phone or Enhetsregisteret), prior
+    filing contact fallbacks, and `booked_dividends` (resolved AS
+    `DividendDecision` rows from `/laan/` whose `decision_date` falls in `aar`)
+    so the UI can pre-fill shareholder dividends proportionally.
+  - When a writable user opens `/aksjonaer/` with an empty register for an
+    AS/ASA, the frontend automatically fetches Brønnøysund, imports prior-year
+    RF-1086 from Skatteetaten when an Altinn systembruker is approved and the
+    company existed before `aar`, or creates `01 Ordinære aksjer` from
+    Brønnøysund (never overwriting existing data or recreating a deleted class).
 
 ## Live TT02 verification checklist (owner action)
 

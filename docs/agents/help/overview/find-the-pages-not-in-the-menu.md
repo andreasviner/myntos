@@ -20,6 +20,7 @@ switcher plus settings and account links. This is where each page is.
 - «Hvor lager jeg SAF-T-filen?»
 - «Hvor er kontoplanen?»
 - «Hvor er kundene og leverandørene mine?»
+- «Hvordan kommer jeg til den offentlige forsiden på myntos.no uten å logge ut?»
 - "Where are the settings in Myntos?"
 
 ## Before they start
@@ -58,6 +59,7 @@ Find the page in the table and follow the path.
 | Company settings, bank accounts, who has access | The gear icon at the top right («Innstillinger»), or the company's name at the top right → «Innstillinger for selskapet» | `https://myntos.no/organisasjon/` |
 | Monthly KI plans, weekly quota and KI invoices («KI-planer») | The company's name at the top right → «KI-planer», «KI-planer» in the footer, or «Se KI-planene» under «KI-nivå» | `https://myntos.no/planer/` |
 | Myntos's own KI: privacy in Norway/EU, the four levels and what is sent | The company's name at the top right → «Om KI i Myntos», «Om KI i Myntos» in the footer, or «Om KI-nivåene» under «KI-nivå» (the KI on/off switch is under «Innstillinger for selskapet» → «KI i Myntos») | `https://myntos.no/ki/about/` |
+| Public front page and public info («Offentlig forside») | The company's name at the top right → «Offentlig forside», «Offentlig forside» in the footer (alongside «Funksjoner», «Priser» and «Personvern»), or quick search (`Ctrl+K` / `Cmd+K`) without signing out | `https://myntos.no/?forside=1` |
 | Their own login, sessions and account | The company's name at the top right → «Din konto» | `https://myntos.no/konto/` |
 
 ## Good to know

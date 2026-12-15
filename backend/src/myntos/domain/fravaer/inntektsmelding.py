@@ -39,6 +39,8 @@ _YTELSE_XML_MAP: dict[str, str] = {
     "foreldrepenger": "Foreldrepenger",
     "svangerskapspenger": "Svangerskapspenger",
     "pleiepenger": "Pleiepenger",
+    "pleiepenger_livets_sluttfase": "Pleiepenger",
+    "opplaeringspenger": "Opplaeringspenger",
     "omsorgspenger": "Omsorgspenger",
 }
 
@@ -47,6 +49,8 @@ _YTELSE_LABEL_NB: dict[str, str] = {
     "foreldrepenger": "Foreldrepenger",
     "svangerskapspenger": "Svangerskapspenger",
     "pleiepenger": "Pleiepenger",
+    "pleiepenger_livets_sluttfase": "Pleiepenger i livets sluttfase",
+    "opplaeringspenger": "Opplæringspenger",
     "omsorgspenger": "Omsorgspenger",
 }
 
@@ -54,6 +58,9 @@ _STATUS_LABEL_NB: dict[str, str] = {
     "utkast": "UTKAST",
     "klar": "KLAR FOR INNSENDING",
     "sendt_manuelt": "SENDT MANUELT",
+    "sendt_nav": "SENDT TIL NAV",
+    "godkjent_nav": "GODKJENT AV NAV",
+    "avvist_nav": "AVVIST AV NAV",
 }
 
 
@@ -81,6 +88,10 @@ class InntektsmeldingRenderData:
     employer_requests_refund: bool
     refund_amount_monthly: Decimal
     naturalytelser_dropped_monthly: Decimal
+    contact_name: str | None = None
+    contact_phone: str | None = None
+    aarsak_innsending: str = "Ny"
+    nav_innsending_id: str | None = None
 
     @property
     def effective_monthly_income(self) -> Decimal:
@@ -148,7 +159,7 @@ def build_inntektsmelding_xml(
 
     skjema = _sub(root, "Skjemainnhold")
     _sub(skjema, "ytelse", _YTELSE_XML_MAP.get(data.ytelse, "Sykepenger"))
-    _sub(skjema, "aarsakTilInnsending", "Ny")
+    _sub(skjema, "aarsakTilInnsending", data.aarsak_innsending or "Ny")
 
     arbeidsgiver = _sub(skjema, "arbeidsgiver")
     virksomhetsnr = data.underenhet_orgnr or data.company_orgnr
@@ -156,8 +167,8 @@ def build_inntektsmelding_xml(
         raise ValueError("NAV Inntektsmelding krever et 9-sifret organisasjonsnummer.")
     _sub(arbeidsgiver, "virksomhetsnummer", virksomhetsnr)
     kontakt = _sub(arbeidsgiver, "kontaktinformasjon")
-    _sub(kontakt, "kontaktinformasjonNavn", data.company_name[:120])
-    _sub(kontakt, "telefonnummer", "")
+    _sub(kontakt, "kontaktinformasjonNavn", (data.contact_name or data.company_name)[:120])
+    _sub(kontakt, "telefonnummer", (data.contact_phone or "")[:32])
 
     _sub(skjema, "arbeidstakerFnr", employee_fnr_for_xml)
     _sub(skjema, "naerRelasjon", "false")

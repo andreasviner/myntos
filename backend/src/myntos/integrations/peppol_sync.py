@@ -59,6 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from myntos import ext
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.domain.notifications import service as notifications_service
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.models import TransmissionStatus
 from myntos.domain.peppol.ubl_reader import InvalidEhfXmlError
@@ -253,6 +254,8 @@ async def _store_received(
         if company is None or company.id != company_id:
             return _Received.NO_INBOX, None
         delivery_ids: list[int] = []
+        created_doc_id: int | None = None
+        created_is_credit_note = False
         try:
             doc, created = await peppol_service.store_incoming(
                 db,
@@ -264,6 +267,8 @@ async def _store_received(
                 fallback_sender=incoming.sender or "",
             )
             if created:
+                created_doc_id = doc.id
+                created_is_credit_note = doc.document_type == "kreditnota"
                 await ext.record_peppol_ehf_usage(db, company_id=company.id)
                 deliveries = await webhook_service.dispatch_event(
                     db,
@@ -291,6 +296,27 @@ async def _store_received(
             _schedule_webhook_delivery(sessions, delivery_ids)
         else:
             await webhook_service.deliver_queued_by_ids(sessions, delivery_ids)
+    if created and created_doc_id is not None:
+        if defer_webhooks:
+            push_task = asyncio.create_task(
+                notifications_service.notify_incoming_invoice_bg(
+                    sessions,
+                    company_id=company_id,
+                    channel="ehf",
+                    document_id=created_doc_id,
+                    is_credit_note=created_is_credit_note,
+                )
+            )
+            _PENDING_WEBHOOK_TASKS.add(push_task)
+            push_task.add_done_callback(_PENDING_WEBHOOK_TASKS.discard)
+        else:
+            await notifications_service.notify_incoming_invoice_bg(
+                sessions,
+                company_id=company_id,
+                channel="ehf",
+                document_id=created_doc_id,
+                is_credit_note=created_is_credit_note,
+            )
     return (_Received.STORED if created else _Received.ALREADY), company_id
 
 

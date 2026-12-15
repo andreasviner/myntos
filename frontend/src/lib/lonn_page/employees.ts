@@ -1,0 +1,445 @@
+import {
+  ApiError,
+  createEmployee,
+  createEmployment,
+  fetchSkattekort,
+  listEmployees,
+  setManualSkattekort,
+  updateEmployee,
+  updateEmployment,
+  type Employment,
+} from '../api';
+import { linkEmployeeUser, type ExtendedEmployee } from '../api_hr';
+import { el, setStatus, show } from '../dom';
+import { isoDate, kroner, todayIso } from '../format';
+import {
+  formatAccountNumber,
+  formatExtraTaxAmountDisplay,
+  formatExtraTaxPercentDisplay,
+  formatExtraTaxSummary,
+  formatSkattekort,
+  hasStandingExtraTax,
+  parseStandingExtraTaxAmount,
+  parseStandingExtraTaxMinPercent,
+  validateEmploymentDraft,
+} from '../lonn';
+import { cell, mayWrite, syncFeriepengerHints, type LonnPageContext } from './state';
+
+export interface EmployeesController {
+  renderEmployees(list: ExtendedEmployee[]): void;
+  openEmploymentForm(emp: ExtendedEmployee, existingAf?: Employment): void;
+}
+
+export function createEmployeesController(ctx: LonnPageContext): EmployeesController {
+  function memberDisplay(userId: number | null | undefined): string {
+    if (!userId) return 'Ikke koblet';
+    const found = ctx.members.find((m) => m.user_id === userId);
+    return found ? `Koblet: ${found.full_name}` : `Bruker #${userId}`;
+  }
+
+  function openEmployeeForm(emp?: ExtendedEmployee): void {
+    show(ctx.taxcardForm, false);
+    show(ctx.employmentForm, false);
+    show(ctx.userlinkForm, false);
+    setStatus(ctx.empStatus, '');
+    el<HTMLInputElement>('#emp-edit-id').value = emp ? String(emp.id) : '';
+    el('#emp-form-title').textContent = emp ? `Endre ${emp.full_name}` : 'Ny ansatt';
+    el<HTMLInputElement>('#emp-name').value = emp?.full_name ?? '';
+    el<HTMLInputElement>('#emp-fnr').value = '';
+    show(el('#emp-fnr-field'), !emp);
+    el<HTMLInputElement>('#emp-number').value = emp?.employee_number ?? '';
+    el<HTMLInputElement>('#emp-email').value = emp?.email ?? '';
+    el<HTMLInputElement>('#emp-bank').value = emp?.bank_account ?? '';
+    el<HTMLSelectElement>('#emp-fp-rate').value = emp?.feriepenger_rate ?? '';
+    syncFeriepengerHints();
+    el<HTMLInputElement>('#emp-address').value = emp?.address_line ?? '';
+    el<HTMLInputElement>('#emp-postal').value = emp?.postal_code ?? '';
+    el<HTMLInputElement>('#emp-city').value = emp?.city ?? '';
+    el<HTMLInputElement>('#emp-extra-tax-amount').value = formatExtraTaxAmountDisplay(
+      emp?.extra_tax_amount,
+    );
+    el<HTMLInputElement>('#emp-extra-tax-min-percent').value = formatExtraTaxPercentDisplay(
+      emp?.extra_tax_min_percent,
+    );
+    el<HTMLDetailsElement>('#emp-extra-tax-details').open = emp ? hasStandingExtraTax(emp) : false;
+    show(ctx.empForm, true);
+  }
+
+  function syncTaxcardFields(): void {
+    const type = el<HTMLSelectElement>('#tc-type').value;
+    show(el('#tc-tabell-wrap'), type === 'tabellkort');
+    show(el('#tc-prosent-wrap'), ['tabellkort', 'prosentkort', 'kildeskatt'].includes(type));
+    show(el('#tc-frikort-wrap'), type === 'frikort');
+    show(el('#tc-frikort-brukt-wrap'), type === 'frikort');
+  }
+
+  function openTaxcardForm(emp: ExtendedEmployee): void {
+    show(ctx.empForm, false);
+    show(ctx.employmentForm, false);
+    show(ctx.userlinkForm, false);
+    setStatus(ctx.tcStatus, '');
+    el<HTMLInputElement>('#tc-emp-id').value = String(emp.id);
+    el('#taxcard-title').textContent = `Skattekort for ${emp.full_name}`;
+    el<HTMLSelectElement>('#tc-type').value = emp.skattekort_type || 'tabellkort';
+    el<HTMLInputElement>('#tc-year').value = String(
+      emp.skattekort_year ?? new Date().getFullYear(),
+    );
+    el<HTMLInputElement>('#tc-tabell').value = emp.skattekort_tabell ?? '8000';
+    el<HTMLInputElement>('#tc-prosent').value = emp.skattekort_prosent ?? '';
+    el<HTMLInputElement>('#tc-frikort').value = emp.skattekort_frikort_belop ?? '';
+    el<HTMLInputElement>('#tc-frikort-brukt').value = emp.skattekort_frikort_brukt ?? '0.00';
+    syncTaxcardFields();
+    show(ctx.taxcardForm, true);
+  }
+
+  function openEmploymentForm(emp: ExtendedEmployee, existingAf?: Employment): void {
+    show(ctx.empForm, false);
+    show(ctx.taxcardForm, false);
+    show(ctx.userlinkForm, false);
+    setStatus(ctx.afStatus, '');
+    el<HTMLInputElement>('#af-emp-id').value = String(emp.id);
+    el<HTMLInputElement>('#af-edit-id').value = existingAf ? String(existingAf.id) : '';
+    el('#employment-title').textContent = existingAf
+      ? `Endre arbeidsforhold for ${emp.full_name}`
+      : `Nytt arbeidsforhold for ${emp.full_name}`;
+    el<HTMLInputElement>('#af-start').value = existingAf ? existingAf.start_date : todayIso();
+    el<HTMLInputElement>('#af-salary').value = existingAf ? existingAf.monthly_salary : '';
+    el<HTMLInputElement>('#af-fte').value = existingAf ? existingAf.fte_percent : '100.00';
+    el<HTMLInputElement>('#af-hours').value = existingAf ? existingAf.hours_per_week : '37.50';
+    el<HTMLInputElement>('#af-occ').value = existingAf ? existingAf.occupation_code : '1120105';
+    el<HTMLInputElement>('#af-id').value = existingAf ? existingAf.arbeidsforhold_id : '';
+    show(el('#af-id-field'), !existingAf);
+    show(el('#af-switch-new'), Boolean(existingAf));
+    show(ctx.employmentForm, true);
+  }
+
+  function openUserLinkForm(emp: ExtendedEmployee): void {
+    show(ctx.empForm, false);
+    show(ctx.taxcardForm, false);
+    show(ctx.employmentForm, false);
+    setStatus(ctx.ulStatus, '');
+    el<HTMLInputElement>('#ul-emp-id').value = String(emp.id);
+    el('#userlink-title').textContent = `Koble bruker til ansattportal for ${emp.full_name}`;
+    const sel = el<HTMLSelectElement>('#ul-user-id');
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = 'Ingen brukerkobling';
+    sel.replaceChildren(
+      noneOpt,
+      ...ctx.members.map((m) => {
+        const opt = document.createElement('option');
+        opt.value = String(m.user_id);
+        opt.textContent = `${m.full_name} (${m.email})`;
+        return opt;
+      }),
+    );
+    sel.value = emp.user_id ? String(emp.user_id) : '';
+    show(ctx.userlinkForm, true);
+  }
+
+  function renderEmployees(list: ExtendedEmployee[]): void {
+    ctx.employees = list;
+    const writable = mayWrite(ctx);
+    const tbody = el('#employees-body');
+    tbody.replaceChildren(
+      ...list.map((emp) => {
+        const tr = document.createElement('tr');
+        const activeAf = emp.employments.find((e) => e.is_primary) ?? emp.employments[0];
+        const afSummary = activeAf
+          ? `${kroner(activeAf.monthly_salary)}/mnd (${activeAf.fte_percent} %, fra ${isoDate(activeAf.start_date)}, kode ${activeAf.occupation_code})`
+          : 'Mangler arbeidsforhold';
+        const skattTd = document.createElement('td');
+        skattTd.append(document.createTextNode(formatSkattekort(emp)));
+        const extraSummary = formatExtraTaxSummary(emp);
+        if (extraSummary) {
+          const pillWrap = document.createElement('div');
+          pillWrap.className = 'extra-tax-pill-wrap';
+          const pill = document.createElement('span');
+          pill.className = 'extra-tax-pill';
+          pill.textContent = extraSummary;
+          pillWrap.append(pill);
+          skattTd.append(pillWrap);
+        }
+        tr.append(
+          cell(emp.employee_number ? `${emp.full_name} (#${emp.employee_number})` : emp.full_name),
+          cell(emp.fnr_masked),
+          skattTd,
+          cell(afSummary),
+          cell(formatAccountNumber(emp.bank_account)),
+          cell(memberDisplay(emp.user_id)),
+        );
+        const tdAct = document.createElement('td');
+        if (writable) {
+          const wrap = document.createElement('span');
+          wrap.className = 'table-actions';
+
+          const tcBtn = document.createElement('button');
+          tcBtn.type = 'button';
+          tcBtn.className = 'btn btn-ghost btn-small';
+          tcBtn.textContent = 'Skattekort';
+          tcBtn.addEventListener('click', () => openTaxcardForm(emp));
+
+          const afBtn = document.createElement('button');
+          afBtn.type = 'button';
+          afBtn.className = 'btn btn-ghost btn-small';
+          afBtn.textContent = 'Arbeidsforhold';
+          afBtn.addEventListener('click', () => openEmploymentForm(emp, activeAf));
+
+          const ulBtn = document.createElement('button');
+          ulBtn.type = 'button';
+          ulBtn.className = 'btn btn-ghost btn-small';
+          ulBtn.textContent = 'Koble bruker';
+          ulBtn.addEventListener('click', () => openUserLinkForm(emp));
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn btn-ghost btn-small';
+          editBtn.textContent = 'Endre';
+          editBtn.addEventListener('click', () => openEmployeeForm(emp));
+
+          wrap.append(tcBtn, afBtn, ulBtn, editBtn);
+          tdAct.append(wrap);
+        }
+        tr.append(tdAct);
+        return tr;
+      }),
+    );
+    show(el('#employees-wrap'), list.length > 0);
+    show(el('#employees-empty'), list.length === 0);
+
+    for (const selId of ['#nav-emp', '#ben-emp', '#ded-emp'] as const) {
+      const empSel = el<HTMLSelectElement>(selId);
+      const prevEmp = empSel.value;
+      empSel.replaceChildren(
+        ...list.map((emp) => {
+          const opt = document.createElement('option');
+          opt.value = String(emp.id);
+          opt.textContent = `${emp.full_name} (${emp.fnr_masked})`;
+          return opt;
+        }),
+      );
+      if (prevEmp && list.some((e) => String(e.id) === prevEmp)) {
+        empSel.value = prevEmp;
+      }
+    }
+    ctx.actions.renderRunOverridesForPeriod();
+  }
+
+  el<HTMLInputElement>('#emp-show-inactive').addEventListener('change', (ev) => {
+    ctx.showInactiveEmployees = (ev.currentTarget as HTMLInputElement).checked;
+    if (!ctx.company) return;
+    void listEmployees(ctx.company.id, ctx.showInactiveEmployees)
+      .then((emps) => renderEmployees(emps as ExtendedEmployee[]))
+      .catch((err: unknown) => {
+        setStatus(
+          ctx.pageStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å hente ansattlisten.',
+        );
+      });
+  });
+
+  el('#toggle-emp-form').addEventListener('click', () => openEmployeeForm());
+  el('#emp-cancel').addEventListener('click', () => show(ctx.empForm, false));
+  el('#tc-cancel').addEventListener('click', () => show(ctx.taxcardForm, false));
+  el('#af-cancel').addEventListener('click', () => show(ctx.employmentForm, false));
+  el('#af-switch-new').addEventListener('click', () => {
+    const empId = Number(el<HTMLInputElement>('#af-emp-id').value);
+    const emp = ctx.employees.find((item) => item.id === empId);
+    if (emp) openEmploymentForm(emp);
+  });
+  el('#ul-cancel').addEventListener('click', () => show(ctx.userlinkForm, false));
+  el('#tc-type').addEventListener('change', syncTaxcardFields);
+
+  ctx.userlinkForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#ul-save');
+    btn.disabled = true;
+    setStatus(ctx.ulStatus, '');
+    const empId = Number(el<HTMLInputElement>('#ul-emp-id').value);
+    const rawUser = el<HTMLSelectElement>('#ul-user-id').value;
+    const userId = rawUser ? Number(rawUser) : null;
+    void linkEmployeeUser(ctx.company.id, empId, userId)
+      .then(() => {
+        show(ctx.userlinkForm, false);
+        return ctx.actions.refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          ctx.ulStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å oppdatere brukerkoblingen.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  ctx.empForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    setStatus(ctx.empStatus, '');
+    const extraAmtParsed = parseStandingExtraTaxAmount(
+      el<HTMLInputElement>('#emp-extra-tax-amount').value,
+    );
+    if (!extraAmtParsed.ok) {
+      setStatus(ctx.empStatus, extraAmtParsed.error);
+      return;
+    }
+    const extraPctParsed = parseStandingExtraTaxMinPercent(
+      el<HTMLInputElement>('#emp-extra-tax-min-percent').value,
+    );
+    if (!extraPctParsed.ok) {
+      setStatus(ctx.empStatus, extraPctParsed.error);
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#emp-save');
+    btn.disabled = true;
+    const editId = el<HTMLInputElement>('#emp-edit-id').value;
+    const fpRate = el<HTMLSelectElement>('#emp-fp-rate').value || null;
+    const common = {
+      full_name: el<HTMLInputElement>('#emp-name').value.trim(),
+      employee_number: el<HTMLInputElement>('#emp-number').value.trim() || null,
+      email: el<HTMLInputElement>('#emp-email').value.trim() || null,
+      bank_account: el<HTMLInputElement>('#emp-bank').value.trim() || null,
+      address_line: el<HTMLInputElement>('#emp-address').value.trim() || null,
+      postal_code: el<HTMLInputElement>('#emp-postal').value.trim() || null,
+      city: el<HTMLInputElement>('#emp-city').value.trim() || null,
+      feriepenger_rate: fpRate,
+      extra_tax_amount: extraAmtParsed.value,
+      extra_tax_min_percent: extraPctParsed.value,
+    };
+    const op = editId
+      ? updateEmployee(ctx.company.id, Number(editId), {
+          ...common,
+          clear_feriepenger_rate: fpRate === null,
+          clear_extra_tax_amount: extraAmtParsed.value === null,
+          clear_extra_tax_min_percent: extraPctParsed.value === null,
+        })
+      : createEmployee(ctx.company.id, {
+          ...common,
+          fnr: el<HTMLInputElement>('#emp-fnr').value.trim(),
+        });
+    void op
+      .then(() => {
+        show(ctx.empForm, false);
+        return ctx.actions.refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          ctx.empStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å lagre den ansatte.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  ctx.taxcardForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    setStatus(ctx.tcStatus, '');
+    const btn = el<HTMLButtonElement>('#tc-save');
+    btn.disabled = true;
+    const empId = Number(el<HTMLInputElement>('#tc-emp-id').value);
+    const type = el<HTMLSelectElement>('#tc-type').value;
+    const pctRaw = el<HTMLInputElement>('#tc-prosent').value.trim().replace(',', '.');
+    const friRaw = el<HTMLInputElement>('#tc-frikort').value.trim().replace(',', '.');
+    const bruktRaw = el<HTMLInputElement>('#tc-frikort-brukt').value.trim().replace(',', '.');
+    void setManualSkattekort(ctx.company.id, empId, {
+      skattekort_type: type,
+      year: Number(el<HTMLInputElement>('#tc-year').value),
+      tabellnummer: type === 'tabellkort' ? el<HTMLInputElement>('#tc-tabell').value.trim() : null,
+      prosent: pctRaw ? pctRaw : null,
+      frikort_belop: type === 'frikort' && friRaw ? friRaw : null,
+      frikort_brukt: type === 'frikort' && bruktRaw ? bruktRaw : null,
+    })
+      .then(() => {
+        show(ctx.taxcardForm, false);
+        return ctx.actions.refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          ctx.tcStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å lagre skattekortet.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  ctx.employmentForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    setStatus(ctx.afStatus, '');
+    const draft = validateEmploymentDraft({
+      startDate: el<HTMLInputElement>('#af-start').value,
+      monthlySalary: el<HTMLInputElement>('#af-salary').value,
+      ftePercent: el<HTMLInputElement>('#af-fte').value,
+      hoursPerWeek: el<HTMLInputElement>('#af-hours').value,
+      occupationCode: el<HTMLInputElement>('#af-occ').value,
+      arbeidsforholdId: el<HTMLInputElement>('#af-id').value,
+    });
+    if (!draft.ok) {
+      setStatus(ctx.afStatus, draft.error);
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#af-save');
+    btn.disabled = true;
+    const empId = Number(el<HTMLInputElement>('#af-emp-id').value);
+    const editAfId = el<HTMLInputElement>('#af-edit-id').value;
+    const op = editAfId
+      ? updateEmployment(ctx.company.id, Number(editAfId), {
+          start_date: draft.payload.start_date,
+          monthly_salary: draft.payload.monthly_salary,
+          fte_percent: draft.payload.fte_percent,
+          hours_per_week: draft.payload.hours_per_week,
+          occupation_code: draft.payload.occupation_code,
+        })
+      : createEmployment(ctx.company.id, empId, draft.payload);
+    void op
+      .then(() => {
+        show(ctx.employmentForm, false);
+        return ctx.actions.refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          ctx.afStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å lagre arbeidsforholdet.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#fetch-skattekort-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#fetch-skattekort-btn');
+    btn.disabled = true;
+    setStatus(ctx.fetchStatus, '');
+    const year = Number(el<HTMLInputElement>('#run-year').value) || new Date().getFullYear();
+    void fetchSkattekort(ctx.company.id, year)
+      .then((res) => {
+        renderEmployees(res.employees);
+        setStatus(
+          ctx.fetchStatus,
+          `Hentet skattekort for ${res.updated_count} ansatte for ${res.year} fra Skatteetaten.`,
+          'ok',
+        );
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          ctx.fetchStatus,
+          err instanceof ApiError
+            ? err.message
+            : 'Klarte ikke å hente skattekort fra Skatteetaten.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  return {
+    renderEmployees,
+    openEmploymentForm,
+  };
+}

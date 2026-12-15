@@ -11,7 +11,9 @@ import type {
   DividendKind,
   DividendStatus,
   LedgerAccount,
+  LoanEvent,
   LoanEventType,
+  LoanInterestSettlement,
   LoanStatus,
   LoanType,
   RepaymentType,
@@ -23,12 +25,21 @@ export interface LiabilityAccountOption {
   autoCreate: boolean;
 }
 
+export type InterestAccountOption = LiabilityAccountOption;
+
 const STANDARD_LOAN_ACCOUNTS: ReadonlyArray<{ number: string; description: string }> = [
   { number: '2220', description: 'Gjeld til kredittinstitusjoner' },
   { number: '2240', description: 'Pantelån' },
   { number: '2255', description: 'Gjeld til eiere og styremedlemmer' },
   { number: '2290', description: 'Annen langsiktig gjeld' },
   { number: '2380', description: 'Kortsiktig gjeld til kredittinstitusjoner' },
+  { number: '2915', description: 'Kortsiktig gjeld til eiere og styremedlemmer' },
+];
+
+const STANDARD_INTEREST_ACCOUNTS: ReadonlyArray<{ number: string; description: string }> = [
+  { number: '8150', description: 'Rentekostnad' },
+  { number: '8159', description: 'Annen rentekostnad' },
+  { number: '8130', description: 'Rentekostnad til foretak i samme konsern' },
 ];
 
 const FORBIDDEN_LOAN_ACCOUNTS = new Set([
@@ -47,6 +58,7 @@ const FORBIDDEN_LOAN_ACCOUNTS = new Set([
   '2930',
   '2940',
   '2950',
+  '2960',
   '2970',
 ]);
 
@@ -59,6 +71,14 @@ export function defaultLiabilityAccountFor(loanType: LoanType): string {
     case 'annet':
       return '2290';
   }
+}
+
+export function defaultRepaymentTypeFor(loanType: LoanType): RepaymentType {
+  return loanType === 'aksjonaerlan' ? 'fleksibelt' : 'annuitet';
+}
+
+export function isFlexibleLoan(loan: Pick<CompanyLoan, 'repayment_type'>): boolean {
+  return loan.repayment_type === 'fleksibelt';
 }
 
 export function loanTypeLabel(type: LoanType): string {
@@ -80,6 +100,8 @@ export function repaymentTypeLabel(type: RepaymentType): string {
       return 'Serielån';
     case 'avdragsfritt':
       return 'Avdragsfritt';
+    case 'fleksibelt':
+      return 'Fleksibelt lån';
   }
 }
 
@@ -105,14 +127,34 @@ export function loanStatusTone(status: LoanStatus): 'ok' | 'warn' | 'muted' {
   }
 }
 
-export function loanEventTypeLabel(type: LoanEventType): string {
+export function loanEventTypeLabel(
+  type: LoanEventType,
+  settlementMode?: LoanInterestSettlement,
+): string {
   switch (type) {
     case 'utbetaling':
       return 'Utbetaling';
+    case 'utvidelse':
+      return 'Utvidelse';
     case 'termin':
       return 'Termin';
     case 'ekstra_avdrag':
       return 'Ekstra avdrag';
+    case 'renter':
+      if (settlementMode === 'kapitalisert') return 'Renter (lagt til lån)';
+      if (settlementMode === 'paalopt') return 'Påløpte renter (2960)';
+      return 'Renter og gebyr';
+  }
+}
+
+export function interestSettlementLabel(mode: LoanInterestSettlement): string {
+  switch (mode) {
+    case 'bank':
+      return 'Betalt fra bank';
+    case 'kapitalisert':
+      return 'Lagt til lånet (øker gjelden)';
+    case 'paalopt':
+      return 'Påløpt, ikke betalt (konto 2960)';
   }
 }
 
@@ -204,6 +246,43 @@ export function eligibleLoanAccounts(accounts: LedgerAccount[]): LiabilityAccoun
   return options;
 }
 
+/**
+ * Build selectable interest expense accounts (81xx financial cost accounts),
+ * placing standard accounts (8150, 8159, 8130) first.
+ */
+export function eligibleInterestAccounts(accounts: LedgerAccount[]): InterestAccountOption[] {
+  const activeInterest = new Map<string, LedgerAccount>();
+  for (const acc of accounts) {
+    if (acc.is_active && acc.account_type === 'kostnad' && acc.number.startsWith('81')) {
+      activeInterest.set(acc.number, acc);
+    }
+  }
+
+  const options: InterestAccountOption[] = [];
+  const seen = new Set<string>();
+  for (const std of STANDARD_INTEREST_ACCOUNTS) {
+    const existing = activeInterest.get(std.number);
+    options.push({
+      number: std.number,
+      description: existing ? existing.description : std.description,
+      autoCreate: existing === undefined,
+    });
+    seen.add(std.number);
+  }
+
+  const custom = [...activeInterest.values()]
+    .filter((acc) => !seen.has(acc.number))
+    .sort((a, b) => a.number.localeCompare(b.number));
+  for (const acc of custom) {
+    options.push({
+      number: acc.number,
+      description: acc.description,
+      autoCreate: false,
+    });
+  }
+  return options;
+}
+
 /** Link to a posted LAAN journal voucher on /bilag/. */
 export function loanVoucherUrl(isoDate: string, voucherNo: string): string {
   const year = isoDate.slice(0, 4);
@@ -215,12 +294,52 @@ export function loanVoucherUrl(isoDate: string, voucherNo: string): string {
   return `/bilag/?${query.toString()}`;
 }
 
-export function canDeleteLoan(loan: Pick<CompanyLoan, 'events' | 'drawdown_transaction_id'>): boolean {
-  return loan.events.length === 0 && loan.drawdown_transaction_id === null;
+export function activeLoanEvents(loan: Pick<CompanyLoan, 'events'>): LoanEvent[] {
+  return loan.events.filter((ev) => !ev.reversed);
 }
 
-export function canBookDrawdown(loan: Pick<CompanyLoan, 'drawdown_booked' | 'status'>): boolean {
-  return !loan.drawdown_booked && loan.status !== 'avsluttet';
+export function hasActiveLoanEvents(
+  loan: Pick<CompanyLoan, 'events' | 'drawdown_transaction_id'>,
+): boolean {
+  return loan.drawdown_transaction_id !== null || activeLoanEvents(loan).length > 0;
+}
+
+export function canDeleteLoan(
+  loan: Pick<CompanyLoan, 'events' | 'drawdown_transaction_id'>,
+): boolean {
+  return !hasActiveLoanEvents(loan);
+}
+
+export function canEditLoan(loan: Pick<CompanyLoan, 'status'>): boolean {
+  return loan.status !== 'avsluttet';
+}
+
+export function canEditLoanAccount(
+  loan: Pick<CompanyLoan, 'events' | 'drawdown_transaction_id'>,
+): boolean {
+  return !hasActiveLoanEvents(loan);
+}
+
+export function canEditLoanPrincipal(loan: Pick<CompanyLoan, 'drawdown_booked'>): boolean {
+  return !loan.drawdown_booked;
+}
+
+export function canBookDrawdown(
+  loan: Pick<CompanyLoan, 'drawdown_booked' | 'status' | 'principal_amount'>,
+): boolean {
+  return !loan.drawdown_booked && loan.status !== 'avsluttet' && Number(loan.principal_amount) > 0;
+}
+
+export function canBookExpansion(loan: Pick<CompanyLoan, 'status'>): boolean {
+  return loan.status !== 'avsluttet';
+}
+
+export function canBookInterest(loan: Pick<CompanyLoan, 'status'>): boolean {
+  return loan.status !== 'avsluttet';
+}
+
+export function canShowSchedule(loan: Pick<CompanyLoan, 'repayment_type'>): boolean {
+  return loan.repayment_type !== 'fleksibelt';
 }
 
 export function canBookInstalment(

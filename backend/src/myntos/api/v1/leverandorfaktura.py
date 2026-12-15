@@ -338,6 +338,9 @@ async def list_supplier_invoices(
         Query(alias="status"),
     ] = "alle",
     party_id: Annotated[int | None, Query()] = None,
+    fra: Annotated[date | None, Query()] = None,
+    til: Annotated[date | None, Query()] = None,
+    sok: Annotated[str | None, Query(max_length=200)] = None,
 ) -> SupplierInvoiceListResponse:
     """List supplier invoices and credit notes (leverandørreskontro), with derived payment state.
 
@@ -345,8 +348,10 @@ async def list_supplier_invoices(
     ``overdue_total``, ``overdue_count``) alongside the filtered ``items``.
     Filter with ``status`` (``ubetalt`` includes unpaid, partially paid and
     overdue bills; ``forfalt`` only overdue unpaid bills; ``betalt`` settled
-    bills; ``reversert`` reversed bills; ``alle`` everything) and optionally
-    ``party_id`` (one supplier).
+    bills; ``reversert`` reversed bills; ``alle`` everything), optionally
+    ``party_id`` (one supplier), ``fra``..``til`` (inclusive ``invoice_date``
+    range, ``YYYY-MM-DD``), and case-insensitive substring ``sok`` (invoice
+    number, KID/payment reference, supplier name, or description).
 
     Payment state (``ubetalt``, ``delvis_betalt``, ``betalt``, ``forfalt``,
     ``reversert``) is always derived from posted 2400 lines and reversals.
@@ -358,6 +363,9 @@ async def list_supplier_invoices(
         company=context.company,
         status_filter=status_filter,
         party_id=party_id,
+        fra=fra,
+        til=til,
+        sok=sok,
     )
     voucher_pks = [inv.transaction_pk for inv, _ in rows]
     attachments = await bilag_service.list_attachments(

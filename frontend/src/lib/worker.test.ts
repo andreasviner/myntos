@@ -135,6 +135,66 @@ describe('edge Google tag stripping (SEC-31)', () => {
     expect(res.headers.get('Cache-Control')).toBe('private, no-store');
   });
 
+  it('strips conditional validators so signed-in If-None-Match never returns a stale 304', async () => {
+    let seenIfNoneMatch: string | null = 'unset';
+    let seenIfModifiedSince: string | null = 'unset';
+    const env: WorkerEnv = {
+      ASSETS: {
+        async fetch(assetReq: Request) {
+          seenIfNoneMatch = assetReq.headers.get('if-none-match');
+          seenIfModifiedSince = assetReq.headers.get('if-modified-since');
+          if (seenIfNoneMatch || seenIfModifiedSince) {
+            return new Response(null, { status: 304, headers: { ETag: '"abc123"' } });
+          }
+          return new Response(SAMPLE_HTML, {
+            status: 200,
+            headers: { 'Content-Type': 'text/html; charset=utf-8', ETag: '"abc123"' },
+          });
+        },
+      },
+    };
+    const req = new Request('https://myntos.no/', {
+      headers: {
+        Cookie: 'myntos_session=tok123',
+        'If-None-Match': '"abc123"',
+        'If-Modified-Since': 'Wed, 21 Oct 2026 07:28:00 GMT',
+      },
+    });
+    const res = await handleRequest(req, env);
+    expect(seenIfNoneMatch).toBeNull();
+    expect(seenIfModifiedSince).toBeNull();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('ETag')).toBeNull();
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(await res.text()).not.toContain('googletagmanager.com');
+  });
+
+  it('drops ETag and Content-Length on HEAD requests when stripping applies', async () => {
+    const env: WorkerEnv = {
+      ASSETS: {
+        async fetch() {
+          return new Response(null, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Content-Length': '512',
+              ETag: '"abc123"',
+            },
+          });
+        },
+      },
+    };
+    const req = new Request('https://myntos.no/', {
+      method: 'HEAD',
+      headers: { Cookie: 'myntos_session=tok123' },
+    });
+    const res = await handleRequest(req, env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('ETag')).toBeNull();
+    expect(res.headers.get('Content-Length')).toBeNull();
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+  });
+
   it('leaves non-HTML responses untouched while enforcing security headers', async () => {
     const req = new Request('https://myntos.no/api.json', {
       headers: { Cookie: 'myntos_session=tok123' },

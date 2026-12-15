@@ -63,19 +63,25 @@ through Altinn 3.
 6. Use the download buttons at the top of the summary card to print or save
    «Årsregnskap (PDF)», «Styreprotokoll (PDF)», «Generalforsamling (PDF)»,
    «Hovedskjema (XML)», or «Selskapsregnskap (XML)».
-7. Scroll to «Send til Regnskapsregisteret (Altinn 3)». Tick the confirmation
-   box («Jeg bekrefter at resultatregnskap, balanse og noter er kontrollert og
-   i samsvar med generalforsamlingens vedtak.») and choose one of the paths:
-   - Click «Klargjør og lås i Altinn (systembruker)» to upload and lock the
+7. Open the «Innsending (Altinn 3)» tab («Send til Regnskapsregisteret
+   (Altinn 3)»). Tick the confirmation box («Jeg bekrefter at
+   resultatregnskap, balanse og noter er kontrollert og i samsvar med
+   generalforsamlingens vedtak.») and choose one of the paths:
+   - Click «Send og signer med ID-porten» (or «Klargjør i Altinn (ID-porten)»
+     to inspect before signing). If not logged in with ID-porten yet, pressing
+     the button goes through ID-porten first and completes automatically when
+     they return.
+   - Or click «Klargjør og lås i Altinn (systembruker)» to upload and lock the
      filing via the company's approved Altinn system user, then have a board
-     member log in with «Logg inn med ID-porten» and click «Signer og send inn
-     med ID-porten» on the row under «Innsendinger og arkiv» (or click «Åpne i
-     Altinn ↗» to sign on altinn.no).
-   - Or click «Logg inn med ID-porten» and click «Send og signer med ID-porten»
-     (or «Klargjør i Altinn (ID-porten)» to inspect before signing).
-8. Once signed, click «Hent status og kvittering» if the receipt PDF did not
-   arrive immediately. Archived XML, PDF attachment, and «Kvittering fra Altinn
-   (PDF)» stay under «Innsendinger og arkiv» for five years.
+     member click «Signer og send inn med ID-porten» on the row under
+     «Innsendinger og arkiv» (which routes through ID-porten automatically if
+     needed, or click «Åpne i Altinn ↗» to sign on altinn.no).
+8. Once signed, Myntos automatically polls Altinn for the receipt PDF
+   («Henter status og kvittering fra Altinn …»). If the receipt PDF was not
+   ready during auto-polling, click «Hent status og kvittering» later (it also
+   routes through ID-porten automatically if needed). Archived XML, PDF
+   attachment, and «Kvittering fra Altinn (PDF)» stay under «Innsendinger og
+   arkiv» for five years.
 
 ## If something stops them
 

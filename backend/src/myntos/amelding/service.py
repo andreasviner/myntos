@@ -7,19 +7,24 @@ Nothing here commits; the API request owns the transaction boundary.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.amelding import builder, reconcile, sammenstilling_pdf, xmlwriter
 from myntos.amelding.builder import AmeldingPayload
 from myntos.amelding.errors import (
+    AmeldingAlreadyClosedError,
     AmeldingNotAvailableError,
+    AmeldingNotFiledElsewhereError,
     AmeldingNotFoundError,
     AmeldingNotReadyError,
     AmeldingRemoteError,
@@ -28,20 +33,31 @@ from myntos.amelding.errors import (
 from myntos.amelding.models import AmeldingReconciliation, AmeldingStatus, AmeldingSubmission
 from myntos.amelding.reconcile import ReconciliationResult
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.core.formatting import filename_orgnr
 from myntos.domain.altinn import service as systemuser_service
+from myntos.domain.frister import rules as frister_rules
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.errors import EmployeeNotFoundError
-from myntos.domain.lonn.models import Employee, PayrollRun, PayrollRunLine, PayrollRunStatus
+from myntos.domain.lonn.models import (
+    Employee,
+    Employment,
+    PayrollRun,
+    PayrollRunLine,
+    PayrollRunStatus,
+    PayrollSettings,
+)
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import amelding as ske_amelding
+from myntos.integrations.skatteetaten.amelding import A07MonthlyRow
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
 logger = logging.getLogger(__name__)
+_PERIOD_YM_RE = re.compile(r"^(\d{4})-(\d{2})$")
 
 
 def is_amelding_available(settings: Settings | None = None) -> bool:
@@ -56,7 +72,11 @@ def is_amelding_available(settings: Settings | None = None) -> bool:
 
 
 async def list_submissions(
-    db: AsyncSession, company: Company, *, year: int | None = None
+    db: AsyncSession,
+    company: Company,
+    *,
+    year: int | None = None,
+    include_withdrawn: bool = False,
 ) -> list[AmeldingSubmission]:
     query = (
         select(AmeldingSubmission)
@@ -69,6 +89,8 @@ async def list_submissions(
     )
     if year is not None:
         query = query.where(AmeldingSubmission.year == year)
+    if not include_withdrawn:
+        query = query.where(AmeldingSubmission.status != AmeldingStatus.OPPHEVET.value)
     return list(await db.scalars(query))
 
 
@@ -103,6 +125,22 @@ async def build_preview_xml(
 ) -> tuple[str, str]:
     """Generate canonical A02 XML for human download (never open to agent keys)."""
     orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
+    standing_elsewhere = await db.scalar(
+        select(AmeldingSubmission.id)
+        .where(
+            AmeldingSubmission.company_id == company.id,
+            AmeldingSubmission.year == year,
+            AmeldingSubmission.month == month,
+            AmeldingSubmission.status == AmeldingStatus.ANNET_PROGRAM.value,
+        )
+        .limit(1)
+    )
+    if standing_elsewhere is not None:
+        raise AmeldingAlreadyClosedError(
+            f"A-melding for {year:04d}-{month:02d} er merket som sendt fra et annet program. "
+            "Angre merkingen først hvis du vil sende en erstatningsmelding fra Myntos."
+        )
+
     payload = await builder.build_amelding(
         db, company=company, year=year, month=month, include_fnr=True, settings=settings
     )
@@ -141,6 +179,22 @@ async def submit(
             "Selskapet mangler godkjent Altinn-systembruker med tilgang til «A-melding». "
             "Opprett eller oppdater systembruker under Innstillinger for selskapet → "
             "Altinn-tilkobling."
+        )
+
+    standing_elsewhere = await db.scalar(
+        select(AmeldingSubmission.id)
+        .where(
+            AmeldingSubmission.company_id == company.id,
+            AmeldingSubmission.year == year,
+            AmeldingSubmission.month == month,
+            AmeldingSubmission.status == AmeldingStatus.ANNET_PROGRAM.value,
+        )
+        .limit(1)
+    )
+    if standing_elsewhere is not None:
+        raise AmeldingAlreadyClosedError(
+            f"A-melding for {year:04d}-{month:02d} er merket som sendt fra et annet program. "
+            "Angre merkingen først hvis du vil sende en erstatningsmelding fra Myntos."
         )
 
     payload = await builder.build_amelding(
@@ -388,7 +442,8 @@ async def get_reconciliation(
         )
         return result, latest_a07
 
-    # Fallback when no A07 has been fetched yet: sum latest accepted submission per month.
+    # Fallback when no A07 has been fetched yet: sum latest accepted or filed-elsewhere
+    # submission per month.
     subs = list(
         await db.scalars(
             select(AmeldingSubmission)
@@ -397,7 +452,9 @@ async def get_reconciliation(
                 AmeldingSubmission.year == year,
                 AmeldingSubmission.month >= month_from,
                 AmeldingSubmission.month <= month_to,
-                AmeldingSubmission.status == AmeldingStatus.GODKJENT.value,
+                AmeldingSubmission.status.in_(
+                    (AmeldingStatus.GODKJENT.value, AmeldingStatus.ANNET_PROGRAM.value)
+                ),
             )
             .order_by(AmeldingSubmission.month.asc(), AmeldingSubmission.id.desc())
         )
@@ -436,8 +493,15 @@ async def fetch_and_reconcile_a07(
     month_to: int = 12,
     user_id: int | None,
     settings: Settings | None = None,
-) -> tuple[ReconciliationResult, AmeldingReconciliation]:
-    """Fetch official A07 avstemmingsrapport from Skatteetaten and reconcile against LONN ledger."""
+    today: date | None = None,
+) -> tuple[ReconciliationResult, AmeldingReconciliation, list[AmeldingSubmission]]:
+    """Fetch official A07 avstemmingsrapport from Skatteetaten and reconcile against LONN ledger.
+
+    Also records any unclosed past calendar months confirmed by Skatteetaten in
+    A07's ``innsendinger`` list as ``annet_program`` (source ``"a07"``) so
+    migrated companies immediately see those months as delivered and clear false
+    overdue A-melding deadlines without re-submitting from Myntos.
+    """
     orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     cfg = settings or get_settings()
     # Validate period range first.
@@ -520,7 +584,327 @@ async def fetch_and_reconcile_a07(
     )
     db.add(rec)
     await db.flush()
-    return result, rec
+    synced = await sync_elsewhere_from_a07_months(
+        db,
+        company=company,
+        months=report.months,
+        a07_reference=report.reference,
+        user_id=user_id,
+        today=today,
+    )
+    return result, rec, synced
+
+
+# --- Filed elsewhere («Sendt fra et annet program») & A07 month sync --------------------
+
+
+def parse_period_ym(value: object) -> tuple[int, int] | None:
+    """Parse ``"YYYY-MM"`` into ``(year, month)``, or ``None`` if invalid."""
+    if not isinstance(value, str):
+        return None
+    match = _PERIOD_YM_RE.match(value.strip())
+    if match is None:
+        return None
+    yr = int(match.group(1))
+    mo = int(match.group(2))
+    if not (2020 <= yr <= 2100 and 1 <= mo <= 12):
+        return None
+    return yr, mo
+
+
+def extract_confirmed_months(details: dict[str, Any] | None) -> list[str]:
+    """Return sorted unique ``"YYYY-MM"`` periods confirmed in an A07 ``details`` JSON blob."""
+    if not isinstance(details, dict):
+        return []
+    raw_months = details.get("maaneder")
+    if not isinstance(raw_months, list):
+        return []
+    found: set[str] = set()
+    for item in raw_months:
+        if not isinstance(item, dict):
+            continue
+        ym = parse_period_ym(item.get("periode"))
+        if ym is not None:
+            found.add(f"{ym[0]:04d}-{ym[1]:02d}")
+    return sorted(found)
+
+
+async def _employee_count_for_month(
+    db: AsyncSession, company: Company, year: int, month: int
+) -> int:
+    """Distinct employees paid in posted LONN runs for ``(year, month)``, or active employments."""
+    paid_count = int(
+        await db.scalar(
+            select(func.count(func.distinct(PayrollRunLine.employee_id)))
+            .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
+            .where(
+                PayrollRun.company_id == company.id,
+                PayrollRun.year == year,
+                PayrollRun.month == month,
+                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
+            )
+        )
+        or 0
+    )
+    if paid_count > 0:
+        return paid_count
+    month_start = date(year, month, 1)
+    next_month_start = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    return int(
+        await db.scalar(
+            select(func.count(func.distinct(Employment.employee_id))).where(
+                Employment.company_id == company.id,
+                Employment.start_date < next_month_start,
+                (Employment.end_date.is_(None) | (Employment.end_date >= month_start)),
+            )
+        )
+        or 0
+    )
+
+
+async def record_filed_elsewhere(
+    db: AsyncSession,
+    *,
+    company: Company,
+    year: int,
+    month: int,
+    filed_on: date,
+    total_gross: Decimal | None = None,
+    total_forskuddstrekk: Decimal | None = None,
+    total_aga: Decimal | None = None,
+    source: str = "manuell",
+    note: str | None = None,
+    user_id: int | None,
+    today: date | None = None,
+) -> AmeldingSubmission:
+    """Record that a monthly A-melding was submitted from another program or Altinn.
+
+    Mirrors MVA's ``annet_program`` statement: prevents accidental re-submission
+    from Myntos, clears the month's overdue deadline on ``/frister/``, and can
+    be withdrawn cleanly via :func:`withdraw_filed_elsewhere`.
+    """
+    orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
+    if not 2020 <= year <= 2100:
+        raise InvalidAmeldingDataError(f"ugyldig år for a-melding: {year}")
+    if not 1 <= month <= 12:
+        raise InvalidAmeldingDataError(f"ugyldig måned for a-melding: {month}")
+    if source not in {"manuell", "a07"}:
+        raise InvalidAmeldingDataError(f"ugyldig kilde for ekstern a-melding: {source}")
+
+    eff_today = today or oslo_today()
+    if (year, month) > (eff_today.year, eff_today.month):
+        raise InvalidAmeldingDataError(
+            "kan ikke merke en fremtidig måned som sendt fra et annet program"
+        )
+    if filed_on > eff_today:
+        raise InvalidAmeldingDataError("innsendingsdato kan ikke være i fremtiden")
+
+    for amount in (total_gross, total_forskuddstrekk, total_aga):
+        if amount is not None and amount < ZERO:
+            raise InvalidAmeldingDataError("beløp på a-melding kan ikke være negative")
+
+    period = f"{year:04d}-{month:02d}"
+    existing_statuses = set(
+        await db.scalars(
+            select(AmeldingSubmission.status).where(
+                AmeldingSubmission.company_id == company.id,
+                AmeldingSubmission.year == year,
+                AmeldingSubmission.month == month,
+                AmeldingSubmission.status.in_(
+                    (AmeldingStatus.GODKJENT.value, AmeldingStatus.ANNET_PROGRAM.value)
+                ),
+            )
+        )
+    )
+    if AmeldingStatus.GODKJENT.value in existing_statuses:
+        raise AmeldingAlreadyClosedError(
+            f"A-melding for {period} er allerede sendt og godkjent fra Myntos, og kan ikke "
+            "merkes som sendt fra et annet program."
+        )
+    if AmeldingStatus.ANNET_PROGRAM.value in existing_statuses:
+        raise AmeldingAlreadyClosedError(
+            f"A-melding for {period} er allerede merket som sendt fra et annet program."
+        )
+
+    if total_gross is None or total_forskuddstrekk is None or total_aga is None:
+        ledger = await reconcile.ledger_payroll_totals(
+            db, company=company, year=year, month_from=month, month_to=month
+        )
+        eff_gross = (
+            total_gross.quantize(Decimal("0.01"))
+            if total_gross is not None
+            else ledger.account_5000_gross
+        )
+        eff_tax = (
+            total_forskuddstrekk.quantize(Decimal("0.01"))
+            if total_forskuddstrekk is not None
+            else ledger.account_2600_forskuddstrekk
+        )
+        eff_aga = (
+            total_aga.quantize(Decimal("0.01"))
+            if total_aga is not None
+            else ledger.account_2770_aga
+        )
+    else:
+        eff_gross = total_gross.quantize(Decimal("0.01"))
+        eff_tax = total_forskuddstrekk.quantize(Decimal("0.01"))
+        eff_aga = total_aga.quantize(Decimal("0.01"))
+
+    payroll_settings = await db.scalar(
+        select(PayrollSettings).where(PayrollSettings.company_id == company.id)
+    )
+    virksomhet_orgnr = (
+        payroll_settings.underenhet_orgnr
+        if payroll_settings is not None and payroll_settings.underenhet_orgnr
+        else orgnr
+    )
+    emp_count = await _employee_count_for_month(db, company, year, month)
+    clean_note = note.strip()[:500] if note and note.strip() else None
+
+    row = AmeldingSubmission(
+        company_id=company.id,
+        year=year,
+        month=month,
+        period=period,
+        status=AmeldingStatus.ANNET_PROGRAM.value,
+        idempotency_key=str(uuid.uuid4()),
+        is_replacement=False,
+        opplysningspliktig_orgnr=orgnr,
+        virksomhet_orgnr=virksomhet_orgnr,
+        total_gross=eff_gross,
+        total_forskuddstrekk=eff_tax,
+        total_aga=eff_aga,
+        total_aga_basis=ZERO,
+        employee_count=emp_count,
+        filed_elsewhere_on=filed_on,
+        filed_elsewhere_source=source,
+        filed_elsewhere_note=clean_note,
+        created_at=utc_now(),
+        created_by_user_id=user_id,
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def withdraw_filed_elsewhere(
+    db: AsyncSession,
+    *,
+    company: Company,
+    amelding_id: int,
+    user_id: int | None,
+) -> AmeldingSubmission:
+    """Take back an ``annet_program`` statement (status -> ``opphevet``)."""
+    row = await get_submission(db, company, amelding_id)
+    if row.status != AmeldingStatus.ANNET_PROGRAM.value:
+        raise AmeldingNotFiledElsewhereError(
+            "bare en a-melding som er merket som sendt fra et annet program, kan angres"
+        )
+    row.status = AmeldingStatus.OPPHEVET.value
+    row.withdrawn_at = utc_now()
+    row.withdrawn_by_user_id = user_id
+    await db.flush()
+    return row
+
+
+async def sync_elsewhere_from_a07_months(
+    db: AsyncSession,
+    *,
+    company: Company,
+    months: Sequence[A07MonthlyRow],
+    a07_reference: str | None,
+    user_id: int | None,
+    today: date | None = None,
+) -> list[AmeldingSubmission]:
+    """Idempotently record A07-confirmed calendar months as ``annet_program`` (source ``a07``).
+
+    Skips months already accepted in Myntos, already marked ``annet_program``,
+    explicitly withdrawn (``opphevet``), or in the future.
+    """
+    if not months:
+        return []
+    eff_today = today or oslo_today()
+    orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
+
+    candidates: list[tuple[int, int, A07MonthlyRow]] = []
+    seen_ym: set[tuple[int, int]] = set()
+    for item in months:
+        ym = parse_period_ym(item.period)
+        if ym is None or ym in seen_ym or ym > (eff_today.year, eff_today.month):
+            continue
+        seen_ym.add(ym)
+        candidates.append((ym[0], ym[1], item))
+    if not candidates:
+        return []
+
+    existing_rows = (
+        await db.execute(
+            select(AmeldingSubmission.year, AmeldingSubmission.month).where(
+                AmeldingSubmission.company_id == company.id,
+                AmeldingSubmission.status.in_(
+                    (
+                        AmeldingStatus.GODKJENT.value,
+                        AmeldingStatus.ANNET_PROGRAM.value,
+                        AmeldingStatus.OPPHEVET.value,
+                    )
+                ),
+            )
+        )
+    ).all()
+    skip_ym = {(int(yr), int(mo)) for yr, mo in existing_rows}
+
+    payroll_settings = await db.scalar(
+        select(PayrollSettings).where(PayrollSettings.company_id == company.id)
+    )
+    virksomhet_orgnr = (
+        payroll_settings.underenhet_orgnr
+        if payroll_settings is not None and payroll_settings.underenhet_orgnr
+        else orgnr
+    )
+    note = (
+        f"Bekreftet via A07 fra Skatteetaten (ref. {a07_reference})"
+        if a07_reference
+        else "Bekreftet via A07 fra Skatteetaten"
+    )[:500]
+
+    created: list[AmeldingSubmission] = []
+    now = utc_now()
+    for yr, mo, item in candidates:
+        if (yr, mo) in skip_ym:
+            continue
+        ledger = await reconcile.ledger_payroll_totals(
+            db, company=company, year=yr, month_from=mo, month_to=mo
+        )
+        statutory_due, _, _ = frister_rules.a_melding_deadline_with_shift(yr, mo)
+        filed_on = min(statutory_due, eff_today)
+        emp_count = await _employee_count_for_month(db, company, yr, mo)
+        row = AmeldingSubmission(
+            company_id=company.id,
+            year=yr,
+            month=mo,
+            period=f"{yr:04d}-{mo:02d}",
+            status=AmeldingStatus.ANNET_PROGRAM.value,
+            idempotency_key=str(uuid.uuid4()),
+            is_replacement=False,
+            opplysningspliktig_orgnr=orgnr,
+            virksomhet_orgnr=virksomhet_orgnr,
+            total_gross=item.gross if item.gross > ZERO else ledger.account_5000_gross,
+            total_forskuddstrekk=item.forskuddstrekk,
+            total_aga=item.aga,
+            total_aga_basis=item.aga_basis,
+            employee_count=emp_count,
+            filed_elsewhere_on=filed_on,
+            filed_elsewhere_source="a07",
+            filed_elsewhere_note=note,
+            created_at=now,
+            created_by_user_id=user_id,
+        )
+        db.add(row)
+        created.append(row)
+
+    if created:
+        await db.flush()
+    return created
 
 
 # --- Annual Sammenstillingsoppgave (skatteforvaltningsloven § 7-12) ---------------------
@@ -566,10 +950,14 @@ async def list_sammenstilling(
         for ln in run.lines:
             grouped.setdefault(ln.employee_id, []).append((run, ln))
 
+    fp_adjustments = await lonn_service.standing_feriepenger_adjustments_by_employee(
+        db, company, year=year
+    )
     summaries: list[SammenstillingEmployeeSummary] = []
     for emp_id, items in grouped.items():
         emp = items[0][1].employee
         months = {run.period for run, _ in items}
+        adj_fp, _ = fp_adjustments.get(emp_id, (ZERO, ZERO))
         summaries.append(
             SammenstillingEmployeeSummary(
                 employee_id=emp_id,
@@ -581,7 +969,9 @@ async def list_sammenstilling(
                 total_vacation_deduction=sum((ln.vacation_deduction for _, ln in items), ZERO),
                 total_forskuddstrekk=sum((ln.forskuddstrekk for _, ln in items), ZERO),
                 total_feriepenger_basis=sum((ln.feriepenger_basis for _, ln in items), ZERO),
-                total_feriepenger_accrued=sum((ln.feriepenger_accrued for _, ln in items), ZERO),
+                total_feriepenger_accrued=max(
+                    ZERO, sum((ln.feriepenger_accrued for _, ln in items), ZERO) + adj_fp
+                ),
                 total_otp=sum((ln.otp_amount for _, ln in items), ZERO),
                 months_paid=len(months),
             )
@@ -655,6 +1045,10 @@ async def render_sammenstilling_for_employee(
         if e.start_date <= year_end and (e.end_date is None or e.end_date >= year_start)
     )
 
+    fp_adjustments = await lonn_service.standing_feriepenger_adjustments_by_employee(
+        db, company, year=year
+    )
+    adj_fp, _ = fp_adjustments.get(emp.id, (ZERO, ZERO))
     addr_parts = [p.strip() for p in (company.address_line, company.postal_code, company.city) if p]
     pdf_bytes = sammenstilling_pdf.render_sammenstilling_pdf(
         sammenstilling_pdf.SammenstillingData(
@@ -670,7 +1064,9 @@ async def render_sammenstilling_for_employee(
             total_vacation_deduction=sum((ln.vacation_deduction for ln in all_lines), ZERO),
             total_forskuddstrekk=sum((ln.forskuddstrekk for ln in all_lines), ZERO),
             total_feriepenger_basis=sum((ln.feriepenger_basis for ln in all_lines), ZERO),
-            total_feriepenger_accrued=sum((ln.feriepenger_accrued for ln in all_lines), ZERO),
+            total_feriepenger_accrued=max(
+                ZERO, sum((ln.feriepenger_accrued for ln in all_lines), ZERO) + adj_fp
+            ),
             total_otp=sum((ln.otp_amount for ln in all_lines), ZERO),
             employments=employments,
             months=month_rows,

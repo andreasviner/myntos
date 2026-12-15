@@ -338,7 +338,7 @@ describe('ehfQuotaSentence', () => {
     ).toBeNull();
   });
 
-  it('shows monthly usage below the cap and points to KI-planer once reached', () => {
+  it('stays hidden below the anti-abuse safeguard and points to kontakt@myntos.no once reached', () => {
     const ok = ehfQuotaSentence({
       ...READY,
       monthly_usage: {
@@ -350,7 +350,7 @@ describe('ehfQuotaSentence', () => {
         resets_at: '2026-12-01T00:00:00Z',
       },
     });
-    expect(ok).toContain('12 av 100 EHF');
+    expect(ok).toBeNull();
 
     const capped = ehfQuotaSentence({
       ...READY,
@@ -363,7 +363,8 @@ describe('ehfQuotaSentence', () => {
         resets_at: '2026-12-01T00:00:00Z',
       },
     });
-    expect(capped).toContain('Månedsgrensen for EHF er nådd');
-    expect(capped).toContain('KI-planer');
+    expect(capped).toContain('sikkerhetssperre mot misbruk');
+    expect(capped).toContain('kontakt@myntos.no');
+    expect(capped).not.toContain('KI-planer');
   });
 });

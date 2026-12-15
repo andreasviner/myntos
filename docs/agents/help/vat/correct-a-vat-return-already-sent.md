@@ -36,8 +36,10 @@ entries, then check and send the termin again.
    meldingen ble sendt. Tallene under er slik de er nå. Send en ny melding for
    terminen, så erstatter den den forrige.»
 3. Click «Se meldingen» and read the new lines and total.
-4. Press «Kontroller hos Skatteetaten» (it goes through ID-porten if needed),
-   tick the box and send: [Send the MVA-melding](https://myntos.no/llms/help/vat/send-the-vat-return.md).
+4. Tick the confirmation box and press «Kontroller og send mva-meldingen (…)»
+   (or «Kun kontroller hos Skatteetaten» for a dry run). Both go through
+   ID-porten if needed:
+   [Send the MVA-melding](https://myntos.no/llms/help/vat/send-the-vat-return.md).
 5. Both meldinger stay listed under «Meldinger for terminen»; the newest is
    the one that counts.
 
@@ -47,7 +49,7 @@ entries, then check and send the termin again.
 | --- | --- | --- |
 | «regnskapsåret … er avsluttet» when correcting the entry | The year is closed | An administrator must reopen the year under «Årsavslutning» first |
 | «Endret etter innsending» on a termin they did not mean to change | Something dated in that termin was entered or reversed later | Find the entry; if it belongs there, send a new melding; if not, correct its date |
-| «Meldingen for terminen er sendt. Endrer du regnskapet for terminen senere, kan du sende en ny melding her, og den erstatter den forrige.» and no «Kontroller hos Skatteetaten» | The books still say exactly what was sent, so a new melding would correct nothing | Correct the entry first; the button comes back when the figures differ |
+| «Meldingen for terminen er sendt. Endrer du regnskapet for terminen senere, kan du sende en ny melding her, og den erstatter den forrige.» and no «Kontroller og send mva-meldingen (…)» | The books still say exactly what was sent, so a new melding would correct nothing | Correct the entry first; the buttons come back when the figures differ |
 
 ## Good to know
 

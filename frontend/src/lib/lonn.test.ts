@@ -4,6 +4,7 @@ import {
   BANK_KID_WARNING,
   FORSKUDDSTREKK_2026_INFO,
   activeEmploymentForPeriod,
+  buildPayrollPayoutPlan,
   defaultPaydayForPeriod,
   earliestEmploymentStartDate,
   formatAccountNumber,
@@ -14,10 +15,12 @@ import {
   formatExtraTaxSummary,
   formatPercent,
   formatPeriodLabel,
+  formatPeriodLabelEn,
   formatSkattekort,
   hasStandingExtraTax,
   navRefundKindLabel,
   navRefundStatusMeta,
+  openPayrollPayoutCount,
   otpDecimalToPercent,
   parseNonNegativeAmount,
   parseOtpPercentInput,
@@ -349,5 +352,62 @@ describe('payroll display helpers', () => {
       value: '20000.00',
     });
     expect(parseOverrideTargetTax('-50', 'Kari').ok).toBe(false);
+  });
+
+  it('builds a clean 1-to-3 item payroll payout plan skipping zero amounts and reading live status', () => {
+    expect(formatPeriodLabelEn(2026, 3)).toBe('March 2026');
+    const plan = buildPayrollPayoutPlan({
+      year: 2026,
+      month: 3,
+      payday: '2026-03-25',
+      forskuddstrekk_due_date: '2026-03-26',
+      aga_due_date: '2026-05-15',
+      total_net: '35000.00',
+      total_forskuddstrekk: '15000.00',
+      total_aga: '0.00',
+      payment_status: {
+        net_salary: {
+          account_number: '2930',
+          run_amount: '35000.00',
+          remaining_amount: '0.00',
+          account_balance: '0.00',
+          status: 'paid',
+        },
+        forskuddstrekk: {
+          account_number: '2600',
+          run_amount: '15000.00',
+          remaining_amount: '15000.00',
+          account_balance: '15000.00',
+          status: 'open',
+        },
+        aga: {
+          account_number: '2770',
+          run_amount: '0.00',
+          remaining_amount: '0.00',
+          account_balance: '0.00',
+          status: 'not_applicable',
+        },
+        open_count: 1,
+        all_settled: false,
+      },
+    });
+    expect(plan).toHaveLength(2);
+    expect(plan[0]).toMatchObject({
+      key: 'net_salary',
+      typeCode: 'lonn_utbetaling',
+      accountNumber: '2930',
+      status: 'paid',
+      defaultDescriptionEn: 'Salary payout March 2026',
+    });
+    expect(plan[1]).toMatchObject({
+      key: 'forskuddstrekk',
+      typeCode: 'forskuddstrekk',
+      accountNumber: '2600',
+      status: 'open',
+      remainingAmount: '15000.00',
+      defaultDate: '2026-03-26',
+      defaultDescriptionEn: 'Withholding tax March 2026',
+    });
+    expect(openPayrollPayoutCount(plan)).toBe(1);
   });
 });

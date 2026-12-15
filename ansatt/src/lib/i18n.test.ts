@@ -21,6 +21,7 @@ import {
   isEnglish,
   normalizeLanguage,
   storedLanguage,
+  syncCrossPortalLinks,
   t,
   translateText,
   withLangParam,
@@ -94,10 +95,13 @@ describe('ansattportal i18n runtime', () => {
     expect(t('Min lønn', 'My pay')).toBe('My pay');
   });
 
-  it('applies Accept-Language: en only when English is active', () => {
-    expect(applyLanguageHeader(undefined)).toBeUndefined();
-    const baseObj = { 'Content-Type': 'application/json' };
-    expect(applyLanguageHeader(baseObj)).toBe(baseObj);
+  it('applies Accept-Language matching the active UI language (nb or en)', () => {
+    expect(applyLanguageHeader(undefined)).toEqual({ 'Accept-Language': 'nb' });
+    expect(applyLanguageHeader({ 'Content-Type': 'application/json' })).toEqual({
+      'Content-Type': 'application/json',
+      'Accept-Language': 'nb',
+    });
+    expect(applyLanguageHeader({ 'accept-language': 'en' })).toEqual({ 'accept-language': 'en' });
 
     stubEnglish('en');
     expect(applyLanguageHeader(undefined)).toEqual({ 'Accept-Language': 'en' });
@@ -292,11 +296,11 @@ describe('ansattportal i18n runtime', () => {
     expect(fmtNok('not-a-number')).toBe('NOK 0.00');
   });
 
-  it('appends &lang=en to OIDC start URL and Accept-Language: en to API requests in English', async () => {
+  it('appends &lang=nb|en to OIDC start URL and Accept-Language: en to API requests in English', async () => {
     const apiMod = await import('./api');
 
-    expect(apiMod.api.providerStartUrl('google', 'https://ansatt.myntos.no/')).not.toContain(
-      'lang=en',
+    expect(apiMod.api.providerStartUrl('google', 'https://ansatt.myntos.no/')).toContain(
+      '&lang=nb',
     );
 
     stubEnglish('en');
@@ -337,5 +341,39 @@ describe('ansattportal i18n runtime', () => {
     expect(translateText('Be om vaktbytte')).toBe('Request shift swap');
     expect(translateText('Begrunnelse (valgfri)')).toBe('Reason (optional)');
     expect(translateText('Avbryt')).toBe('Cancel');
+  });
+
+  it('syncs OIDC start links with explicit lang=nb|en while preserving cross-portal and feedback link rules', () => {
+    const makeLink = (href: string, fb = false) => ({
+      href,
+      hasAttribute: (attr: string) => fb && attr === 'data-fb-link',
+    });
+    const oauthLink = makeLink('https://api.myntos.no/api/v1/auth/google/start?redirect_to=%2F&lang=en');
+    const portalLink = makeLink('https://timelister.myntos.no/?lang=en');
+    const fbLink = makeLink('https://myntos.no/tilbakemelding/#ref=secret', true);
+    vi.stubGlobal('window', { location: { origin: 'https://ansatt.myntos.no' } });
+    vi.stubGlobal('document', {
+      querySelectorAll: () => [oauthLink, portalLink, fbLink],
+    });
+
+    syncCrossPortalLinks('nb');
+    expect(oauthLink.href).toBe('https://api.myntos.no/api/v1/auth/google/start?redirect_to=%2F&lang=nb');
+    expect(portalLink.href).toBe('https://timelister.myntos.no/');
+    expect(fbLink.href).toBe('https://myntos.no/tilbakemelding/#ref=secret');
+
+    syncCrossPortalLinks('en');
+    expect(oauthLink.href).toBe('https://api.myntos.no/api/v1/auth/google/start?redirect_to=%2F&lang=en');
+    expect(portalLink.href).toBe('https://timelister.myntos.no/?lang=en');
+    expect(fbLink.href).toBe('https://myntos.no/tilbakemelding/#ref=secret');
+  });
+
+  it('translates absence and agent key validation messages', () => {
+    expect(translateText('Velg både fra-dato og til-dato.')).toBe(
+      'Choose both a start date and an end date.',
+    );
+    expect(translateText('Til-dato kan ikke være før fra-dato.')).toBe(
+      'End date cannot be before start date.',
+    );
+    expect(translateText('Oppgi et navn på nøkkelen.')).toBe('Enter a name for the key.');
   });
 });

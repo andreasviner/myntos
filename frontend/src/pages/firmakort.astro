@@ -145,6 +145,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           Ingen firmakort registrert ennå. Klikk «+ Registrer firmakort» for å legge til bedriftens
           første kort.
         </p>
+        <p id="no-cards-settle-wrap" hidden>
+          <a class="btn btn-soft btn-small" id="no-cards-settle-link" href="/kontantstrom/?type=kredittkort_oppgjor">
+            Før betaling av kortgjeld (2385)
+          </a>
+        </p>
       </div>
       <div class="cards-grid" id="cards-list"></div>
     </section>
@@ -243,6 +248,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <select id="filter-card">
               <option value="">Alle kort</option>
             </select>
+          </label>
+          <label class="inline-field">
+            <span>Fra dato</span>
+            <input type="date" id="filter-from" />
+          </label>
+          <label class="inline-field">
+            <span>Til dato</span>
+            <input type="date" id="filter-to" />
+          </label>
+          <label class="inline-field">
+            <span>Søk</span>
+            <input type="search" id="filter-search" placeholder="Butikk eller tekst" />
           </label>
           <label class="check">
             <input type="checkbox" id="filter-missing-receipt" />
@@ -573,10 +590,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import {
-    CARD_BOOKING_TAX_CODES,
+    allowedCardTaxCodes,
     cleanLastFour,
     formatForeignMeta,
     isRefundTransaction,
+    isVatRegisteredOnDate,
     issuerLabel,
     kortVoucherUrl,
     maskCardNumber,
@@ -587,6 +605,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import { reverseChargeHint } from '../lib/taxcodes';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const cardFormStatus = el<HTMLParagraphElement>('#card-form-status');
@@ -598,6 +617,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const impCardSelect = el<HTMLSelectElement>('#imp-card');
   const settleCardSelect = el<HTMLSelectElement>('#settle-card-select');
   const filterCardSelect = el<HTMLSelectElement>('#filter-card');
+  const filterFromInput = el<HTMLInputElement>('#filter-from');
+  const filterToInput = el<HTMLInputElement>('#filter-to');
+  const filterSearchInput = el<HTMLInputElement>('#filter-search');
   const filterMissingCheck = el<HTMLInputElement>('#filter-missing-receipt');
   const impFileInput = el<HTMLInputElement>('#imp-file');
   const dropZone = el<HTMLDivElement>('#csv-dropzone');
@@ -739,6 +761,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#btn-toggle-new-card'), write);
     show(el('#readonly-hint'), !write);
     show(el('#no-cards'), cardsList.length === 0);
+    const totalLiab = Number(summaryData?.total_liability_balance ?? '0');
+    const showFallbackSettle = cardsList.length === 0 && totalLiab > 0 && write;
+    show(el('#no-cards-settle-wrap'), showFallbackSettle);
+    if (showFallbackSettle && summaryData !== null) {
+      const p = new URLSearchParams({
+        type: 'kredittkort_oppgjor',
+        belop: summaryData.total_liability_balance,
+        tekst: t('Betaling av kredittkortregning', 'Credit card statement payment'),
+      });
+      el<HTMLAnchorElement>('#no-cards-settle-link').href = `/kontantstrom/?${p.toString()}`;
+    }
 
     el('#cards-list').replaceChildren(
       ...cardsList.map((card) => {
@@ -800,6 +833,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         actions.append(filterBtn);
 
         if (write) {
+          if (Number(card.liability_balance) > 0) {
+            const settleBtn = document.createElement('button');
+            settleBtn.type = 'button';
+            settleBtn.className = 'btn btn-soft btn-small';
+            settleBtn.textContent = 'Gjør opp kortgjeld';
+            settleBtn.addEventListener('click', () => {
+              settleCardSelect.value = String(card.id);
+              const amtInput = el<HTMLInputElement>('#settle-amount');
+              amtInput.value = card.liability_balance;
+              el('#settle-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+              amtInput.focus({ preventScroll: true });
+            });
+            actions.append(settleBtn);
+          }
+
           const toggleBtn = document.createElement('button');
           toggleBtn.type = 'button';
           toggleBtn.className = 'btn btn-ghost btn-small';
@@ -852,7 +900,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function openBookPanel(host: HTMLDivElement, tx: CardTransaction): void {
     const panel = document.createElement('div');
     panel.className = 'inline-panel';
-    const defaults = suggestBookingDefaults(tx, company.vat_registered);
+    const regOnTxDate = isVatRegisteredOnDate(company, tx.tx_date);
+    const defaults = suggestBookingDefaults(tx, regOnTxDate);
 
     const accSelect = document.createElement('select');
     const pool = expenseAccounts.length > 0
@@ -877,18 +926,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
 
     const vatSelect = document.createElement('select');
-    for (const tc of CARD_BOOKING_TAX_CODES) {
-      if (!company.vat_registered && tc.code !== '0') continue;
-      const opt = document.createElement('option');
-      opt.value = tc.code;
-      opt.textContent = tc.label;
-      vatSelect.append(opt);
-    }
-    vatSelect.value = company.vat_registered ? defaults.taxCode : '0';
-
+    const vatHint = document.createElement('p');
+    vatHint.className = 'card-hint';
+    vatHint.hidden = true;
+    const syncVatHint = (): void => {
+      const hint = reverseChargeHint(vatSelect.value);
+      vatHint.textContent = hint ?? '';
+      vatHint.hidden = hint === null;
+    };
     const dateIn = document.createElement('input');
     dateIn.type = 'date';
     dateIn.value = tx.tx_date;
+
+    const populateVatOptions = (effectiveDate: string, preferred?: string): void => {
+      const prev = preferred ?? vatSelect.value;
+      const allowed = allowedCardTaxCodes(company, effectiveDate);
+      vatSelect.replaceChildren(
+        ...allowed.map((tc) => {
+          const opt = document.createElement('option');
+          opt.value = tc.code;
+          opt.textContent = tc.label;
+          return opt;
+        }),
+      );
+      vatSelect.value = allowed.some((tc) => tc.code === prev) ? prev : '0';
+      syncVatHint();
+    };
+    const initialCode =
+      !regOnTxDate && company.orgnr !== null && defaults.taxCode === '0' && tx.currency !== 'NOK' && defaults.expenseAccount === '6810'
+        ? '87'
+        : defaults.taxCode;
+    populateVatOptions(tx.tx_date, initialCode);
+    vatSelect.addEventListener('change', syncVatHint);
+    dateIn.addEventListener('change', () => {
+      populateVatOptions(dateIn.value || tx.tx_date);
+    });
 
     const descIn = document.createElement('input');
     descIn.type = 'text';
@@ -952,7 +1024,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const acts = document.createElement('div');
     acts.className = 'actions';
     acts.append(confirmBtn, cancelBtn);
-    panel.append(grid, receiptLbl, acts);
+    panel.append(grid, vatHint, receiptLbl, acts);
     host.replaceChildren(panel);
   }
 
@@ -1070,10 +1142,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function renderTransactions(): void {
     const write = mayWrite();
-    show(el('#no-tx'), txList.length === 0);
+    const q = filterSearchInput.value.trim().toLowerCase();
+    const visibleTx = q
+      ? txList.filter((tx) =>
+          `${tx.merchant} ${tx.description} ${tx.card_name} ${tx.holder_name} ${tx.amount}`
+            .toLowerCase()
+            .includes(q),
+        )
+      : txList;
+    show(el('#no-tx'), visibleTx.length === 0);
 
     el('#tx-list').replaceChildren(
-      ...txList.map((tx) => {
+      ...visibleTx.map((tx) => {
         const card = document.createElement('article');
         card.className = 'tx-row';
 
@@ -1239,10 +1319,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       card_id: cardVal ? Number(cardVal) : null,
       status: activeStatusFilter,
       mangler_kvittering: filterMissingCheck.checked ? true : null,
+      fra: filterFromInput.value || null,
+      til: filterToInput.value || null,
     });
     txList = res.transactions;
     renderTransactions();
   }
+
+  filterFromInput.addEventListener('change', () => {
+    void refreshTransactions();
+  });
+  filterToInput.addEventListener('change', () => {
+    void refreshTransactions();
+  });
+  filterSearchInput.addEventListener('input', () => {
+    renderTransactions();
+  });
 
   async function refreshAll(): Promise<void> {
     const [sumRes, cardsRes] = await Promise.all([

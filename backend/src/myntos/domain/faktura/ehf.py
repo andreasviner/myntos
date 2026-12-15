@@ -114,6 +114,11 @@ _NO_EXEMPTION_REASON = frozenset({VatCategory.STANDARD, VatCategory.ZERO_RATED})
 # on as if it were.
 NO_BUYER_REFERENCE = "Ikke oppgitt"
 
+# OrderReference/ID (BT-13) is mandatory inside the element, and the element is
+# also where our own sales order number (BT-14) goes. Peppol BIS Billing 3.0
+# says "NA" when there is a sales order and no purchase order.
+NO_PURCHASE_ORDER = "NA"
+
 # PEPPOL-EN16931-R002 allows a single document-level note (BT-22) outside
 # Germany. The markings and the free text are joined into it, one per line.
 NOTE_SEPARATOR = "\n"
@@ -773,18 +778,30 @@ def build(
         _sub(root, _cbc("TaxCurrencyCode"), "NOK")
     # PEPPOL-EN16931-R003: a buyer reference or an order reference, one of the
     # two. See NO_BUYER_REFERENCE for why the fallback says "none" outright.
+    # Decided on the buyer's PO alone: the "NA" below fills a mandatory element
+    # and says nothing to the buyer about where the invoice belongs.
     buyer_reference = document.buyer_reference
     if not buyer_reference and not document.order_reference:
         buyer_reference = NO_BUYER_REFERENCE
     _optional(root, _cbc("BuyerReference"), buyer_reference)
 
-    if document.order_reference:
+    # BT-13 is the buyer's PO, BT-14 our quote or order number, and they share
+    # one element whose ID is mandatory. With only ours, the ID is "NA", as Peppol
+    # BIS Billing 3.0 prescribes (sales-order-example.xml): putting our number in
+    # ID would make it a purchase order the buyer never issued.
+    if document.order_reference or document.sales_order_reference:
         order = _sub(root, _cac("OrderReference"))
-        _sub(order, _cbc("ID"), document.order_reference)
+        _sub(order, _cbc("ID"), document.order_reference or NO_PURCHASE_ORDER)
+        _optional(order, _cbc("SalesOrderID"), document.sales_order_reference)
     if credited is not None:
         _billing_reference(root, credited)
     if attachments:
         _additional_document_references(root, attachments)
+    # BT-11. After the document references, before the parties, as UBL orders
+    # it; and Invoice only, because UBL's CreditNote has no ProjectReference.
+    if document.project_reference and not is_credit_note:
+        project = _sub(root, _cac("ProjectReference"))
+        _sub(project, _cbc("ID"), document.project_reference)
 
     _supplier(root, document)
     _customer(root, document)

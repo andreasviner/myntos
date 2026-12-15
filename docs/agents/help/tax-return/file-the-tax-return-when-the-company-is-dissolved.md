@@ -40,23 +40,25 @@ Skatteetaten to prepare the return the first time it is checked.
 2. Read the figures as for any year. The formue is the values on the last
    day, and the equity shows the payout as «Andre negative endringer i
    egenkapital».
-3. Under «Kontroll og innsending», press «Logg inn med ID-porten» and log in.
-4. Answer «Skal selskapet rapportere opplysninger om ytelser mellom selskap
-   og personlig aksjonær, deltaker eller nærstående til denne?»
-5. Check «Utbetalt til aksjonærene ved oppløsningen»: what the shareholders
+3. Under «Kontroll og innsending», answer «Skal selskapet rapportere
+   opplysninger om ytelser mellom selskap og personlig aksjonær, deltaker eller
+   nærstående til denne?»
+4. Check «Utbetalt til aksjonærene ved oppløsningen»: what the shareholders
    were paid in all when the company was dissolved, in whole kroner. Myntos
    fills in what the books show; correct it if it is not right. Write 0 if
    they got nothing.
-6. For a company Enhetsregisteret has deleted, answer «Hadde selskapet
+5. For a company Enhetsregisteret has deleted, answer «Hadde selskapet
    revisor?» with «Nei» or «Ja»: the register no longer shows the roles of a
    deleted company.
-7. Press «Kontroller hos Skatteetaten». The page says «Ber Skatteetaten gjøre
-   klar skattemeldingen og sender den til kontroll. Det kan ta et halvt
-   minutt …».
-8. If it says «Skatteetaten gjør klar skattemeldingen for … som
+6. Press «Kontroller hos Skatteetaten». If the company has an approved Altinn
+   system user, the check runs directly; otherwise pressing the button routes
+   through ID-porten first and continues automatically when they return. The
+   page says «Ber Skatteetaten gjøre klar skattemeldingen og sender den til
+   kontroll. Det kan ta et halvt minutt …».
+7. If it says «Skatteetaten gjør klar skattemeldingen for … som
    forhåndsfastsetting. Det tar gjerne et minutt; trykk «Kontroller hos
    Skatteetaten» igjen om litt.», wait a minute and press it again.
-9. The answer, and sending it, are as for any year:
+8. The answer, and sending it, are as for any year:
    [Send the tax return](https://myntos.no/llms/help/tax-return/send-the-tax-return.md).
    The box to tick says the return is sent «som forhåndsfastsetting» and
    what was paid to the shareholders, and the filing is listed as

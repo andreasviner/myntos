@@ -72,6 +72,14 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Tilkoblet e-post \((\d+)\)$/,
     replace: 'Connected email ($1)',
   },
+  {
+    pattern: /^Betalingsmelding \((.+)\)$/,
+    replace: 'Payment message ($1)',
+  },
+  {
+    pattern: /^Melding: (.+)$/,
+    replace: 'Message: $1',
+  },
   // Page title suffix: "<Page> | Myntos"
   {
     pattern: /^(.+?)\s*\|\s*Myntos$/,
@@ -242,10 +250,11 @@ const PATTERNS: readonly PatternRule[] = [
       return `${day} ${enMon} ${year}`;
     },
   },
-  // Hours like "7,50 t" -> "7.50 h"
+  // Hours like "7,50 t", "7,5 t", or "40 t" -> "7.50 h", "7.5 h", "40 h"
   {
-    pattern: /^([+-]?\d+),(\d{2}) t$/,
-    replace: '$1.$2 h',
+    pattern: /^([+-]?\d+)(?:,(\d+))? t$/,
+    replace: (_m, whole: string, frac?: string) =>
+      frac !== undefined ? `${whole}.${frac} h` : `${whole} h`,
   },
   // Theme toggle aria-label
   {
@@ -309,6 +318,25 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^ · passord (.+)$/,
     replace: ' · password $1',
   },
+  // Shared live PSD2 cash forecast & bank visibility patterns
+  {
+    pattern:
+      /^Bokført saldo i banken \((.+?) kr\) avviker fra hovedbokens banksaldo \((.+?) kr\) med (.+?) kr\. Kontroller uavstemte bevegelser under Bankavstemming\.$/,
+    replace:
+      'Booked bank balance (NOK $1) differs from general ledger bank balance (NOK $2) by NOK $3. Check unmatched transactions under Bank reconciliation.',
+  },
+  {
+    pattern:
+      /^Du har (\d+) ventende PSD2-betaling(?:er)? på til sammen (.+?) kr som venter på godkjenning eller behandling i banken\.$/,
+    replace: (_m, n, amt) =>
+      `You have ${n} pending PSD2 ${n === '1' ? 'payment' : 'payments'} totalling NOK ${amt} awaiting approval or processing at the bank.`,
+  },
+  {
+    pattern:
+      /^Du har (\d+) ventende PSD2-betaling(?:er)? som venter på godkjenning eller behandling i banken\.$/,
+    replace: (_m, n) =>
+      `You have ${n} pending PSD2 ${n === '1' ? 'payment' : 'payments'} awaiting approval or processing at the bank.`,
+  },
   // Shared AI questions (`lib/questions.ts`)
   {
     pattern: /^Spørsmål (\d+) av (\d+)$/,
@@ -362,6 +390,136 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Uke (\d+)$/,
     replace: 'Week $1',
   },
+  // Shared PSD2 workflow payment dialog (`lib/psd2_pay_flow.ts`)
+  {
+    pattern: /^Betal (\d+) leverandørfakturaer i banken$/,
+    replace: 'Pay $1 supplier invoices via bank',
+  },
+  {
+    pattern: /^Utbetal lønn for (.+) via bank$/,
+    replace: 'Pay out payroll for $1 via bank',
+  },
+  {
+    pattern: /^Betal MVA for (.+) i banken$/,
+    replace: 'Pay VAT for $1 via bank',
+  },
+  {
+    pattern: /^(.+?) \(([^)]+)\) – Disponibelt: (.+)$/,
+    replace: '$1 ($2) – Available: $3',
+  },
+  {
+    pattern: /^Samlet beløp \((.+?)\) overstiger disponibel saldo på valgt konto \((.+?)\)\.$/,
+    replace: 'Total amount ($1) exceeds available balance on the selected account ($2).',
+  },
+  {
+    pattern: /^(\d+) fakturaer \(flere valutaer\)$/,
+    replace: '$1 invoices (multiple currencies)',
+  },
+  {
+    pattern: /^Nettolønn \((\d+) ansatte\)$/,
+    replace: 'Net salary ($1 employees)',
+  },
+  {
+    pattern: /^Lønnsperiode (.+?) · Utbetalingsdato (.+)$/,
+    replace: (_m, period, payday) => `Payroll period ${period} · Payday ${translateNbDate(payday)}`,
+  },
+  {
+    pattern: /^Inkluder forskuddstrekk til Skatteetaten \((.+)\)$/,
+    replace: 'Include withholding tax to Skatteetaten ($1)',
+  },
+  {
+    pattern: /^Kontonummer \/ IBAN \((.+)\)$/,
+    replace: 'Account number / IBAN ($1)',
+  },
+  {
+    pattern: /^Kurs utløper om (\d+) min (\d+) sek$/,
+    replace: 'Quote expires in $1 min $2 sec',
+  },
+  {
+    pattern: /^Kurs utløper om (\d+) sek$/,
+    replace: 'Quote expires in $1 sec',
+  },
+  {
+    pattern: /^Forfall (.+?) · Ref (.+)$/,
+    replace: (_m, due, rest) => {
+      const trRest = rest
+        .replace(/ · Kurs /g, ' · Rate ')
+        .replace(/ · Belastes /g, ' · Charged ')
+        .replace(/ · Feil: /g, ' · Error: ');
+      return `Due ${translateNbDate(due)} · Ref ${trRest}`;
+    },
+  },
+  {
+    pattern: /^Konto (.+?) · KID (.+?)(?: · Frist (.+))?$/,
+    replace: (_m, acct, kid, due) =>
+      `Account ${acct} · KID ${kid}${due ? ` · Due ${translateNbDate(due)}` : ''}`,
+  },
+  // Shared PSD2 sync date stamp (/klienter/, /organisasjon/, /betalinger/)
+  {
+    pattern: /^Sist synket (.+)$/,
+    replace: (_m, d) => `Last synced ${translateNbDate(d)}`,
+  },
+  // Shared PSD2 payment dialog fee estimate, entry gate & inline consent (/innkommende/, /leverandorfaktura/, /lonn/, /mva/, /meldinger/)
+  {
+    pattern: /^Estimert betalingsgebyr: (.+)\.$/,
+    replace: 'Estimated payment fee: $1.',
+  },
+  {
+    pattern:
+      /^Er du sikker\? Dette vil koste (.+?) \+ (.+?) i transaksjonsgebyr \(eks\. mva\)\.$/,
+    replace: 'Are you sure? This will cost $1 + $2 in transaction fee (excl. VAT).',
+  },
+  {
+    pattern: /^Er du sikker\? Dette vil koste (.+?) \+ 0 kr i transaksjonsgebyr\.$/,
+    replace: 'Are you sure? This will cost $1 + NOK 0 in transaction fee.',
+  },
+  {
+    pattern:
+      /^Påløpte gebyrer samles opp og faktureres månedlig først når samlet beløp når (.+?) eks\. mva\.$/,
+    replace:
+      'Accrued fees roll over and are invoiced monthly only once the total reaches $1 excl. VAT.',
+  },
+  {
+    pattern:
+      /^Priser \(eks\. mva\): (.+?) per innenlands betaling, (.+?) per innenlands lønnstransaksjon og (.+?) for utenlandsbetaling\. Påløpte gebyrer samles opp og faktureres månedlig først når totalen når (.+) \(påløpt nå: (.+)\)\.$/,
+    replace:
+      'Pricing (excl. VAT): $1 per domestic payment, $2 per domestic salary transaction, and $3 for international payments. Accrued fees roll over and are invoiced monthly only once the total reaches $4 (accrued so far: $5).',
+  },
+  {
+    pattern:
+      /^Jeg har fullmakt og godtar betalingsgebyrer for PSD2-betalinger: (.+) per innenlands betaling, (.+) per innenlands lønnstransaksjon og (.+) for utenlandsbetaling \(eks\. mva\), fakturert månedlig når samlet beløp når (.+)\.$/,
+    replace:
+      'I am authorised and accept PSD2 payment fees: $1 per domestic payment, $2 per domestic salary transaction, and $3 for international payments (excl. VAT), invoiced monthly once accrued fees reach $4.',
+  },
+  // --- Shared UI helpers: helpdrawer.ts, kiinput.ts, mottak.ts, bank_payments.ts, psd2_pay_flow.ts ---
+  {
+    pattern: /^Kopiert (\d+)$/,
+    replace: 'Copied $1',
+  },
+  {
+    pattern: /^Kopier (\d+)$/,
+    replace: 'Copy $1',
+  },
+  {
+    pattern: /^Leser bilde (\d+) av (\d+) \((.+)\) …$/,
+    replace: 'Reading image $1 of $2 ($3) …',
+  },
+  {
+    pattern: /^Leser (.+) …$/,
+    replace: 'Reading $1 …',
+  },
+  {
+    pattern: /^(\d+) ubehandlede fakturaer i Mottatt$/,
+    replace: '$1 unprocessed invoices in Received',
+  },
+  {
+    pattern: /^Bokførte betalingen som bilag (.+)\.$/,
+    replace: 'Posted payment as voucher $1.',
+  },
+  {
+    pattern: /^Skatteetaten · MVA (.+)$/,
+    replace: 'Skatteetaten · VAT $1',
+  },
 ];
 
 const EXACT: Record<string, string> = {
@@ -400,6 +558,7 @@ const EXACT: Record<string, string> = {
   'KI-planer': 'AI plans',
   'Om KI i Myntos': 'About AI in Myntos',
   'Kontohjelp og ordbok': 'Account help & glossary',
+  'Offentlig forside': 'Public front page',
   'Din konto': 'Your account',
   'Logg ut': 'Sign out',
 
@@ -414,6 +573,7 @@ const EXACT: Record<string, string> = {
   'Mva, skatt og årsoppgjør': 'VAT, tax & year-end',
   'Mva, AS/ENK, RF-1086 og RR-0002': 'VAT, AS/ENK, RF-1086 & RR-0002',
   'Bank og SAF-T': 'Bank & SAF-T',
+  'PSD2, avstemming og eksport': 'PSD2, reconciliation & export',
   'Avstemming, pain.001 og eksport': 'Reconciliation, pain.001 & export',
   'Analyse og KI-revisor': 'Analysis & AI auditor',
   'Tall over tid og kontroll': 'Trends & anomaly checks',
@@ -427,6 +587,7 @@ const EXACT: Record<string, string> = {
   'Gratis regnskapsprogrammer': 'Free accounting programs',
   'For AS, ENK og holding': 'For AS, ENK & holding',
   Regnskapsordbok: 'Accounting glossary',
+  Regnskapskalkulatorer: 'Accounting calculators',
   'Debet og kredit': 'Debit and credit',
   Leverandørgjeld: 'Accounts payable',
   'Omvendt avgiftsplikt (snudd avregning)': 'Reverse-charge VAT',
@@ -540,6 +701,7 @@ const EXACT: Record<string, string> = {
   'Offentlig kildekode': 'Public source code',
   'Selvhosting av Myntos': 'Self-hosting Myntos',
   'Meld feil eller ønsker': 'Report a bug or request',
+  'Vurder Myntos på Trustpilot ↗': 'Rate Myntos on Trustpilot ↗',
   Juridisk: 'Legal',
   Bruksvilkår: 'Terms of use',
   Personvern: 'Privacy policy',
@@ -610,6 +772,11 @@ const EXACT: Record<string, string> = {
     'We saved your email address so we can reply directly. You can also use the link below to follow status or delete your feedback at any time.',
   'Kopier lenken': 'Copy link',
   'Send en til': 'Send another',
+  'Skriv litt mer, minst 10 tegn, så vi forstår hva det gjelder.':
+    'Write a bit more, at least 10 characters, so we understand what it is about.',
+  'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.':
+    'Could not send your feedback. Please try again.',
+  'Lenken er kopiert.': 'Link copied.',
 
   // --- Cookie consent banner ---
   'Vi bruker informasjonskapsler': 'We use cookies',
@@ -656,10 +823,10 @@ const EXACT: Record<string, string> = {
     'E-invoicing (EHF) is activated for both sending and receiving. Supplier invoices will now arrive straight in Received.',
   'Eierskapet er bekreftet i Altinn, og e-faktura (EHF) er aktivert for både sending og mottak. Leverandørfakturaer kommer nå rett inn under Mottatt.':
     'Ownership is verified in Altinn, and e-invoicing (EHF) is activated for both sending and receiving. Supplier invoices will now arrive straight in Received.',
-  'Sending av e-faktura (EHF) er aktivert. Mottak kunne ikke slås på ennå fordi organisasjonsnummeret allerede mottar e-faktura i et annet regnskapsprogram. Slå av mottak der først, og slå det på under Innstillinger for selskapet → E-faktura.':
-    'Sending of e-invoices (EHF) is activated. Receiving could not be turned on yet because this organisation number already receives e-invoices in another accounting program. Turn off receiving there first, then enable it under Company settings → E-invoicing.',
-  'Eierskapet er bekreftet i Altinn, og sending av e-faktura (EHF) er aktivert. Mottak kunne ikke slås på ennå fordi organisasjonsnummeret allerede mottar e-faktura i et annet regnskapsprogram. Slå av mottak der først, og slå det på under Innstillinger for selskapet → E-faktura.':
-    'Ownership is verified in Altinn, and sending of e-invoices (EHF) is activated. Receiving could not be turned on yet because this organisation number already receives e-invoices in another accounting program. Turn off receiving there first, then enable it under Company settings → E-invoicing.',
+  'Sending av e-faktura (EHF) er aktivert. Mottak kunne ikke slås på ennå fordi organisasjonsnummeret allerede mottar e-faktura i et annet regnskapsprogram. Slå av mottak der først, og slå det på under Innstillinger for selskapet → Tilkoblinger → E-faktura.':
+    'Sending of e-invoices (EHF) is activated. Receiving could not be turned on yet because this organisation number already receives e-invoices in another accounting program. Turn off receiving there first, then enable it under Company settings → Connections → E-invoicing.',
+  'Eierskapet er bekreftet i Altinn, og sending av e-faktura (EHF) er aktivert. Mottak kunne ikke slås på ennå fordi organisasjonsnummeret allerede mottar e-faktura i et annet regnskapsprogram. Slå av mottak der først, og slå det på under Innstillinger for selskapet → Tilkoblinger → E-faktura.':
+    'Ownership is verified in Altinn, and sending of e-invoices (EHF) is activated. Receiving could not be turned on yet because this organisation number already receives e-invoices in another accounting program. Turn off receiving there first, then enable it under Company settings → Connections → E-invoicing.',
   'Sending av e-faktura (EHF) er aktivert. Fakturaer til bedrifter som kan ta imot e-faktura, sendes nå automatisk som EHF når de utstedes.':
     'Sending of e-invoices (EHF) is activated. Invoices to businesses that can receive e-invoices are now sent automatically as EHF when issued.',
   'Eierskapet er bekreftet i Altinn, og sending av e-faktura (EHF) er aktivert. Fakturaer til bedrifter som kan ta imot e-faktura, sendes nå automatisk som EHF når de utstedes.':
@@ -682,6 +849,7 @@ const EXACT: Record<string, string> = {
   Neste: 'Next',
   Fortsett: 'Continue',
   Bekreft: 'Confirm',
+  'Bekreft sletting': 'Confirm deletion',
   Send: 'Send',
   'Sender …': 'Sending …',
   Sendt: 'Sent',
@@ -729,6 +897,7 @@ const EXACT: Record<string, string> = {
   'Bokfører …': 'Posting …',
   Bokført: 'Posted',
   Reverser: 'Reverse',
+  'Reverserer …': 'Reversing …',
   Krediter: 'Credit',
   Utsted: 'Issue',
   Utstedt: 'Issued',
@@ -1057,6 +1226,7 @@ const EXACT: Record<string, string> = {
   'Private uttak': 'Private withdrawals',
   Prosjektnavn: 'Project name',
   'Registrer betaling': 'Record payment',
+  'Registrer utgift': 'Record expense',
   Regnskapsår: 'Financial year',
   'Resonnerende modell i Norge/EU. Tregere. Krever KI-plan.': 'Reasoning model in Norway/EU. Slower. Requires an AI plan.',
   'Resultat før skatt': 'Profit before tax',
@@ -1101,6 +1271,10 @@ const EXACT: Record<string, string> = {
   mot: 'against',
   personvernerklæringen: 'privacy policy',
   på: 'on',
+  Avansert: 'Advanced',
+  Ferdig: 'Done',
+  'Fyll inn detaljer manuelt': 'Enter details manually',
+  'Fyll ut med KI': 'Fill in with AI',
   'Åpen modell i Norge. Alltid med.': 'Open-weights model in Norway. Always included.',
   'Året etter': 'Next year',
   'Året før': 'Previous year',
@@ -1180,6 +1354,7 @@ const EXACT: Record<string, string> = {
   'Privatperson (uten org.nr.)': 'Private individual (no org. no.)',
   'Privatperson uten org.nr.': 'Private individual without org. no.',
   'Privatperson. ': 'Private individual. ',
+  'Sett opp selskap': 'Set up company',
 
   // --- Shared KiInput hints & links ---
   'Medium, Smart og Ultra krever en KI-plan.': 'Medium, Smart, and Ultra require an AI plan.',
@@ -1191,12 +1366,28 @@ const EXACT: Record<string, string> = {
   // --- Shared tab, heading, action, and placeholder labels ---
   Innstillinger: 'Settings',
   Ansatte: 'Employees',
+  Avtale: 'Contract',
+  Dokumentarkiv: 'Document archive',
+  'Kunde eller leverandør': 'Customer or supplier',
   'Legg til ansatt': 'Add employee',
   'Kari Nordmann': 'Jane Doe',
   Norge: 'Norway',
   EØS: 'EEA',
   'Myntos: norsk regnskapsprogram med offentlig kildekode':
     'Myntos: Norwegian accounting program with public source code',
+
+  // --- Shared PDF logo layout picker (/faktura/ and /organisasjon/) ---
+  'Utforming på PDF-toppen': 'PDF header layout',
+  'Plassering av firmalogo og selskapsnavn på nye fakturaer, tilbud, pakksedler og purringer.':
+    'Placement of company logo and name on new invoices, quotes, packing slips, and payment reminders.',
+  'Ved siden av navn': 'Beside name',
+  'Logo og navn på samme linje.': 'Logo and name on the same line.',
+  'Over navn': 'Above name',
+  'Logo øverst med navnet under.': 'Logo on top with name below.',
+  'Kun logo øverst': 'Logo only at top',
+  'Bare logo øverst, navn i bunntekst.': 'Logo only at top, name in footer.',
+  'Ingen logo': 'No logo',
+  'Kun selskapsnavnet på PDF-ene.': 'Company name only on PDFs.',
 
   // --- Shared runtime strings across lib/*.ts ---
   'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.':
@@ -1240,6 +1431,273 @@ const EXACT: Record<string, string> = {
   'Myntos-maskoten feirer at oppgaven er levert': 'The Myntos mascot celebrating a completed filing',
   'Myntos-maskoten lurer på hvor siden ble av': 'The Myntos mascot wondering where the page went',
   'Myntos-maskoten holder et personvernskjold': 'The Myntos mascot holding a privacy shield',
+
+  // --- Shared PSD2 workflow payment modal (`lib/psd2_pay_flow.ts`) ---
+  'Betal leverandørfaktura i banken': 'Pay supplier invoice via bank',
+  'Kontroller beløp og konto før betalingen opprettes for BankID-godkjenning.':
+    'Review the amount and account before creating the payment for BankID approval.',
+  'Nettolønn sendes som bankutbetaling. Eventuelt forskuddstrekk sendes som egen betaling til Skatteetaten.':
+    'Net salaries are sent as a bank payroll payout. Any withholding tax is sent as a separate payment to Skatteetaten.',
+  'Betaling opprettes med kontonummer og KID fra Skatteetaten.':
+    'Payment is created using the account number and KID from Skatteetaten.',
+  'Betal krav fra Skatteetaten i banken': 'Pay Skatteetaten claim via bank',
+  'Kontroller kontonummer, KID og forfallsdato før du godkjenner med BankID.':
+    'Review the account number, KID, and due date before approving with BankID.',
+  'Totalt å betale': 'Total to pay',
+  'Totalt å utbetale': 'Total to pay out',
+  'Forskuddstrekk til Skatteetaten': 'Withholding tax to Skatteetaten',
+  'Konto 7694.05.24802 · Forfall neste virkedag': 'Account 7694.05.24802 · Due next business day',
+  'Følgende fakturaer mangler registrert kontonummer. Oppgi kontonummer eller IBAN (og eventuelt BIC for utland):':
+    'The following invoices are missing a registered bank account. Enter an account number or IBAN (and optional BIC for cross-border):',
+  '11 sifre': '11 digits',
+  'BIC / SWIFT (valgfritt)': 'BIC / SWIFT (optional)',
+  'F.eks. DEUTDEFF': 'E.g. DEUTDEFF',
+  'Fra bankkonto': 'From bank account',
+  'Felles forfallsdato (valgfritt)': 'Shared due date (optional)',
+  'BankID-metode': 'BankID method',
+  'BankID i nettleser': 'BankID in browser',
+  'QR-kode i mobilbank': 'QR code in mobile bank',
+  'KID for forskuddstrekk (valgfritt)': 'KID for withholding tax (optional)',
+  'Hentes fra skatteetaten.no ved behov': 'Fetch from skatteetaten.no if needed',
+  'Forfallsdato for forskuddstrekk settes automatisk til neste norske virkedag etter lønnsutbetaling.':
+    'The due date for withholding tax is automatically set to the next Norwegian business day after salary payout.',
+  'Opprett betaling i banken': 'Create payment in bank',
+  'Oppretter betaling…': 'Creating payment…',
+  'Valutakursen har utløpt': 'The exchange rate quote has expired',
+  'Jeg bekrefter at jeg inngår en bindende valutakursavtale med banken (kansellering kan medføre kursgebyr).':
+    'I confirm that I am entering a binding FX quote agreement with the bank (cancellation may incur a fee).',
+  'Bekreft den bindende valutakursavtalen før du godkjenner med BankID.':
+    'Confirm the binding FX quote agreement before approving with BankID.',
+  'Starter BankID…': 'Starting BankID…',
+  'Skann QR-koden med bankappen for å godkjenne betalingen.':
+    'Scan the QR code with your banking app to approve the payment.',
+  'QR-kode for BankID-godkjenning': 'QR code for BankID approval',
+  'BankID-godkjenning er klar. Hvis vinduet ikke åpnet seg automatisk, bruk knappen under.':
+    'BankID approval is ready. If the window did not open automatically, use the button below.',
+  'Sender deg videre til BankID-godkjenning. Hvis siden ikke åpner seg automatisk, bruk knappen under.':
+    'Redirecting you to BankID approval. If the page does not open automatically, use the button below.',
+  'Åpne BankID-godkjenning': 'Open BankID approval',
+  'Betalingen er sendt til banken for godkjenning. Følg status under Betalinger.':
+    'The payment has been sent to the bank for approval. Track its status under Payments.',
+  'Betalingen er sendt til banken for godkjenning. Følg status under Bankintegrasjon.':
+    'The payment has been sent to the bank for approval. Track its status under Bank integration.',
+  'Start BankID på nytt': 'Restart BankID',
+  'Følg status og bokfør under Betalinger': 'Track status and post under Payments',
+  'Følg status og bokfør under Bankintegrasjon': 'Track status and post under Bank integration',
+  'Godkjenn lønn med BankID': 'Approve payroll with BankID',
+  'Godkjenn forskuddstrekk / utland med BankID': 'Approve withholding tax / cross-border with BankID',
+  'Godkjenn øvrige betalinger med BankID': 'Approve other payments with BankID',
+  'Godkjenn med BankID': 'Approve with BankID',
+  'Velg en aktiv tilkoblet bankkonto først.': 'Select an active connected bank account first.',
+  'Fyll inn manglende kontonummer eller IBAN før du oppretter betalingen.':
+    'Fill in the missing account number or IBAN before creating the payment.',
+  'Fyll inn betalingsmelding for hver faktura før du prøver igjen.':
+    'Enter a payment message for each invoice before trying again.',
+  'Mottakerkontoen godtok ikke KID. Du kan sende betalingen med vanlig betalingsmelding i stedet:':
+    'The recipient account rejected KID. You can send the payment with a regular payment message instead:',
+  'Opprett med betalingsmelding i stedet': 'Create with payment message instead',
+
+  // --- Shared live PSD2 cash visibility strings across /, /likviditet/, /avstemming/, /organisasjon/, /drift/ ---
+  'Bankkobling (PSD2)': 'Bank connection (PSD2)',
+  'Administrer bankkobling': 'Manage bank connection',
+  'Bankkobling →': 'Bank connection →',
+  'Ikke synkronisert ennå': 'Not synced yet',
+  Disponibelt: 'Available',
+  'Synkroniser bank': 'Sync bank',
+  'Synkroniserer …': 'Syncing …',
+  'Ingen sanntidssaldo i NOK fra bankkobling (PSD2) er tilgjengelig ennå. Prognosen starter fra bokført saldo i hovedboken.':
+    'No real-time NOK balance from bank connection (PSD2) is available yet. The forecast starts from the posted general ledger balance.',
+
+  // --- External AI data-training warning (shared across /organisasjon/, /godkjenning/, /oauth-godkjenn/) ---
+  'Viktig om personvern for eksterne KI-modeller':
+    'Important privacy notice for external AI models',
+  'De fleste KI-selskaper lagrer og trener på data du deler med dem, noe som kan gjøre opplysningene til offentlig kunnskap.':
+    'Most AI companies save and train on data you share with them, which can make that information public knowledge.',
+  'Våre egne innebygde KI-modeller lagrer eller trener aldri på dataene dine, men vi kan ikke love det samme for eksterne modeller du inviterer selv. Bruk skjer på eget ansvar.':
+    'Our own built-in AI models never save or train on your data, but we cannot promise the same for external models you invite yourself. Use at your own risk.',
+  'Greit, avbryt': 'Okay, cancel',
+  'Fortsett og ikke vis igjen': "Continue and don't show again",
+
+  // --- Shared PSD2 payment fee consent notices & entry gate (psd2_pay_flow.ts across /innkommende/, /leverandorfaktura/, /lonn/, /mva/, /meldinger/) ---
+  'Betaling via Myntos krever gebyravtale': 'Paying via Myntos requires a fee agreement',
+  'Å betale direkte gjennom Myntos koster et transaksjonsgebyr per gjennomført betaling. Du må først godta':
+    'Paying directly through Myntos carries a transaction fee per completed payment. You must first accept',
+  'gebyravtalen for bankbetalinger': 'the bank payment fee agreement',
+  'før du kan betale direkte fra Myntos.': 'before you can pay directly from Myntos.',
+  'Innenlands betaling (eks. mva)': 'Domestic payment (excl. VAT)',
+  'Innenlands lønn per ansatt (eks. mva)': 'Domestic payroll per employee (excl. VAT)',
+  Utenlandsbetaling: 'International payment',
+  'Bare selskapets eier kan godta gebyravtalen under Innstillinger -> Tilkoblinger -> Bankintegrasjon.':
+    'Only a company owner can accept the fee agreement under Settings -> Connections -> Bank integration.',
+  'Gå til gebyravtale': 'Go to fee agreement',
+  'Bekreft betaling via Myntos': 'Confirm payment via Myntos',
+  'Ikke vis denne igjen': "Don't show this again",
+  'Selskapets eier må godta prisene for bankbetalinger under Betalinger -> Bankkobling før utgående PSD2-betalinger kan opprettes.':
+    'A company owner must accept the bank payment fee terms under Payments -> Bank connection before outgoing PSD2 payments can be created.',
+  'Selskapets eier må godta prisene for bankbetalinger under Innstillinger -> Tilkoblinger -> Bankintegrasjon før utgående PSD2-betalinger kan opprettes.':
+    'A company owner must accept the bank payment fee terms under Settings -> Connections -> Bank integration before outgoing PSD2 payments can be created.',
+  'Selskapets eier må godta betalingsgebyrene før utgående betalinger kan opprettes.':
+    'A company owner must accept the payment fee terms before outgoing payments can be created.',
+  'Du må godta prisene for bankbetalinger før du kan opprette betalingen.':
+    'You must accept the bank payment fee terms before creating the payment.',
+
+  // --- Shared setup badge & bank integration navigation ---
+  Bankintegrasjon: 'Bank integration',
+  'Bankintegrasjon →': 'Bank integration →',
+  'Administrer bankintegrasjon': 'Manage bank integration',
+  'Se betalte planer →': 'View paid plans →',
+  '90 dager': '90 days',
+  'Brukes i stedet for melding': 'Used instead of message',
+  'Melding (hvis uten KID)': 'Message (if without KID)',
+  'Mottakers navn': 'Recipient name',
+  'Oppdater status': 'Refresh status',
+  'Synkroniser alle kontoer': 'Sync all accounts',
+  Betalinger: 'Payments',
+  'Oppsett for selskapet': 'Company setup',
+  'Se planer': 'View plans',
+  'Sett opp bankintegrasjon →': 'Set up bank integration →',
+  'Sjekk betalinger hos Skatteetaten': 'Check payments with Skatteetaten',
+  'Alle år': 'All years',
+
+  // --- Shared public/portal-only navigation & signed-in CTAs ---
+  'Ansattportal ↗': 'Employee portal ↗',
+  'Til Timelister ↗': 'To Timesheets ↗',
+  'Gå til oversikten': 'Go to overview',
+  'Til oversikten': 'To overview',
+  'Vis flere': 'Show more',
+
+  // --- Shared src/lib/*.ts helpers & multi-bundle dynamic script strings ---
+  'Laster hjelpeartikkel …': 'Loading help article …',
+  Hjelpeartikkel: 'Help article',
+  'Hvilken konto?': 'Which account?',
+  'Rollen din kan søke i Kontohjelp og hjelpeartikler, men ikke starte KI-chat.':
+    'Your role can search Account help and help articles, but cannot start an AI chat.',
+  'Svarer …': 'Answering …',
+  'Fikk ikke kontakt med Myntos KI akkurat nå.': 'Could not reach Myntos AI right now.',
+  'Myntos KI svarte ikke akkurat nå. Prøv igjen.':
+    'Myntos AI did not respond right now. Try again.',
+  'Ukekvoten i KI-planen er brukt opp.': 'The weekly quota in your AI plan has been used up.',
+  'Krever KI Pro eller KI Ekspert.': 'Requires AI Pro or AI Expert.',
+  'Vi fant ingen tekst i bildene. Skriv det inn selv.':
+    'We found no text in the images. Enter it manually.',
+  'Vi fant ingen tekst i bildet. Skriv det inn selv.':
+    'We found no text in the image. Enter it manually.',
+  'Teksten fra bildene er lagt inn, men ble for lang og er kuttet. Se over den før du sender.':
+    'The text from the images has been inserted, but was too long and has been truncated. Review it before sending.',
+  'Teksten fra bildet er lagt inn, men ble for lang og er kuttet. Se over den før du sender.':
+    'The text from the image has been inserted, but was too long and has been truncated. Review it before sending.',
+  'Teksten fra bildene er lagt inn. Se over den før du sender.':
+    'The text from the images has been inserted. Review it before sending.',
+  'Teksten fra bildet er lagt inn. Se over den før du sender.':
+    'The text from the image has been inserted. Review it before sending.',
+  'Vi fikk ikke lest bildet.': 'Could not read the image.',
+  Prosent: 'Percent',
+  Andel: 'Share',
+  'Ingen bilag': 'No vouchers',
+  '1 ubehandlet faktura i Mottatt': '1 unprocessed invoice in Received',
+  'Ikke lest ennå': 'Not read yet',
+  'Blir ikke gjort': 'Will not do',
+  'Krever handling': 'Action required',
+  'Du har godtatt informasjonskapsler for annonsemåling på offentlige sider og ved opprettelse av konto.':
+    'You have accepted cookies for ad measurement on public pages and when creating an account.',
+  'Du har avvist annonsekapsler. Myntos setter ingen annonsekapsler, og på offentlige sider sendes bare anonyme, kapselløse signaler i Google Consent Mode v2 (Advanced-modus).':
+    'You have declined advertising cookies. Myntos sets no advertising cookies, and on public pages only anonymous, cookieless signals are sent via Google Consent Mode v2 (Advanced mode).',
+  'Du har ikke tatt stilling til annonsekapsler ennå. Ingen annonsekapsler settes før du eventuelt trykker «Godta»; inntil da sendes bare anonyme, kapselløse signaler på offentlige sider.':
+    'You have not chosen your advertising cookie preference yet. No advertising cookies are set unless you click "Accept"; until then only anonymous, cookieless signals are sent on public pages.',
+  '1 tilkoblet bankkonto': '1 connected bank account',
+  'BankID QR-kode for godkjenning': 'BankID QR code for approval',
+  'QR-kode for tofaktorautentisering': 'QR code for two-factor authentication',
+  'Avvist av bank': 'Rejected by bank',
+  'Treff på faktura': 'Matched to invoice',
+  'Utgående / retur': 'Outgoing / return',
+  'Lønn og skattetrekk': 'Payroll and withholding tax',
+  'Skatt og MVA': 'Tax and VAT',
+  'Manuell betaling': 'Manual payment',
+  'Venter på signering': 'Awaiting signing',
+  'Du må godta prisene for bankbetalinger i «Priser og gebyravtale for bankbetalinger» før du kan sende utgående betalinger.':
+    'You must accept the bank payment pricing under "Pricing and fee agreement for bank payments" before sending outgoing payments.',
+  'Kryss av for at du inngår en bindende valutakursavtale (med kanselleringsgebyr ved avbrudd) før godkjenning.':
+    'Tick the box to confirm that you are entering a binding FX rate agreement (with a cancellation fee if aborted) before approving.',
+  'BankID-steget ble avbrutt eller avvist. Eventuelle ugodkjente betalinger eller påbegynte steg ligger fortsatt klare her i Myntos.':
+    'The BankID step was cancelled or declined. Any unapproved payments or started steps remain ready here in Myntos.',
+  'Ugyldig videresendingslenke fra serveren.': 'Invalid redirect URL from the server.',
+  '(fradrag)': '(deductible)',
+  Annet: 'Other',
+  ingen: 'none',
+  '(ingen)': '(none)',
+  'Før betaling': 'Record payment',
+  'OCR-avtale og KID i banken': 'OCR agreement and KID with your bank',
+  'KID-innstillinger': 'KID settings',
+  'Slik setter du opp OCR/KID i banken': 'How to set up OCR/KID with your bank',
+  'Slik setter du opp OCR/KID i banken →': 'How to set up OCR/KID with your bank →',
+  Innbetalinger: 'Incoming payments',
+
+  // --- Shared across /organisasjon/#tilpasning, /faktura/, /massefakturering/, /kontoplan/, and docs ---
+  'Innstillinger for selskapet → Tilpasning': 'Company settings → Customisation',
+  'Innstillinger for selskapet → Tilpasning → KI i Myntos':
+    'Company settings → Customisation → AI in Myntos',
+  'Innstillinger for selskapet → Tilkoblinger → E-faktura':
+    'Company settings → Connections → E-invoicing',
+  'Innstillinger for selskapet → Tilkoblinger → Tilkoblet e-post for KI':
+    'Company settings → Connections → Connected email for AI',
+  Fakturanummerering: 'Invoice numbering',
+  'Velg format for faktura- og kreditnotanummer. Allerede utstedte dokumenter endres ikke, og løpenummeret kan bare flyttes fremover (bokføringsforskriften § 5-1-3).':
+    'Choose the format for invoice and credit note numbers. Already-issued documents are not changed, and the sequence number can only move forward (Bookkeeping Regulations § 5-1-3).',
+  'Neste fakturanummer': 'Next invoice number',
+  'Forventet KID i dag': 'Expected KID today',
+  Nummerformat: 'Number format',
+  'Årstall og løpenummer': 'Year and sequence number',
+  'Nullstilles ved hvert årsskifte med årstall først.':
+    'Resets each calendar year with the year first.',
+  'Fortløpende nummer': 'Continuous sequence',
+  'Løper videre uten å nullstilles ved årsskifte.':
+    'Continues without resetting at the start of a new year.',
+  'Antall sifre': 'Number of digits',
+  Skilletegn: 'Separator',
+  'Bindestrek (2026-0001)': 'Hyphen (2026-0001)',
+  'Ingen skilletegn (20260001)': 'No separator (20260001)',
+  'Neste løpenummer': 'Next sequence number',
+  'Lagre fakturanummerering': 'Save invoice numbering',
+  'Utseende på faktura-PDF': 'Invoice PDF style',
+  'Vis eksempel': 'Show example',
+  'Se en ekte eksempelfaktura med selskapets opplysninger og logo.':
+    'Preview a real sample invoice with your company details and logo.',
+  'Velg standard utseende for nye fakturaer. Du kan fortsatt velge et annet utseende på enkeltfakturaer under Avansert, og allerede utstedte fakturaer beholder utseendet de ble utstedt med.':
+    'Choose the default style for new invoices. You can still pick a different style for individual invoices under Advanced, and already issued invoices keep the style they were issued with.',
+  'Ren og nøytral, slik Myntos er satt opp fra start.':
+    'Clean and neutral, as Myntos looks by default.',
+  Moderne: 'Modern',
+  'Nordisk grønntone, lys tabelltopp og betalingsboks.':
+    'Nordic green accent, tinted table header, and payment box.',
+  Klassisk: 'Classic',
+  'Seriffskrift (Times) og doble regnskapslinjer.':
+    'Serif typography (Times) and double accounting rules.',
+  Minimalistisk: 'Minimalist',
+  'Luftig oppsett med lette linjer og dempede ledetekster.':
+    'Airy layout with light hairlines and muted labels.',
+  Kontrast: 'Contrast',
+  'Mørk marineblå tabelltopp, tydelige rader og markert sum.':
+    'Deep navy table header, tinted rows, and bold total bar.',
+  'Automatisk purreplan': 'Automatic reminder schedule',
+  'Planen følger norske frister i inkassoforskriften §§ 1-2 og 1-3 og inkassoloven § 9: purregebyr tidligst 14 dager etter forfall og minst 14 dager mellom formell purring og inkassovarsel.':
+    'The schedule follows Norwegian statutory deadlines under Debt Collection Regulation §§ 1-2 and 1-3 and Debt Collection Act § 9: reminder fees no earlier than 14 days after the due date, and at least 14 days between a formal reminder and a debt collection notice.',
+  'Aktiver planlagt purreløp': 'Enable scheduled reminders',
+  'Betalingspåminnelse (dager etter forfall)': 'Payment reminder (days after due date)',
+  'Formell purring med gebyr (minst 14 dager)': 'Formal reminder with fee (at least 14 days)',
+  'Inkassovarsel (minst 14 dager etter purring)':
+    'Debt collection notice (at least 14 days after reminder)',
+  'Beregn lovbestemt forsinkelsesrente automatisk':
+    'Calculate statutory late payment interest automatically',
+  'Send varsler på e-post via EØS-post når aktivert':
+    'Send notices by email via EEA email when enabled',
+  'Lagre purreplan': 'Save reminder schedule',
+  'Ved årsslutt:': 'At year-end:',
+  'Slå på landbruk': 'Enable agriculture',
+  'Slå av landbruk': 'Disable agriculture',
+  'La næringskoden avgjøre': 'Let industry code decide',
+  Forrige: 'Previous',
+  'Egen opplasting': 'Direct upload',
+  Opplastet: 'Uploaded',
 };
 
 export const EN_COMMON: TranslationBundle = {

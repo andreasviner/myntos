@@ -105,6 +105,7 @@ def test_the_table_has_no_column_that_could_name_the_sender() -> None:
         "reply",
         "created_at",
         "changed_at",
+        "resolved_at",
     }
     assert not Feedback.__table__.foreign_keys
 
@@ -147,12 +148,90 @@ def test_optional_contact_email_is_stored_and_returned_to_sender_and_operator(
     assert "Contact:  Kari.Nordmann@example.no" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("bad_email", ["ikke-en-epost", "a@b", "kari@", f"{'a' * 250}@example.no"])
+@pytest.mark.parametrize(
+    "bad_email",
+    ["ikke-en-epost", "demo1©example.eu", "a@b", "kari@", f"{'a' * 250}@example.no"],
+)
 def test_an_invalid_contact_email_is_refused(client: TestClient, bad_email: str) -> None:
     refused = _send(client, contact_email=bad_email)
 
     assert refused.status_code == 422, refused.text
     assert refused.json()["code"] == "invalid_feedback"
+    assert "e-postadresse" in refused.json()["detail"].lower()
+
+
+def test_invalid_feedback_errors_keep_their_exact_reason_in_english(client: TestClient) -> None:
+    """Every 422 invalid_feedback cause must translate accurately in English.
+
+    Previously, ``_BY_CODE_EN["invalid_feedback"]`` mapped every unrecognized
+    feedback validation error (including an invalid ``contact_email`` or an
+    over-long text) to ``"Please enter a valid feedback message (minimum length
+    required)."``.
+    """
+    en_headers = {"Accept-Language": "en-US,en;q=0.9"}
+
+    bad_email = write(
+        client,
+        "POST",
+        URL,
+        json={**BUG, "contact_email": "demo1©example.eu"},
+        headers=en_headers,
+    )
+    assert bad_email.status_code == 422
+    assert bad_email.json()["code"] == "invalid_feedback"
+    assert bad_email.json()["detail"] == "Enter a valid email address, or leave the field blank."
+
+    long_email = write(
+        client,
+        "POST",
+        URL,
+        json={**BUG, "contact_email": f"{'a' * 250}@example.no"},
+        headers=en_headers,
+    )
+    assert long_email.status_code == 422
+    assert long_email.json()["detail"] == "The email address can be at most 254 characters."
+
+    short_text = write(client, "POST", URL, json={**BUG, "text": "short"}, headers=en_headers)
+    assert short_text.status_code == 422
+    assert short_text.json()["detail"] == (
+        "Write a bit more, at least 10 characters, so we understand what it is about."
+    )
+
+    long_text = write(client, "POST", URL, json={**BUG, "text": "x" * 5001}, headers=en_headers)
+    assert long_text.status_code == 422
+    assert long_text.json()["detail"] == (
+        "The text can be at most 5000 characters. Split it up, or put the most important "
+        "part first."
+    )
+
+    long_page = write(
+        client, "POST", URL, json={**BUG, "page": "/" + "a" * 300}, headers=en_headers
+    )
+    assert long_page.status_code == 422
+    assert long_page.json()["detail"] == "The page can be at most 300 characters."
+
+    long_agent = write(
+        client,
+        "POST",
+        URL,
+        json={**BUG, "source": "agent", "agent_name": "a" * 81},
+        headers=en_headers,
+    )
+    assert long_agent.status_code == 422
+    assert long_agent.json()["detail"] == "The agent name can be at most 80 characters."
+
+    # Explicit Norwegian header keeps Norwegian detail even alongside other languages.
+    nb_bad_email = write(
+        client,
+        "POST",
+        URL,
+        json={**BUG, "contact_email": "demo1©example.eu"},
+        headers={"Accept-Language": "nb"},
+    )
+    assert nb_bad_email.status_code == 422
+    assert nb_bad_email.json()["detail"] == (
+        "Skriv en gyldig e-postadresse, eller la feltet stå tomt."
+    )
 
 
 def test_an_agent_says_so_and_a_person_cannot_claim_a_program_name(
@@ -285,6 +364,76 @@ def test_the_reply_and_the_status_reach_the_sender(client: TestClient, operator:
     assert item["reply"] == "Takk, rettet i dag."
     assert item["status"] == "done"
     assert item["changed_at"] is not None
+    assert item["resolved_at"] is not None
+
+
+def test_resolved_at_is_logged_on_done_preserved_on_reply_and_cleared_on_reopen(
+    client: TestClient, database_url: str
+) -> None:
+    """``resolved_at`` tracks when a bug report is solved, independent of later replies."""
+    from datetime import UTC, datetime
+
+    from myntos.core.clock import as_utc
+    from myntos.domain.feedback import service as fb_service
+    from myntos.domain.feedback.models import FeedbackStatus
+
+    reference = _send(client).json()["reference"]
+    initial = client.get(f"{URL}/{reference}").json()
+    assert initial["resolved_at"] is None
+
+    t_read = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+    t_done = datetime(2026, 12, 12, 12, 30, tzinfo=UTC)
+    t_reply = datetime(2026, 12, 12, 14, 0, tzinfo=UTC)
+    t_dup_done = datetime(2026, 12, 12, 15, 0, tzinfo=UTC)
+    t_reopen = datetime(2026, 12, 12, 16, 0, tzinfo=UTC)
+    t_done_again = datetime(2026, 12, 12, 18, 0, tzinfo=UTC)
+
+    # Use domain service directly with deterministic timestamps.
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    async def _step(fn: Any) -> Feedback:
+        engine = create_async_engine(database_url)
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+                row = await fb_service.get(db, 1)
+                fn(row)
+                await db.commit()
+                return row
+        finally:
+            await engine.dispose()
+
+    row = asyncio.run(_step(lambda r: fb_service.set_status(r, FeedbackStatus.READ, now=t_read)))
+    assert row.resolved_at is None
+    assert row.changed_at is not None and as_utc(row.changed_at) == t_read
+
+    row = asyncio.run(_step(lambda r: fb_service.set_status(r, FeedbackStatus.DONE, now=t_done)))
+    assert row.resolved_at is not None and as_utc(row.resolved_at) == t_done
+    assert row.changed_at is not None and as_utc(row.changed_at) == t_done
+
+    # Adding a reply after closing updates changed_at but keeps the original resolved_at.
+    row = asyncio.run(_step(lambda r: fb_service.set_reply(r, "Rettet i produksjon.", now=t_reply)))
+    assert row.resolved_at is not None and as_utc(row.resolved_at) == t_done
+    assert row.changed_at is not None and as_utc(row.changed_at) == t_reply
+
+    # Marking done a second time preserves the original resolved_at.
+    row = asyncio.run(
+        _step(lambda r: fb_service.set_status(r, FeedbackStatus.DONE, now=t_dup_done))
+    )
+    assert row.resolved_at is not None and as_utc(row.resolved_at) == t_done
+
+    # Reopening (or declining) clears resolved_at; closing again logs the new timestamp.
+    row = asyncio.run(
+        _step(lambda r: fb_service.set_status(r, FeedbackStatus.PLANNED, now=t_reopen))
+    )
+    assert row.resolved_at is None
+
+    row = asyncio.run(
+        _step(lambda r: fb_service.set_status(r, FeedbackStatus.DONE, now=t_done_again))
+    )
+    assert row.resolved_at is not None and as_utc(row.resolved_at) == t_done_again
+    assert client.get(f"{URL}/{reference}").json()["resolved_at"] == "2026-12-12T18:00:00Z"
 
 
 def test_reply_emails_contact_address_without_echoing_submission_text(
@@ -317,15 +466,69 @@ def test_reply_emails_contact_address_without_echoing_submission_text(
     # inline brand logo, and NEVER the sender's raw submission text.
     sent = mailer.only
     assert sent.to == "sender@example.no"
+    assert sent.from_address == "kontakt@myntos.no"
     assert sent.reply_to == "kontakt@myntos.no"
+    assert "Takk for tilbakemeldingen din" in sent.subject
     assert "#1" in sent.subject
     assert "Fikset og lagt ut i dag." in sent.text
     assert sent.html is not None and "Fikset og lagt ut i dag." in sent.html
+    assert "https://no.trustpilot.com/review/myntos.no" in sent.text
+    assert 'href="https://no.trustpilot.com/review/myntos.no"' in sent.html
     assert len(sent.images) == 1
     assert "910000004" not in sent.text
     assert "Hemmelig" not in sent.text
     assert "910000004" not in sent.html
     assert "Hemmelig" not in sent.html
+
+
+def test_feedback_reply_trustpilot_link_follows_brand_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Custom brands omit Myntos's Trustpilot link unless they set their own."""
+    from myntos import ext
+    from myntos.domain.feedback.mail import feedback_reply
+    from myntos.domain.feedback.models import FeedbackKind
+
+    default_mail = feedback_reply(
+        to="kari@example.no",
+        number=7,
+        kind=FeedbackKind.IMPROVEMENT,
+        reply="Takk for forslaget!",
+    )
+    assert "https://no.trustpilot.com/review/myntos.no" in default_mail.text
+    assert default_mail.html is not None
+    assert 'href="https://no.trustpilot.com/review/myntos.no"' in default_mail.html
+
+    no_review_brand = ext.BrandConfig(name="Nordbok", contact_email="kontakt@nordbok.no")
+    monkeypatch.setattr(ext, "brand", lambda: no_review_brand)
+    quiet_mail = feedback_reply(
+        to="kari@example.no",
+        number=8,
+        kind=FeedbackKind.BUG,
+        reply="Rettet i dag.",
+    )
+    assert "Trustpilot" not in quiet_mail.text
+    assert quiet_mail.html is not None and "Trustpilot" not in quiet_mail.html
+    assert "\n\n\n" not in quiet_mail.text
+
+    custom_review_brand = ext.BrandConfig(
+        name="Nordbok",
+        contact_email="kontakt@nordbok.no",
+        trustpilot_url="https://no.trustpilot.com/review/nordbok.no",
+    )
+    monkeypatch.setattr(ext, "brand", lambda: custom_review_brand)
+    custom_mail = feedback_reply(
+        to="kari@example.no",
+        number=9,
+        kind=FeedbackKind.REQUEST,
+        reply="Lagt til!",
+    )
+    assert "https://no.trustpilot.com/review/nordbok.no" in custom_mail.text
+    assert "Nordbok på Trustpilot" in custom_mail.text
+    assert custom_mail.html is not None
+    assert 'href="https://no.trustpilot.com/review/nordbok.no"' in custom_mail.html
+    assert "myntos.no" not in custom_mail.text
+    assert "myntos.no" not in custom_mail.html
 
 
 def test_reply_skips_email_when_no_mail_flag_or_anonymous_or_mail_failure_keeps_reply(

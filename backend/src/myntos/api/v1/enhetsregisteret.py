@@ -11,10 +11,11 @@ stays the one deciding what actually gets saved.
 
 from dataclasses import asdict
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
 from myntos.api.deps import KEY_READ, CurrentUser
+from myntos.domain.ledger.errors import InvalidOrgnrError
 from myntos.domain.ledger.orgnr import validate_orgnr
 from myntos.integrations import brreg
 
@@ -103,6 +104,50 @@ class RoleResponse(BaseModel):
     # and regnskapsfører.
     orgnr: str | None
     elected_by: str | None
+
+
+@router.get("/enhetsregisteret", openapi_extra=KEY_READ)
+async def search_units(
+    _user: CurrentUser,
+    q: str = Query(
+        ...,
+        min_length=2,
+        max_length=180,
+        description="Company name fragment or 9-digit Norwegian organisasjonsnummer to search for.",
+    ),
+    limit: int = Query(
+        default=8,
+        ge=1,
+        le=20,
+        description="Maximum number of matching companies to return (1 to 20).",
+    ),
+) -> list[RegisteredUnitResponse]:
+    """Search Norwegian registered businesses in Enhetsregisteret by name or orgnr.
+
+    Read-only typeahead over Brønnøysundregistrene (the Norwegian Central
+    Coordinating Register for Legal Entities). Returns legal entities
+    (hovedenheter) matching ``q`` with their registered organisasjonsnummer,
+    business address, postal code, city and VAT status so an invoice or
+    customer form can fill them in without manual typing.
+
+    When ``q`` consists of nine ASCII digits (with optional spaces), the
+    endpoint performs a direct lookup on that organisasjonsnummer and returns
+    a single-element list (or ``[]`` if the check digit is wrong, the number is
+    unknown or the unit was deleted). Returns 502 ``register_unavailable`` if
+    Brønnøysundregistrene cannot be reached.
+    """
+    query = q.strip()
+    if len(query) < 2:
+        return []
+    compact = query.replace(" ", "")
+    if len(compact) == 9 and compact.isascii() and compact.isdigit():
+        try:
+            unit = await brreg.lookup_unit(validate_orgnr(compact))
+        except (InvalidOrgnrError, brreg.UnitNotFoundError, brreg.UnitDeletedError):
+            return []
+        return [RegisteredUnitResponse(**asdict(unit))]
+    units = await brreg.search_by_name(query, limit=limit)
+    return [RegisteredUnitResponse(**asdict(unit)) for unit in units[:limit]]
 
 
 @router.get("/enhetsregisteret/{orgnr}", openapi_extra=KEY_READ)

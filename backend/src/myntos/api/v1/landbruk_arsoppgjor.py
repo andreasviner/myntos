@@ -59,18 +59,23 @@ class FindingResponse(BaseModel):
 
 
 def _findings(findings: list[Finding]) -> list[FindingResponse]:
+    from myntos.core.error_messages_en import localize_text
+
     return [
-        FindingResponse(severity=f.severity.value, code=f.code, message=f.message) for f in findings
+        FindingResponse(severity=f.severity.value, code=f.code, message=localize_text(f.message))
+        for f in findings
     ]
 
 
 def _refused(detail: str, code: str, findings: list[Finding]) -> JSONResponse:
     # Answered here rather than raised, as the opening balance does: what the
     # person needs is the whole list, not the first item of it.
+    from myntos.api.errors import localized_error_detail
+
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
-            "detail": detail,
+            "detail": localized_error_detail(code, detail),
             "code": code,
             "findings": [f.model_dump() for f in _findings(findings)],
         },

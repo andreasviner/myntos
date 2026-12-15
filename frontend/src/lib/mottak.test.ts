@@ -49,6 +49,7 @@ function makeEhf(id: number, receivedAt: string): IncomingEhfSummary {
 function makeMail(id: number, receivedAt: string): IncomingMailSummary {
   return {
     id,
+    source_kind: 'epost',
     sender_email: 'faktura@leverandor.no',
     sender_name: 'Leverandør Faktura',
     envelope_from: 'faktura@leverandor.no',
@@ -63,6 +64,12 @@ function makeMail(id: number, receivedAt: string): IncomingMailSummary {
     filename: `faktura-${id}.pdf`,
     content_type: 'application/pdf',
     byte_size: 20480,
+    hint_gross_amount: null,
+    hint_date: null,
+    hint_vendor: null,
+    hint_invoice_number: null,
+    hint_kid: null,
+    hint_is_credit_note: false,
     status: 'ny',
     voucher_id: null,
     supplier_invoice_id: null,
@@ -88,6 +95,11 @@ describe('mottak helpers', () => {
   });
 
   it('maps sender trust levels and auth checks cleanly', () => {
+    expect(trustBadge('egen_opplasting')).toEqual({
+      label: 'Egen opplasting',
+      shortLabel: 'Egen opplasting',
+      tone: 'ok',
+    });
     expect(trustBadge('egen_bruker').tone).toBe('ok');
     expect(trustBadge('godkjent').label).toBe('Godkjent avsender');
     expect(trustBadge('ukjent').tone).toBe('warn');

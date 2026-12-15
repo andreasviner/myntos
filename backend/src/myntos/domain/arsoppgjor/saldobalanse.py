@@ -107,12 +107,18 @@ def parse_amount(raw: str) -> Decimal:
         value = Decimal(text)
     except InvalidOperation as error:  # pragma: no cover - the regex rules it out
         raise ValueError(f"kan ikke lese {raw!r}") from error
+    if not value.is_finite() or abs(value.adjusted()) > 15:
+        raise ValueError(f"beløpet er utenfor gyldig område: {raw!r}")
     return -value if negative else value
 
 
 def _decode(content: bytes) -> str:
     if len(content) > MAX_BYTES:
         raise InvalidSaldobalanseError("filen er for stor til å være en saldobalanse")
+    if b"\x00" in content:
+        raise InvalidSaldobalanseError(
+            "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
     # UTF-8 (with or without the BOM Excel writes) first; then Windows-1252,
     # which is what older Norwegian systems still export, and which decodes any
     # byte sequence, so it has to be last.
@@ -302,7 +308,12 @@ def _extract_rows(content: bytes) -> list[list[str]]:
 
     text = _decode(content)
     reader = csv.reader(io.StringIO(text), delimiter=_dialect(text))
-    return [row for row in reader if any(cell.strip() for cell in row)]
+    try:
+        return [row for row in reader if any(cell.strip() for cell in row)]
+    except csv.Error as error:
+        raise InvalidSaldobalanseError(
+            "CSV-filen er skadet eller har ugyldige anførselstegn"
+        ) from error
 
 
 def parse(content: bytes) -> list[SaldoRow]:
@@ -350,16 +361,22 @@ def parse(content: bytes) -> list[SaldoRow]:
             raise InvalidSaldobalanseError(
                 f"linje {line_no} (konto {number}): beløpet kan ikke leses ({error})"
             ) from error
+        if not signed.is_finite() or abs(signed.adjusted()) > 15:
+            raise InvalidSaldobalanseError(
+                f"linje {line_no} (konto {number}): beløpet er utenfor gyldig område"
+            )
+        try:
+            quantized = signed.quantize(Decimal("0.01"))
+        except InvalidOperation as error:
+            raise InvalidSaldobalanseError(
+                f"linje {line_no} (konto {number}): beløpet kan ikke leses"
+            ) from error
         exponent = signed.as_tuple().exponent
-        if (
-            isinstance(exponent, int)
-            and exponent < -2
-            and signed != signed.quantize(Decimal("0.01"))
-        ):
+        if isinstance(exponent, int) and exponent < -2 and signed != quantized:
             raise InvalidSaldobalanseError(
                 f"linje {line_no} (konto {number}): beløpet har brøkdeler av et øre"
             )
-        signed = signed.quantize(Decimal("0.01"))
+        signed = quantized
         if signed == ZERO:
             continue
         base_name = cell(row, name_col) or rest.strip() or None

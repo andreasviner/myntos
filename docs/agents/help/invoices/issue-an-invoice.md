@@ -39,7 +39,11 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
   issue invoices, recurring invoices, mass invoices, reminders, and credit notes
   with KID, PDF download, and shareable invoice links without setting up EHF.
   VAT is strictly 0 % (`tax_code` `"0"`), and the invoice PDF omits `Org.nr.`
-  and `MVA` while showing the seller's name and address.
+  and `MVA` while showing the seller's name and address. A fødselsnummer
+  (personnummer) is not required on the invoice and Myntos never prints one.
+  A business customer billed for work may ask for it separately, to report
+  the payment in its a-melding; the person gives it to them directly, not on
+  the invoice.
 - A kontonummer on the company. Without one, the page says so at the top and
   no invoice can be issued:
   [Add a bank account](https://myntos.no/llms/help/company-and-access/add-a-bank-account.md).
@@ -48,27 +52,46 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
 
 ## Steps
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`). The form
-   «Ny faktura» fills the width of the page, and the list «Fakturaer» is
-   below it.
-2. If the customer sent their invoice details by e-mail, paste it into «Lim
-   inn fakturaopplysningene fra kunden, eller beskriv salget» at the top of the
-   form and press «Fyll ut fakturaen»; KI fills in the buyer and the rest, and
-   marks what it filled in «KI»:
-   [Let KI fill in the invoice from the customer's e-mail](https://myntos.no/llms/help/invoices/fill-in-an-invoice-with-ki.md).
-   Then check each step below as usual.
-3. Under «Kjøper», pick the customer in «Kunde», or leave it at «Skriv inn
-   kjøperen selv» and fill in «Organisasjonsnummer», «Navn», «Adresse»,
-   «Postnummer» and «Poststed». Untick «Kjøperen er bokføringspliktig
-   (næringsdrivende)» if the buyer is a private person.
-4. Under «Levering og betaling», check «Fakturadato» (today is filled in; during
-   the first 15 Norwegian business days of a month, «Bruk … (siste dag i
-   forrige måned)» lets you pick the last day of the preceding month),
-   «Leveringsdato» (today is filled in), «Forfallsdato» (14 days ahead is filled
-   company's own town is filled in). Fill in «Deres referanse» if the customer
-   gave one; public sector customers require it. Here you can also choose
-   «Språk på faktura-PDF» («Norsk (bokmål)» or «Engelsk (English)») and add a
-   document-wide «Fakturarabatt» (either «Prosent (%)» or «Beløp eks. mva (kr)»).
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`). The first tab
+   «Ny faktura» is open by default; the existing list lives under the
+   «Fakturaer» tab beside it.
+2. Start with **«Fyll ut med KI»** (open by default at the top when KI is
+   enabled, with the form fields hidden underneath until KI finishes or you
+   choose manual entry):
+   - Paste the customer's e-mail or describe the sale, then press **«Fyll ut
+     fakturaen»** (or Ctrl+Enter / Cmd+Enter). Once KI finishes, the full
+     invoice form appears below with buyer, dates, reference, and lines filled
+     in and marked «KI»:
+     [Let KI fill in the invoice from the customer's e-mail](https://myntos.no/llms/help/invoices/fill-in-an-invoice-with-ki.md).
+   - Or click **«Fyll inn detaljer manuelt»** underneath to show the empty
+     invoice form immediately and fill it in by hand (when KI is switched off
+     for the company, the form is shown directly).
+3. Under **«Kjøper»**, search for a saved customer or any Norwegian business
+   in Enhetsregisteret by name or 9-digit organisation number, or press
+   **«Skriv selv»** to enter the buyer manually. Once selected, the buyer
+   appears as a compact address pill showing company name, organisation number,
+   address, postal code and country, with a green checkmark when complete, a
+   **«Lagre som kunde»** checkbox for new buyers, and **«Endre»** / **«Bytt»**
+   buttons.
+4. Check the compact row for **«Fakturadato»** (today is filled in; during the
+   first 15 Norwegian business days of a month, «Bruk … (siste dag i forrige
+   måned)» lets you pick the last day of the preceding month),
+   **«Leveringsdato»**, **«Forfallsdato»** (14 days ahead by default), and
+   **«Deres referanse»** (required for public sector customers or customers
+   marked as requiring a reference).
+5. Optional disclosures below the date row:
+   - Expand **«Fritekst på fakturaen»** to add a message, work log, or
+     multi-line specification.
+   - Expand **«Avansert»** for **«Leveringssted»** (prefilled with the
+     company's town), **«Bestillingsnummer (PO)»**, **«Språk på faktura-PDF»**
+     («Norsk (bokmål)» or «Engelsk (English)»), **«Valuta»**,
+     **«Fakturarabatt»**, **«Kjøperen er bokføringspliktig (næringsdrivende)»**,
+     **«Omvendt avgiftsplikt (kjøper beregner mva)»**, **«Bruk KID på
+     fakturaen»**, **«Utseende på faktura-PDF»** («Standard», «Moderne»,
+     «Klassisk», «Minimalistisk», or «Kontrast», with «Lagre som standard» to
+     set the company default), and **«Firmalogo på PDF»** (collapsed by default,
+     to upload, replace, or remove the logo and pick its header layout).
+     Non-default choices also show as chips on the collapsed «Avansert» bar.
 5. Under «Linjer», describe each thing sold, one row per line under the
    headings «Beskrivelse», «Antall», «Enhet», «Pris», «Mva» and «Rabatt %»:
    what it is («Hva er solgt?»), how many, the unit, the price **without
@@ -83,14 +106,18 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
    JPEG, CSV, XLSX, or ODS; up to 10 MB per file, max 10 files, and 15 MB total
    for EHF). Files attached before issuing are embedded directly in the EHF file
    and sent over Peppol to the customer.
-7. Press «Se over fakturaen». The draft is saved and the review opens. It
-   shows what the customer will receive («Kjøper», «Levert», «Forfall», «Å
-   betale», «Betales til», «KID», any «Vedlegg» included in the EHF, and the
-   rest) and anything still missing.
-   Beside it (below it on a narrow screen) the draft is shown as a PDF, exactly
-   as it will look, marked as a draft, with no download needed. «Last ned
-   utkastet som PDF» saves the same file. On a phone that cannot show a PDF
-   inside the page, that link is the way to see it.
+7. Press «Se over fakturaen». The draft is saved and opens in a fullscreen PDF
+   review showing the draft invoice exactly as the customer will receive it,
+   marked with `utkast` (`draft` in English) where issue-time fields such as the
+   invoice number and automatic KID will be placed.
+   - All summary details («Kjøper», «Levert», «Forfall», «Å betale», «Betales
+     til», «KID», «Utseende på PDF», any «Vedlegg» included in the EHF, and
+     compliance notes) stay folded away by default so the PDF fills the screen.
+     Press **«Vis detaljer»** in the top bar to open the side panel (and
+     **«Skjul detaljer»** to fold it back). If anything blocks issuing, or on a
+     phone browser that cannot display a PDF inside the page, the details panel
+     opens automatically.
+   - **«Last ned PDF»** in the top bar saves the same draft PDF file.
 8. If it says «… ting må rettes først», press «Tilbake og endre», fix what is
    listed, and press «Se over fakturaen» again:
    [Fix an invoice that cannot be issued](https://myntos.no/llms/help/invoices/fix-an-invoice-that-cannot-be-issued.md).

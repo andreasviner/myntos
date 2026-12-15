@@ -209,11 +209,24 @@ UI requirement: the user must see the full aggregated melding (all lines +
   with `organization:manage`. Deadlines follow skatteforvaltningsforskriften
   § 8-3-1, moved off weekends but **not** off public holidays, so the date shown
   is never later than the real one.
-- **Check, then file the same bytes.** `POST …/termin/kontroll` validates and
-  stores an `mva_filing` row with the exact XML and a hash of the lines.
-  `POST …/innsendinger/{id}/send` refuses unless the person confirms the
-  checked figure exactly, the check did not block, and the ledger still hashes
-  the same (`melding_changed`, 409, otherwise). The XML sent is the stored one.
+- **Check, then file the same bytes (two-step or conditional one-click).**
+  - Two-step: `POST …/termin/kontroll` validates and stores an `mva_filing` row
+    with the exact XML and a hash of the lines. `POST …/innsendinger/{id}/send`
+    refuses unless the person confirms the checked figure exactly, the check did
+    not block, and the ledger still hashes the same (`melding_changed`, 409,
+    otherwise). The XML sent is the stored one.
+  - Conditional one-click (`POST …/termin/send`, `bekreftet: true`, optional
+    `fastsatt_merverdiavgift` guard against concurrent postings): validates with
+    Skatteetaten, commits the `mva_filing` row before touching Altinn 3 (so any
+    later Altinn outage still leaves the validated row saved for retry via
+    `POST …/innsendinger/{id}/send`), stops on blocking verdicts
+    (`status="avvist"`), pauses on warnings or any non-blocking findings
+    (`status="validert"` so the user can review findings, add a `merknad`, or
+    explicitly confirm via `POST …/innsendinger/{id}/send`), and immediately
+    submits through Altinn 3 (shared `_submit_validated_filing` helper) only
+    when Skatteetaten returns `ingen avvik` with zero findings. Both paths
+    require personal ID-porten (`purpose="mva"`) and hold agent keys via
+    `key_send`.
 - **Failure halfway is recorded**, not rolled back: a 502 *returned* with the
   filing marked `feilet`, the Altinn instance id kept, because the instance may
   now exist and someone has to be able to find it.
@@ -460,6 +473,24 @@ amount, the imported settlement voucher it came from).
   proposal is never recorded on its own.
 - The comparison: Myntos's figure minus the recorded amount; under a krone is
   agreement, since Tripletex rounds the settlement to kroner (øre on 7740).
+- **One-click whole-year marking (built 2026-12-13):** `POST …/mva/aar/annet-program`
+  (`key_write`, `ledger:write`) marks every applicable ended, unclosed period in
+  `aar` as `annet_program` in one call, automatically linking matched
+  `elsewhere_proposal` settlement vouchers and omitting `amount` on periods
+  without a proposal so no bogus unpaid amount is created. Idempotent on
+  already-closed periods (`skipped_count`); refuses `book_settlement: true` on a
+  closed year (`409 closed_financial_year`) and years with no ended periods
+  (`409 period_not_over`).
+- **Closed-year and `2740` clarity on `/mva/` (built 2026-12-13):**
+  `GET …/mva` and `GET …/mva/termin` now carry `year_closed`, `year_closed_at`,
+  and `settlement_account_balance` (cumulative posted balance on `2740`). On a
+  closed year `/mva/` shows an informational banner explaining that historical
+  status badges do not affect posted accounts or balances, softens `annet_program`
+  discrepancies from red «Avvik mot Myntos» to amber «Historisk avvik», hides
+  «Før betalingen» on `annet_program` rows when the year is closed or `2740` is
+  already settled at `0.00`, and suppresses `book_settlement` by default.
+  `service.payments()` also aggregates `2740` lines per voucher (`GROUP BY
+  transaction`) so multi-line imported payment vouchers match as one net payment.
 - **Asked on the import too** (2026-10-15): the finished import on
   `/tidligere-program/` lists every term of the imported years that is over
   and neither filed nor marked, the proposed ones ticked, and marks the ticked

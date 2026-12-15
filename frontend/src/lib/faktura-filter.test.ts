@@ -15,8 +15,10 @@ import {
   filterInvoices,
   hasActiveFilters,
   isCreditedDocument,
+  loadSavedFakturaListState,
   matchesSearchQuery,
   nextSortState,
+  saveFakturaListState,
   shouldExcludeCredited,
   sortInvoices,
   statusSortRank,
@@ -431,5 +433,67 @@ describe('faktura-filter', () => {
     expect(statusSortRank(rows[2])).toBeLessThan(statusSortRank(rows[3]));
     expect(statusSortRank(rows[3])).toBeLessThan(statusSortRank(rows[0]));
     expect(statusSortRank(rows[0])).toBeLessThan(statusSortRank(rows[4]));
+  });
+
+  it('persists and restores filters and sort per company while keeping search transient', () => {
+    const store = new Map<string, string>();
+    const memStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    };
+
+    saveFakturaListState(
+      7,
+      {
+        status: 'ubetalt',
+        type: 'faktura',
+        year: '2026',
+        search: 'Fjordbygg',
+        hideCredited: true,
+      },
+      { column: 'amount', direction: 'asc' },
+      memStorage,
+    );
+
+    // Restored for company 7 without the transient search query.
+    expect(loadSavedFakturaListState(7, memStorage)).toEqual({
+      filter: {
+        status: 'ubetalt',
+        type: 'faktura',
+        year: '2026',
+        search: '',
+        hideCredited: true,
+      },
+      sort: { column: 'amount', direction: 'asc' },
+    });
+
+    // Company 8 remains completely isolated.
+    expect(loadSavedFakturaListState(8, memStorage)).toEqual({
+      filter: DEFAULT_FAKTURA_FILTER,
+      sort: DEFAULT_FAKTURA_SORT,
+    });
+
+    // Resetting back to defaults removes the storage entry cleanly.
+    saveFakturaListState(7, DEFAULT_FAKTURA_FILTER, DEFAULT_FAKTURA_SORT, memStorage);
+    expect(store.size).toBe(0);
+
+    // Corrupt JSON and contradictory saved values fall back safely.
+    store.set('myntos.faktura-list-state.v1:9', '{not-json');
+    expect(loadSavedFakturaListState(9, memStorage)).toEqual({
+      filter: DEFAULT_FAKTURA_FILTER,
+      sort: DEFAULT_FAKTURA_SORT,
+    });
+    store.set(
+      'myntos.faktura-list-state.v1:9',
+      JSON.stringify({ status: 'kreditert', hideCredited: true, year: 'bad' }),
+    );
+    expect(loadSavedFakturaListState(9, memStorage).filter).toEqual({
+      status: 'kreditert',
+      type: 'alle',
+      year: '',
+      search: '',
+      hideCredited: false,
+    });
   });
 });

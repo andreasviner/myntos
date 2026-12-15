@@ -1,0 +1,866 @@
+---
+import Mascot from '../../components/Mascot.astro';
+import { kalkulatorer, SJEKKET, type KalkulatorDef } from '../../data/kalkulatorer';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { AGA_ZONES_2026 } from '../../lib/kalkulator';
+
+export function getStaticPaths() {
+  return kalkulatorer.map((k) => ({ params: { slug: k.slug }, props: { k } }));
+}
+
+interface Props {
+  k: KalkulatorDef;
+}
+
+const { k } = Astro.props;
+const andre = kalkulatorer.filter((other) => other.slug !== k.slug);
+const url = `https://myntos.no/kalkulator/${k.slug}/`;
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Kalkulatorer', item: 'https://myntos.no/kalkulator/' },
+      { '@type': 'ListItem', position: 3, name: k.navn, item: url },
+    ],
+  },
+  {
+    '@type': 'WebApplication',
+    '@id': `${url}#app`,
+    name: k.kortTittel,
+    url,
+    description: k.beskrivelse,
+    applicationCategory: 'FinanceApplication',
+    operatingSystem: 'Web',
+    inLanguage: 'nb-NO',
+    isAccessibleForFree: true,
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'NOK' },
+    provider: { '@id': 'https://myntos.no/#organization' },
+  },
+  {
+    '@type': 'FAQPage',
+    '@id': `${url}#faq`,
+    inLanguage: 'nb-NO',
+    mainEntity: k.sporsmal.map((item) => ({
+      '@type': 'Question',
+      name: item.q,
+      acceptedAnswer: { '@type': 'Answer', text: item.a },
+    })),
+  },
+];
+---
+
+<BaseLayout
+  title={k.tittel}
+  description={k.beskrivelse}
+  width="wide"
+  schema={schema}
+  dateModified={SJEKKET}
+>
+  <nav class="crumbs" aria-label="Brødsmuler">
+    <a href="/" data-auth-only="ut">Myntos</a>
+    <a href="/?forside=1" data-auth-only="inn">Myntos</a>
+    <span aria-hidden="true">/</span>
+    <a href="/kalkulator/">Kalkulatorer</a>
+    <span aria-hidden="true">/</span>
+    <span>{k.navn}</span>
+  </nav>
+
+  <div class="head page-banner">
+    <div class="page-banner-copy">
+      <p class="pill">{k.merkelapp} · 2026-satser</p>
+      <h1>{k.kortTittel}</h1>
+      <p class="lead">{k.ingress}</p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="skatt" width={140} />
+    </div>
+  </div>
+
+  <div class="calc-shell card" data-calculator={k.slug}>
+    {k.slug === 'mva' && (
+      <div class="calc-grid">
+        <div class="calc-inputs">
+          <div class="field">
+            <label for="mva-amount">Beløp (kr)</label>
+            <input id="mva-amount" type="number" inputmode="decimal" min="0" step="0.01" value="1000" />
+          </div>
+          <div class="field">
+            <label for="mva-direction">Beregningsretning</label>
+            <select id="mva-direction">
+              <option value="add">Legg til mva (eks. → inkl.)</option>
+              <option value="remove">Trekk ut mva (inkl. → eks.)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="mva-rate">Mva-sats</label>
+            <select id="mva-rate">
+              <option value="25">25 % – Alminnelig sats</option>
+              <option value="15">15 % – Mat og drikke</option>
+              <option value="12">12 % – Persontransport, overnatting og kino</option>
+              <option value="0">0 % – Fritatt eller unntatt mva</option>
+            </select>
+          </div>
+        </div>
+        <div class="calc-output" aria-live="polite">
+          <p class="calc-output-label">Resultat</p>
+          <p class="calc-primary-value" data-out="mva-gross">1 250,00 kr</p>
+          <p class="calc-primary-sub" data-out="mva-primary-caption">Beløp inkl. 25 % mva</p>
+          <dl class="calc-breakdown">
+            <div>
+              <dt>Beløp eks. mva</dt>
+              <dd data-out="mva-net">1 000,00 kr</dd>
+            </div>
+            <div>
+              <dt>Merverdiavgift (mva)</dt>
+              <dd data-out="mva-vat">250,00 kr</dd>
+            </div>
+            <div>
+              <dt>Beløp inkl. mva</dt>
+              <dd data-out="mva-gross-row">1 250,00 kr</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    )}
+
+    {k.slug === 'arbeidsgiveravgift' && (
+      <div class="calc-grid">
+        <div class="calc-inputs">
+          <div class="field">
+            <label for="aga-salary">Avtalt årslønn (brutto kr)</label>
+            <input id="aga-salary" type="number" inputmode="numeric" min="0" step="1000" value="650000" />
+          </div>
+          <div class="field">
+            <label for="aga-zone">Arbeidsgiveravgiftssone (2026)</label>
+            <select id="aga-zone">
+              {AGA_ZONES_2026.map((zone) => (
+                <option value={zone.code}>{zone.labelNb}</option>
+              ))}
+            </select>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="aga-ferie">Feriepengesats</label>
+              <select id="aga-ferie">
+                <option value="0.12" selected>12,0 % (5 uker ferie)</option>
+                <option value="0.102">10,2 % (4 uker og 1 dag)</option>
+                <option value="0.143">14,3 % (over 60 år, 5 uker)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="aga-otp">OTP-sats (%)</label>
+              <input id="aga-otp" type="number" inputmode="decimal" min="0" max="20" step="0.5" value="2" />
+            </div>
+          </div>
+        </div>
+        <div class="calc-output" aria-live="polite">
+          <p class="calc-output-label">Total lønnskostnad per år</p>
+          <p class="calc-primary-value" data-out="aga-total">845 481 kr</p>
+          <p class="calc-primary-sub" data-out="aga-sub">70 457 kr/mnd (+30,1 % over bruttolønn)</p>
+          <dl class="calc-breakdown">
+            <div>
+              <dt>Brutto årslønn</dt>
+              <dd data-out="aga-gross">650 000 kr</dd>
+            </div>
+            <div>
+              <dt>Feriepenger</dt>
+              <dd data-out="aga-ferie-out">78 000 kr</dd>
+            </div>
+            <div>
+              <dt>Obligatorisk tjenestepensjon (OTP)</dt>
+              <dd data-out="aga-otp-out">13 000 kr</dd>
+            </div>
+            <div>
+              <dt>Arbeidsgiveravgift (lønn, feriepenger og OTP)</dt>
+              <dd data-out="aga-tax">104 481 kr</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    )}
+
+    {k.slug === 'kjoregodtgjorelse' && (
+      <div class="calc-grid">
+        <div class="calc-inputs">
+          <div class="field">
+            <label for="km-distance">Kjørte kilometer (km)</label>
+            <input id="km-distance" type="number" inputmode="decimal" min="0" step="1" value="250" />
+          </div>
+          <div class="field">
+            <label for="km-scheme">Sats (2026)</label>
+            <select id="km-scheme">
+              <option value="skatteetaten">Skatteetatens trekkfrie sats (3,50 kr/km)</option>
+              <option value="statens">Statens reiseregulativ (5,30 kr/km)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="km-passengers">Antall passasjerer på tjenestereise (+1,00 kr/km per stk.)</label>
+            <input id="km-passengers" type="number" inputmode="numeric" min="0" max="8" step="1" value="0" />
+          </div>
+          <div class="check-row">
+            <label class="checkbox-field">
+              <input id="km-trailer" type="checkbox" />
+              <span>Tilhenger (+1,00 kr/km)</span>
+            </label>
+            <label class="checkbox-field">
+              <input id="km-offroad" type="checkbox" />
+              <span>Skogs- eller anleggsvei (+1,00 kr/km)</span>
+            </label>
+          </div>
+        </div>
+        <div class="calc-output" aria-live="polite">
+          <p class="calc-output-label">Samlet kjøregodtgjørelse</p>
+          <p class="calc-primary-value" data-out="km-total">875,00 kr</p>
+          <p class="calc-primary-sub" data-out="km-rate">3,50 kr/km (trekkfritt)</p>
+          <dl class="calc-breakdown">
+            <div>
+              <dt>Skattefri (trekkfri) del</dt>
+              <dd data-out="km-taxfree">875,00 kr</dd>
+            </div>
+            <div>
+              <dt>Skatte- og AGA-pliktig overskudd</dt>
+              <dd data-out="km-taxable">0,00 kr</dd>
+            </div>
+          </dl>
+          <p class="calc-warn" data-out="km-enk-warn" hidden>
+            For enkeltpersonforetak (ENK) gjelder standardsatsen (3,50 kr/km) kun under 6 000 km
+            yrkeskjøring i året. Ved 6 000 km eller mer regnes bilen som yrkesbil.
+          </p>
+        </div>
+      </div>
+    )}
+
+    {k.slug === 'utbytte-vs-lonn' && (
+      <div class="calc-grid">
+        <div class="calc-inputs">
+          <div class="field">
+            <label for="div-budget">Overskudd i selskapet før lønn/skatt (kr)</label>
+            <input id="div-budget" type="number" inputmode="numeric" min="0" step="10000" value="1000000" />
+          </div>
+          <div class="field">
+            <label for="div-salary">Bruttolønn i kombinasjonsalternativet (kr)</label>
+            <input id="div-salary" type="number" inputmode="numeric" min="0" step="10000" value="725000" />
+          </div>
+          <div class="field">
+            <label for="div-zone">Arbeidsgiveravgiftssone (2026)</label>
+            <select id="div-zone">
+              {AGA_ZONES_2026.map((zone) => (
+                <option value={zone.code}>{zone.labelNb}</option>
+              ))}
+            </select>
+          </div>
+          <p class="calc-footnote">
+            Beregnet etter 2026-satser uten skjermingsfradrag og andre private fradrag (22 %
+            selskapsskatt, 37,84 % utbytteskatt, 2026 trinnskatt og trygdeavgift 7,6 %).
+          </p>
+        </div>
+        <div class="calc-output" aria-live="polite">
+          <p class="calc-output-label">Netto utbetalt på privatkonto (kombinasjon)</p>
+          <p class="calc-primary-value" data-out="div-mix-net">611 974 kr</p>
+          <p class="calc-primary-sub" data-out="div-mix-eff">Samlet effektiv skatt og AGA: 38,8 %</p>
+          <dl class="calc-breakdown">
+            <div>
+              <dt>100 % lønn (netto utbetalt)</dt>
+              <dd data-out="div-all-salary">595 000 kr</dd>
+            </div>
+            <div>
+              <dt>100 % utbytte (netto utbetalt)</dt>
+              <dd data-out="div-all-dividend">484 848 kr</dd>
+            </div>
+            <div>
+              <dt>Miks: bruttolønn + AGA</dt>
+              <dd data-out="div-mix-salary-cost">827 225 kr</dd>
+            </div>
+            <div>
+              <dt>Miks: brutto utbytte etter 22 % selskapsskatt</dt>
+              <dd data-out="div-mix-div-gross">134 765 kr</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    )}
+
+    {k.slug === 'enk-eller-as' && (
+      <div class="calc-grid">
+        <div class="calc-inputs">
+          <div class="field">
+            <label for="ea-profit">Årsoverskudd før eierlønn og skatt (kr)</label>
+            <input id="ea-profit" type="number" inputmode="numeric" min="0" step="10000" value="800000" />
+          </div>
+          <div class="field">
+            <label for="ea-zone">Arbeidsgiveravgiftssone for AS (2026)</label>
+            <select id="ea-zone">
+              {AGA_ZONES_2026.map((zone) => (
+                <option value={zone.code}>{zone.labelNb}</option>
+              ))}
+            </select>
+          </div>
+          <p class="calc-footnote">
+            Sammenligner ENK (10,8 % trygdeavgift, uten minstefradrag) mot AS når hele overskuddet
+            tas ut som lønn (7,6 % trygdeavgift + AGA), samt sparing i AS etter 22 % selskapsskatt.
+          </p>
+        </div>
+        <div class="calc-output" aria-live="polite">
+          <p class="calc-output-label">Netto utbetalt ved 100 % uttak (2026)</p>
+          <p class="calc-primary-value" data-out="ea-as-net">511 046 kr</p>
+          <p class="calc-primary-sub" data-out="ea-diff">AS (lønn) vs. ENK: se sammenligning under</p>
+          <dl class="calc-breakdown">
+            <div>
+              <dt>ENK: netto etter skatt (10,8 % trygdeavgift)</dt>
+              <dd data-out="ea-enk-net">519 428 kr</dd>
+            </div>
+            <div>
+              <dt>AS: netto utbetalt som lønn (etter AGA og skatt)</dt>
+              <dd data-out="ea-as-salary-net">511 046 kr</dd>
+            </div>
+            <div>
+              <dt>AS: bruttolønn + arbeidsgiveravgift</dt>
+              <dd data-out="ea-as-gross">701 139 kr + 98 861 kr</dd>
+            </div>
+            <div>
+              <dt>AS: beholdt i selskapet etter 22 % selskapsskatt</dt>
+              <dd data-out="ea-as-retained">624 000 kr</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    )}
+
+    {k.slug === 'timepris' && (
+      <div class="calc-grid">
+        <div class="calc-inputs">
+          <div class="field">
+            <label for="hr-company">Selskapsform</label>
+            <select id="hr-company">
+              <option value="as">Aksjeselskap (AS – inkl. 12 % feriepenger, 2 % OTP og AGA)</option>
+              <option value="enk">Enkeltpersonforetak (ENK – næringsoverskudd før skatt)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="hr-income">Ønsket årslønn / årsoverskudd før skatt (kr)</label>
+            <input id="hr-income" type="number" inputmode="numeric" min="0" step="10000" value="700000" />
+          </div>
+          <div class="field">
+            <label for="hr-overhead">Faste årlige kostnader i bedriften eks. mva (kr)</label>
+            <input id="hr-overhead" type="number" inputmode="numeric" min="0" step="5000" value="80000" />
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="hr-hours">Fakturerbare timer per uke</label>
+              <input id="hr-hours" type="number" inputmode="decimal" min="1" max="80" step="0.5" value="30" />
+            </div>
+            <div class="field">
+              <label for="hr-weeks">Arbeidsuker per år</label>
+              <input id="hr-weeks" type="number" inputmode="numeric" min="1" max="52" step="1" value="44" />
+            </div>
+          </div>
+          <div class="field" data-hr-zone-wrap>
+            <label for="hr-zone">Arbeidsgiveravgiftssone (kun AS)</label>
+            <select id="hr-zone">
+              {AGA_ZONES_2026.map((zone) => (
+                <option value={zone.code}>{zone.labelNb}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div class="calc-output" aria-live="polite">
+          <p class="calc-output-label">Nødvendig timepris eks. mva</p>
+          <p class="calc-primary-value" data-out="hr-exvat">750 kr/t</p>
+          <p class="calc-primary-sub" data-out="hr-incvat">938 kr/t inkl. 25 % mva</p>
+          <dl class="calc-breakdown">
+            <div>
+              <dt>Dagspris eks. mva (7,5 t)</dt>
+              <dd data-out="hr-day">5 625 kr</dd>
+            </div>
+            <div>
+              <dt>Fakturerbare timer per år</dt>
+              <dd data-out="hr-billable">1 320 timer</dd>
+            </div>
+            <div>
+              <dt>Nødvendig årsomsetning eks. mva</dt>
+              <dd data-out="hr-annual">990 518 kr</dd>
+            </div>
+            <div>
+              <dt>Nødvendig snittomsetning per måned</dt>
+              <dd data-out="hr-monthly">82 543 kr</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    )}
+  </div>
+
+  <div class="calc-related-cta card">
+    <div>
+      <h2>Før tallene rett i et gratis regnskapsprogram</h2>
+      <p class="card-hint">
+        Myntos beregner mva, lønn, arbeidsgiveravgift, kjørebok og skattemelding automatisk til
+        0 kr for alltid, med direkte innlevering til Altinn.
+      </p>
+    </div>
+    <div class="calc-related-actions">
+      <a class="btn btn-primary" href="/registrer/" data-auth-only="ut">Opprett gratis konto</a>
+      <a class="btn btn-ghost" href={k.relatertLenke.href}>{k.relatertLenke.tekst} →</a>
+    </div>
+  </div>
+
+  <h2>Vanlige spørsmål</h2>
+  <div class="faq-list">
+    {
+      k.sporsmal.map((item, idx) => (
+        <details class="card faq-item" open={idx === 0}>
+          <summary>{item.q}</summary>
+          <p>{item.a}</p>
+        </details>
+      ))
+    }
+  </div>
+
+  <h2>Flere gratis regnskapskalkulatorer</h2>
+  <div class="other-chips">
+    {
+      andre.map((other) => (
+        <a class="chip" href={`/kalkulator/${other.slug}/`}>{other.kortTittel}</a>
+      ))
+    }
+    <a class="chip" href="/gratis-regnskapsprogram/">Beste gratis regnskapsprogram (2026)</a>
+  </div>
+</BaseLayout>
+
+<script>
+  import { isEnglish, LANG_EVENT, t } from '../../lib/i18n';
+  import {
+    calculateEmployerCost,
+    calculateEnkVsAs,
+    calculateHourlyRate,
+    calculateMileage,
+    calculateMva,
+    calculateSalaryVsDividend,
+    type AgaZoneCode,
+  } from '../../lib/kalkulator';
+
+  const shell = document.querySelector<HTMLElement>('[data-calculator]');
+  if (shell !== null) {
+    const kind = shell.dataset.calculator;
+
+    const fmtKr = (value: number, decimals = 0): string => {
+      const locale = isEnglish() ? 'en-GB' : 'nb-NO';
+      const formatted = value.toLocaleString(locale, {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      });
+      return isEnglish() ? `NOK ${formatted}` : `${formatted} kr`;
+    };
+
+    const fmtNum = (value: number, decimals = 0): string => {
+      const locale = isEnglish() ? 'en-GB' : 'nb-NO';
+      return value.toLocaleString(locale, {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      });
+    };
+
+    const out = (name: string): HTMLElement | null => shell.querySelector(`[data-out="${name}"]`);
+    const numVal = (id: string, fallback = 0): number => {
+      const input = document.getElementById(id) as HTMLInputElement | null;
+      const parsed = Number(input?.value.replace(',', '.') ?? fallback);
+      return Number.isFinite(parsed) ? parsed : fallback;
+    };
+    const strVal = (id: string, fallback = ''): string => {
+      const input = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+      return input?.value ?? fallback;
+    };
+    const checkedVal = (id: string): boolean =>
+      Boolean((document.getElementById(id) as HTMLInputElement | null)?.checked);
+
+    const update = (): void => {
+      if (kind === 'mva') {
+        const amount = numVal('mva-amount', 1000);
+        const rate = Number(strVal('mva-rate', '25'));
+        const direction = strVal('mva-direction', 'add') === 'remove' ? 'remove' : 'add';
+        const res = calculateMva(amount, rate, direction);
+        const primaryEl = out('mva-gross');
+        const capEl = out('mva-primary-caption');
+        if (direction === 'add') {
+          if (primaryEl) primaryEl.textContent = fmtKr(res.gross, 2);
+          if (capEl) capEl.textContent = t(`Beløp inkl. ${rate} % mva`, `Amount incl. ${rate}% VAT`);
+        } else {
+          if (primaryEl) primaryEl.textContent = fmtKr(res.net, 2);
+          if (capEl) capEl.textContent = t(`Beløp eks. ${rate} % mva`, `Amount excl. ${rate}% VAT`);
+        }
+        const netEl = out('mva-net');
+        const vatEl = out('mva-vat');
+        const grossRowEl = out('mva-gross-row');
+        if (netEl) netEl.textContent = fmtKr(res.net, 2);
+        if (vatEl) vatEl.textContent = fmtKr(res.vat, 2);
+        if (grossRowEl) grossRowEl.textContent = fmtKr(res.gross, 2);
+      } else if (kind === 'arbeidsgiveravgift') {
+        const res = calculateEmployerCost({
+          grossAnnualSalary: numVal('aga-salary', 650000),
+          agaZone: strVal('aga-zone', '1') as AgaZoneCode,
+          feriepengerRate: Number(strVal('aga-ferie', '0.12')),
+          otpRate: numVal('aga-otp', 2) / 100,
+        });
+        const totalEl = out('aga-total');
+        const subEl = out('aga-sub');
+        const grossEl = out('aga-gross');
+        const ferieEl = out('aga-ferie-out');
+        const otpEl = out('aga-otp-out');
+        const taxEl = out('aga-tax');
+        if (totalEl) totalEl.textContent = fmtKr(Math.round(res.totalAnnualCost));
+        if (subEl) {
+          subEl.textContent = t(
+            `${fmtKr(Math.round(res.totalMonthlyCost))}/mnd (+${fmtNum(res.overheadPercent, 1)} % over bruttolønn)`,
+            `${fmtKr(Math.round(res.totalMonthlyCost))}/mo (+${fmtNum(res.overheadPercent, 1)}% above gross salary)`,
+          );
+        }
+        if (grossEl) grossEl.textContent = fmtKr(Math.round(res.grossSalary));
+        if (ferieEl) ferieEl.textContent = fmtKr(Math.round(res.feriepenger));
+        if (otpEl) otpEl.textContent = fmtKr(Math.round(res.otp));
+        if (taxEl) taxEl.textContent = fmtKr(Math.round(res.totalAga));
+      } else if (kind === 'kjoregodtgjorelse') {
+        const res = calculateMileage({
+          km: numVal('km-distance', 250),
+          scheme: strVal('km-scheme', 'skatteetaten') === 'statens' ? 'statens' : 'skatteetaten',
+          passengers: numVal('km-passengers', 0),
+          trailer: checkedVal('km-trailer'),
+          offRoad: checkedVal('km-offroad'),
+        });
+        const totalEl = out('km-total');
+        const rateEl = out('km-rate');
+        const freeEl = out('km-taxfree');
+        const taxEl = out('km-taxable');
+        const warnEl = out('km-enk-warn');
+        if (totalEl) totalEl.textContent = fmtKr(res.total, 2);
+        if (rateEl) {
+          rateEl.textContent =
+            res.taxable > 0
+              ? t(
+                  `${fmtKr(res.ratePerKm, 2)}/km (${fmtKr(res.taxFreePerKm, 2)} trekkfritt)`,
+                  `${fmtKr(res.ratePerKm, 2)}/km (${fmtKr(res.taxFreePerKm, 2)} tax-free)`,
+                )
+              : t(`${fmtKr(res.ratePerKm, 2)}/km (trekkfritt)`, `${fmtKr(res.ratePerKm, 2)}/km (tax-free)`);
+        }
+        if (freeEl) freeEl.textContent = fmtKr(res.taxFree, 2);
+        if (taxEl) taxEl.textContent = fmtKr(res.taxable, 2);
+        if (warnEl) warnEl.hidden = !res.exceedsEnkCap;
+      } else if (kind === 'utbytte-vs-lonn') {
+        const res = calculateSalaryVsDividend({
+          companyBudget: numVal('div-budget', 1000000),
+          chosenSalary: numVal('div-salary', 725000),
+          agaZone: strVal('div-zone', '1') as AgaZoneCode,
+        });
+        const mixNetEl = out('div-mix-net');
+        const mixEffEl = out('div-mix-eff');
+        const allSalEl = out('div-all-salary');
+        const allDivEl = out('div-all-dividend');
+        const mixSalCostEl = out('div-mix-salary-cost');
+        const mixDivGrossEl = out('div-mix-div-gross');
+        if (mixNetEl) mixNetEl.textContent = fmtKr(res.mixNet);
+        if (mixEffEl) {
+          mixEffEl.textContent = t(
+            `Samlet effektiv skatt og AGA: ${fmtNum(res.mixEffectiveTaxPercent, 1)} %`,
+            `Combined effective tax and AGA: ${fmtNum(res.mixEffectiveTaxPercent, 1)}%`,
+          );
+        }
+        if (allSalEl) {
+          allSalEl.textContent = `${fmtKr(res.allSalaryNet)} (${fmtNum(res.allSalaryEffectiveTaxPercent, 1)} %)`;
+        }
+        if (allDivEl) {
+          allDivEl.textContent = `${fmtKr(res.allDividendNet)} (${fmtNum(res.allDividendEffectiveTaxPercent, 1)} %)`;
+        }
+        if (mixSalCostEl) mixSalCostEl.textContent = fmtKr(res.mixSalaryGross + res.mixAga);
+        if (mixDivGrossEl) mixDivGrossEl.textContent = fmtKr(res.mixDividendGross);
+      } else if (kind === 'enk-eller-as') {
+        const res = calculateEnkVsAs({
+          annualProfit: numVal('ea-profit', 800000),
+          agaZone: strVal('ea-zone', '1') as AgaZoneCode,
+        });
+        const asPrimaryEl = out('ea-as-net');
+        const diffEl = out('ea-diff');
+        const enkNetEl = out('ea-enk-net');
+        const asNetEl = out('ea-as-salary-net');
+        const asGrossEl = out('ea-as-gross');
+        const asRetEl = out('ea-as-retained');
+        if (asPrimaryEl) asPrimaryEl.textContent = fmtKr(res.asNet);
+        if (diffEl) {
+          const absDiff = Math.abs(res.netDiffAsMinusEnk);
+          diffEl.textContent =
+            res.netDiffAsMinusEnk >= 0
+              ? t(
+                  `AS gir ${fmtKr(absDiff)} mer utbetalt enn ENK i denne sonen`,
+                  `AS yields ${fmtKr(absDiff)} more take-home pay than ENK in this zone`,
+                )
+              : t(
+                  `ENK gir ${fmtKr(absDiff)} mer ved 100 % uttak; AS gir 22 % skatt på spart overskudd`,
+                  `ENK yields ${fmtKr(absDiff)} more at 100% payout; AS taxes retained profit at 22%`,
+                );
+        }
+        if (enkNetEl) {
+          enkNetEl.textContent = `${fmtKr(res.enkNet)} (${fmtNum(res.enkEffectiveTaxPercent, 1)} %)`;
+        }
+        if (asNetEl) {
+          asNetEl.textContent = `${fmtKr(res.asNet)} (${fmtNum(res.asEffectiveTaxPercent, 1)} %)`;
+        }
+        if (asGrossEl) asGrossEl.textContent = `${fmtKr(res.asSalaryGross)} + ${fmtKr(res.asAga)}`;
+        if (asRetEl) asRetEl.textContent = fmtKr(res.asRetainedAfterTax);
+      } else if (kind === 'timepris') {
+        const companyType = strVal('hr-company', 'as') === 'enk' ? 'enk' : 'as';
+        const zoneWrap = shell.querySelector<HTMLElement>('[data-hr-zone-wrap]');
+        if (zoneWrap) zoneWrap.hidden = companyType !== 'as';
+        const res = calculateHourlyRate({
+          targetAnnualIncome: numVal('hr-income', 700000),
+          annualOverhead: numVal('hr-overhead', 80000),
+          billableHoursPerWeek: numVal('hr-hours', 30),
+          workingWeeksPerYear: numVal('hr-weeks', 44),
+          companyType,
+          agaZone: strVal('hr-zone', '1') as AgaZoneCode,
+        });
+        const exEl = out('hr-exvat');
+        const incEl = out('hr-incvat');
+        const dayEl = out('hr-day');
+        const billEl = out('hr-billable');
+        const annEl = out('hr-annual');
+        const monEl = out('hr-monthly');
+        if (exEl) exEl.textContent = t(`${fmtKr(res.hourlyRateExVat)}/t`, `${fmtKr(res.hourlyRateExVat)}/hr`);
+        if (incEl) {
+          incEl.textContent = t(
+            `${fmtKr(res.hourlyRateIncVat)}/t inkl. 25 % mva`,
+            `${fmtKr(res.hourlyRateIncVat)}/hr incl. 25% VAT`,
+          );
+        }
+        if (dayEl) dayEl.textContent = fmtKr(res.dailyRateExVat);
+        if (billEl) {
+          billEl.textContent = t(
+            `${fmtNum(res.billableHoursPerYear)} timer`,
+            `${fmtNum(res.billableHoursPerYear)} hours`,
+          );
+        }
+        if (annEl) annEl.textContent = fmtKr(res.requiredAnnualRevenueExVat);
+        if (monEl) monEl.textContent = fmtKr(res.monthlyRevenueExVat);
+      }
+    };
+
+    shell.addEventListener('input', update);
+    shell.addEventListener('change', update);
+    document.addEventListener(LANG_EVENT, update);
+    update();
+  }
+</script>
+
+<style>
+  .crumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    color: var(--faint);
+    padding-top: 0.5rem;
+  }
+  .crumbs a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .crumbs a:hover {
+    color: var(--fg-strong);
+  }
+  .head {
+    padding: 1rem 0 0.5rem;
+    margin-bottom: 1.25rem;
+  }
+  .head .page-banner-copy {
+    max-width: 46rem;
+  }
+  .calc-shell {
+    padding: 1.65rem;
+  }
+  .calc-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 2rem;
+    align-items: start;
+  }
+  .calc-inputs {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .field-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.9rem;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+  .field label {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .check-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.85rem 1.4rem;
+    padding-top: 0.2rem;
+  }
+  .checkbox-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.92rem;
+    color: var(--fg);
+    cursor: pointer;
+    min-height: 2.5rem;
+  }
+  .calc-footnote {
+    margin: 0.25rem 0 0;
+    font-size: 0.84rem;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .calc-output {
+    padding: 1.4rem 1.5rem;
+    border-radius: 14px;
+    border: 1px solid var(--accent-line);
+    background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface));
+  }
+  .calc-output-label {
+    margin: 0;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .calc-primary-value {
+    margin: 0.35rem 0 0;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(1.75rem, 1.35rem + 1.3vw, 2.35rem);
+    font-weight: 700;
+    line-height: 1.15;
+    color: var(--fg-strong);
+  }
+  .calc-primary-sub {
+    margin: 0.35rem 0 0;
+    font-size: 0.92rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .calc-breakdown {
+    margin: 1.25rem 0 0;
+    padding-top: 0.95rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  .calc-breakdown > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    font-size: 0.93rem;
+  }
+  .calc-breakdown dt {
+    color: var(--muted);
+  }
+  .calc-breakdown dd {
+    margin: 0;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--fg-strong);
+    text-align: right;
+  }
+  .calc-warn {
+    margin: 1rem 0 0;
+    padding: 0.75rem 0.9rem;
+    border-radius: 10px;
+    border: 1px solid var(--warn-line);
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    font-size: 0.87rem;
+    line-height: 1.5;
+  }
+  .calc-related-cta {
+    margin-top: 1.75rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 1.5rem;
+  }
+  .calc-related-cta h2 {
+    margin: 0 0 0.35rem;
+    font-size: 1.18rem;
+  }
+  .calc-related-cta p {
+    margin: 0;
+    max-width: 44rem;
+  }
+  .calc-related-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+  h2 {
+    margin-top: 2.4rem;
+  }
+  .faq-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-top: 0.9rem;
+  }
+  .faq-item {
+    padding: 1rem 1.25rem;
+  }
+  .faq-item summary {
+    font-weight: 650;
+    cursor: pointer;
+    color: var(--fg-strong);
+  }
+  .faq-item p {
+    margin: 0.7rem 0 0;
+    color: var(--muted);
+    line-height: 1.65;
+  }
+  .other-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    margin-top: 0.85rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.45rem 0.85rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.88rem;
+    font-weight: 550;
+    text-decoration: none;
+    transition: border-color 140ms ease, color 140ms ease;
+  }
+  .chip:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  @media (max-width: 52rem) {
+    .calc-grid {
+      grid-template-columns: 1fr;
+    }
+    .field-row {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

@@ -919,34 +919,38 @@ async def list_requests(
     mine_only: bool = False,
     is_agent_key: bool = False,
     limit: int = 200,
+    offset: int = 0,
 ) -> list[RequestView]:
     """List approval requests for ``company`` with target summaries and step history."""
     bounded = max(1, min(limit, 500))
+    safe_offset = max(0, offset)
     query = _request_query().where(AttesteringRequest.company_id == company.id)
     if status is not None:
         query = query.where(AttesteringRequest.status == status.value)
     if document_kind is not None:
         query = query.where(AttesteringRequest.document_kind == document_kind.value)
 
-    rows = list(
-        await db.scalars(
-            query.order_by(
-                AttesteringRequest.requested_at.desc(), AttesteringRequest.id.desc()
-            ).limit(bounded)
+    ordered = query.order_by(AttesteringRequest.requested_at.desc(), AttesteringRequest.id.desc())
+    if not mine_only:
+        rows = list(await db.scalars(ordered.offset(safe_offset).limit(bounded)))
+        return await _hydrate_requests(
+            db, company, rows, user=user, role=role, is_agent_key=is_agent_key
         )
-    )
+
+    # Filter before slicing when mine_only=True so a user's own items past the
+    # first ``limit`` company-wide rows are never truncated away.
+    rows = list(await db.scalars(ordered))
     views = await _hydrate_requests(
         db, company, rows, user=user, role=role, is_agent_key=is_agent_key
     )
-    if mine_only:
-        views = [
-            view
-            for view in views
-            if view.can_approve
-            or user.id in {view.approver_user_id, view.requested_by_user_id}
-            or any(step.actor_user_id == user.id for step in view.steps)
-        ]
-    return views
+    mine_views = [
+        view
+        for view in views
+        if view.can_approve
+        or user.id in {view.approver_user_id, view.requested_by_user_id}
+        or any(step.actor_user_id == user.id for step in view.steps)
+    ]
+    return mine_views[safe_offset : safe_offset + bounded]
 
 
 async def get_request(

@@ -78,7 +78,7 @@ const features = [
   {
     href: '/funksjoner/#bank',
     title: 'Bankavstemming',
-    text: 'Les inn kontoutskriften (camt.053) og eksporter betalingsfiler (pain.001). Hver bevegelse kobles til bilaget sitt.',
+    text: 'Avstem gratis med camt.053, OCR og pain.001, eller koble banken direkte via PSD2 (ZTL Payment) for sanntidssaldo, automatisk synk og BankID-betalinger.',
     icon: 'M3 7h18v11H3V7Zm0 4h18M7 15h3',
   },
   {
@@ -138,7 +138,7 @@ const trustHighlights = [
 const questions = [
   {
     q: 'Er Myntos virkelig gratis?',
-    a: 'Ja, og det skal det alltid være. Regnskapsprogrammet koster 0 kr, uten betalte nivåer, uten prøveperiode og uten grense for antall bilag, og KI-en som leser bilagene er med. Å levere mva-melding, a-melding, skattemelding, RF-1086 og årsregnskap koster heller ikke noe. Det eneste du kan betale for, er større KI-modeller, og det er et valg.',
+    a: 'Ja, og det skal det alltid være. Regnskapsprogrammet koster 0 kr, uten betalte nivåer, uten prøveperiode og uten grense for antall bilag eller EHF, inkludert KI på nivået «Lite», filbasert bankavstemming (camt.053, OCR og pain.001) og alle innleveringer (mva-melding, a-melding, skattemelding, RF-1086 og årsregnskap). Det du kan betale for, er valgfrie planer fra 49 kr/md eks. mva for større KI-modeller og direkte PSD2-bankkobling.',
     href: '/priser/',
     link: 'Les mer om prisen',
   },
@@ -187,7 +187,7 @@ const questions = [
   {
     q: 'Hva er forskjellen på Myntos og Kronel?',
     a: 'Begge er 100 % gratis norske regnskapsprogrammer fra de samme utviklerne. Myntos har innebygd KI som leser bilag og hjelper med regnskapet, pluss åpent API for egne integrasjoner og agenter. Kronel er søsterprogrammet for deg som vil ha et helt manuelt regnskapsprogram, 100 % uten KI. Du kan flytte regnskapet fritt mellom dem med en regnskapsdump (ZIP) inkludert alle bilagsbilder og PDF-er.',
-    href: '/#kronel',
+    href: '#kronel',
     link: 'Sammenlign Myntos og Kronel',
   },
 ];
@@ -202,27 +202,32 @@ const questions = [
   */}
 
   <!-- ------------------------------------------------------------------ -->
-  <!-- Ikke innlogget: hva Myntos er                                       -->
+  <!-- Offentlig forside: hva Myntos er (også lesbar innlogget på /?forside=1) -->
   <!-- ------------------------------------------------------------------ -->
-  <section data-auth-only="ut">
+  <section data-home-section="public">
+    {/* Tom for utloggede og søkemotorer; fylles bare fra <template id="public-home-banner-view">
+        når en innlogget bruker åpner den offentlige forsiden på /?forside=1. */}
+    <div id="public-home-banner-slot"></div>
+
     <div class="hero hero-split">
       <div class="hero-copy">
         {/*
           Navnet står fortsatt først i h1-en for Googles OAuth-merkevaregjennomgang,
           som sammenligner appnavnet på samtykkeskjermen mot den mest fremtredende
           overskriften på forsiden (en tidligere overskrift uten «Myntos» ble avvist).
-          Samtidig holdes åpningen kort og menneskelig i stedet for en funksjonsliste,
-          fordi detaljene står rett under. Mellomrommene etter </span> og før <br />
-          bevarer ordmellomrom for lesere og søkemotorer som leser ren tekst.
+          Hovedlinjen sier nå rett ut hva Myntos er («Gratis regnskapsprogram for
+          AS, ENK og små bedrifter»), mens den personlige stemmen følger i ingressen
+          under. Mellomrommene etter </span> og før <br /> bevarer ordmellomrom for
+          lesere og søkemotorer som leser ren tekst.
         */}
         <h1 class="hero-title">
-          <span class="hero-brand">Hei, jeg er Myntos.</span> La meg ta regnskapet, <br /><span class="grad">så kan du drive bedriften.</span>
+          <span class="hero-brand">Hei, jeg er Myntos.</span> Gratis regnskapsprogram <br /><span class="grad">for AS, ENK og små bedrifter.</span>
         </h1>
         <p class="lead hero-lead">
-          Komplett norsk regnskapsprogram med innebygd KI – <span class="hero-price">0 kr, for alltid.</span>
+          La meg ta regnskapet med innebygd KI i Norge og EØS: bokføring, EHF, lønn, mva og årsoppgjør til <span class="hero-price">0 kr, for alltid.</span>
         </p>
         <div class="hero-actions">
-          <a class="btn btn-primary btn-large hero-cta" href="/registrer/">
+          <a class="btn btn-primary btn-large hero-cta" href="/registrer/" data-home-signup-cta>
             <span>Kom i gang gratis</span>
             <span class="hero-cta-arrow" aria-hidden="true">→</span>
           </a>
@@ -263,7 +268,10 @@ const questions = [
     </section>
 
     <section class="home-section reasons-band">
-      <h2>Hvorfor Myntos</h2>
+      <div class="section-head-row">
+        <h2>Hvorfor Myntos</h2>
+        <a class="section-more" href="/gratis-regnskapsprogram/">Oversikt over gratis regnskapsprogrammer →</a>
+      </div>
       <div class="reasons-grid">
         {
           reasons.map((reason) => (
@@ -409,7 +417,7 @@ const questions = [
       </div>
     </section>
 
-    <div class="cta card cta-banner">
+    <div class="cta card cta-banner" data-home-signup-cta>
       <div class="cta-banner-lead">
         <Mascot pose="levert" width={98} />
         <div class="cta-banner-copy">
@@ -440,7 +448,38 @@ const questions = [
     inn for den som ikke er logget inn, heller ikke for Googles gjengiver.
     `pnpm check:seo` passer på at det forblir slik.
   */}
-  <section data-auth-only="inn" id="dashboard"></section>
+  <section data-home-section="dashboard" id="dashboard"></section>
+
+  {/* Innlogget statuslinje øverst på offentlig forside (/?forside=1). Ligger i
+      <template> av samme grunn som oversikten under, slik at søkemotorer og
+      KI-indekserere aldri ser innlogget grensesnitt i rå HTML på myntos.no. */}
+  <template id="public-home-banner-view">
+    <div class="public-home-bar" role="region" aria-label="Offentlig forside">
+      <div class="public-home-bar-lead">
+        <span class="public-home-dot" aria-hidden="true"></span>
+        <p class="public-home-bar-text">
+          <strong>Offentlig forside.</strong> Du er fortsatt innlogget i Myntos.
+        </p>
+      </div>
+      <div class="public-home-bar-actions">
+        <nav class="public-home-bar-links" aria-label="Offentlige sider">
+          <a href="/funksjoner/">Funksjoner</a>
+          <a href="/priser/">Priser</a>
+          <a href="/kom-i-gang/">Kom i gang</a>
+          <a href="/sammenlign/">Sammenlign</a>
+        </nav>
+        <a class="btn btn-soft btn-small" href="/" data-books-only>Tilbake til oversikten →</a>
+        <a
+          class="btn btn-soft btn-small"
+          href="https://timelister.myntos.no/"
+          data-portal-only-item
+          data-timelister-link
+        >
+          Til Timelister ↗
+        </a>
+      </div>
+    </div>
+  </template>
 
   <template id="dashboard-view">
     <header class="page-head">
@@ -495,7 +534,7 @@ const questions = [
             vet fra starten av om det er penger inn eller penger ut, og en
             utenlandsk leverandørfaktura ikke havner som inntekt. */}
         <a class="btn btn-ghost" href="/kontantstrom/?retning=inn">Registrer inntekt</a>
-        <a class="btn btn-primary" href="/kontantstrom/?retning=ut">Registrer betaling</a>
+        <a class="btn btn-primary" href="/kontantstrom/?retning=ut">Registrer utgift</a>
       </div>
     </header>
 
@@ -523,13 +562,21 @@ const questions = [
       <Mascot pose="velkommen" width={132} />
       <h2 class="card-title">Ingen regnskap ennå</h2>
       <p class="card-hint">
-        Vi setter opp kontoplan, mva-koder og regnskapsår automatisk. Har du rettigheter for
-        selskaper i Altinn, henter vi dem derfra, så du slipper å skrive inn
-        organisasjonsnummeret.
+        Sett opp for et selskap med organisasjonsnummer (AS, ENK m.m.), eller som privatperson uten
+        firma hvis du bare skal sende faktura. Kontoplan og regnskapsår settes opp automatisk.
       </p>
-      <a class="btn btn-primary" id="no-company-add" href="/nytt-selskap/" hidden>
-        Legg til selskapet ditt
-      </a>
+      <div class="empty-box-actions" id="no-company-actions" hidden>
+        <a class="btn btn-primary" id="no-company-add" href="/nytt-selskap/">
+          Sett opp selskap
+        </a>
+        <a
+          class="btn btn-ghost"
+          id="no-company-add-private"
+          href="/nytt-selskap/?modus=privat"
+        >
+          Fakturer som privatperson (uten org.nr.)
+        </a>
+      </div>
       <p class="card-hint" id="no-permission" hidden>
         Du har ikke tilgang til å opprette selskaper i denne organisasjonen. Be en administrator
         om å gjøre det.
@@ -551,9 +598,9 @@ const questions = [
         one by one is noise, and «laster» once is the fact.
     */}
     <div id="overview" hidden>
-      {/* Rett under selskapsoverskriften: maskoten og KI-boksen som tar
-          brukeren til riktig sted eller fyller ut skjemaet. Skjules når
-          selskapet har slått av KI i innstillingene. */}
+      {/* Rett under selskapsoverskriften: maskoten og KI-boksen som svarer
+          direkte eller foreslår neste steg som brukeren kan klikke på. Skjules
+          når selskapet har slått av KI i innstillingene. */}
       <section class="ki-welcome" id="ki-welcome" data-ki-only aria-labelledby="ki-welcome-title">
         <div class="ki-welcome-mascot">
           <Mascot
@@ -585,7 +632,7 @@ const questions = [
           <div class="ki-home-answer" id="ki-home-answer" aria-live="polite" hidden>
             <div class="ki-home-answer-head">
               <div class="ki-home-answer-meta">
-                <span class="ki-home-answer-title">Svar</span>
+                <span class="ki-home-answer-title" id="ki-home-answer-title">Svar</span>
                 <span class="ki-home-answer-level" id="ki-home-answer-level" hidden></span>
               </div>
               <button
@@ -690,9 +737,13 @@ const questions = [
           <p class="stat-value" id="stat-out">
             <span class="skeleton" style="--skeleton-width: 8rem"></span>
           </p>
+          <p class="stat-note" id="stat-out-note" hidden></p>
         </div>
         <div class="ledger-cell">
-          <p class="stat-label">Netto</p>
+          <div class="ledger-cell-head">
+            <p class="stat-label">Netto</p>
+            <a class="ledger-cell-link" href="/regnskap/">Resultat →</a>
+          </div>
           <p class="stat-value" id="stat-net">
             <span class="skeleton" style="--skeleton-width: 8rem"></span>
           </p>
@@ -719,6 +770,31 @@ const questions = [
           </p>
         </div>
       </div>
+
+      {/* Bank i sanntid (PSD2): skjult til selskapet har tilkoblede bankkontoer
+          eller PSD2-varsler å følge opp. */}
+      <section
+        class="card overview-card psd2-live-card"
+        id="psd2-live-card"
+        aria-labelledby="psd2-live-heading"
+        hidden
+      >
+        <div class="overview-card-head">
+          <div class="overview-card-head-copy">
+            <h2 class="card-title" id="psd2-live-heading">Bank i sanntid</h2>
+            <p class="card-hint" id="psd2-live-summary" hidden></p>
+          </div>
+          <div class="psd2-live-head-actions">
+            <button type="button" class="btn btn-soft btn-small" id="psd2-sync-btn" hidden>
+              Synkroniser bank
+            </button>
+            <a class="overview-card-link" href="/organisasjon/#bankintegrasjon">Bankintegrasjon →</a>
+          </div>
+        </div>
+        <p class="status psd2-live-status" id="psd2-live-status" role="status" hidden></p>
+        <ul class="psd2-accounts-list" id="psd2-accounts-list" hidden></ul>
+        <ul class="psd2-alerts-list" id="psd2-alerts-list" hidden></ul>
+      </section>
 
       {/* Fremover: likviditetsprognose (90 dager) og neste frister side om side.
           Prognosen hentes parallelt og ikke-blokkerende; når den er skjult,
@@ -887,6 +963,18 @@ const questions = [
     (function myntosInlineDashboard() {
       const root = document.documentElement;
       if (root.dataset.auth !== 'inn') return;
+      if (root.dataset.homeView === 'public') {
+        const slot = document.getElementById('public-home-banner-slot');
+        const banner = document.getElementById('public-home-banner-view');
+        if (slot !== null && banner !== null && slot.childElementCount === 0) {
+          slot.append(banner.content.cloneNode(true));
+        }
+        const overviewLink = document.querySelector('.nav-primary a[href="/"]');
+        if (overviewLink !== null) overviewLink.removeAttribute('aria-current');
+        const publicLink = document.querySelector('#meny-selskap a[href="/?forside=1"]');
+        if (publicLink !== null) publicLink.setAttribute('aria-current', 'page');
+        return;
+      }
       const host = document.getElementById('dashboard');
       const view = document.getElementById('dashboard-view');
       if (host === null || view === null) return;
@@ -934,6 +1022,102 @@ const questions = [
 </BaseLayout>
 
 <style>
+  .public-home-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    padding: 0.85rem 1.15rem;
+    margin-bottom: 0.5rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .public-home-bar-lead {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    min-width: 0;
+  }
+  .public-home-dot {
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-top: 0.42rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+  }
+  .public-home-bar-text {
+    margin: 0;
+    font-size: 0.92rem;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+  .public-home-bar-text strong {
+    color: var(--fg-strong);
+    font-weight: 650;
+  }
+  .public-home-bar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem 1.15rem;
+  }
+  .public-home-bar-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 1rem;
+  }
+  .public-home-bar-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.25rem;
+    color: var(--muted);
+    font-size: 0.9rem;
+    font-weight: 560;
+    text-decoration: none;
+  }
+  .public-home-bar-links a:hover,
+  .public-home-bar-links a:focus-visible {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .public-home-bar-links a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  @media (max-width: 52rem) {
+    .public-home-bar {
+      margin-bottom: 1.5rem;
+    }
+  }
+  @media (max-width: 44rem) {
+    .public-home-bar {
+      padding: 0.9rem 1rem;
+      gap: 0.5rem;
+    }
+    .public-home-bar-actions {
+      width: 100%;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.5rem;
+    }
+    .public-home-bar-links {
+      gap: 0.1rem 0.85rem;
+    }
+    .public-home-bar-links a {
+      min-height: 2.75rem;
+      font-size: 0.87rem;
+    }
+    .public-home-bar .btn {
+      min-height: 2.75rem;
+      justify-content: center;
+    }
+  }
   .hero {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(19rem, 0.75fr);
@@ -2158,20 +2342,65 @@ const questions = [
   }
   /* Radene lages av skriptet; :global() for å nå dem. */
   .deadlines :global(li) {
+    padding: 0.15rem 0;
+  }
+  .deadlines :global(li:first-child) {
+    padding-top: 0;
+  }
+  .deadlines :global(li:last-child) {
+    padding-bottom: 0;
+  }
+  .deadlines :global(li + li) {
+    border-top: 1px solid var(--border);
+  }
+  .deadlines :global(li[data-skeleton-row]) {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 0.25rem 0.9rem;
     padding: 0.65rem 0;
   }
-  .deadlines :global(li:first-child) {
+  .deadlines :global(li[data-skeleton-row]:first-child) {
     padding-top: 0.15rem;
   }
-  .deadlines :global(li:last-child) {
+  .deadlines :global(li[data-skeleton-row]:last-child) {
     padding-bottom: 0.15rem;
   }
-  .deadlines :global(li + li) {
-    border-top: 1px solid var(--border);
+  .deadlines :global(.deadline-row),
+  .deadlines :global(.deadline-link) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.9rem;
+    margin: 0 -0.55rem;
+    padding: 0.5rem 0.55rem;
+    border-radius: var(--radius-small);
+  }
+  .deadlines :global(li:first-child > .deadline-row),
+  .deadlines :global(li:first-child > .deadline-link) {
+    margin-top: -0.35rem;
+  }
+  .deadlines :global(li:last-child > .deadline-row),
+  .deadlines :global(li:last-child > .deadline-link) {
+    margin-bottom: -0.35rem;
+  }
+  .deadlines :global(.deadline-link) {
+    color: inherit;
+    text-decoration: none;
+    transition: background-color 140ms ease;
+  }
+  .deadlines :global(.deadline-link:hover),
+  .deadlines :global(.deadline-link:focus-visible) {
+    background: var(--surface-2);
+    text-decoration: none;
+  }
+  .deadlines :global(.deadline-link:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .deadlines :global(.deadline-link:hover .deadline-label),
+  .deadlines :global(.deadline-link:focus-visible .deadline-label) {
+    color: var(--accent);
   }
   .deadlines :global(.deadline-when) {
     min-width: 6.5rem;
@@ -2182,8 +2411,10 @@ const questions = [
   }
   .deadlines :global(.deadline-label) {
     flex: 1 1 11rem;
+    min-width: 0;
     color: var(--fg-strong);
     font-weight: 520;
+    transition: color 140ms ease;
   }
   .deadlines :global(.deadline-shift) {
     display: block;
@@ -2192,29 +2423,58 @@ const questions = [
     font-weight: 400;
     margin-top: 0.12rem;
   }
+  .deadlines :global(.deadline-after) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-shrink: 0;
+    margin-left: auto;
+  }
   .deadlines :global(.deadline-distance) {
     color: var(--faint);
     font-size: 0.83rem;
     white-space: nowrap;
   }
+  .deadlines :global(.deadline-arrow) {
+    flex-shrink: 0;
+    color: var(--accent);
+    transition: transform 140ms ease;
+  }
+  .deadlines :global(.deadline-link:hover .deadline-arrow),
+  .deadlines :global(.deadline-link:focus-visible .deadline-arrow) {
+    transform: translateX(2px);
+  }
   .deadlines :global(.badge[data-tone='over']) {
     background: var(--danger-bg);
     color: var(--negative);
   }
+  @media (prefers-reduced-motion: reduce) {
+    .deadlines :global(.deadline-link),
+    .deadlines :global(.deadline-label),
+    .deadlines :global(.deadline-arrow) {
+      transition: none;
+    }
+    .deadlines :global(.deadline-link:hover .deadline-arrow),
+    .deadlines :global(.deadline-link:focus-visible .deadline-arrow) {
+      transform: none;
+    }
+  }
   @media (max-width: 34rem) {
-    .deadlines :global(li) {
+    .deadlines :global(.deadline-row),
+    .deadlines :global(.deadline-link) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
       gap: 0.22rem 0.75rem;
+      min-height: 2.75rem;
     }
     .deadlines :global(.deadline-when) {
       min-width: 0;
       order: 1;
     }
-    .deadlines :global(.deadline-distance),
-    .deadlines :global(.badge[data-tone='over']) {
+    .deadlines :global(.deadline-after) {
       order: 2;
       justify-self: end;
+      margin-left: 0;
     }
     .deadlines :global(.deadline-label) {
       grid-column: 1 / -1;
@@ -2375,6 +2635,146 @@ const questions = [
     background: var(--gold-soft);
     color: var(--gold-ink);
   }
+  .psd2-live-card {
+    margin-top: 1.5rem;
+  }
+  .psd2-live-head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem 1rem;
+  }
+  .psd2-live-status {
+    margin: 0 0 0.75rem;
+  }
+  .psd2-accounts-list,
+  .psd2-alerts-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .psd2-accounts-list {
+    border-top: 1px solid var(--border);
+  }
+  .psd2-accounts-list :global(li) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.45rem 1.25rem;
+    padding: 0.75rem 0;
+  }
+  .psd2-accounts-list :global(li:last-child) {
+    padding-bottom: 0;
+  }
+  .psd2-accounts-list :global(li + li) {
+    border-top: 1px solid var(--border);
+  }
+  .psd2-accounts-list :global(.psd2-acct-id) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.14rem;
+    min-width: 0;
+  }
+  .psd2-accounts-list :global(.psd2-acct-name) {
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .psd2-accounts-list :global(.psd2-acct-meta) {
+    font-size: 0.83rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .psd2-accounts-list :global(.psd2-acct-balances) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 1.25rem;
+    text-align: right;
+  }
+  .psd2-accounts-list :global(.psd2-acct-balance) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+  .psd2-accounts-list :global(.psd2-acct-bal-label) {
+    font-size: 0.74rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-weight: 700;
+  }
+  .psd2-accounts-list :global(.psd2-acct-bal-val) {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-weight: 650;
+    font-size: 0.96rem;
+    color: var(--fg-strong);
+    white-space: nowrap;
+  }
+  .psd2-alerts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin-top: 0.9rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border);
+  }
+  .psd2-accounts-list[hidden] + .psd2-alerts-list {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+  }
+  .psd2-alerts-list :global(.psd2-alert-link) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 2.5rem;
+    padding: 0.5rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    color: var(--fg-strong);
+    font-size: 0.88rem;
+    font-weight: 560;
+    text-decoration: none;
+    transition:
+      border-color 140ms ease,
+      background-color 140ms ease;
+  }
+  .psd2-alerts-list :global(.psd2-alert-link:hover),
+  .psd2-alerts-list :global(.psd2-alert-link:focus-visible) {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .psd2-alerts-list :global(.psd2-alert-link:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .psd2-alerts-list :global(.psd2-alert-link[data-tone='warn']) {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+  }
+  .psd2-alerts-list :global(.psd2-alert-link[data-tone='warn']:hover),
+  .psd2-alerts-list :global(.psd2-alert-link[data-tone='warn']:focus-visible) {
+    border-color: var(--gold);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .psd2-alerts-list :global(.psd2-alert-link) {
+      transition: none;
+    }
+  }
+  @media (max-width: 34rem) {
+    .psd2-accounts-list :global(.psd2-acct-balances) {
+      text-align: left;
+    }
+    .psd2-alerts-list :global(.psd2-alert-link) {
+      min-height: 2.75rem;
+    }
+  }
 </style>
 
 <script>
@@ -2402,8 +2802,13 @@ const questions = [
     type Session,
     type Summary,
   } from '../lib/api';
+  import {
+    getOpenBankingOverview,
+    syncAllOpenBankingAccounts,
+    type OpenBankingOverviewResponse,
+  } from '../lib/api_bank_payments';
   import { openCompanyMenu } from '../lib/chrome';
-  import { currentCompany, loadCompanies } from '../lib/company';
+  import { currentCompany, loadCompanies, syncPortalReturnLinks } from '../lib/company';
   import { foldCorrections, foldNote } from '../lib/corrections';
   import { el, maybe, setStatus, show } from '../lib/dom';
   import {
@@ -2412,16 +2817,19 @@ const questions = [
     completeConfirmAndActivateEhf,
     startConfirmAndActivateEhf,
   } from '../lib/ehf-setup';
-  import { isoDate, kroner, orgnummer } from '../lib/format';
-  import { distance, nextUp, shiftText } from '../lib/frister';
+  import { isoDate, kontonummer, kroner, orgnummer } from '../lib/format';
+  import { distance, nextUp, placeFor, shiftText } from '../lib/frister';
   import { isKiAvailable } from '../lib/features';
-  import { t } from '../lib/i18n';
+  import { formatSyncAllSummary } from '../lib/bank_payments';
+  import { isPublicHomeRequest, shouldExitPublicHomeOnHashChange } from '../lib/homeview';
+  import { currentLanguage, t } from '../lib/i18n';
   import { defaultAttachmentQuestion, renderMessageAttachments } from '../lib/kiattachments';
   import { renderMarkdown } from '../lib/kichat';
   import { KI_LEVEL_NAMES, mountKiInputs, type KiInputs } from '../lib/kiinput';
   import {
     buildKiHandoff,
     buildOpenChatThreadHandoff,
+    describeRouteSuggestion,
     safeRouteHref,
     storeKiHandoff,
   } from '../lib/kirouter';
@@ -2481,6 +2889,7 @@ const questions = [
   let kiHomeSend!: HTMLButtonElement;
   let kiHomeStatus!: HTMLParagraphElement;
   let kiHomeAnswer!: HTMLDivElement;
+  let kiHomeAnswerTitle!: HTMLSpanElement;
   let kiHomeAnswerLevel!: HTMLSpanElement;
   let kiHomeAnswerClose!: HTMLButtonElement;
   let kiHomeAnswerQuestion!: HTMLParagraphElement;
@@ -2648,6 +3057,7 @@ const questions = [
     movingToChat = false;
     lastInlineTurn = null;
     show(kiHomeAnswer, false);
+    kiHomeAnswerTitle.textContent = t('Svar', 'Answer');
     kiHomeAnswerQuestion.textContent = '';
     show(kiHomeAnswerQuestion, false);
     kiHomeAnswerThinking.replaceChildren();
@@ -2700,6 +3110,8 @@ const questions = [
       clearInlineAnswer();
       return;
     }
+
+    kiHomeAnswerTitle.textContent = t('Svar', 'Answer');
 
     if (decision.ki_level !== null && decision.ki_level !== undefined) {
       kiHomeAnswerLevel.textContent = KI_LEVEL_NAMES[decision.ki_level];
@@ -2807,6 +3219,99 @@ const questions = [
     show(kiHomeAnswer, true);
   }
 
+  /**
+   * Vis et ruteforslag (f.eks. forhåndsutfylling av faktura, annen side eller
+   * KI-chat) direkte under boksen med en knapp brukeren selv må klikke på.
+   * Forsiden flytter aldri brukeren til en ny side automatisk.
+   */
+  function renderRouteSuggestion(
+    decision: KiRouteDecision,
+    promptText: string,
+    chosenLevel: KiLevel,
+    options?: {
+      thinkingOpen?: boolean;
+      thinkingLabel?: string;
+      fallbackThinking?: string;
+      attachments?: KiChatAttachmentInput[];
+      attachmentSummaries?: KiChatAttachmentSummary[];
+    },
+  ): void {
+    const suggestion = describeRouteSuggestion(decision, currentLanguage());
+
+    kiHomeAnswerTitle.textContent = suggestion.title;
+    if (decision.ki_level !== null && decision.ki_level !== undefined) {
+      kiHomeAnswerLevel.textContent = KI_LEVEL_NAMES[decision.ki_level];
+      kiHomeAnswerLevel.dataset.level = decision.ki_level;
+      show(kiHomeAnswerLevel, true);
+    } else {
+      delete kiHomeAnswerLevel.dataset.level;
+      show(kiHomeAnswerLevel, false);
+    }
+
+    renderHomeQuestionHeader(promptText, options?.attachmentSummaries);
+
+    const thinkingText = (decision.thinking ?? options?.fallbackThinking ?? '').trim() || null;
+    kiHomeAnswerThinking.replaceChildren();
+    const savedThinking = createSavedThinkingBlock(thinkingText, {
+      open: options?.thinkingOpen,
+      label: options?.thinkingLabel,
+    });
+    if (savedThinking !== null) {
+      kiHomeAnswerThinking.append(savedThinking);
+      show(kiHomeAnswerThinking, true);
+    } else {
+      show(kiHomeAnswerThinking, false);
+    }
+
+    const messageEl = document.createElement('p');
+    messageEl.textContent = suggestion.message;
+    kiHomeAnswerBody.classList.remove('ki-home-streaming');
+    kiHomeAnswerBody.replaceChildren(messageEl);
+    show(kiHomeAnswerBody, true);
+
+    kiHomeAnswerNotices.replaceChildren();
+    if (decision.notices.length > 0) {
+      for (const notice of decision.notices) {
+        const li = document.createElement('li');
+        li.textContent = notice;
+        kiHomeAnswerNotices.append(li);
+      }
+      show(kiHomeAnswerNotices, true);
+    } else {
+      show(kiHomeAnswerNotices, false);
+    }
+
+    kiHomeAnswerActions.replaceChildren();
+    if (suggestion.usesHandoff) {
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn btn-primary btn-small';
+      openBtn.dataset.routeAction = 'true';
+      openBtn.textContent = suggestion.actionLabel;
+      openBtn.addEventListener('click', () => {
+        if (activeCompanyRecord === null) return;
+        const handoff = buildKiHandoff(
+          activeCompanyRecord.id,
+          decision,
+          chosenLevel,
+          Date.now(),
+          options?.attachments,
+        );
+        storeKiHandoff(handoff);
+        window.location.href = suggestion.href;
+      });
+      kiHomeAnswerActions.append(openBtn);
+    } else {
+      const openLink = document.createElement('a');
+      openLink.className = 'btn btn-primary btn-small';
+      openLink.href = suggestion.href;
+      openLink.textContent = suggestion.actionLabel;
+      kiHomeAnswerActions.append(openLink);
+    }
+
+    show(kiHomeAnswer, true);
+  }
+
   async function submitHomeKi(): Promise<void> {
     if (routing || activeCompanyRecord === null) return;
     if (kiInputs?.isReadingFiles('forside-ki')) {
@@ -2894,14 +3399,15 @@ const questions = [
       if (controller.signal.aborted) return;
       if (activeRouteController === controller) activeRouteController = null;
       const thought = liveThink.finish();
+      routing = false;
+      kiHomeSend.disabled = false;
+      kiHomeSend.textContent = t('Send', 'Send');
+      kiHomeInput.disabled = false;
+      kiInputs?.setAttachmentsDisabled('forside-ki', false);
+      kiInputs?.clearAttachments('forside-ki');
+      setStatus(kiHomeStatus, '');
+
       if (decision.kind === 'inline_answer' && decision.answer && decision.answer.trim() !== '') {
-        routing = false;
-        kiHomeSend.disabled = false;
-        kiHomeSend.textContent = t('Send', 'Send');
-        kiHomeInput.disabled = false;
-        kiInputs?.setAttachmentsDisabled('forside-ki', false);
-        kiInputs?.clearAttachments('forside-ki');
-        setStatus(kiHomeStatus, '');
         const answeredPrompt = decision.prompt ?? displayText;
         renderInlineAnswer(decision, answeredPrompt, chosenLevel, {
           thinkingOpen: thought.wasOpen,
@@ -2923,18 +3429,25 @@ const questions = [
         kiInputs?.answered(chosenLevel, decision.ki_level);
         return;
       }
-      clearInlineAnswer();
-      kiInputs?.clearAttachments('forside-ki');
-      const handoff = buildKiHandoff(
-        activeCompanyRecord.id,
-        decision,
-        chosenLevel,
-        Date.now(),
+
+      // Modellen flytter aldri brukeren til en ny side av seg selv: vis forslaget
+      // her med en knapp brukeren kan klikke på dersom de vil åpne siden.
+      lastInlineTurn = null;
+      renderRouteSuggestion(decision, decision.prompt ?? displayText, chosenLevel, {
+        thinkingOpen: thought.wasOpen,
+        thinkingLabel: thought.label,
+        fallbackThinking: thought.thinking,
         attachments,
-      );
-      storeKiHandoff(handoff);
-      setStatus(kiHomeStatus, decision.summary, 'ok');
-      window.location.href = safeRouteHref(decision.href);
+        attachmentSummaries: summaries,
+      });
+      kiHomeInput.value = '';
+      kiHomeInput.style.height = 'auto';
+      if (defaultHomePlaceholder !== '') {
+        kiHomeInput.placeholder = defaultHomePlaceholder;
+      }
+      if (decision.ki_level !== null && decision.ki_level !== undefined) {
+        kiInputs?.answered(chosenLevel, decision.ki_level);
+      }
     } catch (error: unknown) {
       if (activeRouteController === controller) activeRouteController = null;
       routing = false;
@@ -2984,6 +3497,7 @@ const questions = [
     kiHomeSend = el<HTMLButtonElement>('#ki-home-send');
     kiHomeStatus = el<HTMLParagraphElement>('#ki-home-status');
     kiHomeAnswer = el<HTMLDivElement>('#ki-home-answer');
+    kiHomeAnswerTitle = el<HTMLSpanElement>('#ki-home-answer-title');
     kiHomeAnswerLevel = el<HTMLSpanElement>('#ki-home-answer-level');
     kiHomeAnswerClose = el<HTMLButtonElement>('#ki-home-answer-close');
     kiHomeAnswerQuestion = el<HTMLParagraphElement>('#ki-home-answer-question');
@@ -2998,6 +3512,7 @@ const questions = [
     overview = el('#overview');
     controls = el('#company-controls');
     wireEhfNudge();
+    wirePsd2LiveSync();
 
     kiHomeAnswerClose.addEventListener('click', () => {
       clearInlineAnswer();
@@ -3057,6 +3572,40 @@ const questions = [
     el('#stat-in').textContent = kroner(summary.total_in);
     el('#stat-out').textContent = kroner(summary.total_out);
 
+    // «Inn i år», «Ut i år» og «Netto» viser faktiske bank- og kassebevegelser.
+    // Bokførte lønnskjøringer (2930/2600/2770) og ubetalt kredittkortgjeld (2385)
+    // trekkes først fra her når utbetalingen føres fra bankkonto.
+    const outNote = el('#stat-out-note');
+    const payrollPayable = Number(summary.payroll_payable ?? '0');
+    const cardBalance = Number(summary.credit_card_balance ?? '0');
+    const pendingParts: string[] = [];
+    if (payrollPayable > 0 && summary.payroll_payable !== undefined) {
+      pendingParts.push(
+        t(
+          `${kroner(summary.payroll_payable)} skyldig lønn/trekk`,
+          `${kroner(summary.payroll_payable)} unpaid payroll/tax`,
+        ),
+      );
+    }
+    if (cardBalance > 0) {
+      pendingParts.push(
+        t(
+          `${kroner(summary.credit_card_balance)} kredittkort`,
+          `${kroner(summary.credit_card_balance)} credit card`,
+        ),
+      );
+    }
+    if (pendingParts.length > 0) {
+      outNote.textContent = t(
+        `Fra bank/kasse · ikke betalt ut ennå: ${pendingParts.join(', ')}`,
+        `Bank/cash only · not paid out yet: ${pendingParts.join(', ')}`,
+      );
+      show(outNote, true);
+    } else {
+      outNote.textContent = '';
+      show(outNote, false);
+    }
+
     const net = el('#stat-net');
     net.textContent = kroner(summary.net);
     net.className = `stat-value ${Number(summary.net) < 0 ? 'amount-out' : 'amount-in'}`;
@@ -3085,11 +3634,17 @@ const questions = [
       el('#stat-vat-note').textContent = `ikke kjent: regnskapet slutter ${isoDate(behind.through)}`;
     } else {
       vatValue.textContent = kroner(summary.vat_position);
+      const vatBase = vat >= 0 ? t('anslått å betale', 'estimated to pay') : t('anslått til gode', 'estimated refund');
       el('#stat-vat-note').textContent =
-        (vat >= 0 ? 'anslått å betale' : 'anslått til gode') +
+        vatBase +
         // Levert er ikke betalt: en termin står på 2740 til betalingen er
         // ført, og det er den man glemmer å føre.
-        (Number(settled) !== 0 && vat !== 0 ? `, herav ${kroner(settled)} levert og ikke ført betalt` : '');
+        (Number(settled) !== 0 && vat !== 0
+          ? t(
+              `, herav ${kroner(settled)} levert og ikke ført betalt`,
+              `, of which ${kroner(settled)} is filed and not yet recorded paid`,
+            )
+          : '');
     }
     renderBooksBehind(summary, behind);
 
@@ -3127,15 +3682,17 @@ const questions = [
     const year = summary.financial_year;
     const through = isoDate(behind.through);
     el('#books-stop-title').textContent = behind.emptyYear
-      ? `Ingenting er ført i ${year} ennå`
-      : `Regnskapet er ført til ${through}`;
-    el('#books-stop-text').textContent =
-      (behind.emptyYear
-        ? `Regnskapet i Myntos går til ${through}, så tallene for ${year} står på null. `
-        : `Det er ikke ført noe etter ${through}, og fristen for mva-terminen da er passert. `) +
-      'Merverdiavgiften kan ikke regnes ut for i dag, fordi det som er levert og betalt siden ' +
-      'ikke er ført. Hent resten fra det gamle programmet, eller registrer betalingene og les ' +
-      'inn kontoutskriften under Bankavstemming.';
+      ? t(`Ingenting er ført i ${year} ennå`, `Nothing is posted in ${year} yet`)
+      : t(`Regnskapet er ført til ${through}`, `The books stop at ${through}`);
+    el('#books-stop-text').textContent = behind.emptyYear
+      ? t(
+          `Regnskapet i Myntos går til ${through}, så tallene for ${year} står på null. Merverdiavgiften kan ikke regnes ut for i dag, fordi det som er levert og betalt siden ikke er ført. Hent resten fra det gamle programmet, eller registrer betalingene og les inn kontoutskriften under Bankavstemming.`,
+          `The books in Myntos run through ${through}, so the ${year} figures are zero. Current VAT cannot be calculated because filings and payments since then have not been posted. Import the rest from your previous program, or record payments and upload a bank statement under Bank reconciliation.`,
+        )
+      : t(
+          `Det er ikke ført noe etter ${through}, og fristen for mva-terminen da er passert. Merverdiavgiften kan ikke regnes ut for i dag, fordi det som er levert og betalt siden ikke er ført. Hent resten fra det gamle programmet, eller registrer betalingene og les inn kontoutskriften under Bankavstemming.`,
+          `Nothing has been posted after ${through}, and the VAT deadline for that period has passed. Current VAT cannot be calculated because filings and payments since then have not been posted. Import the rest from your previous program, or record payments and upload a bank statement under Bank reconciliation.`,
+        );
     const company = currentCompany(companies);
     show(el('#books-stop-import'), company !== undefined && canInCompany(company, 'ledger:write'));
   }
@@ -3181,6 +3738,27 @@ const questions = [
     show(el('#recent-empty'), rows.length === 0);
   }
 
+  function createDeadlineArrow(): SVGSVGElement {
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('class', 'deadline-arrow');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.75');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const shaft = document.createElementNS(svgNs, 'path');
+    shaft.setAttribute('d', 'M3 8h9.5');
+    const head = document.createElementNS(svgNs, 'path');
+    head.setAttribute('d', 'M8.75 4.25 12.5 8l-3.75 3.75');
+    svg.append(shaft, head);
+    return svg;
+  }
+
   function renderDeadlines(found: Frister): void {
     const rows = nextUp(found.frister, DEADLINE_LIMIT).map((frist) => {
       const item = document.createElement('li');
@@ -3197,6 +3775,8 @@ const questions = [
         detail.textContent = shift;
         label.append(detail);
       }
+      const afterWrap = document.createElement('span');
+      afterWrap.className = 'deadline-after';
       const after = document.createElement('span');
       if (frist.is_overdue) {
         after.className = 'badge';
@@ -3206,7 +3786,23 @@ const questions = [
         after.className = 'deadline-distance';
         after.textContent = distance(frist.deadline, found.today);
       }
-      item.append(when, label, after);
+      afterWrap.append(after);
+
+      const place = placeFor(frist);
+      if (place !== null) {
+        afterWrap.append(createDeadlineArrow());
+        const link = document.createElement('a');
+        link.className = 'deadline-link';
+        link.href = place.href;
+        link.title = place.text;
+        link.append(when, label, afterWrap);
+        item.append(link);
+      } else {
+        const row = document.createElement('div');
+        row.className = 'deadline-row';
+        row.append(when, label, afterWrap);
+        item.append(row);
+      }
       return item;
     });
     el('#deadlines').replaceChildren(...rows);
@@ -3270,6 +3866,222 @@ const questions = [
       show(warn, false);
     }
     show(tile, true);
+  }
+
+  function formatPsd2AccountAmount(amount: string | null, currency: string): string {
+    if (amount === null) return '–';
+    const ccy = currency.trim().toUpperCase();
+    if (ccy === 'NOK' || ccy === '') return kroner(amount);
+    const num = Number(amount);
+    if (!Number.isFinite(num)) return `${amount} ${ccy}`;
+    return new Intl.NumberFormat(currentLanguage() === 'en' ? 'en-GB' : 'nb-NO', {
+      style: 'currency',
+      currency: ccy,
+      minimumFractionDigits: 2,
+    }).format(num);
+  }
+
+  function renderPsd2LiveCard(company: Company, data: OpenBankingOverviewResponse): void {
+    const card = el<HTMLElement>('#psd2-live-card');
+    const hasAlerts =
+      data.partly_signed_count > 0 ||
+      data.pending_approvals_count > 0 ||
+      data.completed_unbooked_count > 0 ||
+      data.expiring_consents.length > 0 ||
+      data.unmatched_bank_lines_count > 0;
+    const shouldShow = data.connected_accounts.length > 0 || hasAlerts;
+    show(card, shouldShow);
+    if (!shouldShow) return;
+
+    const summaryEl = el<HTMLParagraphElement>('#psd2-live-summary');
+    if (data.total_booked_nok !== null || data.total_available_nok !== null) {
+      const parts: string[] = [];
+      if (data.total_booked_nok !== null) {
+        parts.push(`Bokført: ${kroner(data.total_booked_nok)}`);
+      }
+      if (data.total_available_nok !== null) {
+        parts.push(`Disponibelt: ${kroner(data.total_available_nok)}`);
+      }
+      summaryEl.textContent = parts.join(' · ');
+      show(summaryEl, true);
+    } else {
+      show(summaryEl, false);
+    }
+
+    const syncBtn = el<HTMLButtonElement>('#psd2-sync-btn');
+    show(
+      syncBtn,
+      data.connected_accounts.length > 0 && canInCompany(company, 'ledger:write'),
+    );
+
+    const accountsList = el<HTMLUListElement>('#psd2-accounts-list');
+    if (data.connected_accounts.length > 0) {
+      accountsList.replaceChildren(
+        ...data.connected_accounts.map((acct) => {
+          const li = document.createElement('li');
+
+          const idWrap = document.createElement('div');
+          idWrap.className = 'psd2-acct-id';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'psd2-acct-name';
+          nameEl.textContent = acct.name ?? 'Bankkonto';
+
+          const metaParts: string[] = [];
+          const rawAcctNo = acct.company_bank_account ?? acct.bban ?? acct.iban;
+          if (rawAcctNo !== null && rawAcctNo !== '') {
+            metaParts.push(kontonummer(rawAcctNo));
+          }
+          metaParts.push(
+            acct.last_synced_at !== null
+              ? `Sist synkronisert ${isoDate(acct.last_synced_at)}`
+              : 'Ikke synkronisert ennå',
+          );
+          const metaEl = document.createElement('span');
+          metaEl.className = 'psd2-acct-meta';
+          metaEl.textContent = metaParts.join(' · ');
+          idWrap.append(nameEl, metaEl);
+
+          const ccy = acct.balance_currency ?? acct.currency ?? 'NOK';
+          const balancesWrap = document.createElement('div');
+          balancesWrap.className = 'psd2-acct-balances';
+
+          const bookedBox = document.createElement('span');
+          bookedBox.className = 'psd2-acct-balance';
+          const bookedLbl = document.createElement('span');
+          bookedLbl.className = 'psd2-acct-bal-label';
+          bookedLbl.textContent = 'Bokført';
+          const bookedVal = document.createElement('span');
+          bookedVal.className = 'psd2-acct-bal-val';
+          bookedVal.textContent = formatPsd2AccountAmount(acct.booked_balance, ccy);
+          bookedBox.append(bookedLbl, bookedVal);
+
+          const availBox = document.createElement('span');
+          availBox.className = 'psd2-acct-balance';
+          const availLbl = document.createElement('span');
+          availLbl.className = 'psd2-acct-bal-label';
+          availLbl.textContent = 'Disponibelt';
+          const availVal = document.createElement('span');
+          availVal.className = 'psd2-acct-bal-val';
+          availVal.textContent = formatPsd2AccountAmount(acct.available_balance, ccy);
+          availBox.append(availLbl, availVal);
+
+          balancesWrap.append(bookedBox, availBox);
+          li.append(idWrap, balancesWrap);
+          return li;
+        }),
+      );
+      show(accountsList, true);
+    } else {
+      accountsList.replaceChildren();
+      show(accountsList, false);
+    }
+
+    const alerts: Array<{ text: string; href: string; tone?: 'warn' }> = [];
+    if (data.partly_signed_count > 0) {
+      const n = data.partly_signed_count;
+      alerts.push({
+        text: `${n} ${n === 1 ? 'betaling' : 'betalinger'} venter på 2. BankID-signatur (fire øyne)`,
+        href: '/organisasjon/#bankintegrasjon',
+        tone: 'warn',
+      });
+    }
+    if (data.pending_approvals_count > 0) {
+      const n = data.pending_approvals_count;
+      alerts.push({
+        text: `${n} ${n === 1 ? 'betaling' : 'betalinger'} venter på BankID-godkjenning`,
+        href: '/organisasjon/#bankintegrasjon',
+        tone: 'warn',
+      });
+    }
+    if (data.completed_unbooked_count > 0) {
+      const n = data.completed_unbooked_count;
+      alerts.push({
+        text: `${n} ${n === 1 ? 'fullført bankbetaling' : 'fullførte bankbetalinger'} klar til bokføring`,
+        href: '/organisasjon/#bankintegrasjon',
+      });
+    }
+    if (data.expiring_consents.length > 0) {
+      alerts.push({
+        text: 'Banksamtykke utløper snart. Forny med BankID',
+        href: '/organisasjon/#bankintegrasjon',
+        tone: 'warn',
+      });
+    }
+    if (data.unmatched_bank_lines_count > 0) {
+      const n = data.unmatched_bank_lines_count;
+      alerts.push({
+        text: `${n} ${n === 1 ? 'uavstemt banklinje' : 'uavstemte banklinjer'}`,
+        href: '/bank/',
+      });
+    }
+
+    const alertsList = el<HTMLUListElement>('#psd2-alerts-list');
+    if (alerts.length > 0) {
+      alertsList.replaceChildren(
+        ...alerts.map((item) => {
+          const li = document.createElement('li');
+          const link = document.createElement('a');
+          link.className = 'psd2-alert-link';
+          link.href = item.href;
+          if (item.tone !== undefined) link.dataset.tone = item.tone;
+          const span = document.createElement('span');
+          span.textContent = item.text;
+          const arrow = document.createElement('span');
+          arrow.setAttribute('aria-hidden', 'true');
+          arrow.textContent = '→';
+          link.append(span, arrow);
+          li.append(link);
+          return li;
+        }),
+      );
+      show(alertsList, true);
+    } else {
+      alertsList.replaceChildren();
+      show(alertsList, false);
+    }
+  }
+
+  function wirePsd2LiveSync(): void {
+    const syncBtn = el<HTMLButtonElement>('#psd2-sync-btn');
+    const syncStatus = el<HTMLParagraphElement>('#psd2-live-status');
+    syncBtn.addEventListener('click', () => {
+      const company = activeCompanyRecord;
+      if (company === null || !canInCompany(company, 'ledger:write')) return;
+      const targetCompanyId = company.id;
+      syncBtn.disabled = true;
+      syncBtn.textContent = t('Synkroniserer …', 'Syncing …');
+      setStatus(syncStatus, '');
+      void syncAllOpenBankingAccounts(targetCompanyId)
+        .then(async (res) => {
+          if (activeCompanyRecord?.id !== targetCompanyId) return;
+          setStatus(
+            syncStatus,
+            formatSyncAllSummary(res),
+            res.accounts_failed > 0 && res.accounts_synced === 0 ? 'error' : 'ok',
+          );
+          try {
+            const refreshed = await getOpenBankingOverview(targetCompanyId);
+            if (activeCompanyRecord?.id === targetCompanyId) {
+              renderPsd2LiveCard(activeCompanyRecord, refreshed);
+            }
+          } catch {
+            // Synkroniseringen lyktes; behold meldingen selv om oversikten ikke ble hentet på nytt.
+          }
+        })
+        .catch((error: unknown) => {
+          if (activeCompanyRecord?.id !== targetCompanyId) return;
+          setStatus(
+            syncStatus,
+            error instanceof ApiError
+              ? error.message
+              : 'Vi fikk ikke synkronisert bankkontoene akkurat nå.',
+          );
+        })
+        .finally(() => {
+          syncBtn.disabled = false;
+          syncBtn.textContent = t('Synkroniser bank', 'Sync bank');
+        });
+    });
   }
 
   async function showCompany(company: Company): Promise<void> {
@@ -3408,6 +4220,21 @@ const questions = [
         reportUnexpectedError(error);
         show(el('#forecast-tile'), false);
       });
+    // Bank i sanntid (PSD2) er ikke-blokkerende og skjult når ingen bankkobling finnes.
+    const psd2CompanyId = company.id;
+    show(el('#psd2-live-card'), false);
+    setStatus(el<HTMLParagraphElement>('#psd2-live-status'), '');
+    void getOpenBankingOverview(psd2CompanyId)
+      .then((data) => {
+        if (activeCompanyRecord?.id === psd2CompanyId) {
+          renderPsd2LiveCard(activeCompanyRecord, data);
+        }
+      })
+      .catch(() => {
+        if (activeCompanyRecord?.id === psd2CompanyId) {
+          show(el('#psd2-live-card'), false);
+        }
+      });
     const [summary, recent] = await Promise.all([
       getSummary(company.id),
       listCashFlow(company.id, RECENT_LIMIT),
@@ -3482,7 +4309,74 @@ const questions = [
     for (const row of overview.querySelectorAll('[data-skeleton-row]')) row.remove();
   }
 
+  function mountPublicHomeChrome(): void {
+    const slot = maybe<HTMLElement>('#public-home-banner-slot');
+    const view = maybe<HTMLTemplateElement>('#public-home-banner-view');
+    if (slot !== null && view !== null && slot.childElementCount === 0) {
+      slot.append(view.content.cloneNode(true));
+    }
+    if (slot !== null) syncPortalReturnLinks(slot);
+    const overviewLink = document.querySelector<HTMLAnchorElement>('.nav-primary a[href="/"]');
+    if (overviewLink !== null) overviewLink.removeAttribute('aria-current');
+    const publicLink = document.querySelector<HTMLAnchorElement>(
+      '#meny-selskap a[href="/?forside=1"]',
+    );
+    if (publicLink !== null) publicLink.setAttribute('aria-current', 'page');
+  }
+
+  function unmountPublicHomeChrome(): void {
+    const slot = maybe<HTMLElement>('#public-home-banner-slot');
+    if (slot !== null) slot.replaceChildren();
+  }
+
+  let resolvedSession: Session | null = null;
+
+  window.addEventListener('hashchange', () => {
+    if (isPublicHomeRequest(window.location.pathname, window.location.search, window.location.hash)) {
+      document.documentElement.dataset.homeView = 'public';
+      if (resolvedSession !== null || document.documentElement.dataset.auth === 'inn') {
+        mountPublicHomeChrome();
+      }
+      const targetId = window.location.hash.slice(1);
+      if (targetId !== '') {
+        document.getElementById(targetId)?.scrollIntoView();
+      }
+      return;
+    }
+    if (
+      document.documentElement.dataset.homeView === 'public' &&
+      shouldExitPublicHomeOnHashChange(
+        window.location.pathname,
+        window.location.search,
+        window.location.hash,
+      )
+    ) {
+      delete document.documentElement.dataset.homeView;
+      unmountPublicHomeChrome();
+      const overviewLink = document.querySelector<HTMLAnchorElement>('.nav-primary a[href="/"]');
+      if (overviewLink !== null) overviewLink.setAttribute('aria-current', 'page');
+      const publicLink = document.querySelector<HTMLAnchorElement>(
+        '#meny-selskap a[href="/?forside=1"]',
+      );
+      if (publicLink !== null) publicLink.removeAttribute('aria-current');
+      const dashboardHost = maybe<HTMLElement>('#dashboard');
+      if (dashboardHost !== null && dashboardHost.childElementCount === 0) {
+        window.location.reload();
+      }
+    }
+  });
+
   void loadSession().then(async (session) => {
+    resolvedSession = session;
+    if (isPublicHomeRequest(window.location.pathname, window.location.search, window.location.hash)) {
+      document.documentElement.dataset.homeView = 'public';
+      if (session !== null) {
+        mountPublicHomeChrome();
+      } else if (!isSessionUnreachable()) {
+        unmountPublicHomeChrome();
+      }
+      return;
+    }
     if (session === null) {
       if (isSessionUnreachable()) {
         // Skriptet i siden satte inn oversikten fra hintet før /auth/me svarte.
@@ -3544,7 +4438,7 @@ const questions = [
         const mayAdd = session.memberships.some((m) =>
           can(session, m.organization_id, 'organization:manage'),
         );
-        show(el('#no-company-add'), mayAdd);
+        show(el('#no-company-actions'), mayAdd);
         show(el('#no-permission'), !mayAdd);
         return;
       }

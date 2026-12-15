@@ -27,25 +27,30 @@ an address or an organisation number; a name alone is not enough.
 
 ## Steps
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`) and find
-   «Kjøper» in the form. If the customer sent their invoice details by
-   e-mail, paste it into the box above it instead, and KI fills in the buyer:
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`). If the
+   customer sent their invoice details by e-mail, paste it in **«Fyll ut med
+   KI»** and press **«Fyll ut fakturaen»** instead:
    [Let KI fill in the invoice from the customer's e-mail](https://myntos.no/llms/help/invoices/fill-in-an-invoice-with-ki.md).
-2. **A registered customer:** choose them in «Kunde». The line under it shows
-   the orgnr and address Myntos has for them.
-3. **Anyone else:** leave «Kunde» at «Skriv inn kjøperen selv».
-   - For a business, type its nine-digit number in «Organisasjonsnummer». The
-     page says «Slår opp i Enhetsregisteret …» and fills in «Navn»,
-     «Adresse», «Postnummer» and «Poststed» from the register. The line under
-     the number shows the registered name and form, and says «slettet fra
-     Enhetsregisteret …», «registrert konkurs» or «under avvikling» if that is
-     the case. A deleted company no longer exists to pay the invoice.
-   - For a private person or foreign customer, type «Navn», «Adresse»,
-     «Postnummer», «Poststed» and choose «Land» (defaults to «Norge (NO)»).
-     Untick «Kjøperen er bokføringspliktig (næringsdrivende)» for private
-     persons.
-   - Tick «Lagre som kunde, så står den i listen neste gang» to register the
-     buyer as a customer when the draft is saved.
+   To pick or type the buyer manually, click **«Fyll inn detaljer manuelt»**
+   under **«Fyll ut med KI»** (skipped when KI is switched off) so **«Kjøper»**
+   and the rest of the form appear.
+2. **Search saved customers or Enhetsregisteret:** type a customer name,
+   company name, or 9-digit organisation number in **«Søk etter kunde, firmanavn
+   eller org.nr. …»**. Matching saved customers appear under «Lagrede kunder»,
+   and Norwegian businesses appear under «Enhetsregisteret» with their
+   registered organisation number and address. Click a match to select it.
+3. **Inspect or edit the buyer pill:** once chosen, «Kjøper» collapses into a
+   compact address pill showing the company name, organisation number, street
+   address, postal code, city and country, with a green checkmark when all
+   required details are filled in:
+   - Tick **«Lagre som kunde»** inside the pill to save a new buyer to the
+     customer register when the draft is saved.
+   - Press **«Endre»** (or **«Skriv selv»** before selecting) to open the
+     manual fields («Organisasjonsnummer», «Navn», «Adresse», «Postnummer»,
+     «Poststed», «Land») and press **«Ferdig»** when done.
+   - Press **«Bytt»** to search for a different buyer.
+   - For a private person, expand **«Avansert»** below the date row and untick
+     **«Kjøperen er bokføringspliktig (næringsdrivende)»**.
 4. Carry on with the rest of the invoice:
    [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md).
 

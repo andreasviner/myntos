@@ -31,6 +31,7 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.i18n import is_english
 from myntos.domain.ledger.errors import InvalidOrgnrError, PartyNotFoundError
 from myntos.domain.ledger.models import (
     Company,
@@ -158,6 +159,7 @@ def evaluate_unit(
     charges_vat: bool = False,
 ) -> CounterpartyCheckResult:
     """Evaluate a fetched :class:`RegisteredUnit` into deterministic warnings."""
+    en = is_english()
     found: list[RegisterWarning] = []
 
     if unit.deleted_on is not None:
@@ -165,10 +167,21 @@ def evaluate_unit(
             RegisterWarning(
                 code="slettet",
                 severity="kritisk",
-                title="Enheten er slettet i Enhetsregisteret",
+                title=(
+                    "Entity is deleted in the Central Coordinating Register (Enhetsregisteret)"
+                    if en
+                    else "Enheten er slettet i Enhetsregisteret"
+                ),
                 message=(
-                    f"Enheten ble slettet i Enhetsregisteret {unit.deleted_on}. "
-                    "Kontroller om faktura eller betaling gjelder et aktivt foretak."
+                    (
+                        f"This entity was deleted in Enhetsregisteret on {unit.deleted_on}. "
+                        "Verify whether the invoice or payment relates to an active business."
+                    )
+                    if en
+                    else (
+                        f"Enheten ble slettet i Enhetsregisteret {unit.deleted_on}. "
+                        "Kontroller om faktura eller betaling gjelder et aktivt foretak."
+                    )
                 ),
             )
         )
@@ -178,8 +191,12 @@ def evaluate_unit(
             RegisterWarning(
                 code="konkurs",
                 severity="kritisk",
-                title="Under konkursbehandling",
-                message="Selskapet er under konkursbehandling i Brønnøysundregistrene.",
+                title="Under bankruptcy proceedings" if en else "Under konkursbehandling",
+                message=(
+                    "This company is under bankruptcy proceedings in Brønnøysundregistrene."
+                    if en
+                    else "Selskapet er under konkursbehandling i Brønnøysundregistrene."
+                ),
             )
         )
 
@@ -188,10 +205,21 @@ def evaluate_unit(
             RegisterWarning(
                 code="under_tvangsavvikling",
                 severity="hoy",
-                title="Under tvangsavvikling eller tvangsoppløsning",
+                title=(
+                    "Under forced liquidation or dissolution"
+                    if en
+                    else "Under tvangsavvikling eller tvangsoppløsning"
+                ),
                 message=(
-                    "Selskapet er under tvangsavvikling eller tvangsoppløsning i "
-                    "Brønnøysundregistrene. Vær varsom med forskuddsbetaling og kreditt."
+                    (
+                        "This company is under forced liquidation or dissolution in "
+                        "Brønnøysundregistrene. Exercise caution with prepayments and credit."
+                    )
+                    if en
+                    else (
+                        "Selskapet er under tvangsavvikling eller tvangsoppløsning i "
+                        "Brønnøysundregistrene. Vær varsom med forskuddsbetaling og kreditt."
+                    )
                 ),
             )
         )
@@ -201,10 +229,17 @@ def evaluate_unit(
             RegisterWarning(
                 code="under_avvikling",
                 severity="hoy",
-                title="Under avvikling",
+                title="Under liquidation" if en else "Under avvikling",
                 message=(
-                    "Selskapet er under frivillig avvikling i Brønnøysundregistrene. "
-                    "Kontroller krav og leveranser nøye."
+                    (
+                        "This company is under voluntary liquidation in Brønnøysundregistrene. "
+                        "Review claims and deliveries carefully."
+                    )
+                    if en
+                    else (
+                        "Selskapet er under frivillig avvikling i Brønnøysundregistrene. "
+                        "Kontroller krav og leveranser nøye."
+                    )
                 ),
             )
         )
@@ -217,12 +252,25 @@ def evaluate_unit(
             RegisterWarning(
                 code="ikke_mva_registrert",
                 severity="hoy",
-                title="Ikke registrert i Merverdiavgiftsregisteret",
+                title=(
+                    "Not registered in the Norwegian VAT Register"
+                    if en
+                    else "Ikke registrert i Merverdiavgiftsregisteret"
+                ),
                 message=(
-                    "Foretaket er ikke registrert i Merverdiavgiftsregisteret i "
-                    "Brønnøysundregistrene. Hvis en leverandør krever inn mva uten å være "
-                    "mva-registrert, mister kjøper retten til fradrag for inngående mva "
-                    "(merverdiavgiftsloven § 8-1)."
+                    (
+                        "This business is not registered in the VAT Register in "
+                        "Brønnøysundregistrene. If a supplier charges VAT without being "
+                        "VAT-registered, the buyer loses the right to deduct input VAT "
+                        "(Norwegian VAT Act § 8-1)."
+                    )
+                    if en
+                    else (
+                        "Foretaket er ikke registrert i Merverdiavgiftsregisteret i "
+                        "Brønnøysundregistrene. Hvis en leverandør krever inn mva uten å være "
+                        "mva-registrert, mister kjøper retten til fradrag for inngående mva "
+                        "(merverdiavgiftsloven § 8-1)."
+                    )
                 ),
             )
         )
@@ -324,6 +372,7 @@ def _result_from_outcome(
             party_type=party_type,
             charges_vat=charges_vat,
         )
+    en = is_english()
     if outcome == "deleted":
         return CounterpartyCheckResult(
             party_pk=party_pk,
@@ -336,10 +385,21 @@ def _result_from_outcome(
                 RegisterWarning(
                     code="slettet",
                     severity="kritisk",
-                    title="Enheten er slettet i Enhetsregisteret",
+                    title=(
+                        "Entity is deleted in the Central Coordinating Register (Enhetsregisteret)"
+                        if en
+                        else "Enheten er slettet i Enhetsregisteret"
+                    ),
                     message=(
-                        "Enheten er slettet fra Enhetsregisteret i Brønnøysundregistrene "
-                        "og er ikke lenger et aktivt foretak."
+                        (
+                            "This entity has been deleted from Enhetsregisteret in "
+                            "Brønnøysundregistrene and is no longer an active business."
+                        )
+                        if en
+                        else (
+                            "Enheten er slettet fra Enhetsregisteret i Brønnøysundregistrene "
+                            "og er ikke lenger et aktivt foretak."
+                        )
                     ),
                 ),
             ),
@@ -356,10 +416,19 @@ def _result_from_outcome(
                 RegisterWarning(
                     code="ikke_funnet",
                     severity="hoy",
-                    title="Ikke funnet i Enhetsregisteret",
+                    title=(
+                        "Not found in Enhetsregisteret" if en else "Ikke funnet i Enhetsregisteret"
+                    ),
                     message=(
-                        "Fant ingen enhet med dette organisasjonsnummeret i "
-                        "Brønnøysundregistrene. Kontroller at nummeret er riktig."
+                        (
+                            "No entity was found with this organisation number in "
+                            "Brønnøysundregistrene. Verify that the number is correct."
+                        )
+                        if en
+                        else (
+                            "Fant ingen enhet med dette organisasjonsnummeret i "
+                            "Brønnøysundregistrene. Kontroller at nummeret er riktig."
+                        )
                     ),
                 ),
             ),
@@ -372,8 +441,15 @@ def _result_from_outcome(
         checked=False,
         register_status="utilgjengelig",
         unavailable_message=(
-            "Fikk ikke kontakt med Enhetsregisteret akkurat nå. Prøv igjen senere; "
-            "kontrollen stopper ikke videre bokføring."
+            (
+                "Could not reach Enhetsregisteret right now. Try again later; "
+                "this check does not block bookkeeping."
+            )
+            if en
+            else (
+                "Fikk ikke kontakt med Enhetsregisteret akkurat nå. Prøv igjen senere; "
+                "kontrollen stopper ikke videre bokføring."
+            )
         ),
     )
 
@@ -460,8 +536,15 @@ async def check_party(
             checked=False,
             register_status="mangler_orgnr",
             unavailable_message=(
-                "Parten har ikke registrert organisasjonsnummer (privatperson eller "
-                "utenlandsk foretak)."
+                (
+                    "This party has no registered organisation number "
+                    "(private individual or foreign business)."
+                )
+                if is_english()
+                else (
+                    "Parten har ikke registrert organisasjonsnummer (privatperson eller "
+                    "utenlandsk foretak)."
+                )
             ),
         )
 
@@ -538,6 +621,7 @@ async def check_parties_batch(
     fetched_list = await asyncio.gather(*(_fetch_one(number) for number in distinct_orgnrs))
     fetched = {number: (outcome, unit) for number, outcome, unit in fetched_list}
 
+    en = is_english()
     results: list[CounterpartyCheckResult] = []
     for party in ordered_parties:
         if not party.orgnr:
@@ -550,8 +634,15 @@ async def check_parties_batch(
                     checked=False,
                     register_status="mangler_orgnr",
                     unavailable_message=(
-                        "Parten har ikke registrert organisasjonsnummer (privatperson eller "
-                        "utenlandsk foretak)."
+                        (
+                            "This party has no registered organisation number "
+                            "(private individual or foreign business)."
+                        )
+                        if en
+                        else (
+                            "Parten har ikke registrert organisasjonsnummer (privatperson eller "
+                            "utenlandsk foretak)."
+                        )
                     ),
                 )
             )
@@ -569,10 +660,21 @@ async def check_parties_batch(
                         RegisterWarning(
                             code="ikke_funnet",
                             severity="hoy",
-                            title="Ugyldig organisasjonsnummer",
+                            title=(
+                                "Invalid organisation number"
+                                if en
+                                else "Ugyldig organisasjonsnummer"
+                            ),
                             message=(
-                                "Organisasjonsnummeret har ugyldig kontrollsiffer og kan ikke "
-                                "slås opp i Brønnøysundregistrene."
+                                (
+                                    "This organisation number has an invalid check digit and "
+                                    "cannot be looked up in Brønnøysundregistrene."
+                                )
+                                if en
+                                else (
+                                    "Organisasjonsnummeret har ugyldig kontrollsiffer og kan ikke "
+                                    "slås opp i Brønnøysundregistrene."
+                                )
                             ),
                         ),
                     ),

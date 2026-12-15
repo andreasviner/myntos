@@ -63,14 +63,15 @@ const schema = [
 ---
 
 <BaseLayout
-  title="Gratis regnskapsprogram i Norge (2026): oversikt | Myntos"
-  description="Hvilke gratis regnskapsprogrammer finnes i Norge? Ærlig oversikt over Myntos, Kronel, Gratisregnskap.no, Regnio, gratis fakturaprogrammer og Excel i 2026."
+  title="Beste gratis regnskapsprogram i Norge (2026) | Myntos"
+  description="Hvilket gratis regnskapsprogram er best i Norge i 2026? Ærlig oversikt over Myntos, Kronel, Gratisregnskap.no, Regnio, gratis fakturaprogrammer og Excel."
   width="wide"
   schema={schema}
   dateModified={SJEKKET}
 >
   <nav class="crumbs" aria-label="Brødsmuler">
-    <a href="/">Myntos</a>
+    <a href="/" data-auth-only="ut">Myntos</a>
+    <a href="/?forside=1" data-auth-only="inn">Myntos</a>
     <span aria-hidden="true">/</span>
     <span>Gratis regnskapsprogrammer</span>
   </nav>
@@ -78,7 +79,7 @@ const schema = [
   <div class="head page-banner">
     <div class="page-banner-copy">
       <p class="pill">Oppdatert {sjekketNorsk}</p>
-      <h1>Gratis regnskapsprogrammer i Norge (2026)</h1>
+      <h1>Beste gratis regnskapsprogram i Norge (2026)</h1>
       <p class="lead">
         De fleste norske regnskapsprogrammer tilbyr bare en kort prøveperiode før abonnementet løper.
         Likevel finnes det noen få alternativer som faktisk er gratis å bruke over tid. Her er en
@@ -98,9 +99,10 @@ const schema = [
       AS og ENK, inkludert lønn, mva, skattemelding, RF-1086, årsregnskap og offentlig kildekode),
       søsterprogrammet <a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel</a>
       (0 kr, 100 % manuelt uten KI) og <a href="/sammenlign/gratisregnskap/">Gratisregnskap.no</a>
-      (0 kr i grunnpakke for mindre foretak, men uten lønn og ENK-skattemelding). I tillegg er
-      <strong>Regnio</strong> gratis i betaperioden, mens <strong>Excel / LibreOffice</strong> er
-      lovlig for enkle ENK med under 600 bilag i året.
+      (0 kr i grunnpakke for mindre foretak, men uten lønn og ENK-skattemelding). I tillegg har
+      <a href="/sammenlign/regnio/">Regnio</a> gratis manuell kjerne for inntil 2 selskaper med
+      stykkpris (2–10 kr) på KI-bilag, faktura på e-post og SAF-T-eksport, mens
+      <strong>Excel / LibreOffice</strong> er lovlig for enkle ENK med under 600 bilag i året.
     </p>
   </section>
 
@@ -201,6 +203,7 @@ const schema = [
     <a class="chip" href="/sammenlign/poweroffice-go/">Myntos mot PowerOffice Go</a>
     <a class="chip" href="/sammenlign/visma-eaccounting/">Myntos mot Visma eAccounting</a>
     <a class="chip" href="/sammenlign/gratisregnskap/">Myntos mot Gratisregnskap.no</a>
+    <a class="chip" href="/sammenlign/regnio/">Myntos mot Regnio</a>
   </div>
 
   <h2>Vanlige spørsmål om gratis regnskapsprogrammer</h2>
@@ -243,7 +246,8 @@ const schema = [
         </p>
       </div>
     </div>
-    <a class="btn btn-primary btn-large" href="/registrer/">Kom i gang gratis</a>
+    <a class="btn btn-primary btn-large" href="/registrer/" data-auth-only="ut">Kom i gang gratis</a>
+    <a class="btn btn-primary btn-large" href="/" data-auth-only="inn">Gå til oversikten</a>
   </div>
 </BaseLayout>
 
@@ -271,7 +275,7 @@ const schema = [
     max-width: 46rem;
   }
   .summary-strip {
-    border-left: 3px solid var(--accent);
+    border-color: var(--accent-line);
     background: linear-gradient(
       140deg,
       color-mix(in srgb, var(--accent-soft) 55%, var(--surface)) 0%,

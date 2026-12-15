@@ -41,14 +41,29 @@ and only a detail is wrong; a payment that should not be there at all is
    slik bokføringsloven krever. Regnskapet viser da alle tre.»
 4. Change what was wrong: «Penger inn»/«Penger ut», «Hva gjaldt det?»,
    «Dato», «Beløp inkl. mva», «Motpart», «Mva-kode», «Konto», «Betalt via» or
-   «Beskrivelse».
+   «Beskrivelse». When selecting VAT code `86` or `87` (reverse charge on
+   foreign services), an inline explanation appears directly below «Mva-kode».
 5. Press «Lagre endringer». To back out without changing anything, click
    «Avbryt redigering» instead.
-6. The form says «Bilag 2026-0007 er rettet. Motposteringen og den rettede
-   føringen (2026-0021) står i registeret.» The register shows the corrected
-   payment with «Rettet. 2 eldre bilag.» under its description.
+6. The form says «Bilag 2026-0007 er rettet · Nytt bilag 2026-0021». The
+   register shows the corrected payment with «Rettet. 2 eldre bilag.» under its
+   description.
 7. To see the original and its reversal, click the small triangle in front of
    the date on that row.
+
+## Change VAT code on several payments at once
+
+When several purchase payments need the same VAT code correction (for example,
+changing foreign software subscriptions from code `0` to code `86` for reverse
+charge):
+
+1. Above the payment register on `https://myntos.no/kontantstrom/`, click
+   «Endre mva-kode på flere».
+2. Tick each payment you want to update in the table, pick the target code in
+   «Ny mva-kode» (defaults to code `86` when available), and click «Endre
+   mva-kode på valgte».
+3. Myntos reverses and reposts each selected payment with the new VAT code,
+   keeping every other field, attachment, and audit-trail link intact.
 
 ## If something stops them
 

@@ -18,8 +18,9 @@ import uuid
 from myntos.core.clock import utc_now
 
 # The types something here actually stores: bilag from the upload endpoint
-# (PDFs and photographs), and the XML Skatteetaten returns for a filed
-# MVA-melding. Anything else is stored as .bin rather than guessed at.
+# (PDFs and photographs), the XML Skatteetaten returns for a filed
+# MVA-melding, and the office files of the document archive. Anything else is
+# stored as .bin rather than guessed at.
 # Photographs were stored as .bin until they had an entry here: harmless, since
 # the type is on the row, but an operator looking in the bucket deserves to see
 # what is in it. Keys already issued keep their .bin, because a key is never
@@ -33,6 +34,12 @@ _EXTENSIONS = {
     "image/webp": "webp",
     "image/gif": "gif",
     "image/heic": "heic",
+    # The office formats the document archive takes (myntos.domain.dokumentarkiv).
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+    "application/vnd.oasis.opendocument.text": "odt",
+    "application/vnd.oasis.opendocument.spreadsheet": "ods",
 }
 
 # yyyy/<32 hex chars>.<ext>: exactly what new_key produces, and nothing else.

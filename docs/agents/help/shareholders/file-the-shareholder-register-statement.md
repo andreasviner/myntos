@@ -27,8 +27,12 @@ company's approved Altinn 3 system user, and archives the submitted XML files.
 - The shareholder register must be up to date with no red errors at the top of
   `/aksjonaer/`: see
   [Keep the shareholder register](https://myntos.no/llms/help/shareholders/keep-the-shareholder-register.md).
-- The company must have an approved Altinn 3 system user for
-  Aksjonærregisteroppgaven: see
+- The company must have an approved Altinn 3 system user covering
+  Aksjonærregisteroppgaven (no separate ID-porten login or prior ID-porten
+  company confirmation is needed; approving the system user in Altinn also
+  confirms the company automatically, and an administrator can restrict it to
+  «Kun aksjonærregisteroppgaven (RF-1086)» under «Avansert: velg hvilke
+  tjenester som skal inkluderes»): see
   [Set up an Altinn system user](https://myntos.no/llms/help/shareholders/set-up-altinn-system-user.md).
 
 ## Steps
@@ -37,24 +41,27 @@ company's approved Altinn 3 system user, and archives the submitted XML files.
    from «Frister») and select the income year with `‹` and `›`.
 2. Verify that there are no red error messages at the top of the page, and check
    any yellow notes (such as a difference against account `2000`).
-3. Scroll to «Kontroll og innsending til Skatteetaten».
+3. Go to «Kontroll og innsending til Skatteetaten» right below «Aksjeeierbok».
 4. If the page shows «Sett opp Altinn-systembruker →», click it to complete
    approval on «Innstillinger for selskapet» (`/organisasjon/#altinn`), then
    return to `/aksjonaer/`.
-5. Check or enter «Kontakt-e-post til Skatteetaten», «Kontaktperson (navn)»,
-   and optional «Rolle» and «Telefon». If the company has more than one share
-   class, choose which class to file under «Aksjeklasse som skal sendes» and
-   file each class separately.
-6. Optionally click «Last ned hovedskjema (RF-1086 XML)» (or «XML» on any
-   shareholder row) to inspect the generated XML first.
+5. Check the auto-filled contact summary («Kontakt til Skatteetaten»), or expand
+   «Endre kontaktopplysninger» to adjust «Kontakt-e-post til Skatteetaten»,
+   «Kontaktperson (navn)», «Rolle (valgfritt)», or «Telefon (valgfritt)». If the
+   company has more than one share class, choose which class to file under
+   «Aksjeklasse som skal sendes» and file each class separately.
+6. Optionally expand «Forhåndsvis eller last ned XML (RF-1086)» to download
+   «Last ned hovedskjema (RF-1086 XML)» or any shareholder's underskjema XML
+   first.
 7. Read and tick the confirmation box («Jeg bekrefter at
    aksjonærregisteroppgaven (RF-1086) for … er kontrollert og skal sendes til
    Skatteetaten.»).
 8. Click «Send inn aksjonærregisteroppgaven». Once Skatteetaten confirms, the
    submission appears under «Innsendinger for året» with status «Bekreftet
    mottatt av Skatteetaten», the Skatteetaten «Leveransereferanse», and download
-   links for the archived Hovedskjema and Underskjema XMLs. The deadline on
-   «Frister» automatically updates to «Sendt fra Myntos».
+   links for the archived Hovedskjema and Underskjema XMLs (earlier attempts
+   collapse under «Tidligere innsendinger»). The deadline on «Frister»
+   automatically updates to «Sendt fra Myntos».
 
 ## If something stops them
 
@@ -66,10 +73,20 @@ company's approved Altinn 3 system user, and archives the submitted XML files.
 
 ## Good to know
 
+- Filing RF-1086 uses the company's Altinn 3 system user over Maskinporten and
+  requires **no ID-porten login in Myntos**. If the system user was previously
+  approved without RF-1086, an «Eier» or «Administrator» can update its
+  services on `/organisasjon/#altinn` under «Avansert: endre tilganger for
+  systembruker».
 - A confirmed RF-1086 submission cannot be withdrawn; to correct an already
   filed year, update the aksjeeierbok and send a new complete RF-1086 for the
   same income year (Skatteetaten replaces the earlier filing with the newest
   approved one).
+- Skatteetaten publishes prefill data for the income year from **1 December**,
+  and RF-1086 can be filed as soon as all share events and dividends for the
+  year are final (a later submission replaces an earlier one). When 31 January
+  falls on a weekend (such as Sunday 31 January 2027), the statutory deadline
+  shifts to the next business day (Monday 1 February 2027).
 - Archived XML documents are kept with the company's books for five years
   (bokføringsloven § 13).
 

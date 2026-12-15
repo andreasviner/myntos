@@ -1358,7 +1358,10 @@ async def import_sales_invoices_spreadsheet(
             due_date=due_date,
             currency_code=currency,
             exchange_rate=Decimal("1") if currency == "NOK" else exchange_rate,
-            payment_reference_auto=True,
+            payment_reference_auto=bool(
+                company.primary_bank_account is not None
+                and getattr(company.primary_bank_account, "ocr_enabled", False)
+            ),
             reverse_charge=False,
             seller_name=company.name,
             seller_orgnr=company.orgnr,
@@ -2440,7 +2443,11 @@ async def import_expenses_spreadsheet(
         seed_tax = TAX_CODES_BY_CODE.get(tax_code)
         tax_rate = seed_tax.rate if seed_tax is not None else ZERO
         if gross_amount is None and net_input is not None:
-            if vat_input is not None:
+            if seed_tax is not None and (seed_tax.reverse_charge or seed_tax.vat_only):
+                # Reverse-charge (86/87) and VAT-only (14/15) entries carry the
+                # invoice/tax base directly; never add vat_input on top of net_input.
+                gross_amount = net_input
+            elif vat_input is not None:
                 gross_amount = quantize_money(net_input + vat_input)
             elif tax_code == NO_VAT_CODE and raw_vat.strip():
                 # Unregistered company wrote netto + explicit supplier VAT code/rate
@@ -2459,8 +2466,6 @@ async def import_expenses_spreadsheet(
                     )
                 else:
                     gross_amount = net_input
-            elif seed_tax is not None and seed_tax.reverse_charge:
-                gross_amount = net_input
             else:
                 gross_amount = quantize_money(net_input + posting.compute_tax(net_input, tax_rate))
 

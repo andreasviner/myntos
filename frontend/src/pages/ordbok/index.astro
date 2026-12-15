@@ -41,7 +41,8 @@ const schema = [
   schema={schema}
 >
   <nav class="crumbs" aria-label="Brødsmuler">
-    <a href="/">Myntos</a>
+    <a href="/" data-auth-only="ut">Myntos</a>
+    <a href="/?forside=1" data-auth-only="inn">Myntos</a>
     <span aria-hidden="true">/</span>
     <span>Regnskapsordbok</span>
   </nav>
@@ -106,7 +107,8 @@ const schema = [
       </div>
     </div>
     <div class="cta-actions">
-      <a class="btn btn-primary btn-large" href="/registrer/">Kom i gang gratis</a>
+      <a class="btn btn-primary btn-large" href="/registrer/" data-auth-only="ut">Kom i gang gratis</a>
+      <a class="btn btn-primary btn-large" href="/" data-auth-only="inn">Gå til oversikten</a>
       <a class="btn btn-ghost btn-large" href="/gratis-regnskapsprogram/">Gratis regnskapsprogrammer</a>
     </div>
   </div>

@@ -32,6 +32,7 @@ from myntos.api.errors import (
 )
 from myntos.api.openapi import generate_operation_id, install_custom_openapi
 from myntos.api.v1 import client_errors
+from myntos.api.v1 import oauth_mcp as oauth_mcp_api
 from myntos.api.v1.feedback import keep_out_of_the_access_log
 from myntos.api.v1.router import API_V1_ROUTERS
 from myntos.api.v1.saft_innlesing import get_import_sessions
@@ -39,6 +40,7 @@ from myntos.auth import idempotency
 from myntos.auth.approvals import ApprovalHeld
 from myntos.auth.idempotency import IdempotencyReplayedError, idempotency_middleware
 from myntos.auth.oauth_mcp import OAuthMcpError
+from myntos.auth.oidc.providers import warm_configured_providers
 from myntos.auth.operator import OperatorError
 from myntos.auth.passkeys import PasskeyError
 from myntos.auth.signing_keys import warn_expiring_digdir_keys
@@ -47,9 +49,11 @@ from myntos.core.i18n import request_language_middleware
 from myntos.core.security import (
     BodySizeLimitMiddleware,
     PortalScopedCorsMiddleware,
+    redact_sensitive_access_logs,
     security_headers_middleware,
 )
 from myntos.db.session import dispose_engine, get_engine
+from myntos.db.verify_schema import verify_async_connection
 from myntos.domain.byraa.errors import ByraaError
 from myntos.domain.faktura.errors import FakturaError
 from myntos.domain.feedback import service as feedback_service
@@ -60,6 +64,8 @@ from myntos.domain.ledger.errors import LedgerError
 from myntos.domain.leverandor.errors import LeverandorError
 from myntos.domain.mottak import parser as mottak_parser
 from myntos.domain.mottak.errors import MottakError
+from myntos.domain.notifications import service as notifications_service
+from myntos.domain.notifications.errors import NotificationError
 from myntos.domain.peppol.errors import PeppolError
 from myntos.domain.produkter.errors import ProduktError
 from myntos.domain.server_errors import recorder
@@ -70,7 +76,7 @@ from myntos.domain.status.errors import StatusError
 from myntos.domain.tilbud.errors import TilbudError
 from myntos.domain.timer.errors import TimerError
 from myntos.domain.webhooks.errors import WebhookError
-from myntos.integrations import peppol_sync
+from myntos.integrations import peppol_sync, ztl_sync
 from myntos.integrations.brreg import BrregError
 from myntos.saft import intake, jobs, reader
 from myntos.storage import close_cached_stores
@@ -103,6 +109,7 @@ _INBOUND_EMAIL_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/inbound-email$")
 # webhook routes never get elevated by sending Content-Type: multipart/*.
 _COMPANY_UPLOAD_PATHS = re.compile(r"^/api/v1/companies/\d+/")
 _ADEMICO_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/ademico$")
+_ZTL_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/ztl$")
 
 # Where production answers, named in the published document so that a client
 # generated from it, or an agent reading it cold, calls the right host.
@@ -112,15 +119,15 @@ PUBLIC_API_URL = "https://api.myntos.no"
 # says what the rest of the document assumes: the key extensions on every
 # operation, where an agent starts, and what v1 promises
 # (docs/agents-and-api.md rules 5, 11, 12 and 13).
-_DESCRIPTION = """\
-Myntos is a Norwegian accounting program for small companies: payments and \
+_DESCRIPTION_TEMPLATE = """\
+{brand_name} is a Norwegian accounting program for small companies: payments and \
 receipts, vouchers, invoices, bank statements, payroll, the VAT return and the year end. \
-This is its whole API: the web app at https://myntos.no is one client of it \
+This is its whole API: the web app at {website} is one client of it \
 and calls nothing another client cannot.
 
 **Developer portal & agent docs:** human-readable guides, examples and an interactive \
-endpoint explorer live at https://myntos.no/api/. AI agents start at \
-https://myntos.no/llms.txt, which explains how to connect and links a skill for \
+endpoint explorer live at {website}/api/. AI agents start at \
+{website}/llms.txt, which explains how to connect and links a skill for \
 every feature.
 
 **Key scopes & approvals:** every operation declares what a key made for an agent \
@@ -134,7 +141,7 @@ ask (the request then answers 202 `approval_pending` with `Location`), and \
 keys (`myntos_ik_…`).
 
 **Reliability & conventions:**
-- Errors are `{"detail", "code"}`: branch on `code`; `detail` is Norwegian by default \
+- Errors are `{{"detail", "code"}}`: branch on `code`; `detail` is Norwegian by default \
   (or English when `Accept-Language: en` / `X-Myntos-Language: en` is sent). \
   Full live error code catalog: `GET /api/v1/meta/errors`.
 - Every response includes `X-Request-Id` (echoing a valid client-supplied `X-Request-Id`). \
@@ -148,6 +155,15 @@ keys (`myntos_ik_…`).
 - Within v1, changes are additive: new operations, fields and optional parameters. Anything \
   renamed or removed means v2, announced in llms.txt with a deprecation period.
 """
+
+
+def _openapi_description(brand: ext.BrandConfig) -> str:
+    """Render the OpenAPI description for the active deployment brand."""
+    website = brand.website_url.rstrip("/")
+    return _DESCRIPTION_TEMPLATE.format(brand_name=brand.name, website=website)
+
+
+_DESCRIPTION = _openapi_description(ext.BrandConfig())
 
 
 def _supervise_task(task: asyncio.Task[object], *, name: str, is_recorder: bool = False) -> None:
@@ -209,6 +225,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if sessions is get_import_sessions:
             async with get_engine().connect() as connection:
                 await connection.execute(text("select 1"))
+                drift = await verify_async_connection(connection)
+                if not drift.ok:
+                    logger.error(
+                        "Database schema mismatch detected at startup: %s",
+                        drift.format_report(),
+                    )
         else:
             async with sessions()() as session:
                 await session.execute(text("select 1"))
@@ -235,6 +257,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Ademico pushes deliveries and received EHF to the webhook as they
     # happen; this sweep, every 15 minutes, finds whatever no push brought.
     peppol_sweeping = loop.create_task(peppol_sync.sweep_regularly(sessions()))
+    # ZTL pushes lifecycle events to /api/v1/webhooks/ztl; this hourly sweep
+    # reconciles missed updates, consent expiries, and unattended AIS syncs.
+    ztl_sweeping = loop.create_task(ztl_sync.sweep_regularly(sessions(), storage))
+    notification_sweeping = loop.create_task(notifications_service.sweep_regularly(sessions))
     status_recording = loop.create_task(status_service.record_regularly(sessions()))
 
     supervised_list: list[tuple[str, asyncio.Task[object], bool]] = [
@@ -242,8 +268,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ("purging", purging, False),
         ("recording", recording, True),
         ("peppol_sweeping", peppol_sweeping, False),
+        ("ztl_sweeping", ztl_sweeping, False),
+        ("notification_sweeping", notification_sweeping, False),
         ("status_recording", status_recording, False),
     ]
+    if sessions is get_import_sessions:
+        oidc_warming = loop.create_task(warm_configured_providers())
+        supervised_list.append(("oidc_warming", oidc_warming, False))
     for plugin in ext.loaded_plugins():
         supervised_list.extend(plugin.start_lifespan_tasks(plugin_ctx))
     supervised = tuple(supervised_list)
@@ -446,7 +477,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=f"{brand.name} API",
         version=__version__,
-        description=_DESCRIPTION,
+        description=_openapi_description(brand),
         generate_unique_id_function=generate_operation_id,
         # The schema is published everywhere, production included: it is the
         # reference developers and agents build against (docs/agents-and-api.md
@@ -498,6 +529,7 @@ def create_app() -> FastAPI:
         upload_paths=(_COMPANY_UPLOAD_PATHS,),
         small_bodies=(
             (_ADEMICO_WEBHOOK_PATH, 256 * 1024),
+            (_ZTL_WEBHOOK_PATH, 256 * 1024),
             *(rule for plugin in plugins for rule in plugin.small_body_rules()),
         ),
     )
@@ -543,6 +575,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(StatusError, domain_error_handler)
     app.add_exception_handler(TimerError, domain_error_handler)
     app.add_exception_handler(WebhookError, domain_error_handler)
+    app.add_exception_handler(NotificationError, domain_error_handler)
     app.add_exception_handler(ByraaError, domain_error_handler)
     app.add_exception_handler(PasskeyError, domain_error_handler)
     app.add_exception_handler(OAuthMcpError, domain_error_handler)
@@ -566,6 +599,10 @@ def create_app() -> FastAPI:
     # ``app -> v1 -> api_router -> sub_router``: FastAPI keeps nested
     # ``include_router`` wrappers at dispatch time and re-walks the route tree
     # once per nesting level on every request.
+    # Root-level RFC 9728 / RFC 8414 well-known OAuth/MCP discovery documents
+    # and the MCP 2025-03-26 /authorize redirect live outside /api/v1 so remote
+    # MCP clients (Claude, Claude Code, Cursor) discover OAuth endpoints automatically.
+    app.include_router(oauth_mcp_api.discovery_router)
     for sub_router in API_V1_ROUTERS:
         app.include_router(sub_router, prefix="/api/v1")
     if plugins:
@@ -573,9 +610,11 @@ def create_app() -> FastAPI:
         for plugin in plugins:
             plugin.register_routers(plugin_v1)
         app.include_router(plugin_v1, prefix="/api/v1")
-    # Anonymous feedback and browser error reports stay anonymous in the journal too.
+    # Anonymous feedback and browser error reports stay anonymous in the journal too,
+    # and long-lived URL bearer tokens / OAuth query params are redacted from access logs.
     keep_out_of_the_access_log()
     client_errors.keep_out_of_the_access_log()
+    redact_sensitive_access_logs()
     return app
 
 

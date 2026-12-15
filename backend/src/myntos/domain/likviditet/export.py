@@ -38,11 +38,16 @@ def render_cash_forecast_csv(company: Company, forecast: CashForecast) -> bytes:
     # 1. KPI summary
     rows.append(["Nøkkeltall"])
     rows.append(["Post", "Beløp NOK", "Merknad"])
+    opening_note = (
+        f"Per {_fmt_date(forecast.as_of)} (sanntidssaldo PSD2)"
+        if forecast.opening_balance_source == "live_bank"
+        else f"Per {_fmt_date(forecast.as_of)}"
+    )
     rows.append(
         [
             "Nåværende banksaldo",
             _fmt_amount(forecast.opening_balance),
-            f"Per {_fmt_date(forecast.as_of)}",
+            opening_note,
         ]
     )
     rows.append(["Forventet inn", _fmt_amount(forecast.total_inflows), ""])
@@ -87,6 +92,31 @@ def render_cash_forecast_csv(company: Company, forecast: CashForecast) -> bytes:
                     _safe_text(acc.account_number),
                     _safe_text(acc.description),
                     _fmt_amount(acc.balance),
+                ]
+            )
+
+    if forecast.live_bank_accounts:
+        rows.append([])
+        rows.append(["Sanntidssaldo fra bankkobling (PSD2)"])
+        rows.append(
+            [
+                "Kontonummer",
+                "Kontonavn",
+                "Valuta",
+                "Bokført saldo",
+                "Disponibel saldo",
+                "Samtykkestatus",
+            ]
+        )
+        for live in forecast.live_bank_accounts:
+            rows.append(
+                [
+                    _safe_text(live.account),
+                    _safe_text(live.name),
+                    _safe_text(live.currency),
+                    _fmt_amount(live.booked_balance),
+                    _fmt_amount(live.available_balance),
+                    _safe_text(live.consent_status),
                 ]
             )
 

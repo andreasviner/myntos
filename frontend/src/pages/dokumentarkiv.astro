@@ -1,0 +1,1009 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Dokumentarkiv | Myntos"
+  description="Låneavtaler, kontrakter, leieavtaler og andre papirer som hører til regnskapet, samlet på ett sted og arkivert under kunden, lånet eller avtalen de gjelder."
+  width="wide"
+>
+  <div class="arkiv-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Dokumentarkiv</p>
+        <h1 data-session-company></h1>
+        <p class="muted orgnr" id="orgnr"></p>
+      </div>
+      <div class="head-actions">
+        <a class="btn btn-ghost btn-small" href="/laan/">Lån og utbytte</a>
+        <a class="btn btn-ghost btn-small" href="/avtaler/">Avtaler</a>
+        <a class="btn btn-ghost btn-small" href="/parter/">Kunder og leverandører</a>
+      </div>
+    </header>
+
+    <p class="lead">
+      Låneavtaler, kontrakter, leieavtaler og andre papirer som hører til regnskapet, samlet på ett
+      sted. Arkiver et dokument under en kunde, et lån eller en avtale, så finner du det igjen der
+      også.
+    </p>
+
+    <p class="status" id="page-status" role="status" hidden></p>
+    <div class="loading-box" id="loading">
+      <Loader variant="screen" label="Henter dokumentarkivet …" />
+    </div>
+
+    <div id="arkiv-shell" hidden>
+      <section class="card" id="upload-card" hidden>
+        <h2 class="card-title">Last opp dokument</h2>
+        <p class="card-hint">
+          Kvitteringer og fakturaer for en betaling hører hjemme på bilaget under Betaling. Der
+          oppbevares de i fem år og kan ikke slettes.
+        </p>
+
+        <form id="upload-form" novalidate>
+          <label class="dropzone" id="upload-dropzone" for="upload-file">
+            <input type="file" id="upload-file" name="file" multiple />
+            <svg
+              class="dropzone-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M12 16V4m0 0-4 4m4-4 4 4"></path>
+              <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
+            </svg>
+            <span class="dropzone-title" id="upload-title-text">Velg filer, eller dra dem hit</span>
+            <span class="dropzone-hint">
+              PDF, bilde, Word, Excel eller OpenDocument, inntil 25 MB per fil
+            </span>
+          </label>
+          <ul class="chosen-files" id="chosen-files" hidden></ul>
+
+          <div class="upload-grid">
+            <label class="field" id="title-field">
+              <span>Tittel</span>
+              <input type="text" id="upload-title" maxlength="200" autocomplete="off" />
+              <span class="field-hint">Står den tom, brukes filnavnet.</span>
+            </label>
+            <label class="field" id="party-field" hidden>
+              <span>Kunde eller leverandør</span>
+              <select id="upload-party"></select>
+            </label>
+            <label class="field" id="loan-field" hidden>
+              <span>Lån</span>
+              <select id="upload-loan"></select>
+            </label>
+            <label class="field" id="contract-field" hidden>
+              <span>Avtale</span>
+              <select id="upload-contract"></select>
+            </label>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="upload-submit" disabled>
+              Last opp
+            </button>
+          </div>
+          <p class="status" id="upload-status" role="status" hidden></p>
+        </form>
+      </section>
+
+      <section class="card" id="list-card">
+        <div class="list-head">
+          <div>
+            <h2 class="card-title">Dokumenter</h2>
+            <p class="card-hint" id="list-count"></p>
+          </div>
+          <div class="list-tools" id="list-tools" hidden>
+            <label class="tool-field">
+              <span class="visually-hidden">Søk i dokumentene</span>
+              <input
+                type="search"
+                id="list-search"
+                placeholder="Søk i tittel, filnavn, kunde, lån eller avtale"
+                autocomplete="off"
+              />
+            </label>
+            <label class="tool-field">
+              <span class="visually-hidden">Arkivert under</span>
+              <select id="list-filter"></select>
+            </label>
+          </div>
+        </div>
+
+        <p class="status" id="list-status" role="status" hidden></p>
+
+        <div class="table-scroll" id="list-wrap" hidden>
+          <table class="data arkiv-table">
+            <thead>
+              <tr>
+                <th>Dokument</th>
+                <th>Arkivert under</th>
+                <th>Lagt inn</th>
+                <th>Format</th>
+                <th><span class="visually-hidden">Handlinger</span></th>
+              </tr>
+            </thead>
+            <tbody id="list-body"></tbody>
+          </table>
+        </div>
+        <p class="muted no-match" id="list-no-match" hidden>Ingen dokumenter passer søket.</p>
+        <div class="empty-box empty-box-compact" id="list-empty" hidden>
+          <Mascot pose="bilag" width={92} />
+          <p>
+            Ingen dokumenter ennå. Last opp en låneavtale, en kontrakt eller andre papirer du vil ha
+            samlet med regnskapet.
+          </p>
+        </div>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .arkiv-page .card + .card {
+    margin-top: 1.25rem;
+  }
+
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .orgnr {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .card-hint {
+    max-width: 62ch;
+  }
+
+  #upload-form {
+    margin-top: 1rem;
+  }
+
+  .dropzone {
+    position: relative;
+    display: grid;
+    gap: 0.3rem;
+    justify-items: center;
+    text-align: center;
+    padding: 1.45rem 1.1rem;
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    cursor: pointer;
+    transition:
+      border-color 150ms ease-out,
+      background-color 150ms ease-out;
+  }
+
+  .dropzone:hover,
+  .dropzone[data-over='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .dropzone[data-has-file='true'] {
+    border-style: solid;
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+
+  .dropzone:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-color: var(--accent);
+  }
+
+  .dropzone input[type='file'] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .dropzone-icon {
+    width: 1.5rem;
+    height: 1.5rem;
+    color: var(--accent);
+    margin-bottom: 0.15rem;
+  }
+
+  .dropzone-title {
+    font-weight: 620;
+    color: var(--fg-strong);
+    overflow-wrap: anywhere;
+  }
+
+  .dropzone-hint {
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+
+  .chosen-files {
+    list-style: none;
+    margin: 0.55rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .chosen-files :global(li) {
+    padding: 0.25rem 0.65rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    font-size: 0.86rem;
+    font-weight: 560;
+    color: var(--fg-strong);
+    overflow-wrap: anywhere;
+  }
+
+  .upload-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0 1.1rem;
+    margin-top: 1.1rem;
+  }
+
+  .upload-grid select,
+  .upload-grid input {
+    width: 100%;
+  }
+
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.2rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .list-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.9rem 1.2rem;
+    margin-bottom: 1rem;
+  }
+
+  .list-head .card-title {
+    margin-bottom: 0.15rem;
+  }
+
+  .list-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+
+  .tool-field input {
+    width: min(24rem, 100%);
+  }
+
+  .tool-field select {
+    max-width: 18rem;
+  }
+
+  .no-match {
+    margin: 0.4rem 0 0;
+  }
+
+  .arkiv-table :global(td) {
+    vertical-align: top;
+  }
+
+  .arkiv-table :global(.doc-cell) {
+    display: grid;
+    gap: 0.12rem;
+    min-width: 12rem;
+  }
+
+  .arkiv-table :global(.doc-cell a) {
+    font-weight: 600;
+    color: var(--fg-strong);
+    overflow-wrap: anywhere;
+    text-underline-offset: 0.18em;
+  }
+
+  .arkiv-table :global(.doc-cell a:hover) {
+    color: var(--accent);
+  }
+
+  .arkiv-table :global(.doc-file),
+  .arkiv-table :global(.by-line) {
+    font-size: 0.84rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
+  .arkiv-table :global(.filed) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+
+  .arkiv-table :global(.filed .badge) {
+    max-width: 16rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .arkiv-table :global(.when),
+  .arkiv-table :global(.format) {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .arkiv-table :global(.row-actions) {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.9rem;
+    white-space: nowrap;
+  }
+
+  .arkiv-table :global(tr.step-row > td) {
+    background: var(--surface-2);
+    padding: 0.9rem 0.85rem 1rem;
+  }
+
+  .arkiv-table :global(.edit-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0 1rem;
+  }
+
+  .arkiv-table :global(.edit-grid input),
+  .arkiv-table :global(.edit-grid select) {
+    width: 100%;
+  }
+
+  .arkiv-table :global(.step-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .arkiv-table :global(.step-actions .status) {
+    margin: 0.5rem 0 0;
+    flex-basis: 100%;
+  }
+
+  .arkiv-table :global(tr.confirm-row > td) {
+    background: var(--danger-bg);
+  }
+
+  .arkiv-table :global(.confirm-text) {
+    margin: 0 0 0.7rem;
+    color: var(--danger);
+    font-weight: 560;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    archiveDocumentUrl,
+    deleteArchiveDocument,
+    listArchiveDocuments,
+    listLoans,
+    listParties,
+    updateArchiveDocument,
+    uploadArchiveDocument,
+    type ArchiveDocument,
+    type ArchiveFiling,
+    type Company,
+    type CompanyLoan,
+    type Party,
+  } from '../lib/api';
+  import { listContracts, type CompanyContract } from '../lib/api_spesial';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import {
+    ARCHIVE_ACCEPT,
+    documentKind,
+    filingLabels,
+    matchesFilter,
+    matchesSearch,
+    newestFirst,
+    uploadedOn,
+    uploaderCount,
+  } from '../lib/dokumentarkiv';
+  import { companyOrgnrLabel, fileSize } from '../lib/format';
+  import { t } from '../lib/i18n';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  let company: Company;
+  let documents: ArchiveDocument[] = [];
+  let parties: Party[] = [];
+  let loans: CompanyLoan[] = [];
+  let contracts: CompanyContract[] = [];
+  let chosenFiles: File[] = [];
+
+  const pageStatus = el<HTMLElement>('#page-status');
+  const uploadForm = el<HTMLFormElement>('#upload-form');
+  const uploadInput = el<HTMLInputElement>('#upload-file');
+  const dropzone = el<HTMLLabelElement>('#upload-dropzone');
+  const dropzoneTitle = el<HTMLElement>('#upload-title-text');
+  const chosenList = el<HTMLUListElement>('#chosen-files');
+  const titleField = el<HTMLLabelElement>('#title-field');
+  const titleInput = el<HTMLInputElement>('#upload-title');
+  const partySelect = el<HTMLSelectElement>('#upload-party');
+  const loanSelect = el<HTMLSelectElement>('#upload-loan');
+  const contractSelect = el<HTMLSelectElement>('#upload-contract');
+  const uploadSubmit = el<HTMLButtonElement>('#upload-submit');
+  const uploadStatus = el<HTMLElement>('#upload-status');
+  const listStatus = el<HTMLElement>('#list-status');
+  const listBody = el<HTMLTableSectionElement>('#list-body');
+  const searchInput = el<HTMLInputElement>('#list-search');
+  const filterSelect = el<HTMLSelectElement>('#list-filter');
+
+  uploadInput.accept = ARCHIVE_ACCEPT;
+
+  function mayWrite(): boolean {
+    return canInCompany(company, 'ledger:write');
+  }
+
+  function errorText(err: unknown, fallback: string): string {
+    return err instanceof ApiError ? err.message : fallback;
+  }
+
+  // --- Valg for «arkiver under» ---------------------------------------------
+
+  interface Choice {
+    value: number;
+    label: string;
+  }
+
+  interface ChoiceGroup {
+    label: string;
+    choices: Choice[];
+  }
+
+  function partyGroups(): ChoiceGroup[] {
+    const byName = [...parties].sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+    return [
+      {
+        label: t('Kunder', 'Customers'),
+        choices: byName.filter((p) => p.party_type === 'kunde').map((p) => ({ value: p.id, label: p.name })),
+      },
+      {
+        label: t('Leverandører', 'Suppliers'),
+        choices: byName
+          .filter((p) => p.party_type !== 'kunde')
+          .map((p) => ({ value: p.id, label: p.name })),
+      },
+    ].filter((group) => group.choices.length > 0);
+  }
+
+  function loanChoices(): Choice[] {
+    return loans.map((loan) => ({ value: loan.id, label: `${loan.name} (${loan.lender_name})` }));
+  }
+
+  function contractChoices(): Choice[] {
+    return contracts.map((c) => ({ value: c.id, label: `${c.title} (${c.counterparty_name})` }));
+  }
+
+  function fillSelect(
+    select: HTMLSelectElement,
+    groups: ChoiceGroup[],
+    selected: number | null,
+  ): void {
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = t('Ingen', 'None');
+    select.replaceChildren(none);
+    for (const group of groups) {
+      const parent: HTMLSelectElement | HTMLOptGroupElement =
+        groups.length > 1 ? document.createElement('optgroup') : select;
+      if (parent instanceof HTMLOptGroupElement) parent.label = group.label;
+      for (const choice of group.choices) {
+        const option = document.createElement('option');
+        option.value = String(choice.value);
+        option.textContent = choice.label;
+        option.dataset.noTranslate = '';
+        option.selected = choice.value === selected;
+        parent.append(option);
+      }
+      if (parent !== select) select.append(parent);
+    }
+  }
+
+  function selected(select: HTMLSelectElement): number | null {
+    return select.value === '' ? null : Number(select.value);
+  }
+
+  /** Skjemaet spør bare om det som finnes å velge mellom. */
+  function renderUploadChoices(): void {
+    const groups = partyGroups();
+    fillSelect(partySelect, groups, null);
+    show(el('#party-field'), groups.length > 0);
+    fillSelect(loanSelect, [{ label: '', choices: loanChoices() }], null);
+    show(el('#loan-field'), loans.length > 0);
+    fillSelect(contractSelect, [{ label: '', choices: contractChoices() }], null);
+    show(el('#contract-field'), contracts.length > 0);
+  }
+
+  // --- Opplasting -------------------------------------------------------------
+
+  function renderChosen(): void {
+    chosenList.replaceChildren(
+      ...chosenFiles.map((file) => {
+        const item = document.createElement('li');
+        item.textContent = file.name;
+        item.dataset.noTranslate = '';
+        return item;
+      }),
+    );
+    show(chosenList, chosenFiles.length > 0);
+    // En tittel gjelder ett dokument. Med flere filer får hver sitt filnavn.
+    show(titleField, chosenFiles.length <= 1);
+    uploadSubmit.disabled = chosenFiles.length === 0;
+    uploadSubmit.textContent =
+      chosenFiles.length > 1
+        ? t(`Last opp ${chosenFiles.length} filer`, `Upload ${chosenFiles.length} files`)
+        : t('Last opp', 'Upload');
+    if (chosenFiles.length === 0) {
+      delete dropzone.dataset.hasFile;
+      dropzoneTitle.textContent = t('Velg filer, eller dra dem hit', 'Choose files, or drop them here');
+    } else {
+      dropzone.dataset.hasFile = 'true';
+      dropzoneTitle.textContent =
+        chosenFiles.length === 1
+          ? t('1 fil valgt. Klikk for å velge en annen.', '1 file chosen. Click to choose another.')
+          : t(
+              `${chosenFiles.length} filer valgt. Klikk for å velge andre.`,
+              `${chosenFiles.length} files chosen. Click to choose others.`,
+            );
+    }
+  }
+
+  uploadInput.addEventListener('change', () => {
+    chosenFiles = [...(uploadInput.files ?? [])];
+    clearStatus(uploadStatus);
+    renderChosen();
+  });
+
+  for (const dragEvent of ['dragenter', 'dragover'] as const) {
+    dropzone.addEventListener(dragEvent, () => {
+      dropzone.dataset.over = 'true';
+    });
+  }
+  for (const endEvent of ['dragleave', 'drop'] as const) {
+    dropzone.addEventListener(endEvent, (event) => {
+      if (endEvent === 'dragleave' && dropzone.contains(event.relatedTarget as Node | null)) return;
+      delete dropzone.dataset.over;
+    });
+  }
+
+  uploadForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (chosenFiles.length === 0) return;
+    void uploadChosen();
+  });
+
+  async function uploadChosen(): Promise<void> {
+    const files = [...chosenFiles];
+    const filing: ArchiveFiling = {
+      party_id: selected(partySelect),
+      loan_id: selected(loanSelect),
+      contract_id: selected(contractSelect),
+    };
+    const title = files.length === 1 ? titleInput.value : '';
+    uploadSubmit.disabled = true;
+    clearStatus(uploadStatus);
+    const rejected: string[] = [];
+    let lastError = '';
+    let stored = 0;
+    // Én om gangen, så en fil som avvises nevnes ved navn.
+    for (const [index, file] of files.entries()) {
+      uploadSubmit.textContent =
+        files.length === 1
+          ? t('Laster opp …', 'Uploading …')
+          : t(`Laster opp … ${index + 1} av ${files.length}`, `Uploading … ${index + 1} of ${files.length}`);
+      try {
+        const made = await uploadArchiveDocument(company.id, file, { ...filing, title });
+        documents = [made, ...documents].sort(newestFirst);
+        stored += 1;
+      } catch (err: unknown) {
+        rejected.push(file.name);
+        lastError = errorText(err, t('Vi fikk ikke lagret dokumentet.', 'We could not save the document.'));
+      }
+    }
+
+    chosenFiles = rejected.length > 0 ? files.filter((file) => rejected.includes(file.name)) : [];
+    if (chosenFiles.length === 0) {
+      uploadInput.value = '';
+      titleInput.value = '';
+    }
+    renderChosen();
+    renderList();
+
+    if (rejected.length > 0) {
+      setStatus(
+        uploadStatus,
+        t(
+          `Ikke lastet opp: ${rejected.join(', ')}. ${lastError}`,
+          `Not uploaded: ${rejected.join(', ')}. ${lastError}`,
+        ),
+      );
+    } else {
+      setStatus(
+        uploadStatus,
+        stored === 1
+          ? t('Dokumentet er lagt i arkivet.', 'The document is in the archive.')
+          : t(`${stored} dokumenter er lagt i arkivet.`, `${stored} documents are in the archive.`),
+        'ok',
+      );
+    }
+  }
+
+  // --- Listen -----------------------------------------------------------------
+
+  // «Dokumenter» på et lån, en avtale eller en kunde lenker hit med ?under=,
+  // så arkivet åpner på det samme utvalget. Det leses én gang: etterpå er det
+  // valget i listen som gjelder, også når det er «Alle dokumenter».
+  let wantedFilter = new URLSearchParams(window.location.search).get('under') ?? '';
+
+  /** Filteret tilbyr bare det noe faktisk er arkivert under. */
+  function renderFilter(): void {
+    const previous = filterSelect.value;
+    const all = document.createElement('option');
+    all.value = '';
+    all.textContent = t('Alle dokumenter', 'All documents');
+    const options: HTMLElement[] = [all];
+    if (documents.some((doc) => matchesFilter(doc, 'none'))) {
+      const none = document.createElement('option');
+      none.value = 'none';
+      none.textContent = t('Ikke arkivert under noe', 'Not filed under anything');
+      options.push(none);
+    }
+    const groups: { label: string; kind: string; entries: Map<number, string> }[] = [
+      { label: t('Kunder og leverandører', 'Customers and suppliers'), kind: 'party', entries: new Map() },
+      { label: t('Lån', 'Loans'), kind: 'loan', entries: new Map() },
+      { label: t('Avtaler', 'Contracts'), kind: 'contract', entries: new Map() },
+    ];
+    for (const doc of documents) {
+      if (doc.party_id !== null) groups[0].entries.set(doc.party_id, doc.party_name ?? '');
+      if (doc.loan_id !== null) groups[1].entries.set(doc.loan_id, doc.loan_name ?? '');
+      if (doc.contract_id !== null) groups[2].entries.set(doc.contract_id, doc.contract_title ?? '');
+    }
+    for (const group of groups) {
+      if (group.entries.size === 0) continue;
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = group.label;
+      const sorted = [...group.entries].sort((a, b) => a[1].localeCompare(b[1], 'nb'));
+      for (const [id, label] of sorted) {
+        const option = document.createElement('option');
+        option.value = `${group.kind}-${id}`;
+        option.textContent = label;
+        option.dataset.noTranslate = '';
+        optgroup.append(option);
+      }
+      options.push(optgroup);
+    }
+    filterSelect.replaceChildren(...options);
+    const wanted = wantedFilter || previous;
+    wantedFilter = '';
+    filterSelect.value = [...filterSelect.options].some((o) => o.value === wanted) ? wanted : '';
+  }
+
+  function cell(...children: (Node | string)[]): HTMLTableCellElement {
+    const td = document.createElement('td');
+    td.append(...children);
+    return td;
+  }
+
+  function renderList(): void {
+    renderFilter();
+    const visible = documents.filter(
+      (doc) => matchesFilter(doc, filterSelect.value) && matchesSearch(doc, searchInput.value),
+    );
+    const showUploader = uploaderCount(documents) > 1;
+    listBody.replaceChildren();
+    for (const doc of visible) listBody.append(buildRow(doc, showUploader));
+
+    el('#list-count').textContent =
+      documents.length === 1
+        ? t('1 dokument i arkivet', '1 document in the archive')
+        : t(`${documents.length} dokumenter i arkivet`, `${documents.length} documents in the archive`);
+    show(el('#list-count'), documents.length > 0);
+    show(el('#list-tools'), documents.length > 1);
+    show(el('#list-empty'), documents.length === 0);
+    show(el('#list-wrap'), visible.length > 0);
+    show(el('#list-no-match'), documents.length > 0 && visible.length === 0);
+  }
+
+  function buildRow(doc: ArchiveDocument, showUploader: boolean): HTMLTableRowElement {
+    const row = document.createElement('tr');
+
+    const docCell = document.createElement('div');
+    docCell.className = 'doc-cell';
+    const link = document.createElement('a');
+    link.href = archiveDocumentUrl(company.id, doc.id);
+    link.textContent = doc.title;
+    link.title = t(`Last ned ${doc.filename}`, `Download ${doc.filename}`);
+    link.dataset.noTranslate = '';
+    const file = document.createElement('span');
+    file.className = 'doc-file';
+    file.textContent = doc.filename;
+    file.dataset.noTranslate = '';
+    docCell.append(link, file);
+
+    const filed = document.createElement('div');
+    filed.className = 'filed';
+    const labels = filingLabels(doc);
+    if (labels.length === 0) {
+      filed.textContent = '-';
+    } else {
+      for (const item of labels) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = item.label;
+        badge.title = item.label;
+        badge.dataset.noTranslate = '';
+        filed.append(badge);
+      }
+    }
+
+    const when = document.createElement('div');
+    when.className = 'when';
+    when.textContent = uploadedOn(doc.uploaded_at);
+    const whenCell = cell(when);
+    if (showUploader) {
+      const by = document.createElement('div');
+      by.className = 'by-line';
+      by.textContent = doc.uploaded_by_name ?? t('Ukjent', 'Unknown');
+      whenCell.append(by);
+    }
+
+    const format = document.createElement('span');
+    format.className = 'format';
+    format.textContent = `${documentKind(doc.content_type)} · ${fileSize(doc.byte_size)}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'row-actions';
+    row.append(cell(docCell), cell(filed), whenCell, cell(format), cell(actions));
+
+    if (!mayWrite()) return row;
+
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'btn-link';
+    edit.textContent = t('Endre', 'Edit');
+    edit.setAttribute('aria-label', t(`Endre «${doc.title}»`, `Edit "${doc.title}"`));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn-danger-link';
+    remove.textContent = t('Slett', 'Delete');
+    remove.setAttribute('aria-label', t(`Slett «${doc.title}»`, `Delete "${doc.title}"`));
+    actions.append(edit, remove);
+
+    edit.addEventListener('click', () => openStep(row, buildEditRow(doc, row)));
+    remove.addEventListener('click', () => openStep(row, buildConfirmRow(doc, row)));
+    return row;
+  }
+
+  /** Ett steg om gangen under en rad: endre eller bekrefte sletting. */
+  function openStep(row: HTMLTableRowElement, step: HTMLTableRowElement): void {
+    for (const open of listBody.querySelectorAll('tr.step-row')) open.remove();
+    row.after(step);
+    step.querySelector<HTMLElement>('input, button')?.focus();
+  }
+
+  function stepRow(className: string, ...content: Node[]): HTMLTableRowElement {
+    const tr = document.createElement('tr');
+    tr.className = `detail-row step-row ${className}`;
+    const td = document.createElement('td');
+    td.colSpan = 5;
+    td.append(...content);
+    tr.append(td);
+    return tr;
+  }
+
+  function closeStep(step: HTMLTableRowElement, row: HTMLTableRowElement): void {
+    step.remove();
+    row.querySelector<HTMLElement>('.row-actions button')?.focus();
+  }
+
+  function buildEditRow(doc: ArchiveDocument, row: HTMLTableRowElement): HTMLTableRowElement {
+    const form = document.createElement('form');
+    form.noValidate = true;
+    const grid = document.createElement('div');
+    grid.className = 'edit-grid';
+
+    const titleLabel = document.createElement('label');
+    titleLabel.className = 'field';
+    const titleText = document.createElement('span');
+    titleText.textContent = t('Tittel', 'Title');
+    const title = document.createElement('input');
+    title.type = 'text';
+    title.maxLength = 200;
+    title.value = doc.title;
+    titleLabel.append(titleText, title);
+    grid.append(titleLabel);
+
+    function choiceField(label: string, groups: ChoiceGroup[], current: number | null): HTMLSelectElement | null {
+      if (groups.every((group) => group.choices.length === 0) && current === null) return null;
+      const wrap = document.createElement('label');
+      wrap.className = 'field';
+      const text = document.createElement('span');
+      text.textContent = label;
+      const select = document.createElement('select');
+      fillSelect(select, groups, current);
+      wrap.append(text, select);
+      grid.append(wrap);
+      return select;
+    }
+
+    const party = choiceField(t('Kunde eller leverandør', 'Customer or supplier'), partyGroups(), doc.party_id);
+    const loan = choiceField(t('Lån', 'Loan'), [{ label: '', choices: loanChoices() }], doc.loan_id);
+    const contract = choiceField(
+      t('Avtale', 'Contract'),
+      [{ label: '', choices: contractChoices() }],
+      doc.contract_id,
+    );
+
+    const actions = document.createElement('div');
+    actions.className = 'step-actions';
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.className = 'btn btn-primary btn-small';
+    save.textContent = t('Lagre', 'Save');
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'btn btn-ghost btn-small';
+    cancel.textContent = t('Avbryt', 'Cancel');
+    const status = document.createElement('p');
+    status.className = 'status';
+    status.setAttribute('role', 'status');
+    status.hidden = true;
+    actions.append(save, cancel, status);
+    form.append(grid, actions);
+
+    const step = stepRow('edit-row', form);
+    cancel.addEventListener('click', () => closeStep(step, row));
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (title.value.trim() === '') {
+        setStatus(status, t('Skriv en tittel på dokumentet.', 'Give the document a title.'));
+        title.focus();
+        return;
+      }
+      const changes: { title: string } & ArchiveFiling = { title: title.value };
+      if (party !== null) changes.party_id = selected(party);
+      if (loan !== null) changes.loan_id = selected(loan);
+      if (contract !== null) changes.contract_id = selected(contract);
+      save.disabled = true;
+      save.textContent = t('Lagrer …', 'Saving …');
+      updateArchiveDocument(company.id, doc.id, changes)
+        .then((updated) => {
+          documents = documents.map((other) => (other.id === updated.id ? updated : other));
+          renderList();
+          setStatus(listStatus, t(`«${updated.title}» er lagret.`, `"${updated.title}" was saved.`), 'ok');
+        })
+        .catch((err: unknown) => {
+          setStatus(status, errorText(err, t('Vi fikk ikke lagret endringen.', 'We could not save the change.')));
+          save.disabled = false;
+          save.textContent = t('Lagre', 'Save');
+        });
+    });
+    return step;
+  }
+
+  function buildConfirmRow(doc: ArchiveDocument, row: HTMLTableRowElement): HTMLTableRowElement {
+    const text = document.createElement('p');
+    text.className = 'confirm-text';
+    text.textContent = t(
+      `Slette «${doc.title}» for godt? Filen kan ikke hentes tilbake.`,
+      `Delete "${doc.title}" for good? The file cannot be recovered.`,
+    );
+    const actions = document.createElement('div');
+    actions.className = 'step-actions';
+    const yes = document.createElement('button');
+    yes.type = 'button';
+    yes.className = 'btn btn-fare btn-small';
+    yes.textContent = t('Slett for godt', 'Delete for good');
+    const no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'btn btn-ghost btn-small';
+    no.textContent = t('Avbryt', 'Cancel');
+    const status = document.createElement('p');
+    status.className = 'status';
+    status.setAttribute('role', 'status');
+    status.hidden = true;
+    actions.append(yes, no, status);
+
+    const step = stepRow('confirm-row', text, actions);
+    no.addEventListener('click', () => closeStep(step, row));
+    yes.addEventListener('click', () => {
+      yes.disabled = true;
+      no.disabled = true;
+      yes.textContent = t('Sletter …', 'Deleting …');
+      deleteArchiveDocument(company.id, doc.id)
+        .then(() => {
+          documents = documents.filter((other) => other.id !== doc.id);
+          renderList();
+          setStatus(listStatus, t(`«${doc.title}» er slettet.`, `"${doc.title}" was deleted.`), 'ok');
+        })
+        .catch((err: unknown) => {
+          setStatus(status, errorText(err, t('Vi fikk ikke slettet dokumentet.', 'We could not delete the document.')));
+          yes.disabled = false;
+          no.disabled = false;
+          yes.textContent = t('Slett for godt', 'Delete for good');
+        });
+    });
+    return step;
+  }
+
+  searchInput.addEventListener('input', () => {
+    clearStatus(listStatus);
+    renderList();
+  });
+  filterSelect.addEventListener('change', () => {
+    clearStatus(listStatus);
+    renderList();
+  });
+
+  // --- Oppstart ---------------------------------------------------------------
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const chosen = currentCompany(companies);
+      if (chosen === undefined) return;
+      company = chosen;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
+
+      // Arkivet er det siden handler om. Lån, avtaler og kunder er bare valg i
+      // skjemaet, så en feil der skal ikke stoppe siden.
+      const [archive, partyList, loanList, contractList] = await Promise.all([
+        listArchiveDocuments(company.id),
+        listParties(company.id).catch(() => [] as Party[]),
+        listLoans(company.id)
+          .then((answer) => answer.loans)
+          .catch(() => [] as CompanyLoan[]),
+        listContracts(company.id).catch(() => [] as CompanyContract[]),
+      ]);
+      documents = [...archive].sort(newestFirst);
+      parties = partyList;
+      loans = loanList;
+      contracts = contractList;
+
+      show(el('#upload-card'), mayWrite());
+      renderUploadChoices();
+      renderChosen();
+      renderList();
+      show(el('#arkiv-shell'), true);
+    } catch (err: unknown) {
+      setStatus(
+        pageStatus,
+        errorText(err, t('Klarte ikke å laste dokumentarkivet.', 'Could not load the document archive.')),
+      );
+    } finally {
+      el('#loading').hidden = true;
+    }
+  });
+</script>

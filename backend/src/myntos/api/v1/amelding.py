@@ -6,9 +6,13 @@
   plaintext employee fnr, so CLOSED to agent keys; human ``ledger:write`` only!).
 - ``POST /companies/{company_id}/amelding/send``: direct submission to Skatteetaten
   via Maskinporten systembruker (``key_send``).
+- ``POST /companies/{company_id}/amelding/annet-program``: record a past month as
+  submitted from another payroll program or Altinn (``key_write``).
 - ``GET  /companies/{company_id}/amelding/innsendinger/{amelding_id}``: inspect one submission.
 - ``POST /companies/{company_id}/amelding/innsendinger/{amelding_id}/oppdater``: poll A03
   feedback & payment details (``7694 05 24802``, KID, due dates) (``key_send``).
+- ``POST /companies/{company_id}/amelding/innsendinger/{amelding_id}/angre``: withdraw
+  a «Sendt fra et annet program» statement (``key_write``).
 - ``GET  /companies/{company_id}/amelding/innsendinger/{amelding_id}/xml``: archived A02 XML
   download (CLOSED to agent keys; human ``ledger:write`` only!).
 - ``GET  /companies/{company_id}/amelding/avstemming``: compare A07/submitted figures against
@@ -47,8 +51,10 @@ from myntos.api.deps import (
     Storage,
     key_post,
     key_send,
+    key_write,
 )
 from myntos.api.files import file_response
+from myntos.core.error_messages_en import localize_list, localize_text
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
@@ -87,6 +93,10 @@ class AmeldingSubmissionResponse(BaseModel):
     aga_kid: str | None
     aga_forfall: date | None
     error_message: str | None
+    filed_elsewhere_on: date | None = None
+    filed_elsewhere_source: str | None = None
+    filed_elsewhere_note: str | None = None
+    withdrawn_at: datetime | None = None
     created_at: datetime
     submitted_at: datetime | None
     confirmed_at: datetime | None
@@ -180,6 +190,18 @@ class SubmitAmeldingRequest(BaseModel):
     month: int = Field(ge=1, le=12)
 
 
+class RecordAmeldingElsewhereRequest(BaseModel):
+    year: int = Field(ge=2020, le=2100)
+    month: int = Field(ge=1, le=12)
+    filed_on: date
+    total_gross: Decimal | None = Field(default=None, ge=0, max_digits=17, decimal_places=2)
+    total_forskuddstrekk: Decimal | None = Field(
+        default=None, ge=0, max_digits=17, decimal_places=2
+    )
+    total_aga: Decimal | None = Field(default=None, ge=0, max_digits=17, decimal_places=2)
+    note: str | None = Field(default=None, max_length=500)
+
+
 class FetchA07Request(BaseModel):
     year: int = Field(ge=2020, le=2100)
     month_from: int = Field(default=1, ge=1, le=12)
@@ -270,6 +292,8 @@ class ReconciliationResponse(BaseModel):
     diff_aga: Decimal
     is_balanced: bool
     discrepancies: list[str]
+    confirmed_months: list[str] = Field(default_factory=list)
+    synced_external_count: int = 0
 
 
 class SammenstillingEmployeeResponse(BaseModel):
@@ -321,7 +345,11 @@ def _submission_response(row: AmeldingSubmission) -> AmeldingSubmissionResponse:
         forskuddstrekk_forfall=row.forskuddstrekk_forfall,
         aga_kid=row.aga_kid,
         aga_forfall=row.aga_forfall,
-        error_message=row.error_message,
+        error_message=localize_text(row.error_message) if row.error_message else None,
+        filed_elsewhere_on=row.filed_elsewhere_on,
+        filed_elsewhere_source=row.filed_elsewhere_source,
+        filed_elsewhere_note=row.filed_elsewhere_note,
+        withdrawn_at=row.withdrawn_at,
         created_at=row.created_at,
         submitted_at=row.submitted_at,
         confirmed_at=row.confirmed_at,
@@ -329,7 +357,10 @@ def _submission_response(row: AmeldingSubmission) -> AmeldingSubmissionResponse:
 
 
 def _reconciliation_response(
-    result: ReconciliationResult, row: AmeldingReconciliation | None
+    result: ReconciliationResult,
+    row: AmeldingReconciliation | None,
+    *,
+    synced_external_count: int = 0,
 ) -> ReconciliationResponse:
     return ReconciliationResponse(
         year=result.year,
@@ -349,7 +380,9 @@ def _reconciliation_response(
         diff_forskuddstrekk=result.diff_forskuddstrekk,
         diff_aga=result.diff_aga,
         is_balanced=result.is_balanced,
-        discrepancies=list(result.discrepancies),
+        discrepancies=localize_list(result.discrepancies),
+        confirmed_months=service.extract_confirmed_months(row.details if row is not None else None),
+        synced_external_count=synced_external_count,
     )
 
 
@@ -382,7 +415,7 @@ def _a07_import_response(result: A07ImportResult) -> A07ImportResponse:
         payroll_run_id=result.payroll_run_id,
         voucher_number=result.voucher_number,
         reconciliation_id=result.reconciliation_id,
-        warnings=list(result.warnings),
+        warnings=localize_list(result.warnings),
         recipients=[
             A07ImportRecipientResponse(
                 fnr_masked=rec.fnr_masked,
@@ -421,6 +454,7 @@ async def list_amelding_submissions(
     context: CurrentCompany,
     db: DbSession,
     year: Annotated[int | None, Query(ge=2020, le=2100)] = None,
+    include_withdrawn: Annotated[bool, Query()] = False,
 ) -> AmeldingOverviewResponse:
     """List the company's A-melding submissions and Maskinporten systembruker readiness.
 
@@ -428,8 +462,11 @@ async def list_amelding_submissions(
     whether the company holds approved Altinn 3 systembruker rights for
     ``ske-innrapportering-amelding`` and ``ske-avstemmingsinformasjon-amelding``,
     Skatteetaten's direct payment account (``76940524802``), and every stored
-    submission with A03 payment details (KID and due dates). Needs
-    ``ledger:read``; keys need ``read``.
+    submission (including months marked «Sendt fra et annet program» manually or
+    confirmed via Skatteetaten A07) with A03 payment details (KID and due dates).
+    Withdrawn (``opphevet``) statements are hidden by default; pass
+    ``include_withdrawn=true`` to inspect audit history. Needs ``ledger:read``;
+    keys need ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     avail = service.is_amelding_available()
@@ -447,7 +484,9 @@ async def list_amelding_submissions(
         if avail
         else None
     )
-    subs = await service.list_submissions(db, context.company, year=year)
+    subs = await service.list_submissions(
+        db, context.company, year=year, include_withdrawn=include_withdrawn
+    )
     return AmeldingOverviewResponse(
         company_id=context.company.id,
         amelding_available=avail,
@@ -545,7 +584,9 @@ async def preview_amelding(
         expected_aga_due_date=payload.expected_aga_due_date,
         payment_account=payload.payment_account,
         findings=[
-            AmeldingFindingResponse(code=f.code, blocking=f.blocking, message=f.message)
+            AmeldingFindingResponse(
+                code=f.code, blocking=f.blocking, message=localize_text(f.message)
+            )
             for f in payload.findings
         ],
     )
@@ -606,6 +647,81 @@ async def submit_amelding(
         company=context.company,
         year=payload.year,
         month=payload.month,
+        user_id=user.id,
+    )
+    return _submission_response(row)
+
+
+@router.post(
+    "/companies/{company_id}/amelding/annet-program",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_write("merke en a-melding som sendt fra et annet program"),
+)
+async def record_amelding_filed_elsewhere(
+    payload: RecordAmeldingElsewhereRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> AmeldingSubmissionResponse:
+    """Record that a monthly A-melding was submitted from another program or Altinn.
+
+    Use when migrating a Norwegian employer to Myntos mid-year (or after manual
+    Altinn filing) so past months stop showing as overdue on «Frister» and
+    cannot be accidentally re-submitted from Myntos. Nothing is sent to
+    Skatteetaten and no ledger voucher is posted. Amounts (``total_gross``,
+    ``total_forskuddstrekk``, ``total_aga``) are optional decimal strings; any
+    omitted figure defaults to the month's posted ``LONN`` ledger balance (or
+    ``"0.00"``).
+
+    The stored row has status ``annet_program`` and is undoable via
+    ``POST /companies/{company_id}/amelding/innsendinger/{amelding_id}/angre``.
+    Needs ``ledger:write``; keys need ``write``. Refusals: 409
+    ``company_orgnr_required``; 409 ``amelding_already_closed`` if the month is
+    already accepted in Myntos or already marked ``annet_program``; 422
+    ``invalid_amelding_data`` on a future month, future ``filed_on``, or
+    negative amount.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    row = await service.record_filed_elsewhere(
+        db,
+        company=context.company,
+        year=payload.year,
+        month=payload.month,
+        filed_on=payload.filed_on,
+        total_gross=payload.total_gross,
+        total_forskuddstrekk=payload.total_forskuddstrekk,
+        total_aga=payload.total_aga,
+        source="manuell",
+        note=payload.note,
+        user_id=user.id,
+    )
+    return _submission_response(row)
+
+
+@router.post(
+    "/companies/{company_id}/amelding/innsendinger/{amelding_id}/angre",
+    openapi_extra=key_write("angre merking av a-melding som sendt fra et annet program"),
+)
+async def withdraw_amelding_filed_elsewhere(
+    amelding_id: int,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> AmeldingSubmissionResponse:
+    """Withdraw a «Sendt fra et annet program» mark on a monthly A-melding.
+
+    Moves the ``annet_program`` row to ``opphevet`` (kept for audit history
+    rather than deleted) so the month can be re-marked or submitted from Myntos
+    as a replacement A-melding. Nothing is sent to Skatteetaten. Needs
+    ``ledger:write``; keys need ``write``. Refusals: 404 ``amelding_not_found``;
+    409 ``amelding_not_filed_elsewhere`` if the row is a real Myntos submission
+    or was already withdrawn.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    row = await service.withdraw_filed_elsewhere(
+        db,
+        company=context.company,
+        amelding_id=amelding_id,
         user_id=user.id,
     )
     return _submission_response(row)
@@ -709,13 +825,16 @@ async def fetch_a07_reconciliation(
     """Fetch official A07 avstemmingsrapport from Skatteetaten and reconcile with ledger.
 
     Uses the company's approved Altinn 3 systembruker covering
-    ``ske-avstemmingsinformasjon-amelding``, stores the A07 snapshot, and
-    compares it against ``LONN`` accounts ``5000``, ``2600``, and ``2770``.
-    Contacts Skatteetaten, so agent keys wait on ``/godkjenning/``
-    (``key_send``). Needs ``ledger:write``.
+    ``ske-avstemmingsinformasjon-amelding``, stores the A07 snapshot, compares
+    it against ``LONN`` accounts ``5000``, ``2600``, and ``2770``, and
+    idempotently records any unclosed past months confirmed in Skatteetaten's
+    A07 ``innsendinger`` list as ``annet_program`` (source ``"a07"``) so
+    historical deadlines on «Frister» clear automatically. Contacts Skatteetaten,
+    so agent keys wait on ``/godkjenning/`` (``key_send``). Needs
+    ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    result, row = await service.fetch_and_reconcile_a07(
+    result, row, synced = await service.fetch_and_reconcile_a07(
         db,
         company=context.company,
         year=payload.year,
@@ -723,7 +842,7 @@ async def fetch_a07_reconciliation(
         month_to=payload.month_to,
         user_id=user.id,
     )
-    return _reconciliation_response(result, row)
+    return _reconciliation_response(result, row, synced_external_count=len(synced))
 
 
 @router.post(
@@ -787,18 +906,21 @@ async def import_a07_from_file(
     import_ytd_payroll: Annotated[bool, Query()] = False,
     dry_run: Annotated[bool, Query()] = True,
 ) -> A07ImportResponse:
-    """Import employees, employments, settings, and A07 reconciliation data from an Altinn file.
+    """Import employees, employments, settings, and A07/A-melding data from an Altinn file.
 
     Accepts a ``multipart/form-data`` upload in the ``file`` field containing an
-    Altinn A07 avstemmingsinformasjon report in JSON or XML format (max 25 MB;
-    XML is parsed with an XXE-hardened Expat parser refusing DTDs and entities).
-    Works without an Altinn systembruker. Refuses any file whose
-    ``opplysningspliktig`` organisation number does not match this company
-    (422 ``invalid_amelding_data``). Pass ``dry_run=true`` (default) to preview
-    employees, employments, settings changes, and reported A07 totals before
-    applying with ``dry_run=false``. When ``save_reconciliation=true`` (default),
-    applying also stores a read-only A07 reconciliation snapshot without creating
-    any ``PayrollRun``, payslip, or ledger voucher (passing
+    Altinn A07 avstemmingsinformasjon report in JSON or XML format, or a
+    Skatteetaten / Altinn A-melding PDF (A07, A03, or A02 summary, parsed in an
+    isolated subprocess; max 25 MB; XML is parsed with an XXE-hardened Expat
+    parser refusing DTDs and entities). Works without an Altinn systembruker.
+    Refuses any file whose ``opplysningspliktig`` organisation number does not
+    match this company (422 ``invalid_amelding_data``). Pass ``dry_run=true``
+    (default) to preview employees, employments, settings changes, confirmed
+    months, and reported totals before applying with ``dry_run=false``. When
+    ``save_reconciliation=true`` (default), applying also stores a read-only
+    A07 reconciliation snapshot and marks confirmed past months as submitted
+    from another program (clearing overdue deadlines on «Frister») without
+    creating any ``PayrollRun``, payslip, or ledger voucher (passing
     ``import_ytd_payroll=true`` is refused with 422 ``invalid_amelding_data``).
     Never returns plaintext fødselsnummer (only ``fnr_masked``). Needs
     ``ledger:write``; agent keys need ``post``.

@@ -9,8 +9,8 @@ skill: myntos-mva
 
 Whenever a person opens a termin on **«Mva-meldingen»**
 (`https://myntos.no/mva/`), Myntos automatically runs a rule-based check and
-shows **«Avstemming og avvikskontroll»** right above «Kontroller hos
-Skatteetaten» and the filing confirmation step. It uses only the company's
+shows **«Avstemming og avvikskontroll»** right above «Kontroller og send
+mva-meldingen (…)» and «Kun kontroller hos Skatteetaten». It uses only the company's
 ledger, earlier VAT returns and «Mottatt» inbox (no AI is needed, so it works
 just the same when KI is switched off).
 
@@ -55,8 +55,9 @@ just the same when KI is switched off).
      EHF or e-mail dated inside the termin are still unbooked. Click
      **«Åpne Mottatt →»** to book them first if they carry deductible input VAT
      for this termin.
-5. Once every warning is understood or corrected, continue with
-   **«Kontroller hos Skatteetaten»** and send the return as usual.
+5. Once every warning is understood or corrected, tick the confirmation box and
+   continue with **«Kontroller og send mva-meldingen (…)»** (or **«Kun
+   kontroller hos Skatteetaten»** for a dry run).
 
 ## Good to know
 

@@ -110,8 +110,14 @@ class Mail:
     # Optional on purpose: a message must be readable as text, and the HTML part
     # is an alternative to it rather than the message itself.
     html: str | None = None
+    # Optional mailbox override on the configured sending domain (for instance
+    # ``kontakt@myntos.no`` instead of ``no-reply@myntos.no`` for direct
+    # feedback replies). Falls back to ``settings.mail_from`` if its domain
+    # differs so self-hosted deployments keep SPF/DKIM alignment.
+    from_address: str | None = None
     # Set when a reply should reach a person rather than the sending mailbox.
-    # Nothing sets it today. The invitation did, to the inviter's address, and
+    # Only feedback replies set it, to the contact mailbox they are also sent
+    # from. The invitation did, to the inviter's address, and
     # stopped: a Reply-To on another domain than From is the shape of a
     # phishing message, and the invitations that carried one in October 2026
     # were the ones refused as spam (invitation_mail, which names the address
@@ -162,20 +168,42 @@ def _header_safe(value: str) -> str:
 _FORBIDDEN_RECIPIENT_CHARS = frozenset(",;<>\"'\\()[] \t\r\n")
 
 
-def _validate_recipient(raw: str) -> str:
-    recipient = raw.strip()
+def _validate_address(raw: str, *, role: str = "recipient") -> str:
+    address = raw.strip()
     if (
-        not recipient
-        or len(recipient) > 255
-        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in recipient)
-        or any(ch in _FORBIDDEN_RECIPIENT_CHARS for ch in recipient)
-        or recipient.count("@") != 1
+        not address
+        or len(address) > 255
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in address)
+        or any(ch in _FORBIDDEN_RECIPIENT_CHARS for ch in address)
+        or address.count("@") != 1
     ):
-        raise ValueError("invalid recipient email address")
-    local, _, domain = recipient.partition("@")
+        raise ValueError(f"invalid {role} email address")
+    local, _, domain = address.partition("@")
     if not local or not domain or "." not in domain:
-        raise ValueError("invalid recipient email address")
-    return recipient
+        raise ValueError(f"invalid {role} email address")
+    return address
+
+
+def resolve_sender(mail: Mail, settings: Settings) -> str:
+    """Resolve the sender address for ``mail`` without breaking domain alignment.
+
+    A message may ask for a specific mailbox on the configured sending domain
+    (such as ``kontakt@myntos.no`` instead of ``no-reply@myntos.no``). When a
+    self-hosted deployment configures ``MAIL_FROM`` on another domain, fall
+    back to ``settings.mail_from`` so SPF/DKIM and provider checks still pass.
+    """
+    configured = settings.mail_from
+    if configured is None:  # pragma: no cover - guarded by Settings.mail_configured
+        raise ValueError("mail_from is not configured")
+    default_sender = _validate_address(configured, role="sender")
+    if mail.from_address is None:
+        return default_sender
+    requested = _validate_address(mail.from_address, role="sender")
+    _, _, default_domain = default_sender.partition("@")
+    _, _, requested_domain = requested.partition("@")
+    if requested_domain.casefold() == default_domain.casefold():
+        return requested
+    return default_sender
 
 
 def build_message(mail: Mail, settings: Settings) -> EmailMessage:
@@ -185,14 +213,12 @@ def build_message(mail: Mail, settings: Settings) -> EmailMessage:
     server, and so a deployment with no SMTP host can still be checked for what
     it *would* have said.
     """
-    sender = settings.mail_from
-    if sender is None:  # pragma: no cover - guarded by Settings.mail_configured
-        raise ValueError("mail_from is not configured")
+    sender = resolve_sender(mail, settings)
 
     message = EmailMessage()
     local, _, domain = sender.partition("@")
     message["From"] = Address(_header_safe(settings.mail_from_name), local, domain)
-    recipient = _validate_recipient(mail.to)
+    recipient = _validate_address(mail.to, role="recipient")
     message["To"] = Address(addr_spec=recipient)
     message["Subject"] = _header_safe(mail.subject)
     # Both required of a message by RFC 5322, and both absent from everything
@@ -386,6 +412,7 @@ class CloudflareMailer:
     async def send(self, mail: Mail) -> Delivery:
         settings = self._settings
         try:
+            sender = resolve_sender(mail, settings)
             message = build_message(mail, settings)
         except ValueError as error:
             logger.error(
@@ -417,7 +444,7 @@ class CloudflareMailer:
                         )
                     },
                     json={
-                        "from": settings.mail_from,
+                        "from": sender,
                         "recipients": [recipient],
                         "mime_message": message.as_string(),
                     },

@@ -28,7 +28,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from myntos.core.clock import OSLO as _OSLO
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.clock import zip_datetime as _zip_datetime
 from myntos.core.formatting import filename_orgnr
 from myntos.domain.avstemming.service import CheckStatus, ReconciliationReport
@@ -71,6 +71,13 @@ def zip_filename(company: Company, report: ReconciliationReport) -> str:
 
 def _fmt_opt_amount(value: Decimal | None) -> str:
     return "-" if value is None else _kroner(value)
+
+
+def _fmt_csv_dt(value: datetime | None) -> str:
+    if value is None:
+        return ""
+    local = as_utc(value).astimezone(_OSLO)
+    return f"{local:%d.%m.%Y %H:%M}"
 
 
 # --- 1. Pure-Python PDF summary --------------------------------------------------
@@ -287,6 +294,49 @@ def _render_bank_csv(report: ReconciliationReport, company: Company) -> bytes:
     return _encode_csv(rows)
 
 
+def _render_psd2_bank_csv(report: ReconciliationReport, company: Company) -> bytes:
+    """Export live PSD2 bank connection status and balances per connected account."""
+    bd = report.bank_details
+    rows = _company_header(
+        company,
+        f"PSD2 bankstatus og sanntidssaldo ({report.year})",
+        f"Per {_csv_date(report.as_of)}",
+    )
+    rows.append(["Nøkkeltall", "Verdi"])
+    rows.append(["Tilkoblede PSD2-kontoer", str(bd.psd2_connected_count)])
+    rows.append(["Sum bokført saldo i bank (NOK)", _fmt_amount(bd.psd2_booked_total)])
+    rows.append(["Sum disponibel saldo i bank (NOK)", _fmt_amount(bd.psd2_available_total)])
+    rows.append(["Sist synkronisert (PSD2)", _fmt_csv_dt(bd.psd2_last_synced_at) or "Aldri"])
+    rows.append(["Samtykker som utløper / er utløpt", str(bd.psd2_expiring_consents)])
+    rows.append([])
+    rows.append(
+        [
+            "Kontonummer",
+            "Kontonavn",
+            "Valuta",
+            "Bokført saldo",
+            "Disponibel saldo",
+            "Saldo hentet",
+            "Sist synkronisert",
+            "Samtykkestatus",
+        ]
+    )
+    for acct in bd.psd2_accounts:
+        rows.append(
+            [
+                _safe_text(acct.account),
+                _safe_text(acct.name),
+                _safe_text(acct.currency),
+                _fmt_amount(acct.booked_balance),
+                _fmt_amount(acct.available_balance),
+                _fmt_csv_dt(acct.balance_fetched_at),
+                _fmt_csv_dt(acct.last_synced_at),
+                _safe_text(acct.consent_status),
+            ]
+        )
+    return _encode_csv(rows)
+
+
 def _render_open_subledger_csv(
     report: ReconciliationReport,
     company: Company,
@@ -468,6 +518,14 @@ def build_reconciliation_zip(
             _render_tax_and_vat_csv(report, company),
         ),
     ]
+    if report.bank_details.psd2_connected_count > 0:
+        artifacts.append(
+            (
+                "psd2-bankstatus.csv",
+                "text/csv; charset=utf-8",
+                _render_psd2_bank_csv(report, company),
+            )
+        )
 
     manifest_files = [
         {

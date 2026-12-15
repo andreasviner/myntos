@@ -559,6 +559,27 @@ def test_the_bankid_messages_carry_a_link_only_where_one_is_meant() -> None:
     assert "slutter innlogging med BankID å virke" in switch.text
     assert "Ba du ikke om dette, ikke følg lenken" in switch.text
 
+    release_notice = bankid_sign_in_mail(
+        to="kari@example.no",
+        full_name=None,
+        url="https://app.example/logg-inn/",
+        release_url="https://app.example/frigjor-epost/#token=rel123",
+        release_minutes=30,
+    )
+    assert release_notice.text.startswith("Hei,\n")
+    assert "https://app.example/logg-inn/" in release_notice.text
+    assert "https://app.example/frigjor-epost/#token=rel123" in release_notice.text
+    assert "30 minutter" in release_notice.text
+    assert "ingen tilgang til den andre kontoen" in release_notice.text
+    assert "—" not in release_notice.text
+    assert "én" not in release_notice.text and "étt" not in release_notice.text
+    assert release_notice.html is not None
+    assert "https://app.example/frigjor-epost/#token=rel123" in release_notice.html
+    assert "Frigjør e-postadressen" in release_notice.html
+    assert 'src="http' not in release_notice.html
+    assert "—" not in release_notice.html
+    assert "én" not in release_notice.html and "étt" not in release_notice.html
+
 
 async def test_a_suppressed_recipient_is_not_a_send(monkeypatch: pytest.MonkeyPatch) -> None:
     """Cloudflare drops a suppressed address inside a 200. That is not delivered."""

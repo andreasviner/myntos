@@ -51,12 +51,19 @@ role, and not anything a person or a company has:
   logs a warning at startup; it does **not** stop the backend from starting,
   because a typo in an optional setting must not close the books on the next
   restart.
-- **A leaked key can do little.** The routes read, set a feedback item's
-  status and mark a failure resolved, and nothing else
-  (`test_a_leaked_key_can_change_a_status_and_nothing_else`). Replying reaches
-  the sender and deleting is for good, so both stay in the shell
-  (`python -m myntos.domain.feedback.triage`). A route that does either must
-  not go under `/drift`. Feedback is never shown publicly.
+- **A leaked key can do little, and one thing that reaches somebody.** The
+  routes read, set a feedback item's status, manage public status notices,
+  mark a failure resolved, and, since the owner asked on 2026-12-11, mail a
+  thank-you to a feedback item's own `contact_email`
+  (`POST …/tilbakemeldinger/{number}/epost`, [feedback.md](feedback.md)). So a
+  stolen key could write to the people who left an address, as Myntos from
+  `kontakt@myntos.no`: only to that address, never with the sender's own text,
+  and no faster than the mail guard allows per recipient. Nothing else
+  (`test_a_leaked_key_reaches_these_routes_and_nothing_else` in `myntos-ki`).
+  Deleting is for good, so it stays in the shell
+  (`python -m myntos.domain.feedback.triage`), and a route that deletes
+  feedback, or mails any address other than the item's own, must not go under
+  `/drift`. Feedback is never shown publicly.
 - **Never for agents.** Core `/api/v1/drift/*` routes (`feil`, `tilbakemeldinger`, `statistikk`, in `api/v1/operator.py` + `domain/operator/stats.py`) are in `_NOT_FOR_AGENTS`, and the optional KI plugin's `GET /api/v1/drift/ki-sporsmal` is in `_PLUGIN_NOT_FOR_AGENTS` (`tests/test_agent_surface.py`), with `/drift/` in `_PAGES_WITHOUT_HELP`. On self-hosted installations without `myntos-ki`, `/drift/` serves errors, feedback, and core deployment statistics standalone (with all companies under `free` and KI cards hidden). An agent in the operator's terminal can use the triage command like the operator.
 - The key stays in the tab's `sessionStorage` until the tab closes or «Lås» is
   pressed, never `localStorage`. Everything a stranger wrote is put on the page
@@ -103,12 +110,24 @@ operator's overview questions across the deployment:
 - **Bookkeeping and filings:** posted vouchers, archived bilag files, and filed
   MVA, skattemelding, aksjonærregister (RF-1086) and årsregnskap (RR-0002)
   submissions.
+- **Open Banking / PSD2 (`open_banking`):** strictly zero-PII aggregate health
+  across the deployment: active ZTL environment (`sandbox` or `production`),
+  API and webhook configuration booleans, accepted and in-progress company
+  onboardings, active and expiring-soon consents, connected accounts, 30-day
+  payment counts (`total`, `completed`, `failed`), currently pending payments
+  (`Unsigned` / `PartlySigned` / `InProgress`), and inbound ZTL webhooks in the
+  last 24 hours. Never includes organisation numbers, names, account numbers,
+  or monetary amounts.
 - **KI analysis (`ki_analyse`):** deployment-wide counts of KI analysis runs in
   the last 24 hours, 7 days and 30 days grouped by `kind` (`merking`, `dyp`,
   `revisor`, `rydding`) and `status` (`done`, `failed`, `cancelled`, `running`,
   `queued`), total tokens reported (`tokens_total`) and plan-charged
   (`tokens_charged`), failure counts grouped by `error_code`, stored `dyp` and
   `revisor` report counts, and total `dropped_paragraphs` across `dyp` reports.
+- **Resolution times (`resolution`):** count and average solve duration in
+  seconds for user-submitted bug reports (`feedback` rows with `kind = 'bug'`,
+  `status = 'done'`, and logged `resolved_at`) and for resolved `server_error`
+  kinds (`resolved_at - first_seen_at`).
 
 It returns aggregate counts and nothing else: no company name, organisation
 number, user email, prompt text, report prose or monetary amount, so it stays
@@ -146,16 +165,23 @@ What the row keeps:
   `OuterErrorLoggingMiddleware` sits outermost as a safety net for crashes in
   outer middlewares, `domain_error_handler` logs handled 5xx errors,
   `http_error_handler` logs explicit 5xx `HTTPException`s, and
-  `validation_error_handler` logs FastAPI 422 `RequestValidationError`s without
-  request input values. Lifespan background tasks carry done-callbacks
+  `validation_error_handler` logs first-party and approval-replay FastAPI 422
+  `RequestValidationError`s at ERROR without request input values (while
+  external third-party API/agent-key 422 payload mistakes via `myntos_at_` /
+  `myntos_ik_` / `myntos_ck_` / `myntos_rt_` or `/agent/token` / `/agent/revoke`
+  stay at WARNING in the journal so external client typos do not clutter
+  `/drift/`). Lifespan background tasks carry done-callbacks
   (`_supervise_task`) and the event loop installs an unhandled exception handler
   so orphaned `asyncio.Task` crashes also reach `/drift/`. External integration
   failures that degrade gracefully (Løynd, Vertex AI EU, failed KI analysis runs,
   Brreg, Mollie, Ademico, Norges Bank, Peppol SMP, Open Banking, Altinn,
   Skatteetaten, Maskinporten, ID-porten, OIDC (including web flow-cookie
   mismatches, verified provider refusals on both web and mobile, and profile
-  processing failures), outgoing mail, and missing R2
-  archive blobs) are logged at ERROR with tracebacks and zero customer content,
+  processing failures), outgoing mail, missing R2 archive blobs, and silent
+  `bilag-zip` migration matcher/format anomalies — collapsed unstructured matches,
+  unparseable or 0%-matched structured `bilag/<year>/` folders on existing voucher
+  years, unrecognized accounting XML root elements, and archive decompression
+  errors) are logged at ERROR with static templates and zero customer content,
   prompts, or secrets. Handled 4xx refusals and customer-owned custom KI backend
   / outbound webhook failures stay at WARNING so they remain traceable in the
   journal without cluttering `/drift/`.
@@ -272,18 +298,19 @@ is **not** forwarded automatically (only `kontakt@myntos.no`,
 explicit routing rules). Set `DEVELOPER_MAIL` or `SERVER_ERROR_NOTIFY_TO` to a
 routed address or directly to the operator's mailbox.
 
-## Anonymous AI questions (`GET /api/v1/drift/ki-sporsmal`)
+## Anonymous AI questions (`GET` / `PUT` / `POST /api/v1/drift/ki-sporsmal`)
 
 To understand what users actually ask Myntos's AIs and where answers or
 workflows fall short, `ki_question_log` (in the optional `myntos-ki` plugin,
-migrations `a7b8c9d0e107` and `d0e1f2a3b410`) records user prompts, redacted AI
-replies, allowlisted `skills_used`, and redacted prior turns (`previous_messages`,
-up to 12 turns) centrally inside `KiRequest.finish()` in `myntos-ki`'s KI router
-(plus the deterministic no-model fallback in the same route). Every interactive AI
-surface (`frontpage`, `chat`, `help`, `faktura`, `bilag`, `timelister`,
-`ansatt`) attaches a lightweight `KiQuestionMeta` to `ki_request()` so logging
-lives in one place alongside weekly quota accounting; automated background
-`analyse` jobs do not use `ki_request()` and are never logged here.
+migrations `a7b8c9d0e107`, `d0e1f2a3b410`, and `b0c1d2e3f420`) records user
+prompts, redacted AI replies, allowlisted `skills_used`, and redacted prior
+turns (`previous_messages`, up to 12 turns) centrally inside
+`KiRequest.finish()` in `myntos-ki`'s KI router (plus the deterministic no-model
+fallback in the same route). Every interactive AI surface (`frontpage`, `chat`,
+`help`, `faktura`, `bilag`, `timelister`, `ansatt`) attaches a lightweight
+`KiQuestionMeta` to `ki_request()` so logging lives in one place alongside
+weekly quota accounting; automated background `analyse` jobs do not use
+`ki_request()` and are never logged here.
 
 - **Strict anonymity & PII redaction:** `ki_question_log` has **no**
   `company_id`, `user_id`, `ip`, `thread_id`, or foreign key
@@ -296,16 +323,32 @@ lives in one place alongside weekly quota accounting; automated background
   keeping 4-digit NS 4102 accounts, calendar years/dates, and internal
   `/frister/`-style routes readable. `skills_used` keeps only short lowercase
   allowlist-shaped skill names.
+- **Triage status tags (30-day retention):** Every new row starts at
+  `triage_status = 0` (`Ubehandlet`) alongside optional `triage_note` (max 240
+  chars, also scrubbed through `redact` before saving) and `triage_updated_at`:
+  `0` unprocessed, `1` OK, `2` technical error, `3` missing feature, `4` AI
+  knowledge gap / wrong answer, `5` spam/test, `6` UX friction, `7` needs human
+  review, `8` model too weak (model misunderstood intent/context or failed basic
+  reasoning), plus `+20` handled variants (`22, 23, 24, 26, 27, 28`) once an
+  actionable item has been analyzed and fixed or logged. Because these columns
+  live directly on `ki_question_log`, triage tags expire and purge automatically
+  with the row after 30 days.
 - **Best-effort savepoint:** `ki_question_log.record()` runs inside
   `db.begin_nested()` and logs any storage error at WARNING only, so logging can
   never fail or roll back a user's AI response.
 - **30-day retention:** rows older than `KI_QUESTION_LOG_RETENTION_DAYS` (30 by
   default) are purged automatically by the daily purge loop in `main.py`.
-- **Read-only on `/drift/`:** `GET /api/v1/drift/ki-sporsmal` accepts optional
-  `surface`, `outcome`, `q` (matching `question` or `answer`), and `limit` query
-  parameters and returns 7d/30d counts plus matching redacted rows (including
-  collapsible prior conversation turns, skill badges, and the redacted AI reply),
-  rendered strictly with `textContent` on `/drift/`.
+- **Collapsed, paginated & triagable on `/drift/`:** `GET /api/v1/drift/ki-sporsmal`
+  accepts optional `surface`, `outcome`, `triage_status`, `q` (matching
+  `question`, `answer`, or `triage_note`), `limit`, `offset`, and
+  `include_items=false` (summary-only counts without row payloads). `/drift/`
+  loads only summary counts and clickable status chips by default and fetches
+  20 rows per page only when expanded. `PUT /api/v1/drift/ki-sporsmal/{number}/status`
+  updates a row's triage status and optional note, and
+  `POST /api/v1/drift/ki-sporsmal/klassifiser` classifies unprocessed (`0`) rows
+  serially one-by-one (with a gentle 2 s pause between items) using Løynd's free
+  tier (`loynd-lite`) only. All text is rendered strictly with `textContent` on
+  `/drift/`.
 
 What goes wrong in the filings is logged at ERROR since 2026-11-02 (a check
 or a submission that failed at Skatteetaten or Altinn, for both the

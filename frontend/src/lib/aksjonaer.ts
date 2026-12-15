@@ -5,8 +5,11 @@
 
 import type {
   AksjonaerYear,
+  BookedDividendHint,
   RegisterPrefill,
   RegisterRoleCandidate,
+  ShareClassYear,
+  ShareEvent,
   Shareholder,
   ShareholderHolding,
   SystemUserStatus,
@@ -107,8 +110,13 @@ export function confirmSentence(params: {
   );
 }
 
+export const RF1086_RESOURCE = 'ske-innrapportering-aksjonaerregisteroppgave';
+
 /** Status prose for the Altinn 3 systembruker section on `/organisasjon/#altinn`. */
-export function systemUserSentence(status: SystemUserStatus): string {
+export function systemUserSentence(
+  status: SystemUserStatus,
+  options?: { companyVerified?: boolean },
+): string {
   if (!status.available) {
     return (
       'Altinn-systembruker er ikke satt opp i denne installasjonen ennå. Kontakt drift eller sjekk ' +
@@ -134,11 +142,86 @@ export function systemUserSentence(status: SystemUserStatus): string {
       'hvis du vil koble selskapet til Altinn.'
     );
   }
+  if (options?.companyVerified === false) {
+    return (
+      'For å sende aksjonærregisteroppgaven (RF-1086) og andre oppgaver direkte fra Myntos trenger ' +
+      'selskapet en godkjent systembruker i Altinn. Godkjenningen i Altinn bekrefter samtidig ' +
+      'selskapet i Myntos, uten separat ID-porten-samtykke.'
+    );
+  }
   return (
-    'For å sende aksjonærregisteroppgaven (RF-1086) direkte fra Myntos trenger selskapet en ' +
-    'godkjent systembruker i Altinn. Du oppretter forespørselen her og godkjenner den en gang ' +
-    'i Altinn.'
+    'For å sende aksjonærregisteroppgaven (RF-1086) og andre oppgaver direkte fra Myntos trenger ' +
+    'selskapet en godkjent systembruker i Altinn. Du oppretter forespørselen her og godkjenner ' +
+    'den en gang i Altinn.'
   );
+}
+
+/** Recommended resource ids for the «Alle anbefalte» preset in «Avansert». */
+export function recommendedSystemUserResources(
+  status: Pick<SystemUserStatus, 'default_resources' | 'resource_labels'>,
+): string[] {
+  const known = Object.keys(status.resource_labels);
+  const defaults = Array.isArray(status.default_resources) ? status.default_resources : [];
+  if (defaults.length === 0) return known;
+  if (known.length === 0) return [...defaults];
+  const knownSet = new Set(known);
+  const valid = defaults.filter((res) => knownSet.has(res));
+  return valid.length > 0 ? valid : known;
+}
+
+/** Resources that should start checked inside the collapsed «Avansert» picker. */
+export function initialSelectedSystemUserResources(
+  status: Pick<SystemUserStatus, 'approved' | 'system_user' | 'default_resources' | 'resource_labels'>,
+): string[] {
+  if (status.approved && status.system_user && status.system_user.resources.length > 0) {
+    return [...status.system_user.resources];
+  }
+  return recommendedSystemUserResources(status);
+}
+
+/** Resource list for the «Kun aksjonærregisteroppgaven (RF-1086)» preset. */
+export function rf1086OnlyResources(
+  status: Pick<SystemUserStatus, 'default_resources' | 'resource_labels'>,
+): string[] {
+  if (Object.prototype.hasOwnProperty.call(status.resource_labels, RF1086_RESOURCE)) {
+    return [RF1086_RESOURCE];
+  }
+  const fallback = recommendedSystemUserResources(status);
+  return fallback.length > 0 ? [fallback[0]] : [RF1086_RESOURCE];
+}
+
+/**
+ * Normalize checked resources in `resource_labels` order and decide whether an
+ * explicit `resources` override needs to be sent to the backend.
+ *
+ * Returns `null` when nothing is checked (caller must block submission),
+ * `undefined` when the selection matches `default_resources` verbatim (so the
+ * default request omits the override), or the ordered array of selected ids.
+ */
+export function resolveSelectedResources(
+  checked: readonly string[],
+  status: Pick<SystemUserStatus, 'default_resources' | 'resource_labels'>,
+): string[] | undefined | null {
+  const picked = new Set(checked.filter((res) => res.trim() !== ''));
+  if (picked.size === 0) return null;
+
+  const ordered: string[] = [];
+  for (const key of Object.keys(status.resource_labels)) {
+    if (picked.has(key)) {
+      ordered.push(key);
+      picked.delete(key);
+    }
+  }
+  for (const extra of picked) ordered.push(extra);
+
+  const defaults = recommendedSystemUserResources(status);
+  if (
+    defaults.length === ordered.length &&
+    defaults.every((res) => ordered.includes(res))
+  ) {
+    return undefined;
+  }
+  return ordered;
 }
 
 /** Format an integer share count with Norwegian thousands spacing. */
@@ -340,6 +423,231 @@ export function registerStiftelsePrefill(
     parValueAfter: hasCapital && prefill.par_value ? prefill.par_value : '',
     totalAmount: hasCapital && prefill.share_capital ? prefill.share_capital : '',
   };
+}
+
+/** True when cached Brønnøysund data is missing or predates capital/role capture. */
+export function needsRegisterRefresh(prefill: RegisterPrefill | null): boolean {
+  if (prefill === null) return true;
+  return prefill.share_capital === null && prefill.role_candidates.length === 0;
+}
+
+/** True when the company is an AS/ASA eligible for RF-1086 auto-setup. */
+export function isSupportedOrgForm(
+  data: Pick<AksjonaerYear, 'organisation_form' | 'findings'>,
+): boolean {
+  if (data.findings.some((f) => f.code === 'organisasjonsform_ikke_stottet')) return false;
+  const form = (data.organisation_form ?? '').trim().toUpperCase();
+  return form === '' || form === 'AS' || form === 'ASA';
+}
+
+export type AutoFetchAction =
+  | { kind: 'fetch_register'; createShareClass: boolean }
+  | { kind: 'import_skatteetaten' }
+  | { kind: 'create_class_from_register' }
+  | { kind: 'none' };
+
+/**
+ * Decide which automatic prefill fetch (if any) `/aksjonaer/` should trigger on
+ * load so users do not have to press manual Brønnøysund / Skatteetaten buttons.
+ *
+ * Never overwrites existing shareholders or events, never resurrects a share
+ * class the user just deleted, and never auto-initialises non-AS entities.
+ */
+export function nextAutoFetchStep(params: {
+  data: Pick<
+    AksjonaerYear,
+    | 'year'
+    | 'organisation_form'
+    | 'submission_available'
+    | 'systembruker_approved'
+    | 'classes'
+    | 'shareholders'
+    | 'events'
+    | 'findings'
+    | 'register_prefill'
+  >;
+  canWrite: boolean;
+  alreadyFetchedRegister: boolean;
+  alreadyTriedSkatteetaten: boolean;
+  alreadyAutoCreatedClass: boolean;
+  userDeletedClass: boolean;
+  notFoundForYear: boolean;
+}): AutoFetchAction {
+  const {
+    data,
+    canWrite,
+    alreadyFetchedRegister,
+    alreadyTriedSkatteetaten,
+    alreadyAutoCreatedClass,
+    userDeletedClass,
+    notFoundForYear,
+  } = params;
+
+  if (!canWrite || !isSupportedOrgForm(data)) return { kind: 'none' };
+
+  const registerEmpty =
+    data.classes.length === 0 && data.shareholders.length === 0 && data.events.length === 0;
+  const noHoldersOrEvents = data.shareholders.length === 0 && data.events.length === 0;
+  const canAutoCreateClass = registerEmpty && !userDeletedClass && !alreadyAutoCreatedClass;
+
+  const skatteState = skatteetatenPrefillState({
+    year: data.year,
+    registerPrefill: data.register_prefill,
+    notFoundForYear,
+  });
+  const skatteEligible =
+    data.submission_available &&
+    data.systembruker_approved &&
+    noHoldersOrEvents &&
+    !alreadyTriedSkatteetaten &&
+    !skatteState.disabled;
+
+  if (needsRegisterRefresh(data.register_prefill) && !alreadyFetchedRegister) {
+    // When Skatteetaten prefill will not run, combine Brreg lookup and class creation
+    // into one call; otherwise fetch Brreg first so established_on gates Skatteetaten.
+    return { kind: 'fetch_register', createShareClass: !skatteEligible && canAutoCreateClass };
+  }
+
+  if (skatteEligible) {
+    return { kind: 'import_skatteetaten' };
+  }
+
+  if (
+    canAutoCreateClass &&
+    data.register_prefill !== null &&
+    (data.register_prefill.share_capital !== null || data.register_prefill.established_on !== null)
+  ) {
+    return { kind: 'create_class_from_register' };
+  }
+
+  return { kind: 'none' };
+}
+
+function parseMoneyOre(value: string | null | undefined): bigint | null {
+  if (!value) return null;
+  const cleaned = value.trim().replace(/\s+/g, '').replace(',', '.');
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(cleaned);
+  if (!match) return null;
+  const sign = match[1] === '-' ? -1n : 1n;
+  const whole = BigInt(match[2]);
+  const fracRaw = match[3] ?? '';
+  const frac2 = BigInt((fracRaw + '00').slice(0, 2));
+  const thirdDigit = fracRaw.length > 2 ? Number(fracRaw[2]) : 0;
+  const roundUp = thirdDigit >= 5 ? 1n : 0n;
+  return sign * (whole * 100n + frac2 + roundUp);
+}
+
+function formatOreDecimal(ore: bigint): string {
+  const negative = ore < 0n;
+  const abs = negative ? -ore : ore;
+  const whole = abs / 100n;
+  const frac = String(abs % 100n).padStart(2, '0');
+  return `${negative ? '-' : ''}${whole}.${frac}`;
+}
+
+/**
+ * Filter resolved `/laan/` dividends for the year that have not yet been
+ * recorded as an `utbytte` event in `/aksjonaer/`.
+ */
+export function unmatchedBookedDividends(
+  dividends: readonly BookedDividendHint[],
+  events: readonly Pick<ShareEvent, 'event_type' | 'event_date' | 'total_amount'>[],
+): BookedDividendHint[] {
+  const recorded = events.filter((ev) => ev.event_type === 'utbytte');
+  return dividends.filter((div) => {
+    const divOre = parseMoneyOre(div.total_amount);
+    return !recorded.some((ev) => {
+      if (ev.event_date !== div.decision_date) return false;
+      const evOre = parseMoneyOre(ev.total_amount);
+      return divOre !== null && evOre !== null && divOre === evOre;
+    });
+  });
+}
+
+/** Split an integer share count as evenly as possible across `count` lines. */
+export function allocateSharesEvenly(totalShares: number, count: number): number[] {
+  if (count <= 0) return [];
+  const safeTotal = Math.max(0, Math.trunc(totalShares));
+  const base = Math.floor(safeTotal / count);
+  let rem = safeTotal - base * count;
+  const out: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    out.push(base + (rem > 0 ? 1 : 0));
+    if (rem > 0) rem -= 1;
+  }
+  return out;
+}
+
+/**
+ * Compute `shares * parValue` with exact integer arithmetic (no IEEE-754 float
+ * drift), rounded half-up to 2 decimal places (`"15000.00"`).
+ */
+export function computeExactLineAmount(shares: number, parValue: string): string {
+  if (!Number.isFinite(shares) || shares <= 0) return '';
+  const cleaned = parValue.trim().replace(/\s+/g, '').replace(',', '.');
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(cleaned);
+  if (!match) return '';
+  const frac = match[2] ?? '';
+  const scale = BigInt(10) ** BigInt(frac.length);
+  const parScaled = BigInt(match[1]) * scale + BigInt(frac || '0');
+  const numerator = BigInt(Math.trunc(shares)) * parScaled * 100n;
+  const half = scale / 2n;
+  const ore = (numerator + half) / scale;
+  return formatOreDecimal(ore);
+}
+
+/**
+ * Distribute a decimal NOK amount proportionally across positive weights using
+ * exact integer-øre largest-remainder rounding so the parts always sum exactly
+ * to `totalAmount`.
+ */
+export function allocateProportionalMoney(
+  totalAmount: string,
+  weights: readonly number[],
+): string[] {
+  if (weights.length === 0) return [];
+  const totalOre = parseMoneyOre(totalAmount);
+  if (totalOre === null || totalOre <= 0n) return weights.map(() => '0.00');
+  const safeWeights = weights.map((w) => (Number.isFinite(w) && w > 0 ? BigInt(Math.trunc(w)) : 0n));
+  const weightSum = safeWeights.reduce((acc, w) => acc + w, 0n);
+  if (weightSum <= 0n) return weights.map(() => '0.00');
+
+  const floors: bigint[] = [];
+  const remainders: Array<{ index: number; rem: bigint }> = [];
+  let allocated = 0n;
+  for (let i = 0; i < safeWeights.length; i += 1) {
+    const num = totalOre * safeWeights[i];
+    const fl = num / weightSum;
+    floors.push(fl);
+    allocated += fl;
+    remainders.push({ index: i, rem: num % weightSum });
+  }
+  let left = totalOre - allocated;
+  remainders.sort((a, b) => (b.rem > a.rem ? 1 : b.rem < a.rem ? -1 : a.index - b.index));
+  for (let i = 0; i < remainders.length && left > 0n; i += 1) {
+    if (safeWeights[remainders[i].index] === 0n) continue;
+    floors[remainders[i].index] += 1n;
+    left -= 1n;
+  }
+  return floors.map(formatOreDecimal);
+}
+
+/**
+ * Unassigned opening shares remaining on a share class, used to pre-fill the
+ * opening-shares field when adding a shareholder to an existing company.
+ */
+export function remainingOpeningShares(
+  sc: Pick<ShareClassYear, 'id' | 'opening_shares'>,
+  shareholders: readonly Pick<Shareholder, 'id' | 'opening_holdings'>[],
+  excludeHolderId?: number,
+): number {
+  const key = String(sc.id);
+  let assigned = 0;
+  for (const holder of shareholders) {
+    if (excludeHolderId !== undefined && holder.id === excludeHolderId) continue;
+    assigned += holder.opening_holdings[key] ?? 0;
+  }
+  return Math.max(0, sc.opening_shares - assigned);
 }
 
 /**

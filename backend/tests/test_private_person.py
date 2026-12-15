@@ -447,6 +447,14 @@ def test_private_recurring_and_mass_invoicing_50_ground_leases_bypasses_ehf_gate
         city="Øyer",
     )
     cid = priv["id"]
+    bank_id = priv["bank_accounts"][0]["id"]
+    ocr_on = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/bankkontoer/{bank_id}",
+        json={"ocr_enabled": True},
+    )
+    assert ocr_on.status_code == 200, ocr_on.text
 
     # Create customer group and 50 cabin-lease customers
     grp_resp = write(

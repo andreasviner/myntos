@@ -64,7 +64,16 @@ roles too). Never repeat a key back to the person.
    - `inkluder_mva` (boolean, default `true`): include net MVA payable or
      refundable from open VAT periods (`2700`/`2710`) and unpaid settled VAT
      (`2740`) («Merverdiavgift (MVA)»).
-   Inspect `opening_balance`, `ending_balance`, `lowest_balance` (with
+   - `bruk_banksaldo` (boolean, default `false`): start the forecast from the
+     cached live PSD2 bank balance (`live_available_total`, falling back to
+     `live_booked_total`) instead of the GL bank balance («Start fra
+     sanntidssaldo i banken (PSD2)»). When no live PSD2 NOK balance is
+     available, falls back to the GL balance (`opening_balance_source: "gl"`)
+     and adds a Bokmål warning.
+   Inspect `opening_balance`, `opening_balance_source` (`"gl"` or `"live_bank"`),
+   `gl_opening_balance`, `live_bank_accounts`, `live_booked_total`,
+   `live_available_total`, `gl_vs_live_bank_diff`, `pending_psd2_payments_count`,
+   `pending_psd2_payments_total`, `ending_balance`, `lowest_balance` (with
    `lowest_balance_date` and `goes_negative`), `weekly_points`,
    `monthly_points`, `events`, `overdue_items`, and `warnings`. Always highlight
    `warnings` and any `overdue_items` clearly to the person.
@@ -72,7 +81,7 @@ roles too). Never repeat a key back to the person.
    forecast as a Norwegian Excel CSV file (UTF-8 with BOM, `;` delimiter,
    comma decimal separator, formula-injection guarded). Accepts the exact same
    query parameters (`dager`, `inkluder_faste`, `inkluder_lonn`,
-   `inkluder_mva`).
+   `inkluder_mva`, `bruk_banksaldo`).
 
 ## Refusals, and what to do about each
 

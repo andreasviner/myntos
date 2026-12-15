@@ -56,16 +56,20 @@ from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
-from myntos.domain.arsoppgjor import closing
+from myntos.domain.arsoppgjor import accounts as closing_accounts
 from myntos.domain.ledger.chart import (
     ACCOUNTS_BY_NUMBER,
     BANK_ACCOUNT,
     CASH_ACCOUNT,
+    DEFERRED_TAX_CHANGE_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     KNOWN_ACCOUNTS,
     OUTPUT_VAT_ACCOUNT,
     PAYABLES_ACCOUNT,
     RECEIVABLES_ACCOUNT,
+)
+from myntos.domain.ledger.chart import (
+    PAYMENT_ACCOUNTS as PAYMENT_ACCOUNTS,
 )
 from myntos.domain.ledger.errors import (
     AccountInUseError,
@@ -106,21 +110,20 @@ LOCKED_ACCOUNTS: frozenset[str] = frozenset(
         PAYABLES_ACCOUNT,
         "2740",
         "2050",
-        closing.UNCOVERED_LOSS,
-        closing.PRIVATE_ACCOUNT,
-        closing.TAX_PAYABLE,
-        closing.TAX_COST,
-        closing.DEFERRED_TAX_CHANGE,
-        closing.ENK_RESULT,
-        closing.AS_TRANSFER,
-        closing.AS_UNCOVERED,
+        closing_accounts.UNCOVERED_LOSS,
+        closing_accounts.PRIVATE_ACCOUNT,
+        closing_accounts.TAX_PAYABLE,
+        closing_accounts.TAX_COST,
+        DEFERRED_TAX_CHANGE_ACCOUNT,
+        closing_accounts.ENK_RESULT,
+        closing_accounts.AS_TRANSFER,
+        closing_accounts.AS_UNCOVERED,
     }
 )
 
 #: The bank and the cash box, by number: where the register posts every
 #: payment (:class:`myntos.domain.ledger.service.PaymentMethod`). They are the
 #: company's money whatever the kontoplan says, so they cannot be unmarked.
-PAYMENT_ACCOUNTS: frozenset[str] = frozenset({BANK_ACCOUNT, CASH_ACCOUNT})
 
 
 def counts_as_bank(account: Account) -> bool:

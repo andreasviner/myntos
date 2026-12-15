@@ -22,7 +22,40 @@ export const CARD_BOOKING_TAX_CODES: ReadonlyArray<{ code: string; label: string
   { code: '86', label: '86 - Tjenester fra utlandet 25 %, med fradragsrett (SaaS m.m.)' },
   { code: '87', label: '87 - Tjenester fra utlandet 25 %, uten fradragsrett' },
   { code: '88', label: '88 - Tjenester fra utlandet 12 %, med fradragsrett' },
+  { code: '89', label: '89 - Tjenester fra utlandet 12 %, uten fradragsrett' },
 ];
+
+const UNREGISTERED_CARD_TAX_CODES = new Set(['0', '87', '89']);
+
+/** Whether the company was VAT-registered on ``onDate`` (YYYY-MM-DD). */
+export function isVatRegisteredOnDate(
+  company: {
+    vat_registered: boolean;
+    vat_registered_from?: string | null;
+    vat_registered_until?: string | null;
+  },
+  onDate: string,
+): boolean {
+  if (!company.vat_registered && !company.vat_registered_until) return false;
+  if (company.vat_registered_from && onDate < company.vat_registered_from) return false;
+  if (company.vat_registered_until && onDate > company.vat_registered_until) return false;
+  return company.vat_registered || Boolean(company.vat_registered_until);
+}
+
+/** Return the CARD_BOOKING_TAX_CODES allowed for ``company`` on ``onDate``. */
+export function allowedCardTaxCodes(
+  company: {
+    orgnr: string | null;
+    vat_registered: boolean;
+    vat_registered_from?: string | null;
+    vat_registered_until?: string | null;
+  },
+  onDate: string,
+): ReadonlyArray<{ code: string; label: string }> {
+  if (isVatRegisteredOnDate(company, onDate)) return CARD_BOOKING_TAX_CODES;
+  if (company.orgnr === null) return CARD_BOOKING_TAX_CODES.filter((tc) => tc.code === '0');
+  return CARD_BOOKING_TAX_CODES.filter((tc) => UNREGISTERED_CARD_TAX_CODES.has(tc.code));
+}
 
 export function issuerLabel(issuer: CardIssuer): string {
   const found = CARD_ISSUER_OPTIONS.find((item) => item.value === issuer);

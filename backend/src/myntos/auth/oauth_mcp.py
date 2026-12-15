@@ -109,6 +109,14 @@ OAUTH_CODE_LIFETIME: Final[timedelta] = timedelta(minutes=5)
 MAX_OAUTH_CLIENTS_PER_USER: Final[int] = 25
 MAX_SANDBOX_COMPANIES_PER_USER: Final[int] = 5
 MCP_PROTOCOL_VERSION: Final[str] = "2025-03-26"
+SUPPORTED_MCP_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = (
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+)
+_SUPPORTED_OAUTH_GRANT_TYPES: Final[frozenset[str]] = frozenset(
+    {"authorization_code", "refresh_token"}
+)
 SANDBOX_BANK_ACCOUNT: Final[str] = "12345678903"
 
 _PKCE_VERIFIER_RE = re.compile(r"^[A-Za-z0-9\-._~]{43,128}$")
@@ -268,6 +276,94 @@ async def register_oauth_client(
     db.add(client)
     await db.flush()
     return client
+
+
+async def register_dynamic_oauth_client(
+    db: AsyncSession,
+    *,
+    client_name: str | None,
+    redirect_uris: Sequence[str],
+    grant_types: Sequence[str] | None = None,
+    response_types: Sequence[str] | None = None,
+    token_endpoint_auth_method: str | None = None,
+) -> OAuthClient:
+    """Register a public OAuth 2.1 + PKCE client via RFC 7591 Dynamic Client Registration.
+
+    Used automatically by remote MCP clients (such as Claude, Claude Code, and
+    Cursor) when connecting without a pre-registered ``client_id``. Public DCR
+    grants zero access on its own: every token still requires an interactive
+    human login, company selection, ``agent_access_enabled``, and consent on
+    ``/oauth-godkjenn/`` with exact ``redirect_uri`` and PKCE S256 verification.
+    """
+    if not redirect_uris:
+        raise InvalidOAuthRequestError("oppgi minst en gyldig redirect_uri")
+    if len(redirect_uris) > 10:
+        raise InvalidOAuthRequestError("maksimalt 10 redirect_uri per OAuth-klient")
+
+    valid_uris = list(dict.fromkeys(validate_redirect_uri(u) for u in redirect_uris))
+
+    if token_endpoint_auth_method is not None:
+        cleaned_method = token_endpoint_auth_method.strip().lower()
+        if cleaned_method and cleaned_method != "none":
+            raise InvalidOAuthRequestError(
+                "Myntos støtter bare offentlige OAuth 2.1 + PKCE-klienter "
+                "(token_endpoint_auth_method=none)"
+            )
+
+    if grant_types is not None:
+        cleaned_grants = [g.strip() for g in grant_types if g.strip()]
+        if (
+            not cleaned_grants
+            or any(g not in _SUPPORTED_OAUTH_GRANT_TYPES for g in cleaned_grants)
+            or "authorization_code" not in cleaned_grants
+        ):
+            raise InvalidOAuthRequestError(
+                "støttede grant_types er authorization_code og refresh_token"
+            )
+
+    if response_types is not None:
+        cleaned_responses = [r.strip() for r in response_types if r.strip()]
+        if cleaned_responses != ["code"]:
+            raise InvalidOAuthRequestError('bare response_types=["code"] støttes')
+
+    cleaned_name = " ".join((client_name or "").split()).strip()
+    if not cleaned_name:
+        cleaned_name = urlparse(valid_uris[0]).hostname or "MCP-klient"
+
+    client_id = OAUTH_CLIENT_PREFIX + generate_token()[:24]
+    client = OAuthClient(
+        client_id=client_id,
+        name=cleaned_name[:120],
+        redirect_uris_json=json.dumps(valid_uris),
+        created_by_user_id=None,
+        created_at=utc_now(),
+    )
+    db.add(client)
+    await db.flush()
+    return client
+
+
+async def prune_unused_dynamic_oauth_clients(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    unused_after: timedelta = timedelta(days=30),
+) -> int:
+    """Delete stale unowned DCR ``OAuthClient`` rows with no keys or pending auth codes."""
+    cutoff = (now or utc_now()) - unused_after
+    active_key_clients = select(AgentKey.oauth_client_id).where(
+        AgentKey.oauth_client_id.is_not(None)
+    )
+    active_code_clients = select(OAuthAuthCode.client_id)
+    result = await db.execute(
+        delete(OAuthClient).where(
+            OAuthClient.created_by_user_id.is_(None),
+            OAuthClient.created_at <= cutoff,
+            OAuthClient.client_id.not_in(active_key_clients),
+            OAuthClient.client_id.not_in(active_code_clients),
+        )
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
 
 
 async def list_oauth_clients(db: AsyncSession, user: User) -> list[OAuthClient]:
@@ -1718,13 +1814,20 @@ async def handle_mcp_jsonrpc(
             "For mange forespørsler det siste minuttet. Vent litt og prøv igjen.",
         )
 
-    if method == "notifications/initialized":
+    if method.startswith("notifications/") or "id" not in payload:
         return None
 
     if method == "ping":
         return _jsonrpc_ok(req_id, {})
 
     if method == "initialize":
+        requested_version = params.get("protocolVersion")
+        negotiated_version = (
+            requested_version
+            if isinstance(requested_version, str)
+            and requested_version in SUPPORTED_MCP_PROTOCOL_VERSIONS
+            else MCP_PROTOCOL_VERSION
+        )
         has_books = False
         try:
             _, membership = await ledger_service.get_company_for_user(
@@ -1749,7 +1852,7 @@ async def handle_mcp_jsonrpc(
         return _jsonrpc_ok(
             req_id,
             {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "protocolVersion": negotiated_version,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "myntos-mcp", "version": "1.0.0"},
                 "instructions": instructions,

@@ -23,9 +23,10 @@ import contextlib
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import date, datetime
+from typing import Literal
 
-from fastapi import APIRouter, Query, status
-from pydantic import BaseModel, EmailStr, Field, ValidationError
+from fastapi import APIRouter, Query, Request, status
+from pydantic import BaseModel, Field, ValidationError
 
 from myntos import ext
 from myntos.api.deps import (
@@ -35,14 +36,21 @@ from myntos.api.deps import (
     DbSession,
     OutgoingMail,
     Storage,
+    can_see_psd2,
     key_write,
 )
 from myntos.api.v1.enhetsregisteret import RegisteredUnitResponse, RoleResponse
 from myntos.api.v1.skatt import authorized_parties_for
+from myntos.auth.idporten import client as idporten_client
+from myntos.auth.idporten import vault as idporten_vault
 from myntos.core.clock import as_utc, utc_now
+from myntos.core.config import get_settings
 from myntos.domain.data_sharing import service as data_sharing_service
 from myntos.domain.data_sharing.models import DataSharingLevel
+from myntos.domain.faktura import kid as faktura_kid
 from myntos.domain.faktura import logo as logo_service
+from myntos.domain.faktura import service as faktura_service
+from myntos.domain.faktura.models import PdfStyle
 from myntos.domain.identity import register_match
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.access import (
@@ -54,10 +62,11 @@ from myntos.domain.identity.access import (
 from myntos.domain.identity.models import CompanyMembership
 from myntos.domain.identity.register_match import RegisterAccess
 from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger import setup as setup_service
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.mottak import service as mottak_service
-from myntos.integrations import brreg
+from myntos.integrations import ademico, brreg, open_banking
 from myntos.integrations.altinn.authorized_parties import flatten
 from myntos.integrations.brreg import BrregError
 
@@ -81,6 +90,20 @@ class BankAccountResponse(BaseModel):
     # The one an invoice is paid into when it names none itself. Exactly one
     # account carries it, for as long as the company has any at all.
     is_primary: bool
+    # Whether this Norwegian bank account has an active Nets OCR/KID agreement.
+    # Outgoing invoices default to automatic KID only when this is true.
+    ocr_enabled: bool = False
+    # Automatic KID format: "unik" (default — unique non-pattern opaque digits
+    # + check, fixed length, default 10), "dato_faktura" (YYYYMMDD + invoice
+    # number + check), "aar_faktura" (YYYY + invoice number + check), or
+    # "faktura" (invoice number + check).
+    ocr_kid_format: Literal["dato_faktura", "aar_faktura", "faktura", "unik"] = "unik"
+    # Optional fixed total KID digit length (4-25 for "faktura", 6-25 for
+    # "aar_faktura", 8-25 for "unik" [defaults to 10], 10-25 for
+    # "dato_faktura", including check digit). Null means variable length (or 10 for "unik").
+    ocr_kid_length: int | None = 10
+    # Check-digit modulus agreed in the bank's OCR contract ("mod10" or "mod11").
+    ocr_kid_modulus: Literal["mod10", "mod11"] = "mod10"
 
 
 class CompanyResponse(BaseModel):
@@ -160,11 +183,21 @@ class CompanyResponse(BaseModel):
     has_logo: bool = False
     # Opaque 12-char cache tag that changes whenever the logo is replaced, or null when unset.
     logo_version: str | None = None
+    # How the uploaded logo is arranged on outgoing PDFs (PATCH …/faktura/logo).
+    logo_layout: logo_service.LogoLayout = logo_service.LogoLayout.SIDE_BY_SIDE
+    # Default visual style preset for newly created invoice PDFs (PATCH …/faktura/utseende).
+    invoice_pdf_style: PdfStyle = PdfStyle.STANDARD
     # Number of unhandled (``ny``) incoming EHF + e-mail invoices waiting in
     # Mottatt (/innkommende/). Populated on GET /companies and
     # GET /companies/{company_id} so the top navigation badge paints with zero
     # extra round trips; redacted to 0 for zero-books roles without ledger:read.
     unbooked_incoming_count: int = 0
+    # Actionable pending setup step codes (``bankkonto``, ``adresse``,
+    # ``bekreft_selskap``, ``efaktura``, ``altinn_systembruker``, and
+    # ``bankintegrasjon`` when a paid tier unlocks live PSD2) so the header
+    # setup badge paints with zero extra round trips. Empty for roles without
+    # ``organization:manage``, synthetic sandboxes, and wound-up companies.
+    setup_pending_steps: list[str] = Field(default_factory=list)
     role: str
     permissions: list[str]
 
@@ -197,7 +230,11 @@ class CreateCompanyRequest(BaseModel):
     # commercial deployments that require selecting a plan at company setup.
     plan: str | None = Field(default=None, max_length=32)
     terms_accepted: bool = Field(default=False)
-    billing_email: EmailStr | None = Field(default=None)
+    # Validated in the route via identity_service.validate_email_address() so
+    # typos return localized 422 invalid_email rather than raw Pydantic 422s.
+    billing_email: str | None = Field(
+        default=None, max_length=320, json_schema_extra={"format": "email"}
+    )
 
 
 class ConfirmCompanyRequest(BaseModel):
@@ -240,14 +277,32 @@ class UpdateCompanyRequest(BaseModel):
     first_financial_year: int | None = Field(default=None, ge=2000, le=2100)
 
 
+def _setup_capabilities() -> setup_service.SetupDeploymentCapabilities:
+    """Resolve which optional integrations are enabled in this deployment."""
+    # Imported lazily to avoid circular import because systembruker.py reuses
+    # ``_refresh`` from this module.
+    from myntos.api.v1.systembruker import is_systemuser_available
+
+    settings = get_settings()
+    return setup_service.SetupDeploymentCapabilities(
+        idporten_available=idporten_client.is_configured(settings)
+        and idporten_vault.is_configured(settings),
+        peppol_available=ademico.is_configured(),
+        systemuser_available=is_systemuser_available(settings),
+        open_banking_available=any(p.configured for p in open_banking.list_provider_statuses()),
+    )
+
+
 def _company_response(
     company: Company,
     membership: CompanyMembership,
     *,
     unbooked_incoming_count: int = 0,
     first_financial_year: int | None = None,
+    setup_pending_steps: list[str] | None = None,
 ) -> CompanyResponse:
     can_read_books = has_permission(membership.role, Permission.LEDGER_READ)
+    can_manage = has_permission(membership.role, Permission.ORGANIZATION_MANAGE)
     return CompanyResponse(
         id=company.id,
         organization_id=company.organization_id,
@@ -278,6 +333,10 @@ def _company_response(
                     iban=account.iban,
                     bic=account.bic,
                     is_primary=account.is_primary,
+                    ocr_enabled=bool(getattr(account, "ocr_enabled", False)),
+                    ocr_kid_format=faktura_kid.config_from_bank_account(account).kid_format,
+                    ocr_kid_length=faktura_kid.config_from_bank_account(account).kid_length,
+                    ocr_kid_modulus=faktura_kid.config_from_bank_account(account).modulus,
                 )
                 for account in sorted(
                     company.bank_accounts, key=lambda account: (not account.is_primary, account.id)
@@ -313,16 +372,23 @@ def _company_response(
         first_financial_year=first_financial_year if can_read_books else None,
         has_logo=company.logo_storage_key is not None,
         logo_version=logo_service.logo_version(company),
+        logo_layout=logo_service.logo_layout_of(company),
+        invoice_pdf_style=faktura_service.company_pdf_style_of(company),
         unbooked_incoming_count=unbooked_incoming_count if can_read_books else 0,
+        setup_pending_steps=list(setup_pending_steps or []) if can_manage else [],
         role=membership.role.value,
         permissions=sorted(permission.value for permission in permissions_for(membership.role)),
     )
 
 
 async def _company_response_with_counts(
-    db: DbSession, company: Company, membership: CompanyMembership
+    db: DbSession,
+    company: Company,
+    membership: CompanyMembership,
+    *,
+    include_psd2: bool = True,
 ) -> CompanyResponse:
-    """Build a single ``CompanyResponse`` including Mottatt count and start year."""
+    """Build a single ``CompanyResponse`` including Mottatt count, start year, and setup steps."""
     can_read_books = has_permission(membership.role, Permission.LEDGER_READ)
     unbooked_incoming_count = (
         (await mottak_service.count_unbooked_incoming(db, company_id=company.id)).total
@@ -332,11 +398,18 @@ async def _company_response_with_counts(
     first_financial_year = (
         await ledger_service.first_financial_year_for(db, company.id) if can_read_books else None
     )
+    setup_pending_map = await setup_service.pending_setup_steps_by_company(
+        db,
+        [(company, membership)],
+        capabilities=_setup_capabilities(),
+        include_psd2=include_psd2,
+    )
     return _company_response(
         company,
         membership,
         unbooked_incoming_count=unbooked_incoming_count,
         first_financial_year=first_financial_year,
+        setup_pending_steps=setup_pending_map.get(company.id, []),
     )
 
 
@@ -345,11 +418,11 @@ async def list_companies(user: CurrentUser, db: DbSession) -> list[CompanyRespon
     """Every set of books (selskap) the signed-in caller has access to.
 
     Returns each company's metadata (``orgnr``, ``name``, VAT status, bank
-    accounts, KI settings, ``first_financial_year``, and
-    ``unbooked_incoming_count``) together with the caller's role and exact
-    backend ``permissions`` list for that company. Browser sessions only; API
-    keys are scoped to a single company and call ``GET /api/v1/agent/me``
-    instead.
+    accounts, KI settings, ``first_financial_year``,
+    ``unbooked_incoming_count``, and ``setup_pending_steps``) together with the
+    caller's role and exact backend ``permissions`` list for that company.
+    Browser sessions only; API keys are scoped to a single company and call
+    ``GET /api/v1/agent/me`` instead.
     """
     companies = await ledger_service.list_companies(db, user_id=user.id)
     readable_ids = [
@@ -359,12 +432,18 @@ async def list_companies(user: CurrentUser, db: DbSession) -> list[CompanyRespon
     ]
     incoming_counts = await mottak_service.count_unbooked_incoming_by_company(db, readable_ids)
     first_years = await ledger_service.first_financial_years_by_company(db, readable_ids)
+    setup_pending_map = await setup_service.pending_setup_steps_by_company(
+        db,
+        companies,
+        capabilities=_setup_capabilities(),
+    )
     return [
         _company_response(
             company,
             membership,
             unbooked_incoming_count=incoming_counts.get(company.id, 0),
             first_financial_year=first_years.get(company.id),
+            setup_pending_steps=setup_pending_map.get(company.id, []),
         )
         for company, membership in companies
     ]
@@ -479,10 +558,14 @@ async def create_company(
     # it changes what the organization is responsible for reporting.
     require_permission(membership.role, Permission.ORGANIZATION_MANAGE)
 
+    raw_billing_email = (payload.billing_email or "").strip()
+    validated_billing_email = (
+        identity_service.validate_email_address(raw_billing_email) if raw_billing_email else None
+    )
     creation_options = ext.CompanyCreationOptions(
         plan=payload.plan,
         terms_accepted=payload.terms_accepted,
-        billing_email=str(payload.billing_email) if payload.billing_email is not None else None,
+        billing_email=validated_billing_email,
     )
     ext.validate_company_creation(options=creation_options)
 
@@ -875,7 +958,7 @@ async def verify_company(
 
 
 @router.get("/companies/{company_id}", openapi_extra=KEY_READ)
-async def get_company(context: CurrentCompany, db: DbSession) -> CompanyResponse:
+async def get_company(request: Request, context: CurrentCompany, db: DbSession) -> CompanyResponse:
     """One company's details, and what the caller may do with its books.
 
     A company (selskap) is one set of books for one Norwegian business, and it
@@ -910,7 +993,113 @@ async def get_company(context: CurrentCompany, db: DbSession) -> CompanyResponse
     details by hand, and any change to a kontonummer, is the person's to do in
     the app; no key may. A company the caller cannot open answers 404.
     """
-    return await _company_response_with_counts(db, context.company, context.membership)
+    return await _company_response_with_counts(
+        db,
+        context.company,
+        context.membership,
+        include_psd2=can_see_psd2(request, context),
+    )
+
+
+class CompanySetupStepResponse(BaseModel):
+    """One setup step in a company's guided account setup checklist («Oppsett»)."""
+
+    code: str
+    title: str
+    description: str
+    completed: bool
+    status: Literal["ferdig", "pagaar", "mangler", "krever_plan"]
+    status_note: str | None = None
+    href: str
+    action_label: str
+    required_permission: str
+    can_complete: bool
+    info_href: str | None = None
+    info_label: str | None = None
+
+
+class CompanySetupResponse(BaseModel):
+    """Guided account setup checklist («Oppsett») for one company."""
+
+    company_id: int
+    paid_plan_active: bool
+    paid_plan_label: str | None = None
+    bank_integration_available: bool
+    total_count: int
+    completed_count: int
+    remaining_count: int
+    actionable_remaining_count: int
+    all_done: bool
+    steps: list[CompanySetupStepResponse]
+
+
+@router.get(
+    "/companies/{company_id}/oppsett",
+    summary="Company account setup checklist and remaining onboarding steps",
+    openapi_extra=KEY_READ,
+)
+async def get_company_setup(
+    request: Request, context: CurrentCompany, db: DbSession
+) -> CompanySetupResponse:
+    """Return the guided account setup checklist («Oppsett») for this company.
+
+    Lists each relevant setup step (bank account ``bankkonto``, business address
+    ``adresse``, company logo ``firmalogo``, Altinn company verification
+    ``bekreft_selskap``, Peppol EHF ``efaktura``, Altinn 3
+    ``altinn_systembruker``, and live PSD2 ``bankintegrasjon``) with its
+    completion state (``ferdig``, ``pagaar``, ``mangler``, or ``krever_plan``),
+    a plain-language Norwegian explanation, and the exact app deep link to
+    complete it.
+
+    Only steps whose backing integration is configured on this deployment are
+    included. When Open Banking is configured, paying companies receive
+    ``bankintegrasjon`` as an actionable step linking to
+    ``/organisasjon/#bankintegrasjon``, while non-paying companies receive it with
+    status ``krever_plan`` linking to ``/planer/`` (excluded from
+    ``remaining_count`` and ``setup_pending_steps``). Synthetic ``999xxxxxx``
+    sandbox companies and dissolved companies return an empty step list.
+
+    Read-only and database-only (zero external network calls). Requires
+    ``ledger:read``; zero-books employee roles (``ansatt``) receive 403
+    ``permission_denied``. External AI agent keys without PSD2 read access
+    receive the checklist without the ``bankintegrasjon`` step.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    status_obj = await setup_service.get_company_setup_status(
+        db,
+        company=context.company,
+        membership=context.membership,
+        capabilities=_setup_capabilities(),
+        include_psd2=can_see_psd2(request, context),
+    )
+    return CompanySetupResponse(
+        company_id=status_obj.company_id,
+        paid_plan_active=status_obj.paid_plan_active,
+        paid_plan_label=status_obj.paid_plan_label,
+        bank_integration_available=status_obj.bank_integration_available,
+        total_count=status_obj.total_count,
+        completed_count=status_obj.completed_count,
+        remaining_count=status_obj.remaining_count,
+        actionable_remaining_count=status_obj.actionable_remaining_count,
+        all_done=status_obj.all_done,
+        steps=[
+            CompanySetupStepResponse(
+                code=step.code.value,
+                title=step.title,
+                description=step.description,
+                completed=step.completed,
+                status=step.status,
+                status_note=step.status_note,
+                href=step.href,
+                action_label=step.action_label,
+                required_permission=step.required_permission,
+                can_complete=step.can_complete,
+                info_href=step.info_href,
+                info_label=step.info_label,
+            )
+            for step in status_obj.steps
+        ],
+    )
 
 
 @router.patch("/companies/{company_id}")
@@ -1047,6 +1236,12 @@ class CreateBankAccountRequest(BaseModel):
     # domain makes it primary regardless: a company with accounts and no default
     # is a company whose next invoice has nowhere to be paid.
     is_primary: bool = False
+    # Set true only when this bank account has an active Nets OCR/KID agreement
+    # with the bank; without one, Norwegian banks reject KID payments.
+    ocr_enabled: bool = False
+    ocr_kid_format: str = Field(default="unik", max_length=24)
+    ocr_kid_length: int | None = None
+    ocr_kid_modulus: str = Field(default="mod10", max_length=8)
 
 
 class UpdateBankAccountRequest(BaseModel):
@@ -1054,7 +1249,8 @@ class UpdateBankAccountRequest(BaseModel):
 
     An empty ``label``, ``iban``, or ``bic`` clears the field. An empty
     ``account`` is refused, because an account row with no number is not a thing
-    that can exist: deleting it is.
+    that can exist: deleting it is. Setting ``ocr_kid_length`` explicitly to
+    ``null`` switches back to variable KID length.
     """
 
     account: str | None = Field(default=None, max_length=34)
@@ -1066,6 +1262,10 @@ class UpdateBankAccountRequest(BaseModel):
     # shows goes on working, and refused on the primary itself with
     # ``primary_bank_account_required``.
     is_primary: bool | None = None
+    ocr_enabled: bool | None = None
+    ocr_kid_format: str | None = Field(default=None, max_length=24)
+    ocr_kid_length: int | None = None
+    ocr_kid_modulus: str | None = Field(default=None, max_length=8)
 
 
 @router.post("/companies/{company_id}/bankkontoer", status_code=status.HTTP_201_CREATED)
@@ -1080,8 +1280,9 @@ async def add_bank_account(
     salgsdokument can only be corrected with a kreditnota.
 
     Two refusals worth telling apart: 422 ``invalid_bank_account`` for a number,
-    IBAN, or BIC that fails validation, and 409 ``duplicate_bank_account`` for a
-    Norwegian account number the company already holds.
+    IBAN, BIC, or OCR KID setting that fails validation, and 409
+    ``duplicate_bank_account`` for a Norwegian account number the company
+    already holds.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     await ledger_service.add_bank_account(
@@ -1092,6 +1293,14 @@ async def add_bank_account(
         iban=payload.iban,
         bic=payload.bic,
         is_primary=payload.is_primary,
+        ocr_enabled=payload.ocr_enabled,
+        ocr_kid_format=payload.ocr_kid_format,
+        ocr_kid_length=(
+            payload.ocr_kid_length
+            if "ocr_kid_length" in payload.model_fields_set
+            else ledger_service.UNSET
+        ),
+        ocr_kid_modulus=payload.ocr_kid_modulus,
     )
     return await _company_response_with_counts(db, context.company, context.membership)
 
@@ -1103,13 +1312,14 @@ async def update_bank_account(
     context: CurrentCompany,
     db: DbSession,
 ) -> CompanyResponse:
-    """Correct a number, rename an account, update IBAN/BIC, or make it the default.
+    """Correct a number, rename an account, update IBAN/BIC/OCR KID settings, or set primary.
 
     An account belonging to another company is a 404 and not a 403, like every
     other sub-resource here: these ids are sequential, and confirming which of
     them exist would turn the API into a way to count somebody else's accounts.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    fields = payload.model_fields_set
     await ledger_service.update_bank_account(
         db,
         company=context.company,
@@ -1119,6 +1329,12 @@ async def update_bank_account(
         iban=payload.iban,
         bic=payload.bic,
         is_primary=payload.is_primary,
+        ocr_enabled=payload.ocr_enabled,
+        ocr_kid_format=payload.ocr_kid_format,
+        ocr_kid_length=(
+            payload.ocr_kid_length if "ocr_kid_length" in fields else ledger_service.UNSET
+        ),
+        ocr_kid_modulus=payload.ocr_kid_modulus,
     )
     return await _company_response_with_counts(db, context.company, context.membership)
 

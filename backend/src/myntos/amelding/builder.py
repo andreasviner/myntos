@@ -27,6 +27,7 @@ from sqlalchemy.orm import selectinload
 
 from myntos.amelding.errors import InvalidAmeldingDataError
 from myntos.core.config import Settings
+from myntos.core.i18n import is_english
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.lonn import aga, benefits, pii
@@ -253,13 +254,18 @@ async def build_amelding(
         )
     )
 
+    en = is_english()
     findings: list[AmeldingFinding] = []
     if not company.has_orgnr:
         findings.append(
             AmeldingFinding(
                 code="mangler_opplysningspliktig_orgnr",
                 blocking=True,
-                message="A-melding krever et 9-sifret organisasjonsnummer.",
+                message=(
+                    "A-melding requires a 9-digit Norwegian organisation number."
+                    if en
+                    else "A-melding krever et 9-sifret organisasjonsnummer."
+                ),
             )
         )
     virksomhet_orgnr = payroll_settings.underenhet_orgnr
@@ -269,8 +275,16 @@ async def build_amelding(
                 code="mangler_underenhet_orgnr",
                 blocking=True,
                 message=(
-                    "Virksomhetsnummer (underenhet / bedriftsnummer) mangler i "
-                    "lønnsinnstillingene. A-meldingen krever et 9-sifret virksomhetsnummer."
+                    (
+                        "Sub-entity organisation number (virksomhetsnummer / bedriftsnummer) is "
+                        "missing in payroll settings. A-melding requires a 9-digit sub-entity "
+                        "number."
+                    )
+                    if en
+                    else (
+                        "Virksomhetsnummer (underenhet / bedriftsnummer) mangler i "
+                        "lønnsinnstillingene. A-meldingen krever et 9-sifret virksomhetsnummer."
+                    )
                 ),
             )
         )
@@ -528,9 +542,17 @@ async def build_amelding(
                 code="ingen_ansatte_eller_lonn",
                 blocking=True,
                 message=(
-                    f"Det finnes verken aktive arbeidsforhold eller bokførte lønnskjøringer for "
-                    f"{period}. Bokfør en lønnskjøring eller registrer et aktivt arbeidsforhold "
-                    "før du sender a-melding."
+                    (
+                        f"There are neither active employments nor posted payroll runs for "
+                        f"{period}. Post a payroll run or register an active employment "
+                        "before submitting A-melding."
+                    )
+                    if en
+                    else (
+                        "Det finnes verken aktive arbeidsforhold eller bokførte lønnskjøringer "
+                        f"for {period}. Bokfør en lønnskjøring eller registrer et aktivt "
+                        "arbeidsforhold før du sender a-melding."
+                    )
                 ),
             )
         )
@@ -540,8 +562,15 @@ async def build_amelding(
                 code="ingen_bokfort_lonnskjoring",
                 blocking=False,
                 message=(
-                    f"Ingen bokførte lønnskjøringer for {period}. A-meldingen vil bli sendt som "
-                    "nullmelding med kun aktive arbeidsforhold."
+                    (
+                        f"No posted payroll runs for {period}. The A-melding will be submitted "
+                        "as a zero return with active employments only."
+                    )
+                    if en
+                    else (
+                        f"Ingen bokførte lønnskjøringer for {period}. A-meldingen vil bli sendt "
+                        "som nullmelding med kun aktive arbeidsforhold."
+                    )
                 ),
             )
         )

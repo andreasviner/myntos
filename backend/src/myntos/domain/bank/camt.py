@@ -246,12 +246,23 @@ def _amount(element: ET.Element | None, *, where: str) -> tuple[Decimal, str]:
     except InvalidOperation as error:
         raise InvalidBankStatementError(f"{where} har et beløp som ikke er et tall") from error
     exponent = value.as_tuple().exponent
-    if not value.is_finite() or not isinstance(exponent, int) or exponent < -2 or value < 0:
+    if (
+        not value.is_finite()
+        or not isinstance(exponent, int)
+        or exponent < -2
+        or value < 0
+        or abs(value.adjusted()) > 15
+    ):
         raise InvalidBankStatementError(f"{where} har et ugyldig beløp: {element.text.strip()}")
     currency = (element.get("Ccy") or "").strip().upper()
     if not currency:
         raise InvalidBankStatementError(f"{where} mangler valuta")
-    return value.quantize(Decimal("0.01")), currency
+    try:
+        return value.quantize(Decimal("0.01")), currency
+    except InvalidOperation as error:
+        raise InvalidBankStatementError(
+            f"{where} har et ugyldig beløp: {element.text.strip()}"
+        ) from error
 
 
 def _sign(element: ET.Element, *, where: str) -> CashFlowDirection:
@@ -448,6 +459,8 @@ def _check_summary(
             expected = Decimal(stated)
         except InvalidOperation as error:
             raise InvalidBankStatementError(f"{where}: ugyldig sum i TxsSummry") from error
+        if not expected.is_finite() or abs(expected.adjusted()) > 15:
+            raise InvalidBankStatementError(f"{where}: ugyldig sum i TxsSummry")
         actual = sum((e.amount for e in entries if e.direction is direction), ZERO)
         if actual != expected:
             side = "innbetalinger" if direction is CashFlowDirection.INN else "utbetalinger"
@@ -541,13 +554,16 @@ def _statement(element: ET.Element, *, number: int) -> ParsedStatement:
 
 def convert_entry_to_nok(entry: ParsedEntry, *, exchange_rate: Decimal) -> ParsedEntry:
     """Return a copy of ``entry`` converted to NOK while preserving original FX fields."""
-    if exchange_rate <= ZERO:
+    if not exchange_rate.is_finite() or exchange_rate <= ZERO or abs(exchange_rate.adjusted()) > 15:
         raise InvalidBankStatementError("valutakurs må være større enn null")
     orig_currency = entry.original_currency or entry.currency
     orig_amount = entry.original_amount if entry.original_amount is not None else entry.amount
     if orig_currency == NOK:
         return entry
-    nok_amount = (orig_amount * exchange_rate).quantize(_ORE, rounding=ROUND_HALF_UP)
+    try:
+        nok_amount = (orig_amount * exchange_rate).quantize(_ORE, rounding=ROUND_HALF_UP)
+    except InvalidOperation as error:
+        raise InvalidBankStatementError("ugyldig omregnet beløp i NOK") from error
     if nok_amount <= ZERO:
         raise InvalidBankStatementError("omregnet beløp i NOK ble null eller negativt")
     fx_note = f"({orig_currency} {orig_amount:.2f} @ {exchange_rate})"
@@ -583,7 +599,7 @@ def convert_statement_to_nok(
 
     def _rate_for(day: date) -> Decimal:
         rate = rate_map.get(day, default_rate)
-        if rate is None or rate <= ZERO:
+        if rate is None or not rate.is_finite() or rate <= ZERO or abs(rate.adjusted()) > 15:
             raise UnsupportedStatementCurrencyError(
                 f"Mangler valutakurs for {statement.currency} per {day.isoformat()}"
             )
@@ -595,14 +611,19 @@ def convert_statement_to_nok(
         convert_entry_to_nok(entry, exchange_rate=_rate_for(entry.booking_date))
         for entry in statement.entries
     )
+    try:
+        opening_nok = (statement.opening_balance * opening_rate).quantize(
+            _ORE, rounding=ROUND_HALF_UP
+        )
+        closing_nok = (statement.closing_balance * closing_rate).quantize(
+            _ORE, rounding=ROUND_HALF_UP
+        )
+    except InvalidOperation as error:
+        raise InvalidBankStatementError("ugyldig omregnet saldo i NOK") from error
     return replace(
         statement,
-        opening_balance=(statement.opening_balance * opening_rate).quantize(
-            _ORE, rounding=ROUND_HALF_UP
-        ),
-        closing_balance=(statement.closing_balance * closing_rate).quantize(
-            _ORE, rounding=ROUND_HALF_UP
-        ),
+        opening_balance=opening_nok,
+        closing_balance=closing_nok,
         entries=converted_entries,
         currency=statement.currency,
     )

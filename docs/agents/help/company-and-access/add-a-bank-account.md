@@ -45,7 +45,22 @@ invoice that has been issued can only be corrected with a credit note
 5. Optionally fill in «IBAN (valgfritt)» (for example `NO93 8601 1117 947`) and
    «BIC/SWIFT (valgfritt)» (for example `DNBANOKK`). These are required for
    foreign-currency invoices and are shown on invoices and PDFs.
-6. Press «Legg til». The list says «Kontoen er lagt til.» «Avbryt» closes the
+6. Only tick «Kontoen har OCR-avtale (KID) i banken» if your bank has an active
+   Nets OCR/KID agreement on this account. When ticked (or whenever custom KID
+   settings are saved), choose «KID-stil» («Dato + fakturanummer», «År +
+   fakturanummer» or «Kun fakturanummer»), «KID-lengde» («Automatisk (variabel
+   lengde)» or a fixed length matching your bank's OCR form, e.g. 10, 12, or 15
+   digits), and «Modulus (kontrollsiffer)» («Modulus 10 (standard)» or «Modulus
+   11»). The live preview and bank setup hint show exactly what to register in
+   your bank (e.g. DNB), and you can also open the same settings via
+   «KID-innstillinger» on `/faktura/`, `/betalinger/`, or the live editor on
+   `https://myntos.no/kid-og-ocr/`. Accounts with OCR enabled show the
+   «OCR-avtale (KID …)» mark and enable automatic KID by default on outgoing
+   invoices. Leave it unticked if you do not have an OCR agreement (otherwise
+   buyers' banks reject KID payments). Use «Slik setter du opp OCR/KID i banken»
+   beside the checkbox for bank-by-bank instructions
+   (`https://myntos.no/kid-og-ocr/`).
+7. Press «Legg til». The list says «Kontoen er lagt til.» «Avbryt» closes the
    form.
 
 ## If something stops them
@@ -75,6 +90,7 @@ invoice that has been issued can only be corrected with a credit note
 
 ## Related
 
+- [Set up an OCR agreement (KID) with your bank](https://myntos.no/llms/help/bank/set-up-ocr-and-kid-with-your-bank.md)
 - [Change the main account](https://myntos.no/llms/help/company-and-access/change-the-main-account.md)
 - [Correct a bank account number](https://myntos.no/llms/help/company-and-access/correct-a-bank-account.md)
 - [Remove a bank account](https://myntos.no/llms/help/company-and-access/remove-a-bank-account.md)

@@ -1,0 +1,673 @@
+---
+interface Props {
+  idPrefix: string;
+  /** Radio group name: "pdf_style" inside the invoice form, or scoped per settings picker. */
+  groupName?: string;
+  /** Optional heading text when `hideHeading` is false. */
+  heading?: string;
+  /** Optional subtitle text beside the heading when `hideHeading` is false. */
+  hint?: string;
+  /** Render the optional "Lagre som standard" button when used inside the invoice form. */
+  showDefaultAction?: boolean;
+  /** Omit the inner title row when placed inside a card that already carries its own heading. */
+  hideHeading?: boolean;
+}
+
+const {
+  idPrefix,
+  groupName = `${idPrefix}-style`,
+  heading = 'Utseende på faktura-PDF',
+  hint = 'Alle stiler oppfyller bokføringsforskriften § 5-1.',
+  showDefaultAction = false,
+  hideHeading = false,
+} = Astro.props;
+---
+
+<div class="pdf-style-picker" id={`${idPrefix}-picker`}>
+  {
+    !hideHeading && (
+      <div class="pdf-style-head">
+        <div class="pdf-style-head-copy">
+          <span class="pdf-style-title">{heading}</span>
+          <span class="pdf-style-hint">{hint}</span>
+        </div>
+        {showDefaultAction && (
+          <div class="pdf-style-default-wrap">
+            <button
+              type="button"
+              class="btn-link pdf-style-default-btn"
+              id={`${idPrefix}-set-default`}
+              hidden
+            >
+              Lagre som standard
+            </button>
+            <span class="pdf-style-default-badge" id={`${idPrefix}-default-badge`} hidden>
+              Standard for selskapet
+            </span>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  <fieldset class="pdf-style-fieldset">
+    <legend class="sr-only">Utseende på faktura-PDF</legend>
+    <div class="pdf-style-grid">
+      <label class="pdf-style-option">
+        <div class="style-paper style-paper--standard" aria-hidden="true">
+          <div class="sp-head">
+            <span class="sp-brand"></span>
+            <span class="sp-doc" data-no-translate>FAKTURA</span>
+          </div>
+          <div class="sp-meta-row">
+            <span class="sp-line sp-w50"></span>
+            <span class="sp-line sp-w35"></span>
+          </div>
+          <div class="sp-table-head"></div>
+          <div class="sp-rows">
+            <span class="sp-row"></span>
+            <span class="sp-row"></span>
+          </div>
+          <div class="sp-foot">
+            <span class="sp-total"></span>
+            <span class="sp-pay"></span>
+          </div>
+        </div>
+        <div class="pdf-style-choice">
+          <input
+            type="radio"
+            name={groupName}
+            value="standard"
+            id={`${idPrefix}-standard`}
+            data-pdf-style
+            checked
+          />
+          <span class="pdf-style-copy">
+            <strong>Standard</strong>
+            <span>Ren og nøytral, slik Myntos er satt opp fra start.</span>
+          </span>
+        </div>
+      </label>
+
+      <label class="pdf-style-option">
+        <div class="style-paper style-paper--moderne" aria-hidden="true">
+          <span class="sp-topbar sp-topbar--green"></span>
+          <div class="sp-head">
+            <span class="sp-brand"></span>
+            <span class="sp-doc sp-doc--green" data-no-translate>FAKTURA</span>
+          </div>
+          <div class="sp-meta-row">
+            <span class="sp-line sp-w45"></span>
+            <span class="sp-meta-chip"></span>
+          </div>
+          <div class="sp-table-head sp-table-head--mint"></div>
+          <div class="sp-rows sp-rows--hairline">
+            <span class="sp-row"></span>
+            <span class="sp-row"></span>
+          </div>
+          <div class="sp-foot">
+            <span class="sp-total sp-total--mint"></span>
+            <span class="sp-pay sp-pay--mint"></span>
+          </div>
+        </div>
+        <div class="pdf-style-choice">
+          <input
+            type="radio"
+            name={groupName}
+            value="moderne"
+            id={`${idPrefix}-moderne`}
+            data-pdf-style
+          />
+          <span class="pdf-style-copy">
+            <strong>Moderne</strong>
+            <span>Nordisk grønntone, lys tabelltopp og betalingsboks.</span>
+          </span>
+        </div>
+      </label>
+
+      <label class="pdf-style-option">
+        <div class="style-paper style-paper--klassisk" aria-hidden="true">
+          <div class="sp-head">
+            <span class="sp-brand sp-brand--serif"></span>
+            <span class="sp-doc sp-doc--serif" data-no-translate>FAKTURA</span>
+          </div>
+          <span class="sp-double-rule"></span>
+          <div class="sp-table-head sp-table-head--classic"></div>
+          <div class="sp-rows">
+            <span class="sp-row"></span>
+            <span class="sp-row"></span>
+          </div>
+          <div class="sp-foot">
+            <span class="sp-total sp-total--double"></span>
+            <span class="sp-pay"></span>
+          </div>
+        </div>
+        <div class="pdf-style-choice">
+          <input
+            type="radio"
+            name={groupName}
+            value="klassisk"
+            id={`${idPrefix}-klassisk`}
+            data-pdf-style
+          />
+          <span class="pdf-style-copy">
+            <strong>Klassisk</strong>
+            <span>Seriffskrift (Times) og doble regnskapslinjer.</span>
+          </span>
+        </div>
+      </label>
+
+      <label class="pdf-style-option">
+        <div class="style-paper style-paper--minimalistisk" aria-hidden="true">
+          <div class="sp-head">
+            <span class="sp-brand sp-brand--light"></span>
+            <span class="sp-doc sp-doc--spaced" data-no-translate>F A K T U R A</span>
+          </div>
+          <span class="sp-whisper-rule"></span>
+          <div class="sp-table-head sp-table-head--whisper"></div>
+          <div class="sp-rows sp-rows--airy">
+            <span class="sp-row sp-row--light"></span>
+            <span class="sp-row sp-row--light"></span>
+          </div>
+          <div class="sp-foot">
+            <span class="sp-total sp-total--minimal"></span>
+            <span class="sp-pay sp-pay--minimal"></span>
+          </div>
+        </div>
+        <div class="pdf-style-choice">
+          <input
+            type="radio"
+            name={groupName}
+            value="minimalistisk"
+            id={`${idPrefix}-minimalistisk`}
+            data-pdf-style
+          />
+          <span class="pdf-style-copy">
+            <strong>Minimalistisk</strong>
+            <span>Luftig oppsett med lette linjer og dempede ledetekster.</span>
+          </span>
+        </div>
+      </label>
+
+      <label class="pdf-style-option">
+        <div class="style-paper style-paper--kontrast" aria-hidden="true">
+          <span class="sp-topbar sp-topbar--navy"></span>
+          <div class="sp-head">
+            <span class="sp-brand"></span>
+            <span class="sp-doc sp-doc--navy" data-no-translate>FAKTURA</span>
+          </div>
+          <span class="sp-navy-rule"></span>
+          <div class="sp-table-head sp-table-head--navy"></div>
+          <div class="sp-rows sp-rows--zebra">
+            <span class="sp-row"></span>
+            <span class="sp-row sp-row--tinted"></span>
+          </div>
+          <div class="sp-foot">
+            <span class="sp-total sp-total--navy"></span>
+            <span class="sp-pay sp-pay--navy"></span>
+          </div>
+        </div>
+        <div class="pdf-style-choice">
+          <input
+            type="radio"
+            name={groupName}
+            value="kontrast"
+            id={`${idPrefix}-kontrast`}
+            data-pdf-style
+          />
+          <span class="pdf-style-copy">
+            <strong>Kontrast</strong>
+            <span>Mørk marineblå tabelltopp, tydelige rader og markert sum.</span>
+          </span>
+        </div>
+      </label>
+    </div>
+  </fieldset>
+
+  <div class="pdf-style-footer">
+    {
+      hideHeading && (
+        <span class="pdf-style-hint">
+          Se en ekte eksempelfaktura med selskapets opplysninger og logo.
+        </span>
+      )
+    }
+    <button
+      type="button"
+      class="btn btn-ghost btn-small pdf-style-preview-btn"
+      id={`${idPrefix}-preview`}
+      data-pdf-style-preview
+      hidden
+    >
+      Vis eksempel
+    </button>
+  </div>
+
+  <p class="status pdf-style-status" data-pdf-style-status role="status" hidden></p>
+</div>
+
+<style>
+  .pdf-style-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    min-width: 0;
+    container-type: inline-size;
+  }
+  .pdf-style-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+  }
+  .pdf-style-head-copy {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.6rem;
+    min-width: 0;
+  }
+  .pdf-style-title {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .pdf-style-hint {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .pdf-style-default-wrap {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.65rem;
+    margin-left: auto;
+  }
+  .pdf-style-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem 0.85rem;
+    padding-top: 0.1rem;
+  }
+  .pdf-style-footer .pdf-style-hint {
+    margin-right: auto;
+  }
+  .pdf-style-preview-btn {
+    flex: 0 0 auto;
+  }
+  .pdf-style-default-btn {
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+  .pdf-style-default-badge {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-pill);
+    padding: 0.12rem 0.55rem;
+    line-height: 1.3;
+  }
+  .pdf-style-fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+  }
+  .pdf-style-fieldset > .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .pdf-style-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+  .pdf-style-option {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    cursor: pointer;
+    min-width: 0;
+    transition:
+      border-color 120ms ease-out,
+      background-color 120ms ease-out;
+  }
+  .pdf-style-option:hover {
+    border-color: var(--border-strong);
+  }
+  .pdf-style-option:has(input:checked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .pdf-style-option:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .pdf-style-option:has(input:disabled) {
+    cursor: default;
+    opacity: 0.82;
+  }
+  /* Faktura-PDF-en har alltid hvitt papir, så stilminiatyrene viser hvit bakgrunn og mørk skrift også i mørk modus. */
+  .style-paper {
+    position: relative;
+    background: #ffffff;
+    color: #10201c;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 0.52rem 0.52rem 0.45rem;
+    min-height: 5.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    overflow: hidden;
+  }
+  .sp-topbar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3.5px;
+  }
+  .sp-topbar--green {
+    background: #0b7a61;
+  }
+  .sp-topbar--navy {
+    background: #1b2e4b;
+  }
+  .sp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+    margin-top: 0.08rem;
+  }
+  .sp-brand {
+    display: block;
+    width: 2.3rem;
+    height: 4.5px;
+    border-radius: 999px;
+    background: #182320;
+  }
+  .sp-brand--serif {
+    height: 4px;
+    background: #1f2222;
+    border-radius: 1px;
+  }
+  .sp-brand--light {
+    height: 3.5px;
+    background: #464c4c;
+  }
+  .sp-doc {
+    font-size: 0.46rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #10201c;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .sp-doc--green {
+    color: #0b7a61;
+  }
+  .sp-doc--serif {
+    font-family: ui-serif, serif;
+    letter-spacing: 0.02em;
+  }
+  .sp-doc--spaced {
+    font-size: 0.39rem;
+    letter-spacing: 0.09em;
+    color: #363a3a;
+  }
+  .sp-doc--navy {
+    color: #1b2e4b;
+  }
+  .sp-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.3rem;
+  }
+  .sp-line {
+    display: block;
+    height: 2.5px;
+    border-radius: 999px;
+    background: #d2dcd9;
+  }
+  .sp-w50 {
+    width: 44%;
+  }
+  .sp-w45 {
+    width: 40%;
+  }
+  .sp-w35 {
+    width: 30%;
+  }
+  .sp-meta-chip {
+    display: block;
+    width: 38%;
+    height: 9px;
+    border-radius: 2px;
+    background: #edf5f2;
+    border: 1px solid #cfe0da;
+  }
+  .sp-double-rule {
+    display: block;
+    height: 3px;
+    border-top: 1.25px solid #2b2e2e;
+    border-bottom: 0.6px solid #8a8e8e;
+  }
+  .sp-whisper-rule {
+    display: block;
+    height: 0;
+    border-top: 0.75px solid #e1e4e4;
+  }
+  .sp-navy-rule {
+    display: block;
+    height: 0;
+    border-top: 1.5px solid #1b2e4b;
+  }
+  .sp-table-head {
+    height: 5px;
+    border-bottom: 1px solid #9aa9a4;
+  }
+  .sp-table-head--mint {
+    height: 7px;
+    border-radius: 1.5px;
+    background: #e6f2ed;
+    border-bottom: 1.2px solid #0b7a61;
+  }
+  .sp-table-head--classic {
+    height: 6px;
+    border-top: 1px solid #2b2e2e;
+    border-bottom: 1px solid #2b2e2e;
+  }
+  .sp-table-head--whisper {
+    height: 4px;
+    border-bottom: 0.75px solid #dfe2e2;
+  }
+  .sp-table-head--navy {
+    height: 7.5px;
+    border-radius: 1.5px;
+    background: #1b2e4b;
+    border-bottom: 0;
+  }
+  .sp-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+  }
+  .sp-rows--hairline .sp-row {
+    border-bottom: 0.5px solid #e4ece9;
+    padding-bottom: 0.14rem;
+  }
+  .sp-rows--airy {
+    gap: 0.3rem;
+  }
+  .sp-rows--zebra {
+    gap: 0.1rem;
+  }
+  .sp-row {
+    display: block;
+    height: 3px;
+    border-radius: 999px;
+    background: #cfd8d5;
+  }
+  .sp-row--light {
+    height: 2.5px;
+    background: #dcdfdf;
+  }
+  .sp-row--tinted {
+    height: 6px;
+    border-radius: 1.5px;
+    background: #eef3f8;
+  }
+  .sp-foot {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .sp-total {
+    align-self: flex-end;
+    display: block;
+    width: 46%;
+    height: 5px;
+    border-top: 0.75px solid #9aa9a4;
+    background: linear-gradient(to right, #3a4643 0 42%, transparent 42% 55%, #10201c 55% 100%);
+    background-size: 100% 2.5px;
+    background-repeat: no-repeat;
+    background-position: bottom;
+  }
+  .sp-total--mint {
+    height: 7.5px;
+    width: 52%;
+    border-radius: 2px;
+    border: 0.75px solid #0b7a61;
+    background: #e6f2ed;
+  }
+  .sp-total--double {
+    height: 6px;
+    border-top: 0.6px solid #7c8080;
+    border-bottom: 2px double #2b2e2e;
+    background: none;
+  }
+  .sp-total--minimal {
+    border-top: 0.6px solid #dfe2e2;
+    background: linear-gradient(to right, #848a8a 0 40%, transparent 40% 56%, #2a2e2e 56% 100%);
+    background-size: 100% 2.2px;
+    background-repeat: no-repeat;
+    background-position: bottom;
+  }
+  .sp-total--navy {
+    height: 7.5px;
+    width: 52%;
+    border-radius: 2px;
+    border: 0;
+    background: #1b2e4b;
+  }
+  .sp-pay {
+    display: block;
+    height: 3.5px;
+    width: 78%;
+    border-radius: 999px;
+    background: #b7c3bf;
+  }
+  .sp-pay--mint {
+    width: 100%;
+    height: 9px;
+    border-radius: 2px;
+    background: #edf5f2;
+    border: 0.75px solid #cfe0da;
+  }
+  .sp-pay--minimal {
+    width: 100%;
+    height: 4px;
+    border-radius: 0;
+    border-top: 0.6px solid #dfe2e2;
+    background: linear-gradient(
+      to right,
+      #848a8a 0 22%,
+      transparent 22% 36%,
+      #848a8a 36% 52%,
+      transparent 52% 66%,
+      #848a8a 66% 86%,
+      transparent 86%
+    );
+    background-size: 100% 2px;
+    background-repeat: no-repeat;
+    background-position: bottom;
+  }
+  .sp-pay--navy {
+    width: 100%;
+    height: 10px;
+    border-radius: 2px;
+    background: #f1f5fa;
+    border: 0.75px solid #bdcadb;
+    border-top: 2px solid #1b2e4b;
+  }
+  .pdf-style-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.42rem;
+    min-width: 0;
+  }
+  .pdf-style-choice input[type='radio'] {
+    margin-top: 0.16rem;
+    accent-color: var(--accent);
+    flex-shrink: 0;
+  }
+  .pdf-style-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+    min-width: 0;
+    flex: 1;
+  }
+  .pdf-style-copy strong {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+    line-height: 1.25;
+  }
+  .pdf-style-copy span {
+    font-size: 0.76rem;
+    line-height: 1.32;
+    color: var(--muted);
+  }
+  .pdf-style-status {
+    margin: 0;
+  }
+  @container (max-width: 54rem) {
+    .pdf-style-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @container (max-width: 34rem) {
+    .pdf-style-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container (max-width: 22rem) {
+    .pdf-style-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pdf-style-option {
+      transition: none;
+    }
+  }
+</style>

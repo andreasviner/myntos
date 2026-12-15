@@ -979,3 +979,291 @@ def test_a02_xml_v2_3_pre_2026_landbruk_and_voluntary_extra_tax_xsd(tmp_path: Pa
         for el in root.findall(".//a:inntektsmottaker/a:forskuddstrekk", namespaces=ns)
     ]
     assert trekk_pairs == [("ordinaert", "-11000"), ("frivillig", "-1500")]
+
+
+def test_amelding_filed_elsewhere_mark_guard_and_withdraw(
+    client: TestClient, payroll_pii_key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Manual annet_program mark snapshots LONN, blocks re-submit, and withdraws cleanly."""
+    del payroll_pii_key
+    monkeypatch.setattr(amelding_service, "oslo_today", lambda: date(THIS_YEAR, 4, 10))
+    cid, _ = _seed_employer_with_posted_run(client)
+
+    assert (
+        write(
+            client,
+            "PUT",
+            f"/api/v1/companies/{cid}/lonn/innstillinger",
+            json={"underenhet_orgnr": "910000047", "aga_zone": "1"},
+        ).status_code
+        == 200
+    )
+
+    # Future month and future filed_on are refused with 422.
+    fut_month = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/amelding/annet-program",
+        json={"year": THIS_YEAR, "month": 5, "filed_on": f"{THIS_YEAR}-04-05"},
+    )
+    assert fut_month.status_code == 422
+    assert fut_month.json()["code"] == "invalid_amelding_data"
+
+    fut_date = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/amelding/annet-program",
+        json={"year": THIS_YEAR, "month": 3, "filed_on": f"{THIS_YEAR}-04-15"},
+    )
+    assert fut_date.status_code == 422
+    assert fut_date.json()["code"] == "invalid_amelding_data"
+
+    # Mark March (posted LONN run) as filed from another program without specifying amounts:
+    # snapshots LONN totals automatically.
+    marked = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/amelding/annet-program",
+        json={
+            "year": THIS_YEAR,
+            "month": 3,
+            "filed_on": f"{THIS_YEAR}-04-05",
+            "note": "Sendt fra Fiken",
+        },
+    )
+    assert marked.status_code == 201, marked.text
+    row = marked.json()
+    sub_id = int(row["id"])
+    assert row["status"] == "annet_program"
+    assert row["filed_elsewhere_source"] == "manuell"
+    assert row["filed_elsewhere_on"] == f"{THIS_YEAR}-04-05"
+    assert row["filed_elsewhere_note"] == "Sendt fra Fiken"
+    assert row["total_gross"] == "50000.00"
+    assert row["total_forskuddstrekk"] == "15000.00"
+    assert row["total_aga"] == "7191.00"
+
+    # Double-marking the same month is refused (with EN translation when requested).
+    dup = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/amelding/annet-program",
+        json={"year": THIS_YEAR, "month": 3, "filed_on": f"{THIS_YEAR}-04-05"},
+        headers={"Accept-Language": "en"},
+    )
+    assert dup.status_code == 409
+    assert dup.json()["code"] == "amelding_already_closed"
+    assert "already marked as submitted from another program" in dup.json()["detail"]
+
+    # Direct Myntos submission for a month marked annet_program is refused so we never
+    # overwrite an external filing without withdrawing first.
+    monkeypatch.setenv("MASKINPORTEN_CLIENT_ID", "mp-client-1")
+    monkeypatch.setenv("MASKINPORTEN_JWK", '{"kty":"RSA"}')
+    monkeypatch.setenv("SKATTEETATEN_AMELDING_API_BASE_URL", "https://amelding.test")
+    get_settings.cache_clear()
+    insert_system_user(
+        client,
+        cid,
+        resources=(systemregister.AMELDING_RESOURCE,),
+    )
+    blocked_send = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/amelding/send",
+        json={"year": THIS_YEAR, "month": 3},
+        headers={"Accept-Language": "en"},
+    )
+    assert blocked_send.status_code == 409
+    assert blocked_send.json()["code"] == "amelding_already_closed"
+    assert "Withdraw the mark first" in blocked_send.json()["detail"]
+
+    # Local reconciliation counts annet_program submissions (0.00 kr diff against LONN).
+    rec = client.get(
+        f"/api/v1/companies/{cid}/amelding/avstemming",
+        params={"year": THIS_YEAR, "month_from": 1, "month_to": 12},
+    )
+    assert rec.status_code == 200, rec.text
+    assert rec.json()["is_balanced"] is True
+    assert rec.json()["reported_gross"] == "50000.00"
+
+    # No A02 XML or A03 poll exists on an annet_program row.
+    assert (
+        client.get(f"/api/v1/companies/{cid}/amelding/innsendinger/{sub_id}/xml").status_code == 404
+    )
+    assert (
+        write(
+            client, "POST", f"/api/v1/companies/{cid}/amelding/innsendinger/{sub_id}/oppdater"
+        ).status_code
+        == 409
+    )
+
+    # Withdraw the mark: moves to opphevet, hidden by default, shown with include_withdrawn=true.
+    undone = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/amelding/innsendinger/{sub_id}/angre",
+    )
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["status"] == "opphevet"
+    assert undone.json()["withdrawn_at"] is not None
+
+    active_list = client.get(f"/api/v1/companies/{cid}/amelding").json()["submissions"]
+    assert active_list == []
+    full_list = client.get(
+        f"/api/v1/companies/{cid}/amelding", params={"include_withdrawn": "true"}
+    ).json()["submissions"]
+    assert len(full_list) == 1 and full_list[0]["status"] == "opphevet"
+
+    # Withdrawing again is refused with 409 amelding_not_filed_elsewhere.
+    undone_again = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/amelding/innsendinger/{sub_id}/angre",
+    )
+    assert undone_again.status_code == 409
+    assert undone_again.json()["code"] == "amelding_not_filed_elsewhere"
+    get_settings.cache_clear()
+
+
+def test_a07_fetch_auto_syncs_unclosed_months_and_respects_withdrawals(
+    client: TestClient, payroll_pii_key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fetching A07 syncs unclosed past months (including 0-kr months) and respects withdrawals."""
+    del payroll_pii_key
+    monkeypatch.setenv("MASKINPORTEN_CLIENT_ID", "mp-client-1")
+    monkeypatch.setenv("MASKINPORTEN_JWK", '{"kty":"RSA"}')
+    monkeypatch.setenv("SKATTEETATEN_AMELDING_API_BASE_URL", "https://amelding.test")
+    get_settings.cache_clear()
+    monkeypatch.setattr(amelding_service, "oslo_today", lambda: date(THIS_YEAR, 4, 10))
+
+    cid, _ = _seed_employer_with_posted_run(client)
+    insert_system_user(
+        client,
+        cid,
+        resources=(systemregister.AMELDING_AVSTEMMING_RESOURCE,),
+    )
+    monkeypatch.setattr(amelding_service, "get_token_provider", _StubTokenProvider)
+
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(ske_amelding, "_sleep", _no_sleep)
+    order_id = "a07-sync-order-1"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/bestillinger"):
+            return httpx.Response(201, json={"id": order_id, "status": "KLAR"})
+        if request.method == "GET" and request.url.path.endswith(f"/rapporter/{order_id}"):
+            return httpx.Response(
+                200,
+                json={
+                    "mottatt": {
+                        "avstemmingstidspunkt": f"{THIS_YEAR}-04-10T09:00:00Z",
+                        "fomKalendermaaned": f"{THIS_YEAR}-01",
+                        "tomKalendermaaned": f"{THIS_YEAR}-03",
+                        "opplysningspliktig": {
+                            "norskIdentifikator": "910000012",
+                            "innsendinger": [
+                                {
+                                    "kalendermaaned": f"{THIS_YEAR}-01",
+                                    "meldingsId": "ext-m1",
+                                    "status": "GODKJENT",
+                                    "mottattAvgiftOgTrekkTotalt": {
+                                        "sumForskuddstrekk": "-12000.00",
+                                        "sumArbeidsgiveravgift": "5640.00",
+                                    },
+                                },
+                                {
+                                    # Zero-salary active-employment filing without totals block.
+                                    "kalendermaaned": f"{THIS_YEAR}-02",
+                                    "meldingsId": "ext-m2",
+                                    "status": "GODKJENT",
+                                },
+                                {
+                                    "kalendermaaned": f"{THIS_YEAR}-03",
+                                    "meldingsId": "ext-m3",
+                                    "status": "GODKJENT",
+                                    "mottattAvgiftOgTrekkTotalt": {
+                                        "sumForskuddstrekk": "-15000.00",
+                                        "sumArbeidsgiveravgift": "7191.00",
+                                    },
+                                },
+                            ],
+                        },
+                        "oppgave": {
+                            "oppsummerteVirksomheter": {
+                                "inntekt": [{"beloep": "50000.00", "loennsinntekt": {}}],
+                                "forskuddstrekk": [{"beloep": "-27000.00"}],
+                                "arbeidsgiveravgift": {
+                                    "loennOgGodtgjoerelse": [
+                                        {
+                                            "sone": "1",
+                                            "avgiftsgrunnlagBeloep": "51000.00",
+                                            "prosentsatsForAvgiftsberegning": "14.1",
+                                        }
+                                    ]
+                                },
+                            },
+                            "betalingsinformasjon": {
+                                "sumForskuddstrekk": "-27000.00",
+                                "sumArbeidsgiveravgift": "12831.00",
+                            },
+                        },
+                    }
+                },
+            )
+        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+    monkeypatch.setattr(
+        ske_amelding, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+
+    first = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/amelding/avstemming/hent",
+        json={"year": THIS_YEAR, "month_from": 1, "month_to": 3},
+    )
+    assert first.status_code == 200, first.text
+    f_body = first.json()
+    assert f_body["confirmed_months"] == [f"{THIS_YEAR}-01", f"{THIS_YEAR}-02", f"{THIS_YEAR}-03"]
+    assert f_body["synced_external_count"] == 3
+
+    subs = client.get(f"/api/v1/companies/{cid}/amelding").json()["submissions"]
+    by_period = {s["period"]: s for s in subs}
+    assert set(by_period.keys()) == {f"{THIS_YEAR}-01", f"{THIS_YEAR}-02", f"{THIS_YEAR}-03"}
+    assert by_period[f"{THIS_YEAR}-01"]["filed_elsewhere_source"] == "a07"
+    assert by_period[f"{THIS_YEAR}-01"]["total_forskuddstrekk"] == "12000.00"
+    assert by_period[f"{THIS_YEAR}-02"]["total_forskuddstrekk"] == "0.00"
+    assert by_period[f"{THIS_YEAR}-03"]["total_gross"] == "50000.00"
+
+    # Re-fetching A07 is idempotent (0 new external rows created).
+    second = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/amelding/avstemming/hent",
+        json={"year": THIS_YEAR, "month_from": 1, "month_to": 3},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["synced_external_count"] == 0
+
+    # Withdrawing February is respected on subsequent A07 fetches.
+    feb_id = int(by_period[f"{THIS_YEAR}-02"]["id"])
+    assert (
+        write(
+            client, "POST", f"/api/v1/companies/{cid}/amelding/innsendinger/{feb_id}/angre"
+        ).status_code
+        == 200
+    )
+    third = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/amelding/avstemming/hent",
+        json={"year": THIS_YEAR, "month_from": 1, "month_to": 3},
+    )
+    assert third.status_code == 200, third.text
+    assert third.json()["synced_external_count"] == 0
+    remaining = {
+        s["period"] for s in client.get(f"/api/v1/companies/{cid}/amelding").json()["submissions"]
+    }
+    assert remaining == {f"{THIS_YEAR}-01", f"{THIS_YEAR}-03"}
+    get_settings.cache_clear()

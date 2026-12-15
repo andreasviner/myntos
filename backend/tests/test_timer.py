@@ -330,7 +330,10 @@ def test_time_entries_summary_rebill_and_one_click_invoicing_lifecycle(client: T
     assert draft.status_code == 200, draft.text
     draft_body = draft.json()
     assert draft_body["status"] == "utkast"
-    assert draft_body["order_reference"] == "FB-26"
+    # The project code is the project reference (BT-11), never the buyer's PO
+    # (BT-13): a buyer matching on POs would find no order called «FB-26».
+    assert draft_body["project_reference"] == "FB-26"
+    assert draft_body["order_reference"] is None
     assert len(draft_body["lines"]) == 3
     assert draft_body["lines"][0]["unit_code"] == "HUR"
     assert Decimal(draft_body["lines"][0]["quantity"]) == Decimal("2.00")

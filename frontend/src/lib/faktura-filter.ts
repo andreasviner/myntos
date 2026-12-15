@@ -452,3 +452,142 @@ export function sortInvoices(docs: readonly Faktura[], sort: FakturaSortState): 
     }
   });
 }
+
+// --- Per-company localStorage persistence for list filters & sort -----------
+
+const VALID_STATUS_FILTERS: readonly FakturaStatusFilter[] = [
+  'alle',
+  'utkast',
+  'ubetalt',
+  'forfalt',
+  'betalt',
+  'kreditert',
+];
+const VALID_TYPE_FILTERS: readonly FakturaTypeFilter[] = ['alle', 'faktura', 'kreditnota'];
+const VALID_SORT_COLUMNS: readonly FakturaSortColumn[] = [
+  'number',
+  'date',
+  'buyer',
+  'amount',
+  'status',
+];
+
+export interface SavedFakturaListState {
+  filter: FakturaFilterState;
+  sort: FakturaSortState;
+}
+
+/**
+ * Storage key scoped strictly to ``companyId`` so remembered filters (e.g.
+ * «Skjul krediterte» or «Ubetalt») never bleed across companies in the same
+ * browser.
+ */
+export function fakturaListStorageKey(companyId: number): string {
+  return `myntos.faktura-list-state.v1:${companyId}`;
+}
+
+function defaultStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Restore remembered invoice list filters and sort for ``companyId``.
+ *
+ * Free-text ``search`` is intentionally never restored so a forgotten query
+ * cannot make invoices appear missing on the next visit. Corrupt or outdated
+ * entries fall back cleanly to defaults.
+ */
+export function loadSavedFakturaListState(
+  companyId: number,
+  storage: Pick<Storage, 'getItem'> | null = defaultStorage(),
+): SavedFakturaListState {
+  const fallback: SavedFakturaListState = {
+    filter: { ...DEFAULT_FAKTURA_FILTER },
+    sort: { ...DEFAULT_FAKTURA_SORT },
+  };
+  if (storage === null) return fallback;
+  try {
+    const raw = storage.getItem(fakturaListStorageKey(companyId));
+    if (raw === null || raw.trim() === '') return fallback;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) return fallback;
+    const rec = parsed as Record<string, unknown>;
+
+    const status =
+      typeof rec.status === 'string' &&
+      (VALID_STATUS_FILTERS as readonly string[]).includes(rec.status)
+        ? (rec.status as FakturaStatusFilter)
+        : DEFAULT_FAKTURA_FILTER.status;
+    const type =
+      typeof rec.type === 'string' && (VALID_TYPE_FILTERS as readonly string[]).includes(rec.type)
+        ? (rec.type as FakturaTypeFilter)
+        : DEFAULT_FAKTURA_FILTER.type;
+    const year = typeof rec.year === 'string' && /^\d{4}$/.test(rec.year) ? rec.year : '';
+    const hideCredited =
+      rec.hideCredited === true && status !== 'kreditert' && type !== 'kreditnota';
+
+    let sort: FakturaSortState = { ...DEFAULT_FAKTURA_SORT };
+    if (typeof rec.sort === 'object' && rec.sort !== null) {
+      const sortRec = rec.sort as Record<string, unknown>;
+      const col =
+        typeof sortRec.column === 'string' &&
+        (VALID_SORT_COLUMNS as readonly string[]).includes(sortRec.column)
+          ? (sortRec.column as FakturaSortColumn)
+          : null;
+      const dir: SortDirection = sortRec.direction === 'asc' ? 'asc' : 'desc';
+      if (col !== null) sort = { column: col, direction: dir };
+    }
+
+    return {
+      filter: {
+        status,
+        type,
+        year,
+        search: '',
+        hideCredited,
+      },
+      sort,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+/** Persist non-search invoice filters and sort for ``companyId``; clear key at defaults. */
+export function saveFakturaListState(
+  companyId: number,
+  filter: FakturaFilterState,
+  sort: FakturaSortState,
+  storage: Pick<Storage, 'setItem' | 'removeItem'> | null = defaultStorage(),
+): void {
+  if (storage === null) return;
+  const key = fakturaListStorageKey(companyId);
+  const isDefault =
+    filter.status === DEFAULT_FAKTURA_FILTER.status &&
+    filter.type === DEFAULT_FAKTURA_FILTER.type &&
+    filter.year === DEFAULT_FAKTURA_FILTER.year &&
+    filter.hideCredited === DEFAULT_FAKTURA_FILTER.hideCredited &&
+    sort.column === DEFAULT_FAKTURA_SORT.column;
+  try {
+    if (isDefault) {
+      storage.removeItem(key);
+      return;
+    }
+    storage.setItem(
+      key,
+      JSON.stringify({
+        status: filter.status,
+        type: filter.type,
+        year: filter.year,
+        hideCredited: filter.hideCredited,
+        sort: sort.column === null ? null : { column: sort.column, direction: sort.direction },
+      }),
+    );
+  } catch {
+    // Ignore private-mode / quota errors; filters still work in memory.
+  }
+}

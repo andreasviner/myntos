@@ -14,6 +14,7 @@ from myntos.domain.laan.models import RepaymentType
 from myntos.domain.laan.schedule import add_months, build_schedule, next_due_instalment
 from myntos.domain.ledger.chart import (
     LAAN_ACCOUNTS,
+    LAAN_ACCOUNTS_BY_NUMBER,
     LAAN_JOURNAL_ID,
 )
 from myntos.saft import codes as saft_codes
@@ -82,6 +83,23 @@ def _sample_loan_payload(**overrides: Any) -> dict[str, Any]:
         "first_payment_date": "2026-02-15",
         "monthly_fee": "50.00",
         "notes": "Avtalenummer 991234",
+    }
+    base.update(overrides)
+    return base
+
+
+def _flexible_loan_payload(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "name": "Aksjonærlån (gjeld til eier)",
+        "lender_name": "Kari Eier",
+        "loan_type": "aksjonaerlan",
+        "liability_account_number": "2915",
+        "interest_account_number": "8159",
+        "principal_amount": "0.00",
+        "annual_interest_rate": "4.0000",
+        "repayment_type": "fleksibelt",
+        "start_date": "2026-01-05",
+        "notes": "Løpende mellomregning med eier",
     }
     base.update(overrides)
     return base
@@ -241,10 +259,45 @@ def test_schedule_rejects_invalid_inputs() -> None:
             repayment_type=RepaymentType.ANNUITET,
             first_payment_date=date(2026, 2, 1),
         )
+    with pytest.raises(InvalidLoanDataError):
+        build_schedule(
+            principal_amount=Decimal("1000.00"),
+            annual_interest_rate=Decimal("5.00"),
+            term_months=12,
+            repayment_type=RepaymentType.FLEKSIBELT,
+            first_payment_date=date(2026, 2, 1),
+        )
 
 
 def test_all_laan_on_demand_accounts_have_valid_saft_groupings() -> None:
-    assert {a.number for a in LAAN_ACCOUNTS} == {"2240", "2255", "2290", "2380", "2800", "8920"}
+    assert {a.number for a in LAAN_ACCOUNTS} == {
+        "2240",
+        "2255",
+        "2290",
+        "2380",
+        "2800",
+        "2915",
+        "2960",
+        "8130",
+        "8159",
+        "8920",
+    }
+    assert (
+        LAAN_ACCOUNTS_BY_NUMBER["8159"].grouping_category,
+        LAAN_ACCOUNTS_BY_NUMBER["8159"].grouping_code,
+    ) == ("finanskostnad", "8150")
+    assert (
+        LAAN_ACCOUNTS_BY_NUMBER["2960"].grouping_category,
+        LAAN_ACCOUNTS_BY_NUMBER["2960"].grouping_code,
+    ) == ("kortsiktigGjeld", "2950")
+    assert (
+        LAAN_ACCOUNTS_BY_NUMBER["2915"].grouping_category,
+        LAAN_ACCOUNTS_BY_NUMBER["2915"].grouping_code,
+    ) == ("kortsiktigGjeld", "2910")
+    assert (
+        LAAN_ACCOUNTS_BY_NUMBER["8130"].grouping_category,
+        LAAN_ACCOUNTS_BY_NUMBER["8130"].grouping_code,
+    ) == ("finanskostnad", "8130")
     for acct in LAAN_ACCOUNTS:
         assert saft_codes.is_valid_grouping(2026, acct.grouping_category, acct.grouping_code), (
             f"Invalid SAF-T grouping for {acct.number}: "
@@ -894,6 +947,24 @@ def test_readonly_roles_can_read_but_cannot_write_loans_or_dividends(
         == 403
     )
     assert write(ro, "DELETE", f"/api/v1/companies/{cid}/laan/{loan['id']}").status_code == 403
+    assert (
+        write(
+            ro,
+            "PATCH",
+            f"/api/v1/companies/{cid}/laan/{loan['id']}",
+            json={"name": "Endret"},
+        ).status_code
+        == 403
+    )
+    assert (
+        write(
+            ro,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan['id']}/reverser-og-slett",
+            json={"explanation": "Forsøker å reversere og slette uten skriverett."},
+        ).status_code
+        == 403
+    )
     dd_ro = write(ro, "POST", f"/api/v1/companies/{cid}/laan/{loan['id']}/utbetaling", json={})
     assert dd_ro.status_code == 403
     assert (
@@ -992,3 +1063,1380 @@ def test_agent_key_approval_flow_and_target_descriptions_for_loans_and_dividends
     )
     assert ok_div.status_code == 200, ok_div.text
     assert ok_div.json()["result_status"] == 201
+
+    # Reverse-and-delete requires post scope (held for approval with loan target).
+    held_del = client.post(
+        f"/api/v1/companies/{cid}/laan/{loan['id']}/reverser-og-slett",
+        json={"explanation": "Lånet ble lagt inn med feil datoer og skal slettes."},
+        headers=header,
+    )
+    assert held_del.status_code == 202, held_del.text
+    del_approval_id = held_del.json()["approval_id"]
+    del_detail = client.get(f"/api/v1/companies/{cid}/godkjenninger/{del_approval_id}").json()
+    assert del_detail["label"] == "reversere aktive bilag og slette et lån"
+    assert any("Maskinlån 2026" in line for line in del_detail["target"])
+
+    # A write-only key without post scope is refused on reverser-og-slett.
+    write_only = agent_header(client, cid, scopes=("read", "write"))
+    no_post = client.post(
+        f"/api/v1/companies/{cid}/laan/{loan['id']}/reverser-og-slett",
+        json={"explanation": "Lånet ble lagt inn med feil datoer og skal slettes."},
+        headers=write_only,
+    )
+    assert no_post.status_code == 403
+    assert no_post.json()["code"] == "missing_scope"
+
+
+def test_delete_loan_succeeds_after_all_events_are_reversed(client: TestClient) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+
+    loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_sample_loan_payload(principal_amount="60000.00", term_months=6),
+    ).json()
+    loan_id = loan["id"]
+
+    dd = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/utbetaling",
+        json={"event_date": "2026-01-15"},
+    ).json()
+    t1 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/termin",
+        json={
+            "event_date": "2026-02-15",
+            "principal_amount": "10000.00",
+            "interest_amount": "300.00",
+            "fee_amount": "50.00",
+        },
+    ).json()
+
+    # Still blocked while active events exist.
+    assert write(client, "DELETE", f"/api/v1/companies/{cid}/laan/{loan_id}").status_code == 409
+
+    # Reverse instalment only -> still blocked because drawdown is active.
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/hendelser/{t1['event']['id']}/reverser",
+            json={"explanation": "Reverserer feilført termin før sletting."},
+        ).status_code
+        == 200
+    )
+    assert write(client, "DELETE", f"/api/v1/companies/{cid}/laan/{loan_id}").status_code == 409
+
+    # Reverse drawdown -> all events reversed, so DELETE now succeeds.
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/hendelser/{dd['event']['id']}/reverser",
+            json={"explanation": "Reverserer feilført utbetaling før sletting."},
+        ).status_code
+        == 200
+    )
+    deleted = write(client, "DELETE", f"/api/v1/companies/{cid}/laan/{loan_id}")
+    assert deleted.status_code == 204
+    assert client.get(f"/api/v1/companies/{cid}/laan/{loan_id}").status_code == 404
+
+    # All 4 vouchers (2 originals + 2 reversals) stay immutable in LAAN.
+    vouchers = client.get(
+        f"/api/v1/companies/{cid}/bilag?aar=2026&journal={LAAN_JOURNAL_ID}"
+    ).json()["vouchers"]
+    assert len(vouchers) == 4
+
+
+def test_reverse_and_delete_loan_atomically_reverses_active_events(client: TestClient) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+
+    # Unposted loan refuses reverser-og-slett (use DELETE directly).
+    empty_loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_sample_loan_payload(name="Ubokført lån"),
+    ).json()
+    no_active = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{empty_loan['id']}/reverser-og-slett",
+        json={"explanation": "Forsøker reverser-og-slett på lån uten hendelser."},
+    )
+    assert no_active.status_code == 409
+    assert no_active.json()["code"] == "loan_state"
+
+    loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_sample_loan_payload(name="Feildatert banklån", principal_amount="50000.00"),
+    ).json()
+    loan_id = loan["id"]
+
+    dd = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/utbetaling",
+        json={"event_date": "2026-01-15"},
+    ).json()
+    t1 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/termin",
+        json={
+            "event_date": "2026-02-15",
+            "principal_amount": "5000.00",
+            "interest_amount": "250.00",
+            "fee_amount": "50.00",
+        },
+    ).json()
+    t2 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/termin",
+        json={
+            "event_date": "2026-03-15",
+            "principal_amount": "5000.00",
+            "interest_amount": "225.00",
+            "fee_amount": "50.00",
+        },
+    ).json()
+
+    # Manually reverse t1 first so only dd and t2 remain active.
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/hendelser/{t1['event']['id']}/reverser",
+            json={"explanation": "Reverserer første termin før sletting av lånet."},
+        ).status_code
+        == 200
+    )
+
+    # Short explanation rejected (422) without modifying anything.
+    short = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/reverser-og-slett",
+        json={"explanation": "For kort"},
+    )
+    assert short.status_code == 422
+    assert short.json()["code"] == "invalid_loan_data"
+
+    # Reverse remaining 2 active events and delete loan atomically.
+    res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/reverser-og-slett",
+        json={"explanation": "Lånet ble lagt inn med feil start- og forfallsdato."},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["company_id"] == cid
+    assert body["deleted_loan_id"] == loan_id
+    assert body["deleted_loan_name"] == "Feildatert banklån"
+    assert body["reversed_count"] == 2
+    assert len(body["reversal_voucher_ids"]) == 2
+    assert len(body["reversal_voucher_nos"]) == 2
+    assert body["reversal_voucher_nos"][0] != body["reversal_voucher_nos"][1]
+
+    # Loan is gone, while all 6 LAAN vouchers (3 originals + 3 reversals) remain.
+    assert client.get(f"/api/v1/companies/{cid}/laan/{loan_id}").status_code == 404
+    vouchers = client.get(
+        f"/api/v1/companies/{cid}/bilag?aar=2026&journal={LAAN_JOURNAL_ID}"
+    ).json()["vouchers"]
+    assert len(vouchers) == 6
+    reversed_originals = {v["reverses_id"] for v in vouchers if v["reverses_id"]}
+    assert reversed_originals == {dd["voucher_id"], t1["voucher_id"], t2["voucher_id"]}
+    # Net debit minus credit across every account in LAAN is exactly zero.
+    by_account: dict[str, Decimal] = {}
+    for v in vouchers:
+        for line in v["lines"]:
+            acc = line["account_number"]
+            by_account[acc] = (
+                by_account.get(acc, Decimal("0.00"))
+                + Decimal(line["debit"])
+                - Decimal(line["credit"])
+            )
+    assert all(bal == Decimal("0.00") for bal in by_account.values())
+
+
+def test_reverse_and_delete_loan_is_atomic_when_any_event_is_in_locked_month(
+    client: TestClient,
+) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+
+    loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_sample_loan_payload(start_date="2026-02-10", first_payment_date="2026-03-10"),
+    ).json()
+    loan_id = loan["id"]
+
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/utbetaling",
+            json={"event_date": "2026-02-10"},
+        ).status_code
+        == 201
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/termin",
+            json={
+                "event_date": "2026-03-10",
+                "principal_amount": "5000.00",
+                "interest_amount": "500.00",
+                "fee_amount": "50.00",
+            },
+        ).status_code
+        == 201
+    )
+
+    # Lock February while March stays open.
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/periodelas/laas",
+            json={"aar": 2026, "maaned": 2},
+        ).status_code
+        == 200
+    )
+
+    blocked = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/reverser-og-slett",
+        json={"explanation": "Forsøker å slette lån med bilag i låst februar."},
+    )
+    assert blocked.status_code == 409
+    assert blocked.json()["code"] == "period_locked"
+
+    # Nothing was reversed and the loan still exists intact.
+    still = client.get(f"/api/v1/companies/{cid}/laan/{loan_id}")
+    assert still.status_code == 200
+    assert all(not ev["reversed"] for ev in still.json()["events"])
+    vouchers = client.get(
+        f"/api/v1/companies/{cid}/bilag?aar=2026&journal={LAAN_JOURNAL_ID}"
+    ).json()["vouchers"]
+    assert len(vouchers) == 2
+
+
+def test_update_loan_fixes_dates_and_guards_booked_account_and_principal(
+    client: TestClient,
+) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+
+    loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_sample_loan_payload(
+            principal_amount="100000.00",
+            start_date="2026-01-15",
+            first_payment_date="2026-02-15",
+            term_months=12,
+        ),
+    ).json()
+    loan_id = loan["id"]
+
+    # Unposted loan can update all parameters including dates, account, and principal.
+    upd = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{loan_id}",
+        json={
+            "name": "Korrigert driftslån",
+            "liability_account_number": "2240",
+            "principal_amount": "80000.00",
+            "annual_interest_rate": "5.2500",
+            "start_date": "2026-03-01",
+            "first_payment_date": "2026-04-01",
+            "term_months": 24,
+        },
+    )
+    assert upd.status_code == 200, upd.text
+    upd_body = upd.json()
+    assert upd_body["name"] == "Korrigert driftslån"
+    assert upd_body["liability_account_number"] == "2240"
+    assert upd_body["principal_amount"] == "80000.00"
+    assert upd_body["start_date"] == "2026-03-01"
+    assert upd_body["first_payment_date"] == "2026-04-01"
+    assert upd_body["next_instalment"]["due_date"] == "2026-04-01"
+
+    # Rejects first_payment_date before start_date.
+    bad_dates = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{loan_id}",
+        json={"start_date": "2026-05-01", "first_payment_date": "2026-04-01"},
+    )
+    assert bad_dates.status_code == 422
+    assert bad_dates.json()["code"] == "invalid_loan_data"
+
+    # Book drawdown: dates and rate remain editable, while account and principal lock.
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/utbetaling",
+            json={"event_date": "2026-03-01"},
+        ).status_code
+        == 201
+    )
+
+    date_fix = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{loan_id}",
+        json={"first_payment_date": "2026-04-15", "annual_interest_rate": "5.5000"},
+    )
+    assert date_fix.status_code == 200, date_fix.text
+    assert date_fix.json()["first_payment_date"] == "2026-04-15"
+    assert date_fix.json()["next_instalment"]["due_date"] == "2026-04-15"
+
+    acc_locked = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{loan_id}",
+        json={"liability_account_number": "2220"},
+    )
+    assert acc_locked.status_code == 409
+    assert acc_locked.json()["code"] == "loan_state"
+
+    principal_locked = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{loan_id}",
+        json={"principal_amount": "90000.00"},
+    )
+    assert principal_locked.status_code == 409
+    assert principal_locked.json()["code"] == "loan_state"
+
+    # Opening-balance loan (no drawdown) with a repayment cannot shrink principal below repaid.
+    ib_loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_sample_loan_payload(name="IB-lån", principal_amount="20000.00"),
+    ).json()
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{ib_loan['id']}/termin",
+            json={
+                "event_date": "2026-02-15",
+                "principal_amount": "10000.00",
+                "interest_amount": "100.00",
+                "fee_amount": "0.00",
+            },
+        ).status_code
+        == 201
+    )
+    too_low = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{ib_loan['id']}",
+        json={"principal_amount": "9000.00"},
+    )
+    assert too_low.status_code == 409
+    assert too_low.json()["code"] == "loan_state"
+
+    exact_repaid = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{ib_loan['id']}",
+        json={"principal_amount": "10000.00"},
+    )
+    assert exact_repaid.status_code == 200, exact_repaid.text
+    assert exact_repaid.json()["remaining_principal"] == "0.00"
+    assert exact_repaid.json()["status"] == "nedbetalt"
+
+
+# --- Flexible loans, expansions, standalone interest, and interest accounts ------
+
+
+def test_flexible_shareholder_loan_creation_plan_and_zero_drawdown_refusals(
+    client: TestClient,
+) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+
+    # Create a flexible shareholder loan with 0.00 principal, 2915 liability, 8159 interest,
+    # and no term_months or first_payment_date.
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(),
+    )
+    assert created.status_code == 201, created.text
+    loan = created.json()
+    loan_id = loan["id"]
+    assert loan["repayment_type"] == "fleksibelt"
+    assert loan["liability_account_number"] == "2915"
+    assert loan["interest_account_number"] == "8159"
+    assert loan["principal_amount"] == "0.00"
+    assert loan["principal_expanded"] == "0.00"
+    assert loan["remaining_principal"] == "0.00"
+    assert loan["term_months"] is None
+    assert loan["first_payment_date"] is None
+    assert loan["status"] == "aktiv"
+    assert loan["next_instalment"] is None
+
+    # Default liability (2255) and interest (8150) when omitted on aksjonaerlan.
+    defaulted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json={
+            "name": "Langsiktig aksjonærlån",
+            "lender_name": "Ola Eier",
+            "loan_type": "aksjonaerlan",
+            "repayment_type": "fleksibelt",
+            "start_date": "2026-01-05",
+        },
+    )
+    assert defaulted.status_code == 201, defaulted.text
+    assert defaulted.json()["liability_account_number"] == "2255"
+    assert defaulted.json()["interest_account_number"] == "8150"
+    assert defaulted.json()["principal_amount"] == "0.00"
+    assert defaulted.json()["status"] == "aktiv"
+
+    # GET .../plan refuses flexible loans with 409 loan_state.
+    plan_res = client.get(f"/api/v1/companies/{cid}/laan/{loan_id}/plan")
+    assert plan_res.status_code == 409
+    assert plan_res.json()["code"] == "loan_state"
+
+    # POST .../utbetaling on 0.00-principal loan refuses with 409 loan_state.
+    dd_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/utbetaling",
+        json={"event_date": "2026-01-05"},
+    )
+    assert dd_res.status_code == 409
+    assert dd_res.json()["code"] == "loan_state"
+
+    # Scheduled loans still require term_months and first_payment_date (422).
+    missing_term = _sample_loan_payload()
+    missing_term.pop("term_months")
+    res_no_term = write(client, "POST", f"/api/v1/companies/{cid}/laan", json=missing_term)
+    assert res_no_term.status_code == 422
+    assert res_no_term.json()["code"] == "invalid_loan_data"
+
+    missing_first = _sample_loan_payload()
+    missing_first.pop("first_payment_date")
+    res_no_first = write(client, "POST", f"/api/v1/companies/{cid}/laan", json=missing_first)
+    assert res_no_first.status_code == 422
+    assert res_no_first.json()["code"] == "invalid_loan_data"
+
+
+def test_loan_expansions_multiple_vouchers_and_reopening_paid_off_loan(
+    client: TestClient,
+) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+
+    loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(
+            liability_account_number="2915",
+            interest_account_number="8159",
+        ),
+    ).json()
+    loan_id = loan["id"]
+
+    # Zero/negative expansion rejected with 422.
+    bad_exp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/utvidelse",
+        json={"event_date": "2026-01-10", "amount": "0.00"},
+    )
+    assert bad_exp.status_code == 422
+    assert bad_exp.json()["code"] == "invalid_loan_data"
+
+    # Expansion 1: +50 000 kr -> Dr 1920 / Cr 2915 in LAAN, auto-creating 2915.
+    exp1 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/utvidelse",
+        json={"event_date": "2026-01-10", "amount": "50000.00", "description": "Innskudd jan"},
+    )
+    assert exp1.status_code == 201, exp1.text
+    exp1_body = exp1.json()
+    assert exp1_body["event"]["event_type"] == "utvidelse"
+    assert exp1_body["event"]["principal_amount"] == "50000.00"
+    assert exp1_body["event"]["total_amount"] == "50000.00"
+    assert exp1_body["loan"]["principal_expanded"] == "50000.00"
+    assert exp1_body["loan"]["remaining_principal"] == "50000.00"
+    assert exp1_body["loan"]["status"] == "aktiv"
+
+    v1 = _find_voucher(client, cid, 2026, exp1_body["voucher_id"])
+    assert v1["journal"] == LAAN_JOURNAL_ID
+    v1_lines = {line["account_number"]: line for line in v1["lines"]}
+    assert v1_lines["1920"]["debit"] == "50000.00"
+    assert v1_lines["2915"]["credit"] == "50000.00"
+    assert all(line["tax_code"] is None for line in v1["lines"])
+
+    kontoplan = client.get(f"/api/v1/companies/{cid}/kontoplan").json()
+    acc_2915 = next(a for a in kontoplan["accounts"] if a["number"] == "2915")
+    assert acc_2915["grouping_category"] == "kortsiktigGjeld"
+    assert acc_2915["grouping_code"] == "2910"
+
+    # Expansion 2: +30 000 kr -> cumulative principal_expanded 80 000 kr.
+    exp2 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/utvidelse",
+        json={"event_date": "2026-02-10", "amount": "30000.00"},
+    )
+    assert exp2.status_code == 201, exp2.text
+    exp2_body = exp2.json()
+    assert exp2_body["loan"]["principal_expanded"] == "80000.00"
+    assert exp2_body["loan"]["remaining_principal"] == "80000.00"
+    v2 = _find_voucher(client, cid, 2026, exp2_body["voucher_id"])
+    v2_lines = {line["account_number"]: line for line in v2["lines"]}
+    assert v2_lines["1920"]["debit"] == "30000.00"
+    assert v2_lines["2915"]["credit"] == "30000.00"
+
+    # Repay all 80 000 kr -> status becomes nedbetalt.
+    repay = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/termin",
+        json={
+            "event_date": "2026-03-10",
+            "event_type": "ekstra_avdrag",
+            "principal_amount": "80000.00",
+            "interest_amount": "0.00",
+            "fee_amount": "0.00",
+        },
+    )
+    assert repay.status_code == 201, repay.text
+    assert repay.json()["loan"]["remaining_principal"] == "0.00"
+    assert repay.json()["loan"]["status"] == "nedbetalt"
+
+    # Later expansion reopens the nedbetalt loan back to aktiv.
+    exp3 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/utvidelse",
+        json={"event_date": "2026-04-01", "amount": "25000.00"},
+    )
+    assert exp3.status_code == 201, exp3.text
+    assert exp3.json()["loan"]["status"] == "aktiv"
+    assert exp3.json()["loan"]["principal_expanded"] == "105000.00"
+    assert exp3.json()["loan"]["remaining_principal"] == "25000.00"
+
+    gl_2915 = client.get(f"/api/v1/companies/{cid}/bilag?aar=2026&konto=2915").json()
+    assert gl_2915["closing_balance"] == "-25000.00"
+
+
+def test_flexible_repayments_and_interest_account_overrides(client: TestClient) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+
+    # Create a custom active 81xx financial expense account in kontoplan.
+    custom_acc = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/kontoplan",
+        json={"number": "8151", "description": "Renter aksjonærlån tilpasset"},
+    )
+    assert custom_acc.status_code == 201, custom_acc.text
+
+    loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(
+            liability_account_number="2255",
+            interest_account_number="8150",
+            principal_amount="100000.00",
+        ),
+    ).json()
+    loan_id = loan["id"]
+
+    dd = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/utbetaling",
+        json={"event_date": "2026-01-05"},
+    )
+    assert dd.status_code == 201, dd.text
+
+    # Principal-only extra repayment (interest_amount=0.00).
+    p_only = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/termin",
+        json={
+            "event_date": "2026-02-05",
+            "event_type": "ekstra_avdrag",
+            "principal_amount": "20000.00",
+            "interest_amount": "0.00",
+            "fee_amount": "0.00",
+        },
+    )
+    assert p_only.status_code == 201, p_only.text
+    p_only_body = p_only.json()
+    assert p_only_body["event"]["event_type"] == "ekstra_avdrag"
+    assert p_only_body["event"]["interest_account_number"] is None
+    assert p_only_body["loan"]["remaining_principal"] == "80000.00"
+    v_ponly = _find_voucher(client, cid, 2026, p_only_body["voucher_id"])
+    assert {line["account_number"] for line in v_ponly["lines"]} == {"2255", "1920"}
+
+    # Repayments overriding interest_account_number to 8159, 8130, and custom active 8151.
+    for event_date, int_acc, int_amt in (
+        ("2026-03-05", "8159", "400.00"),
+        ("2026-04-05", "8130", "350.00"),
+        ("2026-05-05", "8151", "300.00"),
+    ):
+        res = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/termin",
+            json={
+                "event_date": event_date,
+                "event_type": "ekstra_avdrag",
+                "principal_amount": "10000.00",
+                "interest_amount": int_amt,
+                "fee_amount": "0.00",
+                "interest_account_number": int_acc,
+            },
+        )
+        assert res.status_code == 201, res.text
+        body = res.json()
+        assert body["event"]["interest_account_number"] == int_acc
+        voucher = _find_voucher(client, cid, 2026, body["voucher_id"])
+        lines = {line["account_number"]: line for line in voucher["lines"]}
+        assert lines["2255"]["debit"] == "10000.00"
+        assert lines[int_acc]["debit"] == int_amt
+        assert lines["1920"]["credit"] == f"{Decimal('10000.00') + Decimal(int_amt):.2f}"
+        assert all(line["tax_code"] is None for line in voucher["lines"])
+
+    # Verify auto-created SAF-T groupings for 8159 (8150) and 8130 (8130).
+    kontoplan = client.get(f"/api/v1/companies/{cid}/kontoplan").json()
+    by_num = {a["number"]: a for a in kontoplan["accounts"]}
+    assert (by_num["8159"]["grouping_category"], by_num["8159"]["grouping_code"]) == (
+        "finanskostnad",
+        "8150",
+    )
+    assert (by_num["8130"]["grouping_category"], by_num["8130"]["grouping_code"]) == (
+        "finanskostnad",
+        "8130",
+    )
+
+
+def test_standalone_interest_bank_capitalized_and_accrued_settlement_modes(
+    client: TestClient,
+) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+
+    loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(
+            liability_account_number="2255",
+            interest_account_number="8159",
+            principal_amount="50000.00",
+        ),
+    ).json()
+    loan_id = loan["id"]
+
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/utbetaling",
+            json={"event_date": "2026-01-05"},
+        ).status_code
+        == 201
+    )
+
+    # 1. settlement_mode="bank": Dr 8159 + Dr 7770 / Cr 1920, remaining_principal unchanged.
+    bank_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/renter",
+        json={
+            "event_date": "2026-03-31",
+            "interest_amount": "1200.00",
+            "fee_amount": "75.00",
+            "settlement_mode": "bank",
+        },
+    )
+    assert bank_res.status_code == 201, bank_res.text
+    bank_body = bank_res.json()
+    assert bank_body["event"]["event_type"] == "renter"
+    assert bank_body["event"]["settlement_mode"] == "bank"
+    assert bank_body["event"]["interest_account_number"] == "8159"
+    assert bank_body["loan"]["remaining_principal"] == "50000.00"
+    assert bank_body["loan"]["principal_expanded"] == "0.00"
+    assert bank_body["loan"]["interest_paid"] == "1200.00"
+    assert bank_body["loan"]["fees_paid"] == "75.00"
+
+    v_bank = _find_voucher(client, cid, 2026, bank_body["voucher_id"])
+    bank_lines = {line["account_number"]: line for line in v_bank["lines"]}
+    assert bank_lines["8159"]["debit"] == "1200.00"
+    assert bank_lines["7770"]["debit"] == "75.00"
+    assert bank_lines["1920"]["credit"] == "1275.00"
+    assert all(line["tax_code"] is None for line in v_bank["lines"])
+
+    # 2. settlement_mode="kapitalisert": Dr 8159 / Cr 2255, remaining_principal & GL match.
+    cap_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/renter",
+        json={
+            "event_date": "2026-06-30",
+            "interest_amount": "800.00",
+            "fee_amount": "0.00",
+            "settlement_mode": "kapitalisert",
+        },
+    )
+    assert cap_res.status_code == 201, cap_res.text
+    cap_body = cap_res.json()
+    assert cap_body["event"]["event_type"] == "renter"
+    assert cap_body["event"]["settlement_mode"] == "kapitalisert"
+    assert cap_body["event"]["interest_account_number"] == "8159"
+    assert cap_body["loan"]["principal_expanded"] == "800.00"
+    assert cap_body["loan"]["remaining_principal"] == "50800.00"
+    assert cap_body["loan"]["interest_paid"] == "2000.00"
+
+    v_cap = _find_voucher(client, cid, 2026, cap_body["voucher_id"])
+    cap_lines = {line["account_number"]: line for line in v_cap["lines"]}
+    assert cap_lines["8159"]["debit"] == "800.00"
+    assert cap_lines["2255"]["credit"] == "800.00"
+    assert all(line["tax_code"] is None for line in v_cap["lines"])
+
+    gl_2255 = client.get(f"/api/v1/companies/{cid}/bilag?aar=2026&konto=2255").json()
+    assert gl_2255["closing_balance"] == "-50800.00"
+    assert -Decimal(gl_2255["closing_balance"]) == Decimal(cap_body["loan"]["remaining_principal"])
+
+    # 3. settlement_mode="paalopt": Dr 8159 / Cr 2960, remaining_principal unchanged.
+    acc_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/renter",
+        json={
+            "event_date": "2026-12-31",
+            "interest_amount": "650.00",
+            "fee_amount": "0.00",
+            "settlement_mode": "paalopt",
+        },
+    )
+    assert acc_res.status_code == 201, acc_res.text
+    acc_body = acc_res.json()
+    assert acc_body["event"]["event_type"] == "renter"
+    assert acc_body["event"]["settlement_mode"] == "paalopt"
+    assert acc_body["loan"]["principal_expanded"] == "800.00"
+    assert acc_body["loan"]["remaining_principal"] == "50800.00"
+    assert acc_body["loan"]["interest_paid"] == "2650.00"
+
+    v_acc = _find_voucher(client, cid, 2026, acc_body["voucher_id"])
+    acc_lines = {line["account_number"]: line for line in v_acc["lines"]}
+    assert acc_lines["8159"]["debit"] == "650.00"
+    assert acc_lines["2960"]["credit"] == "650.00"
+    assert all(line["tax_code"] is None for line in v_acc["lines"])
+
+    kontoplan = client.get(f"/api/v1/companies/{cid}/kontoplan").json()
+    acc_2960 = next(a for a in kontoplan["accounts"] if a["number"] == "2960")
+    assert acc_2960["grouping_category"] == "kortsiktigGjeld"
+    assert acc_2960["grouping_code"] == "2950"
+
+    gl_2960 = client.get(f"/api/v1/companies/{cid}/bilag?aar=2026&konto=2960").json()
+    assert gl_2960["closing_balance"] == "-650.00"
+
+    # paalopt refuses fee_amount > 0 with 422 invalid_loan_data.
+    paalopt_fee = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/renter",
+        json={
+            "event_date": "2026-12-31",
+            "interest_amount": "200.00",
+            "fee_amount": "50.00",
+            "settlement_mode": "paalopt",
+        },
+    )
+    assert paalopt_fee.status_code == 422
+    assert paalopt_fee.json()["code"] == "invalid_loan_data"
+
+    # Zero total refused with 422 invalid_loan_data.
+    zero_renter = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/renter",
+        json={
+            "event_date": "2026-12-31",
+            "interest_amount": "0.00",
+            "fee_amount": "0.00",
+            "settlement_mode": "bank",
+        },
+    )
+    assert zero_renter.status_code == 422
+    assert zero_renter.json()["code"] == "invalid_loan_data"
+
+
+def test_reversal_guard_blocks_expansion_or_capitalized_reversal_covered_by_repayments(
+    client: TestClient,
+) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+
+    loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(
+            liability_account_number="2255",
+            interest_account_number="8159",
+        ),
+    ).json()
+    loan_id = loan["id"]
+
+    exp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/utvidelse",
+        json={"event_date": "2026-01-10", "amount": "50000.00"},
+    ).json()
+    cap = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/renter",
+        json={
+            "event_date": "2026-02-10",
+            "interest_amount": "5000.00",
+            "fee_amount": "0.00",
+            "settlement_mode": "kapitalisert",
+        },
+    ).json()
+    rep = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/termin",
+        json={
+            "event_date": "2026-03-10",
+            "event_type": "ekstra_avdrag",
+            "principal_amount": "52000.00",
+            "interest_amount": "0.00",
+            "fee_amount": "0.00",
+        },
+    ).json()
+    assert rep["loan"]["remaining_principal"] == "3000.00"
+
+    # Both expansion (50k) and capitalized interest (5k) are relied upon by the 52k repayment.
+    block_exp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/hendelser/{exp['event']['id']}/reverser",
+        json={"explanation": "Forsøker å reversere utvidelse som allerede er nedbetalt."},
+    )
+    assert block_exp.status_code == 409
+    assert block_exp.json()["code"] == "loan_state"
+
+    block_cap = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/hendelser/{cap['event']['id']}/reverser",
+        json={"explanation": "Forsøker å reversere kapitaliserte renter som er nedbetalt."},
+    )
+    assert block_cap.status_code == 409
+    assert block_cap.json()["code"] == "loan_state"
+
+    # Reverse the repayment first -> both capitalized interest and expansion can now be reversed.
+    rev_rep = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/hendelser/{rep['event']['id']}/reverser",
+        json={"explanation": "Reverserer avdraget slik at lånet kan korrigeres riktig."},
+    )
+    assert rev_rep.status_code == 200, rev_rep.text
+    assert rev_rep.json()["loan"]["remaining_principal"] == "55000.00"
+
+    rev_cap = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/hendelser/{cap['event']['id']}/reverser",
+        json={"explanation": "Reverserer feilberegnet kapitalisert rente etter avdrag."},
+    )
+    assert rev_cap.status_code == 200, rev_cap.text
+    assert rev_cap.json()["loan"]["remaining_principal"] == "50000.00"
+
+    rev_exp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/hendelser/{exp['event']['id']}/reverser",
+        json={"explanation": "Reverserer utvidelsen som ble ført på feil lån."},
+    )
+    assert rev_exp.status_code == 200, rev_exp.text
+    assert rev_exp.json()["loan"]["remaining_principal"] == "0.00"
+    assert rev_exp.json()["loan"]["principal_expanded"] == "0.00"
+
+    # Atomic reverser-og-slett succeeds even when repayments cover expansions/capitalized interest.
+    loan2 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(
+            name="Aksjonærlån til sletting",
+            liability_account_number="2255",
+            interest_account_number="8159",
+        ),
+    ).json()
+    loan2_id = loan2["id"]
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan2_id}/utvidelse",
+            json={"event_date": "2026-04-01", "amount": "40000.00"},
+        ).status_code
+        == 201
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan2_id}/renter",
+            json={
+                "event_date": "2026-04-15",
+                "interest_amount": "2000.00",
+                "fee_amount": "0.00",
+                "settlement_mode": "kapitalisert",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan2_id}/termin",
+            json={
+                "event_date": "2026-04-20",
+                "event_type": "ekstra_avdrag",
+                "principal_amount": "41000.00",
+                "interest_amount": "0.00",
+                "fee_amount": "0.00",
+            },
+        ).status_code
+        == 201
+    )
+
+    del_all = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan2_id}/reverser-og-slett",
+        json={"explanation": "Hele aksjonærlånet var registrert på feil selskap."},
+    )
+    assert del_all.status_code == 200, del_all.text
+    assert del_all.json()["reversed_count"] == 3
+    assert client.get(f"/api/v1/companies/{cid}/laan/{loan2_id}").status_code == 404
+
+    gl_2255 = client.get(f"/api/v1/companies/{cid}/bilag?aar=2026&konto=2255").json()
+    assert gl_2255["closing_balance"] == "0.00"
+
+
+def test_patch_loan_interest_account_and_flexible_scheduled_switching(
+    client: TestClient,
+) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+
+    # Create scheduled loan and book drawdown so active events exist.
+    loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_sample_loan_payload(principal_amount="60000.00", term_months=12),
+    ).json()
+    loan_id = loan["id"]
+    assert loan["interest_account_number"] == "8150"
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/utbetaling",
+            json={"event_date": "2026-01-15"},
+        ).status_code
+        == 201
+    )
+
+    # Updating interest_account_number succeeds even with active events and applies forward.
+    upd_int = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{loan_id}",
+        json={"interest_account_number": "8159"},
+    )
+    assert upd_int.status_code == 200, upd_int.text
+    assert upd_int.json()["interest_account_number"] == "8159"
+
+    r = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/renter",
+        json={
+            "event_date": "2026-02-15",
+            "interest_amount": "300.00",
+            "fee_amount": "0.00",
+            "settlement_mode": "bank",
+        },
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["event"]["interest_account_number"] == "8159"
+
+    # Switch scheduled -> fleksibelt clears term_months, first_payment_date, and next_instalment.
+    to_flex = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{loan_id}",
+        json={"repayment_type": "fleksibelt"},
+    )
+    assert to_flex.status_code == 200, to_flex.text
+    flex_body = to_flex.json()
+    assert flex_body["repayment_type"] == "fleksibelt"
+    assert flex_body["term_months"] is None
+    assert flex_body["first_payment_date"] is None
+    assert flex_body["next_instalment"] is None
+    assert client.get(f"/api/v1/companies/{cid}/laan/{loan_id}/plan").status_code == 409
+
+    # Switching back to annuitet without term_months / first_payment_date fails (422).
+    bad_back = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{loan_id}",
+        json={"repayment_type": "annuitet"},
+    )
+    assert bad_back.status_code == 422
+    assert bad_back.json()["code"] == "invalid_loan_data"
+
+    # Switching back with valid schedule terms succeeds and restores plan + next_instalment.
+    good_back = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{loan_id}",
+        json={
+            "repayment_type": "annuitet",
+            "term_months": 12,
+            "first_payment_date": "2026-02-15",
+        },
+    )
+    assert good_back.status_code == 200, good_back.text
+    assert good_back.json()["repayment_type"] == "annuitet"
+    assert good_back.json()["term_months"] == 12
+    assert good_back.json()["first_payment_date"] == "2026-02-15"
+    assert good_back.json()["next_instalment"] is not None
+    plan = client.get(f"/api/v1/companies/{cid}/laan/{loan_id}/plan")
+    assert plan.status_code == 200
+    assert len(plan.json()["rows"]) == 12
+
+    # A 0.00-principal flexible loan cannot become scheduled without positive principal.
+    zero_flex = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(name="Null-lån"),
+    ).json()
+    zero_to_sched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{zero_flex['id']}",
+        json={
+            "repayment_type": "annuitet",
+            "term_months": 12,
+            "first_payment_date": "2026-02-15",
+        },
+    )
+    assert zero_to_sched.status_code == 422
+    assert zero_to_sched.json()["code"] == "invalid_loan_data"
+
+    funded_to_sched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/laan/{zero_flex['id']}",
+        json={
+            "repayment_type": "annuitet",
+            "principal_amount": "60000.00",
+            "term_months": 12,
+            "first_payment_date": "2026-02-15",
+        },
+    )
+    assert funded_to_sched.status_code == 200, funded_to_sched.text
+    assert funded_to_sched.json()["principal_amount"] == "60000.00"
+    assert funded_to_sched.json()["next_instalment"] is not None
+
+
+def test_invalid_inactive_and_missing_interest_accounts(client: TestClient) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+
+    # Non-81xx existing accounts (6800, 8300, 2220) -> 422 invalid_loan_data.
+    for bad_acc in ("6800", "8300", "2220"):
+        res = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan",
+            json=_flexible_loan_payload(interest_account_number=bad_acc),
+        )
+        assert res.status_code == 422, f"Expected 422 for {bad_acc}, got {res.status_code}"
+        assert res.json()["code"] == "invalid_loan_data"
+
+    # Missing account (not in chart and not in 8150/8159/8130) -> 404 account_not_found.
+    missing = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(interest_account_number="8199"),
+    )
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "account_not_found"
+
+    # Create and deactivate an 81xx account (8152) -> 409 inactive_account.
+    kp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/kontoplan",
+        json={"number": "8152", "description": "Deaktivert rentekonto"},
+    )
+    assert kp.status_code == 201, kp.text
+    acc_8152_id = next(a["id"] for a in kp.json()["accounts"] if a["number"] == "8152")
+    deact = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/kontoplan/{acc_8152_id}",
+        json={"is_active": False},
+    )
+    assert deact.status_code == 200, deact.text
+
+    inactive_create = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(interest_account_number="8152"),
+    )
+    assert inactive_create.status_code == 409
+    assert inactive_create.json()["code"] == "inactive_account"
+
+    # Same validation applies on PATCH, /termin, and /renter overrides.
+    loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(),
+    ).json()
+    loan_id = loan["id"]
+
+    assert (
+        write(
+            client,
+            "PATCH",
+            f"/api/v1/companies/{cid}/laan/{loan_id}",
+            json={"interest_account_number": "6800"},
+        ).status_code
+        == 422
+    )
+    assert (
+        write(
+            client,
+            "PATCH",
+            f"/api/v1/companies/{cid}/laan/{loan_id}",
+            json={"interest_account_number": "8152"},
+        ).status_code
+        == 409
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/renter",
+            json={
+                "event_date": "2026-03-01",
+                "interest_amount": "100.00",
+                "interest_account_number": "8300",
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/renter",
+            json={
+                "event_date": "2026-03-01",
+                "interest_amount": "100.00",
+                "interest_account_number": "8152",
+            },
+        ).status_code
+        == 409
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/renter",
+            json={
+                "event_date": "2026-03-01",
+                "interest_amount": "100.00",
+                "interest_account_number": "8199",
+            },
+        ).status_code
+        == 404
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/termin",
+            json={
+                "event_date": "2026-03-01",
+                "principal_amount": "0.00",
+                "interest_amount": "100.00",
+                "interest_account_number": "6800",
+            },
+        ).status_code
+        == 422
+    )
+
+
+def test_english_localization_for_new_loan_errors(client: TestClient) -> None:
+    company = _setup_company(client)
+    cid = company["id"]
+    en = {"Accept-Language": "en"}
+
+    loan = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(),
+    ).json()
+    loan_id = loan["id"]
+
+    # 1. Flexible loan has no fixed schedule.
+    plan_en = client.get(f"/api/v1/companies/{cid}/laan/{loan_id}/plan", headers=en)
+    assert plan_en.status_code == 409
+    assert plan_en.json()["code"] == "loan_state"
+    assert "Flexible loans do not have a fixed amortisation schedule." in plan_en.json()["detail"]
+
+    # 2. Zero-principal drawdown refused in English.
+    dd_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/utbetaling",
+        json={"event_date": "2026-01-05"},
+        headers=en,
+    )
+    assert dd_en.status_code == 409
+    assert dd_en.json()["code"] == "loan_state"
+    assert "initial principal of 0.00 NOK" in dd_en.json()["detail"]
+
+    # 3. Accrued interest + fee refused in English.
+    acc_fee_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/renter",
+        json={
+            "event_date": "2026-03-01",
+            "interest_amount": "200.00",
+            "fee_amount": "25.00",
+            "settlement_mode": "paalopt",
+        },
+        headers=en,
+    )
+    assert acc_fee_en.status_code == 422
+    assert acc_fee_en.json()["code"] == "invalid_loan_data"
+    assert (
+        "Accrued interest against account 2960 cannot be combined with fees."
+        in (acc_fee_en.json()["detail"])
+    )
+
+    # 4. Invalid non-81xx interest account and missing interest account in English.
+    bad_int_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(interest_account_number="6800"),
+        headers=en,
+    )
+    assert bad_int_en.status_code == 422
+    assert bad_int_en.json()["code"] == "invalid_loan_data"
+    assert "Account 6800 cannot be used as an interest account" in bad_int_en.json()["detail"]
+
+    miss_int_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan",
+        json=_flexible_loan_payload(interest_account_number="8199"),
+        headers=en,
+    )
+    assert miss_int_en.status_code == 404
+    assert miss_int_en.json()["code"] == "account_not_found"
+    assert "no interest account 8199" in miss_int_en.json()["detail"]
+
+    # 5. Scheduled loan missing term_months in English.
+    no_term = _sample_loan_payload()
+    no_term.pop("term_months")
+    no_term_en = write(client, "POST", f"/api/v1/companies/{cid}/laan", json=no_term, headers=en)
+    assert no_term_en.status_code == 422
+    assert no_term_en.json()["code"] == "invalid_loan_data"
+    assert "Term (months) is required" in no_term_en.json()["detail"]
+
+    # 6. Reversal guard on covered expansion in English.
+    exp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/utvidelse",
+        json={"event_date": "2026-01-10", "amount": "20000.00"},
+    ).json()
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/laan/{loan_id}/termin",
+            json={
+                "event_date": "2026-02-10",
+                "event_type": "ekstra_avdrag",
+                "principal_amount": "15000.00",
+                "interest_amount": "0.00",
+                "fee_amount": "0.00",
+            },
+        ).status_code
+        == 201
+    )
+    guard_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/laan/{loan_id}/hendelser/{exp['event']['id']}/reverser",
+        json={"explanation": "Attempt to reverse expansion while repayments cover it."},
+        headers=en,
+    )
+    assert guard_en.status_code == 409
+    assert guard_en.json()["code"] == "loan_state"
+    assert "Cannot reverse the loan expansion or capitalised interest" in guard_en.json()["detail"]

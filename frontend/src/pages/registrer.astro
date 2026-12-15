@@ -20,40 +20,74 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div class="card">
       <p class="status" id="status" role="alert" hidden></p>
 
-      <ProviderButtons labelTemplate="Registrer med %s" />
+      {/* Hjelp når Google eller Microsoft treffer en BankID-konto: hvis noen
+          andre oppga adressen ved BankID-registrering uten å bekrefte den, kan
+          eieren av adressen be om en frigjøringslenke via /glemt-passord/. */}
+      <p class="status-help" id="bankid-frigjor-hjelp" hidden>
+        Har du aldri opprettet en konto med BankID? Da kan du få frigjort en ubekreftet
+        e-postadresse via <a href="/glemt-passord/">Glemt passord</a>.
+      </p>
 
-      <form id="register-form" novalidate>
-        <label class="field">
-          <span>Navn</span>
-          <input type="text" name="full_name" autocomplete="name" required />
-        </label>
-        <label class="field">
-          <span>E-postadresse</span>
-          <input type="email" name="email" autocomplete="username" required />
-          {/* Tomt til vanlig. En invitasjon fyller det ut, fordi kontoen da må
-              ha nettopp den adressen for at invitasjonen skal kunne brukes. */}
-          <span class="field-hint" id="email-hint"></span>
-        </label>
-        <label class="field">
-          <span>Passord</span>
-          <input type="password" name="password" autocomplete="new-password" required />
-          {/* The minimum is filled in from the API. See the script below. Until
-              it arrives the hint says nothing it might have to take back. */}
-          <span class="field-hint" id="password-hint">Lengde teller mer enn krøllete tegn.</span>
-        </label>
-        <div class="turnstile-slot" id="turnstile-slot" hidden></div>
-        <button class="btn btn-primary btn-block" type="submit" id="submit">Opprett konto</button>
-      </form>
+      <div class="already-signed-in" id="already-signed-in" role="status" hidden>
+        <p class="already-signed-in-text">
+          Du er allerede logget inn som <strong id="already-signed-in-user" data-no-translate></strong>.
+        </p>
+        <p class="already-signed-in-hint">
+          Vil du legge til et nytt selskap på den samme kontoen, gjør du det uten å opprette en ny
+          bruker.
+        </p>
+        <div class="already-signed-in-actions">
+          <a class="btn btn-primary btn-block" href="/">Gå til oversikten</a>
+          <a
+            class="btn btn-soft btn-block"
+            href="/nytt-selskap/"
+            id="already-signed-in-add-company"
+            data-books-only
+          >
+            Legg til selskap
+          </a>
+          <button class="btn btn-ghost btn-block" type="button" id="already-signed-in-logout">
+            Logg ut
+          </button>
+        </div>
+      </div>
+
+      <div id="register-step">
+        <ProviderButtons labelTemplate="Registrer med %s" />
+
+        <form id="register-form" novalidate>
+          <label class="field">
+            <span>Navn</span>
+            <input type="text" name="full_name" autocomplete="name" required />
+          </label>
+          <label class="field">
+            <span>E-postadresse</span>
+            <input type="email" name="email" autocomplete="username" required />
+            {/* Tomt til vanlig. En invitasjon fyller det ut, fordi kontoen da må
+                ha nettopp den adressen for at invitasjonen skal kunne brukes. */}
+            <span class="field-hint" id="email-hint"></span>
+          </label>
+          <label class="field">
+            <span>Passord</span>
+            <input type="password" name="password" autocomplete="new-password" required />
+            {/* The minimum is filled in from the API. See the script below. Until
+                it arrives the hint says nothing it might have to take back. */}
+            <span class="field-hint" id="password-hint">Lengde teller mer enn krøllete tegn.</span>
+          </label>
+          <div class="turnstile-slot" id="turnstile-slot" hidden></div>
+          <button class="btn btn-primary btn-block" type="submit" id="submit">Opprett konto</button>
+        </form>
+      </div>
     </div>
 
     {/* Samtykket må stå der kontoen faktisk opprettes, også for
         leverandørinnlogging, som er knappene over skjemaet. */}
-    <p class="consent">
+    <p class="consent" id="register-consent">
       Ved å opprette en konto godtar du <a href="/vilkar/">bruksvilkårene</a> og
       <a href="/personvern/">personvernerklæringen</a>.
     </p>
 
-    <p class="switch">Har du konto allerede? <a href="/logg-inn/">Logg inn</a>.</p>
+    <p class="switch" id="auth-switch">Har du konto allerede? <a href="/logg-inn/">Logg inn</a>.</p>
   </div>
 </BaseLayout>
 
@@ -62,8 +96,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     max-width: 26rem;
     margin: 0 auto;
   }
+  .already-signed-in {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .already-signed-in-text {
+    margin: 0;
+    font-size: 0.95rem;
+    color: var(--fg);
+  }
+  .already-signed-in-hint {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+  .already-signed-in-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    margin-top: 0.2rem;
+  }
   .turnstile-slot {
     margin: 0.25rem 0 0.9rem;
+  }
+  .status-help {
+    margin: -0.25rem 0 1rem;
+    font-size: 0.9rem;
   }
   .consent {
     text-align: center;
@@ -82,14 +141,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import { ApiError, getProviders, registerAccount } from '../lib/api';
+  import { ApiError, getProviders, logout, registerAccount } from '../lib/api';
   import { callbackErrorMessage, renderProviderButtons } from '../lib/providers';
-  import { el, setStatus } from '../lib/dom';
+  import { el, setStatus, show } from '../lib/dom';
   import { currentLanguage } from '../lib/i18n';
-  import { rememberAuth, safeNext } from '../lib/session';
+  import {
+    can,
+    clearClientSessionState,
+    loadSession,
+    rememberAuth,
+    safeNext,
+  } from '../lib/session';
   import { mountTurnstile, type TurnstileController } from '../lib/turnstile';
 
   const status = el<HTMLParagraphElement>('#status');
+  const alreadyCard = el<HTMLDivElement>('#already-signed-in');
+  const alreadyUser = el<HTMLElement>('#already-signed-in-user');
+  const alreadyAddCompany = el<HTMLAnchorElement>('#already-signed-in-add-company');
+  const alreadyLogout = el<HTMLButtonElement>('#already-signed-in-logout');
+  const registerStep = el<HTMLDivElement>('#register-step');
+  const registerConsent = el<HTMLParagraphElement>('#register-consent');
+  const authSwitch = el<HTMLParagraphElement>('#auth-switch');
   const form = el<HTMLFormElement>('#register-form');
   const submit = el<HTMLButtonElement>('#submit');
   const passwordField = el<HTMLInputElement>('input[name="password"]');
@@ -139,6 +211,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
   }
 
+  void loadSession().then((session) => {
+    if (session === null) return;
+    alreadyUser.textContent = session.user.full_name || session.user.email;
+    const mayAdd = session.memberships.some((m) =>
+      can(session, m.organization_id, 'organization:manage'),
+    );
+    show(alreadyAddCompany, mayAdd);
+    show(alreadyCard, true);
+    show(registerStep, false);
+    show(registerConsent, false);
+    show(authSwitch, false);
+  });
+
+  alreadyLogout.addEventListener('click', () => {
+    alreadyLogout.disabled = true;
+    void logout()
+      .catch(() => undefined)
+      .finally(() => {
+        clearClientSessionState();
+        show(alreadyCard, false);
+        show(registerStep, true);
+        show(registerConsent, true);
+        show(authSwitch, true);
+        alreadyLogout.disabled = false;
+      });
+  });
+
   // Google og Microsoft oppretter kontoen første gang de ser en ny bruker, med
   // adressen de selv oppgir. BankID har ingen adresse å gi, så «signup» sender
   // en ukjent BankID videre til /fullfor-registrering/, der man skriver den inn.
@@ -157,11 +256,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // cannot end up promising a rule the server does not apply. Both requests hit
   // the same cached call in lib/api.
   void getProviders()
-    .then(({ password_min_length: minimum, turnstile_site_key: siteKey }) => {
+    .then(({ password_min_length: minimum, turnstile_site_key: siteKey, email_delivery: mailed }) => {
       el('#password-hint').textContent =
         `Minst ${minimum} tegn. Lengde teller mer enn krøllete tegn.`;
       // Advisory only: the form is novalidate, and the server has the last word.
       passwordField.minLength = minimum;
+      show(
+        el('#bankid-frigjor-hjelp'),
+        mailed && callbackError === 'email_belongs_to_bankid_account',
+      );
       if (siteKey) {
         const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
         turnstile = mountTurnstile(turnstileSlot, {
@@ -193,6 +296,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     submit.disabled = true;
     setStatus(status, '');
+    show(el('#bankid-frigjor-hjelp'), false);
     void registerAccount({
       email,
       password,

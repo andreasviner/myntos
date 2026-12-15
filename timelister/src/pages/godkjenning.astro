@@ -8,7 +8,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       <p id="mgr-company" class="page-eyebrow"></p>
       <h1>Godkjenning &amp; team</h1>
     </div>
-    <a id="link-billing" class="btn btn-ghost btn-sm" href="https://myntos.no/timer/" target="_blank" rel="noopener">
+    <a id="link-billing" class="btn btn-ghost btn-sm" href="https://myntos.no/timer/" target="_blank" rel="noopener" hidden>
       Fakturering &amp; lønnsomhet i Myntos ↗
     </a>
   </header>
@@ -115,7 +115,11 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       <p class="muted-sm no-top-margin">
         Personer invitert med rollen <strong>Ansatt</strong> får kun tilgang til
         <code>timelister.myntos.no</code> og <code>ansatt.myntos.no</code>, med null innsyn i regnskap,
-        bank, fakturaer, timesatser, kolleger eller regnskaps-KI.
+        bank, fakturaer, timesatser, kolleger eller regnskaps-KI. For andre roller med regnskapstilgang,
+        inviter fra
+        <a id="link-org-access" href="https://myntos.no/organisasjon/#tilgang" target="_blank" rel="noopener" data-no-translate>
+          myntos.no/organisasjon/#tilgang ↗
+        </a>.
       </p>
 
       <form id="invite-form" class="invite-grid" novalidate>
@@ -128,19 +132,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
           <input id="inv-name" class="input" type="text" placeholder="Kari Nordmann" maxlength="200" />
         </div>
         <div class="field">
-          <label for="inv-role">Rolle</label>
-          <select id="inv-role" class="input">
-            <option value="ansatt" selected>Ansatt: kun timelister &amp; ansattportal (anbefalt)</option>
-            <option value="member">Medlem: også bokføring</option>
-            <option value="admin">Administrator: full tilgang &amp; godkjenning</option>
-          </select>
-        </div>
-        <div class="field">
           <label for="inv-portal">Startportal i invitasjonslenken</label>
           <select id="inv-portal" class="input">
             <option value="timelister" selected>timelister.myntos.no (Timelister)</option>
             <option value="ansatt">ansatt.myntos.no (Ansattportal)</option>
-            <option value="regnskap">myntos.no (Regnskap)</option>
           </select>
         </div>
         <div class="field">
@@ -459,8 +454,11 @@ import PortalLayout from '../layouts/PortalLayout.astro';
             <td class="mono-cell">${fmtDateNo(i.expires_at)}</td>
             <td class="actions-col">
               <div class="row-actions">
-                <button class="btn btn-ghost btn-sm" type="button" data-resend="${i.id}">${escapeHtml(t('Ny lenke', 'New link'))}</button>
-                <button class="btn btn-ghost btn-sm" type="button" data-revoke="${i.id}">${escapeHtml(t('Trekk tilbake', 'Revoke'))}</button>
+                ${
+                  i.role === 'ansatt'
+                    ? `<button class="btn btn-ghost btn-sm" type="button" data-resend="${i.id}">${escapeHtml(t('Ny lenke', 'New link'))}</button><button class="btn btn-ghost btn-sm" type="button" data-revoke="${i.id}">${escapeHtml(t('Trekk tilbake', 'Revoke'))}</button>`
+                    : `<a class="btn btn-ghost btn-sm" href="${escapeHtml(withLangParam(`${MYNTOS_BASE_URL}/organisasjon/#tilgang`))}" target="_blank" rel="noopener">${escapeHtml(t('Administrer i Myntos ↗', 'Manage in Myntos ↗'))}</a>`
+                }
               </div>
             </td>
           </tr>`,
@@ -647,11 +645,13 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
       const canClose = canInCompany(company, 'ledger:close');
       const canInvite = canInCompany(company, 'member:manage');
+      const hasBooks = canInCompany(company, 'ledger:read');
       if (!canClose && !canInvite) {
         $('mgr-loading').hidden = true;
         $('no-access').hidden = false;
         return;
       }
+      $('link-billing').hidden = !hasBooks;
       if (!canInvite) {
         $('tab-invites').hidden = true;
       }
@@ -738,6 +738,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       };
 
       $<HTMLAnchorElement>('link-billing').href = withLangParam(`${MYNTOS_BASE_URL}/timer/`);
+      $<HTMLAnchorElement>('link-org-access').href = withLangParam(`${MYNTOS_BASE_URL}/organisasjon/#tilgang`);
 
       const cid = company.id;
       if (canInvite) {
@@ -783,6 +784,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
     document.addEventListener(LANG_EVENT, () => {
       $<HTMLAnchorElement>('link-billing').href = withLangParam(`${MYNTOS_BASE_URL}/timer/`);
+      $<HTMLAnchorElement>('link-org-access').href = withLangParam(`${MYNTOS_BASE_URL}/organisasjon/#tilgang`);
       renderTeamWeek();
       renderQueue();
       renderInvitations();
@@ -861,8 +863,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         return;
       }
       const full_name = $<HTMLInputElement>('inv-name').value.trim() || null;
-      const role = $<HTMLSelectElement>('inv-role').value;
-      const portal = $<HTMLSelectElement>('inv-portal').value as 'timelister' | 'ansatt' | 'regnskap';
+      const role = 'ansatt';
+      const portal = $<HTMLSelectElement>('inv-portal').value as 'timelister' | 'ansatt';
       const empVal = $<HTMLSelectElement>('inv-emp').value;
       const employee_id = empVal ? Number(empVal) : null;
       const btn = $<HTMLButtonElement>('btn-send-invite');
@@ -945,7 +947,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
     $('preset-form').onsubmit = async (ev) => {
       ev.preventDefault();
-      const name = $<HTMLInputElement>('preset-name').value.trim();
+      const nameInput = $<HTMLInputElement>('preset-name');
+      const name = nameInput.value.trim();
+      if (!name) {
+        nameInput.focus();
+        return showBanner(t('Oppgi navn på aktiviteten.', 'Enter an activity name.'), 'err');
+      }
       const pid = prSel.value ? Number(prSel.value) : null;
       try {
         await api.createActivityPreset(cid, { name, project_id: pid, default_billable: true });

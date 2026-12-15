@@ -1,20 +1,95 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_MISSING_BILAG_MESSAGE,
+  activeFormDirection,
+  aiFillLabel,
+  descriptionPlaceholder,
+  directionMismatchMessage,
+  formTitleLabel,
   missingBilagWarning,
   postedReceipt,
   submitLabel,
   submittingLabel,
 } from './cashflow-form';
 
+describe('activeFormDirection', () => {
+  it('returns inn when money in is selected and ut on the default utgift page', () => {
+    expect(activeFormDirection('inn')).toBe('inn');
+    expect(activeFormDirection('ut')).toBe('ut');
+    expect(activeFormDirection(null)).toBe('ut');
+  });
+});
+
+describe('formTitleLabel', () => {
+  it('says Registrer en inntekt when penger inn is active', () => {
+    expect(formTitleLabel('inn')).toBe('Registrer en inntekt');
+    expect(formTitleLabel('inn', null)).toBe('Registrer en inntekt');
+  });
+
+  it('says Registrer en utgift when penger ut or nothing is chosen', () => {
+    expect(formTitleLabel('ut')).toBe('Registrer en utgift');
+    expect(formTitleLabel(null)).toBe('Registrer en utgift');
+  });
+
+  it('names the edited voucher regardless of direction', () => {
+    expect(formTitleLabel('inn', '2026-0042')).toBe('Rediger bilag 2026-0042');
+    expect(formTitleLabel('ut', '2026-0042')).toBe('Rediger bilag 2026-0042');
+    expect(formTitleLabel(null, '2026-0042')).toBe('Rediger bilag 2026-0042');
+  });
+});
+
+describe('descriptionPlaceholder', () => {
+  it('asks about the income when penger inn is chosen', () => {
+    expect(descriptionPlaceholder('inn')).toBe('Hva gjaldt inntekten?');
+  });
+
+  it('asks about the expense when penger ut or nothing is chosen', () => {
+    expect(descriptionPlaceholder('ut')).toBe('Hva gjaldt utgiften?');
+    expect(descriptionPlaceholder(null)).toBe('Hva gjaldt utgiften?');
+  });
+});
+
+describe('aiFillLabel', () => {
+  it('says Fyll ut med KI before the form has been filled', () => {
+    expect(aiFillLabel(false)).toBe('Fyll ut med KI');
+  });
+
+  it('says Oppdater once the form already has values', () => {
+    expect(aiFillLabel(true)).toBe('Oppdater');
+  });
+});
+
+describe('directionMismatchMessage', () => {
+  it('asks to confirm when the document looks like an expense on an income form', () => {
+    expect(directionMismatchMessage('ut', 'inn')).toBe(
+      'Dette ser ut som en utgift (penger ut), ikke en inntekt. Hva vil du registrere det som?',
+    );
+  });
+
+  it('asks to confirm when the document looks like income on an expense form', () => {
+    expect(directionMismatchMessage('inn', 'ut')).toBe(
+      'Dette ser ut som en inntekt (penger inn), ikke en utgift. Hva vil du registrere det som?',
+    );
+  });
+
+  it('asks the user to choose when the model is genuinely unsure (unknown)', () => {
+    expect(directionMismatchMessage(null, 'ut')).toBe(
+      'KI er usikker på om dette er en inntekt eller en utgift. Hva vil du registrere det som?',
+    );
+    expect(directionMismatchMessage(null, null)).toBe(
+      'KI er usikker på om dette er en inntekt eller en utgift. Hva vil du registrere det som?',
+    );
+  });
+});
+
 describe('submitLabel', () => {
   it('says Registrer inntekt when penger inn is chosen', () => {
     expect(submitLabel('inn', false)).toBe('Registrer inntekt');
   });
 
-  it('says Registrer betaling when penger ut or nothing is chosen', () => {
-    expect(submitLabel('ut', false)).toBe('Registrer betaling');
-    expect(submitLabel(null, false)).toBe('Registrer betaling');
+  it('says Registrer utgift when penger ut or nothing is chosen', () => {
+    expect(submitLabel('ut', false)).toBe('Registrer utgift');
+    expect(submitLabel(null, false)).toBe('Registrer utgift');
   });
 
   it('keeps Lagre endringer while editing an existing entry regardless of direction', () => {
@@ -27,8 +102,8 @@ describe('submitLabel', () => {
 describe('submittingLabel', () => {
   it('names the direction while posting', () => {
     expect(submittingLabel('inn', false)).toBe('Fører inntekten …');
-    expect(submittingLabel('ut', false)).toBe('Fører betalingen …');
-    expect(submittingLabel(null, false)).toBe('Fører betalingen …');
+    expect(submittingLabel('ut', false)).toBe('Fører utgiften …');
+    expect(submittingLabel(null, false)).toBe('Fører utgiften …');
     expect(submittingLabel('inn', true)).toBe('Lagrer endringene …');
   });
 });
@@ -46,7 +121,7 @@ describe('postedReceipt', () => {
       { uploadedCount: 1 },
     );
 
-    expect(receipt.title).toBe('Betaling registrert · Bilag 2026-0042');
+    expect(receipt.title).toBe('Utgift registrert · Bilag 2026-0042');
     expect(receipt.meta).toContain('ut');
     expect(receipt.meta).toContain('Programvare og datakostnad');
     expect(receipt.meta).toContain('Faktura INV/2026/00138, Peppol Basic Plan');

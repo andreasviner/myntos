@@ -29,7 +29,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   <div class="converted-banner" id="converted-banner" hidden role="status">
     <p id="converted-text"></p>
-    <a class="btn btn-primary btn-small" href="/faktura/">Åpne fakturautkast i Faktura →</a>
+    <a class="btn btn-primary btn-small" href="/faktura/#fakturaer">Åpne fakturautkast i Faktura →</a>
   </div>
 
   <div class="loading-box" id="loading">
@@ -1340,7 +1340,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       } else if (quote.status === 'fakturert') {
         const invLink = document.createElement('a');
         invLink.className = 'btn btn-ghost btn-small';
-        invLink.href = '/faktura/';
+        invLink.href = '/faktura/#fakturaer';
         invLink.textContent = 'Åpne i Faktura →';
         actionWrap.append(invLink);
       }

@@ -29,6 +29,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         BankID fra <a href="/konto/">Din konto</a>.
       </p>
 
+      {/* Hjelp når Google eller Microsoft treffer en BankID-konto: hvis noen
+          andre oppga adressen ved BankID-registrering uten å bekrefte den, kan
+          eieren av adressen be om en frigjøringslenke via /glemt-passord/. */}
+      <p class="status-help" id="bankid-frigjor-hjelp" hidden>
+        Har du aldri opprettet en konto med BankID? Da kan du få frigjort en ubekreftet
+        e-postadresse via <a href="/glemt-passord/">Glemt passord</a>.
+      </p>
+
+      <div class="already-signed-in" id="already-signed-in" role="status" hidden>
+        <p class="already-signed-in-text">
+          Du er allerede logget inn som <strong id="already-signed-in-user" data-no-translate></strong>.
+        </p>
+        <div class="already-signed-in-actions">
+          <a class="btn btn-primary btn-block" id="already-signed-in-next" href="/">
+            Gå til oversikten
+          </a>
+          <button class="btn btn-ghost btn-block" type="button" id="already-signed-in-logout">
+            Logg ut
+          </button>
+        </div>
+      </div>
+
       <div id="login-step">
         <ProviderButtons labelTemplate="Logg inn med %s" />
 
@@ -77,7 +99,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </form>
     </div>
 
-    <p class="switch">
+    <p class="switch" id="auth-switch">
       Har du ikke konto? <a href="/registrer/">Opprett en gratis</a>.
     </p>
   </div>
@@ -87,6 +109,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .auth-page {
     max-width: 26rem;
     margin: 0 auto;
+  }
+  .already-signed-in {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+  .already-signed-in-text {
+    margin: 0;
+    font-size: 0.95rem;
+    color: var(--fg);
+  }
+  .already-signed-in-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
   }
   .status-help {
     margin: -0.25rem 0 1rem;
@@ -113,7 +150,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import { ApiError, completeTotpLogin, getProviders, isTotpChallenge, login } from '../lib/api';
+  import {
+    ApiError,
+    completeTotpLogin,
+    getProviders,
+    isTotpChallenge,
+    login,
+    logout,
+  } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
   // The backend never reflects a provider's own error text, since it would be
   // attacker-influenced content rendered in our page, so the callback sends a
@@ -123,11 +167,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // give it a second way in (bankid_account). The BankID button is above, so
   // the message only has to say which one to press.
   import { callbackErrorMessage, renderProviderButtons } from '../lib/providers';
-  import { rememberAuth, safeNext } from '../lib/session';
+  import { clearClientSessionState, loadSession, rememberAuth, safeNext } from '../lib/session';
 
   const params = new URLSearchParams(window.location.search);
   const next = safeNext(params.get('neste'));
+  const continueHref =
+    next.startsWith('/logg-inn') || next.startsWith('/registrer') ? '/' : next;
   const status = el<HTMLParagraphElement>('#status');
+  const alreadyCard = el<HTMLDivElement>('#already-signed-in');
+  const alreadyUser = el<HTMLElement>('#already-signed-in-user');
+  const alreadyNext = el<HTMLAnchorElement>('#already-signed-in-next');
+  const alreadyLogout = el<HTMLButtonElement>('#already-signed-in-logout');
+  const authSwitch = el<HTMLParagraphElement>('#auth-switch');
   const loginStep = el<HTMLDivElement>('#login-step');
   const form = el<HTMLFormElement>('#login-form');
   const submit = el<HTMLButtonElement>('#submit');
@@ -160,7 +211,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // challenge in the URL fragment so it never touches server logs (SEC-19).
   const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
   const oauthTotpChallenge = hashParams.get('totp_challenge');
-  if (oauthTotpChallenge !== null && oauthTotpChallenge.trim() !== '') {
+  const hasOauthTotpChallenge =
+    oauthTotpChallenge !== null && oauthTotpChallenge.trim() !== '';
+  if (hasOauthTotpChallenge) {
     challengeToken = oauthTotpChallenge.trim();
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     show(loginStep, false);
@@ -169,10 +222,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     totpCode.focus();
   }
 
+  if (callbackError === null && !hasOauthTotpChallenge) {
+    void loadSession().then((session) => {
+      if (session === null || challengeToken !== null) return;
+      alreadyUser.textContent = session.user.full_name || session.user.email;
+      alreadyNext.href = continueHref;
+      show(alreadyCard, true);
+      show(loginStep, false);
+      show(authSwitch, false);
+    });
+  }
+
+  alreadyLogout.addEventListener('click', () => {
+    alreadyLogout.disabled = true;
+    void logout()
+      .catch(() => undefined)
+      .finally(() => {
+        clearClientSessionState();
+        show(alreadyCard, false);
+        show(loginStep, true);
+        show(authSwitch, true);
+        alreadyLogout.disabled = false;
+      });
+  });
+
   void renderProviderButtons(next);
 
   void getProviders()
-    .then(({ email_delivery: mailed }) => show(el('#forgot'), mailed))
+    .then(({ email_delivery: mailed }) => {
+      show(el('#forgot'), mailed);
+      show(
+        el('#bankid-frigjor-hjelp'),
+        mailed && callbackError === 'email_belongs_to_bankid_account',
+      );
+    })
     .catch(() => {
       // Lenken blir skjult. Uten svar vet vi ikke om den kan virke.
     });
@@ -189,6 +272,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     submit.disabled = true;
     setStatus(status, '');
+    show(el('#bankid-hjelp'), false);
+    show(el('#bankid-frigjor-hjelp'), false);
     void login(email, password)
       .then((result) => {
         if (isTotpChallenge(result)) {

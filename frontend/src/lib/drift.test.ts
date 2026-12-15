@@ -2,29 +2,41 @@ import { describe, expect, it } from 'vitest';
 
 import {
   activityRows,
+  bugReportsResolutionSummary,
   buildCompaniesOverTimeChart,
   cancelingLabel,
   companiesGrowthSummary,
   companiesNote,
   confirmedRateLabel,
+  defaultThankYouMessage,
   earlierFeedbackButtonLabel,
   ehfReceivedNote,
   ehfSentNote,
   errorSourceLabel,
+  errorsResolutionSummary,
+  FEEDBACK_MAIL_SENDER,
+  feedbackMailButtonLabel,
+  feedbackMailHint,
+  feedbackMailSentLabel,
   feedbackTallyLabel,
   forgetKey,
   formatCount,
+  formatResolveDuration,
   frameLine,
   invoicesNote,
   isFrontendError,
+  isSettledFeedback,
   journalCommand,
   keepKey,
   keyProblem,
   kiAnalysisRows,
   kiFailuresSummary,
   kiOutcomeLabel,
+  kiPaginationSummary,
   kiQuestionsSummary,
   kiSurfaceLabel,
+  kiTriageStatusLabel,
+  kiTriageStatusTone,
   kiWindowKinds,
   kiWindowRows,
   kiWindowStatuses,
@@ -33,9 +45,12 @@ import {
   loginMethodsSummary,
   loginMethodTotalRow,
   matchesErrorSource,
+  openBankingRows,
+  openBankingSummary,
   ownFrame,
   paidTiersSummary,
   sharePercent,
+  sendsMailOnStatusChange,
   shortType,
   sliceCompanyHistory,
   splitFeedbackByDone,
@@ -563,5 +578,131 @@ describe('feedback done collapsing', () => {
     expect(feedbackTallyLabel(0, 4)).toBe('(0 · 4 ferdig)');
     expect(earlierFeedbackButtonLabel(2, false)).toBe('Vis tidligere tilbakemeldinger (2)');
     expect(earlierFeedbackButtonLabel(2, true)).toBe('Skjul tidligere tilbakemeldinger (2)');
+  });
+});
+
+describe('thanking a sender', () => {
+  it('fills in a thank-you that fits the kind and stays in Bokmål without em dashes', () => {
+    expect(defaultThankYouMessage('bug')).toMatch(/^Tusen takk for at du meldte fra om feilen\. /);
+    expect(defaultThankYouMessage('improvement')).toMatch(/^Tusen takk for forslaget ditt\. /);
+    expect(defaultThankYouMessage('request')).toMatch(/^Tusen takk for ønsket ditt\. /);
+    for (const kind of ['bug', 'improvement', 'request'] as const) {
+      expect(defaultThankYouMessage(kind)).not.toContain('\u2014');
+      expect(defaultThankYouMessage(kind).length).toBeLessThan(5000);
+    }
+  });
+
+  it('sends on «Ferdig» only when a message is written', () => {
+    expect(sendsMailOnStatusChange('done', 'Takk!')).toBe(true);
+    expect(sendsMailOnStatusChange('done', '   \n ')).toBe(false);
+    expect(sendsMailOnStatusChange('done', '')).toBe(false);
+    expect(sendsMailOnStatusChange('planned', 'Takk!')).toBe(false);
+  });
+
+  it('closes an open item with the mail and leaves a settled one as it is', () => {
+    expect(isSettledFeedback('done')).toBe(true);
+    expect(isSettledFeedback('declined')).toBe(true);
+    expect(isSettledFeedback('new')).toBe(false);
+    expect(isSettledFeedback('planned')).toBe(false);
+    expect(feedbackMailButtonLabel('read')).toBe('Send og merk som ferdig');
+    expect(feedbackMailButtonLabel('declined')).toBe('Send e-post');
+  });
+
+  it('says where the mail goes from and to before it is sent', () => {
+    expect(FEEDBACK_MAIL_SENDER).toBe('kontakt@myntos.no');
+    expect(feedbackMailHint('kari@example.no', 'new')).toBe(
+      'Sendes fra kontakt@myntos.no til kari@example.no når du trykker på knappen eller setter status til Ferdig. Teksten lagres ikke.',
+    );
+    expect(feedbackMailHint('kari@example.no', 'done')).toBe(
+      'Sendes fra kontakt@myntos.no til kari@example.no. Teksten lagres ikke.',
+    );
+  });
+
+  it('says what happened after a send, with the sender the server used', () => {
+    expect(feedbackMailSentLabel(12, 'kari@example.no', 'kontakt@myntos.no', true)).toBe(
+      '#12 er merket som ferdig, og e-posten er sendt fra kontakt@myntos.no til kari@example.no.',
+    );
+    expect(feedbackMailSentLabel(12, 'kari@example.no', 'no-reply@regnskap.example', false)).toBe(
+      'E-posten er sendt fra no-reply@regnskap.example til kari@example.no.',
+    );
+  });
+});
+
+describe('bug and error resolution duration formatting', () => {
+  it('formats elapsed seconds in concise Norwegian Bokmål without em dashes', () => {
+    expect(formatResolveDuration(null)).toBeNull();
+    expect(formatResolveDuration(-5)).toBeNull();
+    expect(formatResolveDuration(12)).toBe('< 1 min');
+    expect(formatResolveDuration(840)).toBe('14 min');
+    expect(formatResolveDuration(3600)).toBe('1 t');
+    expect(formatResolveDuration(3 * 3600 + 20 * 60)).toBe('3 t 20 min');
+    expect(formatResolveDuration(48 * 3600)).toBe('2 d');
+    expect(formatResolveDuration(52 * 3600)).toBe('2 d 4 t');
+  });
+
+  it('builds resolution summary lines only when solved items exist', () => {
+    expect(
+      bugReportsResolutionSummary({
+        bug_reports_resolved: 0,
+        bug_reports_avg_resolve_seconds: null,
+      }),
+    ).toBeNull();
+    expect(
+      bugReportsResolutionSummary({
+        bug_reports_resolved: 4,
+        bug_reports_avg_resolve_seconds: 10800,
+      }),
+    ).toBe('Snitt tid til feilretting: 3 t (4 løst)');
+    expect(
+      errorsResolutionSummary({
+        errors_resolved: 12,
+        errors_avg_resolve_seconds: 4500,
+      }),
+    ).toBe('Snitt løsningstid: 1 t 15 min (12 løst)');
+  });
+
+  it('formats zero-PII Open Banking (PSD2) operator summary and fact rows', () => {
+    const ob = {
+      environment: 'production' as const,
+      configured: true,
+      webhook_configured: true,
+      onboarded_companies_accepted: 8,
+      onboardings_in_progress: 2,
+      active_consents: 11,
+      expiring_consents: 3,
+      connected_accounts: 14,
+      payments_last_30d_total: 25,
+      payments_last_30d_completed: 20,
+      payments_last_30d_failed: 1,
+      payments_pending_now: 4,
+      inbound_webhooks_last_24h: 67,
+    };
+    expect(openBankingSummary(ob)).toBe('Produksjon · API konfigurert · Webhook konfigurert');
+    expect(openBankingRows(ob)).toEqual([
+      { label: 'Bedrifter godkjent (onboarding)', value: '8 godkjent · 2 pågår' },
+      { label: 'Aktive samtykker og kontoer', value: '11 samtykker (3 utløper snart) · 14 kontoer' },
+      { label: 'Betalinger (siste 30 dager)', value: '25 totalt · 20 fullført · 1 feilet' },
+      { label: 'Ventende betalinger nå', value: '4' },
+      { label: 'Innkommende ZTL-webhooks (siste 24 t)', value: '67' },
+    ]);
+  });
+
+  it('formats KI triage status labels, tones, and pagination ranges', () => {
+    expect(kiTriageStatusLabel(0)).toBe('0 · Ubehandlet');
+    expect(kiTriageStatusLabel(3)).toBe('3 · Mangler funksjon');
+    expect(kiTriageStatusLabel(5)).toBe('5 · Spam / test');
+    expect(kiTriageStatusLabel(8)).toBe('8 · Modell for svak');
+    expect(kiTriageStatusLabel(23)).toBe('23 · Mangler funksjon (behandlet)');
+    expect(kiTriageStatusTone(1)).toBe('ok');
+    expect(kiTriageStatusTone(2)).toBe('danger');
+    expect(kiTriageStatusTone(3)).toBe('warn');
+    expect(kiTriageStatusTone(4)).toBe('accent');
+    expect(kiTriageStatusTone(5)).toBe('neutral');
+    expect(kiTriageStatusTone(8)).toBe('warn');
+    expect(kiTriageStatusTone(22)).toBe('ok');
+    expect(kiTriageStatusTone(28)).toBe('ok');
+    expect(kiPaginationSummary(0, 0, 0)).toBe('Ingen treff');
+    expect(kiPaginationSummary(53, 0, 20)).toBe('Viser 1–20 av 53');
+    expect(kiPaginationSummary(53, 40, 13)).toBe('Viser 41–53 av 53');
   });
 });

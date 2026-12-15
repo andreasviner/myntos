@@ -39,7 +39,21 @@ const schema = [
         Standard er alltid <strong>ingenting</strong>, og Myntos samler ikke inn noe av dette ennå.
       </p>
       <p class="actions">
-        <a class="btn btn-primary" href="/organisasjon/#datadeling">Velg for selskapet ditt</a>
+        <a
+          class="btn btn-primary"
+          href="/organisasjon/#datadeling"
+          data-auth-only="inn"
+          data-books-only
+        >
+          Velg for selskapet ditt
+        </a>
+        <a
+          class="btn btn-primary"
+          href="/logg-inn/?neste=%2Forganisasjon%2F%23datadeling"
+          data-auth-only="ut"
+        >
+          Logg inn for å velge
+        </a>
         <a class="btn btn-ghost" href="/personvern/#datadeling">Personvernerklæring</a>
       </p>
     </div>

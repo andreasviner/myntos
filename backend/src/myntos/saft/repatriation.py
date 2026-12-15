@@ -10,7 +10,8 @@ docs/integrations/saf-t.md):
    self-contained archive: every SAF-T XML, every archived bilag, issued
    invoices (PDF + frozen EHF XML), bank statements, statutory filings and
    receipts, incoming EHF/emailed bilag, documents kept from a previous
-   program's export, and a ``README.txt`` manifest with SHA-256 checksums.
+   program's export, the papers in the document archive (loan agreements,
+   contracts), and a ``README.txt`` manifest with SHA-256 checksums.
    Every query is strictly scoped to ``company.id``.
 
 2. **§ 7-5 EEA storage notification letter.** Since 2025-01-27 (forskrift
@@ -48,6 +49,7 @@ from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.bank.models import BankStatementFile
 from myntos.domain.bilag.models import Attachment, VoucherExplanation
 from myntos.domain.bilag.service import sanitise_filename
+from myntos.domain.dokumentarkiv.models import CompanyDocument
 from myntos.domain.faktura import pdf as faktura_pdf
 from myntos.domain.faktura.models import (
     DocumentType,
@@ -168,6 +170,7 @@ async def build_complete_export(
         "innleveringer": 0,
         "importerte-dokumenter": 0,
         "mottatt": 0,
+        "dokumentarkiv": 0,
     }
 
     try:
@@ -728,7 +731,35 @@ async def build_complete_export(
                     )
                     warnings.append(f"Mangler mottatt e-postvedlegg id {mail_doc.id}.")
 
-            # 8. Manifest README.txt with exact file inventory and SHA-256 checksums.
+            # 8. The document archive: loan agreements, contracts and other papers.
+            archive_docs = list(
+                await db.scalars(
+                    select(CompanyDocument)
+                    .where(CompanyDocument.company_id == company.id)
+                    .order_by(CompanyDocument.uploaded_at, CompanyDocument.id)
+                )
+            )
+            for archive_doc in archive_docs:
+                safe_name = sanitise_filename(
+                    archive_doc.filename, content_type=archive_doc.content_type
+                )
+                target = f"dokumentarkiv/id{archive_doc.id}_{safe_name}"
+                content, missing_note = await _load_or_missing(
+                    storage,
+                    archive_doc.storage_key,
+                    label=f"dokumentarkiv id {archive_doc.id}",
+                )
+                if content is not None:
+                    add_bytes(target, content, section="dokumentarkiv")
+                elif missing_note is not None:
+                    add_bytes(
+                        f"{target}.mangler.txt",
+                        missing_note.encode("utf-8"),
+                        section="dokumentarkiv",
+                    )
+                    warnings.append(f"Mangler dokument i dokumentarkivet id {archive_doc.id}.")
+
+            # 9. Manifest README.txt with exact file inventory and SHA-256 checksums.
             manifest = _build_manifest(
                 company=company,
                 exported_by=exported_by,
@@ -800,6 +831,7 @@ def _build_manifest(
             "dokumenter fra tidligere program",
         ),
         ("mottatt/", "mottatt", "mottatte EHF- og e-postbilag"),
+        ("dokumentarkiv/", "dokumentarkiv", "avtaler og andre dokumenter i dokumentarkivet"),
     )
     for folder, key, description in section_labels:
         lines.append(f"- {folder:<24}{section_counts[key]} fil(er) ({description})")

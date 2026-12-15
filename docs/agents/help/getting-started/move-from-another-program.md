@@ -52,7 +52,7 @@ changeover date, as in the general article.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No SAF-T anywhere, in a spreadsheet or desktop program | Those have none. | Take the saldobalanse for the last closed year and the bilag folder, and enter the opening balance from the saldobalanse. |
+| No SAF-T anywhere, in a spreadsheet or desktop program | Those have none. | Take the saldobalanse for the last closed year and enter the opening balance on `/inngaende-balanse/`. Flat CSV/Excel (`.xlsx`) sales invoice and expense lists, as well as generic voucher ZIP archives, can also be uploaded under «Hent regnskapet fra et annet program» (`/tidligere-program/`). |
 | The accountant holds the books | Common for clients of an accounting firm. | Ask for the SAF-T file and the bilag in writing. The data is the company's. |
 
 ## Good to know
@@ -71,8 +71,11 @@ changeover date, as in the general article.
   file and every year's vouchers, under the old program's own voucher numbers. In a
   parallel run, a fresh file later shows whether the two agree:
   [Bring your books over from the previous program's SAF-T files](https://myntos.no/llms/help/opening-balance-and-year-end/bring-your-books-over-from-saf-t-files.md).
-  The documents behind the vouchers (the PDFs) are not in SAF-T and stay in
-  the old program's archive.
+  The documents behind the vouchers (the PDFs) are not in SAF-T itself, but
+  Myntos also supports uploading generic voucher PDF ZIP archives and flat
+  CSV/Excel (`.xlsx`) sales and expense spreadsheets on `/tidligere-program/`
+  alongside SAF-T, SIE4, and GBAT10. Keep a backup copy of the old program's
+  archive as well.
 
 ## Related
 

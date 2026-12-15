@@ -7,15 +7,26 @@
     Register a new loan (bank loan, shareholder loan, or other debt).
 ``GET    /companies/{company_id}/laan/{loan_id}``
     Return one loan with all posted/reversed events and remaining balance.
+``PATCH  /companies/{company_id}/laan/{loan_id}``
+    Update contract details (dates, rate, term, name, notes, etc.) on a loan.
 ``DELETE /companies/{company_id}/laan/{loan_id}``
-    Delete an unposted loan that has zero events.
+    Delete a loan that has no active (unreversed) booked events.
+``POST   /companies/{company_id}/laan/{loan_id}/reverser-og-slett``
+    Atomically reverse every active booked voucher on a loan (with a mandatory
+    written reason) and delete the loan from the register.
 ``GET    /companies/{company_id}/laan/{loan_id}/plan``
     Return the full exact ``Decimal`` amortization schedule and next due instalment.
 ``POST   /companies/{company_id}/laan/{loan_id}/utbetaling``
     Book the loan drawdown voucher (``Dr 1920 / Cr liability_account``) in ``LAAN``.
+``POST   /companies/{company_id}/laan/{loan_id}/utvidelse``
+    Book an expansion (additional borrowing) increasing the loan balance
+    (``Dr 1920 / Cr liability_account``) in ``LAAN``.
 ``POST   /companies/{company_id}/laan/{loan_id}/termin``
     Book a scheduled instalment or extra principal repayment
-    (``Dr liability_account + Dr 8150 + Dr 7770 / Cr 1920``) in ``LAAN``.
+    (``Dr liability_account + Dr interest_account + Dr 7770 / Cr 1920``) in ``LAAN``.
+``POST   /companies/{company_id}/laan/{loan_id}/renter``
+    Book standalone interest and/or fees paid from bank, capitalized onto the
+    loan liability, or accrued against ``2960 Påløpte renter`` in ``LAAN``.
 ``POST   /companies/{company_id}/laan/{loan_id}/hendelser/{loan_event_id}/reverser``
     Reverse a posted loan event with a mandatory written reason.
 ``GET    /companies/{company_id}/utbytte``
@@ -60,6 +71,7 @@ from myntos.domain.laan.models import (
     DividendKind,
     DividendStatus,
     LoanEventType,
+    LoanInterestSettlement,
     LoanStatus,
     LoanType,
     RepaymentType,
@@ -102,6 +114,8 @@ class LoanEventResponse(BaseModel):
     interest_amount: Decimal
     fee_amount: Decimal
     total_amount: Decimal
+    settlement_mode: LoanInterestSettlement
+    interest_account_number: str | None
     transaction_id: int | None
     voucher_no: str | None
     reversal_transaction_id: int | None
@@ -122,18 +136,20 @@ class LoanResponse(BaseModel):
     party_name: str | None
     loan_type: LoanType
     liability_account_number: str
+    interest_account_number: str
     principal_amount: Decimal
     annual_interest_rate: Decimal
-    term_months: int
+    term_months: int | None
     repayment_type: RepaymentType
     start_date: date
-    first_payment_date: date
+    first_payment_date: date | None
     monthly_fee: Decimal
     status: LoanStatus
     notes: str | None
     drawdown_transaction_id: int | None
     drawdown_voucher_no: str | None
     drawdown_booked: bool
+    principal_expanded: Decimal
     principal_repaid: Decimal
     interest_paid: Decimal
     fees_paid: Decimal
@@ -178,24 +194,58 @@ class LoanActionResponse(BaseModel):
     voucher_no: str
 
 
+class LoanDeleteReversalResponse(BaseModel):
+    company_id: int
+    deleted_loan_id: int
+    deleted_loan_name: str
+    reversed_count: int
+    reversal_voucher_ids: list[int]
+    reversal_voucher_nos: list[str]
+
+
 class CreateLoanRequest(BaseModel):
     name: str = Field(min_length=1, max_length=service.MAX_NAME)
     lender_name: str = Field(min_length=1, max_length=service.MAX_NAME)
     loan_type: LoanType
     liability_account_number: str | None = Field(default=None, max_length=32)
+    interest_account_number: str | None = Field(default=None, max_length=32)
     party_id: int | None = None
-    principal_amount: Decimal
-    annual_interest_rate: Decimal
-    term_months: int = Field(ge=1, le=600)
+    principal_amount: Decimal = Decimal("0.00")
+    annual_interest_rate: Decimal = Decimal("0.0000")
+    term_months: int | None = Field(default=None, ge=1, le=600)
     repayment_type: RepaymentType
     start_date: date
-    first_payment_date: date
+    first_payment_date: date | None = None
     monthly_fee: Decimal = Decimal("0.00")
+    notes: str | None = Field(default=None, max_length=service.MAX_NOTES)
+
+
+class UpdateLoanRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=service.MAX_NAME)
+    lender_name: str | None = Field(default=None, min_length=1, max_length=service.MAX_NAME)
+    loan_type: LoanType | None = None
+    liability_account_number: str | None = Field(default=None, max_length=32)
+    interest_account_number: str | None = Field(default=None, max_length=32)
+    party_id: int | None = None
+    principal_amount: Decimal | None = None
+    annual_interest_rate: Decimal | None = None
+    term_months: int | None = Field(default=None, ge=1, le=600)
+    repayment_type: RepaymentType | None = None
+    start_date: date | None = None
+    first_payment_date: date | None = None
+    monthly_fee: Decimal | None = None
     notes: str | None = Field(default=None, max_length=service.MAX_NOTES)
 
 
 class BookDrawdownRequest(BaseModel):
     event_date: date | None = None
+    payment_account: str = Field(default=BANK_ACCOUNT, max_length=32)
+    description: str | None = Field(default=None, max_length=255)
+
+
+class BookExpansionRequest(BaseModel):
+    event_date: date | None = None
+    amount: Decimal
     payment_account: str = Field(default=BANK_ACCOUNT, max_length=32)
     description: str | None = Field(default=None, max_length=255)
 
@@ -206,6 +256,17 @@ class BookInstalmentRequest(BaseModel):
     interest_amount: Decimal = Decimal("0.00")
     fee_amount: Decimal = Decimal("0.00")
     event_type: LoanEventType = LoanEventType.TERMIN
+    payment_account: str = Field(default=BANK_ACCOUNT, max_length=32)
+    interest_account_number: str | None = Field(default=None, max_length=32)
+    description: str | None = Field(default=None, max_length=255)
+
+
+class BookInterestRequest(BaseModel):
+    event_date: date | None = None
+    interest_amount: Decimal = Decimal("0.00")
+    fee_amount: Decimal = Decimal("0.00")
+    settlement_mode: LoanInterestSettlement = LoanInterestSettlement.BANK
+    interest_account_number: str | None = Field(default=None, max_length=32)
     payment_account: str = Field(default=BANK_ACCOUNT, max_length=32)
     description: str | None = Field(default=None, max_length=255)
 
@@ -314,6 +375,8 @@ def _event_response(ev: service.LoanEventView) -> LoanEventResponse:
         interest_amount=ev.interest_amount,
         fee_amount=ev.fee_amount,
         total_amount=ev.total_amount,
+        settlement_mode=ev.settlement_mode,
+        interest_account_number=ev.interest_account_number,
         transaction_id=ev.transaction_id,
         voucher_no=ev.voucher_no,
         reversal_transaction_id=ev.reversal_transaction_id,
@@ -336,6 +399,7 @@ def _loan_response(view: service.LoanView) -> LoanResponse:
         party_name=view.party_name,
         loan_type=view.loan_type,
         liability_account_number=view.liability_account_number,
+        interest_account_number=view.interest_account_number,
         principal_amount=view.principal_amount,
         annual_interest_rate=view.annual_interest_rate,
         term_months=view.term_months,
@@ -348,6 +412,7 @@ def _loan_response(view: service.LoanView) -> LoanResponse:
         drawdown_transaction_id=view.drawdown_transaction_id,
         drawdown_voucher_no=view.drawdown_voucher_no,
         drawdown_booked=view.drawdown_booked,
+        principal_expanded=view.principal_expanded,
         principal_repaid=view.principal_repaid,
         interest_paid=view.interest_paid,
         fees_paid=view.fees_paid,
@@ -446,17 +511,25 @@ async def create_loan(
 ) -> LoanResponse:
     """Register a business loan without posting a ledger voucher yet.
 
-    Stores the loan contract parameters (principal, nominal annual interest
-    rate in percent, term length in months, monthly fee, and repayment method
-    ``annuitet``, ``serie``, or ``avdragsfritt``). When
-    ``liability_account_number`` is omitted, defaults follow NS 4102: ``2220``
-    for ``banklan``, ``2255`` for ``aksjonaerlan``, and ``2290`` for ``annet``
-    (accounts ``2240``, ``2255``, ``2290``, ``2380`` are auto-created on demand
-    when first booked).
+    Supports scheduled loans (``annuitet``, ``serie``, ``avdragsfritt``) with
+    ``term_months`` and ``first_payment_date``, as well as flexible loans
+    (``fleksibelt``) without a fixed amortization schedule (for example
+    shareholder loans «gjeld til eier» with sporadic expansions and repayments).
+    For ``fleksibelt``, ``term_months`` and ``first_payment_date`` are omitted
+    and ``principal_amount`` may be ``0.00``.
+
+    When ``liability_account_number`` is omitted, defaults follow NS 4102:
+    ``2220`` for ``banklan``, ``2255`` for ``aksjonaerlan``, and ``2290`` for
+    ``annet`` (accounts ``2240``, ``2255``, ``2290``, ``2380``, and ``2915``
+    are auto-created on demand). ``interest_account_number`` defaults to
+    ``8150`` and also accepts ``8159`` («Annen rentekostnad», mapped to SAF-T
+    ``8150``), ``8130`` (group company interest), or any active ``81xx`` cost
+    account.
 
     No ledger entry is created by this route so existing loans carried over from
     an opening balance can be tracked without duplicating debt; call
-    ``POST .../laan/{loan_id}/utbetaling`` to book drawdown of a new loan.
+    ``POST .../laan/{loan_id}/utbetaling`` for initial drawdown or
+    ``POST .../laan/{loan_id}/utvidelse`` to expand debt later.
 
     Refusals: 404 (``party_not_found``, ``account_not_found``), 409
     ``inactive_account``, 422 ``invalid_loan_data``. Requires role Medlem or
@@ -471,6 +544,7 @@ async def create_loan(
             lender_name=payload.lender_name,
             loan_type=payload.loan_type,
             liability_account_number=payload.liability_account_number,
+            interest_account_number=payload.interest_account_number,
             party_id=payload.party_id,
             principal_amount=payload.principal_amount,
             annual_interest_rate=payload.annual_interest_rate,
@@ -504,18 +578,114 @@ async def get_loan(loan_id: int, context: CurrentCompany, db: DbSession) -> Loan
     return _loan_response(view)
 
 
+@router.patch(
+    "/companies/{company_id}/laan/{loan_id}",
+    summary="Update details on a registered loan",
+    openapi_extra=key_write("endre opplysninger på et lån"),
+)
+async def update_loan(
+    loan_id: int,
+    payload: UpdateLoanRequest,
+    context: CurrentCompany,
+    db: DbSession,
+) -> LoanResponse:
+    """Update contract parameters on an existing loan without altering posted vouchers.
+
+    Only fields sent in the request body change; omitted fields keep their
+    existing values. Forward-looking fields such as ``start_date``,
+    ``first_payment_date``, ``annual_interest_rate``, ``term_months``,
+    ``repayment_type``, ``monthly_fee``, ``name``, ``lender_name``, ``party_id``,
+    and ``notes`` can always be updated and immediately recalculate the
+    amortization schedule and ``next_instalment`` suggestion without touching
+    historical ``LAAN`` vouchers.
+
+    ``liability_account_number`` cannot be changed while active (unreversed)
+    events exist, and ``principal_amount`` cannot be changed while a drawdown
+    voucher is active (or lowered below already repaid principal).
+
+    Refusals: 404 (``loan_not_found``, ``party_not_found``,
+    ``account_not_found``), 409 (``loan_state``, ``inactive_account``), 422
+    ``invalid_loan_data``. Requires role Medlem or above and scope ``write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    existing = await service.get_loan_row(db, company=context.company, loan_id=loan_id)
+    sent = payload.model_fields_set
+    merged = service.LoanUpdateInput(
+        name=payload.name if "name" in sent and payload.name is not None else existing.name,
+        lender_name=(
+            payload.lender_name
+            if "lender_name" in sent and payload.lender_name is not None
+            else existing.lender_name
+        ),
+        loan_type=(
+            payload.loan_type
+            if "loan_type" in sent and payload.loan_type is not None
+            else LoanType(existing.loan_type)
+        ),
+        liability_account_number=(
+            payload.liability_account_number
+            if "liability_account_number" in sent and payload.liability_account_number is not None
+            else existing.liability_account_number
+        ),
+        interest_account_number=(
+            payload.interest_account_number
+            if "interest_account_number" in sent and payload.interest_account_number is not None
+            else existing.interest_account_number
+        ),
+        party_id=payload.party_id if "party_id" in sent else existing.party_id,
+        principal_amount=(
+            payload.principal_amount
+            if "principal_amount" in sent and payload.principal_amount is not None
+            else existing.principal_amount
+        ),
+        annual_interest_rate=(
+            payload.annual_interest_rate
+            if "annual_interest_rate" in sent and payload.annual_interest_rate is not None
+            else existing.annual_interest_rate
+        ),
+        term_months=payload.term_months if "term_months" in sent else existing.term_months,
+        repayment_type=(
+            payload.repayment_type
+            if "repayment_type" in sent and payload.repayment_type is not None
+            else RepaymentType(existing.repayment_type)
+        ),
+        start_date=(
+            payload.start_date
+            if "start_date" in sent and payload.start_date is not None
+            else existing.start_date
+        ),
+        first_payment_date=(
+            payload.first_payment_date
+            if "first_payment_date" in sent
+            else existing.first_payment_date
+        ),
+        monthly_fee=(
+            payload.monthly_fee
+            if "monthly_fee" in sent and payload.monthly_fee is not None
+            else existing.monthly_fee
+        ),
+        notes=payload.notes if "notes" in sent else existing.notes,
+    )
+    loan = await service.update_loan(db, company=context.company, loan_id=loan_id, data=merged)
+    view = await service.get_loan(db, company=context.company, loan_id=loan.id)
+    return _loan_response(view)
+
+
 @router.delete(
     "/companies/{company_id}/laan/{loan_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Delete an unposted loan",
-    openapi_extra=key_write("slette et lån uten bokførte hendelser"),
+    summary="Delete a loan without active booked events",
+    openapi_extra=key_write("slette et lån uten aktive bokføringer"),
 )
 async def delete_loan(loan_id: int, context: CurrentCompany, db: DbSession) -> Response:
-    """Delete a registered loan that has zero posted events.
+    """Delete a registered loan that has no active (unreversed) booked events.
 
-    Once a drawdown or repayment voucher has been booked, the loan is part of
-    the company's audit trail under bokføringsloven and cannot be deleted
-    (refused with 409 ``loan_state``); reverse individual events instead.
+    Succeeds both when no vouchers were ever booked and when every booked event
+    on the loan has already been reversed (all original and reversal vouchers
+    remain permanently in the ``LAAN`` journal per bokføringsloven, and any
+    attached files remain in Dokumentarkiv). If active unreversed vouchers
+    still exist, refuses with 409 ``loan_state``; either reverse them first or
+    call ``POST .../laan/{loan_id}/reverser-og-slett`` with a written reason.
 
     Refusals: 404 ``loan_not_found``, 409 ``loan_state``. Requires role Medlem
     or above and scope ``write``.
@@ -523,6 +693,55 @@ async def delete_loan(loan_id: int, context: CurrentCompany, db: DbSession) -> R
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     await service.delete_loan(db, company=context.company, loan_id=loan_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/companies/{company_id}/laan/{loan_id}/reverser-og-slett",
+    summary="Reverse all active vouchers on a loan and delete the loan",
+    openapi_extra=key_post("reversere aktive bilag og slette et lån"),
+)
+async def reverse_and_delete_loan(
+    loan_id: int,
+    payload: ReverseRequest,
+    user: CurrentUser,
+    context: CurrentCompany,
+    db: DbSession,
+) -> LoanDeleteReversalResponse:
+    """Atomically reverse every active booked event on a loan and delete the loan.
+
+    Posted vouchers cannot be deleted under bokføringsloven, so this route
+    posts immutable mirror reversal vouchers in the ``LAAN`` journal for every
+    unreversed drawdown and instalment on the loan, attaches ``explanation``
+    (at least 10 characters, bokføringsforskriften § 5-12) to each reversal,
+    and then removes the loan from the register. All original and reversal
+    vouchers stay permanently in ``LAAN``, and any documents attached to the
+    loan stay unfiled in Dokumentarkiv.
+
+    All target financial years and monthly period locks are checked before any
+    reversal is written, so a closed year or locked month refuses atomically
+    with zero partial changes. Ask the person for the written reason; never
+    invent it.
+
+    Refusals: 404 ``loan_not_found``, 409 (``loan_state``,
+    ``closed_financial_year``, ``period_locked``), 422 ``invalid_loan_data``.
+    Requires role Medlem or above and scope ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    deleted_id, deleted_name, reversals = await service.reverse_and_delete_loan(
+        db,
+        company=context.company,
+        loan_id=loan_id,
+        explanation=payload.explanation,
+        reversed_by_user_id=user.id,
+    )
+    return LoanDeleteReversalResponse(
+        company_id=context.company.id,
+        deleted_loan_id=deleted_id,
+        deleted_loan_name=deleted_name,
+        reversed_count=len(reversals),
+        reversal_voucher_ids=[tx.id for tx in reversals],
+        reversal_voucher_nos=[tx.transaction_id for tx in reversals],
+    )
 
 
 @router.get(
@@ -541,8 +760,9 @@ async def get_loan_schedule(
     principal repaid equals ``principal_amount`` to 0.01 kr. Also returns live
     ``remaining_principal`` and the balance-adjusted ``next_instalment``.
 
-    Refusals: 404 ``loan_not_found``. Readable by every company role and every
-    read key.
+    Refusals: 404 ``loan_not_found``, 409 ``loan_state`` (when the loan has
+    ``repayment_type = "fleksibelt"`` and therefore no fixed schedule).
+    Readable by every company role and every read key.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     view, plan = await service.get_loan_schedule(db, company=context.company, loan_id=loan_id)
@@ -625,6 +845,55 @@ async def book_loan_drawdown(
 
 
 @router.post(
+    "/companies/{company_id}/laan/{loan_id}/utvidelse",
+    status_code=status.HTTP_201_CREATED,
+    summary="Book a loan expansion increasing the loan principal",
+    openapi_extra=key_post("bokføre utvidelse av et lån"),
+)
+async def book_loan_expansion(
+    loan_id: int,
+    payload: BookExpansionRequest,
+    user: CurrentUser,
+    context: CurrentCompany,
+    db: DbSession,
+) -> LoanActionResponse:
+    """Post a VAT-free loan expansion («utvide gjeld») voucher in ``LAAN``.
+
+    Debits ``payment_account`` (default ``1920 Bankinnskudd``) and credits the
+    loan's ``liability_account_number`` for ``amount``, increasing
+    ``remaining_principal`` (and reopening a ``nedbetalt`` loan back to
+    ``aktiv``). Used whenever an owner lends additional funds to their company
+    or a credit facility is topped up.
+
+    Respects closed financial years and monthly period locks. Refusals: 404
+    (``loan_not_found``, ``account_not_found``), 409 (``loan_state``,
+    ``closed_financial_year``, ``period_locked``, ``inactive_account``), 422
+    (``invalid_loan_data``, ``period_outside_books``). Requires role Medlem or
+    above and scope ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    loan, event, tx = await service.book_expansion(
+        db,
+        company=context.company,
+        loan_id=loan_id,
+        event_date=payload.event_date or _today(),
+        amount=payload.amount,
+        payment_account=payload.payment_account,
+        description=payload.description,
+        booked_by_user_id=user.id,
+    )
+    view = await service.get_loan(db, company=context.company, loan_id=loan.id)
+    ev_view = next(e for e in view.events if e.id == event.id)
+    return LoanActionResponse(
+        company_id=context.company.id,
+        loan=_loan_response(view),
+        event=_event_response(ev_view),
+        voucher_id=tx.id,
+        voucher_no=tx.transaction_id,
+    )
+
+
+@router.post(
     "/companies/{company_id}/laan/{loan_id}/termin",
     status_code=status.HTTP_201_CREATED,
     summary="Book loan instalment or extra principal repayment",
@@ -640,8 +909,9 @@ async def book_loan_instalment(
     """Post a VAT-free loan instalment or extra repayment voucher in ``LAAN``.
 
     Debits ``liability_account_number`` for ``principal_amount`` (avdrag),
-    ``8150 Rentekostnad`` for ``interest_amount`` (renter), and ``7770 Bank- og
-    kortgebyr`` for ``fee_amount`` (termingebyr), and credits
+    ``interest_account_number`` (default the loan's ``interest_account_number``,
+    usually ``8150`` or ``8159``) for ``interest_amount`` (renter), and ``7770
+    Bank- og kortgebyr`` for ``fee_amount`` (termingebyr), and credits
     ``payment_account`` (default ``1920 Bankinnskudd``) for the exact sum.
     Refuses principal repayments exceeding ``remaining_principal`` and marks
     the loan ``nedbetalt`` when remaining principal reaches ``0.00``.
@@ -662,6 +932,65 @@ async def book_loan_instalment(
         interest_amount=payload.interest_amount,
         fee_amount=payload.fee_amount,
         event_type=payload.event_type,
+        payment_account=payload.payment_account,
+        interest_account_number=payload.interest_account_number,
+        description=payload.description,
+        booked_by_user_id=user.id,
+    )
+    view = await service.get_loan(db, company=context.company, loan_id=loan.id)
+    ev_view = next(e for e in view.events if e.id == event.id)
+    return LoanActionResponse(
+        company_id=context.company.id,
+        loan=_loan_response(view),
+        event=_event_response(ev_view),
+        voucher_id=tx.id,
+        voucher_no=tx.transaction_id,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/laan/{loan_id}/renter",
+    status_code=status.HTTP_201_CREATED,
+    summary="Book standalone loan interest or fees (bank, capitalized, or accrued)",
+    openapi_extra=key_post("bokføre renter eller gebyr på et lån"),
+)
+async def book_loan_interest(
+    loan_id: int,
+    payload: BookInterestRequest,
+    user: CurrentUser,
+    context: CurrentCompany,
+    db: DbSession,
+) -> LoanActionResponse:
+    """Post standalone VAT-free interest and/or fees on a loan in ``LAAN``.
+
+    Supports three settlement modes (``settlement_mode``):
+
+    - ``bank`` (default): debits ``interest_account_number`` (default the loan's
+      interest account, e.g. ``8150`` or ``8159``) and/or ``7770`` and credits
+      ``payment_account`` (default ``1920``).
+    - ``kapitalisert``: debits interest and/or fee and credits the loan's
+      ``liability_account_number``, increasing ``remaining_principal`` with no
+      bank payment.
+    - ``paalopt``: debits ``interest_account_number`` and credits ``2960
+      Påløpte renter`` (mapped to SAF-T ``2950 Skyldige gjeldsrenter``;
+      ``fee_amount`` must be ``0.00``).
+
+    Respects closed financial years and monthly period locks. Refusals: 404
+    (``loan_not_found``, ``account_not_found``), 409 (``loan_state``,
+    ``closed_financial_year``, ``period_locked``, ``inactive_account``), 422
+    (``invalid_loan_data``, ``period_outside_books``). Requires role Medlem or
+    above and scope ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    loan, event, tx = await service.book_interest(
+        db,
+        company=context.company,
+        loan_id=loan_id,
+        event_date=payload.event_date or _today(),
+        interest_amount=payload.interest_amount,
+        fee_amount=payload.fee_amount,
+        settlement_mode=payload.settlement_mode,
+        interest_account_number=payload.interest_account_number,
         payment_account=payload.payment_account,
         description=payload.description,
         booked_by_user_id=user.id,

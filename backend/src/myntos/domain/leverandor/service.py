@@ -296,13 +296,15 @@ async def _purchase_line(
         if tax_code is not None
         else vatstatus.default_tax_code(entry_type.default_tax_code, registered)
     )
-    allowed = vatstatus.allowed_tax_codes(registered)
+    allowed = vatstatus.allowed_tax_codes_on(company, invoice_date)
     if allowed is not None and code not in allowed:
-        raise TaxCodeNotAllowedError(
-            f"selskapet var ikke mva-registrert {invoice_date.isoformat()}, så mva-kode {code} "
-            "kan ikke brukes: den gir fradrag eller krever inn mva. Bruk kode 0, så føres hele "
-            "beløpet"
+        reason = vatstatus.code_refusal_reason(company, code, invoice_date)
+        suffix = (
+            ""
+            if company.orgnr is None or code == vatstatus.OUTSIDE_VAT_ACT_CODE
+            else ". Bruk kode 0, så føres hele beløpet"
         )
+        raise TaxCodeNotAllowedError(f"{reason}{suffix}")
     basis_account = ledger_service._basis_account(
         accounts, entry_type.account_number, account_number
     )
@@ -901,6 +903,7 @@ async def register_payment(
     paid_on: date,
     amount: Decimal,
     payment_method: PaymentMethod = PaymentMethod.BANK,
+    payment_account_number: str | None = None,
     nok_paid_amount: Decimal | None = None,
     payment_exchange_rate: Decimal | None = None,
     created_by_user_id: int | None = None,
@@ -1026,6 +1029,7 @@ async def register_payment(
         exchange_rate=invoice.exchange_rate if is_foreign else None,
         description=prefix[:_DESCRIPTION_LENGTH],
         payment_method=payment_method,
+        payment_account_number=payment_account_number,
         is_credit_note=invoice.is_credit_note,
         created_by_user_id=created_by_user_id,
     )
@@ -1098,6 +1102,9 @@ async def list_supplier_invoices(
     company: Company,
     status_filter: str | None = None,
     party_id: int | None = None,
+    fra: date | None = None,
+    til: date | None = None,
+    sok: str | None = None,
     today: date | None = None,
 ) -> tuple[list[tuple[SupplierInvoice, SupplierSettlement]], PayablesSummary]:
     """List supplier invoices with derived payment state and open-payables summary."""
@@ -1142,8 +1149,22 @@ async def list_supplier_invoices(
         SupplierPaymentState.DELVIS_BETALT,
         SupplierPaymentState.FORFALT,
     }
+    needle = sok.strip().casefold() if sok and sok.strip() else None
     filtered: list[tuple[SupplierInvoice, SupplierSettlement]] = []
     for inv in all_invoices:
+        if fra is not None and inv.invoice_date < fra:
+            continue
+        if til is not None and inv.invoice_date > til:
+            continue
+        if needle is not None:
+            haystack = (
+                inv.invoice_number,
+                inv.payment_reference or "",
+                inv.party.name if inv.party is not None else "",
+                inv.description,
+            )
+            if not any(needle in value.casefold() for value in haystack):
+                continue
         st = settled[inv.id]
         if status_filter is None or status_filter == "alle":
             filtered.append((inv, st))

@@ -5,8 +5,12 @@ period, so implementations must be durable and must never overwrite or
 silently delete stored documents. Derived copies (thumbnails) are the one
 exception, and they are kept apart by key so the exception cannot reach an
 original. :meth:`DocumentStorage.delete` exists for the end of that period
-and for nothing else: its one caller is the purge of books deleted from
-Myntos whose retention has run out (myntos.domain.identity.closure). Backends: local filesystem
+and for the few stored files that are not records of the books: the purge of
+books deleted from Myntos whose retention has run out
+(myntos.domain.identity.closure), a company deleted at once because it held
+no books, a supplementary file taken off a draft invoice, and a paper a person
+deletes from the document archive (myntos.domain.dokumentarkiv). Never a
+bilag on a voucher. Backends: local filesystem
 (:mod:`myntos.storage.local`, development) and Cloudflare R2
 (:mod:`myntos.storage.r2`, production).
 """
@@ -56,7 +60,8 @@ class DocumentStorage(Protocol):
         Nothing being there already is not an error: the purge that calls this
         runs again after a failure, and a thumbnail is only made when somebody
         looked. Called by :func:`myntos.domain.identity.closure.purge_expired`
-        and nowhere else, because every other document in the archive is one
-        the law says to keep.
+        and for the files listed in this module's docstring, which are not
+        bilag: every bilag on a voucher is one the law says to keep, and
+        nothing deletes it before the purge.
         """
         ...

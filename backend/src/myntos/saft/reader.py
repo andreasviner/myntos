@@ -824,9 +824,15 @@ def _amount(element: ET.Element | None, name: str) -> Decimal:
         value = Decimal(raw)
     except InvalidOperation as error:
         raise InvalidSaftFileError(f"beløpet {raw!r} i {name} kan ikke leses") from error
-    if value != value.quantize(Decimal("0.01")):
+    if not value.is_finite() or abs(value.adjusted()) > 15:
+        raise InvalidSaftFileError(f"beløpet {raw!r} i {name} kan ikke leses")
+    try:
+        quantized = value.quantize(Decimal("0.01"))
+    except InvalidOperation as error:
+        raise InvalidSaftFileError(f"beløpet {raw!r} i {name} kan ikke leses") from error
+    if value != quantized:
         raise InvalidSaftFileError(f"beløpet {raw} i {name} har brøkdeler av et øre")
-    return value.quantize(Decimal("0.01"))
+    return quantized
 
 
 def _balance(element: ET.Element | None, when: str) -> Decimal:
@@ -1014,9 +1020,12 @@ def _decimal(raw: str | None, what: str) -> Decimal | None:
     if raw is None:
         return None
     try:
-        return Decimal(raw)
+        value = Decimal(raw)
     except InvalidOperation as error:
         raise InvalidSaftFileError(f"{what} i filen, {raw!r}, er ikke et tall") from error
+    if not value.is_finite() or abs(value.adjusted()) > 15:
+        raise InvalidSaftFileError(f"{what} i filen, {raw!r}, er ikke et tall")
+    return value
 
 
 def _tax(element: ET.Element, side_is_debit: bool) -> SourceTax:

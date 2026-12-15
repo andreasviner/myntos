@@ -254,6 +254,7 @@ export interface User {
   full_name: string;
   email_verified: boolean;
   preferred_language?: 'nb' | 'en';
+  hide_agent_invite_warning?: boolean;
 }
 
 export interface Session {
@@ -667,6 +668,7 @@ export const api = {
     full_name: string;
     password: string;
     organization_name: string;
+    invitation_token?: string;
     preferred_language?: AppLanguage;
   }) =>
     json<Session>(
@@ -677,10 +679,14 @@ export const api = {
         : payload,
     ),
   logout: () => request<void>('/api/v1/auth/logout', { method: 'POST' }),
-  updateAccountPreferences: (preferred_language: AppLanguage) =>
-    json<{ preferred_language: AppLanguage }>('/api/v1/account/preferences', 'PATCH', {
-      preferred_language,
-    }),
+  updateAccountPreferences: (
+    payload: AppLanguage | { preferred_language?: AppLanguage; hide_agent_invite_warning?: boolean },
+  ) =>
+    json<{ preferred_language: AppLanguage; hide_agent_invite_warning: boolean }>(
+      '/api/v1/account/preferences',
+      'PATCH',
+      typeof payload === 'string' ? { preferred_language: payload } : payload,
+    ),
   lookupInvitation: (token: string) =>
     json<InvitationLookup>('/api/v1/auth/invitations/lookup', 'POST', { token }),
   acceptInvitation: (token: string) =>
@@ -688,7 +694,7 @@ export const api = {
   providerStartUrl: (provider: string, redirectTo: string, intent: 'login' | 'signup' = 'login') => {
     const qs = new URLSearchParams({ redirect_to: redirectTo });
     if (intent !== 'login') qs.set('intent', intent);
-    if (isEnglish()) qs.set('lang', 'en');
+    qs.set('lang', currentLanguage());
     return `${API_BASE_URL}/api/v1/auth/${encodeURIComponent(provider)}/start?${qs.toString()}`;
   },
 
@@ -1092,6 +1098,12 @@ export const sendFeedback = (fields: {
   text: string;
   page: string | null;
   contact_email?: string | null;
-}): Promise<FeedbackSent> => json<FeedbackSent>('/api/v1/tilbakemeldinger', 'POST', fields);
+}): Promise<FeedbackSent> =>
+  request<FeedbackSent>('/api/v1/tilbakemeldinger', {
+    method: 'POST',
+    credentials: 'omit',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(fields),
+  });
 
 registerAccountLanguageSync((lang) => api.updateAccountPreferences(lang));

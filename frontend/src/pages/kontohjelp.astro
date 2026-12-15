@@ -541,7 +541,7 @@ const accountClasses = [
     taxDeductibleLabel,
   } from '../lib/kontohjelp';
   import { createLoaderElement } from '../lib/mascot';
-  import { canInCompany, loadSession } from '../lib/session';
+  import { canInCompany, loadSession, safeNext } from '../lib/session';
 
   type TabId = 'scenario' | 'konto' | 'ordbok';
 
@@ -780,7 +780,7 @@ const accountClasses = [
 
     const link = document.createElement('a');
     link.className = 'hjelp-kort-lenke';
-    link.href = scenario.app_path;
+    link.href = safeNext(scenario.app_path);
     link.textContent = `${appPathLabel(scenario.app_path)} →`;
 
     foot.append(ref, link);
@@ -928,7 +928,7 @@ const accountClasses = [
 
       const link = document.createElement('a');
       link.className = 'hjelp-kort-lenke';
-      link.href = term.related_path;
+      link.href = safeNext(term.related_path);
       link.textContent = `${appPathLabel(term.related_path)} →`;
 
       card.append(h3, def, ex, link);
@@ -1022,12 +1022,13 @@ const accountClasses = [
       row.className = 'kh-instant-article-pills';
       for (const art of matchedArticles) {
         const a = document.createElement('a');
+        const safeArticleUrl = safeNext(art.url);
         a.className = 'kh-article-chip';
-        a.href = art.url;
+        a.href = safeArticleUrl;
         a.textContent = `${art.title} →`;
         a.addEventListener('click', (event) => {
           event.preventDefault();
-          void openHelpArticle(art.url, art.title);
+          void openHelpArticle(safeArticleUrl, art.title);
         });
         row.append(a);
       }
@@ -1438,9 +1439,10 @@ const accountClasses = [
   }
 
   async function openHelpArticle(url: string, fallbackTitle: string): Promise<void> {
+    const safeUrl = safeNext(url);
     show(articleReader, true);
     articleTitleEl.textContent = fallbackTitle;
-    articleRawLink.href = url;
+    articleRawLink.href = safeUrl;
     articleBodyEl.replaceChildren(
       createLoaderElement({
         variant: 'inline',
@@ -1452,7 +1454,7 @@ const accountClasses = [
     articleReader.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     try {
-      const res = await fetch(url, { credentials: 'same-origin' });
+      const res = await fetch(safeUrl, { credentials: 'same-origin' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const raw = await res.text();
       const parsed = parseHelpFrontmatter(raw);

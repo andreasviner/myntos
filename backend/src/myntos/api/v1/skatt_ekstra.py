@@ -21,6 +21,7 @@ from myntos.api.deps import (
     DbSession,
     Storage,
     key_post,
+    key_send,
     key_write,
 )
 from myntos.api.files import file_response
@@ -120,6 +121,53 @@ class CustomsImportResponse(BaseModel):
     rows: list[CustomsImportRowResponse]
 
 
+class AltinnCustomsStatusResponse(BaseModel):
+    company_id: int
+    available: bool
+    status: str
+    status_message: str
+    resource_id: str
+    altinn_inbox_url: str
+
+
+class PullCustomsFromAltinnRequest(BaseModel):
+    year: int | None = Field(default=None, ge=2000, le=2100)
+    from_date: date | None = None
+    to_date: date | None = None
+    default_mva_code: str = Field(default="81", min_length=2, max_length=8)
+    dry_run: bool = True
+
+
+class AltinnCorrespondenceSummaryResponse(BaseModel):
+    correspondence_id: str
+    published_at: datetime | None
+    title: str
+    attachment_names: list[str]
+    imported_count: int
+    skipped_count: int
+    error_count: int
+    note: str | None = None
+
+
+class AltinnCustomsPullResponse(BaseModel):
+    company_id: int
+    available: bool
+    status: str
+    status_message: str
+    dry_run: bool
+    from_date: date
+    to_date: date
+    correspondences_found: int
+    correspondences_checked: int
+    correspondences: list[AltinnCorrespondenceSummaryResponse]
+    total_rows: int
+    imported_count: int
+    skipped_count: int
+    error_count: int
+    rows: list[CustomsImportRowResponse]
+    altinn_inbox_url: str
+
+
 def _customs_response(row: CustomsDeclaration) -> CustomsDeclarationResponse:
     return CustomsDeclarationResponse(
         company_id=row.company_id,
@@ -206,8 +254,8 @@ async def create_customs_declaration(
 
 @router.post(
     "/companies/{company_id}/utvidet/toll/importer",
-    summary="Import customs declarations from Tolletaten XML or CSV",
-    openapi_extra=key_write("importere tolldeklarasjoner fra XML eller CSV"),
+    summary="Import customs declarations from Tolletaten XML, CSV, or ZIP",
+    openapi_extra=key_write("importere tolldeklarasjoner fra XML, CSV eller ZIP"),
 )
 async def import_customs_declarations(
     file: Annotated[UploadFile, File(...)],
@@ -217,11 +265,13 @@ async def import_customs_declarations(
     default_mva_code: Annotated[str, Query(max_length=8)] = "81",
     dry_run: Annotated[bool, Query()] = False,
 ) -> CustomsImportResponse:
-    """Import customs declarations from Tolletaten XML (Deklarasjonsoversikt) or CSV.
+    """Import customs declarations from Tolletaten XML (Deklarasjonsoversikt), CSV, or ZIP.
 
     Supports UTF-8 BOM and Windows-1252 CSV files with ``;`` or ``,`` delimiters,
-    as well as Tolletaten XML exports (rejecting DOCTYPE/ENTITY declarations).
-    Pass ``dry_run=true`` to preview parsed rows and duplicate detection without
+    Tolletaten XML exports (rejecting DOCTYPE/ENTITY declarations), and ZIP
+    archives containing XML/CSV files (rejecting encrypted, nested, or traversal
+    entries). Export declarations (utførsel) are automatically skipped. Pass
+    ``dry_run=true`` to preview parsed rows and duplicate detection without
     storing anything. Imported rows start in status ``registrert`` and can be
     booked individually into the ledger afterwards.
 
@@ -308,6 +358,136 @@ async def book_customs_declaration(
         declaration=_customs_response(decl),
         voucher_id=tx.id,
         voucher_no=tx.transaction_id,
+    )
+
+
+@router.get(
+    "/companies/{company_id}/utvidet/toll/altinn-status",
+    summary="Check Altinn status for Tolletaten TVINN customs pull",
+    openapi_extra=KEY_READ,
+)
+async def get_customs_altinn_status(
+    context: CurrentCompany,
+    db: DbSession,
+) -> AltinnCustomsStatusResponse:
+    """Check whether live Tolletaten TVINN Deklarasjonsoversikt pull is ready via Altinn.
+
+    Purely read-only database and configuration check (makes no outbound network
+    calls). Norwegian VAT-registered importers receive monthly TVINN customs
+    declaration overviews (``deklarasjonsoversikt-altinn3``) from Tolletaten in
+    Altinn 3 for self-assessing import VAT (``innførselsmva``, codes 81-85).
+
+    Returns ``available=true`` and ``status="klar"`` when this deployment has
+    Maskinporten and Altinn vendor config and the company holds an approved
+    Altinn 3 systembruker covering ``deklarasjonsoversikt-altinn3``. Otherwise
+    returns ``available=false`` with ``status`` in ``mangler_orgnr``,
+    ``ikke_konfigurert``, ``mangler_systembruker``, or ``mangler_ressurs`` and a
+    Bokmål explanation.
+
+    Refusals: 403 ``permission_denied`` without ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    st = await toll.get_altinn_toll_status(db, company=context.company)
+    return AltinnCustomsStatusResponse(
+        company_id=context.company.id,
+        available=st.available,
+        status=st.status,
+        status_message=st.status_message,
+        resource_id=st.resource_id,
+        altinn_inbox_url=st.altinn_inbox_url,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/utvidet/toll/hent-fra-altinn",
+    summary="Pull Tolletaten TVINN customs declarations from Altinn",
+    openapi_extra=key_send("hente tolldeklarasjoner (TVINN) fra Altinn og Tolletaten"),
+)
+async def pull_customs_from_altinn(
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    payload: PullCustomsFromAltinnRequest | None = None,
+) -> AltinnCustomsPullResponse:
+    """Pull Tolletaten TVINN Deklarasjonsoversikt from Altinn 3 Correspondence API.
+
+    Fetches published Tolletaten customs declaration overviews (Altinn resource
+    ``deklarasjonsoversikt-altinn3``) for the company's organisation number
+    using its approved Altinn 3 systembruker, parses XML/CSV/ZIP attachments,
+    skips export declarations (``utførsel``) and already-registered declaration
+    numbers, and notes PDF-only correspondences cleanly.
+
+    Pass ``dry_run=true`` (the default) to preview declarations without writing
+    to the database. When ``dry_run=false``, new import declarations are stored
+    in status ``registrert`` and are never auto-booked into the general ledger;
+    call ``POST …/utvidet/toll/{declaration_id}/bokfor`` to post import VAT
+    vouchers (codes 81-85).
+
+    If the deployment is unconfigured or the company lacks an approved
+    systembruker with ``deklarasjonsoversikt-altinn3``, responds 200 with
+    ``available=false`` and an explanatory ``status`` instead of failing.
+
+    Refusals: 202 ``approval_pending`` when called with an AI agent key (outbound
+    Altinn request via ``key_send`` always waits for human approval on
+    ``/godkjenning/``); 403 ``permission_denied`` / ``missing_scope`` without
+    ``ledger:write`` or ``post`` scope; 422 ``invalid_customs_declaration`` for
+    invalid ``default_mva_code`` (must be 81-85) or invalid/too-wide date range
+    (max 366 days); 502 ``customs_altinn_remote`` if Maskinporten or Altinn
+    Correspondence API fails. Requires ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    body = payload or PullCustomsFromAltinnRequest()
+    result = await toll.pull_declarations_from_altinn(
+        db,
+        company=context.company,
+        year=body.year,
+        from_date=body.from_date,
+        to_date=body.to_date,
+        default_mva_code=body.default_mva_code,
+        dry_run=body.dry_run,
+        created_by_user_id=user.id,
+    )
+    return AltinnCustomsPullResponse(
+        company_id=context.company.id,
+        available=result.available,
+        status=result.status,
+        status_message=result.status_message,
+        dry_run=result.dry_run,
+        from_date=result.from_date,
+        to_date=result.to_date,
+        correspondences_found=result.correspondences_found,
+        correspondences_checked=result.correspondences_checked,
+        correspondences=[
+            AltinnCorrespondenceSummaryResponse(
+                correspondence_id=c.correspondence_id,
+                published_at=as_utc(c.published_at) if c.published_at is not None else None,
+                title=c.title,
+                attachment_names=list(c.attachment_names),
+                imported_count=c.imported_count,
+                skipped_count=c.skipped_count,
+                error_count=c.error_count,
+                note=c.note,
+            )
+            for c in result.correspondences
+        ],
+        total_rows=result.total_rows,
+        imported_count=result.imported_count,
+        skipped_count=result.skipped_count,
+        error_count=result.error_count,
+        rows=[
+            CustomsImportRowResponse(
+                row_number=r.row_number,
+                declaration_number=r.declaration_number,
+                status=r.status,
+                message=r.message,
+                declaration_id=r.declaration_id,
+                mva_code=r.mva_code,
+                customs_value_nok=r.customs_value_nok,
+                vat_amount_nok=r.vat_amount_nok,
+            )
+            for r in result.rows
+        ],
+        altinn_inbox_url=result.altinn_inbox_url,
     )
 
 
@@ -1634,16 +1814,19 @@ async def import_bilag_zip(
     software: Annotated[str | None, Query(max_length=120)] = None,
     dry_run: Annotated[bool, Query()] = False,
 ) -> BilagZipImportResponse:
-    """Unpack a generic ZIP archive of PDFs/images and match them to posted vouchers.
+    """Unpack a generic ZIP archive of PDFs, images, and EHF XML and match to posted vouchers.
 
-    Designed for bilag exports from Fiken, PowerOffice Go, Conta, Visma
-    eAccounting, Tripletex (including ``Bilag-240-2026.pdf`` and date-split
-    vouchers), DNB, SpareBank 1, and Uni Economy. Inspects real file magic
-    bytes (PDF, PNG, JPEG, WebP, GIF, HEIC), attaches matched documents to
-    their posted vouchers in the append-only bilag archive, and stores
-    unmatched documents safely in the company's append-only imported document
-    archive so nothing is lost or mis-attached. Pass ``dry_run=true`` to
-    inspect matches first.
+    Designed for bilag exports from Fiken (including ``bilag/<year>/<nr>-...``
+    paths and ``ehf/inn/*.xml``), PowerOffice Go, Conta, Visma eAccounting,
+    Tripletex (including ``Bilag-240-2026.pdf`` and date-split vouchers), DNB,
+    SpareBank 1, and Uni Economy. Inspects real file magic bytes (PDF, PNG,
+    JPEG, WebP, GIF, HEIC, plus DTD-safe EHF/UBL XML), strips calendar dates so
+    dates are never misread as voucher numbers, attaches matched PDFs/images to
+    their posted vouchers in the append-only bilag archive (even if the same
+    bytes were already archived without a voucher link during SAF-T import),
+    and stores unmatched files and original EHF XML documents safely in the
+    company's append-only imported document archive so nothing is lost or
+    mis-attached. Pass ``dry_run=true`` to inspect matches first.
 
     Refusals: 422 ``invalid_migration_data`` for invalid ZIP archives or safety
     limit breaches. Requires ``ledger:write``.

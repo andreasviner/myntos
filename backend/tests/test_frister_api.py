@@ -1002,3 +1002,167 @@ def test_payroll_and_amelding_deadlines_appear_only_for_employers(
     assert summary["recipient"] == "ansatte"
     assert summary["files_from_myntos"] is True
     get_settings.cache_clear()
+
+
+def test_amelding_deadlines_honor_a07_and_annet_program_and_do_not_nag_pre_myntos_months(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Migrated employers must not get false overdue A-melding rows for pre-Myntos/A07 months."""
+    from decimal import Decimal
+
+    from cryptography.fernet import Fernet
+
+    from myntos.amelding import service as amelding_service
+    from myntos.amelding.models import AmeldingReconciliation
+    from myntos.api.v1.saft_innlesing import get_import_sessions
+    from myntos.core.clock import utc_now
+    from myntos.core.config import get_settings
+
+    monkeypatch.setenv("PAYROLL_PII_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    get_settings.cache_clear()
+    monkeypatch.setattr(frister_api, "_today", lambda: date(2026, 4, 10))
+    monkeypatch.setattr(amelding_service, "oslo_today", lambda: date(2026, 4, 10))
+
+    company = books(client, form="AS", vat_registered=False, first_year=2025)
+    company_id = int(company["id"])
+
+    # Historical employment starting Nov 2025 (e.g. bootstrapped from A07), with NO posted
+    # Myntos payroll runs yet -> zero false overdue A-melding rows for Nov 2025..Mar 2026!
+    emp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/ansatte",
+        json={"full_name": "Kari Migrert", "fnr": "26829398612"},
+    )
+    assert emp.status_code == 201, emp.text
+    emp_id = int(emp.json()["id"])
+    assert (
+        write(
+            client,
+            "PUT",
+            f"/api/v1/companies/{company_id}/lonn/ansatte/{emp_id}/skattekort",
+            json={"skattekort_type": "prosentkort", "year": 2026, "prosent": "30.00"},
+        ).status_code
+        == 200
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{company_id}/lonn/ansatte/{emp_id}/arbeidsforhold",
+            json={"start_date": "2025-11-01", "monthly_salary": "50000.00"},
+        ).status_code
+        == 201
+    )
+
+    initial_rows = client.get(f"/api/v1/companies/{company_id}/frister").json()["frister"]
+    overdue_initial = [
+        (r["year"], r["termin"])
+        for r in initial_rows
+        if r["kind"] == "a_melding" and r["is_overdue"]
+    ]
+    assert overdue_initial == []
+
+    # Open 2026 and post Myntos payroll runs for Jan, Feb, and Mar 2026 -> all 3 are overdue.
+    for mo in (1, 2, 3):
+        run = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{company_id}/lonn/kjoringer",
+            json={"year": 2026, "month": mo, "payday": f"2026-{mo:02d}-25"},
+        )
+        assert run.status_code == 201, run.text
+        assert (
+            write(
+                client,
+                "POST",
+                f"/api/v1/companies/{company_id}/lonn/kjoringer/{run.json()['id']}/bokfor",
+            ).status_code
+            == 200
+        )
+
+    with_runs = client.get(f"/api/v1/companies/{company_id}/frister").json()["frister"]
+    assert [
+        (r["year"], r["termin"]) for r in with_runs if r["kind"] == "a_melding" and r["is_overdue"]
+    ] == [(2026, 1), (2026, 2), (2026, 3)]
+
+    # An existing stored A07 reconciliation snapshot confirming 2026-01 clears January immediately.
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    portal = client.portal
+    assert portal is not None
+
+    async def insert_a07_rec() -> None:
+        async with sessions() as db:
+            db.add(
+                AmeldingReconciliation(
+                    company_id=company_id,
+                    year=2026,
+                    month_from=1,
+                    month_to=1,
+                    a07_reference="a07-existing-1",
+                    a07_gross=Decimal("50000.00"),
+                    a07_forskuddstrekk=Decimal("15000.00"),
+                    a07_aga=Decimal("7191.00"),
+                    a07_aga_basis=Decimal("51000.00"),
+                    ledger_5000=Decimal("50000.00"),
+                    ledger_2600=Decimal("15000.00"),
+                    ledger_2770=Decimal("7191.00"),
+                    diff_gross=Decimal("0.00"),
+                    diff_forskuddstrekk=Decimal("0.00"),
+                    diff_aga=Decimal("0.00"),
+                    is_balanced=True,
+                    details={"maaneder": [{"periode": "2026-01"}]},
+                    created_at=utc_now(),
+                )
+            )
+            await db.commit()
+
+    portal.call(insert_a07_rec)
+
+    after_a07 = client.get(f"/api/v1/companies/{company_id}/frister").json()["frister"]
+    assert [
+        (r["year"], r["termin"]) for r in after_a07 if r["kind"] == "a_melding" and r["is_overdue"]
+    ] == [(2026, 2), (2026, 3)]
+
+    # Marking 2026-02 as filed from another program clears February, leaving only March overdue.
+    mark_feb = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/amelding/annet-program",
+        json={"year": 2026, "month": 2, "filed_on": "2026-03-05"},
+    )
+    assert mark_feb.status_code == 201, mark_feb.text
+    feb_id = int(mark_feb.json()["id"])
+
+    after_feb = client.get(f"/api/v1/companies/{company_id}/frister").json()["frister"]
+    assert [
+        (r["year"], r["termin"]) for r in after_feb if r["kind"] == "a_melding" and r["is_overdue"]
+    ] == [(2026, 3)]
+
+    # Withdrawing February makes it overdue again.
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{company_id}/amelding/innsendinger/{feb_id}/angre",
+        ).status_code
+        == 200
+    )
+    after_undo = client.get(f"/api/v1/companies/{company_id}/frister").json()["frister"]
+    assert [
+        (r["year"], r["termin"]) for r in after_undo if r["kind"] == "a_melding" and r["is_overdue"]
+    ] == [(2026, 2), (2026, 3)]
+
+    # Marking 2026-03 as filed from another program clears March AND supersedes older unclosed Feb.
+    mark_mar = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/amelding/annet-program",
+        json={"year": 2026, "month": 3, "filed_on": "2026-04-07"},
+    )
+    assert mark_mar.status_code == 201, mark_mar.text
+    after_mar = client.get(f"/api/v1/companies/{company_id}/frister").json()["frister"]
+    assert [
+        (r["year"], r["termin"]) for r in after_mar if r["kind"] == "a_melding" and r["is_overdue"]
+    ] == []
+    get_settings.cache_clear()

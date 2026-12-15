@@ -76,6 +76,13 @@ the run with a written reason and creating a new run.
     Skatteetaten (`7694 05 24802`) at latest the **next Norwegian business day
     after payday** using the KID from «A-melding». Never tag the Skatteetaten
     transfer with «Lønn» or «SALARY» in nettbanken, or the bank strips the KID.
+    To book those bank payouts in the ledger, click «Før betalinger» (or
+    «Vis betalinger» once settled) on the posted run card to open «Før
+    lønnsbetalinger», where net salary (`2930`), forskuddstrekk (`2600`), and
+    employer's NIC / AGA (`2770`) are shown with their live open account
+    balances and can be approved and recorded one by one with «Godkjenn og før».
+    Items already cleared via Excel import, bank reconciliation, or manual
+    entries appear as «Betalt» so they are not booked twice.
 11. To correct a posted payroll run, click «Reverser lønnskjøring», enter a
     written reason under «Skriftlig begrunnelse (lagres på motbilaget, minst 5
     tegn)», and click «Bekreft reversering». Any linked travel claims are

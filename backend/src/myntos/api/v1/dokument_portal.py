@@ -212,7 +212,9 @@ class EeaEmailStatusResponse(BaseModel):
 class SendDocumentEmailRequest(BaseModel):
     document_kind: Literal["faktura", "tilbud", "purring"]
     document_ref_id: int = Field(gt=0)
-    recipient_email: str = Field(min_length=3, max_length=255)
+    # Validated in domain/core/doc_mail.py so short/invalid input returns a
+    # localized 422 domain refusal rather than a raw Pydantic min_length 422.
+    recipient_email: str = Field(max_length=255)
     subject: str | None = Field(default=None, max_length=255)
     message: str | None = Field(default=None, max_length=4000)
     include_share_link: bool = True

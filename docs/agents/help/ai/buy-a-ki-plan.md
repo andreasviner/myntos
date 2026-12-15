@@ -15,41 +15,47 @@ and with no limit, «Medium» and «Smart» (available on every KI plan), and
 Monday at 00:00 Norwegian time, billed monthly by invoice with no lock-in
 period.
 
-| Plan | A month, excl. VAT | With 25 % VAT | Weekly quota | Monthly EHF fair-use cap | Includes «Ultra» |
-| --- | --- | --- | --- | --- | --- |
-| *(No plan / Free)* | 0 kr | 0 kr | «Lite» unlimited | 100 EHF / mo | No |
-| «KI Start» | 49 kr | 61,25 kr | Standard ukekvote | 500 EHF / mo | No |
-| «KI Pluss» | 149 kr | 186,25 kr | 5× ukekvote | 1 500 EHF / mo | No |
-| «KI Pro» | 399 kr | 498,75 kr | 15× ukekvote | 5 000 EHF / mo | Yes |
-| «KI Ekspert» | 1 999 kr | 2 498,75 kr | 80× ukekvote | 20 000 EHF / mo | Yes |
+| Plan | A month, excl. VAT | With 25 % VAT | Weekly quota | Includes «Ultra» |
+| --- | --- | --- | --- | --- |
+| *(No plan / Free)* | 0 kr | 0 kr | «Lite» unlimited | No |
+| «KI Start» | 49 kr | 61,25 kr | Standard ukekvote | No |
+| «KI Pluss» | 149 kr | 186,25 kr | 5× ukekvote | No |
+| «KI Pro» | 399 kr | 498,75 kr | 15× ukekvote | Yes |
+| «KI Ekspert» | 1 999 kr | 2 498,75 kr | 80× ukekvote | Yes |
 
 The accounting program itself stays free with full functionality and
-compatibility whether or not the company has a plan, and so does «Lite». KI
-plans upgrade the AI models with a focus on privacy and secure AI in Norway and
-the EU/EEA, and no features are locked behind a plan. The weekly quota reflects
-ongoing running costs Myntos incurs for the company, mainly paid AI usage, while
-other direct integration factors such as bank integrations and Peppol/EHF may
-also contribute. «Ultra» is included only on **KI Pro** and **KI Ekspert**
-because closed-weights frontier models cost significantly more per request to
-run than open models. Companies that want stronger models without a Myntos KI
-plan can also self-host their own OpenAI-compatible models at 0 kr
-(`/ki/selvhosting/` and `/utvikler/#ki-backend`).
+compatibility whether or not the company has a plan, and so do «Lite» and
+Peppol EHF sending and receiving (100 % free, with no paid EHF tier or EHF
+limit). KI plans upgrade the AI models with a focus on privacy and secure AI in
+Norway and the EU/EEA and unlock live Open Banking / PSD2 bank integration, and
+no core accounting features are locked behind a plan. The weekly quota reflects
+ongoing running costs Myntos incurs for the company, mainly paid AI usage and
+direct PSD2 bank integration. «Ultra» is included only on **KI Pro** and
+**KI Ekspert** because closed-weights frontier models cost significantly more
+per request to run than open models. Companies that want stronger models
+without a Myntos KI plan can also self-host their own OpenAI-compatible models
+at 0 kr (`/ki/selvhosting/` and `/utvikler/#ki-backend`).
 
 ## They might ask
 
+- «Hva koster Myntos?»
+- «Priser på Myntos?»
+- «Er Myntos gratis?»
 - «Hva koster KI-planene?»
 - «Hvordan får jeg «Smart»?»
 - «Hvordan fungerer ukekvoten?»
 - «Hvordan faktureres KI-planen?»
 - «Hvordan avslutter jeg KI-abonnementet?»
 - «Hvor finner jeg fakturaene for KI-planen?»
+- "What does Myntos cost?"
+- "How much are the AI plans in Myntos?"
 
 ## Before they start
 
 - The role «Eier» in the company. Only an owner can activate, switch, or cancel
   a plan; other roles can read the status, weekly usage, and invoices.
 - KI switched on for the company under «Innstillinger for selskapet» →
-  «KI i Myntos» (`https://myntos.no/organisasjon/#ki`)
+  «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`)
   ([Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)).
 
 ## Steps
@@ -106,12 +112,19 @@ plan can also self-host their own OpenAI-compatible models at 0 kr
   the lower price from the next billing date without refunding the started
   period.
 - The weekly quota mainly covers paid KI usage («Medium», «Smart», and «Ultra» on
-  KI Pro and KI Ekspert) and may also include other direct running costs Myntos
-  incurs for the company, such as external bank integrations and EHF over Peppol.
+  KI Pro and KI Ekspert) and direct PSD2 bank integration.
   «Lite», reading a picture with «Legg ved bilde», and background voucher
-  tagging on «Analyse» never count against the quota.
-- Full terms are on «Vilkår» (`https://myntos.no/vilkar/#ki-planer`) and
-  privacy details on «Personvern» (`https://myntos.no/personvern/#ki-planer`).
+  tagging on «Analyse» never count against the quota. EHF over Peppol is 100 %
+  free with no paid limit.
+- Outgoing bank payments via direct PSD2 bank integration (which requires an
+  active paid KI plan, not the free tier) cost `2,50 kr` per domestic payment,
+  `5,00 kr` per domestic payroll payment, and `0 kr` for international payments
+  (excl. VAT), invoiced monthly once accrued fees reach `100 kr` excl. VAT.
+  Aborted or declined payments cost `0 kr`, and manual file-based bank
+  reconciliation (`camt.053`, CSV, OCR/`camt.054`, `pain.001`) is `0 kr`.
+- Full pricing overview is on «Priser» (`https://myntos.no/priser/`), terms are
+  on «Vilkår» (`https://myntos.no/vilkar/#ki-planer`), and privacy details on
+  «Personvern» (`https://myntos.no/personvern/#ki-planer`).
 - An AI assistant connected with a key can inspect the plan, weekly usage, and
   download KI invoices, but can never activate, switch, or cancel a plan.
 

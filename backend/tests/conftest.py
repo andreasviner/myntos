@@ -43,6 +43,7 @@ from myntos.aarsregnskap import models as aarsregnskap_models  # noqa: F401  (re
 from myntos.aksjonaer import models as aksjonaer_models  # noqa: F401  (registers tables)
 from myntos.amelding import models as amelding_models  # noqa: F401  (registers tables)
 from myntos.api.deps import (
+    KEY_PSD2_EXTENSION,
     KEY_SCOPE_EXTENSION,
     KEY_SEND_EXTENSION,
     get_document_storage,
@@ -90,6 +91,9 @@ from myntos.domain.crm import models as crm_models  # noqa: F401  (registers tab
 from myntos.domain.data_sharing import (
     models as data_sharing_models,  # noqa: F401  (registers tables)
 )
+from myntos.domain.dokumentarkiv import (
+    models as dokumentarkiv_models,  # noqa: F401  (registers tables)
+)
 from myntos.domain.faktura import logo as faktura_logo
 from myntos.domain.faktura import models as faktura_models  # noqa: F401  (registers tables)
 from myntos.domain.faktura import (
@@ -113,6 +117,9 @@ from myntos.domain.lonn import models as lonn_models  # noqa: F401  (registers t
 from myntos.domain.mottak import autopost_models  # noqa: F401  (registers tables)
 from myntos.domain.mottak import models as mottak_models  # noqa: F401  (registers tables)
 from myntos.domain.mva import models as mva_models  # noqa: F401  (registers tables)
+from myntos.domain.notifications import (
+    models as notifications_models,  # noqa: F401  (registers tables)
+)
 from myntos.domain.parter import warnings as parter_warnings
 from myntos.domain.peppol import models as peppol_models  # noqa: F401  (registers tables)
 from myntos.domain.periodisering import (
@@ -135,7 +142,7 @@ from myntos.domain.verdipapirer import (
     models as verdipapirer_models,  # noqa: F401  (registers tables)
 )
 from myntos.domain.webhooks import models as webhooks_models  # noqa: F401  (registers tables)
-from myntos.integrations import ademico, brreg, norgesbank, peppol_smp, peppol_sync
+from myntos.integrations import ademico, brreg, norgesbank, peppol_smp, peppol_sync, ztl
 from myntos.integrations.altinn import tokens as altinn_tokens
 from myntos.main import create_app
 from myntos.saft import models as saft_models  # noqa: F401  (registers tables)
@@ -258,9 +265,41 @@ def test_settings() -> Iterator[None]:
     patcher.setenv("INVITATION_UNVERIFIED_MAX_PER_HOUR", "0")
     for name in ("ADEMICO_OAUTH2_TOKEN_URL", "ADEMICO_OAUTH2_SCOPE"):
         patcher.delenv(name, raising=False)
-    # Never start the background Ademico, KI billing, or status check loops inside unrelated tests.
+    # Never start background Ademico, ZTL, KI billing, notification, or status check loops
+    # inside unrelated tests.
     patcher.setenv("PEPPOL_SWEEP_INTERVAL_SECONDS", "0")
+    patcher.setenv("ZTL_SWEEP_INTERVAL_SECONDS", "0")
+    patcher.setenv("NOTIFICATION_SWEEP_INTERVAL_SECONDS", "0")
     patcher.setenv("STATUS_CHECK_INTERVAL_SECONDS", "0")
+    patcher.setenv("PUSH_EXPO_ENABLED", "false")
+    for name in (
+        "EXPO_ACCESS_TOKEN",
+        "APNS_KEY_ID",
+        "APNS_TEAM_ID",
+        "APNS_BUNDLE_ID",
+        "APNS_PRIVATE_KEY_PATH",
+        "APNS_PRIVATE_KEY",
+    ):
+        patcher.setenv(name, "")
+    for name in (
+        "ZTL_PARTNER_ID",
+        "ZTL_CLIENT_ID",
+        "ZTL_CLIENT_SECRET",
+        "ZTL_SECRET",
+        "ZTL_SECRET_KEY_ID",
+        "ZTL_TEST_PARTNER_ID",
+        "ZTL_TEST_CLIENT_ID",
+        "ZTL_TEST_SECRET",
+        "ZTL_TEST_SECRET_KEY_ID",
+        "ZTL_API_BASE_URL",
+        "ZTL_OIDC_BASE_URL",
+        "ZTL_OAUTH_SCOPE",
+        "ZTL_WEBHOOK_SIGNING_SECRET",
+        "ZTL_WEBHOOK_BEARER_TOKEN",
+    ):
+        patcher.setenv(name, "")
+    for name in ("ZTL_ENVIRONMENT", "ZTL_REQUIRE_PAID_PLAN"):
+        patcher.delenv(name, raising=False)
     patcher.setenv("KI_BILLING_COMPANY_ID", "")
     patcher.setenv("KI_BILLING_INTERVAL_SECONDS", "0")
     # And no payment provider: KI plans are not on sale unless a test says so,
@@ -343,6 +382,7 @@ def fresh_key_counters() -> Iterator[None]:
     norgesbank._CACHE.clear()
     altinn_tokens.reset_machine_tokens()
     peppol_sync.reset_sync_throttle()
+    ztl.ZTL_CLIENT.clear_caches()
     oidc_providers.reset_clients()
     idporten_client.reset_client()
     maskinporten_client.reset_provider()
@@ -362,6 +402,7 @@ def fresh_key_counters() -> Iterator[None]:
     norgesbank._CACHE.clear()
     altinn_tokens.reset_machine_tokens()
     peppol_sync.reset_sync_throttle()
+    ztl.ZTL_CLIENT.clear_caches()
     oidc_providers.reset_clients()
     idporten_client.reset_client()
     maskinporten_client.reset_provider()
@@ -738,6 +779,22 @@ def is_send(method: str, path: str) -> bool:
     return (method, path) in _declared_sends()
 
 
+@functools.cache
+def _declared_psd2() -> frozenset[tuple[str, str]]:
+    schema = app_openapi_schema()
+    return frozenset(
+        (method.upper(), path)
+        for path, operations in schema["paths"].items()
+        for method, operation in operations.items()
+        if operation.get(KEY_PSD2_EXTENSION) is True
+    )
+
+
+def is_psd2(method: str, path: str) -> bool:
+    """Whether a key's request to the route waits on /godkjenning/ until PSD2 access is enabled."""
+    return (method, path) in _declared_psd2()
+
+
 def assert_key_refused(response: Any, method: str, path: str) -> None:
     """What a key is answered on a route it must not reach (rule 9).
 
@@ -764,12 +821,15 @@ def connection_key(
     scopes: tuple[str, ...] = ALL_SCOPES,
     approval_scopes: tuple[str, ...] = (),
     name: str = "Testagent",
+    psd2_read_allowed: bool = False,
 ) -> str:
     """Switch keys on for a company, as whoever is signed in, and make one.
 
     Returns the connection key the Tilgang page would show. The person signed
     in needs ``member:manage`` for the switch, which every company's creator
-    has; tests about who may switch it do so themselves.
+    has; tests about who may switch it do so themselves. Pass
+    ``psd2_read_allowed=True`` when a test explicitly exercises direct agent
+    calls to Open Banking / PSD2 routes (off by default on every new key).
     """
     switched = write(
         client, "PUT", f"/api/v1/companies/{company_id}/agent-access", json={"enabled": True}
@@ -782,6 +842,15 @@ def connection_key(
         json={"name": name, "scopes": list(scopes), "approval_scopes": list(approval_scopes)},
     )
     assert made.status_code == 201, made.text
+    if psd2_read_allowed:
+        key_id = int(made.json()["key"]["id"])
+        enabled = write(
+            client,
+            "PUT",
+            f"/api/v1/companies/{company_id}/agent-keys/{key_id}/psd2",
+            json={"allowed": True},
+        )
+        assert enabled.status_code == 200, enabled.text
     key: str = made.json()["connection_key"]
     return key
 
@@ -802,6 +871,7 @@ def agent_header(
     *,
     scopes: tuple[str, ...] = ALL_SCOPES,
     approval_scopes: tuple[str, ...] = (),
+    psd2_read_allowed: bool = False,
 ) -> dict[str, str]:
     """An ``Authorization`` header for a fresh key on ``company_id``.
 
@@ -812,7 +882,13 @@ def agent_header(
     """
     tokens = agent_tokens(
         client,
-        connection_key(client, company_id, scopes=scopes, approval_scopes=approval_scopes),
+        connection_key(
+            client,
+            company_id,
+            scopes=scopes,
+            approval_scopes=approval_scopes,
+            psd2_read_allowed=psd2_read_allowed,
+        ),
     )
     return {"Authorization": f"Bearer {tokens['access_token']}"}
 

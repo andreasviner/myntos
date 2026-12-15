@@ -61,13 +61,36 @@ what the check digit is for.
 from __future__ import annotations
 
 import re
+import secrets
+from dataclasses import dataclass
 from datetime import date
+from typing import Literal
+
+KidFormat = Literal["dato_faktura", "aar_faktura", "faktura", "unik"]
+KidModulus = Literal["mod10", "mod11"]
+
+DEFAULT_KID_FORMAT: KidFormat = "unik"
+DEFAULT_KID_MODULUS: KidModulus = "mod10"
+VALID_KID_FORMATS: frozenset[str] = frozenset({"dato_faktura", "aar_faktura", "faktura", "unik"})
+VALID_KID_MODULI: frozenset[str] = frozenset({"mod10", "mod11"})
 
 # Eight-digit issue date (YYYYMMDD) plus at least one invoice-number digit and
-# one MOD10 check digit: every generated KID is at least ten digits and never
-# starts with leading zeros.
+# one check digit: every dato_faktura KID is at least ten digits.
 DATE_LENGTH = 8
 MIN_LENGTH = DATE_LENGTH + 2
+# Four-digit issue year (YYYY) plus at least one invoice-number digit and one
+# check digit: every aar_faktura KID is at least six digits (fixed 10 digits
+# fits up to 99,999 invoices per year).
+YEAR_LENGTH = 4
+MIN_YEAR_LENGTH = YEAR_LENGTH + 2
+# Standard Norwegian bank / Nets OCR minimum KID length (3 data digits + check).
+MIN_FIXED_LENGTH = 4
+# Opaque non-pattern KIDs require at least 8 digits (7 payload digits = 9M space)
+# to stay collision-free, and default to fixed 10 digits (900M space, Norway's
+# most common OCR agreement length) so banks only need one fixed KID length.
+MIN_OPAQUE_LENGTH = 8
+DEFAULT_OPAQUE_LENGTH = 10
+DEFAULT_KID_LENGTH = DEFAULT_OPAQUE_LENGTH
 
 # Nets' limit for the field. Leaves sixteen digits for the invoice number beside
 # the eight-digit date and check digit. That is unreachable with sequential numbering,
@@ -75,6 +98,96 @@ MIN_LENGTH = DATE_LENGTH + 2
 MAX_LENGTH = 25
 
 _DIGITS = re.compile(r"\d+")
+
+
+@dataclass(frozen=True)
+class KidConfig:
+    """Per-bank-account OCR/KID generation rules matching the bank's agreement."""
+
+    kid_format: KidFormat = DEFAULT_KID_FORMAT
+    kid_length: int | None = None
+    modulus: KidModulus = DEFAULT_KID_MODULUS
+
+    @property
+    def effective_length(self) -> int | None:
+        """Exact fixed length produced by this config, or ``None`` when variable."""
+        if self.kid_format == "unik":
+            return self.kid_length if self.kid_length is not None else DEFAULT_OPAQUE_LENGTH
+        return self.kid_length
+
+
+def validate_config(
+    *,
+    kid_format: str = DEFAULT_KID_FORMAT,
+    kid_length: int | None = None,
+    modulus: str = DEFAULT_KID_MODULUS,
+) -> KidConfig:
+    """Validate and normalise per-account OCR KID settings.
+
+    Raises :class:`ValueError` with a clear Norwegian message if the format,
+    modulus, or fixed digit length cannot produce valid Nets/bank KIDs.
+    """
+    fmt = kid_format.strip().lower()
+    if fmt not in VALID_KID_FORMATS:
+        raise ValueError(
+            "ugyldig KID-format. Velg «dato_faktura» (dato + fakturanummer), "
+            "«aar_faktura» (år + fakturanummer), «faktura» (kun fakturanummer) "
+            "eller «unik» (unik KID uten mønster)"
+        )
+    mod = modulus.strip().lower()
+    if mod not in VALID_KID_MODULI:
+        raise ValueError("ugyldig kontrollsiffermetode for KID. Velg «mod10» eller «mod11»")
+    if kid_length is not None:
+        if isinstance(kid_length, bool) or not isinstance(kid_length, int):
+            raise ValueError("KID-lengde må være et heltall mellom 4 og 25 siffer")
+        if fmt == "dato_faktura":
+            min_allowed = MIN_LENGTH
+        elif fmt == "aar_faktura":
+            min_allowed = MIN_YEAR_LENGTH
+        elif fmt == "unik":
+            min_allowed = MIN_OPAQUE_LENGTH
+        else:
+            min_allowed = MIN_FIXED_LENGTH
+        if kid_length < min_allowed or kid_length > MAX_LENGTH:
+            if fmt == "dato_faktura":
+                raise ValueError(
+                    f"KID-lengde for dato + fakturanummer må være mellom {MIN_LENGTH} og "
+                    f"{MAX_LENGTH} siffer. Velg formatet «År + fakturanummer» eller "
+                    "«Kun fakturanummer» for kortere KID"
+                )
+            if fmt == "aar_faktura":
+                raise ValueError(
+                    f"KID-lengde for år + fakturanummer må være mellom {MIN_YEAR_LENGTH} og "
+                    f"{MAX_LENGTH} siffer. Velg formatet «Kun fakturanummer» for kortere KID"
+                )
+            if fmt == "unik":
+                raise ValueError(
+                    f"KID-lengde for unik KID uten mønster må være mellom {MIN_OPAQUE_LENGTH} og "
+                    f"{MAX_LENGTH} siffer. Velg formatet «Kun fakturanummer» for kortere KID"
+                )
+            raise ValueError(f"KID-lengde må være mellom {MIN_FIXED_LENGTH} og {MAX_LENGTH} siffer")
+    return KidConfig(
+        kid_format=fmt,  # type: ignore[arg-type]
+        kid_length=kid_length,
+        modulus=mod,  # type: ignore[arg-type]
+    )
+
+
+def config_from_bank_account(account: object | None) -> KidConfig:
+    """Read a validated :class:`KidConfig` from a bank account row (or defaults)."""
+    if account is None:
+        return KidConfig()
+    raw_format = getattr(account, "ocr_kid_format", None) or DEFAULT_KID_FORMAT
+    raw_length = getattr(account, "ocr_kid_length", None)
+    raw_modulus = getattr(account, "ocr_kid_modulus", None) or DEFAULT_KID_MODULUS
+    try:
+        return validate_config(
+            kid_format=str(raw_format),
+            kid_length=int(raw_length) if raw_length is not None else None,
+            modulus=str(raw_modulus),
+        )
+    except ValueError:
+        return KidConfig()
 
 
 def _digits_of(value: str) -> str:
@@ -115,23 +228,249 @@ def mod11_check_digit(base: str) -> str | None:
     return str(11 - remainder)
 
 
-def build(document_number: str, *, issue_date: date) -> str:
-    """A complete KID: issue date (``YYYYMMDD``), invoice number, MOD10 check digit.
+def _complete_mod11(
+    base: str,
+    *,
+    fixed_length: int | None,
+    prefix_len: int,
+) -> str:
+    """Append a valid single-digit MOD11 check digit, avoiding remainder-1 bases.
 
-    Non-digits are dropped rather than refused: a series brought from another
-    system may read ``F-1042``, and the digits in it are still the invoice.
-    Leading zeros on the invoice number are dropped so there are no runs of
-    zeros to miscount; the eight-digit issue date keeps every generated KID at
-    least :data:`MIN_LENGTH` (10) digits while leaving sixteen digits for the
-    invoice number up to :data:`MAX_LENGTH` (25).
+    Roughly 1 in 11 numeric bases has MOD11 remainder 1 (no single digit 0-9).
+    Modern Norwegian bank / PSD2 rails refuse ``-`` in KID references, so when a
+    generated base hits remainder 1 we deterministically adjust a non-semantic
+    padding position while preserving fixed length when requested:
+
+    - Fixed length: replace the leftmost padding ``0`` after ``prefix_len`` with
+      ``1`` (guaranteed to shift the weighted sum by ``w != 0 mod 11``). If no
+      padding zero exists, bump the first digit cyclically until valid.
+    - Variable length with a date prefix: insert separator ``0``(s) right after
+      ``prefix_len`` (shifting the date weights; disjoint from normal bases whose
+      invoice number never starts with ``0``).
+    - Variable length without prefix: prepend ``1`` (and ``0``s if needed) so the
+      weighted sum shifts cleanly without touching the invoice digits.
     """
-    date_prefix = issue_date.strftime("%Y%m%d")
-    number = _digits_of(document_number).lstrip("0") or "0"
-    # Only ever bites an invoice number wider than sixteen digits. The rightmost
-    # digits are kept because they tell consecutive invoices apart.
-    max_number_digits = MAX_LENGTH - 1 - len(date_prefix)
-    base = date_prefix + number[-max_number_digits:]
+    check = mod11_check_digit(base)
+    if check is not None:
+        return base + check
+
+    if fixed_length is not None:
+        tail = base[prefix_len:]
+        if tail.startswith("0"):
+            cand = base[:prefix_len] + "1" + tail[1:]
+            check = mod11_check_digit(cand)
+            if check is not None:
+                return cand + check
+        # Fallback when all digits in tail are already occupied.
+        for pos in range(prefix_len, len(base)):
+            for replacement in "1234567890":
+                if replacement == base[pos]:
+                    continue
+                cand = base[:pos] + replacement + base[pos + 1 :]
+                check = mod11_check_digit(cand)
+                if check is not None:
+                    return cand + check
+        for replacement in "9876543210":
+            if replacement == base[0]:
+                continue
+            cand = replacement + base[1:]
+            check = mod11_check_digit(cand)
+            if check is not None:
+                return cand + check
+    elif prefix_len > 0:
+        prefix = base[:prefix_len]
+        tail = base[prefix_len:]
+        for sep_len in range(1, max(2, MAX_LENGTH - len(base))):
+            cand = prefix + ("0" * sep_len) + tail
+            if len(cand) >= MAX_LENGTH:
+                break
+            check = mod11_check_digit(cand)
+            if check is not None:
+                return cand + check
+        for marker in "123456789":
+            cand = prefix + "0" + marker + tail
+            if len(cand) < MAX_LENGTH:
+                check = mod11_check_digit(cand)
+                if check is not None:
+                    return cand + check
+    else:
+        # Normal variable-length faktura bases either have len == 3 (1..999)
+        # or len >= 4 starting with 1..9, so prefixing "0" + marker (len >= 5,
+        # starting with "0") is 100% disjoint from every normal invoice base
+        # and guaranteed to shift the MOD11 remainder away from 1 on the
+        # first marker ("1").
+        for marker in "123456789":
+            cand = "0" + marker + base
+            if len(cand) < MAX_LENGTH:
+                check = mod11_check_digit(cand)
+                if check is not None:
+                    return cand + check
+        # At MAX_LENGTH - 1..MAX_LENGTH - 2: adjust leftmost digit.
+        for replacement in "1234567890":
+            if replacement == base[0]:
+                continue
+            cand = replacement + base[1:]
+            check = mod11_check_digit(cand)
+            if check is not None:
+                return cand + check
+
+    # Unreachable mathematically, kept so mypy sees a total return.
     return base + mod10_check_digit(base)
+
+
+def _fnv1a_32(text: str) -> int:
+    """32-bit FNV-1a hash used solely to seed deterministic preview samples.
+
+    Mirrored identically in ``frontend/src/lib/kid.ts`` so preview examples in
+    the browser match ``GET /faktura/neste-nummer`` without flicker. Never used
+    for issued invoices, which draw from :func:`generate_opaque` via ``secrets``.
+    """
+    h = 0x811C9DC5
+    for byte in text.encode("utf-8"):
+        h ^= byte
+        h = (h * 0x01000193) & 0xFFFFFFFF
+    return h
+
+
+def _preview_opaque_kid(
+    document_number: str,
+    *,
+    issue_date: date,
+    length: int,
+    modulus: KidModulus,
+) -> str:
+    """Deterministic opaque sample KID for UI/API previews only."""
+    payload_len = length - 1
+    seed_prefix = f"{document_number}|{issue_date.strftime('%Y%m%d')}|{length}|{modulus}"
+    base = "1" + ("0" * (payload_len - 1))
+    for attempt in range(64):
+        state = _fnv1a_32(f"{seed_prefix}|{attempt}")
+        digits: list[str] = []
+        for idx in range(payload_len):
+            state = (state + 0x6D2B79F5) & 0xFFFFFFFF
+            t = state
+            t = ((t ^ (t >> 15)) * (t | 1)) & 0xFFFFFFFF
+            t ^= (t + (((t ^ (t >> 7)) * (t | 61)) & 0xFFFFFFFF)) & 0xFFFFFFFF
+            val = (t ^ (t >> 14)) & 0xFFFFFFFF
+            digits.append(str(1 + (val % 9)) if idx == 0 else str(val % 10))
+        base = "".join(digits)
+        if modulus == "mod11":
+            check = mod11_check_digit(base)
+            if check is not None:
+                return base + check
+        else:
+            return base + mod10_check_digit(base)
+    # Mathematically unreachable (~11^-64); fall back to MOD10 on last base.
+    return base + mod10_check_digit(base)
+
+
+def generate_opaque(
+    *,
+    length: int | None = None,
+    modulus: KidModulus = DEFAULT_KID_MODULUS,
+) -> str:
+    """Generate a unique non-pattern opaque KID with a valid check digit.
+
+    Norwegian banks and Mastercard Payment Services (Nets) validate only the
+    configured digit length and check digit (MOD10 or MOD11) and never parse the
+    payload digits. Using ``secrets`` prevents customers or third parties from
+    inferring invoice volume or numbering sequence from the KID. The first digit
+    is drawn from ``1..9`` so banks or spreadsheets never strip leading zeros.
+    """
+    cfg = validate_config(kid_format="unik", kid_length=length, modulus=modulus)
+    target_len = cfg.effective_length or DEFAULT_OPAQUE_LENGTH
+    payload_len = target_len - 1
+    while True:
+        first = str(secrets.randbelow(9) + 1)
+        rest = "".join(str(secrets.randbelow(10)) for _ in range(payload_len - 1))
+        base = first + rest
+        if cfg.modulus == "mod11":
+            check = mod11_check_digit(base)
+            if check is not None:
+                return base + check
+        else:
+            return base + mod10_check_digit(base)
+
+
+def build(
+    document_number: str,
+    *,
+    issue_date: date,
+    kid_format: KidFormat = DEFAULT_KID_FORMAT,
+    kid_length: int | None = None,
+    modulus: KidModulus = DEFAULT_KID_MODULUS,
+) -> str:
+    """Build a complete KID according to the chosen format, fixed/variable length, and modulus.
+
+    Defaults (``dato_faktura``, variable length, ``mod10``) produce:
+    issue date (``YYYYMMDD``) + unpadded invoice number + MOD10 check digit.
+
+    When ``kid_length`` is set (e.g. ``10``, ``12``, ``15`` to match a fixed-length
+    DNB/Nets OCR agreement), the invoice number is zero-padded so every generated
+    KID has the exact configured digit length including its check digit.
+
+    For ``unik`` (the default for new bank accounts), :func:`build` returns a
+    deterministic preview sample of the configured fixed length (default 10
+    digits); actual issued invoices use :func:`for_document_number` /
+    :func:`generate_opaque` with ``secrets``.
+    """
+    cfg = validate_config(kid_format=kid_format, kid_length=kid_length, modulus=modulus)
+    if cfg.kid_format == "unik":
+        return _preview_opaque_kid(
+            document_number,
+            issue_date=issue_date,
+            length=cfg.effective_length or DEFAULT_OPAQUE_LENGTH,
+            modulus=cfg.modulus,
+        )
+    number = _digits_of(document_number).lstrip("0") or "0"
+
+    if cfg.kid_format == "dato_faktura":
+        date_prefix = issue_date.strftime("%Y%m%d")
+        if cfg.kid_length is None:
+            max_number_digits = MAX_LENGTH - 1 - len(date_prefix)
+            base = date_prefix + number[-max_number_digits:]
+        else:
+            num_width = cfg.kid_length - 1 - len(date_prefix)
+            base = date_prefix + number[-num_width:].rjust(num_width, "0")
+        prefix_len = len(date_prefix)
+    elif cfg.kid_format == "aar_faktura":
+        year_prefix = issue_date.strftime("%Y")
+        # Avoid repeating the year when using yearly invoice numbers like "2026-0001".
+        year_sep_match = re.match(rf"^\s*{re.escape(year_prefix)}\D+(\d+)\s*$", document_number)
+        year_number = (
+            year_sep_match.group(1).lstrip("0") or "0" if year_sep_match is not None else number
+        )
+        if cfg.kid_length is None:
+            max_number_digits = MAX_LENGTH - 1 - len(year_prefix)
+            base = year_prefix + year_number[-max_number_digits:]
+        else:
+            num_width = cfg.kid_length - 1 - len(year_prefix)
+            base = year_prefix + year_number[-num_width:].rjust(num_width, "0")
+        prefix_len = len(year_prefix)
+    else:
+        if cfg.kid_length is None:
+            max_number_digits = MAX_LENGTH - 1
+            trimmed = number[-max_number_digits:]
+            base = trimmed.rjust(MIN_FIXED_LENGTH - 1, "0")
+        else:
+            num_width = cfg.kid_length - 1
+            base = number[-num_width:].rjust(num_width, "0")
+        prefix_len = 0
+
+    if cfg.modulus == "mod11":
+        return _complete_mod11(base, fixed_length=cfg.kid_length, prefix_len=prefix_len)
+    return base + mod10_check_digit(base)
+
+
+def is_valid_for_modulus(kid: str, modulus: KidModulus) -> bool:
+    """Whether ``kid`` carries a valid check digit specifically under ``modulus``."""
+    cleaned = kid.strip()
+    if not cleaned.isdigit() or not 2 <= len(cleaned) <= MAX_LENGTH:
+        return False
+    base, check = cleaned[:-1], cleaned[-1]
+    if modulus == "mod11":
+        return check == mod11_check_digit(base)
+    return check == mod10_check_digit(base)
 
 
 def is_valid(kid: str) -> bool:
@@ -149,16 +488,37 @@ def is_valid(kid: str) -> bool:
     return check in (mod10_check_digit(base), mod11_check_digit(base))
 
 
-def for_document_number(document_number: str, *, issue_date: date) -> str:
+def for_document_number(
+    document_number: str,
+    *,
+    issue_date: date,
+    config: KidConfig | None = None,
+) -> str:
     """The KID an invoice numbered ``document_number`` issued on ``issue_date`` gets.
 
     Called at issue, from the same place the number and issue date are assigned.
-    The buyer does not come into it: the invoice number already names them.
+    The buyer does not come into it: the invoice number already names them. When
+    ``config.kid_format == "unik"``, draws a fresh opaque non-pattern KID of
+    the configured fixed length (default 10 digits).
     """
-    return build(document_number, issue_date=issue_date)
+    cfg = config or KidConfig()
+    if cfg.kid_format == "unik":
+        return generate_opaque(length=cfg.kid_length, modulus=cfg.modulus)
+    return build(
+        document_number,
+        issue_date=issue_date,
+        kid_format=cfg.kid_format,
+        kid_length=cfg.kid_length,
+        modulus=cfg.modulus,
+    )
 
 
-def preview_for_next(next_number: int | str, *, issue_date: date) -> str:
+def preview_for_next(
+    next_number: int | str,
+    *,
+    issue_date: date,
+    config: KidConfig | None = None,
+) -> str:
     """The KID the next invoice would get if issued on ``issue_date``.
 
     Accepts either a plain integer (``42``) or a formatted invoice number
@@ -167,4 +527,11 @@ def preview_for_next(next_number: int | str, *, issue_date: date) -> str:
     day to issue, moves this number on. That is why the interface labels it
     rather than presenting it as settled.
     """
-    return build(str(next_number), issue_date=issue_date)
+    cfg = config or KidConfig()
+    return build(
+        str(next_number),
+        issue_date=issue_date,
+        kid_format=cfg.kid_format,
+        kid_length=cfg.kid_length,
+        modulus=cfg.modulus,
+    )

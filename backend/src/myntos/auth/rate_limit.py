@@ -15,6 +15,7 @@ from collections import OrderedDict, deque
 from fastapi import Request
 
 from myntos.core.config import get_settings
+from myntos.domain.altinn.errors import SystemUserRateLimitedError
 from myntos.domain.identity.errors import (
     AuthRateLimitedError,
     InvitationRateLimitedError,
@@ -67,16 +68,22 @@ class SlidingWindowLimiter:
 
 _REGISTER_IP_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 _PASSWORD_RESET_IP_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
+_OAUTH_DCR_IP_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 _INVITATION_USER_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 _INVITATION_COMPANY_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
+_SYSTEM_USER_USER_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
+_SYSTEM_USER_COMPANY_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 
 
 def reset_auth_rate_limits() -> None:
-    """Clear all auth and invitation sliding-window counters (for tests)."""
+    """Clear all auth, invitation, and systembruker sliding-window counters (for tests)."""
     _REGISTER_IP_LIMITER.reset()
     _PASSWORD_RESET_IP_LIMITER.reset()
+    _OAUTH_DCR_IP_LIMITER.reset()
     _INVITATION_USER_LIMITER.reset()
     _INVITATION_COMPANY_LIMITER.reset()
+    _SYSTEM_USER_USER_LIMITER.reset()
+    _SYSTEM_USER_COMPANY_LIMITER.reset()
 
 
 def client_ip(request: Request) -> str:
@@ -101,6 +108,16 @@ def check_password_reset_rate_limit(request: Request) -> None:
     if not allowed:
         raise AuthRateLimitedError(
             "for mange forespørsler om nytt passord. Vent litt og prøv igjen."
+        )
+
+
+def check_oauth_dcr_rate_limit(request: Request) -> None:
+    """Enforce the per-IP rolling-hour limit on ``POST /api/v1/oauth/register`` (RFC 7591)."""
+    limit = get_settings().oauth_dcr_max_per_ip_per_hour
+    allowed, _retry = _OAUTH_DCR_IP_LIMITER.allow(client_ip(request), limit=limit)
+    if not allowed:
+        raise AuthRateLimitedError(
+            "for mange OAuth-klientregistreringer fra denne tilkoblingen. Vent litt og prøv igjen."
         )
 
 
@@ -137,4 +154,31 @@ def check_invitation_rate_limit(
     if not allowed_company:
         raise InvitationRateLimitedError(
             "selskapet har sendt for mange invitasjoner den siste timen. Vent litt og prøv igjen."
+        )
+
+
+def check_system_user_rate_limit(*, user_id: int, company_id: int) -> None:
+    """Enforce rolling-hour caps on Altinn 3 systembruker request creation.
+
+    Because unverified companies may create a system-user request directly (and
+    confirm ownership once Altinn approves it), per-user and per-company limits
+    stop automated orgnr probing or flooding of Altinn's vendor request API.
+    """
+    settings = get_settings()
+    allowed_user, _ = _SYSTEM_USER_USER_LIMITER.allow(
+        f"u:{user_id}", limit=settings.system_user_max_per_user_per_hour
+    )
+    if not allowed_user:
+        raise SystemUserRateLimitedError(
+            "du har opprettet for mange forespørsler om Altinn-systembruker den siste timen. "
+            "Vent litt og prøv igjen."
+        )
+
+    allowed_company, _ = _SYSTEM_USER_COMPANY_LIMITER.allow(
+        f"c:{company_id}", limit=settings.system_user_max_per_company_per_hour
+    )
+    if not allowed_company:
+        raise SystemUserRateLimitedError(
+            "selskapet har opprettet for mange forespørsler om Altinn-systembruker den siste "
+            "timen. Vent litt og prøv igjen."
         )

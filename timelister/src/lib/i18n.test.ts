@@ -21,6 +21,7 @@ import {
   isEnglish,
   normalizeLanguage,
   storedLanguage,
+  syncCrossPortalLinks,
   t,
   translateText,
   withLangParam,
@@ -92,11 +93,14 @@ describe('timelister i18n language detection & headers', () => {
     expect(currentLocale()).toBe('nb-NO');
   });
 
-  it('appends Accept-Language: en only when English is active', () => {
+  it('applies Accept-Language matching the active UI language (nb or en)', () => {
     stubLanguage('nb');
-    expect(applyLanguageHeader(undefined)).toBeUndefined();
-    const nbObj = { 'Content-Type': 'application/json' };
-    expect(applyLanguageHeader(nbObj)).toBe(nbObj);
+    expect(applyLanguageHeader(undefined)).toEqual({ 'Accept-Language': 'nb' });
+    expect(applyLanguageHeader({ 'Content-Type': 'application/json' })).toEqual({
+      'Content-Type': 'application/json',
+      'Accept-Language': 'nb',
+    });
+    expect(applyLanguageHeader({ 'accept-language': 'en' })).toEqual({ 'accept-language': 'en' });
 
     stubLanguage('en');
     expect(applyLanguageHeader(undefined)).toEqual({ 'Accept-Language': 'en' });
@@ -124,9 +128,9 @@ describe('timelister i18n language detection & headers', () => {
     );
   });
 
-  it('attaches Accept-Language, localized errors, OIDC &lang=en, and preferences PATCH in api.ts', async () => {
+  it('attaches Accept-Language, localized errors, OIDC &lang=nb|en, and preferences PATCH in api.ts', async () => {
     stubLanguage('nb');
-    expect(api.providerStartUrl('google', 'https://timelister.myntos.no/')).not.toContain('&lang=en');
+    expect(api.providerStartUrl('google', 'https://timelister.myntos.no/')).toContain('&lang=nb');
 
     stubLanguage('en');
     expect(api.providerStartUrl('google', 'https://timelister.myntos.no/')).toContain('&lang=en');
@@ -346,6 +350,39 @@ describe('timelister format helpers in English vs Norwegian', () => {
     expect(entryKindLabel('normal')).toBe('Normaltid');
     expect(periodStatusLabel('innsendt')).toBe('Til godkjenning');
     expect(roleLabel('ansatt')).toBe('Ansatt (kun timelister & ansattportal)');
+  });
+
+  it('syncs OIDC start links with explicit lang=nb|en while preserving cross-portal and feedback link rules', () => {
+    const makeLink = (href: string, fb = false) => ({
+      href,
+      hasAttribute: (attr: string) => fb && attr === 'data-fb-link',
+    });
+    const oauthLink = makeLink('https://api.myntos.no/api/v1/auth/google/start?redirect_to=%2F&lang=en');
+    const portalLink = makeLink('https://ansatt.myntos.no/?lang=en');
+    const fbLink = makeLink('https://myntos.no/tilbakemelding/#ref=secret', true);
+    vi.stubGlobal('document', {
+      querySelectorAll: (sel: string) =>
+        sel === 'a[href]' ? [oauthLink, portalLink, fbLink] : [portalLink],
+    });
+
+    syncCrossPortalLinks('nb');
+    expect(oauthLink.href).toBe('https://api.myntos.no/api/v1/auth/google/start?redirect_to=%2F&lang=nb');
+    expect(portalLink.href).toBe('https://ansatt.myntos.no/');
+    expect(fbLink.href).toBe('https://myntos.no/tilbakemelding/#ref=secret');
+
+    syncCrossPortalLinks('en');
+    expect(oauthLink.href).toBe('https://api.myntos.no/api/v1/auth/google/start?redirect_to=%2F&lang=en');
+    expect(portalLink.href).toBe('https://ansatt.myntos.no/?lang=en');
+    expect(fbLink.href).toBe('https://myntos.no/tilbakemelding/#ref=secret');
+  });
+
+  it('translates quick-entry, preset, and agent key validation messages', () => {
+    expect(translateText('Velg en dato.')).toBe('Choose a date.');
+    expect(translateText('Pause må være et helt tall mellom 0 og 480 minutter.')).toBe(
+      'Break must be a whole number between 0 and 480 minutes.',
+    );
+    expect(translateText('Oppgi navn på aktiviteten.')).toBe('Enter an activity name.');
+    expect(translateText('Oppgi et navn på nøkkelen.')).toBe('Enter a name for the key.');
   });
 
   it('guards against Object.prototype keys and escapes malformed dates', () => {

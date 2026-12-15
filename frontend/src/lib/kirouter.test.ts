@@ -6,6 +6,7 @@ import {
   buildKiHandoff,
   buildOpenChatThreadHandoff,
   consumeKiHandoff,
+  describeRouteSuggestion,
   safeRouteHref,
   storeKiHandoff,
 } from './kirouter';
@@ -217,5 +218,103 @@ describe('KI handoff storage and company isolation', () => {
       JSON.stringify({ kind: 'ki_chat_thread', companyId: 7, threadId: 'bad', createdAt: t0 }),
     );
     expect(consumeKiHandoff('ki_chat_thread', 7, t0 + 4_000, store)).toBeNull();
+  });
+});
+
+describe('describeRouteSuggestion', () => {
+  const baseDecision: KiRouteDecision = {
+    kind: 'navigate',
+    href: '/mva/',
+    label: 'Mva-melding',
+    summary: 'Klar til å åpne Mva-melding.',
+    ki_used: true,
+    prompt: null,
+    answer: null,
+    links: [],
+    ki_level: null,
+    notices: [],
+    tilbud: null,
+    kontantstrom: null,
+    manuelt_bilag: null,
+  };
+
+  it('builds a plain link suggestion without handoff for navigate decisions', () => {
+    const nb = describeRouteSuggestion(baseDecision, 'nb');
+    expect(nb.title).toBe('Forslag');
+    expect(nb.actionLabel).toBe('Gå til Mva-melding →');
+    expect(nb.href).toBe('/mva/');
+    expect(nb.usesHandoff).toBe(false);
+
+    const en = describeRouteSuggestion({ ...baseDecision, label: 'VAT return' }, 'en');
+    expect(en.title).toBe('Suggestion');
+    expect(en.actionLabel).toBe('Go to VAT return →');
+    expect(en.usesHandoff).toBe(false);
+  });
+
+  it('requires an explicit button with handoff for ki_chat and prefill kinds', () => {
+    const chat = describeRouteSuggestion(
+      { ...baseDecision, kind: 'ki_chat', href: '/ki/', label: 'KI-chat', prompt: 'Vis graf' },
+      'nb',
+    );
+    expect(chat.usesHandoff).toBe(true);
+    expect(chat.actionLabel).toBe('Åpne i KI-chat →');
+    expect(chat.href).toBe('/ki/');
+
+    const invoice = describeRouteSuggestion(
+      { ...baseDecision, kind: 'faktura_fyll', href: '/faktura/', label: 'Faktura' },
+      'en',
+    );
+    expect(invoice.usesHandoff).toBe(true);
+    expect(invoice.actionLabel).toBe('Open Invoices and prefill →');
+    expect(invoice.href).toBe('/faktura/');
+
+    const quote = describeRouteSuggestion(
+      {
+        ...baseDecision,
+        kind: 'tilbud_fyll',
+        href: '/tilbud/',
+        label: 'Tilbud og ordre',
+        tilbud: {
+          quote_kind: 'ordrebekreftelse',
+          party_id: null,
+          buyer_name: 'Nordlys AS',
+          buyer_orgnr: null,
+          buyer_address_line: null,
+          buyer_postal_code: null,
+          buyer_city: null,
+          buyer_is_business: true,
+          buyer_reference: null,
+          delivery_date: null,
+          valid_until: null,
+          lines: [],
+          warnings: [],
+        },
+      },
+      'nb',
+    );
+    expect(quote.usesHandoff).toBe(true);
+    expect(quote.message).toContain('ordrebekreftelse til Nordlys AS');
+
+    const cashflow = describeRouteSuggestion(
+      { ...baseDecision, kind: 'kontantstrom_fyll', href: '/kontantstrom/' },
+      'nb',
+    );
+    expect(cashflow.usesHandoff).toBe(true);
+    expect(cashflow.href).toBe('/kontantstrom/');
+
+    const manual = describeRouteSuggestion(
+      { ...baseDecision, kind: 'manuelt_bilag_fyll', href: '/manuelt-bilag/' },
+      'en',
+    );
+    expect(manual.usesHandoff).toBe(true);
+    expect(manual.href).toBe('/manuelt-bilag/');
+  });
+
+  it('sanitizes external URLs through safeRouteHref', () => {
+    const unsafe = describeRouteSuggestion(
+      { ...baseDecision, kind: 'navigate', href: 'https://evil.example/steal', label: 'Mva' },
+      'nb',
+    );
+    expect(unsafe.href).toBe('/ki/');
   });
 });

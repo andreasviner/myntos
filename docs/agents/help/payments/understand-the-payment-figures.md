@@ -1,6 +1,6 @@
 ---
 title: Understand the figures beside the register
-description: What the «Oversikt» card beside the form on the Betaling page in Myntos shows: «Kasse og bank», «Inn», «Ut», «Netto», the estimated «Mva», the count of entries, the line about payments missing a bilag, and «Hvorfor kan ingenting slettes?». Use when someone asks what these numbers mean, why the VAT figure differs from the VAT return, or what «anslått å betale» means.
+description: What the «Oversikt» card beside the form on the Betaling page in Myntos shows: «Kasse og bank», «Inn», «Ut», «Netto», the estimated «Mva», the count of entries, the line about payments missing a bilag, and «Kan jeg endre eller slette en betaling?». Use when someone asks what these numbers mean, why the VAT figure differs from the VAT return, or what «anslått å betale» means.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -43,8 +43,10 @@ Anyone with access to the company sees the card, whatever their role.
 3. A yellow line such as «2 føringer mangler bilag. Legg ved PDF-en i
    registeret under.» counts payments with no receipt attached. See
    [Attach a receipt to a payment already registered](https://myntos.no/llms/help/payments/attach-a-document-to-a-payment.md).
-4. «Hvorfor kan ingenting slettes?» opens a short explanation of why a payment
-   cannot be deleted and what «Rediger» and «Reverser» do.
+4. «Kan jeg endre eller slette en betaling?» opens a short explanation of how
+   payments can be edited while the financial year is open (using «Rediger» or
+   «Endre mva-kode på flere»), how «Reverser» works, and why posted entries stay
+   in the audit trail.
 
 ## Good to know
 

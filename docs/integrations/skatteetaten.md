@@ -122,16 +122,26 @@ README says which of Skatteetaten's files each module reads), the client is
 
 | Step | Route | Who |
 | --- | --- | --- |
-| Read the year: the posts, the saldo groups, the equity reconciliation, the formue, what stops it | `GET /companies/{id}/skattemelding?aar=` | a person, or a key with `read` |
-| Fetch gjeldende, complete it, build the envelope, `/valider` it, keep both | `POST …/skattemelding/kontroll` | the person, on their ID-porten login |
-| Create the instance, upload, `process/next` | `POST …/innsendinger/{id}/send` | the person |
-| Fetch Skatteetaten's answer | `POST …/innsendinger/{id}/tilbakemelding` | the person |
+| Read the year: the posts, the saldo groups, the equity reconciliation, the formue, what stops it, `systembruker_approved` | `GET /companies/{id}/skattemelding?aar=` | a person, or a key with `read` |
+| Fetch gjeldende, complete it, build the envelope, `/valider` it, keep both | `POST …/skattemelding/kontroll` (and `GET …/validering-jobb/{job_id}`, `POST …/hent-fjoraret`) | the person on their ID-porten login, or Maskinporten systembruker for AS with approved `app_skd_formueinntekt-skattemelding-v2` (ENK always requires ID-porten); keys wait on `/godkjenning/` (`key_send`) |
+| Create the instance, upload, `process/next` | `POST …/innsendinger/{id}/send` | the person, **always** on personal ID-porten (never systembruker); keys wait on `/godkjenning/` (`key_send`) |
+| Fetch Skatteetaten's answer | `POST …/innsendinger/{id}/tilbakemelding` | the person on ID-porten; keys wait on `/godkjenning/` (`key_send`) |
 | One filing, and its stored documents | `GET …/innsendinger/{id}`, `GET …/innsendinger/{id}/dokument?type=` | a person, or a key with `read` |
 
-The three in the middle are closed to keys (`_NOT_FOR_AGENTS`, reason
-`_GOVERNMENT`). An agent asks with `POST …/godkjenninger/innsending`
-`{"type": "skattemelding", "aar": …}`, which puts a link to the page on
-«Godkjenning» and turns `done` when a filing for the year is sent.
+- **AS Maskinporten systembruker for validation and prior-year fetch:**
+  `GET …/skattemelding` reports `systembruker_approved: true` when the company
+  is an AS, Maskinporten systembruker is configured on the deployment, and the
+  company has an approved Altinn 3 systembruker covering
+  `app_skd_formueinntekt-skattemelding-v2`. On `POST …/skattemelding/kontroll`,
+  `GET …/skattemelding/{year}/validering-jobb/{job_id}`, and
+  `POST …/skattemelding/hent-fjoraret`, Myntos uses an active ID-porten login
+  (`purpose="skattemelding"`) when present and otherwise falls back to a
+  Maskinporten systembruker token (`systemuser_org=company.orgnr`,
+  `external_ref=sys_user.external_ref`) against `SKATTEETATEN_API_BASE_URL`
+  (`api.skatteetaten.no` / `api-test.sits.no`). Final submission
+  (`POST …/innsendinger/{id}/send`) always requires personal ID-porten, and ENK
+  always requires personal ID-porten on every Skatteetaten call because it files
+  on the owner's fødselsnummer.
 
 What it does, and the reason for each:
 

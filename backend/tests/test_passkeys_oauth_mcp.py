@@ -917,3 +917,374 @@ def test_developer_sandbox_create_reset_delete_and_protection(
     del_r = write(feature_client, "DELETE", f"/api/v1/sandbox/{sb_id}")
     assert del_r.status_code == 204, del_r.text
     assert feature_client.get("/api/v1/sandbox").json() == []
+
+
+# --- 4. Claude / Remote MCP RFC 9728, RFC 8414, RFC 7591 & Form Token Flow ----
+
+
+def test_claude_remote_mcp_oauth_discovery_dcr_form_token_and_protocol_negotiation(
+    feature_client: TestClient,
+) -> None:
+    """End-to-end simulation of Claude connecting to /api/v1/mcp without manual setup."""
+    import base64
+    from urllib.parse import urlparse
+
+    register(feature_client, email="claude-mcp@example.no", full_name="Claude Bruker")
+    company_id = setup_company(feature_client, orgnr="999000010", name="Claude Regnskap AS")
+    assert (
+        write(
+            feature_client,
+            "PUT",
+            f"/api/v1/companies/{company_id}/agent-access",
+            json={"enabled": True},
+        ).status_code
+        == 200
+    )
+
+    # 1. Unauthenticated POST & GET /api/v1/mcp both advertise RFC 9728 resource_metadata
+    anon = TestClient(feature_client.app, base_url=TEST_ORIGIN)
+    probe_post = anon.post(
+        "/api/v1/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+    )
+    assert probe_post.status_code == 401
+    assert (
+        probe_post.headers["www-authenticate"]
+        == f'Bearer resource_metadata="{TEST_ORIGIN}/.well-known/oauth-protected-resource"'
+    )
+
+    probe_get = anon.get("/api/v1/mcp")
+    assert probe_get.status_code == 401
+    assert (
+        probe_get.headers["www-authenticate"]
+        == f'Bearer resource_metadata="{TEST_ORIGIN}/.well-known/oauth-protected-resource"'
+    )
+
+    # 2. RFC 9728 Protected Resource Metadata (root and subpath variants)
+    for prm_path in (
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/api/v1/mcp",
+    ):
+        prm = anon.get(prm_path)
+        assert prm.status_code == 200, (prm_path, prm.text)
+        body = prm.json()
+        assert body["resource"] == f"{TEST_ORIGIN}/api/v1/mcp"
+        assert body["authorization_servers"] == [TEST_ORIGIN]
+        assert body["bearer_methods_supported"] == ["header"]
+        assert body["scopes_supported"] == ["read", "write", "post"]
+
+    # 3. RFC 8414 Authorization Server Metadata (root, subpath, and /api/v1/oauth/metadata)
+    as_meta_root = anon.get("/.well-known/oauth-authorization-server")
+    as_meta_sub = anon.get("/.well-known/oauth-authorization-server/api/v1/mcp")
+    as_meta_v1 = anon.get("/api/v1/oauth/metadata")
+    assert as_meta_root.status_code == 200
+    assert as_meta_root.json() == as_meta_sub.json() == as_meta_v1.json()
+    meta = as_meta_root.json()
+    assert meta["issuer"] == TEST_ORIGIN
+    assert meta["authorization_endpoint"].endswith("/oauth-godkjenn/")
+    assert meta["token_endpoint"] == f"{TEST_ORIGIN}/api/v1/oauth/token"
+    assert meta["registration_endpoint"] == f"{TEST_ORIGIN}/api/v1/oauth/register"
+    assert meta["code_challenge_methods_supported"] == ["S256"]
+    assert meta["token_endpoint_auth_methods_supported"] == ["none"]
+
+    # 4. Legacy MCP 2025-03-26 fallback GET /authorize redirects to /oauth-godkjenn/ (never 404)
+    fallback_qs = (
+        "response_type=code&client_id=myntos_oc_test"
+        "&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback"
+        "&code_challenge=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "&code_challenge_method=S256&state=st1"
+    )
+    auth_redirect = anon.get(f"/authorize?{fallback_qs}", follow_redirects=False)
+    assert auth_redirect.status_code == 302
+    assert auth_redirect.headers["location"].endswith(f"/oauth-godkjenn/?{fallback_qs}")
+    assert auth_redirect.headers["cross-origin-opener-policy"] == "same-origin-allow-popups"
+
+    # 5. RFC 7591 Dynamic Client Registration (Claude's exact registration payload + extra fields)
+    claude_cb = "https://claude.ai/api/mcp/auth_callback"
+    dcr = anon.post(
+        urlparse(meta["registration_endpoint"]).path,
+        json={
+            "client_name": "claudeai",
+            "redirect_uris": [claude_cb],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+            "client_uri": "https://claude.ai",
+        },
+    )
+    assert dcr.status_code == 201, dcr.text
+    dcr_body = dcr.json()
+    dcr_client_id = dcr_body["client_id"]
+    assert dcr_client_id.startswith("myntos_oc_")
+    assert dcr_body["client_name"] == "claudeai"
+    assert dcr_body["redirect_uris"] == [claude_cb]
+    assert dcr_body["token_endpoint_auth_method"] == "none"
+    assert isinstance(dcr_body["client_id_issued_at"], int)
+
+    # Unowned DCR client must not clutter a user's manual /oauth/clients list or be revocable there
+    assert feature_client.get("/api/v1/oauth/clients").json() == []
+    del_dcr = write(feature_client, "DELETE", f"/api/v1/oauth/clients/{dcr_client_id}")
+    assert del_dcr.status_code == 404
+
+    # 6. Human consent page verifies DCR client and issues PKCE S256 auth code
+    info = feature_client.get(
+        "/api/v1/oauth/authorize/info",
+        params={"client_id": dcr_client_id, "redirect_uri": claude_cb},
+    )
+    assert info.status_code == 200, info.text
+    assert info.json()["client_name"] == "claudeai"
+    assert info.json()["redirect_uri"] == claude_cb
+
+    verifier = "c" * 64
+    challenge = compute_pkce_s256_challenge(verifier)
+    consent = write(
+        feature_client,
+        "POST",
+        "/api/v1/oauth/authorize",
+        json={
+            "client_id": dcr_client_id,
+            "company_id": company_id,
+            "redirect_uri": claude_cb,
+            "scopes": ["read"],
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "claude-state-1",
+        },
+    )
+    assert consent.status_code == 200, consent.text
+    auth_code = consent.json()["code"]
+
+    # 7. Claude exchanges auth code via application/x-www-form-urlencoded + RFC 8707 resource
+    tok_resp = anon.post(
+        "/api/v1/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": dcr_client_id,
+            "code": auth_code,
+            "redirect_uri": claude_cb,
+            "code_verifier": verifier,
+            "resource": f"{TEST_ORIGIN}/api/v1/mcp",
+        },
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert tok_resp.status_code == 200, tok_resp.text
+    assert tok_resp.headers["cache-control"] == "no-store"
+    assert tok_resp.headers["pragma"] == "no-cache"
+    tok_body = tok_resp.json()
+    access_token = tok_body["access_token"]
+    refresh_token = tok_body["refresh_token"]
+    assert access_token.startswith("myntos_at_")
+    assert refresh_token.startswith("myntos_rt_")
+    assert tok_body["company_id"] == company_id
+
+    # 8. MCP initialize negotiates newer protocol versions (2025-11-25, 2025-06-18)
+    mcp_headers = {"Authorization": f"Bearer {access_token}"}
+    for proto in ("2025-11-25", "2025-06-18", "2025-03-26"):
+        init_res = anon.post(
+            "/api/v1/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": proto},
+            },
+            headers=mcp_headers,
+        )
+        assert init_res.status_code == 200, init_res.text
+        assert init_res.json()["result"]["protocolVersion"] == proto
+
+    # 9. Generic JSON-RPC notifications return 202 Accepted
+    notif = anon.post(
+        "/api/v1/mcp",
+        json={"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}},
+        headers=mcp_headers,
+    )
+    assert notif.status_code == 202
+
+    # 10. Authenticated GET /api/v1/mcp returns 405 with Allow: POST (stateless Streamable HTTP)
+    authed_get = anon.get("/api/v1/mcp", headers=mcp_headers)
+    assert authed_get.status_code == 405
+    assert authed_get.headers["allow"] == "POST"
+
+    # 11. Invalid/expired Bearer token gets 401 with RFC 9728 resource_metadata + invalid_token
+    bad_bearer = {"Authorization": "Bearer myntos_at_invalid_token_value"}
+    for method in ("GET", "POST"):
+        bad_mcp = anon.request(
+            method,
+            "/api/v1/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "ping"} if method == "POST" else None,
+            headers=bad_bearer,
+        )
+        assert bad_mcp.status_code == 401
+        assert 'error="invalid_token"' in bad_mcp.headers["www-authenticate"]
+        assert (
+            f'resource_metadata="{TEST_ORIGIN}/.well-known/oauth-protected-resource"'
+            in bad_mcp.headers["www-authenticate"]
+        )
+
+    # 12. Form-urlencoded refresh token rotation with HTTP Basic Auth client_id fallback
+    basic = base64.b64encode(f"{dcr_client_id}:".encode()).decode("ascii")
+    ref_resp = anon.post(
+        "/api/v1/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+            "resource": f"{TEST_ORIGIN}/api/v1/mcp",
+        },
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Authorization": f"Basic {basic}",
+        },
+    )
+    assert ref_resp.status_code == 200, ref_resp.text
+    assert ref_resp.json()["access_token"].startswith("myntos_at_")
+
+
+def test_oauth_dcr_token_hardening_https_upgrade_and_pruning(
+    feature_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify DCR validation, rate limits, RFC 6749/8707 errors, HTTPS upgrade, and pruning."""
+    from datetime import timedelta
+
+    from sqlalchemy import select, update
+
+    from myntos.api.v1.saft_innlesing import get_import_sessions
+    from myntos.auth import oauth_mcp, rate_limit
+    from myntos.auth.oauth_models import OAuthClient
+    from myntos.core.clock import utc_now
+    from myntos.core.config import get_settings
+    from myntos.main import create_app
+
+    anon = TestClient(feature_client.app, base_url=TEST_ORIGIN)
+
+    # DCR rejects non-loopback HTTP redirect URI with RFC 7591 invalid_redirect_uri
+    bad_uri = anon.post(
+        "/api/v1/oauth/register",
+        json={"client_name": "Evil", "redirect_uris": ["http://evil.example/cb"]},
+    )
+    assert bad_uri.status_code == 400
+    assert bad_uri.json()["error"] == "invalid_redirect_uri"
+
+    # DCR rejects confidential auth methods since Myntos only issues public PKCE clients
+    bad_auth = anon.post(
+        "/api/v1/oauth/register",
+        json={
+            "client_name": "Secret Client",
+            "redirect_uris": ["https://app.example/cb"],
+            "token_endpoint_auth_method": "client_secret_post",
+        },
+    )
+    assert bad_auth.status_code == 400
+    assert bad_auth.json()["error"] == "invalid_client_metadata"
+
+    # Token endpoint returns RFC 6749 error codes for unsupported grant_type and bad resource
+    bad_grant = anon.post(
+        "/api/v1/oauth/token",
+        data={"grant_type": "client_credentials"},
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert bad_grant.status_code == 400
+    assert bad_grant.json()["error"] == "unsupported_grant_type"
+
+    bad_resource = anon.post(
+        "/api/v1/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": "myntos_rt_dummy",
+            "resource": "https://evil.example/api/v1/mcp",
+        },
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert bad_resource.status_code == 400
+    assert bad_resource.json()["error"] == "invalid_target"
+
+    # Per-IP DCR rate limit
+    rate_limit.reset_auth_rate_limits()
+    monkeypatch.setenv("OAUTH_DCR_MAX_PER_IP_PER_HOUR", "2")
+    get_settings.cache_clear()
+    try:
+        r1 = anon.post(
+            "/api/v1/oauth/register",
+            json={"client_name": "Client 1", "redirect_uris": ["https://a.example/cb"]},
+        )
+        r2 = anon.post(
+            "/api/v1/oauth/register",
+            json={"client_name": "Client 2", "redirect_uris": ["https://b.example/cb"]},
+        )
+        r3 = anon.post(
+            "/api/v1/oauth/register",
+            json={"client_name": "Client 3", "redirect_uris": ["https://c.example/cb"]},
+        )
+        assert r1.status_code == 201
+        assert r2.status_code == 201
+        assert r3.status_code == 429
+        stale_client_id = r1.json()["client_id"]
+        fresh_client_id = r2.json()["client_id"]
+    finally:
+        monkeypatch.delenv("OAUTH_DCR_MAX_PER_IP_PER_HOUR", raising=False)
+        get_settings.cache_clear()
+        rate_limit.reset_auth_rate_limits()
+
+    # Pruning deletes stale (>30d) unused DCR clients while keeping recent ones
+    sessions = feature_client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    assert feature_client.portal is not None
+
+    async def age_and_prune() -> tuple[int, bool, bool]:
+        async with sessions() as db:
+            await db.execute(
+                update(OAuthClient)
+                .where(OAuthClient.client_id == stale_client_id)
+                .values(created_at=utc_now() - timedelta(days=31))
+            )
+            await db.commit()
+        async with sessions() as db:
+            pruned = await oauth_mcp.prune_unused_dynamic_oauth_clients(db)
+            await db.commit()
+            stale_left = (
+                await db.scalar(select(OAuthClient).where(OAuthClient.client_id == stale_client_id))
+                is not None
+            )
+            fresh_left = (
+                await db.scalar(select(OAuthClient).where(OAuthClient.client_id == fresh_client_id))
+                is not None
+            )
+            return pruned, stale_left, fresh_left
+
+    pruned_count, stale_exists, fresh_exists = feature_client.portal.call(age_and_prune)
+    assert pruned_count >= 1
+    assert stale_exists is False
+    assert fresh_exists is True
+
+    # Behind Caddy in production without --proxy-headers (base_url=http://api.myntos.no),
+    # metadata and WWW-Authenticate still advertise https://api.myntos.no.
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://prod:secret@db.internal/myntos")
+    monkeypatch.setenv("FRONTEND_BASE_URL", "https://myntos.no")
+    monkeypatch.setenv("CORS_ORIGINS", '["https://myntos.no"]')
+    get_settings.cache_clear()
+    try:
+        prod_client = TestClient(create_app(), base_url="http://api.myntos.no")
+        prod_as = prod_client.get("/.well-known/oauth-authorization-server")
+        assert prod_as.status_code == 200
+        assert prod_as.json()["issuer"] == "https://api.myntos.no"
+        assert prod_as.json()["token_endpoint"] == "https://api.myntos.no/api/v1/oauth/token"
+        assert (
+            prod_as.json()["registration_endpoint"] == "https://api.myntos.no/api/v1/oauth/register"
+        )
+        assert prod_as.json()["authorization_endpoint"] == "https://myntos.no/oauth-godkjenn/"
+
+        prod_prm = prod_client.get("/.well-known/oauth-protected-resource")
+        assert prod_prm.status_code == 200
+        assert prod_prm.json()["resource"] == "https://api.myntos.no/api/v1/mcp"
+        assert prod_prm.json()["authorization_servers"] == ["https://api.myntos.no"]
+
+        prod_401 = prod_client.post("/api/v1/mcp", json={})
+        assert prod_401.status_code == 401
+        assert (
+            prod_401.headers["www-authenticate"]
+            == 'Bearer resource_metadata="https://api.myntos.no/.well-known/oauth-protected-resource"'
+        )
+    finally:
+        for var in ("ENVIRONMENT", "DATABASE_URL", "FRONTEND_BASE_URL", "CORS_ORIGINS"):
+            monkeypatch.delenv(var, raising=False)
+        get_settings.cache_clear()

@@ -163,6 +163,19 @@ def _read_json_member(
         return None
 
 
+def _safe_int(raw: Any, default: int = 0) -> int:
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        return int(raw)
+    except (ValueError, TypeError):
+        return default
+
+
+def _safe_nonneg_int(raw: Any) -> int:
+    return max(0, _safe_int(raw, 0))
+
+
 def inspect_regnskap_dump_zip(archive: zipfile.ZipFile) -> DumpManifest | None:
     """Return :class:`DumpManifest` if ``archive`` is a supported ``regnskap-dump``, else None."""
     members = _index_members(archive)
@@ -189,7 +202,8 @@ def inspect_regnskap_dump_zip(archive: zipfile.ZipFile) -> DumpManifest | None:
             {
                 int(y)
                 for y in raw_years
-                if isinstance(y, int) or (isinstance(y, str) and y.isdigit())
+                if (isinstance(y, int) and not isinstance(y, bool))
+                or (isinstance(y, str) and y.isdigit())
             }
         )
     )
@@ -200,10 +214,10 @@ def inspect_regnskap_dump_zip(archive: zipfile.ZipFile) -> DumpManifest | None:
         company_name=str(comp.get("name") or "").strip(),
         company_orgnr=clean_orgnr(str(comp.get("orgnr") or "")) or "",
         fiscal_years=years,
-        voucher_count=int(counts.get("vouchers") or 0),
-        attachment_count=int(counts.get("attachments") or 0),
-        invoice_count=int(counts.get("sales_invoices") or 0),
-        product_count=int(counts.get("products") or 0),
+        voucher_count=_safe_nonneg_int(counts.get("vouchers")),
+        attachment_count=_safe_nonneg_int(counts.get("attachments")),
+        invoice_count=_safe_nonneg_int(counts.get("sales_invoices")),
+        product_count=_safe_nonneg_int(counts.get("products")),
     )
 
 
@@ -250,12 +264,15 @@ def _parse_dec(raw: Any, default: Decimal = ZERO) -> Decimal:
 
 
 def _parse_opt_dec(raw: Any) -> Decimal | None:
-    if raw is None or raw == "":
+    if raw is None or raw == "" or isinstance(raw, bool):
         return None
     try:
-        return Decimal(str(raw).strip().replace(",", "."))
+        value = Decimal(str(raw).strip().replace(",", "."))
     except (InvalidOperation, ValueError):
         return None
+    if not value.is_finite() or abs(value.adjusted()) > 15:
+        return None
+    return value
 
 
 def _short_tx_id(voucher_key: str, year: int, seq: int, used: set[str]) -> str:
@@ -293,7 +310,7 @@ def _sorted_vouchers(raw_vouchers: list[Any]) -> list[dict[str, Any]]:
     return sorted(
         [v for v in raw_vouchers if isinstance(v, dict)],
         key=lambda v: (
-            int(v.get("fiscal_year") or 0),
+            _safe_int(v.get("fiscal_year"), 0),
             str(v.get("posting_date") or v.get("voucher_date") or ""),
             str(v.get("voucher_key") or ""),
         ),
@@ -482,7 +499,8 @@ def parse_regnskap_dump_zip(
             v_date = parse_date(str(v.get("posting_date") or v.get("voucher_date") or ""))
             if v_date is None:
                 continue
-            fy = int(v.get("fiscal_year") or v_date.year)
+            raw_fy = _safe_int(v.get("fiscal_year"), 0)
+            fy = raw_fy if 1900 <= raw_fy <= 2100 else v_date.year
             years_present.add(fy)
             j_code = str(v.get("journal_code") or "DIV").strip().upper()
             if j_code == "IB":
@@ -816,7 +834,8 @@ def _collect_voucher_attachment_targets(
         j_code = str(v.get("journal_code") or "DIV").strip().upper()
         if j_code == "IB":
             continue
-        fy = int(v.get("fiscal_year") or v_date.year)
+        raw_fy = _safe_int(v.get("fiscal_year"), 0)
+        fy = raw_fy if 1900 <= raw_fy <= 2100 else v_date.year
         by_year.setdefault(fy, []).append(v)
 
     attachments_by_doc_id: dict[str, list[tuple[str, str]]] = {}

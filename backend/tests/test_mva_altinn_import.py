@@ -892,3 +892,98 @@ def test_altinn_sync_and_xml_import_permissions_and_company_isolation(
         files={"file": ("mva.xml", sample_xml, "application/xml")},
     )
     assert xml_other.status_code == 404, xml_other.text
+
+
+def test_mark_elsewhere_book_settlement_and_payment_tracking(client: TestClient) -> None:
+    """Marking a term filed elsewhere with book_settlement=True closes 2700/2710 -> 2740
+    and enables unpaid/paid_by tracking just like a Myntos-submitted VAT return.
+    """
+    _, company = _create_company(client, email="mva-settle-ext@example.no", orgnr=ORGNR)
+    cid = company["id"]
+
+    # Termin 1 (Jan-Feb): 25 000 sale (5 000 out VAT) - 10 000 buy (2 000 in VAT) = 3 000 owed.
+    _book(client, cid, "salg_hoy_sats", "25000.00", on=date(LAST_YEAR, 1, 20))
+    _book(client, cid, "varekjop", "10000.00", on=date(LAST_YEAR, 2, 10))
+
+    # Termin 2 (Mar-Apr): 12 500 sale (2 500 output VAT) = 2 500 owed (tested via XML import).
+    _book(client, cid, "salg_hoy_sats", "12500.00", on=date(LAST_YEAR, 3, 15))
+
+    # 1. Mark Termin 1 as filed elsewhere AND book the VAT settlement voucher onto 2740.
+    marked = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/mva/termin/annet-program",
+        json={
+            "aar": LAST_YEAR,
+            "termin": 1,
+            "filed_on": f"{LAST_YEAR}-04-08",
+            "amount": "3000.00",
+            "book_settlement": True,
+        },
+    )
+    assert marked.status_code == 200, marked.text
+    filing = marked.json()
+    assert filing["status"] == "annet_program"
+    assert filing["settlement_voucher_id"] is not None
+    assert filing["unpaid"] == "3000.00"
+    assert filing["paid_by"] is None
+
+    # Overview exposes filed_id + unpaid for the externally filed term.
+    overview = client.get(f"/api/v1/companies/{cid}/mva", params={"aar": LAST_YEAR}).json()
+    t1 = next(p for p in overview["periods"] if p["termin"] == 1)
+    assert t1["status"] == "annet_program"
+    assert t1["filed_id"] == filing["id"]
+    assert t1["unpaid"] == "3000.00"
+    assert t1["paid_by"] is None
+
+    # 2740 holds the settled 3 000.00 kr awaiting payment.
+    summary_before = client.get(f"/api/v1/companies/{cid}/cashflow/summary").json()
+    assert Decimal(summary_before["vat_settled"]) == Decimal("3000.00")
+
+    # 2. Record the bank payment on 2740 (mva_oppgjor) -> recognised as paid!
+    pay = _book(client, cid, "mva_oppgjor", "3000.00", on=date(LAST_YEAR, 4, 10))
+    overview_after = client.get(f"/api/v1/companies/{cid}/mva", params={"aar": LAST_YEAR}).json()
+    t1_after = next(p for p in overview_after["periods"] if p["termin"] == 1)
+    assert t1_after["unpaid"] == "0.00"
+    assert t1_after["paid_by"] is not None
+    assert t1_after["paid_by"]["voucher_id"] == pay["id"]
+
+    # 3. XML import with book_settlement=true also posts the settlement voucher onto 2740.
+    t2_xml = _sample_melding_xml(
+        orgnr=ORGNR,
+        year=LAST_YEAR,
+        period_value="mars-april",
+        fastsatt="2500",
+        lines=[("3", "10000", "25", "2500", None)],
+    )
+    xml_apply = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/mva/importer-xml",
+        params={"dry_run": "false", "book_settlement": "true"},
+        files={"file": ("t2.xml", t2_xml, "application/xml")},
+    )
+    assert xml_apply.status_code == 200, xml_apply.text
+    t2_detail = client.get(
+        f"/api/v1/companies/{cid}/mva/termin", params={"aar": LAST_YEAR, "termin": 2}
+    ).json()
+    assert t2_detail["filings"][0]["settlement_voucher_id"] is not None
+    assert t2_detail["filings"][0]["unpaid"] == "2500.00"
+
+    # 4. Combining book_settlement=True with voucher_id is refused with 422 (translated in EN).
+    bad = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/mva/termin/annet-program",
+        headers={"Accept-Language": "en"},
+        json={
+            "aar": LAST_YEAR,
+            "termin": 3,
+            "filed_on": f"{LAST_YEAR}-08-20",
+            "voucher_id": 999999,
+            "book_settlement": True,
+        },
+    )
+    assert bad.status_code == 422, bad.text
+    assert bad.json()["code"] == "invalid_period"
+    assert "imported VAT settlement voucher" in bad.json()["detail"]

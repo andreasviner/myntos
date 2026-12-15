@@ -13,7 +13,8 @@
  * itself lives in an httpOnly cookie no script can touch.
  */
 
-import { ApiError, getSession, logout, type Company, type Session } from './api';
+import { ApiError, getSession, logout, type Company, type Session, type User } from './api';
+import { hydrateSignedInChrome } from './chrome';
 import { reportUnexpectedError, setClientErrorReportingEnabled } from './clienterrors';
 import { clearCompanyLogoCache, renderCompanyAvatar } from './companylogo';
 import { applyFeatures, loadFeatures } from './features';
@@ -81,6 +82,7 @@ export function signedInHint(): boolean {
 }
 
 let pending: Promise<Session | null> | null = null;
+let lastSession: Session | null = null;
 let lastStatus: SessionStatus = 'pending';
 let retryingConnection = false;
 let unreachableListenersBound = false;
@@ -106,11 +108,13 @@ async function fetchSession(): Promise<Session | null> {
   const startedAt = Date.now();
   try {
     const session = await getSession();
+    lastSession = session;
     lastStatus = 'authenticated';
     return session;
   } catch (error) {
     // 401 is the ordinary answer for a visitor or an expired cookie, not a failure.
     if (error instanceof ApiError && error.isUnauthenticated) {
+      lastSession = null;
       lastStatus = 'unauthenticated';
       return null;
     }
@@ -125,10 +129,12 @@ async function fetchSession(): Promise<Session | null> {
       await sleep(SESSION_RETRY_DELAY_MS);
       try {
         const session = await getSession();
+        lastSession = session;
         lastStatus = 'authenticated';
         return session;
       } catch (retryError) {
         if (retryError instanceof ApiError && retryError.isUnauthenticated) {
+          lastSession = null;
           lastStatus = 'unauthenticated';
           return null;
         }
@@ -231,6 +237,19 @@ export function loadSession(force = false): Promise<Session | null> {
   return pending;
 }
 
+/** Update an in-memory user preference on the cached session after a successful save. */
+export function patchCachedSessionUser(
+  patch: Partial<Pick<User, 'hide_agent_invite_warning' | 'hide_psd2_payment_fee_confirm'>>,
+): void {
+  if (lastSession !== null) {
+    lastSession = {
+      ...lastSession,
+      user: { ...lastSession.user, ...patch },
+    };
+    pending = Promise.resolve(lastSession);
+  }
+}
+
 /** Reveal the right half of the page and fill in the header. */
 export function applyChrome(session: Session | null): void {
   if (session === null && lastStatus === 'unreachable') {
@@ -248,6 +267,15 @@ export function applyChrome(session: Session | null): void {
   }
 
   hideSessionUnreachableNotice();
+  if (session !== null) {
+    // Public pages keep signed-in header controls inside `<template>` so search
+    // crawlers never see `noindex` app links; unwrap them before filling slots
+    // or dispatching SESSION_EVENT to `bootstrapHeaderCompany`.
+    if (hydrateSignedInChrome()) {
+      bindSignOutButtons();
+      watchCompanyListForSandbox();
+    }
+  }
   setAuthState(session === null ? 'ut' : 'inn');
   rememberAuth(session === null ? 'ut' : 'inn');
 
@@ -342,7 +370,8 @@ export function annotateSandboxCompanyRows(list: ParentNode | null): void {
 
 function watchCompanyListForSandbox(): void {
   const list = document.querySelector<HTMLElement>('[data-company-list]');
-  if (list === null) return;
+  if (list === null || list.dataset.sandboxWatched === 'true') return;
+  list.dataset.sandboxWatched = 'true';
   annotateSandboxCompanyRows(list);
   if (typeof MutationObserver === 'undefined') return;
   const observer = new MutationObserver(() => {
@@ -351,16 +380,21 @@ function watchCompanyListForSandbox(): void {
   observer.observe(list, { childList: true });
 }
 
-/** Wire up the shared header. Called once from the layout on every page. */
-export function bootstrapChrome(): void {
+function bindSignOutButtons(): void {
   for (const signOutButton of document.querySelectorAll<HTMLButtonElement>(
     '[data-sign-out], [data-logout]',
   )) {
+    if (signOutButton.dataset.signOutBound === 'true') continue;
+    signOutButton.dataset.signOutBound = 'true';
     signOutButton.addEventListener('click', () => {
       void signOut();
     });
   }
+}
 
+/** Wire up the shared header. Called once from the layout on every page. */
+export function bootstrapChrome(): void {
+  bindSignOutButtons();
   watchCompanyListForSandbox();
   watchForForeignSwitch();
   watchSessionUnreachable();
@@ -429,6 +463,10 @@ function clearSessionStorageKeys(): void {
   try {
     window.sessionStorage.removeItem('myntos.pending-invite');
     window.sessionStorage.removeItem('myntos.pending-signup');
+    window.sessionStorage.removeItem('myntos.ki-handoff');
+    window.sessionStorage.removeItem('myntos.etter-id-porten');
+    window.sessionStorage.removeItem('myntos.peppol.pending-ehf');
+    window.sessionStorage.removeItem('myntos.operator-key');
   } catch {
     // Ignore locked-down storage errors.
   }

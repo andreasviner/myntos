@@ -283,6 +283,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
 
           {/* Eksisterende lønnskjøringer */}
+          <div class="runs-filter-bar" id="runs-filter-bar" hidden>
+            <label class="inline-field">
+              <span>År</span>
+              <select id="runs-year-filter" aria-label="Filtrer lønnskjøringer på år">
+                <option value="">Alle år</option>
+              </select>
+            </label>
+          </div>
           <p class="status" id="runs-status" role="status" hidden></p>
           <div id="runs-list" class="runs-list"></div>
           <div class="empty-box empty-box-compact" id="runs-empty" hidden>
@@ -331,6 +339,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </p>
           </div>
           <div class="card-actions" id="emp-actions" hidden>
+            <label class="inline-check">
+              <input type="checkbox" id="emp-show-inactive" />
+              <span>Vis inaktive</span>
+            </label>
             <button type="button" class="btn btn-ghost btn-small" id="fetch-skattekort-btn" hidden>
               Hent skattekort fra Skatteetaten
             </button>
@@ -1150,9 +1162,184 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <p class="status" id="settings-status" role="status" hidden></p>
           </form>
         </section>
+
+        <section class="card" id="feriepenger-justering">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Etterberegn feriepenger for året</h2>
+              <p class="card-hint">
+                Juster avsatte feriepenger for alle bokførte lønnskjøringer i året uten å reversere
+                tidligere måneder. Endringen bokføres som ett bilag i lønnsjournalen og oppdaterer
+                avstemming og neste års feriepengeoppgjør.
+              </p>
+            </div>
+          </div>
+
+          <form id="fp-adj-form" class="subform-flat" novalidate>
+            <div class="form-grid">
+              <label class="field">
+                <span>Inntektsår</span>
+                <input
+                  type="number"
+                  id="fp-adj-year"
+                  name="year"
+                  min="2020"
+                  max="2100"
+                  class="tabular-input"
+                />
+              </label>
+              <label class="field">
+                <span>Ny feriepengesats</span>
+                <select id="fp-adj-rate" name="target_rate"></select>
+              </label>
+              <label class="field">
+                <span>Bokføringsdato</span>
+                <input type="date" id="fp-adj-date" name="entry_date" />
+              </label>
+              <label class="field">
+                <span>Notat (valgfritt)</span>
+                <input
+                  type="text"
+                  id="fp-adj-note"
+                  name="note"
+                  maxlength="500"
+                  placeholder="F.eks. korrigert fra 10,2 % til 0 %"
+                />
+              </label>
+            </div>
+
+            <div class="check-row" id="fp-adj-apply-wrap" hidden>
+              <label class="check">
+                <input
+                  type="checkbox"
+                  id="fp-adj-apply-settings"
+                  name="apply_rate_to_settings"
+                  checked
+                />
+                <span>Oppdater også standard feriepengesats for fremtidige lønnskjøringer</span>
+              </label>
+            </div>
+
+            <div class="form-actions">
+              <button type="button" class="btn btn-secondary btn-small" id="fp-adj-preview-btn">
+                Forhåndsvis justering
+              </button>
+              <button type="submit" class="btn btn-primary btn-small" id="fp-adj-post-btn" hidden>
+                Bokfør feriepengejustering
+              </button>
+            </div>
+            <p class="status" id="fp-adj-status" role="status" hidden></p>
+          </form>
+
+          <div id="fp-adj-preview-box" class="preview-box" hidden>
+            <ul id="fp-adj-warnings" class="findings notes" hidden></ul>
+            <div class="fp-adj-summary" id="fp-adj-summary"></div>
+            <div class="table-scroll" id="fp-adj-table-wrap" hidden>
+              <table class="data">
+                <thead>
+                  <tr>
+                    <th>Ansatt</th>
+                    <th class="num">Grunnlag i år</th>
+                    <th class="num">Avsatt nå</th>
+                    <th class="num">Ny sats</th>
+                    <th class="num">Ny avsetning</th>
+                    <th class="num">Justering</th>
+                  </tr>
+                </thead>
+                <tbody id="fp-adj-lines-body"></tbody>
+              </table>
+            </div>
+            <details class="extra-tax-details" id="fp-adj-voucher-details" hidden>
+              <summary>Bilagslinjer (regnskapseffekt)</summary>
+              <div class="extra-tax-body">
+                <div class="table-scroll">
+                  <table class="data">
+                    <thead>
+                      <tr>
+                        <th>Konto</th>
+                        <th>Tekst</th>
+                        <th class="num">Debet</th>
+                        <th class="num">Kredit</th>
+                      </tr>
+                    </thead>
+                    <tbody id="fp-adj-voucher-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div id="fp-adj-history-wrap" class="run-subblock" hidden>
+            <div class="subblock-head">
+              <h4>Tidligere feriepengejusteringer i året</h4>
+            </div>
+            <div class="table-scroll">
+              <table class="data">
+                <thead>
+                  <tr>
+                    <th>Dato</th>
+                    <th>Bilag</th>
+                    <th class="num">Ansatte</th>
+                    <th class="num">Feriepenger</th>
+                    <th class="num">AGA</th>
+                    <th>Status</th>
+                    <th>Handling</th>
+                  </tr>
+                </thead>
+                <tbody id="fp-adj-history-body"></tbody>
+              </table>
+            </div>
+            <form id="fp-adj-reverse-form" class="subform-flat fp-adj-rev-form" hidden novalidate>
+              <input type="hidden" id="fp-adj-rev-tx" />
+              <div class="form-grid">
+                <label class="field">
+                  <span id="fp-adj-rev-label">Begrunnelse for reversering</span>
+                  <input
+                    type="text"
+                    id="fp-adj-rev-reason"
+                    minlength="5"
+                    maxlength="500"
+                    placeholder="Minst 5 tegn, f.eks. valgte feil feriepengesats"
+                    required
+                  />
+                </label>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-small" id="fp-adj-rev-submit">
+                  Bekreft reversering
+                </button>
+                <button type="button" class="btn btn-secondary btn-small" id="fp-adj-rev-cancel">
+                  Avbryt
+                </button>
+              </div>
+              <p class="status" id="fp-adj-rev-status" role="status" hidden></p>
+            </form>
+          </div>
+        </section>
       </div>
     </div>
   </div>
+
+  <dialog
+    id="payroll-payments-dialog"
+    class="payout-dialog"
+    aria-labelledby="payout-dialog-title"
+  >
+    <div class="payout-dialog-head">
+      <h3 id="payout-dialog-title">Før lønnsbetalinger</h3>
+      <button type="button" class="btn btn-ghost btn-small" id="payout-dialog-close">Lukk</button>
+    </div>
+    <p class="payout-dialog-lead" id="payout-dialog-lead">
+      Bokføring av lønnskjøringen rører ikke bankkontoen. Her godkjenner og fører du
+      bankutbetalingene en etter en når pengene har gått ut av konto. Har du allerede importert
+      betalingene fra Excel eller bank, hopper du over det som allerede står som betalt.
+    </p>
+    <div class="payout-items" id="payout-items"></div>
+    <div class="payout-dialog-foot">
+      <a class="link-quiet" href="/kontantstrom/">Åpne fullt betalingsskjema →</a>
+      <button type="button" class="btn btn-ghost btn-small" id="payout-dialog-done">Ferdig</button>
+    </div>
+  </dialog>
 </BaseLayout>
 
 <style>
@@ -1247,9 +1434,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--fg);
   }
   .card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    padding: 1.15rem;
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    padding: 1.35rem 1.5rem;
     margin-bottom: 1.25rem;
   }
   .card-head {
@@ -1294,13 +1483,50 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.75rem 1rem;
   }
   #settings-form .form-grid,
+  #fp-adj-form .form-grid,
   #nav-form .form-grid {
     align-items: end;
     gap: 0.85rem 1rem;
   }
   #settings-form .form-grid .field,
+  #fp-adj-form .form-grid .field,
   #nav-form .form-grid .field {
     margin-bottom: 0;
+  }
+  .fp-adj-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.65rem 1rem;
+    margin-bottom: 0.85rem;
+  }
+  .lonn-page :global(.fp-adj-stat) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.55rem 0.7rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .lonn-page :global(.fp-adj-stat-label) {
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .lonn-page :global(.fp-adj-stat-value) {
+    font-size: 0.98rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .lonn-page :global(.fp-adj-delta-pos) {
+    color: var(--positive);
+  }
+  .lonn-page :global(.fp-adj-delta-neg) {
+    color: var(--negative);
+  }
+  .fp-adj-rev-form {
+    margin-top: 0.85rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border);
   }
   .settings-underenhet-hint {
     margin: 0.65rem 0 0;
@@ -1507,6 +1733,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.5rem;
     margin-bottom: 0.6rem;
   }
+  .lonn-page :global(.run-head-badges) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
   .lonn-page :global(.run-meta) {
     color: var(--muted);
     font-size: 0.85rem;
@@ -1624,2815 +1856,184 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0;
     font-size: 1rem;
   }
+  .runs-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.65rem;
+    margin: 0.75rem 0 0.6rem;
+  }
+  .inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.86rem;
+    color: var(--muted);
+    cursor: pointer;
+    min-height: 2.25rem;
+  }
+
+  dialog.payout-dialog {
+    width: min(40rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.45rem 1.6rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--fg);
+    overflow-y: auto;
+    box-shadow:
+      0 4px 12px rgb(10 26 22 / 8%),
+      0 24px 48px -20px rgb(10 26 22 / 24%);
+  }
+  dialog.payout-dialog::backdrop {
+    background: rgb(6 19 16 / 0.45);
+  }
+  .payout-dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+  }
+  .payout-dialog-head h3 {
+    margin: 0;
+    font-size: 1.08rem;
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+  .payout-dialog-lead {
+    margin: 0 0 1rem;
+    font-size: 0.88rem;
+    color: var(--muted);
+    line-height: 1.55;
+  }
+  .payout-items {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  #payroll-payments-dialog :global(.payout-item) {
+    padding: 1rem 1.1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  #payroll-payments-dialog :global(.payout-item[data-state='paid']) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+  #payroll-payments-dialog :global(.payout-item-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    margin-bottom: 0.3rem;
+  }
+  #payroll-payments-dialog :global(.payout-item-title) {
+    font-size: 0.94rem;
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+  #payroll-payments-dialog :global(.payout-item-meta) {
+    margin: 0 0 0.7rem;
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.45;
+  }
+  #payroll-payments-dialog :global(.payout-fields) {
+    display: grid;
+    grid-template-columns: minmax(8.5rem, 10rem) minmax(7.5rem, 9rem) minmax(10rem, 1fr);
+    gap: 0.6rem;
+    margin-bottom: 0.7rem;
+  }
+  #payroll-payments-dialog :global(.payout-field) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  #payroll-payments-dialog :global(.payout-field input) {
+    width: 100%;
+    padding: 0.48rem 0.6rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.88rem;
+    font-weight: 400;
+    min-height: 2.35rem;
+  }
+  #payroll-payments-dialog :global(.payout-field input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  #payroll-payments-dialog :global(.payout-item-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  #payroll-payments-dialog :global(.payout-done-note) {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--fg);
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+  }
+  #payroll-payments-dialog :global(.payout-override) {
+    margin-top: 0.6rem;
+    font-size: 0.83rem;
+  }
+  #payroll-payments-dialog :global(.payout-override summary) {
+    cursor: pointer;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  #payroll-payments-dialog :global(.payout-override-body) {
+    margin-top: 0.65rem;
+  }
+  #payroll-payments-dialog :global(.payout-item .status) {
+    margin: 0.55rem 0 0;
+    font-size: 0.84rem;
+  }
+  .payout-dialog-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 1.15rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+  }
+  .payout-dialog-foot .link-quiet {
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .payout-dialog-foot .link-quiet:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  @media (max-width: 38rem) {
+    dialog.payout-dialog {
+      padding: 1.15rem;
+    }
+    #payroll-payments-dialog :global(.payout-fields) {
+      grid-template-columns: 1fr;
+    }
+  }
 </style>
 
 <script>
-  import {
-    ApiError,
-    createEmployee,
-    createEmployment,
-    createNavRefund,
-    deletePayrollRun,
-    fetchSkattekort,
-    getPayrollSettings,
-    listEmployees,
-    listMembers,
-    listNavRefunds,
-    listPayrollRuns,
-    listReadyTravelClaimsForPayroll,
-    markNavRefundPaid,
-    payslipPdfUrl,
-    postPayrollRun,
-    reverseNavRefund,
-    reversePayrollRun,
-    setManualSkattekort,
-    updateEmployee,
-    updateEmployment,
-    updatePayrollSettings,
-    type Company,
-    type Employment,
-    type Member,
-    type NavRefundKind,
-    type NavRefundListResponse,
-    type PayrollDraftLineOverridePayload,
-    type PayrollLineOverridePayload,
-    type PayrollSettings,
-    type ReadyTravelClaim,
-  } from '../lib/api';
-  import {
-    createEmployeeBenefit,
-    createEmployeeDeduction,
-    createPayCode,
-    createPayrollRunExtended,
-    deleteEmployeeBenefit,
-    deleteEmployeeDeduction,
-    deletePayCode,
-    linkEmployeeUser,
-    listEmployeeBenefits,
-    listEmployeeDeductions,
-    listPayCodes,
-    previewPayrollRunExtended,
-    updateEmployeeBenefit,
-    updateEmployeeDeduction,
-    updatePayrollRunExtended,
-    type BenefitKind,
-    type CustomPayCode,
-    type DeductionKind,
-    type EmployeeBenefit,
-    type EmployeeDeduction,
-    type ExtendedEmployee,
-    type ExtendedPayrollPreview,
-    type ExtendedPayrollRun,
-    type ExtendedPayrollRunInputPayload,
-    type ExtendedPayrollVariableKind,
-    type ExtendedPayrollVariableLinePayload,
-    type PayCodeCategory,
-  } from '../lib/api_hr';
-  import { currentCompany, loadCompanies } from '../lib/company';
-  import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
-  import {
-    BENEFIT_KIND_OPTIONS,
-    DEDUCTION_KIND_OPTIONS,
-    EKOM_MONTHLY_CAP_2026,
-    PAY_CODE_CATEGORY_OPTIONS,
-    benefitKindLabel,
-    deductionKindLabel,
-    estimateFirmabilMonthly2026,
-    payCodeCategoryLabel,
-  } from '../lib/hr';
-  import { t } from '../lib/i18n';
-  import {
-    AGA_ZONE_OPTIONS,
-    BANK_KID_WARNING,
-    FERIEPENGER_RATE_OPTIONS,
-    FORSKUDDSTREKK_2026_INFO,
-    MONTH_NAMES,
-    NAV_REFUND_KIND_OPTIONS,
-    VARIABLE_LINE_KIND_OPTIONS,
-    activeEmploymentForPeriod,
-    defaultPaydayForPeriod,
-    earliestEmploymentStartDate,
-    formatAccountNumber,
-    formatAgaZone,
-    formatExtraTaxAmountDisplay,
-    formatExtraTaxOverrideInput,
-    formatExtraTaxPercentDisplay,
-    formatExtraTaxSummary,
-    formatPercent,
-    formatPeriodLabel,
-    formatSkattekort,
-    hasStandingExtraTax,
-    navRefundKindLabel,
-    navRefundStatusMeta,
-    otpDecimalToPercent,
-    parseNonNegativeAmount,
-    parseOtpPercentInput,
-    parseOverrideExtraTaxAmount,
-    parseOverrideExtraTaxMinPercent,
-    parseOverrideTargetTax,
-    parseStandingExtraTaxAmount,
-    parseStandingExtraTaxMinPercent,
-    payrollRunStatusMeta,
-    validateEmploymentDraft,
-  } from '../lib/lonn';
-  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import { initLonnPage } from '../lib/lonn_page/init';
 
-  const pageStatus = el<HTMLParagraphElement>('#page-status');
-  const settingsForm = el<HTMLFormElement>('#settings-form');
-  const settingsStatus = el<HTMLParagraphElement>('#settings-status');
-  const empForm = el<HTMLFormElement>('#emp-form');
-  const empStatus = el<HTMLParagraphElement>('#emp-status');
-  const taxcardForm = el<HTMLFormElement>('#taxcard-form');
-  const tcStatus = el<HTMLParagraphElement>('#tc-status');
-  const employmentForm = el<HTMLFormElement>('#employment-form');
-  const afStatus = el<HTMLParagraphElement>('#af-status');
-  const userlinkForm = el<HTMLFormElement>('#userlink-form');
-  const ulStatus = el<HTMLParagraphElement>('#ul-status');
-  const benefitForm = el<HTMLFormElement>('#benefit-form');
-  const benefitFormStatus = el<HTMLParagraphElement>('#benefit-form-status');
-  const benefitsStatus = el<HTMLParagraphElement>('#benefits-status');
-  const deductionForm = el<HTMLFormElement>('#deduction-form');
-  const deductionFormStatus = el<HTMLParagraphElement>('#deduction-form-status');
-  const deductionsStatus = el<HTMLParagraphElement>('#deductions-status');
-  const paycodeForm = el<HTMLFormElement>('#paycode-form');
-  const paycodeFormStatus = el<HTMLParagraphElement>('#paycode-form-status');
-  const paycodesStatus = el<HTMLParagraphElement>('#paycodes-status');
-  const runForm = el<HTMLFormElement>('#run-form');
-  const runFormStatus = el<HTMLParagraphElement>('#run-form-status');
-  const runsStatus = el<HTMLParagraphElement>('#runs-status');
-  const reverseForm = el<HTMLFormElement>('#reverse-form');
-  const revStatus = el<HTMLParagraphElement>('#rev-status');
-  const fetchStatus = el<HTMLParagraphElement>('#skattekort-fetch-status');
-  const varLinesHost = el<HTMLDivElement>('#var-lines-list');
-  const navForm = el<HTMLFormElement>('#nav-form');
-  const navFormStatus = el<HTMLParagraphElement>('#nav-form-status');
-  const navListStatus = el<HTMLParagraphElement>('#nav-list-status');
-
-  let company: Company;
-  let currentSettings: PayrollSettings | null = null;
-  let currentRuns: ExtendedPayrollRun[] = [];
-  let employees: ExtendedEmployee[] = [];
-  let members: Member[] = [];
-  let payCodes: CustomPayCode[] = [];
-
-  type LonnTab = 'kjoringer' | 'ansatte' | 'naturalytelser' | 'innstillinger';
-
-  const LONN_TABS: readonly LonnTab[] = [
-    'kjoringer',
-    'ansatte',
-    'naturalytelser',
-    'innstillinger',
-  ];
-
-  const HASH_TO_TAB: Record<string, { tab: LonnTab; scrollTarget?: string }> = {
-    '#kjoringer': { tab: 'kjoringer' },
-    '#lonnskjoringer': { tab: 'kjoringer' },
-    '#ansatte': { tab: 'ansatte' },
-    '#skattekort': { tab: 'ansatte' },
-    '#naturalytelser': { tab: 'naturalytelser' },
-    '#naturalytelser-trekk': { tab: 'naturalytelser', scrollTarget: '#naturalytelser-trekk' },
-    '#nav-refusjon': { tab: 'naturalytelser', scrollTarget: '#nav-refusjon' },
-    '#innstillinger': { tab: 'innstillinger' },
-  };
-
-  const TAB_TO_HASH: Record<LonnTab, string> = {
-    kjoringer: '#kjoringer',
-    ansatte: '#ansatte',
-    naturalytelser: '#naturalytelser',
-    innstillinger: '#innstillinger',
-  };
-
-  function switchLonnTab(
-    tab: LonnTab,
-    options: { updateHash?: boolean; scrollTarget?: string } = {},
-  ): void {
-    const { updateHash = true, scrollTarget } = options;
-    for (const key of LONN_TABS) {
-      const active = key === tab;
-      const btn = el<HTMLButtonElement>(`#tab-btn-${key}`);
-      const panel = el<HTMLElement>(`#panel-${key}`);
-      btn.setAttribute('aria-selected', String(active));
-      btn.tabIndex = active ? 0 : -1;
-      show(panel, active);
-    }
-    if (updateHash && window.location.hash !== TAB_TO_HASH[tab]) {
-      window.history.replaceState(null, '', TAB_TO_HASH[tab]);
-    }
-    if (scrollTarget) {
-      const targetEl = document.querySelector<HTMLElement>(scrollTarget);
-      if (targetEl && !el('#content').hidden) {
-        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    }
-  }
-
-  function syncTabFromHash(scrollIfTargeted = true): string | undefined {
-    const mapped = HASH_TO_TAB[window.location.hash.toLowerCase()];
-    const tab: LonnTab = mapped ? mapped.tab : 'kjoringer';
-    switchLonnTab(tab, {
-      updateHash: false,
-      scrollTarget: scrollIfTargeted ? mapped?.scrollTarget : undefined,
-    });
-    return mapped?.scrollTarget;
-  }
-
-  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
-
-  function cell(text: string, className?: string): HTMLTableCellElement {
-    const td = document.createElement('td');
-    if (className) td.className = className;
-    td.textContent = text;
-    return td;
-  }
-
-  function taxAmountCell(total: string, extra?: string): HTMLTableCellElement {
-    const td = document.createElement('td');
-    td.className = 'num';
-    td.append(document.createTextNode(kroner(total)));
-    if (extra && Number(extra) > 0) {
-      const note = document.createElement('span');
-      note.className = 'draft-line-note';
-      note.textContent = `inkl. ekstra ${kroner(extra)}`;
-      td.append(note);
-    }
-    return td;
-  }
-
-  /** 0 % feriepenger is legal only outside ferieloven, so say so the moment it is picked
-   *  (and when a saved 0 % is loaded), not in a hint everyone else has to read past. */
-  function syncFeriepengerHints(): void {
-    for (const id of ['set-fp-rate', 'emp-fp-rate']) {
-      show(el(`#${id}-hint`), el<HTMLSelectElement>(`#${id}`).value === '0.0000');
-    }
-  }
-
-  function populateStaticSelects(): void {
-    el('#reform-info').textContent = FORSKUDDSTREKK_2026_INFO;
-    el('#bank-kid-warning').textContent = BANK_KID_WARNING;
-
-    const zoneSel = el<HTMLSelectElement>('#set-aga-zone');
-    zoneSel.replaceChildren(
-      ...AGA_ZONE_OPTIONS.map((z) => {
-        const opt = document.createElement('option');
-        opt.value = z.code;
-        opt.textContent = z.label;
-        return opt;
-      }),
-    );
-
-    const shortFeriepengerLabels: Record<string, string> = {
-      '0.1020': '10,2 % (4 uker + 1 dag)',
-      '0.1200': '12,0 % (5 uker ferie)',
-      '0.1250': '12,5 % (60+, 4 uker + 1 dag)',
-      '0.1430': '14,3 % (60+, 5 uker ferie)',
-      '0.0000': '0 % (ingen feriepenger)',
-    };
-    const fpLabel = (value: string, fallback: string): string =>
-      shortFeriepengerLabels[value] ?? fallback;
-
-    const fpSel = el<HTMLSelectElement>('#set-fp-rate');
-    fpSel.replaceChildren(
-      ...FERIEPENGER_RATE_OPTIONS.map((r) => {
-        const opt = document.createElement('option');
-        opt.value = r.value;
-        opt.textContent = fpLabel(r.value, r.label);
-        return opt;
-      }),
-    );
-
-    const empFpSel = el<HTMLSelectElement>('#emp-fp-rate');
-    const inheritOpt = document.createElement('option');
-    inheritOpt.value = '';
-    inheritOpt.textContent = 'Bruk selskapets standard';
-    empFpSel.replaceChildren(
-      inheritOpt,
-      ...FERIEPENGER_RATE_OPTIONS.map((r) => {
-        const opt = document.createElement('option');
-        opt.value = r.value;
-        opt.textContent = fpLabel(r.value, r.label);
-        return opt;
-      }),
-    );
-    fpSel.addEventListener('change', syncFeriepengerHints);
-    empFpSel.addEventListener('change', syncFeriepengerHints);
-
-    const now = new Date();
-    el<HTMLInputElement>('#run-year').value = String(now.getFullYear());
-    el<HTMLInputElement>('#tc-year').value = String(now.getFullYear());
-    const monthSel = el<HTMLSelectElement>('#run-month');
-    monthSel.replaceChildren(
-      ...MONTH_NAMES.map((name, idx) => {
-        const opt = document.createElement('option');
-        opt.value = String(idx + 1);
-        opt.textContent = `${idx + 1}. ${name}`;
-        return opt;
-      }),
-    );
-    monthSel.value = String(now.getMonth() + 1);
-
-    const navKindSel = el<HTMLSelectElement>('#nav-kind');
-    navKindSel.replaceChildren(
-      ...NAV_REFUND_KIND_OPTIONS.map((item) => {
-        const opt = document.createElement('option');
-        opt.value = item.code;
-        opt.textContent = `${item.label} (konto ${item.account})`;
-        return opt;
-      }),
-    );
-    const today = todayIso();
-    el<HTMLInputElement>('#nav-from').value = today;
-    el<HTMLInputElement>('#nav-to').value = today;
-    el<HTMLInputElement>('#ben-start').value = today;
-    el<HTMLInputElement>('#ded-start').value = today;
-
-    const benKindSel = el<HTMLSelectElement>('#ben-kind');
-    benKindSel.replaceChildren(
-      ...BENEFIT_KIND_OPTIONS.map((item) => {
-        const opt = document.createElement('option');
-        opt.value = item.code;
-        opt.textContent = item.label;
-        return opt;
-      }),
-    );
-
-    const dedKindSel = el<HTMLSelectElement>('#ded-kind');
-    dedKindSel.replaceChildren(
-      ...DEDUCTION_KIND_OPTIONS.map((item) => {
-        const opt = document.createElement('option');
-        opt.value = item.code;
-        opt.textContent = item.label;
-        return opt;
-      }),
-    );
-
-    const pcCatSel = el<HTMLSelectElement>('#pc-category');
-    pcCatSel.replaceChildren(
-      ...PAY_CODE_CATEGORY_OPTIONS.map((item) => {
-        const opt = document.createElement('option');
-        opt.value = item.code;
-        opt.textContent = item.label;
-        return opt;
-      }),
-    );
-    pcCatSel.value = 'styrehonorar';
-    syncPayCodeCategoryDefaults();
-    syncBenefitFields();
-  }
-
-  function syncOtpSettingsFields(): void {
-    const enabled = el<HTMLInputElement>('#set-otp-enabled').checked;
-    show(el('#set-otp-fields'), enabled);
-    if (enabled) {
-      const rateInput = el<HTMLInputElement>('#set-otp-rate');
-      const val = normalizeDecimal(rateInput.value);
-      if (!val || Number(val) <= 0) {
-        rateInput.value = '2,0';
-      }
-    }
-  }
-
-  function renderSettings(s: PayrollSettings): void {
-    currentSettings = s;
-    el('#aga-rate-badge').textContent =
-      `${formatAgaZone(s.aga_zone)} · Sats ${formatPercent(s.aga_rate)}`;
-    el<HTMLInputElement>('#set-underenhet').value = s.underenhet_orgnr ?? '';
-    el<HTMLSelectElement>('#set-aga-zone').value = s.aga_zone;
-    el<HTMLSelectElement>('#set-aga-rule').value = s.aga_beregningsregel;
-    el<HTMLSelectElement>('#set-fp-rate').value = s.default_feriepenger_rate;
-    syncFeriepengerHints();
-    const hasOtp = Number(s.otp_rate) > 0;
-    el<HTMLInputElement>('#set-otp-enabled').checked = hasOtp;
-    el<HTMLInputElement>('#set-otp-rate').value = hasOtp
-      ? otpDecimalToPercent(s.otp_rate).replace('.', ',')
-      : '2,0';
-    el<HTMLInputElement>('#set-payday-day').value = String(s.default_payday_day);
-    el<HTMLInputElement>('#set-otp-name').value = s.otp_provider_name ?? '';
-    el<HTMLInputElement>('#set-otp-orgnr').value = s.otp_provider_orgnr ?? '';
-    el<HTMLInputElement>('#set-manual-tax-col').checked = Boolean(s.show_manual_tax_withholding);
-    syncOtpSettingsFields();
-
-    const paydayInput = el<HTMLInputElement>('#run-payday');
-    if (!paydayInput.value.trim()) {
-      const yr = Number(el<HTMLInputElement>('#run-year').value);
-      const mo = Number(el<HTMLSelectElement>('#run-month').value);
-      const computed = defaultPaydayForPeriod(yr, mo, s.default_payday_day);
-      if (computed) paydayInput.value = computed;
-    }
-
-    const writable = mayWrite();
-    const missingUnderenhet = !(s.underenhet_orgnr && s.underenhet_orgnr.trim().length > 0);
-    show(el('#underenhet-notice'), missingUnderenhet);
-    show(el('#settings-actions'), writable);
-    show(el('#emp-actions'), writable);
-    show(el('#run-form'), writable);
-    show(navForm, writable);
-    show(el('#toggle-benefit-form'), writable);
-    show(el('#toggle-deduction-form'), writable);
-    show(el('#toggle-paycode-form'), writable);
-    show(el('#pii-warning'), !s.pii_configured);
-    show(el('#fetch-skattekort-btn'), writable && s.systembruker_skattekort_klar);
-    for (const input of settingsForm.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
-      'input, select',
-    )) {
-      input.disabled = !writable;
-    }
-  }
-
-  function normalizeDecimal(raw: string): string {
-    return raw.trim().replace(/\s+/g, '').replace(',', '.');
-  }
-
-  function syncBenefitFields(): void {
-    const kind = el<HTMLSelectElement>('#ben-kind').value as BenefitKind;
-    const isCar = kind === 'firmabil';
-    show(el('#ben-car-price-wrap'), isCar);
-    show(el('#ben-car-year-wrap'), isCar);
-    const valInput = el<HTMLInputElement>('#ben-value');
-    const hint = el('#ben-value-hint');
-    if (kind === 'ekom') {
-      valInput.placeholder = `${EKOM_MONTHLY_CAP_2026},00`;
-      hint.textContent = 'EKOM 2026: maks 4 392 kr/år (366,00 kr/mnd). La feltet stå tomt for standardsats.';
-    } else if (isCar) {
-      const priceNum = Number(normalizeDecimal(el<HTMLInputElement>('#ben-car-price').value));
-      const yearRaw = el<HTMLInputElement>('#ben-car-year').value.trim();
-      const firstYear = yearRaw ? Number(yearRaw) : null;
-      const startVal = el<HTMLInputElement>('#ben-start').value;
-      const startYear = startVal ? Number(startVal.slice(0, 4)) : 2026;
-      const previewYear = Number.isFinite(startYear) && startYear >= 2020 ? startYear : 2026;
-      const est = estimateFirmabilMonthly2026(priceNum, firstYear, previewYear);
-      if (est) {
-        valInput.placeholder = est.replace('.', ',');
-        hint.textContent = `Beregnet 2026 firmabilfordel: ${kroner(est)}/mnd (30 % inntil 370 300 kr + 20 % over). La feltet stå tomt for automatisk beregning per lønnsår.`;
-      } else {
-        valInput.placeholder = '';
-        hint.textContent = 'Oppgi listepris som ny for automatisk 2026 firmabilberegning.';
-      }
-    } else {
-      valInput.placeholder = '';
-      hint.textContent = 'Oppgi skattepliktig verdi per måned (kr).';
-    }
-  }
-
-  function syncPayCodeCategoryDefaults(): void {
-    const cat = el<HTMLSelectElement>('#pc-category').value as PayCodeCategory;
-    const def = PAY_CODE_CATEGORY_OPTIONS.find((item) => item.code === cat);
-    if (!def) return;
-    el<HTMLInputElement>('#pc-account').value = def.defaultAccount;
-    el<HTMLInputElement>('#pc-amelding').value = def.defaultAmelding;
-    el<HTMLInputElement>('#pc-aga').checked = def.defaultAga;
-    el<HTMLInputElement>('#pc-fp').checked = def.defaultFeriepenger;
-  }
-
-  function memberDisplay(userId: number | null | undefined): string {
-    if (!userId) return 'Ikke koblet';
-    const found = members.find((m) => m.user_id === userId);
-    return found ? `Koblet: ${found.full_name}` : `Bruker #${userId}`;
-  }
-
-  function renderEmployees(list: ExtendedEmployee[]): void {
-    employees = list;
-    const writable = mayWrite();
-    const tbody = el('#employees-body');
-    tbody.replaceChildren(
-      ...list.map((emp) => {
-        const tr = document.createElement('tr');
-        const activeAf = emp.employments.find((e) => e.is_primary) ?? emp.employments[0];
-        const afSummary = activeAf
-          ? `${kroner(activeAf.monthly_salary)}/mnd (${activeAf.fte_percent} %, fra ${isoDate(activeAf.start_date)}, kode ${activeAf.occupation_code})`
-          : 'Mangler arbeidsforhold';
-        const skattTd = document.createElement('td');
-        skattTd.append(document.createTextNode(formatSkattekort(emp)));
-        const extraSummary = formatExtraTaxSummary(emp);
-        if (extraSummary) {
-          const pillWrap = document.createElement('div');
-          pillWrap.className = 'extra-tax-pill-wrap';
-          const pill = document.createElement('span');
-          pill.className = 'extra-tax-pill';
-          pill.textContent = extraSummary;
-          pillWrap.append(pill);
-          skattTd.append(pillWrap);
-        }
-        tr.append(
-          cell(emp.employee_number ? `${emp.full_name} (#${emp.employee_number})` : emp.full_name),
-          cell(emp.fnr_masked),
-          skattTd,
-          cell(afSummary),
-          cell(formatAccountNumber(emp.bank_account)),
-          cell(memberDisplay(emp.user_id)),
-        );
-        const tdAct = document.createElement('td');
-        if (writable) {
-          const wrap = document.createElement('span');
-          wrap.className = 'table-actions';
-
-          const tcBtn = document.createElement('button');
-          tcBtn.type = 'button';
-          tcBtn.className = 'btn btn-ghost btn-small';
-          tcBtn.textContent = 'Skattekort';
-          tcBtn.addEventListener('click', () => openTaxcardForm(emp));
-
-          const afBtn = document.createElement('button');
-          afBtn.type = 'button';
-          afBtn.className = 'btn btn-ghost btn-small';
-          afBtn.textContent = 'Arbeidsforhold';
-          afBtn.addEventListener('click', () => openEmploymentForm(emp, activeAf));
-
-          const ulBtn = document.createElement('button');
-          ulBtn.type = 'button';
-          ulBtn.className = 'btn btn-ghost btn-small';
-          ulBtn.textContent = 'Koble bruker';
-          ulBtn.addEventListener('click', () => openUserLinkForm(emp));
-
-          const editBtn = document.createElement('button');
-          editBtn.type = 'button';
-          editBtn.className = 'btn btn-ghost btn-small';
-          editBtn.textContent = 'Endre';
-          editBtn.addEventListener('click', () => openEmployeeForm(emp));
-
-          wrap.append(tcBtn, afBtn, ulBtn, editBtn);
-          tdAct.append(wrap);
-        }
-        tr.append(tdAct);
-        return tr;
-      }),
-    );
-    show(el('#employees-wrap'), list.length > 0);
-    show(el('#employees-empty'), list.length === 0);
-
-    for (const selId of ['#nav-emp', '#ben-emp', '#ded-emp'] as const) {
-      const empSel = el<HTMLSelectElement>(selId);
-      const prevEmp = empSel.value;
-      empSel.replaceChildren(
-        ...list.map((emp) => {
-          const opt = document.createElement('option');
-          opt.value = String(emp.id);
-          opt.textContent = `${emp.full_name} (${emp.fnr_masked})`;
-          return opt;
-        }),
-      );
-      if (prevEmp && list.some((e) => String(e.id) === prevEmp)) {
-        empSel.value = prevEmp;
-      }
-    }
-    renderRunOverridesForPeriod();
-  }
-
-  function renderRunOverridesForPeriod(): void {
-    const block = el('#run-overrides-block');
-    if (employees.length === 0) {
-      show(block, false);
-      return;
-    }
-    show(block, true);
-    const year = Number(el<HTMLInputElement>('#run-year').value);
-    const month = Number(el<HTMLSelectElement>('#run-month').value);
-    const activeEntries: Array<{ emp: ExtendedEmployee; af: Employment }> = [];
-    for (const emp of employees) {
-      const af = activeEmploymentForPeriod(emp.employments, year, month);
-      if (af) activeEntries.push({ emp, af });
-    }
-
-    const warnBox = el('#run-overrides-warning');
-    const warnText = el('#run-overrides-warning-text');
-    const tableWrap = el('#run-overrides-table-wrap');
-    const tbody = el('#run-overrides-body');
-    const extraDetails = el<HTMLDetailsElement>('#run-extra-tax-details');
-    const extraBody = el('#run-extra-tax-body');
-
-    if (activeEntries.length === 0) {
-      const earliest = earliestEmploymentStartDate(employees);
-      warnText.textContent = earliest
-        ? `Ingen ansatte har arbeidsforhold som dekker ${formatPeriodLabel(year, month)} (tidligste startdato er ${isoDate(earliest)}). Oppdater startdatoen på arbeidsforholdet for å registrere tidligere måneder.`
-        : 'Ingen ansatte har registrert arbeidsforhold ennå. Legg til et arbeidsforhold under Ansatte og skattekort før du kjører lønn.';
-      show(warnBox, true);
-      show(tableWrap, false);
-      show(el('#run-overrides-manual-tax-hint'), false);
-      show(extraDetails, false);
-      extraDetails.open = false;
-      tbody.replaceChildren();
-      extraBody.replaceChildren();
-      return;
-    }
-
-    show(warnBox, false);
-    const showManualTax = Boolean(currentSettings?.show_manual_tax_withholding);
-    show(el('#run-overrides-tax-col'), showManualTax);
-    show(el('#run-overrides-manual-tax-hint'), showManualTax && activeEntries.length > 0);
-    show(tableWrap, true);
-    show(extraDetails, true);
-    tbody.replaceChildren(
-      ...activeEntries.map(({ emp, af }) => {
-        const tr = document.createElement('tr');
-        tr.className = 'run-ov-row';
-        tr.dataset.empId = String(emp.id);
-        tr.dataset.empName = emp.full_name;
-        tr.dataset.defaultSalary = af.monthly_salary;
-
-        const nameTd = cell(`${emp.full_name} (${emp.fnr_masked})`);
-
-        const baseTd = document.createElement('td');
-        baseTd.className = 'num';
-        const baseIn = document.createElement('input');
-        baseIn.type = 'text';
-        baseIn.inputMode = 'decimal';
-        baseIn.className = 'num-input run-ov-base';
-        baseIn.value = af.monthly_salary;
-        baseIn.placeholder = '0,00';
-        baseIn.setAttribute('aria-label', `Grunnlønn denne måneden for ${emp.full_name}`);
-        baseTd.append(baseIn);
-
-        const bonusTd = document.createElement('td');
-        bonusTd.className = 'num';
-        const bonusIn = document.createElement('input');
-        bonusIn.type = 'text';
-        bonusIn.inputMode = 'decimal';
-        bonusIn.className = 'num-input run-ov-bonus';
-        bonusIn.value = '';
-        bonusIn.placeholder = '0,00';
-        bonusIn.setAttribute('aria-label', `Bonus for ${emp.full_name}`);
-        bonusTd.append(bonusIn);
-
-        if (showManualTax) {
-          const taxTd = document.createElement('td');
-          taxTd.className = 'num';
-          const taxIn = document.createElement('input');
-          taxIn.type = 'text';
-          taxIn.inputMode = 'decimal';
-          taxIn.className = 'num-input run-ov-target-tax';
-          taxIn.value = '';
-          taxIn.placeholder = 'Auto (skattekort)';
-          taxIn.setAttribute(
-            'aria-label',
-            `Skattetrekk denne måneden i kroner for ${emp.full_name}`,
-          );
-          taxTd.append(taxIn);
-          tr.append(nameTd, baseTd, taxTd, bonusTd);
-        } else {
-          tr.append(nameTd, baseTd, bonusTd);
-        }
-        return tr;
-      }),
-    );
-
-    extraBody.replaceChildren(
-      ...activeEntries.map(({ emp }) => {
-        const tr = document.createElement('tr');
-        tr.className = 'run-extra-row';
-        tr.dataset.empId = String(emp.id);
-        tr.dataset.empName = emp.full_name;
-
-        const nameTd = document.createElement('td');
-        nameTd.append(document.createTextNode(`${emp.full_name} (${emp.fnr_masked})`));
-        const standing = formatExtraTaxSummary(emp);
-        if (standing) {
-          const note = document.createElement('span');
-          note.className = 'draft-line-note';
-          note.textContent = `Fast: ${standing}`;
-          nameTd.append(note);
-        }
-
-        const amtTd = document.createElement('td');
-        amtTd.className = 'num';
-        const amtIn = document.createElement('input');
-        amtIn.type = 'text';
-        amtIn.inputMode = 'decimal';
-        amtIn.className = 'num-input run-ov-extra-amt';
-        amtIn.value = '';
-        const standingAmt = formatExtraTaxAmountDisplay(emp.extra_tax_amount);
-        amtIn.placeholder = standingAmt ? `Fast: ${standingAmt}` : '0,00';
-        amtIn.setAttribute('aria-label', `Ekstra skattetrekk i kroner for ${emp.full_name}`);
-        amtTd.append(amtIn);
-
-        const pctTd = document.createElement('td');
-        pctTd.className = 'num';
-        const pctIn = document.createElement('input');
-        pctIn.type = 'text';
-        pctIn.inputMode = 'decimal';
-        pctIn.className = 'num-input run-ov-extra-pct';
-        pctIn.value = '';
-        const standingPct = formatExtraTaxPercentDisplay(emp.extra_tax_min_percent);
-        pctIn.placeholder = standingPct ? `Fast: ${standingPct} %` : '–';
-        pctIn.setAttribute('aria-label', `Minimum skatteprosent for ${emp.full_name}`);
-        pctTd.append(pctIn);
-
-        tr.append(nameTd, amtTd, pctTd);
-        return tr;
-      }),
-    );
-  }
-
-  function syncRunPeriodInputs(): void {
-    const year = Number(el<HTMLInputElement>('#run-year').value);
-    const month = Number(el<HTMLSelectElement>('#run-month').value);
-    const nextPayday = defaultPaydayForPeriod(
-      year,
-      month,
-      currentSettings?.default_payday_day ?? 25,
-    );
-    if (nextPayday) {
-      el<HTMLInputElement>('#run-payday').value = nextPayday;
-    }
-    if (month !== 6) {
-      el<HTMLInputElement>('#run-june').checked = false;
-    }
-    if (month !== 11 && month !== 12) {
-      el<HTMLInputElement>('#run-halv-skatt').checked = false;
-    }
-    renderRunOverridesForPeriod();
-  }
-
-  function renderBenefits(list: EmployeeBenefit[]): void {
-    const writable = mayWrite();
-    const tbody = el('#benefits-body');
-    tbody.replaceChildren(
-      ...list.map((b) => {
-        const tr = document.createElement('tr');
-        const period = `${isoDate(b.start_date)}${b.end_date ? ` – ${isoDate(b.end_date)}` : ' →'}`;
-        const stTd = document.createElement('td');
-        const badge = document.createElement('span');
-        badge.className = 'badge';
-        badge.dataset.tone = b.active ? 'positive' : 'neutral';
-        badge.textContent = b.active ? 'Aktiv' : 'Inaktiv';
-        stTd.append(badge);
-
-        tr.append(
-          cell(`${b.employee_name} (${b.fnr_masked})`),
-          cell(`${b.description} · ${benefitKindLabel(b.benefit_kind)}`),
-          cell(kroner(b.monthly_taxable_value), 'num'),
-          cell(period),
-          stTd,
-        );
-
-        const actTd = document.createElement('td');
-        if (writable) {
-          const wrap = document.createElement('span');
-          wrap.className = 'table-actions';
-
-          const toggleBtn = document.createElement('button');
-          toggleBtn.type = 'button';
-          toggleBtn.className = 'btn btn-ghost btn-small';
-          toggleBtn.textContent = b.active ? 'Deaktiver' : 'Aktiver';
-          toggleBtn.addEventListener('click', () => {
-            toggleBtn.disabled = true;
-            void updateEmployeeBenefit(company.id, b.id, { active: !b.active })
-              .then(() => refreshAll())
-              .catch((err: unknown) => {
-                setStatus(
-                  benefitsStatus,
-                  err instanceof ApiError ? err.message : 'Klarte ikke å oppdatere naturalytelsen.',
-                );
-              })
-              .finally(() => {
-                toggleBtn.disabled = false;
-              });
-          });
-
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'btn btn-ghost btn-small';
-          delBtn.textContent = 'Slett';
-          delBtn.addEventListener('click', () => {
-            delBtn.disabled = true;
-            void deleteEmployeeBenefit(company.id, b.id)
-              .then(() => refreshAll())
-              .catch((err: unknown) => {
-                setStatus(
-                  benefitsStatus,
-                  err instanceof ApiError ? err.message : 'Klarte ikke å slette naturalytelsen.',
-                );
-              })
-              .finally(() => {
-                delBtn.disabled = false;
-              });
-          });
-
-          wrap.append(toggleBtn, delBtn);
-          actTd.append(wrap);
-        }
-        tr.append(actTd);
-        return tr;
-      }),
-    );
-    show(el('#benefits-wrap'), list.length > 0);
-    show(el('#benefits-empty'), list.length === 0);
-  }
-
-  function renderDeductions(list: EmployeeDeduction[]): void {
-    const writable = mayWrite();
-    const tbody = el('#deductions-body');
-    tbody.replaceChildren(
-      ...list.map((d) => {
-        const tr = document.createElement('tr');
-        const rule = d.monthly_amount
-          ? kroner(d.monthly_amount)
-          : d.percent_of_gross
-            ? `${d.percent_of_gross} % av brutto`
-            : '–';
-        const debtText =
-          d.total_debt_amount !== null
-            ? `${kroner(d.deducted_so_far)} / rest ${kroner(d.remaining_debt ?? '0.00')}`
-            : `Trukket ${kroner(d.deducted_so_far)}`;
-        const payInfo = [
-          d.creditor_account ? formatAccountNumber(d.creditor_account) : null,
-          d.kid ? `KID ${d.kid}` : null,
-        ]
-          .filter(Boolean)
-          .join(' · ');
-        const stTd = document.createElement('td');
-        const badge = document.createElement('span');
-        badge.className = 'badge';
-        badge.dataset.tone = d.active ? 'positive' : 'neutral';
-        badge.textContent = d.active ? 'Aktiv' : 'Inaktiv';
-        stTd.append(badge);
-
-        tr.append(
-          cell(`${d.employee_name} (${d.fnr_masked})`),
-          cell(`${d.creditor_name} · ${deductionKindLabel(d.deduction_kind)}`),
-          cell(rule, 'num'),
-          cell(debtText, 'num'),
-          cell(payInfo || '–'),
-          stTd,
-        );
-
-        const actTd = document.createElement('td');
-        if (writable) {
-          const wrap = document.createElement('span');
-          wrap.className = 'table-actions';
-
-          const toggleBtn = document.createElement('button');
-          toggleBtn.type = 'button';
-          toggleBtn.className = 'btn btn-ghost btn-small';
-          toggleBtn.textContent = d.active ? 'Deaktiver' : 'Aktiver';
-          toggleBtn.addEventListener('click', () => {
-            toggleBtn.disabled = true;
-            void updateEmployeeDeduction(company.id, d.id, { active: !d.active })
-              .then(() => refreshAll())
-              .catch((err: unknown) => {
-                setStatus(
-                  deductionsStatus,
-                  err instanceof ApiError ? err.message : 'Klarte ikke å oppdatere trekket.',
-                );
-              })
-              .finally(() => {
-                toggleBtn.disabled = false;
-              });
-          });
-
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'btn btn-ghost btn-small';
-          delBtn.textContent = 'Slett';
-          delBtn.addEventListener('click', () => {
-            delBtn.disabled = true;
-            void deleteEmployeeDeduction(company.id, d.id)
-              .then(() => refreshAll())
-              .catch((err: unknown) => {
-                setStatus(
-                  deductionsStatus,
-                  err instanceof ApiError ? err.message : 'Klarte ikke å slette trekket.',
-                );
-              })
-              .finally(() => {
-                delBtn.disabled = false;
-              });
-          });
-
-          wrap.append(toggleBtn, delBtn);
-          actTd.append(wrap);
-        }
-        tr.append(actTd);
-        return tr;
-      }),
-    );
-    show(el('#deductions-wrap'), list.length > 0);
-    show(el('#deductions-empty'), list.length === 0);
-  }
-
-  function renderPayCodes(list: CustomPayCode[]): void {
-    payCodes = list;
-    const writable = mayWrite();
-    const tbody = el('#paycodes-body');
-    tbody.replaceChildren(
-      ...list.map((pc) => {
-        const tr = document.createElement('tr');
-        const flags = [
-          pc.aga_liable ? 'AGA' : 'Uten AGA',
-          pc.feriepenger_eligible ? 'FP' : 'Uten FP',
-          pc.taxable ? 'Skattepliktig' : 'Skattefri',
-        ].join(' · ');
-        tr.append(
-          cell(pc.code),
-          cell(pc.name),
-          cell(payCodeCategoryLabel(pc.category)),
-          cell(pc.gl_account),
-          cell(flags),
-          cell(pc.amelding_beskrivelse),
-        );
-        const actTd = document.createElement('td');
-        if (writable) {
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'btn btn-ghost btn-small';
-          delBtn.textContent = 'Slett';
-          delBtn.addEventListener('click', () => {
-            delBtn.disabled = true;
-            void deletePayCode(company.id, pc.id)
-              .then(() => refreshAll())
-              .catch((err: unknown) => {
-                setStatus(
-                  paycodesStatus,
-                  err instanceof ApiError ? err.message : 'Klarte ikke å slette lønnsarten.',
-                );
-              })
-              .finally(() => {
-                delBtn.disabled = false;
-              });
-          });
-          actTd.append(delBtn);
-        }
-        tr.append(actTd);
-        return tr;
-      }),
-    );
-    show(el('#paycodes-wrap'), list.length > 0);
-    show(el('#paycodes-empty'), list.length === 0);
-  }
-
-  function addVariableLineRow(): void {
-    const row = document.createElement('div');
-    row.className = 'var-row';
-
-    const empField = document.createElement('label');
-    empField.className = 'field';
-    const empSpan = document.createElement('span');
-    empSpan.textContent = 'Ansatt';
-    const empSel = document.createElement('select');
-    empSel.className = 'vl-emp';
-    for (const emp of employees) {
-      const opt = document.createElement('option');
-      opt.value = String(emp.id);
-      opt.textContent = emp.full_name;
-      empSel.append(opt);
-    }
-    empField.append(empSpan, empSel);
-
-    const kindField = document.createElement('label');
-    kindField.className = 'field';
-    const kindSpan = document.createElement('span');
-    kindSpan.textContent = 'Type';
-    const kindSel = document.createElement('select');
-    kindSel.className = 'vl-kind';
-    for (const optDef of VARIABLE_LINE_KIND_OPTIONS) {
-      const opt = document.createElement('option');
-      opt.value = optDef.code;
-      opt.textContent = optDef.label;
-      kindSel.append(opt);
-    }
-    kindField.append(kindSpan, kindSel);
-
-    const pcField = document.createElement('label');
-    pcField.className = 'field';
-    const pcSpan = document.createElement('span');
-    pcSpan.textContent = 'Lønnsart (valgfritt)';
-    const pcSel = document.createElement('select');
-    pcSel.className = 'vl-paycode';
-    const noneOpt = document.createElement('option');
-    noneOpt.value = '';
-    noneOpt.textContent = 'Standard';
-    pcSel.append(noneOpt);
-    for (const pc of payCodes.filter((c) => c.active)) {
-      const opt = document.createElement('option');
-      opt.value = String(pc.id);
-      opt.textContent = `${pc.code} – ${pc.name}`;
-      pcSel.append(opt);
-    }
-    pcField.append(pcSpan, pcSel);
-    show(pcField, payCodes.some((c) => c.active));
-
-    const descField = document.createElement('label');
-    descField.className = 'field';
-    const descSpan = document.createElement('span');
-    descSpan.textContent = 'Beskrivelse';
-    const descIn = document.createElement('input');
-    descIn.type = 'text';
-    descIn.maxLength = 255;
-    descIn.className = 'vl-desc';
-    descIn.placeholder = 'Valgfri tekst';
-    descField.append(descSpan, descIn);
-
-    const hoursField = document.createElement('label');
-    hoursField.className = 'field';
-    const hoursSpan = document.createElement('span');
-    hoursSpan.textContent = 'Timer';
-    const hoursIn = document.createElement('input');
-    hoursIn.type = 'text';
-    hoursIn.inputMode = 'decimal';
-    hoursIn.className = 'vl-hours';
-    hoursIn.placeholder = '10,00';
-    hoursField.append(hoursSpan, hoursIn);
-
-    const rateField = document.createElement('label');
-    rateField.className = 'field';
-    const rateSpan = document.createElement('span');
-    rateSpan.textContent = 'Timesats (kr)';
-    const rateIn = document.createElement('input');
-    rateIn.type = 'text';
-    rateIn.inputMode = 'decimal';
-    rateIn.className = 'vl-rate';
-    rateIn.placeholder = '350,00';
-    rateField.append(rateSpan, rateIn);
-
-    const amtField = document.createElement('label');
-    amtField.className = 'field';
-    const amtSpan = document.createElement('span');
-    amtSpan.textContent = 'Beløp (kr)';
-    const amtIn = document.createElement('input');
-    amtIn.type = 'text';
-    amtIn.inputMode = 'decimal';
-    amtIn.className = 'vl-amount';
-    amtIn.placeholder = '5000,00';
-    amtField.append(amtSpan, amtIn);
-
-    const checksRow = document.createElement('div');
-    checksRow.className = 'var-row-checks';
-
-    const fpLabel = document.createElement('label');
-    fpLabel.className = 'check';
-    const fpCheck = document.createElement('input');
-    fpCheck.type = 'checkbox';
-    fpCheck.className = 'vl-fp';
-    fpCheck.checked = true;
-    const fpText = document.createElement('span');
-    fpText.textContent = 'Feriepengegrunnlag';
-    fpLabel.append(fpCheck, fpText);
-
-    const netLabel = document.createElement('label');
-    netLabel.className = 'check';
-    const netCheck = document.createElement('input');
-    netCheck.type = 'checkbox';
-    netCheck.className = 'vl-net';
-    const netText = document.createElement('span');
-    netText.textContent = 'Trekk i nettolønn (etter skatt)';
-    netLabel.append(netCheck, netText);
-
-    const rmBtn = document.createElement('button');
-    rmBtn.type = 'button';
-    rmBtn.className = 'btn btn-ghost btn-small';
-    rmBtn.textContent = 'Fjern';
-    rmBtn.addEventListener('click', () => row.remove());
-
-    const syncRowMode = (resetDefaults = false): void => {
-      const k = kindSel.value as ExtendedPayrollVariableKind;
-      const usesHours = k === 'timelonn' || k === 'overtid';
-      show(hoursField, usesHours);
-      show(rateField, usesHours);
-      show(amtField, !usesHours);
-      show(netLabel, k === 'trekk');
-      if (resetDefaults) {
-        const def = VARIABLE_LINE_KIND_OPTIONS.find((item) => item.code === k);
-        if (def) fpCheck.checked = def.defaultFeriepenger;
-      }
-      if (k !== 'trekk') netCheck.checked = false;
-      if (netCheck.checked) fpCheck.checked = false;
-      fpCheck.disabled = netCheck.checked;
-    };
-    pcSel.addEventListener('change', () => {
-      const picked = payCodes.find((c) => String(c.id) === pcSel.value);
-      if (picked) {
-        if (picked.category === 'styrehonorar' || picked.category === 'frilanser' || picked.category === 'kaar' || picked.category === 'tillegg' || picked.category === 'trekk') {
-          kindSel.value = picked.category;
-        }
-        fpCheck.checked = picked.feriepenger_eligible;
-        if (!descIn.value.trim()) descIn.value = picked.name;
-        syncRowMode(false);
-      }
-    });
-    kindSel.addEventListener('change', () => syncRowMode(true));
-    netCheck.addEventListener('change', () => syncRowMode(false));
-    syncRowMode(true);
-
-    checksRow.append(fpLabel, netLabel, rmBtn);
-    row.append(empField, kindField, pcField, descField, hoursField, rateField, amtField, checksRow);
-    varLinesHost.append(row);
-  }
-
-  function collectVariableLines(): ExtendedPayrollVariableLinePayload[] {
-    const items: ExtendedPayrollVariableLinePayload[] = [];
-    for (const row of varLinesHost.querySelectorAll<HTMLElement>('.var-row')) {
-      const empId = Number(row.querySelector<HTMLSelectElement>('.vl-emp')?.value ?? '0');
-      const kind = (row.querySelector<HTMLSelectElement>('.vl-kind')?.value ?? 'timelonn') as ExtendedPayrollVariableKind;
-      if (!empId) continue;
-      const payCodeRaw = row.querySelector<HTMLSelectElement>('.vl-paycode')?.value ?? '';
-      const payCodeId = payCodeRaw ? Number(payCodeRaw) : null;
-      const desc = row.querySelector<HTMLInputElement>('.vl-desc')?.value.trim() ?? '';
-      const isNet = row.querySelector<HTMLInputElement>('.vl-net')?.checked ?? false;
-      const fpEligible = isNet ? false : (row.querySelector<HTMLInputElement>('.vl-fp')?.checked ?? true);
-      if (kind === 'timelonn' || kind === 'overtid') {
-        const hours = normalizeDecimal(row.querySelector<HTMLInputElement>('.vl-hours')?.value ?? '');
-        const rate = normalizeDecimal(row.querySelector<HTMLInputElement>('.vl-rate')?.value ?? '');
-        items.push({
-          employee_id: empId,
-          kind,
-          description: desc,
-          hours: hours || null,
-          rate: rate || null,
-          feriepenger_eligible: fpEligible,
-          is_net_deduction: false,
-          pay_code_id: payCodeId,
-        });
-      } else {
-        const amount = normalizeDecimal(row.querySelector<HTMLInputElement>('.vl-amount')?.value ?? '');
-        items.push({
-          employee_id: empId,
-          kind,
-          description: desc,
-          amount: amount || null,
-          feriepenger_eligible: fpEligible,
-          is_net_deduction: kind === 'trekk' && isNet,
-          pay_code_id: payCodeId,
-        });
-      }
-    }
-    return items;
-  }
-
-  function renderReadyClaims(list: ReadyTravelClaim[]): void {
-    const host = el('#ready-claims-list');
-    show(el('#ready-claims-block'), list.length > 0);
-    host.replaceChildren(
-      ...list.map((claim) => {
-        const label = document.createElement('label');
-        label.className = 'ready-claim-item';
-        const cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.className = 'ready-claim-cb';
-        cb.value = String(claim.id);
-        cb.disabled = claim.matched_employee_id === null;
-
-        const info = document.createElement('span');
-        const bookedLabel = claim.is_booked ? 'bokført på 2910' : 'godkjent, bokføres i LONN';
-        const empLabel = claim.matched_employee_name
-          ? `Ansatt: ${claim.matched_employee_name}`
-          : 'Mangler ansattkobling (koble til ansatt på /reise/ først)';
-        const taxPart =
-          Number(claim.taxable_amount) > 0
-            ? ` (trekkfritt ${kroner(claim.tax_free_amount)}, trekkpliktig ${kroner(claim.taxable_amount)})`
-            : ' (trekkfritt)';
-        info.textContent =
-          `#${claim.claim_number} ${claim.title} (${claim.claimant_name}): ` +
-          `${kroner(claim.total_amount)}${taxPart} · ${bookedLabel} · ${empLabel}`;
-
-        label.append(cb, info);
-        return label;
-      }),
-    );
-  }
-
-  function renderNavRefunds(data: NavRefundListResponse): void {
-    el('#nav-sum-outstanding').textContent = kroner(data.outstanding_receivable);
-    el('#nav-sum-received').textContent = kroner(data.received_ytd);
-    el('#nav-sum-aga').textContent = kroner(data.total_aga_reduction);
-
-    const writable = mayWrite();
-    const tbody = el('#nav-body');
-    tbody.replaceChildren(
-      ...data.claims.map((claim) => {
-        const tr = document.createElement('tr');
-        const st = navRefundStatusMeta(claim.status);
-        const statusTd = document.createElement('td');
-        const badge = document.createElement('span');
-        badge.className = 'badge';
-        badge.dataset.tone = st.tone;
-        badge.textContent = st.label;
-        statusTd.append(badge);
-
-        const periodDetail =
-          `${navRefundKindLabel(claim.kind)}: ${isoDate(claim.period_from)} til ${isoDate(claim.period_to)}` +
-          (claim.paid_date ? ` (utbetalt ${isoDate(claim.paid_date)})` : '') +
-          (claim.reference ? ` · Ref. ${claim.reference}` : '');
-
-        tr.append(
-          cell(`${claim.employee_name} (${claim.fnr_masked})`),
-          cell(periodDetail),
-          statusTd,
-          cell(kroner(claim.total_refund_amount), 'num'),
-          cell(kroner(claim.aga_refund_amount), 'num'),
-        );
-
-        const actTd = document.createElement('td');
-        if (writable && (claim.status === 'bokfort' || claim.status === 'utbetalt')) {
-          const wrap = document.createElement('span');
-          wrap.className = 'table-actions';
-          if (claim.status === 'bokfort') {
-            const payBtn = document.createElement('button');
-            payBtn.type = 'button';
-            payBtn.className = 'btn btn-primary btn-small';
-            payBtn.textContent = 'Registrer utbetalt';
-            payBtn.addEventListener('click', () => {
-              const dateRaw = window.prompt(
-                t(
-                  'Oppgi utbetalingsdato fra NAV (ÅÅÅÅ-MM-DD):',
-                  'Enter payment date from NAV (YYYY-MM-DD):',
-                ),
-                todayIso(),
-              );
-              if (!dateRaw) return;
-              payBtn.disabled = true;
-              setStatus(navListStatus, '');
-              void markNavRefundPaid(company.id, claim.id, {
-                paid_date: dateRaw.trim(),
-                payment_account_code: '1920',
-              })
-                .then(() => {
-                  setStatus(navListStatus, 'Mottatt utbetaling fra NAV er bokført (1920 / 1579).', 'ok');
-                  return refreshAll();
-                })
-                .catch((err: unknown) => {
-                  setStatus(
-                    navListStatus,
-                    err instanceof ApiError ? err.message : 'Klarte ikke å bokføre NAV-utbetaling.',
-                  );
-                })
-                .finally(() => {
-                  payBtn.disabled = false;
-                });
-            });
-            wrap.append(payBtn);
-          }
-
-          const revBtn = document.createElement('button');
-          revBtn.type = 'button';
-          revBtn.className = 'btn btn-ghost btn-small';
-          revBtn.textContent = 'Reverser';
-          revBtn.addEventListener('click', () => {
-            const reason = window.prompt(
-              t(
-                'Oppgi skriftlig begrunnelse for reversering av NAV-refusjonen (minst 5 tegn):',
-                'Enter a written reason for reversing the NAV refund (at least 5 characters):',
-              ),
-            );
-            if (reason === null) return;
-            if (reason.trim().length < 5) {
-              setStatus(navListStatus, 'Begrunnelsen må være minst 5 tegn.');
-              return;
-            }
-            revBtn.disabled = true;
-            setStatus(navListStatus, '');
-            void reverseNavRefund(company.id, claim.id, reason.trim())
-              .then(() => {
-                setStatus(navListStatus, 'NAV-refusjonskravet er reversert.', 'ok');
-                return refreshAll();
-              })
-              .catch((err: unknown) => {
-                setStatus(
-                  navListStatus,
-                  err instanceof ApiError ? err.message : 'Klarte ikke å reversere NAV-refusjonen.',
-                );
-              })
-              .finally(() => {
-                revBtn.disabled = false;
-              });
-          });
-          wrap.append(revBtn);
-          actTd.append(wrap);
-        }
-        tr.append(actTd);
-        return tr;
-      }),
-    );
-    show(el('#nav-wrap'), data.claims.length > 0);
-    show(el('#nav-empty'), data.claims.length === 0);
-  }
-
-  function renderPreview(prev: ExtendedPayrollPreview): void {
-    el('#preview-heading').textContent =
-      `Forhåndsvisning: ${formatPeriodLabel(prev.year, prev.month)} (utbetaling ${isoDate(prev.payday)})`;
-    el('#preview-dates').textContent =
-      `Forskuddstrekk forfaller ${isoDate(prev.forskuddstrekk_due_date)} (til konto ` +
-      `${formatAccountNumber(prev.skatteetaten_payment_account)}). ` +
-      `Arbeidsgiveravgift forfaller ${isoDate(prev.aga_due_date)}.`;
-
-    const warnList = el('#preview-warnings');
-    warnList.replaceChildren(
-      ...prev.warnings.map((msg) => {
-        const li = document.createElement('li');
-        li.textContent = msg;
-        return li;
-      }),
-    );
-    show(warnList, prev.warnings.length > 0);
-
-    el('#preview-lines-body').replaceChildren(
-      ...prev.lines.map((ln) => {
-        const tr = document.createElement('tr');
-        const travelSum = (Number(ln.travel_tax_free) + Number(ln.travel_taxable)).toFixed(2);
-        tr.append(
-          cell(`${ln.employee_name} (${ln.fnr_masked})`),
-          cell(kroner(ln.gross_salary), 'num'),
-          cell(Number(travelSum) > 0 ? kroner(travelSum) : '0,00 kr', 'num'),
-          cell(kroner(ln.holiday_pay_payout), 'num'),
-          taxAmountCell(ln.forskuddstrekk, ln.extra_forskuddstrekk),
-          cell(kroner(ln.net_pay), 'num'),
-          cell(kroner(ln.aga_amount), 'num'),
-          cell(kroner(ln.otp_amount), 'num'),
-        );
-        return tr;
-      }),
-    );
-
-    el('#preview-voucher-body').replaceChildren(
-      ...prev.voucher_lines.map((vl) => {
-        const tr = document.createElement('tr');
-        tr.append(
-          cell(vl.account_number),
-          cell(vl.description),
-          cell(Number(vl.debit) > 0 ? kroner(vl.debit) : '', 'num'),
-          cell(Number(vl.credit) > 0 ? kroner(vl.credit) : '', 'num'),
-        );
-        return tr;
-      }),
-    );
-    show(el('#preview-box'), true);
-  }
-
-  function renderRuns(list: ExtendedPayrollRun[]): void {
-    currentRuns = list;
-    const writable = mayWrite();
-    const container = el('#runs-list');
-    container.replaceChildren(
-      ...list.map((run) => {
-        const card = document.createElement('article');
-        card.className = 'run-card';
-
-        const head = document.createElement('div');
-        head.className = 'run-head';
-        const title = document.createElement('strong');
-        const flags: string[] = [];
-        if (run.is_june_settlement) flags.push('Feriepengeoppgjør');
-        if (run.halv_skatt) flags.push('Halv skatt');
-        const flagStr = flags.length > 0 ? ` (${flags.join(', ')})` : '';
-        title.textContent = `${formatPeriodLabel(run.year, run.month)}${flagStr}`;
-
-        const badge = document.createElement('span');
-        const st = payrollRunStatusMeta(run.status);
-        badge.className = 'badge';
-        badge.dataset.tone = st.tone;
-        badge.textContent = st.label;
-
-        head.append(title, badge);
-        card.append(head);
-
-        const meta = document.createElement('p');
-        meta.className = 'run-meta';
-        meta.textContent =
-          `Utbetalingsdato: ${isoDate(run.payday)} · ` +
-          `Frist forskuddstrekk: ${isoDate(run.forskuddstrekk_due_date)} (konto ${formatAccountNumber(run.skatteetaten_payment_account)}) · ` +
-          `Frist AGA: ${isoDate(run.aga_due_date)}`;
-        card.append(meta);
-
-        const summary = document.createElement('div');
-        summary.className = 'run-summary';
-        const travelTotal = (
-          Number(run.total_travel_tax_free ?? '0') + Number(run.total_travel_taxable ?? '0')
-        ).toFixed(2);
-        const items: Array<[string, string]> = [
-          ['Bruttolønn', kroner(run.total_gross)],
-          ['Forskuddstrekk', kroner(run.total_forskuddstrekk)],
-          ['Nettolønn', kroner(run.total_net)],
-          ['AGA', kroner(run.total_aga)],
-          ['Feriepenger avsatt', kroner(run.total_feriepenger_accrued)],
-          ['OTP', kroner(run.total_otp)],
-        ];
-        if (Number(travelTotal) > 0) {
-          items.splice(1, 0, ['Reise / utlegg', kroner(travelTotal)]);
-        }
-        if (Number(run.total_taxable_benefits ?? '0') > 0) {
-          items.splice(1, 0, ['Naturalytelser', kroner(run.total_taxable_benefits ?? '0')]);
-        }
-        if (Number(run.total_garnishment_deduction ?? '0') > 0) {
-          items.splice(3, 0, ['Faste trekk', kroner(run.total_garnishment_deduction ?? '0')]);
-        }
-        for (const [k, v] of items) {
-          const span = document.createElement('span');
-          span.textContent = `${k}: ${v}`;
-          summary.append(span);
-        }
-        card.append(summary);
-
-        if (run.travel_claims && run.travel_claims.length > 0) {
-          const tcMeta = document.createElement('p');
-          tcMeta.className = 'run-meta';
-          tcMeta.textContent =
-            'Inkluderte reiseregninger: ' +
-            run.travel_claims
-              .map((c) => `#${c.claim_number} ${c.title} (${kroner(c.total_amount)})`)
-              .join(', ');
-          card.append(tcMeta);
-        }
-
-        if (run.reversal_reason) {
-          const revNote = document.createElement('p');
-          revNote.className = 'run-meta';
-          revNote.textContent = `Reverseringsbegrunnelse: ${run.reversal_reason}`;
-          card.append(revNote);
-        }
-
-        const scroll = document.createElement('div');
-        scroll.className = 'table-scroll';
-        const table = document.createElement('table');
-        table.className = 'data';
-        const thead = document.createElement('thead');
-        const htr = document.createElement('tr');
-        for (const [label, cls] of [
-          ['Ansatt', ''],
-          ['Bruttolønn', 'num'],
-          ['Forskuddstrekk', 'num'],
-          ['Nettolønn', 'num'],
-          ['Lønnsslipp', ''],
-        ]) {
-          const th = document.createElement('th');
-          if (cls) th.className = cls;
-          th.textContent = label;
-          htr.append(th);
-        }
-        thead.append(htr);
-        const tbody = document.createElement('tbody');
-        for (const ln of run.lines) {
-          const tr = document.createElement('tr');
-          tr.append(
-            cell(`${ln.employee_name} (${ln.fnr_masked})`),
-            cell(kroner(ln.gross_salary), 'num'),
-            taxAmountCell(ln.forskuddstrekk, ln.extra_forskuddstrekk),
-            cell(kroner(ln.net_pay), 'num'),
-          );
-          const tdPdf = document.createElement('td');
-          if (run.status === 'bokfort') {
-            const pdfLink = document.createElement('a');
-            pdfLink.className = 'btn btn-ghost btn-small';
-            pdfLink.href = payslipPdfUrl(company.id, run.id, ln.id);
-            pdfLink.textContent = 'Lønnsslipp PDF';
-            tdPdf.append(pdfLink);
-          } else if (run.status === 'reversert') {
-            tdPdf.textContent = 'Reversert';
-          } else {
-            tdPdf.textContent = 'Genereres ved bokføring';
-          }
-          tr.append(tdPdf);
-          tbody.append(tr);
-        }
-        table.append(thead, tbody);
-        scroll.append(table);
-        card.append(scroll);
-
-        if (writable && (run.status === 'utkast' || run.status === 'bokfort')) {
-          const actions = document.createElement('div');
-          actions.className = 'form-actions';
-          if (run.status === 'utkast') {
-            const editorForm = document.createElement('form');
-            editorForm.className = 'draft-editor';
-            editorForm.noValidate = true;
-            editorForm.hidden = true;
-
-            const edHead = document.createElement('h4');
-            edHead.className = 'draft-editor-head';
-            edHead.textContent = `Juster utkast for ${formatPeriodLabel(run.year, run.month)}`;
-            editorForm.append(edHead);
-
-            const edGrid = document.createElement('div');
-            edGrid.className = 'form-grid';
-            const pdField = document.createElement('label');
-            pdField.className = 'field';
-            const pdSpan = document.createElement('span');
-            pdSpan.textContent = 'Utbetalingsdato (bilagsdato)';
-            const pdInput = document.createElement('input');
-            pdInput.type = 'date';
-            pdInput.value = run.payday;
-            pdField.append(pdSpan, pdInput);
-            edGrid.append(pdField);
-            editorForm.append(edGrid);
-
-            let juneInput: HTMLInputElement | null = null;
-            let halvInput: HTMLInputElement | null = null;
-            if (run.month === 6 || run.month === 11 || run.month === 12) {
-              const edChecks = document.createElement('div');
-              edChecks.className = 'check-row';
-              if (run.month === 6) {
-                const lbl = document.createElement('label');
-                lbl.className = 'check';
-                juneInput = document.createElement('input');
-                juneInput.type = 'checkbox';
-                juneInput.checked = run.is_june_settlement;
-                const sp = document.createElement('span');
-                sp.textContent = 'Feriepengeoppgjør (juni: utbetaler opptjente feriepenger fra i fjor)';
-                lbl.append(juneInput, sp);
-                edChecks.append(lbl);
-              }
-              if (run.month === 11 || run.month === 12) {
-                const lbl = document.createElement('label');
-                lbl.className = 'check';
-                halvInput = document.createElement('input');
-                halvInput.type = 'checkbox';
-                halvInput.checked = run.halv_skatt;
-                const sp = document.createElement('span');
-                sp.textContent = 'Halvt skattetrekk (november eller desember, gjelder ikke kildeskatt)';
-                lbl.append(halvInput, sp);
-                edChecks.append(lbl);
-              }
-              editorForm.append(edChecks);
-            }
-
-            const edScroll = document.createElement('div');
-            edScroll.className = 'table-scroll draft-editor-table';
-            const edTable = document.createElement('table');
-            edTable.className = 'data';
-            const edThead = document.createElement('thead');
-            const edHtr = document.createElement('tr');
-            const showJuneCol = run.month === 6;
-            const showDraftTaxCol =
-              Boolean(currentSettings?.show_manual_tax_withholding) ||
-              run.lines.some((ln) => ln.target_forskuddstrekk_override != null);
-            const edCols: Array<[string, string]> = [
-              ['Ansatt', ''],
-              ['Grunnlønn (kr)', 'num'],
-            ];
-            if (showDraftTaxCol) edCols.push(['Skattetrekk (kr)', 'num']);
-            edCols.push(['Bonus (kr)', 'num']);
-            if (showJuneCol) edCols.push(['Feriepenger utb. (kr)', 'num']);
-            for (const [label, cls] of edCols) {
-              const th = document.createElement('th');
-              if (cls) th.className = cls;
-              th.textContent = label;
-              edHtr.append(th);
-            }
-            edThead.append(edHtr);
-
-            const edTbody = document.createElement('tbody');
-            const seenEmpIds = new Set<number>();
-            type DraftEditRow = {
-              empId: number;
-              name: string;
-              fnrMasked: string;
-              baseSalary: string;
-              bonus: string;
-              holidayPay: string;
-              varCount: number;
-              extraTaxOverrideAmount: string | null;
-              extraTaxOverrideMinPercent: string | null;
-              targetTaxOverride: string | null;
-              standingEmp: ExtendedEmployee | undefined;
-            };
-            const draftRows: DraftEditRow[] = [];
-            for (const ln of run.lines) {
-              seenEmpIds.add(ln.employee_id);
-              draftRows.push({
-                empId: ln.employee_id,
-                name: ln.employee_name,
-                fnrMasked: ln.fnr_masked,
-                baseSalary: ln.base_salary,
-                bonus: ln.bonus,
-                holidayPay: ln.holiday_pay_payout,
-                varCount: ln.variable_lines.length,
-                extraTaxOverrideAmount: ln.extra_tax_override_amount ?? null,
-                extraTaxOverrideMinPercent: ln.extra_tax_override_min_percent ?? null,
-                targetTaxOverride: ln.target_forskuddstrekk_override ?? null,
-                standingEmp: employees.find((e) => e.id === ln.employee_id),
-              });
-            }
-            for (const emp of employees) {
-              if (seenEmpIds.has(emp.id)) continue;
-              const af = activeEmploymentForPeriod(emp.employments, run.year, run.month);
-              if (!af) continue;
-              draftRows.push({
-                empId: emp.id,
-                name: emp.full_name,
-                fnrMasked: emp.fnr_masked,
-                baseSalary: '0.00',
-                bonus: '0.00',
-                holidayPay: '0.00',
-                varCount: 0,
-                extraTaxOverrideAmount: null,
-                extraTaxOverrideMinPercent: null,
-                targetTaxOverride: null,
-                standingEmp: emp,
-              });
-            }
-
-            let firstBaseInput: HTMLInputElement | null = null;
-            const rowControls: Array<{
-              empId: number;
-              name: string;
-              baseIn: HTMLInputElement;
-              targetTaxIn: HTMLInputElement | null;
-              bonusIn: HTMLInputElement;
-              hpIn: HTMLInputElement | null;
-              extraAmtIn: HTMLInputElement;
-              extraPctIn: HTMLInputElement;
-              hadExtraAmtOverride: boolean;
-              hadExtraPctOverride: boolean;
-              hadTargetTaxOverride: boolean;
-            }> = [];
-
-            const edExtraDetails = document.createElement('details');
-            edExtraDetails.className = 'extra-tax-details';
-            edExtraDetails.open = draftRows.some(
-              (r) => r.extraTaxOverrideAmount !== null || r.extraTaxOverrideMinPercent !== null,
-            );
-            const edExtraSummary = document.createElement('summary');
-            edExtraSummary.textContent = 'Avansert: ekstra skattetrekk';
-            const edExtraBody = document.createElement('div');
-            edExtraBody.className = 'extra-tax-body';
-            const edExtraHint = document.createElement('p');
-            edExtraHint.className = 'field-hint';
-            edExtraHint.textContent =
-              'Overstyrer ansattens faste ekstra skattetrekk bare for denne kjøringen. La stå tomt ' +
-              'for å bruke fast innstilling, eller skriv 0 for å trekke kun etter skattekortet. ' +
-              'Ved halvt skattetrekk hoppes fast ekstra trekk over automatisk hvis du ikke fyller ' +
-              'inn overstyring her.';
-            const edExtraScroll = document.createElement('div');
-            edExtraScroll.className = 'table-scroll';
-            const edExtraTable = document.createElement('table');
-            edExtraTable.className = 'data';
-            const edExtraThead = document.createElement('thead');
-            const edExtraHtr = document.createElement('tr');
-            for (const [label, cls] of [
-              ['Ansatt', ''],
-              ['Ekstra trekk (kr)', 'num'],
-              ['Min. skatt (%)', 'num'],
-            ]) {
-              const th = document.createElement('th');
-              if (cls) th.className = cls;
-              th.textContent = label;
-              edExtraHtr.append(th);
-            }
-            edExtraThead.append(edExtraHtr);
-            const edExtraTbody = document.createElement('tbody');
-
-            for (const dr of draftRows) {
-              const tr = document.createElement('tr');
-              const nameTd = document.createElement('td');
-              nameTd.textContent = `${dr.name} (${dr.fnrMasked})`;
-              if (dr.varCount > 0) {
-                const note = document.createElement('span');
-                note.className = 'draft-line-note';
-                note.textContent =
-                  dr.varCount === 1
-                    ? 'Inkluderer 1 variabel linje (beholdes)'
-                    : `Inkluderer ${dr.varCount} variable linjer (beholdes)`;
-                nameTd.append(note);
-              }
-
-              const baseTd = document.createElement('td');
-              baseTd.className = 'num';
-              const baseIn = document.createElement('input');
-              baseIn.type = 'text';
-              baseIn.inputMode = 'decimal';
-              baseIn.className = 'num-input';
-              baseIn.value = dr.baseSalary;
-              baseIn.placeholder = '0,00';
-              baseIn.setAttribute('aria-label', `Grunnlønn for ${dr.name}`);
-              if (!firstBaseInput) firstBaseInput = baseIn;
-              baseTd.append(baseIn);
-
-              const bonusTd = document.createElement('td');
-              bonusTd.className = 'num';
-              const bonusIn = document.createElement('input');
-              bonusIn.type = 'text';
-              bonusIn.inputMode = 'decimal';
-              bonusIn.className = 'num-input';
-              bonusIn.value = dr.bonus;
-              bonusIn.placeholder = '0,00';
-              bonusIn.setAttribute('aria-label', `Bonus for ${dr.name}`);
-              bonusTd.append(bonusIn);
-
-              let targetTaxIn: HTMLInputElement | null = null;
-              if (showDraftTaxCol) {
-                const taxTd = document.createElement('td');
-                taxTd.className = 'num';
-                targetTaxIn = document.createElement('input');
-                targetTaxIn.type = 'text';
-                targetTaxIn.inputMode = 'decimal';
-                targetTaxIn.className = 'num-input';
-                targetTaxIn.value = formatExtraTaxOverrideInput(dr.targetTaxOverride);
-                targetTaxIn.placeholder = 'Auto (skattekort)';
-                targetTaxIn.setAttribute('aria-label', `Skattetrekk i kroner for ${dr.name}`);
-                taxTd.append(targetTaxIn);
-                tr.append(nameTd, baseTd, taxTd, bonusTd);
-              } else {
-                tr.append(nameTd, baseTd, bonusTd);
-              }
-
-              let hpIn: HTMLInputElement | null = null;
-              if (showJuneCol) {
-                const hpTd = document.createElement('td');
-                hpTd.className = 'num';
-                hpIn = document.createElement('input');
-                hpIn.type = 'text';
-                hpIn.inputMode = 'decimal';
-                hpIn.className = 'num-input';
-                hpIn.value = dr.holidayPay;
-                hpIn.placeholder = '0,00';
-                hpIn.setAttribute('aria-label', `Feriepenger utbetalt for ${dr.name}`);
-                hpTd.append(hpIn);
-                tr.append(hpTd);
-              }
-
-              edTbody.append(tr);
-
-              const exTr = document.createElement('tr');
-              const exNameTd = document.createElement('td');
-              exNameTd.append(document.createTextNode(`${dr.name} (${dr.fnrMasked})`));
-              const standingSummary = dr.standingEmp ? formatExtraTaxSummary(dr.standingEmp) : null;
-              if (standingSummary) {
-                const note = document.createElement('span');
-                note.className = 'draft-line-note';
-                note.textContent = `Fast: ${standingSummary}`;
-                exNameTd.append(note);
-              }
-
-              const exAmtTd = document.createElement('td');
-              exAmtTd.className = 'num';
-              const extraAmtIn = document.createElement('input');
-              extraAmtIn.type = 'text';
-              extraAmtIn.inputMode = 'decimal';
-              extraAmtIn.className = 'num-input';
-              extraAmtIn.value = formatExtraTaxOverrideInput(dr.extraTaxOverrideAmount);
-              const standingAmt = dr.standingEmp
-                ? formatExtraTaxAmountDisplay(dr.standingEmp.extra_tax_amount)
-                : '';
-              extraAmtIn.placeholder = standingAmt ? `Fast: ${standingAmt}` : '0,00';
-              extraAmtIn.setAttribute('aria-label', `Ekstra skattetrekk i kroner for ${dr.name}`);
-              exAmtTd.append(extraAmtIn);
-
-              const exPctTd = document.createElement('td');
-              exPctTd.className = 'num';
-              const extraPctIn = document.createElement('input');
-              extraPctIn.type = 'text';
-              extraPctIn.inputMode = 'decimal';
-              extraPctIn.className = 'num-input';
-              extraPctIn.value = formatExtraTaxOverrideInput(dr.extraTaxOverrideMinPercent);
-              const standingPct = dr.standingEmp
-                ? formatExtraTaxPercentDisplay(dr.standingEmp.extra_tax_min_percent)
-                : '';
-              extraPctIn.placeholder = standingPct ? `Fast: ${standingPct} %` : '–';
-              extraPctIn.setAttribute('aria-label', `Minimum skatteprosent for ${dr.name}`);
-              exPctTd.append(extraPctIn);
-
-              exTr.append(exNameTd, exAmtTd, exPctTd);
-              edExtraTbody.append(exTr);
-
-              rowControls.push({
-                empId: dr.empId,
-                name: dr.name,
-                baseIn,
-                targetTaxIn,
-                bonusIn,
-                hpIn,
-                extraAmtIn,
-                extraPctIn,
-                hadExtraAmtOverride: dr.extraTaxOverrideAmount !== null,
-                hadExtraPctOverride: dr.extraTaxOverrideMinPercent !== null,
-                hadTargetTaxOverride: dr.targetTaxOverride !== null,
-              });
-            }
-
-            edTable.append(edThead, edTbody);
-            edScroll.append(edTable);
-            editorForm.append(edScroll);
-
-            edExtraTable.append(edExtraThead, edExtraTbody);
-            edExtraScroll.append(edExtraTable);
-            edExtraBody.append(edExtraHint, edExtraScroll);
-            edExtraDetails.append(edExtraSummary, edExtraBody);
-            editorForm.append(edExtraDetails);
-
-            const edHint = document.createElement('p');
-            edHint.className = 'field-hint';
-            edHint.textContent =
-              'Forskuddstrekk, nettolønn, feriepenger, AGA og OTP beregnes på nytt automatisk når du lagrer.';
-            editorForm.append(edHint);
-
-            const edStatus = document.createElement('p');
-            edStatus.className = 'status';
-            edStatus.setAttribute('role', 'status');
-            edStatus.hidden = true;
-
-            const edActions = document.createElement('div');
-            edActions.className = 'form-actions';
-            const saveDraftBtn = document.createElement('button');
-            saveDraftBtn.type = 'submit';
-            saveDraftBtn.className = 'btn btn-primary btn-small';
-            saveDraftBtn.textContent = 'Lagre og beregn på nytt';
-
-            const cancelDraftBtn = document.createElement('button');
-            cancelDraftBtn.type = 'button';
-            cancelDraftBtn.className = 'btn btn-ghost btn-small';
-            cancelDraftBtn.textContent = 'Avbryt';
-            cancelDraftBtn.addEventListener('click', () => {
-              setStatus(edStatus, '');
-              show(editorForm, false);
-              show(actions, true);
-            });
-            edActions.append(saveDraftBtn, cancelDraftBtn);
-            editorForm.append(edActions, edStatus);
-
-            editorForm.addEventListener('submit', (ev) => {
-              ev.preventDefault();
-              setStatus(edStatus, '');
-              const paydayVal = pdInput.value.trim();
-              if (!/^\d{4}-\d{2}-\d{2}$/.test(paydayVal)) {
-                setStatus(edStatus, 'Oppgi en gyldig utbetalingsdato.');
-                return;
-              }
-              const overrides: PayrollDraftLineOverridePayload[] = [];
-              for (const rc of rowControls) {
-                const baseRes = parseNonNegativeAmount(rc.baseIn.value, `grunnlønn for ${rc.name}`);
-                if (!baseRes.ok) {
-                  setStatus(edStatus, baseRes.error);
-                  return;
-                }
-                const bonusRes = parseNonNegativeAmount(rc.bonusIn.value, `bonus for ${rc.name}`);
-                if (!bonusRes.ok) {
-                  setStatus(edStatus, bonusRes.error);
-                  return;
-                }
-                const item: PayrollDraftLineOverridePayload = {
-                  employee_id: rc.empId,
-                  base_salary: baseRes.value,
-                  bonus: bonusRes.value,
-                };
-                if (rc.hpIn && juneInput?.checked) {
-                  const hpRes = parseNonNegativeAmount(
-                    rc.hpIn.value,
-                    `feriepenger for ${rc.name}`,
-                  );
-                  if (!hpRes.ok) {
-                    setStatus(edStatus, hpRes.error);
-                    return;
-                  }
-                  item.holiday_pay_payout = hpRes.value;
-                }
-                const extraAmtRes = parseOverrideExtraTaxAmount(rc.extraAmtIn.value, rc.name);
-                if (!extraAmtRes.ok) {
-                  setStatus(edStatus, extraAmtRes.error);
-                  return;
-                }
-                const extraPctRes = parseOverrideExtraTaxMinPercent(rc.extraPctIn.value, rc.name);
-                if (!extraPctRes.ok) {
-                  setStatus(edStatus, extraPctRes.error);
-                  return;
-                }
-                if (extraAmtRes.provided) {
-                  item.extra_tax_amount = extraAmtRes.value;
-                } else if (rc.hadExtraAmtOverride) {
-                  item.clear_extra_tax_amount_override = true;
-                }
-                if (extraPctRes.provided) {
-                  item.extra_tax_min_percent = extraPctRes.value;
-                } else if (rc.hadExtraPctOverride) {
-                  item.clear_extra_tax_min_percent_override = true;
-                }
-                if (rc.targetTaxIn) {
-                  const targetTaxRes = parseOverrideTargetTax(rc.targetTaxIn.value, rc.name);
-                  if (!targetTaxRes.ok) {
-                    setStatus(edStatus, targetTaxRes.error);
-                    return;
-                  }
-                  if (
-                    targetTaxRes.provided &&
-                    ((extraAmtRes.provided && Number(extraAmtRes.value) > 0) ||
-                      (extraPctRes.provided && Number(extraPctRes.value) > 0))
-                  ) {
-                    setStatus(
-                      edStatus,
-                      `Kan ikke kombinere «Skattetrekk denne måneden» og ekstra skattetrekk under Avansert for ${rc.name}.`,
-                    );
-                    return;
-                  }
-                  if (targetTaxRes.provided) {
-                    item.target_forskuddstrekk = targetTaxRes.value;
-                  } else if (rc.hadTargetTaxOverride) {
-                    item.clear_target_forskuddstrekk_override = true;
-                  }
-                }
-                overrides.push(item);
-              }
-
-              saveDraftBtn.disabled = true;
-              void updatePayrollRunExtended(company.id, run.id, {
-                payday: paydayVal,
-                is_june_settlement: juneInput ? juneInput.checked : run.is_june_settlement,
-                halv_skatt: halvInput ? halvInput.checked : run.halv_skatt,
-                overrides,
-              })
-                .then((updated) => {
-                  setStatus(
-                    runsStatus,
-                    `Oppdaterte utkastet for ${formatPeriodLabel(updated.year, updated.month)}.`,
-                    'ok',
-                  );
-                  return refreshAll();
-                })
-                .catch((err: unknown) => {
-                  setStatus(
-                    edStatus,
-                    err instanceof ApiError ? err.message : 'Klarte ikke å oppdatere utkastet.',
-                  );
-                })
-                .finally(() => {
-                  saveDraftBtn.disabled = false;
-                });
-            });
-
-            const postBtn = document.createElement('button');
-            postBtn.type = 'button';
-            postBtn.className = 'btn btn-primary btn-small';
-            postBtn.textContent = 'Bokfør lønnskjøring';
-            postBtn.addEventListener('click', () => {
-              postBtn.disabled = true;
-              setStatus(runsStatus, '');
-              void postPayrollRun(company.id, run.id)
-                .then(() => {
-                  setStatus(
-                    runsStatus,
-                    `Lønnskjøringen for ${formatPeriodLabel(run.year, run.month)} er bokført i journal LONN.`,
-                    'ok',
-                  );
-                  return refreshAll();
-                })
-                .catch((err: unknown) => {
-                  setStatus(
-                    runsStatus,
-                    err instanceof ApiError ? err.message : 'Klarte ikke å bokføre lønnskjøringen.',
-                  );
-                })
-                .finally(() => {
-                  postBtn.disabled = false;
-                });
-            });
-
-            const editDraftBtn = document.createElement('button');
-            editDraftBtn.type = 'button';
-            editDraftBtn.className = 'btn btn-ghost btn-small';
-            editDraftBtn.textContent = 'Juster utkast';
-            editDraftBtn.addEventListener('click', () => {
-              setStatus(edStatus, '');
-              show(actions, false);
-              show(editorForm, true);
-              firstBaseInput?.focus();
-              firstBaseInput?.select();
-            });
-
-            const delBtn = document.createElement('button');
-            delBtn.type = 'button';
-            delBtn.className = 'btn btn-ghost btn-small';
-            delBtn.textContent = 'Slett utkast';
-            delBtn.addEventListener('click', () => {
-              delBtn.disabled = true;
-              setStatus(runsStatus, '');
-              void deletePayrollRun(company.id, run.id)
-                .then(() => refreshAll())
-                .catch((err: unknown) => {
-                  setStatus(
-                    runsStatus,
-                    err instanceof ApiError ? err.message : 'Klarte ikke å slette utkastet.',
-                  );
-                })
-                .finally(() => {
-                  delBtn.disabled = false;
-                });
-            });
-            actions.append(postBtn, editDraftBtn, delBtn);
-            card.append(actions, editorForm);
-          } else if (run.status === 'bokfort') {
-            const revBtn = document.createElement('button');
-            revBtn.type = 'button';
-            revBtn.className = 'btn btn-ghost btn-small';
-            revBtn.textContent = 'Reverser lønnskjøring';
-            revBtn.addEventListener('click', () => {
-              el<HTMLInputElement>('#rev-run-id').value = String(run.id);
-              el('#reverse-title').textContent =
-                `Reverser lønnskjøring for ${formatPeriodLabel(run.year, run.month)}`;
-              el<HTMLInputElement>('#rev-reason').value = '';
-              setStatus(revStatus, '');
-              show(reverseForm, true);
-              el<HTMLInputElement>('#rev-reason').focus();
-            });
-            actions.append(revBtn);
-            card.append(actions);
-          }
-        }
-
-        return card;
-      }),
-    );
-    show(el('#runs-empty'), list.length === 0);
-  }
-
-  function openEmployeeForm(emp?: ExtendedEmployee): void {
-    show(taxcardForm, false);
-    show(employmentForm, false);
-    show(userlinkForm, false);
-    setStatus(empStatus, '');
-    el<HTMLInputElement>('#emp-edit-id').value = emp ? String(emp.id) : '';
-    el('#emp-form-title').textContent = emp ? `Endre ${emp.full_name}` : 'Ny ansatt';
-    el<HTMLInputElement>('#emp-name').value = emp?.full_name ?? '';
-    el<HTMLInputElement>('#emp-fnr').value = '';
-    show(el('#emp-fnr-field'), !emp);
-    el<HTMLInputElement>('#emp-number').value = emp?.employee_number ?? '';
-    el<HTMLInputElement>('#emp-email').value = emp?.email ?? '';
-    el<HTMLInputElement>('#emp-bank').value = emp?.bank_account ?? '';
-    el<HTMLSelectElement>('#emp-fp-rate').value = emp?.feriepenger_rate ?? '';
-    syncFeriepengerHints();
-    el<HTMLInputElement>('#emp-address').value = emp?.address_line ?? '';
-    el<HTMLInputElement>('#emp-postal').value = emp?.postal_code ?? '';
-    el<HTMLInputElement>('#emp-city').value = emp?.city ?? '';
-    el<HTMLInputElement>('#emp-extra-tax-amount').value = formatExtraTaxAmountDisplay(
-      emp?.extra_tax_amount,
-    );
-    el<HTMLInputElement>('#emp-extra-tax-min-percent').value = formatExtraTaxPercentDisplay(
-      emp?.extra_tax_min_percent,
-    );
-    el<HTMLDetailsElement>('#emp-extra-tax-details').open = emp ? hasStandingExtraTax(emp) : false;
-    show(empForm, true);
-  }
-
-  function syncTaxcardFields(): void {
-    const type = el<HTMLSelectElement>('#tc-type').value;
-    show(el('#tc-tabell-wrap'), type === 'tabellkort');
-    show(el('#tc-prosent-wrap'), ['tabellkort', 'prosentkort', 'kildeskatt'].includes(type));
-    show(el('#tc-frikort-wrap'), type === 'frikort');
-    show(el('#tc-frikort-brukt-wrap'), type === 'frikort');
-  }
-
-  function openTaxcardForm(emp: ExtendedEmployee): void {
-    show(empForm, false);
-    show(employmentForm, false);
-    show(userlinkForm, false);
-    setStatus(tcStatus, '');
-    el<HTMLInputElement>('#tc-emp-id').value = String(emp.id);
-    el('#taxcard-title').textContent = `Skattekort for ${emp.full_name}`;
-    el<HTMLSelectElement>('#tc-type').value = emp.skattekort_type || 'tabellkort';
-    el<HTMLInputElement>('#tc-year').value = String(emp.skattekort_year ?? new Date().getFullYear());
-    el<HTMLInputElement>('#tc-tabell').value = emp.skattekort_tabell ?? '8000';
-    el<HTMLInputElement>('#tc-prosent').value = emp.skattekort_prosent ?? '';
-    el<HTMLInputElement>('#tc-frikort').value = emp.skattekort_frikort_belop ?? '';
-    el<HTMLInputElement>('#tc-frikort-brukt').value = emp.skattekort_frikort_brukt ?? '0.00';
-    syncTaxcardFields();
-    show(taxcardForm, true);
-  }
-
-  function openEmploymentForm(emp: ExtendedEmployee, existingAf?: Employment): void {
-    show(empForm, false);
-    show(taxcardForm, false);
-    show(userlinkForm, false);
-    setStatus(afStatus, '');
-    el<HTMLInputElement>('#af-emp-id').value = String(emp.id);
-    el<HTMLInputElement>('#af-edit-id').value = existingAf ? String(existingAf.id) : '';
-    el('#employment-title').textContent = existingAf
-      ? `Endre arbeidsforhold for ${emp.full_name}`
-      : `Nytt arbeidsforhold for ${emp.full_name}`;
-    el<HTMLInputElement>('#af-start').value = existingAf ? existingAf.start_date : todayIso();
-    el<HTMLInputElement>('#af-salary').value = existingAf ? existingAf.monthly_salary : '';
-    el<HTMLInputElement>('#af-fte').value = existingAf ? existingAf.fte_percent : '100.00';
-    el<HTMLInputElement>('#af-hours').value = existingAf ? existingAf.hours_per_week : '37.50';
-    el<HTMLInputElement>('#af-occ').value = existingAf ? existingAf.occupation_code : '1120105';
-    el<HTMLInputElement>('#af-id').value = existingAf ? existingAf.arbeidsforhold_id : '';
-    show(el('#af-id-field'), !existingAf);
-    show(el('#af-switch-new'), Boolean(existingAf));
-    show(employmentForm, true);
-  }
-
-  function openUserLinkForm(emp: ExtendedEmployee): void {
-    show(empForm, false);
-    show(taxcardForm, false);
-    show(employmentForm, false);
-    setStatus(ulStatus, '');
-    el<HTMLInputElement>('#ul-emp-id').value = String(emp.id);
-    el('#userlink-title').textContent = `Koble bruker til ansattportal for ${emp.full_name}`;
-    const sel = el<HTMLSelectElement>('#ul-user-id');
-    const noneOpt = document.createElement('option');
-    noneOpt.value = '';
-    noneOpt.textContent = 'Ingen brukerkobling';
-    sel.replaceChildren(
-      noneOpt,
-      ...members.map((m) => {
-        const opt = document.createElement('option');
-        opt.value = String(m.user_id);
-        opt.textContent = `${m.full_name} (${m.email})`;
-        return opt;
-      }),
-    );
-    sel.value = emp.user_id ? String(emp.user_id) : '';
-    show(userlinkForm, true);
-  }
-
-  async function refreshAll(): Promise<void> {
-    const memberPromise = canInCompany(company, 'member:read')
-      ? listMembers(company.id).catch(() => [] as Member[])
-      : Promise.resolve([] as Member[]);
-    const [s, emps, runList, readyClaims, navList, benList, dedList, pcList, memList] =
-      await Promise.all([
-        getPayrollSettings(company.id),
-        listEmployees(company.id, false),
-        listPayrollRuns(company.id),
-        listReadyTravelClaimsForPayroll(company.id),
-        listNavRefunds(company.id),
-        listEmployeeBenefits(company.id),
-        listEmployeeDeductions(company.id),
-        listPayCodes(company.id, false),
-        memberPromise,
-      ]);
-    members = memList;
-    renderSettings(s);
-    renderEmployees(emps as ExtendedEmployee[]);
-    renderBenefits(benList);
-    renderDeductions(dedList);
-    renderPayCodes(pcList);
-    renderReadyClaims(readyClaims);
-    renderRuns(runList as ExtendedPayrollRun[]);
-    renderNavRefunds(navList);
-  }
-
-  function buildRunPayloadFromForm():
-    | { ok: true; payload: ExtendedPayrollRunInputPayload }
-    | { ok: false; error: string } {
-    const paydayVal = el<HTMLInputElement>('#run-payday').value.trim();
-    const travelClaimIds = Array.from(
-      document.querySelectorAll<HTMLInputElement>('.ready-claim-cb:checked'),
-    ).map((cb) => Number(cb.value));
-    const extraRowsByEmp = new Map<number, HTMLTableRowElement>();
-    for (const row of document.querySelectorAll<HTMLTableRowElement>(
-      '#run-extra-tax-body .run-extra-row',
-    )) {
-      const id = Number(row.dataset.empId ?? '0');
-      if (id) extraRowsByEmp.set(id, row);
-    }
-    const overrides: PayrollLineOverridePayload[] = [];
-    for (const row of document.querySelectorAll<HTMLTableRowElement>('#run-overrides-body .run-ov-row')) {
-      const empId = Number(row.dataset.empId ?? '0');
-      const empName = row.dataset.empName ?? '';
-      const defaultSalary = row.dataset.defaultSalary ?? '0.00';
-      if (!empId) continue;
-      const baseRaw = row.querySelector<HTMLInputElement>('.run-ov-base')?.value ?? '';
-      const targetTaxRaw = row.querySelector<HTMLInputElement>('.run-ov-target-tax')?.value ?? '';
-      const bonusRaw = row.querySelector<HTMLInputElement>('.run-ov-bonus')?.value ?? '';
-      const baseRes = parseNonNegativeAmount(baseRaw, `grunnlønn for ${empName}`);
-      if (!baseRes.ok) return baseRes;
-      const targetTaxRes = parseOverrideTargetTax(targetTaxRaw, empName);
-      if (!targetTaxRes.ok) return targetTaxRes;
-      const bonusRes = parseNonNegativeAmount(bonusRaw, `bonus for ${empName}`);
-      if (!bonusRes.ok) return bonusRes;
-      const extraRow = extraRowsByEmp.get(empId);
-      const extraAmtRaw = extraRow?.querySelector<HTMLInputElement>('.run-ov-extra-amt')?.value ?? '';
-      const extraPctRaw = extraRow?.querySelector<HTMLInputElement>('.run-ov-extra-pct')?.value ?? '';
-      const extraAmtRes = parseOverrideExtraTaxAmount(extraAmtRaw, empName);
-      if (!extraAmtRes.ok) return extraAmtRes;
-      const extraPctRes = parseOverrideExtraTaxMinPercent(extraPctRaw, empName);
-      if (!extraPctRes.ok) return extraPctRes;
-      if (
-        targetTaxRes.provided &&
-        ((extraAmtRes.provided && Number(extraAmtRes.value) > 0) ||
-          (extraPctRes.provided && Number(extraPctRes.value) > 0))
-      ) {
-        return {
-          ok: false,
-          error: `Kan ikke kombinere «Skattetrekk denne måneden» og ekstra skattetrekk under Avansert for ${empName}.`,
-        };
-      }
-      if (
-        Number(baseRes.value) !== Number(defaultSalary) ||
-        Number(bonusRes.value) > 0 ||
-        targetTaxRes.provided ||
-        extraAmtRes.provided ||
-        extraPctRes.provided
-      ) {
-        const item: PayrollLineOverridePayload = {
-          employee_id: empId,
-          base_salary: baseRes.value,
-          bonus: bonusRes.value,
-        };
-        if (targetTaxRes.provided) item.target_forskuddstrekk = targetTaxRes.value;
-        if (extraAmtRes.provided) item.extra_tax_amount = extraAmtRes.value;
-        if (extraPctRes.provided) item.extra_tax_min_percent = extraPctRes.value;
-        overrides.push(item);
-      }
-    }
-    return {
-      ok: true,
-      payload: {
-        year: Number(el<HTMLInputElement>('#run-year').value),
-        month: Number(el<HTMLSelectElement>('#run-month').value),
-        payday: paydayVal || null,
-        is_june_settlement: el<HTMLInputElement>('#run-june').checked,
-        halv_skatt: el<HTMLInputElement>('#run-halv-skatt').checked,
-        overrides,
-        variable_lines: collectVariableLines(),
-        travel_claim_ids: travelClaimIds,
-      },
-    };
-  }
-
-  // Fanenavigasjon (URL-hash-bevisst)
-  for (const key of LONN_TABS) {
-    const btn = el<HTMLButtonElement>(`#tab-btn-${key}`);
-    btn.addEventListener('click', () => switchLonnTab(key));
-    btn.addEventListener('keydown', (ev) => {
-      const idx = LONN_TABS.indexOf(key);
-      let nextIdx: number | null = null;
-      if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % LONN_TABS.length;
-      else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + LONN_TABS.length) % LONN_TABS.length;
-      else if (ev.key === 'Home') nextIdx = 0;
-      else if (ev.key === 'End') nextIdx = LONN_TABS.length - 1;
-      if (nextIdx !== null) {
-        ev.preventDefault();
-        const nextTab = LONN_TABS[nextIdx];
-        if (nextTab) {
-          switchLonnTab(nextTab);
-          el<HTMLButtonElement>(`#tab-btn-${nextTab}`).focus();
-        }
-      }
-    });
-  }
-  window.addEventListener('hashchange', () => {
-    syncTabFromHash(true);
-  });
-  el('#goto-settings-btn').addEventListener('click', () => {
-    switchLonnTab('innstillinger');
-    el<HTMLInputElement>('#set-underenhet').focus();
-  });
-
-  // Event listeners
-  el('#toggle-emp-form').addEventListener('click', () => openEmployeeForm());
-  el('#add-var-line-btn').addEventListener('click', () => {
-    if (employees.length === 0) {
-      setStatus(runFormStatus, 'Registrer minst en ansatt før du legger til variable lønnslinjer.');
-      return;
-    }
-    setStatus(runFormStatus, '');
-    addVariableLineRow();
-  });
-  el('#emp-cancel').addEventListener('click', () => show(empForm, false));
-  el('#tc-cancel').addEventListener('click', () => show(taxcardForm, false));
-  el('#af-cancel').addEventListener('click', () => show(employmentForm, false));
-  el('#af-switch-new').addEventListener('click', () => {
-    const empId = Number(el<HTMLInputElement>('#af-emp-id').value);
-    const emp = employees.find((item) => item.id === empId);
-    if (emp) openEmploymentForm(emp);
-  });
-  el('#set-otp-enabled').addEventListener('change', syncOtpSettingsFields);
-  el('#run-year').addEventListener('change', syncRunPeriodInputs);
-  el('#run-month').addEventListener('change', syncRunPeriodInputs);
-  el('#run-fix-employment-btn').addEventListener('click', () => {
-    const targetEmp =
-      employees.find((emp) => emp.employments.length > 0) ?? employees[0];
-    switchLonnTab('ansatte');
-    if (targetEmp) {
-      const activeAf = targetEmp.employments.find((e) => e.is_primary) ?? targetEmp.employments[0];
-      openEmploymentForm(targetEmp, activeAf);
-      el<HTMLInputElement>('#af-start').focus();
-    }
-  });
-  el('#ul-cancel').addEventListener('click', () => show(userlinkForm, false));
-  el('#rev-cancel').addEventListener('click', () => show(reverseForm, false));
-  el('#tc-type').addEventListener('change', syncTaxcardFields);
-
-  el('#toggle-benefit-form').addEventListener('click', () => {
-    setStatus(benefitFormStatus, '');
-    show(benefitForm, benefitForm.hidden);
-    syncBenefitFields();
-  });
-  el('#ben-cancel-btn').addEventListener('click', () => show(benefitForm, false));
-  el('#ben-kind').addEventListener('change', () => {
-    el<HTMLInputElement>('#ben-value').value = '';
-    syncBenefitFields();
-  });
-  el('#ben-car-price').addEventListener('input', syncBenefitFields);
-  el('#ben-car-year').addEventListener('input', syncBenefitFields);
-  el('#ben-start').addEventListener('change', syncBenefitFields);
-
-  el('#toggle-deduction-form').addEventListener('click', () => {
-    setStatus(deductionFormStatus, '');
-    show(deductionForm, deductionForm.hidden);
-  });
-  el('#ded-cancel-btn').addEventListener('click', () => show(deductionForm, false));
-
-  el('#toggle-paycode-form').addEventListener('click', () => {
-    setStatus(paycodeFormStatus, '');
-    show(paycodeForm, paycodeForm.hidden);
-  });
-  el('#pc-cancel-btn').addEventListener('click', () => show(paycodeForm, false));
-  el('#pc-category').addEventListener('change', syncPayCodeCategoryDefaults);
-
-  userlinkForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#ul-save');
-    btn.disabled = true;
-    setStatus(ulStatus, '');
-    const empId = Number(el<HTMLInputElement>('#ul-emp-id').value);
-    const rawUser = el<HTMLSelectElement>('#ul-user-id').value;
-    const userId = rawUser ? Number(rawUser) : null;
-    void linkEmployeeUser(company.id, empId, userId)
-      .then(() => {
-        show(userlinkForm, false);
-        return refreshAll();
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          ulStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å oppdatere brukerkoblingen.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  benefitForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#ben-save-btn');
-    btn.disabled = true;
-    setStatus(benefitFormStatus, '');
-    const kind = el<HTMLSelectElement>('#ben-kind').value as BenefitKind;
-    const valRaw = normalizeDecimal(el<HTMLInputElement>('#ben-value').value);
-    const carPriceRaw = normalizeDecimal(el<HTMLInputElement>('#ben-car-price').value);
-    const carYearRaw = el<HTMLInputElement>('#ben-car-year').value.trim();
-    void createEmployeeBenefit(company.id, {
-      employee_id: Number(el<HTMLSelectElement>('#ben-emp').value),
-      benefit_kind: kind,
-      description: el<HTMLInputElement>('#ben-desc').value.trim(),
-      monthly_taxable_value: valRaw || null,
-      car_list_price: kind === 'firmabil' && carPriceRaw ? carPriceRaw : null,
-      car_first_reg_year: kind === 'firmabil' && carYearRaw ? Number(carYearRaw) : null,
-      start_date: el<HTMLInputElement>('#ben-start').value,
-      end_date: el<HTMLInputElement>('#ben-end').value || null,
-    })
-      .then(() => {
-        benefitForm.reset();
-        el<HTMLInputElement>('#ben-start').value = todayIso();
-        show(benefitForm, false);
-        setStatus(benefitsStatus, 'Naturalytelsen er registrert.', 'ok');
-        return refreshAll();
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          benefitFormStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å lagre naturalytelsen.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  deductionForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#ded-save-btn');
-    btn.disabled = true;
-    setStatus(deductionFormStatus, '');
-    const amtRaw = normalizeDecimal(el<HTMLInputElement>('#ded-amount').value);
-    const pctRaw = normalizeDecimal(el<HTMLInputElement>('#ded-percent').value);
-    const debtRaw = normalizeDecimal(el<HTMLInputElement>('#ded-total-debt').value);
-    void createEmployeeDeduction(company.id, {
-      employee_id: Number(el<HTMLSelectElement>('#ded-emp').value),
-      deduction_kind: el<HTMLSelectElement>('#ded-kind').value as DeductionKind,
-      creditor_name: el<HTMLInputElement>('#ded-creditor').value.trim(),
-      creditor_account: el<HTMLInputElement>('#ded-account').value.trim() || null,
-      kid: el<HTMLInputElement>('#ded-kid').value.trim() || null,
-      monthly_amount: amtRaw || null,
-      percent_of_gross: pctRaw || null,
-      total_debt_amount: debtRaw || null,
-      start_date: el<HTMLInputElement>('#ded-start').value,
-      end_date: el<HTMLInputElement>('#ded-end').value || null,
-    })
-      .then(() => {
-        deductionForm.reset();
-        el<HTMLInputElement>('#ded-start').value = todayIso();
-        show(deductionForm, false);
-        setStatus(deductionsStatus, 'Det faste trekket er registrert.', 'ok');
-        return refreshAll();
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          deductionFormStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å lagre det faste trekket.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  paycodeForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#pc-save-btn');
-    btn.disabled = true;
-    setStatus(paycodeFormStatus, '');
-    void createPayCode(company.id, {
-      code: el<HTMLInputElement>('#pc-code').value.trim(),
-      name: el<HTMLInputElement>('#pc-name').value.trim(),
-      category: el<HTMLSelectElement>('#pc-category').value as PayCodeCategory,
-      gl_account: el<HTMLInputElement>('#pc-account').value.trim(),
-      amelding_beskrivelse: el<HTMLInputElement>('#pc-amelding').value.trim() || null,
-      aga_liable: el<HTMLInputElement>('#pc-aga').checked,
-      feriepenger_eligible: el<HTMLInputElement>('#pc-fp').checked,
-      taxable: el<HTMLInputElement>('#pc-taxable').checked,
-    })
-      .then(() => {
-        paycodeForm.reset();
-        el<HTMLSelectElement>('#pc-category').value = 'styrehonorar';
-        syncPayCodeCategoryDefaults();
-        show(paycodeForm, false);
-        setStatus(paycodesStatus, 'Lønnsarten er opprettet.', 'ok');
-        return refreshAll();
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          paycodeFormStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å opprette lønnsarten.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  settingsForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    setStatus(settingsStatus, '');
-    const otpEnabled = el<HTMLInputElement>('#set-otp-enabled').checked;
-    let otpRateDecimal = '0.0000';
-    if (otpEnabled) {
-      const parsedOtp = parseOtpPercentInput(el<HTMLInputElement>('#set-otp-rate').value);
-      if (!parsedOtp.ok) {
-        setStatus(settingsStatus, parsedOtp.error);
-        return;
-      }
-      otpRateDecimal = parsedOtp.decimal;
-    }
-    const btn = el<HTMLButtonElement>('#settings-save');
-    btn.disabled = true;
-    void updatePayrollSettings(company.id, {
-      underenhet_orgnr: el<HTMLInputElement>('#set-underenhet').value.trim() || null,
-      aga_zone: el<HTMLSelectElement>('#set-aga-zone').value,
-      aga_beregningsregel: el<HTMLSelectElement>('#set-aga-rule').value,
-      default_feriepenger_rate: el<HTMLSelectElement>('#set-fp-rate').value,
-      otp_rate: otpRateDecimal,
-      otp_provider_name: otpEnabled
-        ? el<HTMLInputElement>('#set-otp-name').value.trim() || null
-        : null,
-      otp_provider_orgnr: otpEnabled
-        ? el<HTMLInputElement>('#set-otp-orgnr').value.trim() || null
-        : null,
-      default_payday_day: Number(el<HTMLInputElement>('#set-payday-day').value),
-      show_manual_tax_withholding: el<HTMLInputElement>('#set-manual-tax-col').checked,
-    })
-      .then((saved) => {
-        renderSettings(saved);
-        renderRunOverridesForPeriod();
-        renderRuns(currentRuns);
-        setStatus(settingsStatus, 'Lønnsinnstillingene er lagret.', 'ok');
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          settingsStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å lagre lønnsinnstillingene.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  empForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    setStatus(empStatus, '');
-    const extraAmtParsed = parseStandingExtraTaxAmount(
-      el<HTMLInputElement>('#emp-extra-tax-amount').value,
-    );
-    if (!extraAmtParsed.ok) {
-      setStatus(empStatus, extraAmtParsed.error);
-      return;
-    }
-    const extraPctParsed = parseStandingExtraTaxMinPercent(
-      el<HTMLInputElement>('#emp-extra-tax-min-percent').value,
-    );
-    if (!extraPctParsed.ok) {
-      setStatus(empStatus, extraPctParsed.error);
-      return;
-    }
-    const btn = el<HTMLButtonElement>('#emp-save');
-    btn.disabled = true;
-    const editId = el<HTMLInputElement>('#emp-edit-id').value;
-    const fpRate = el<HTMLSelectElement>('#emp-fp-rate').value || null;
-    const common = {
-      full_name: el<HTMLInputElement>('#emp-name').value.trim(),
-      employee_number: el<HTMLInputElement>('#emp-number').value.trim() || null,
-      email: el<HTMLInputElement>('#emp-email').value.trim() || null,
-      bank_account: el<HTMLInputElement>('#emp-bank').value.trim() || null,
-      address_line: el<HTMLInputElement>('#emp-address').value.trim() || null,
-      postal_code: el<HTMLInputElement>('#emp-postal').value.trim() || null,
-      city: el<HTMLInputElement>('#emp-city').value.trim() || null,
-      feriepenger_rate: fpRate,
-      extra_tax_amount: extraAmtParsed.value,
-      extra_tax_min_percent: extraPctParsed.value,
-    };
-    const op = editId
-      ? updateEmployee(company.id, Number(editId), {
-          ...common,
-          clear_feriepenger_rate: fpRate === null,
-          clear_extra_tax_amount: extraAmtParsed.value === null,
-          clear_extra_tax_min_percent: extraPctParsed.value === null,
-        })
-      : createEmployee(company.id, {
-          ...common,
-          fnr: el<HTMLInputElement>('#emp-fnr').value.trim(),
-        });
-    void op
-      .then(() => {
-        show(empForm, false);
-        return refreshAll();
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          empStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å lagre den ansatte.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  taxcardForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    setStatus(tcStatus, '');
-    const btn = el<HTMLButtonElement>('#tc-save');
-    btn.disabled = true;
-    const empId = Number(el<HTMLInputElement>('#tc-emp-id').value);
-    const type = el<HTMLSelectElement>('#tc-type').value;
-    const pctRaw = el<HTMLInputElement>('#tc-prosent').value.trim().replace(',', '.');
-    const friRaw = el<HTMLInputElement>('#tc-frikort').value.trim().replace(',', '.');
-    const bruktRaw = el<HTMLInputElement>('#tc-frikort-brukt').value.trim().replace(',', '.');
-    void setManualSkattekort(company.id, empId, {
-      skattekort_type: type,
-      year: Number(el<HTMLInputElement>('#tc-year').value),
-      tabellnummer: type === 'tabellkort' ? el<HTMLInputElement>('#tc-tabell').value.trim() : null,
-      prosent: pctRaw ? pctRaw : null,
-      frikort_belop: type === 'frikort' && friRaw ? friRaw : null,
-      frikort_brukt: type === 'frikort' && bruktRaw ? bruktRaw : null,
-    })
-      .then(() => {
-        show(taxcardForm, false);
-        return refreshAll();
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          tcStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å lagre skattekortet.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  employmentForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    setStatus(afStatus, '');
-    const draft = validateEmploymentDraft({
-      startDate: el<HTMLInputElement>('#af-start').value,
-      monthlySalary: el<HTMLInputElement>('#af-salary').value,
-      ftePercent: el<HTMLInputElement>('#af-fte').value,
-      hoursPerWeek: el<HTMLInputElement>('#af-hours').value,
-      occupationCode: el<HTMLInputElement>('#af-occ').value,
-      arbeidsforholdId: el<HTMLInputElement>('#af-id').value,
-    });
-    if (!draft.ok) {
-      setStatus(afStatus, draft.error);
-      return;
-    }
-    const btn = el<HTMLButtonElement>('#af-save');
-    btn.disabled = true;
-    const empId = Number(el<HTMLInputElement>('#af-emp-id').value);
-    const editAfId = el<HTMLInputElement>('#af-edit-id').value;
-    const op = editAfId
-      ? updateEmployment(company.id, Number(editAfId), {
-          start_date: draft.payload.start_date,
-          monthly_salary: draft.payload.monthly_salary,
-          fte_percent: draft.payload.fte_percent,
-          hours_per_week: draft.payload.hours_per_week,
-          occupation_code: draft.payload.occupation_code,
-        })
-      : createEmployment(company.id, empId, draft.payload);
-    void op
-      .then(() => {
-        show(employmentForm, false);
-        return refreshAll();
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          afStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å lagre arbeidsforholdet.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  el('#fetch-skattekort-btn').addEventListener('click', () => {
-    const btn = el<HTMLButtonElement>('#fetch-skattekort-btn');
-    btn.disabled = true;
-    setStatus(fetchStatus, '');
-    const year = Number(el<HTMLInputElement>('#run-year').value) || new Date().getFullYear();
-    void fetchSkattekort(company.id, year)
-      .then((res) => {
-        renderEmployees(res.employees);
-        setStatus(
-          fetchStatus,
-          `Hentet skattekort for ${res.updated_count} ansatte for ${res.year} fra Skatteetaten.`,
-          'ok',
-        );
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          fetchStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å hente skattekort fra Skatteetaten.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  el('#run-preview-btn').addEventListener('click', () => {
-    setStatus(runFormStatus, '');
-    const built = buildRunPayloadFromForm();
-    if (!built.ok) {
-      setStatus(runFormStatus, built.error);
-      return;
-    }
-    const btn = el<HTMLButtonElement>('#run-preview-btn');
-    btn.disabled = true;
-    void previewPayrollRunExtended(company.id, built.payload)
-      .then((prev) => {
-        renderPreview(prev);
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          runFormStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å forhåndsvise lønnskjøringen.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  runForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    setStatus(runFormStatus, '');
-    const built = buildRunPayloadFromForm();
-    if (!built.ok) {
-      setStatus(runFormStatus, built.error);
-      return;
-    }
-    const btn = el<HTMLButtonElement>('#run-create-btn');
-    btn.disabled = true;
-    void createPayrollRunExtended(company.id, built.payload)
-      .then((created) => {
-        show(el('#preview-box'), false);
-        el<HTMLDetailsElement>('#run-extra-tax-details').open = false;
-        varLinesHost.replaceChildren();
-        setStatus(
-          runFormStatus,
-          `Opprettet utkast til lønnskjøring for ${formatPeriodLabel(created.year, created.month)}.`,
-          'ok',
-        );
-        return refreshAll();
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          runFormStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å opprette utkast til lønnskjøring.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  reverseForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#rev-submit');
-    btn.disabled = true;
-    setStatus(revStatus, '');
-    const runId = Number(el<HTMLInputElement>('#rev-run-id').value);
-    const reason = el<HTMLInputElement>('#rev-reason').value.trim();
-    void reversePayrollRun(company.id, runId, reason)
-      .then(() => {
-        show(reverseForm, false);
-        setStatus(runsStatus, 'Lønnskjøringen er reversert med motbilag i journal LONN.', 'ok');
-        return refreshAll();
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          revStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å reversere lønnskjøringen.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  navForm.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#nav-save-btn');
-    setStatus(navFormStatus, '');
-    const empRaw = el<HTMLSelectElement>('#nav-emp').value;
-    const periodFrom = el<HTMLInputElement>('#nav-from').value;
-    const periodTo = el<HTMLInputElement>('#nav-to').value;
-    const refundRaw = el<HTMLInputElement>('#nav-refund')
-      .value.trim()
-      .replace(/\s+/g, '')
-      .replace(',', '.');
-    const fpRaw =
-      el<HTMLInputElement>('#nav-fp-refund').value.trim().replace(/\s+/g, '').replace(',', '.') ||
-      '0.00';
-    if (!empRaw || !periodFrom || !periodTo || !refundRaw) {
-      setStatus(navFormStatus, 'Velg ansatt og fyll ut periode og refusjonsbeløp.');
-      return;
-    }
-    btn.disabled = true;
-    void createNavRefund(company.id, {
-      employee_id: Number(empRaw),
-      kind: el<HTMLSelectElement>('#nav-kind').value as NavRefundKind,
-      period_from: periodFrom,
-      period_to: periodTo,
-      booked_date: el<HTMLInputElement>('#nav-booked').value || null,
-      refund_amount: refundRaw,
-      feriepenger_refund_amount: fpRaw,
-      reference: el<HTMLInputElement>('#nav-ref').value.trim() || null,
-      note: el<HTMLInputElement>('#nav-note').value.trim() || null,
-    })
-      .then((created) => {
-        el<HTMLInputElement>('#nav-refund').value = '';
-        el<HTMLInputElement>('#nav-fp-refund').value = '0,00';
-        el<HTMLInputElement>('#nav-ref').value = '';
-        el<HTMLInputElement>('#nav-note').value = '';
-        setStatus(
-          navFormStatus,
-          `Bokførte NAV-refusjonskrav på ${kroner(created.total_refund_amount)} (redusert AGA ${kroner(created.aga_refund_amount)}).`,
-          'ok',
-        );
-        return refreshAll();
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          navFormStatus,
-          err instanceof ApiError ? err.message : 'Klarte ikke å bokføre NAV-refusjonskravet.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  populateStaticSelects();
-
-  void loadSession().then(async (session) => {
-    if (session === null) {
-      redirectToLogin();
-      return;
-    }
-    try {
-      const companies = await loadCompanies();
-      if (companies.length === 0) {
-        window.location.href = '/';
-        return;
-      }
-      const chosen = currentCompany(companies);
-      if (chosen === undefined) return;
-      company = chosen;
-      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
-      await refreshAll();
-      const pendingScroll = syncTabFromHash(false);
-      show(el('#content'), true);
-      if (pendingScroll) {
-        document.querySelector<HTMLElement>(pendingScroll)?.scrollIntoView({
-          behavior: 'smooth',
-          block: 'start',
-        });
-      }
-    } catch (err: unknown) {
-      setStatus(
-        pageStatus,
-        err instanceof ApiError ? err.message : 'Klarte ikke å laste lønnsopplysninger.',
-      );
-    } finally {
-      el('#loading').hidden = true;
-    }
-  });
+  initLonnPage();
 </script>

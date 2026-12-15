@@ -361,9 +361,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border-color: var(--accent);
   }
   .card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    padding: 1.15rem;
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 1.35rem 1.5rem;
     margin-bottom: 1.25rem;
     background: var(--surface);
   }
@@ -501,7 +502,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <script>
   import { normaliseAmount } from '../lib/amount';
-  import { ApiError, listParties, type Company } from '../lib/api';
+  import {
+    ApiError,
+    listArchiveDocuments,
+    listParties,
+    type ArchiveDocument,
+    type Company,
+  } from '../lib/api';
   import {
     createContract,
     createControlChecklist,
@@ -521,10 +528,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateControlChecklistItem,
     type ChecklistItemResult,
     type ChecklistKind,
+    type CompanyContract,
     type ContractKind,
   } from '../lib/api_spesial';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
+  import { documentsButtonLabel, documentsFor, replaceFiled } from '../lib/dokumentarkiv';
+  import { buildDocumentPanel } from '../lib/dokumentpanel';
   import { companyOrgnrLabel, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -608,11 +618,78 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   // --- 1. Kontrakter ---------------------------------------------------------
+
+  // Dokumentarkivet, for «Dokumenter» på hver avtale. null når det ikke kunne
+  // hentes: da vises ikke knappen, heller enn en tom liste som ser sann ut.
+  let archiveDocs: ArchiveDocument[] | null = null;
+  const openDocRows = new Set<number>();
+
+  /**
+   * «Dokumenter» på en avtale, med selve kontrakten og andre papirer arkivert
+   * under den i en rad under avtalen. Står åpen etter at tabellen tegnes på nytt:
+   * det som returneres, kalles når raden står i tabellen.
+   */
+  function addDocumentsToggle(
+    c: CompanyContract,
+    cell: HTMLTableCellElement,
+    row: HTMLTableRowElement,
+  ): () => void {
+    if (archiveDocs === null) return () => undefined;
+    const filing = { contract_id: c.id };
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-ghost btn-small';
+    button.textContent = documentsButtonLabel(documentsFor(archiveDocs, filing).length);
+    button.setAttribute('aria-expanded', 'false');
+
+    const detail = document.createElement('tr');
+    detail.className = 'detail-row doc-detail-row';
+    const td = document.createElement('td');
+    td.colSpan = 7;
+    detail.append(td);
+
+    const open = (): void => {
+      td.replaceChildren(
+        buildDocumentPanel({
+          companyId: company.id,
+          filing,
+          documents: documentsFor(archiveDocs ?? [], filing),
+          writable: mayWrite(),
+          onChange: (docs) => {
+            archiveDocs = replaceFiled(archiveDocs ?? [], filing, docs);
+            button.textContent = documentsButtonLabel(docs.length);
+          },
+        }),
+      );
+      row.after(detail);
+      button.setAttribute('aria-expanded', 'true');
+    };
+
+    button.addEventListener('click', () => {
+      if (detail.isConnected) {
+        openDocRows.delete(c.id);
+        detail.remove();
+        button.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      openDocRows.add(c.id);
+      open();
+    });
+    cell.append(button, ' ');
+    return () => {
+      if (openDocRows.has(c.id)) open();
+    };
+  }
+
   async function refreshContracts(): Promise<void> {
-    const [rows, alerts] = await Promise.all([
+    const [rows, alerts, archive] = await Promise.all([
       listContracts(company.id),
       listContractAlerts(company.id, 90),
+      // Avtalene er det siden handler om; et arkiv som ikke svarer skal ikke
+      // ta dem med seg.
+      listArchiveDocuments(company.id).catch(() => null),
     ]);
+    archiveDocs = archive;
     const banner = el('#alerts-banner');
     banner.replaceChildren();
     if (alerts.length > 0) {
@@ -656,6 +733,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         tr.appendChild(td);
       });
       const tdAct = document.createElement('td');
+      const reopenDocuments = addDocumentsToggle(c, tdAct, tr);
       if (mayWrite()) {
         if (c.status === 'aktiv') {
           const term = document.createElement('button');
@@ -682,6 +760,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
       tr.appendChild(tdAct);
       tb.appendChild(tr);
+      reopenDocuments();
     }
   }
 

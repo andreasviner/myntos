@@ -11,22 +11,39 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
     <div id="login-err" class="notice notice-err" role="alert" hidden></div>
     <div id="provider-warn" class="notice notice-warn" role="status" hidden></div>
-    <div id="oauth-providers" class="oauth-stack" hidden></div>
 
-    <form id="login-form" class="form-stack" novalidate>
-      <div class="field">
-        <label for="email">E-postadresse</label>
-        <input id="email" class="input" type="email" required autocomplete="email" />
-      </div>
-      <div class="field">
-        <label for="password">Passord</label>
-        <input id="password" class="input" type="password" required autocomplete="current-password" />
-      </div>
-      <button id="btn-login" class="btn btn-primary btn-block" type="submit">Logg inn</button>
-      <p class="auth-forgot">
-        <a id="link-forgot" href="https://myntos.no/glemt-passord/">Glemt passordet?</a>
+    <div id="already-signed-in" class="already-signed-in" role="status" hidden>
+      <p class="already-signed-in-text">
+        Du er allerede logget inn som <strong id="already-signed-in-user" data-no-translate></strong>.
       </p>
-    </form>
+      <div class="already-signed-in-actions">
+        <a id="btn-already-continue" class="btn btn-primary btn-block" href="/">
+          Fortsett til Timelister
+        </a>
+        <button id="btn-already-logout" class="btn btn-ghost btn-block" type="button">
+          Logg ut
+        </button>
+      </div>
+    </div>
+
+    <div id="login-step">
+      <div id="oauth-providers" class="oauth-stack" hidden></div>
+
+      <form id="login-form" class="form-stack" novalidate>
+        <div class="field">
+          <label for="email">E-postadresse</label>
+          <input id="email" class="input" type="email" required autocomplete="email" />
+        </div>
+        <div class="field">
+          <label for="password">Passord</label>
+          <input id="password" class="input" type="password" required autocomplete="current-password" />
+        </div>
+        <button id="btn-login" class="btn btn-primary btn-block" type="submit">Logg inn</button>
+        <p class="auth-forgot">
+          <a id="link-forgot" href="https://myntos.no/glemt-passord/">Glemt passordet?</a>
+        </p>
+      </form>
+    </div>
 
     <form id="totp-form" class="form-stack" novalidate hidden>
       <p class="muted-sm totp-intro">
@@ -56,8 +73,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
 <script>
   import { MYNTOS_BASE_URL, api, type AuthProviderInfo, type LoginTotpChallenge } from '../lib/api';
-  import { LANG_EVENT, t, withLangParam } from '../lib/i18n';
+  import { LANG_EVENT, syncLanguageFromSession, t, withLangParam } from '../lib/i18n';
   import { safeNext as sanitizeNext } from '../lib/session';
+  import { clearActiveCompany } from '../lib/tenant';
 
   const CALLBACK_ERRORS: Record<string, [string, string]> = {
     innlogging_avbrutt: ['Innloggingen ble avbrutt.', 'Sign-in was cancelled.'],
@@ -99,6 +117,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const params = new URLSearchParams(window.location.search);
   const safeNext = sanitizeNext(params.get('neste'));
+  const continueHref = safeNext.startsWith('/logg-inn') ? '/' : safeNext;
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const hasTotpChallenge = Boolean(hashParams.get('totp_challenge')?.trim());
   let pendingChallenge = '';
   let enabledProviders: AuthProviderInfo[] = [];
 
@@ -167,9 +188,43 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     $('login-err').hidden = true;
     $<HTMLInputElement>('totp-code').value = '';
     $('totp-form').hidden = true;
-    $('login-form').hidden = false;
+    $('login-step').hidden = false;
     $<HTMLInputElement>('email').focus();
   };
+
+  $('btn-already-logout').onclick = async () => {
+    const btn = $<HTMLButtonElement>('btn-already-logout');
+    const idleLabel = btn.textContent ?? '';
+    btn.disabled = true;
+    btn.textContent = t('Logger ut …', 'Signing out …');
+    try {
+      await api.logout();
+    } catch {
+      // Clear local hints regardless so the user can sign in cleanly.
+    } finally {
+      clearActiveCompany();
+      delete document.documentElement.dataset.auth;
+      $('already-signed-in').hidden = true;
+      $('login-step').hidden = false;
+      btn.disabled = false;
+      btn.textContent = idleLabel;
+      $<HTMLInputElement>('email').focus();
+    }
+  };
+
+  async function checkExistingSession() {
+    if (callbackError || hasTotpChallenge) return;
+    try {
+      const session = await api.me();
+      syncLanguageFromSession(session.user.preferred_language);
+      $('already-signed-in-user').textContent = session.user.full_name || session.user.email;
+      ($<HTMLAnchorElement>('btn-already-continue')).href = continueHref;
+      $('already-signed-in').hidden = false;
+      $('login-step').hidden = true;
+    } catch {
+      // Unauthenticated (401) or unreachable: keep the login form visible.
+    }
+  }
 
   $('login-form').onsubmit = async (ev) => {
     ev.preventDefault();
@@ -189,7 +244,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       if (isTotpChallenge(res)) {
         pendingChallenge = res.challenge_token;
         $<HTMLInputElement>('password').value = '';
-        $('login-form').hidden = true;
+        $('login-step').hidden = true;
         $('totp-form').hidden = false;
         $<HTMLInputElement>('totp-code').focus();
       } else {
@@ -230,11 +285,19 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     }
   };
 
+  void checkExistingSession();
   loadProviders();
 </script>
 
 <style>
   .auth-card { padding: 1.6rem 1.7rem; }
+  .already-signed-in {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .already-signed-in-text { margin: 0; font-size: 0.94rem; color: var(--fg); }
+  .already-signed-in-actions { display: flex; flex-direction: column; gap: 0.5rem; }
   .form-stack, .oauth-stack { display: flex; flex-direction: column; gap: 0.85rem; }
   .oauth-stack { margin-bottom: 1.1rem; padding-bottom: 1.1rem; border-bottom: 1px solid var(--border); }
   .auth-forgot { margin: 0.25rem 0 0; text-align: center; font-size: 0.88rem; }

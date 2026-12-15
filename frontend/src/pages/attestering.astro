@@ -172,6 +172,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         <p class="status" id="queue-status" role="status" hidden></p>
         <div id="request-list"></div>
+        <div class="list-pager" id="queue-pager" hidden>
+          <span class="muted" id="queue-pager-info"></span>
+          <button type="button" class="btn btn-ghost btn-small" id="queue-more-btn">
+            Vis flere
+          </button>
+        </div>
         <div class="empty-box empty-box-compact" id="queue-empty" hidden>
           <Mascot pose="levert" width={104} />
           <p>Ingen attesteringsforespørsler å vise i denne visningen.</p>
@@ -559,6 +565,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     flex-basis: 100%;
     margin: 0;
   }
+  .list-pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.85rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.88rem;
+  }
 </style>
 
 <script>
@@ -606,8 +623,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
-  import { t } from '../lib/i18n';
+  import { currentLocale, isEnglish, t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const QUEUE_PAGE_LIMIT = 200;
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const queueStatus = el<HTMLParagraphElement>('#queue-status');
@@ -620,12 +639,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const panelQueue = el<HTMLElement>('#panel-queue');
   const panelRules = el<HTMLElement>('#panel-rules');
   const mineOnlyToggle = el<HTMLInputElement>('#mine-only-toggle');
+  const queuePager = el<HTMLDivElement>('#queue-pager');
+  const queuePagerInfo = el<HTMLSpanElement>('#queue-pager-info');
+  const queueMoreBtn = el<HTMLButtonElement>('#queue-more-btn');
 
   let selskap: Company;
   let activeTab: 'queue' | 'rules' = 'queue';
   let statusFilter: AttesteringRequestStatus | 'alle' = 'venter';
   let allRequests: AttesteringRequest[] = [];
   let visibleRequests: AttesteringRequest[] = [];
+  let queueHasMore = false;
   let rules: AttesteringRule[] = [];
   let suppliers: Party[] = [];
   let dimensions: Dimension[] = [];
@@ -636,6 +659,70 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   const mayWrite = (): boolean => canInCompany(selskap, 'ledger:write');
   const mayManage = (): boolean => canInCompany(selskap, 'organization:manage');
+
+  function statusLabel(status: AttesteringRequestStatus): string {
+    if (!isEnglish()) return attesteringStatusLabel(status);
+    switch (status) {
+      case 'venter':
+        return 'Pending';
+      case 'delvis_godkjent':
+        return 'Partially approved';
+      case 'godkjent':
+        return 'Approved';
+      case 'avvist':
+        return 'Rejected';
+      case 'trukket':
+        return 'Withdrawn';
+    }
+  }
+
+  function docKindLabel(kind: AttesteringRuleDocumentKind | AttesteringDocumentKind): string {
+    if (!isEnglish()) return attesteringDocumentKindLabel(kind);
+    switch (kind) {
+      case 'alle':
+        return 'All documents';
+      case 'leverandorfaktura':
+        return 'Supplier invoice';
+      case 'reise':
+        return 'Travel claim / expense';
+    }
+  }
+
+  function roleLabel(role: AttesteringRequiredRole): string {
+    if (!isEnglish()) return attesteringRoleLabel(role);
+    switch (role) {
+      case 'owner':
+        return 'Owner';
+      case 'admin':
+        return 'Administrator or owner';
+      case 'accountant':
+        return 'Accountant / member';
+      case 'member':
+        return 'Member or higher';
+    }
+  }
+
+  function progressLabel(req: Pick<AttesteringRequest, 'approvals_count' | 'required_approvals'>): string {
+    return t(
+      attesteringProgressLabel(req),
+      `${req.approvals_count} of ${req.required_approvals} approvals`,
+    );
+  }
+
+  function ruleConditionsText(rule: AttesteringRule): string {
+    if (!isEnglish()) return summarizeRuleConditions(rule).join(' · ');
+    const parts: string[] = [docKindLabel(rule.document_kind)];
+    if (rule.min_amount !== null && rule.max_amount !== null) {
+      parts.push(`${kroner(rule.min_amount)} to ${kroner(rule.max_amount)}`);
+    } else if (rule.min_amount !== null) {
+      parts.push(`From ${kroner(rule.min_amount)}`);
+    } else if (rule.max_amount !== null) {
+      parts.push(`Up to ${kroner(rule.max_amount)}`);
+    }
+    if (rule.party_name) parts.push(`Supplier: ${rule.party_name}`);
+    if (rule.dimension_label) parts.push(rule.dimension_label);
+    return parts.join(' · ');
+  }
 
   function node<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -651,7 +738,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function formatTimestamp(iso: string): string {
     const parsed = new Date(iso);
     if (Number.isNaN(parsed.getTime())) return iso;
-    return new Intl.DateTimeFormat('nb-NO', {
+    return new Intl.DateTimeFormat(currentLocale(), {
       day: '2-digit',
       month: 'short',
       year: 'numeric',
@@ -694,9 +781,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         canSubmitDocumentForApproval(byDoc.get(inv.id)),
       );
       for (const inv of eligible) {
-        const label =
-          `${inv.supplier_name} · nr. ${inv.invoice_number} · ` +
-          `${kroner(inv.gross_amount)} (forfall ${isoDate(inv.due_date)})`;
+        const label = t(
+          `${inv.supplier_name} · nr. ${inv.invoice_number} · ${kroner(inv.gross_amount)} (forfall ${isoDate(inv.due_date)})`,
+          `${inv.supplier_name} · no. ${inv.invoice_number} · ${kroner(inv.gross_amount)} (due ${isoDate(inv.due_date)})`,
+        );
         const opt = node('option', label);
         opt.value = String(inv.id);
         docSelect.append(opt);
@@ -722,8 +810,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const emptyOpt = node(
         'option',
         kind === 'leverandorfaktura'
-          ? 'Ingen ubetalte leverandørfakturaer som mangler attestering'
-          : 'Ingen reiseregninger eller utlegg som mangler attestering',
+          ? t(
+              'Ingen ubetalte leverandørfakturaer som mangler attestering',
+              'No unpaid supplier invoices awaiting approval',
+            )
+          : t(
+              'Ingen reiseregninger eller utlegg som mangler attestering',
+              'No travel or expense claims awaiting approval',
+            ),
       );
       emptyOpt.value = '';
       docSelect.append(emptyOpt);
@@ -734,7 +828,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const partySelect = el<HTMLSelectElement>('#rule-party');
     const prevParty = partySelect.value;
     partySelect.replaceChildren();
-    const anyParty = node('option', 'Alle leverandører');
+    const anyParty = node('option', t('Alle leverandører', 'All suppliers'));
     anyParty.value = '';
     partySelect.append(anyParty);
     for (const party of suppliers) {
@@ -747,7 +841,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const dimSelect = el<HTMLSelectElement>('#rule-dimension');
     const prevDim = dimSelect.value;
     dimSelect.replaceChildren();
-    const anyDim = node('option', 'Alle avdelinger og prosjekter');
+    const anyDim = node('option', t('Alle avdelinger og prosjekter', 'All departments and projects'));
     anyDim.value = '';
     dimSelect.append(anyDim);
     for (const dim of dimensions) {
@@ -764,7 +858,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const approverSelect = el<HTMLSelectElement>('#rule-approver');
     const prevApprover = approverSelect.value;
     approverSelect.replaceChildren();
-    const anyApprover = node('option', 'Ingen bestemt (styres av påkrevd rolle)');
+    const anyApprover = node(
+      'option',
+      t('Ingen bestemt (styres av påkrevd rolle)', 'None specified (controlled by required role)'),
+    );
     anyApprover.value = '';
     approverSelect.append(anyApprover);
     for (const member of members) {
@@ -785,47 +882,56 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const targetLabel =
       req.document_kind === 'leverandorfaktura'
-        ? `${req.target.counterparty_name ?? 'Leverandør'} · nr. ${req.target.document_number ?? req.document_id}`
+        ? t(
+            `${req.target.counterparty_name ?? 'Leverandør'} · nr. ${req.target.document_number ?? req.document_id}`,
+            `${req.target.counterparty_name ?? 'Supplier'} · no. ${req.target.document_number ?? req.document_id}`,
+          )
         : `${req.target.document_number ?? `#${req.document_id}`} ${req.target.title}`;
     titleRow.append(node('span', targetLabel, 'card-heading'));
 
-    const statusBadge = node('span', attesteringStatusLabel(req.status), 'badge');
+    const statusBadge = node('span', statusLabel(req.status), 'badge');
     statusBadge.dataset.tone = attesteringStatusTone(req.status);
     titleRow.append(statusBadge);
 
-    const kindBadge = node('span', attesteringDocumentKindLabel(req.document_kind), 'badge');
+    const kindBadge = node('span', docKindLabel(req.document_kind), 'badge');
     kindBadge.dataset.tone = 'muted';
     titleRow.append(kindBadge);
 
-    const progressBadge = node('span', attesteringProgressLabel(req), 'badge');
+    const progressBadge = node('span', progressLabel(req), 'badge');
     progressBadge.dataset.tone = req.status === 'godkjent' ? 'ok' : 'muted';
     titleRow.append(progressBadge);
 
     if (req.block_payment_until_approved && req.status !== 'godkjent') {
-      const blockBadge = node('span', 'Blokkerer betaling', 'badge');
+      const blockBadge = node('span', t('Blokkerer betaling', 'Blocks payment'), 'badge');
       blockBadge.dataset.tone = 'danger';
       titleRow.append(blockBadge);
     }
 
     const metaParts: string[] = [];
     if (req.document_kind === 'leverandorfaktura' && req.target.due_date) {
-      metaParts.push(`Forfall ${isoDate(req.target.due_date)}`);
+      metaParts.push(
+        t(`Forfall ${isoDate(req.target.due_date)}`, `Due ${isoDate(req.target.due_date)}`),
+      );
     } else if (req.document_kind === 'reise' && req.target.counterparty_name) {
-      metaParts.push(`Innsender ${req.target.counterparty_name}`);
+      metaParts.push(
+        t(`Innsender ${req.target.counterparty_name}`, `Submitted by ${req.target.counterparty_name}`),
+      );
     }
     if (req.matched_rule_name) {
-      metaParts.push(`Regel: ${req.matched_rule_name}`);
+      metaParts.push(t(`Regel: ${req.matched_rule_name}`, `Rule: ${req.matched_rule_name}`));
     } else {
-      metaParts.push('Direkte forespørsel (ingen regel)');
+      metaParts.push(t('Direkte forespørsel (ingen regel)', 'Direct request (no rule)'));
     }
     if (req.approver_name) {
-      metaParts.push(`Godkjenner: ${req.approver_name}`);
+      metaParts.push(t(`Godkjenner: ${req.approver_name}`, `Approver: ${req.approver_name}`));
     } else {
-      metaParts.push(`Krav: ${attesteringRoleLabel(req.required_role)}`);
+      metaParts.push(t(`Krav: ${roleLabel(req.required_role)}`, `Required: ${roleLabel(req.required_role)}`));
     }
+    const sentAt = formatTimestamp(req.requested_at);
     metaParts.push(
-      `Sendt ${formatTimestamp(req.requested_at)}` +
-        (req.requested_by_name ? ` av ${req.requested_by_name}` : ''),
+      req.requested_by_name
+        ? t(`Sendt ${sentAt} av ${req.requested_by_name}`, `Sent ${sentAt} by ${req.requested_by_name}`)
+        : t(`Sendt ${sentAt}`, `Sent ${sentAt}`),
     );
 
     left.append(titleRow, node('p', metaParts.join(' · '), 'meta-line'));
@@ -834,19 +940,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     card.append(top);
 
     if (req.note) {
-      card.append(node('p', `Merknad: ${req.note}`, 'req-note'));
+      card.append(node('p', t(`Merknad: ${req.note}`, `Note: ${req.note}`), 'req-note'));
     }
 
     if (req.steps.length > 0) {
       const stepList = node('ul', undefined, 'step-list');
       for (const step of req.steps) {
-        const actionWord = step.action === 'godkjent' ? 'Godkjent' : 'Avvist';
-        const who = step.actor_name ?? 'ukjent';
-        const commentPart = step.comment ? `: «${step.comment}»` : '';
+        const actionWord =
+          step.action === 'godkjent' ? t('Godkjent', 'Approved') : t('Avvist', 'Rejected');
+        const who = step.actor_name ?? t('ukjent', 'unknown');
+        const commentPart = step.comment ? t(`: «${step.comment}»`, `: "${step.comment}"`) : '';
+        const actedAt = formatTimestamp(step.acted_at);
         stepList.append(
           node(
             'li',
-            `Trinn ${step.step_no}: ${actionWord} av ${who} (${formatTimestamp(step.acted_at)})${commentPart}`,
+            t(
+              `Trinn ${step.step_no}: ${actionWord} av ${who} (${actedAt})${commentPart}`,
+              `Step ${step.step_no}: ${actionWord} by ${who} (${actedAt})${commentPart}`,
+            ),
           ),
         );
       }
@@ -858,7 +969,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     let rejectBox: HTMLFormElement | null = null;
 
     if (req.can_approve) {
-      const approveToggle = node('button', 'Godkjenn', 'btn btn-primary btn-small');
+      const approveToggle = node('button', t('Godkjenn', 'Approve'), 'btn btn-primary btn-small');
       approveToggle.type = 'button';
 
       approveBox = node('form', undefined, 'decision-box');
@@ -869,12 +980,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const commentInput = node('input');
       commentInput.type = 'text';
       commentInput.maxLength = 2000;
-      commentInput.placeholder = 'Valgfri kommentar til godkjenningen';
-      commentField.append(node('span', 'Kommentar (valgfritt)'), commentInput);
+      commentInput.placeholder = t(
+        'Valgfri kommentar til godkjenningen',
+        'Optional comment for the approval',
+      );
+      commentField.append(node('span', t('Kommentar (valgfritt)', 'Comment (optional)')), commentInput);
 
-      const confirmBtn = node('button', 'Bekreft godkjenning', 'btn btn-primary btn-small');
+      const confirmBtn = node(
+        'button',
+        t('Bekreft godkjenning', 'Confirm approval'),
+        'btn btn-primary btn-small',
+      );
       confirmBtn.type = 'submit';
-      const cancelBtn = node('button', 'Avbryt', 'btn btn-ghost btn-small');
+      const cancelBtn = node('button', t('Avbryt', 'Cancel'), 'btn btn-ghost btn-small');
       cancelBtn.type = 'button';
       const boxStatus = node('p', undefined, 'status');
       boxStatus.hidden = true;
@@ -894,14 +1012,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         clearStatus(boxStatus);
         void approveAttesteringRequest(selskap.id, req.id, commentInput.value.trim() || null)
           .then(async () => {
-            setStatus(queueStatus, 'Godkjenningen er registrert.', 'ok');
+            setStatus(
+              queueStatus,
+              t('Godkjenningen er registrert.', 'The approval has been recorded.'),
+              'ok',
+            );
             await refreshQueue();
           })
           .catch((error: unknown) => {
             confirmBtn.disabled = false;
             setStatus(
               boxStatus,
-              error instanceof ApiError ? error.message : 'Vi fikk ikke registrert godkjenningen.',
+              error instanceof ApiError
+                ? error.message
+                : t('Vi fikk ikke registrert godkjenningen.', 'Could not record the approval.'),
             );
           });
       });
@@ -909,7 +1033,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
 
     if (req.can_reject) {
-      const rejectToggle = node('button', 'Avvis', 'btn btn-ghost btn-small');
+      const rejectToggle = node('button', t('Avvis', 'Reject'), 'btn btn-ghost btn-small');
       rejectToggle.type = 'button';
 
       rejectBox = node('form', undefined, 'decision-box');
@@ -921,12 +1045,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       reasonInput.type = 'text';
       reasonInput.maxLength = 2000;
       reasonInput.required = true;
-      reasonInput.placeholder = 'Skriv hvorfor dokumentet avvises';
-      reasonField.append(node('span', 'Begrunnelse (påkrevd)'), reasonInput);
+      reasonInput.placeholder = t(
+        'Skriv hvorfor dokumentet avvises',
+        'Explain why the document is rejected',
+      );
+      reasonField.append(node('span', t('Begrunnelse (påkrevd)', 'Reason (required)')), reasonInput);
 
-      const confirmReject = node('button', 'Bekreft avvisning', 'btn btn-primary btn-small');
+      const confirmReject = node(
+        'button',
+        t('Bekreft avvisning', 'Confirm rejection'),
+        'btn btn-primary btn-small',
+      );
       confirmReject.type = 'submit';
-      const cancelReject = node('button', 'Avbryt', 'btn btn-ghost btn-small');
+      const cancelReject = node('button', t('Avbryt', 'Cancel'), 'btn btn-ghost btn-small');
       cancelReject.type = 'button';
       const boxStatus = node('p', undefined, 'status');
       boxStatus.hidden = true;
@@ -944,21 +1075,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         event.preventDefault();
         const reason = reasonInput.value.trim();
         if (!reason) {
-          setStatus(boxStatus, 'Du må skrive en begrunnelse når du avviser en attestering.');
+          setStatus(
+            boxStatus,
+            t(
+              'Du må skrive en begrunnelse når du avviser en attestering.',
+              'You must provide a reason when rejecting an approval request.',
+            ),
+          );
           return;
         }
         confirmReject.disabled = true;
         clearStatus(boxStatus);
         void rejectAttesteringRequest(selskap.id, req.id, reason)
           .then(async () => {
-            setStatus(queueStatus, 'Forespørselen er avvist.', 'ok');
+            setStatus(queueStatus, t('Forespørselen er avvist.', 'The request has been rejected.'), 'ok');
             await refreshQueue();
           })
           .catch((error: unknown) => {
             confirmReject.disabled = false;
             setStatus(
               boxStatus,
-              error instanceof ApiError ? error.message : 'Vi fikk ikke avvist forespørselen.',
+              error instanceof ApiError
+                ? error.message
+                : t('Vi fikk ikke avvist forespørselen.', 'Could not reject the request.'),
             );
           });
       });
@@ -966,7 +1105,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
 
     if (req.can_withdraw) {
-      const withdrawBtn = node('button', 'Trekk tilbake', 'btn btn-ghost btn-small');
+      const withdrawBtn = node('button', t('Trekk tilbake', 'Withdraw'), 'btn btn-ghost btn-small');
       withdrawBtn.type = 'button';
       withdrawBtn.addEventListener('click', () => {
         if (
@@ -979,7 +1118,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         clearStatus(queueStatus);
         void withdrawAttesteringRequest(selskap.id, req.id)
           .then(async () => {
-            setStatus(queueStatus, 'Attesteringsforespørselen er trukket tilbake.', 'ok');
+            setStatus(
+              queueStatus,
+              t('Attesteringsforespørselen er trukket tilbake.', 'The approval request has been withdrawn.'),
+              'ok',
+            );
             await refreshQueue();
           })
           .catch((error: unknown) => {
@@ -988,7 +1131,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               queueStatus,
               error instanceof ApiError
                 ? error.message
-                : 'Vi fikk ikke trukket tilbake forespørselen.',
+                : t('Vi fikk ikke trukket tilbake forespørselen.', 'Could not withdraw the request.'),
             );
           });
       });
@@ -998,8 +1141,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const sourceLink = node(
       'a',
       req.document_kind === 'leverandorfaktura'
-        ? 'Åpne leverandørfaktura →'
-        : 'Åpne reiseregning →',
+        ? t('Åpne leverandørfaktura →', 'Open supplier invoice →')
+        : t('Åpne reiseregning →', 'Open travel claim →'),
       'btn btn-ghost btn-small',
     );
     sourceLink.href =
@@ -1020,8 +1163,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLSelectElement>('#rule-doc-kind').value = 'alle';
     el<HTMLSelectElement>('#rule-role').value = 'admin';
     el<HTMLInputElement>('#rule-active').checked = true;
-    el('#rule-form-title').textContent = 'Ny attesteringsregel';
-    el('#rule-submit-btn').textContent = 'Lagre regel';
+    el('#rule-form-title').textContent = t('Ny attesteringsregel', 'New approval rule');
+    el('#rule-submit-btn').textContent = t('Lagre regel', 'Save rule');
     show(el('#cancel-edit-rule'), false);
     clearStatus(ruleFormStatus);
   }
@@ -1045,8 +1188,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLInputElement>('#rule-two-approvers').checked = rule.require_two_approvers;
     el<HTMLInputElement>('#rule-block-payment').checked = rule.block_payment_until_approved;
     el<HTMLInputElement>('#rule-active').checked = rule.active;
-    el('#rule-form-title').textContent = `Rediger regel: ${rule.name}`;
-    el('#rule-submit-btn').textContent = 'Oppdater regel';
+    el('#rule-form-title').textContent = t(`Rediger regel: ${rule.name}`, `Edit rule: ${rule.name}`);
+    el('#rule-submit-btn').textContent = t('Oppdater regel', 'Update rule');
     show(el('#cancel-edit-rule'), true);
     clearStatus(ruleFormStatus);
     el('#rule-name').focus();
@@ -1060,30 +1203,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     titleRow.append(node('span', rule.name, 'card-heading'));
 
-    const prioBadge = node('span', `Prioritet ${rule.priority}`, 'badge');
+    const prioBadge = node('span', t(`Prioritet ${rule.priority}`, `Priority ${rule.priority}`), 'badge');
     prioBadge.dataset.tone = 'muted';
     titleRow.append(prioBadge);
 
     if (!rule.active) {
-      const inactiveBadge = node('span', 'Inaktiv', 'badge');
+      const inactiveBadge = node('span', t('Inaktiv', 'Inactive'), 'badge');
       inactiveBadge.dataset.tone = 'muted';
       titleRow.append(inactiveBadge);
     }
     if (rule.require_two_approvers) {
-      const twoBadge = node('span', 'To-trinns', 'badge');
+      const twoBadge = node('span', t('To-trinns', 'Two-step'), 'badge');
       twoBadge.dataset.tone = 'warn';
       titleRow.append(twoBadge);
     }
     if (rule.block_payment_until_approved) {
-      const blockBadge = node('span', 'Blokkerer betaling', 'badge');
+      const blockBadge = node('span', t('Blokkerer betaling', 'Blocks payment'), 'badge');
       blockBadge.dataset.tone = 'danger';
       titleRow.append(blockBadge);
     }
 
-    const condLine = summarizeRuleConditions(rule).join(' · ');
+    const condLine = ruleConditionsText(rule);
+    const reqRoleText = roleLabel(rule.required_role);
     const approverLine = rule.approver_name
-      ? `Bestemt godkjenner: ${rule.approver_name} (rollekrav: ${attesteringRoleLabel(rule.required_role)})`
-      : `Godkjennes av: ${attesteringRoleLabel(rule.required_role)}`;
+      ? t(
+          `Bestemt godkjenner: ${rule.approver_name} (rollekrav: ${reqRoleText})`,
+          `Designated approver: ${rule.approver_name} (required role: ${reqRoleText})`,
+        )
+      : t(`Godkjennes av: ${reqRoleText}`, `Approved by: ${reqRoleText}`);
 
     left.append(
       titleRow,
@@ -1094,13 +1241,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     card.append(top);
 
     const actions = node('div', undefined, 'card-actions');
-    const editBtn = node('button', 'Rediger', 'btn btn-ghost btn-small');
+    const editBtn = node('button', t('Rediger', 'Edit'), 'btn btn-ghost btn-small');
     editBtn.type = 'button';
     editBtn.addEventListener('click', () => loadRuleIntoForm(rule));
 
     const toggleBtn = node(
       'button',
-      rule.active ? 'Deaktiver' : 'Aktiver',
+      rule.active ? t('Deaktiver', 'Deactivate') : t('Aktiver', 'Activate'),
       'btn btn-ghost btn-small',
     );
     toggleBtn.type = 'button';
@@ -1115,12 +1262,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           toggleBtn.disabled = false;
           setStatus(
             ruleListStatus,
-            error instanceof ApiError ? error.message : 'Vi fikk ikke oppdatert regelen.',
+            error instanceof ApiError
+              ? error.message
+              : t('Vi fikk ikke oppdatert regelen.', 'Could not update the rule.'),
           );
         });
     });
 
-    const delBtn = node('button', 'Slett', 'btn btn-ghost btn-small');
+    const delBtn = node('button', t('Slett', 'Delete'), 'btn btn-ghost btn-small');
     delBtn.type = 'button';
     delBtn.addEventListener('click', () => {
       if (
@@ -1140,7 +1289,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           delBtn.disabled = false;
           setStatus(
             ruleListStatus,
-            error instanceof ApiError ? error.message : 'Vi fikk ikke slettet regelen.',
+            error instanceof ApiError
+              ? error.message
+              : t('Vi fikk ikke slettet regelen.', 'Could not delete the rule.'),
           );
         });
     });
@@ -1150,37 +1301,89 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return card;
   }
 
+  function renderQueueList(): void {
+    const host = el('#request-list');
+    host.replaceChildren(...visibleRequests.map(renderRequestCard));
+    show(el('#queue-empty'), visibleRequests.length === 0);
+    show(queuePager, queueHasMore && visibleRequests.length > 0);
+    if (queueHasMore && visibleRequests.length > 0) {
+      queuePagerInfo.textContent = t(
+        `Viser ${visibleRequests.length} forespørsler. Flere kan lastes inn.`,
+        `Showing ${visibleRequests.length} requests. More can be loaded.`,
+      );
+    }
+  }
+
   async function refreshQueue(): Promise<void> {
     try {
       const [all, filtered] = await Promise.all([
-        listAttesteringRequests(selskap.id),
+        listAttesteringRequests(selskap.id, { limit: 500, offset: 0 }),
         listAttesteringRequests(selskap.id, {
           status: statusFilter === 'alle' ? null : statusFilter,
           mine_only: mineOnlyToggle.checked,
+          limit: QUEUE_PAGE_LIMIT,
+          offset: 0,
         }),
       ]);
       allRequests = all;
       visibleRequests = filtered;
+      queueHasMore = filtered.length >= QUEUE_PAGE_LIMIT;
 
       const summary = summarizeApprovalCounts(allRequests);
       el('#count-venter').textContent = String(summary.venter);
       el('#count-delvis').textContent = String(summary.delvis_godkjent);
       el('#count-godkjent').textContent = String(summary.godkjent);
       el('#count-avvist').textContent = String(summary.avvist);
-      el('#count-actionable').textContent =
-        `${summary.actionable} ${summary.actionable === 1 ? 'klar' : 'klare'} for deg`;
+      el('#count-actionable').textContent = t(
+        `${summary.actionable} ${summary.actionable === 1 ? 'klar' : 'klare'} for deg`,
+        `${summary.actionable} ready for you`,
+      );
 
-      const host = el('#request-list');
-      host.replaceChildren(...visibleRequests.map(renderRequestCard));
-      show(el('#queue-empty'), visibleRequests.length === 0);
+      renderQueueList();
       populateSubmitDocuments();
     } catch (error: unknown) {
       setStatus(
         queueStatus,
         error instanceof ApiError
           ? error.message
-          : 'Vi fikk ikke hentet attesteringsforespørslene.',
+          : t('Vi fikk ikke hentet attesteringsforespørslene.', 'Could not load approval requests.'),
       );
+    }
+  }
+
+  async function loadMoreQueue(): Promise<void> {
+    queueMoreBtn.disabled = true;
+    queueMoreBtn.textContent = t('Laster flere …', 'Loading more …');
+    clearStatus(queueStatus);
+    try {
+      const more = await listAttesteringRequests(selskap.id, {
+        status: statusFilter === 'alle' ? null : statusFilter,
+        mine_only: mineOnlyToggle.checked,
+        limit: QUEUE_PAGE_LIMIT,
+        offset: visibleRequests.length,
+      });
+      const seen = new Set(visibleRequests.map((item) => item.id));
+      for (const item of more) {
+        if (!seen.has(item.id)) {
+          visibleRequests.push(item);
+          seen.add(item.id);
+        }
+      }
+      queueHasMore = more.length >= QUEUE_PAGE_LIMIT;
+      renderQueueList();
+    } catch (error: unknown) {
+      setStatus(
+        queueStatus,
+        error instanceof ApiError
+          ? error.message
+          : t(
+              'Vi fikk ikke hentet flere attesteringsforespørsler.',
+              'Could not load more approval requests.',
+            ),
+      );
+    } finally {
+      queueMoreBtn.disabled = false;
+      queueMoreBtn.textContent = t('Vis flere', 'Show more');
     }
   }
 
@@ -1194,7 +1397,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     } catch (error: unknown) {
       setStatus(
         ruleListStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet attesteringsreglene.',
+        error instanceof ApiError
+          ? error.message
+          : t('Vi fikk ikke hentet attesteringsreglene.', 'Could not load approval rules.'),
       );
     }
   }
@@ -1202,6 +1407,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function wireControls(): void {
     tabBtnQueue.addEventListener('click', () => switchTab('queue'));
     tabBtnRules.addEventListener('click', () => switchTab('rules'));
+    queueMoreBtn.addEventListener('click', () => void loadMoreQueue());
 
     const drawer = el('#submit-drawer');
     el<HTMLButtonElement>('#open-submit-drawer').addEventListener('click', () => {
@@ -1225,7 +1431,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const docIdRaw = el<HTMLSelectElement>('#submit-doc-id').value;
       const note = el<HTMLInputElement>('#submit-note').value.trim() || null;
       if (!docIdRaw) {
-        setStatus(submitStatus, 'Velg et dokument å sende til attestering.');
+        setStatus(
+          submitStatus,
+          t('Velg et dokument å sende til attestering.', 'Select a document to send for approval.'),
+        );
         return;
       }
       submitBtn.disabled = true;
@@ -1239,7 +1448,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           show(drawer, false);
           statusFilter = 'venter';
           updateStatusFilterButtons();
-          setStatus(queueStatus, 'Dokumentet er sendt til attestering.', 'ok');
+          setStatus(
+            queueStatus,
+            t('Dokumentet er sendt til attestering.', 'The document has been sent for approval.'),
+            'ok',
+          );
           await refreshQueue();
         })
         .catch((error: unknown) => {
@@ -1247,7 +1460,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             submitStatus,
             error instanceof ApiError
               ? error.message
-              : 'Vi fikk ikke sendt dokumentet til attestering.',
+              : t(
+                  'Vi fikk ikke sendt dokumentet til attestering.',
+                  'Could not send the document for approval.',
+                ),
           );
         })
         .finally(() => {
@@ -1279,23 +1495,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       const name = el<HTMLInputElement>('#rule-name').value.trim();
       if (!name) {
-        setStatus(ruleFormStatus, 'Skriv inn et navn på regelen.');
+        setStatus(ruleFormStatus, t('Skriv inn et navn på regelen.', 'Enter a name for the rule.'));
         return;
       }
       const priorityRaw = Number(el<HTMLInputElement>('#rule-priority').value);
       if (!Number.isInteger(priorityRaw) || priorityRaw < 0) {
-        setStatus(ruleFormStatus, 'Prioritet må være et heltall fra 0 og oppover.');
+        setStatus(
+          ruleFormStatus,
+          t(
+            'Prioritet må være et heltall fra 0 og oppover.',
+            'Priority must be a whole number of 0 or higher.',
+          ),
+        );
         return;
       }
 
       const parsedMin = parseOptionalAmountInput(el<HTMLInputElement>('#rule-min-amount').value);
       if (parsedMin.error !== null) {
-        setStatus(ruleFormStatus, parsedMin.error);
+        setStatus(
+          ruleFormStatus,
+          t(
+            parsedMin.error,
+            'The amount must be a positive number with at most two decimal places (for example 10000.00).',
+          ),
+        );
         return;
       }
       const parsedMax = parseOptionalAmountInput(el<HTMLInputElement>('#rule-max-amount').value);
       if (parsedMax.error !== null) {
-        setStatus(ruleFormStatus, parsedMax.error);
+        setStatus(
+          ruleFormStatus,
+          t(
+            parsedMax.error,
+            'The amount must be a positive number with at most two decimal places (for example 10000.00).',
+          ),
+        );
         return;
       }
 
@@ -1330,7 +1564,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           resetRuleForm();
           setStatus(
             ruleFormStatus,
-            wasEdit ? 'Attesteringsregelen er oppdatert.' : 'Attesteringsregelen er opprettet.',
+            wasEdit
+              ? t('Attesteringsregelen er oppdatert.', 'The approval rule has been updated.')
+              : t('Attesteringsregelen er opprettet.', 'The approval rule has been created.'),
             'ok',
           );
           await refreshRules();
@@ -1338,7 +1574,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         .catch((error: unknown) => {
           setStatus(
             ruleFormStatus,
-            error instanceof ApiError ? error.message : 'Vi fikk ikke lagret attesteringsregelen.',
+            error instanceof ApiError
+              ? error.message
+              : t('Vi fikk ikke lagret attesteringsregelen.', 'Could not save the approval rule.'),
           );
         })
         .finally(() => {
@@ -1398,7 +1636,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     } catch (error: unknown) {
       setStatus(
         pageStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke lastet siden.',
+        error instanceof ApiError
+          ? error.message
+          : t('Vi fikk ikke lastet siden.', 'Could not load the page.'),
       );
     } finally {
       show(el('#loading'), false);

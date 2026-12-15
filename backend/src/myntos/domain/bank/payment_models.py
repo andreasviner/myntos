@@ -14,6 +14,7 @@ import enum
 from datetime import date, datetime
 from decimal import Decimal
 
+import sqlalchemy as sa
 from sqlalchemy import (
     JSON,
     Boolean,
@@ -307,6 +308,9 @@ class BankConsent(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    auto_sync_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=sa.true()
+    )
     created_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL", name="fk_bank_consent_user"),
         nullable=True,
@@ -346,6 +350,9 @@ class BankOnboarding(Base):
         nullable=False,
     )
     provider: Mapped[str] = mapped_column(String(24), nullable=False, default="ztl")
+    ais_only: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa.false()
+    )
     country_code: Mapped[str] = mapped_column(String(2), nullable=False, default="NO")
     organization_number: Mapped[str] = mapped_column(String(32), nullable=False)
     external_onboarding_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -417,6 +424,15 @@ class BankConnectedAccount(Base):
         DateTime(timezone=True), nullable=True
     )
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Tracks unattended AIS calls per Oslo calendar day to obey PSD2 RTS Art. 36(5)
+    # (max 4 unattended AIS accesses per 24h without PSU present).
+    last_auto_sync_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    auto_sync_window_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    auto_sync_window_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
@@ -445,6 +461,9 @@ class BankPaymentInstruction(Base):
         CheckConstraint("amount > 0", name="pos_amount"),
         Index("ix_bank_pay_instr_company_at", "company_id", "created_at"),
         Index("ix_bank_pay_instr_ext_id", "external_payment_id"),
+        Index("ix_bank_pay_instr_supp_inv", "company_id", "supplier_invoice_id"),
+        Index("ix_bank_pay_instr_mva", "company_id", "mva_filing_id"),
+        Index("ix_bank_pay_instr_e2e", "company_id", "end_to_end_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -475,6 +494,18 @@ class BankPaymentInstruction(Base):
     )
     payroll_run_id: Mapped[int | None] = mapped_column(
         ForeignKey("payroll_run.id", ondelete="SET NULL", name="fk_bank_pay_instr_prun"),
+        nullable=True,
+    )
+    supplier_invoice_id: Mapped[int | None] = mapped_column(
+        ForeignKey("supplier_invoice.id", ondelete="SET NULL", name="fk_bank_pay_instr_supp_inv"),
+        nullable=True,
+    )
+    mva_filing_id: Mapped[int | None] = mapped_column(
+        ForeignKey("mva_filing.id", ondelete="SET NULL", name="fk_bank_pay_instr_mva"),
+        nullable=True,
+    )
+    settled_transaction_pk: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="SET NULL", name="fk_bank_pay_instr_settled_tx"),
         nullable=True,
     )
 
@@ -537,6 +568,8 @@ class BankPaymentInstruction(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
+
+    payment_batch_item: Mapped[PaymentBatchItem | None] = relationship()
 
 
 class BankWebhookEvent(Base):
@@ -665,3 +698,101 @@ class BankVoucherSplitLine(Base):
 
     bank_line: Mapped[BankStatementLine] = relationship()
     transaction: Mapped[Transaction] = relationship()
+
+
+class BankPaymentFeeAgreement(Base):
+    """Per-company explicit billing agreement for pay-per-payment PSD2 fees.
+
+    Captures the consenting human user, timestamp, terms version, and price and
+    monthly threshold snapshots per Norwegian e-commerce law (ehandelsloven
+    §§ 11-12) before any outgoing live PSD2 payment can be initiated or approved.
+    """
+
+    __tablename__ = "bank_payment_fee_agreement"
+    __table_args__ = (
+        UniqueConstraint("company_id", name="uq_bank_fee_agree_company"),
+        CheckConstraint(
+            "domestic_fee_nok >= 0 AND payroll_fee_nok >= 0 "
+            "AND international_fee_nok >= 0 AND billing_threshold_nok >= 0",
+            name="non_neg_rates",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_bank_fee_agree_company"),
+        nullable=False,
+    )
+    accepted: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accepted_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_bank_fee_agree_user"),
+        nullable=True,
+    )
+    terms_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    domestic_fee_nok: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=Decimal("2.50")
+    )
+    payroll_fee_nok: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("5.00"))
+    international_fee_nok: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=Decimal("0.00")
+    )
+    billing_threshold_nok: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=Decimal("100.00")
+    )
+    billing_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
+class BankPaymentFeeEntry(Base):
+    """Idempotent per-transaction fee ledger entry for completed PSD2 payments.
+
+    Each completed domestic payment (NOK 2.50), completed domestic employee
+    salary transaction inside a payroll (NOK 5.00), or completed international
+    payment (NOK 0.00) produces exactly one row keyed by
+    ``(company_id, transaction_ref)``. Entries accumulate across months until
+    closed-month unbilled fees reach the company's monthly invoicing threshold
+    (default NOK 100.00 excl. VAT).
+    """
+
+    __tablename__ = "bank_payment_fee_entry"
+    __table_args__ = (
+        UniqueConstraint("company_id", "transaction_ref", name="uq_bank_fee_company_txref"),
+        CheckConstraint("kind IN ('domestic','payroll','cross_border')", name="kind"),
+        CheckConstraint("unit_price_excl_vat >= 0", name="non_neg_fee"),
+        Index("ix_bank_fee_entry_unbilled", "company_id", "invoiced_at", "occurred_at"),
+        Index("ix_bank_fee_entry_instr", "instruction_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_bank_fee_entry_company"),
+        nullable=False,
+    )
+    instruction_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "bank_payment_instruction.id",
+            ondelete="SET NULL",
+            name="fk_bank_fee_entry_instr",
+        ),
+        nullable=True,
+    )
+    transaction_ref: Mapped[str] = mapped_column(String(128), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    unit_price_excl_vat: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="NOK")
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    invoiced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    billing_invoice_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    billing_period_month: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )

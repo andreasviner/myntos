@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -37,10 +37,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.amelding import service as amelding_service
+from myntos.core.clock import OSLO as _OSLO
+from myntos.core.clock import as_utc, utc_now
 from myntos.domain.avstemming import skatt_booking
 from myntos.domain.avstemming.errors import InvalidReconciliationPeriodError
 from myntos.domain.bank import service as bank_service
-from myntos.domain.bank.models import BankStatement, BankStatementLine
+from myntos.domain.bank.models import BankStatement, BankStatementFile, BankStatementLine
+from myntos.domain.bank.payment_models import (
+    BankConnectedAccount,
+    BankConsent,
+    BankConsentStatus,
+)
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger import statutory, vatstatus
 from myntos.domain.ledger.chart import (
@@ -65,14 +72,20 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.ledger.posting import ORE, ZERO
+from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.models import Employee, PayrollRun, PayrollRunStatus
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import reconciliation as mva_reconciliation
 from myntos.domain.mva import service as mva_service
 from myntos.domain.skatt import krav as krav_service
 from myntos.domain.skatt.krav import KravOversikt
+from myntos.integrations import open_banking
 
 CheckStatus = Literal["avstemt", "avvik", "mangler_grunnlag", "ikke_relevant"]
+
+_ACTIVE_CONSENT_STATUSES = frozenset(
+    {BankConsentStatus.AKTIV.value, BankConsentStatus.UTLOP_SNART.value}
+)
 
 
 @dataclass(frozen=True)
@@ -116,6 +129,21 @@ class UnmatchedBankLineRow:
 
 
 @dataclass(frozen=True)
+class Psd2AccountReconciliationSnapshot:
+    """Cached live PSD2 balance and sync metadata for one active connected bank account."""
+
+    connected_account_id: int
+    name: str | None
+    account: str | None
+    currency: str
+    booked_balance: Decimal | None
+    available_balance: Decimal | None
+    balance_fetched_at: datetime | None
+    last_synced_at: datetime | None
+    consent_status: str
+
+
+@dataclass(frozen=True)
 class BankCheckDetails:
     gl_1920_balance: Decimal
     statement_closing_balance: Decimal | None
@@ -123,6 +151,12 @@ class BankCheckDetails:
     statement_count: int
     unmatched_count: int
     unmatched_lines: tuple[UnmatchedBankLineRow, ...]
+    psd2_connected_count: int = 0
+    psd2_booked_total: Decimal | None = None
+    psd2_available_total: Decimal | None = None
+    psd2_last_synced_at: datetime | None = None
+    psd2_expiring_consents: int = 0
+    psd2_accounts: tuple[Psd2AccountReconciliationSnapshot, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -214,6 +248,122 @@ def _fmt_nok(amount: Decimal) -> str:
     sign = "-" if amount < ZERO else ""
     whole, _, cents = f"{abs(amount):,.2f}".partition(".")
     return f"{sign}{whole.replace(',', ' ')},{cents} kr"
+
+
+def _fmt_oslo_dt(value: datetime | None) -> str:
+    if value is None:
+        return "Aldri synkronisert"
+    local = as_utc(value).astimezone(_OSLO)
+    return f"{local:%d.%m.%Y} kl. {local:%H:%M}"
+
+
+async def _load_psd2_bank_snapshot(
+    db: AsyncSession, company: Company
+) -> tuple[
+    tuple[Psd2AccountReconciliationSnapshot, ...],
+    Decimal | None,
+    Decimal | None,
+    datetime | None,
+    int,
+]:
+    """Read cached live PSD2 account balances and expiring consents (DB-only, company-scoped)."""
+    ref_now = as_utc(utc_now())
+    consents = list(
+        await db.scalars(
+            select(BankConsent)
+            .where(BankConsent.company_id == company.id)
+            .order_by(BankConsent.created_at.desc(), BankConsent.id.desc())
+        )
+    )
+    non_revoked_ids = [c.id for c in consents if c.status != BankConsentStatus.TILBAKEKALT.value]
+    all_connected_rows: list[BankConnectedAccount] = []
+    if non_revoked_ids:
+        all_connected_rows = list(
+            await db.scalars(
+                select(BankConnectedAccount)
+                .where(
+                    BankConnectedAccount.company_id == company.id,
+                    BankConnectedAccount.consent_id.in_(tuple(non_revoked_ids)),
+                )
+                .options(selectinload(BankConnectedAccount.company_bank_account))
+                .order_by(BankConnectedAccount.created_at.desc(), BankConnectedAccount.id.desc())
+            )
+        )
+
+    evaluated_consents = open_banking.evaluate_company_consents(
+        consents, connected_accounts=all_connected_rows, now=ref_now
+    )
+    active_status_by_consent: dict[int, str] = {}
+    expiring_count = 0
+    for consent, health in evaluated_consents:
+        if health.effective_status in _ACTIVE_CONSENT_STATUSES:
+            active_status_by_consent[consent.id] = health.effective_status
+        if health.needs_renewal_reminder:
+            expiring_count += 1
+
+    if not active_status_by_consent:
+        return (), None, None, None, expiring_count
+
+    connected_rows = [
+        acct for acct in all_connected_rows if acct.consent_id in active_status_by_consent
+    ]
+
+    snapshots: list[Psd2AccountReconciliationSnapshot] = []
+    booked_sum = ZERO
+    has_booked = False
+    avail_sum = ZERO
+    has_avail = False
+    latest_sync: datetime | None = None
+
+    for acct in connected_rows:
+        ccy = (acct.balance_currency or acct.currency or "NOK").strip().upper()
+        booked = (
+            Decimal(str(acct.booked_balance)).quantize(ORE)
+            if acct.booked_balance is not None
+            else None
+        )
+        avail = (
+            Decimal(str(acct.available_balance)).quantize(ORE)
+            if acct.available_balance is not None
+            else None
+        )
+        account_no = (
+            acct.company_bank_account.account
+            if acct.company_bank_account is not None
+            else (acct.bban or acct.iban)
+        )
+        snapshots.append(
+            Psd2AccountReconciliationSnapshot(
+                connected_account_id=acct.id,
+                name=acct.name,
+                account=account_no,
+                currency=ccy,
+                booked_balance=booked,
+                available_balance=avail,
+                balance_fetched_at=acct.balance_fetched_at,
+                last_synced_at=acct.last_synced_at,
+                consent_status=active_status_by_consent[acct.consent_id],
+            )
+        )
+        if ccy == "NOK":
+            if booked is not None:
+                booked_sum += booked
+                has_booked = True
+            if avail is not None:
+                avail_sum += avail
+                has_avail = True
+        if acct.last_synced_at is not None:
+            synced_utc = as_utc(acct.last_synced_at)
+            if latest_sync is None or synced_utc > as_utc(latest_sync):
+                latest_sync = synced_utc
+
+    return (
+        tuple(snapshots),
+        booked_sum.quantize(ORE) if has_booked else None,
+        avail_sum.quantize(ORE) if has_avail else None,
+        latest_sync,
+        expiring_count,
+    )
 
 
 def _resolve_cutoff(year: int, as_of: date | None, today: date) -> date:
@@ -320,32 +470,47 @@ async def _check_bank(
     company: Company,
     *,
     as_of: date,
+    today: date,
     gl_1920: Decimal,
+    include_psd2: bool = True,
 ) -> tuple[ReconciliationCheck, BankCheckDetails]:
+    stmt_query = select(BankStatement).where(
+        BankStatement.company_id == company.id,
+        BankStatement.to_date <= as_of,
+    )
+    if not include_psd2:
+        stmt_query = stmt_query.join(
+            BankStatementFile, BankStatementFile.id == BankStatement.file_id
+        ).where(BankStatementFile.camt_version != "ztl-v2")
     statements = list(
         await db.scalars(
-            select(BankStatement)
-            .where(
-                BankStatement.company_id == company.id,
-                BankStatement.to_date <= as_of,
+            stmt_query.options(selectinload(BankStatement.bank_account)).order_by(
+                BankStatement.to_date.desc(), BankStatement.id.desc()
             )
-            .options(selectinload(BankStatement.bank_account))
-            .order_by(BankStatement.to_date.desc(), BankStatement.id.desc())
         )
     )
     latest_per_account: dict[int, BankStatement] = {}
     for stmt in statements:
+        if not stmt.has_verified_balance:
+            continue
         latest_per_account.setdefault(stmt.bank_account_id, stmt)
 
+    unmatched_query = select(BankStatementLine).where(
+        BankStatementLine.company_id == company.id,
+        BankStatementLine.booking_date <= as_of,
+        ~bank_service.is_line_matched_clause(),
+    )
+    if not include_psd2:
+        unmatched_query = (
+            unmatched_query.join(BankStatement, BankStatement.id == BankStatementLine.statement_id)
+            .join(BankStatementFile, BankStatementFile.id == BankStatement.file_id)
+            .where(BankStatementFile.camt_version != "ztl-v2")
+        )
     unmatched_rows = list(
         await db.scalars(
-            select(BankStatementLine)
-            .where(
-                BankStatementLine.company_id == company.id,
-                BankStatementLine.booking_date <= as_of,
-                ~bank_service.is_line_matched_clause(),
+            unmatched_query.order_by(
+                BankStatementLine.booking_date.asc(), BankStatementLine.id.asc()
             )
-            .order_by(BankStatementLine.booking_date.asc(), BankStatementLine.id.asc())
         )
     )
     unmatched = tuple(
@@ -362,15 +527,106 @@ async def _check_bank(
     )
     unmatched_count = len(unmatched)
 
+    if include_psd2:
+        (
+            psd2_accounts,
+            psd2_booked_total,
+            psd2_available_total,
+            psd2_last_synced_at,
+            psd2_expiring_consents,
+        ) = await _load_psd2_bank_snapshot(db, company)
+    else:
+        psd2_accounts = ()
+        psd2_booked_total = None
+        psd2_available_total = None
+        psd2_last_synced_at = None
+        psd2_expiring_consents = 0
+    psd2_connected_count = len(psd2_accounts)
+
+    psd2_metrics: list[DetailMetric] = []
+    psd2_issues: list[str] = []
+    if psd2_connected_count > 0:
+        psd2_metrics.append(
+            DetailMetric(
+                "Sanntidssaldo i bank (PSD2)",
+                _fmt_nok(psd2_booked_total)
+                if psd2_booked_total is not None
+                else "Ikke hentet ennå",
+                psd2_booked_total,
+            )
+        )
+        psd2_metrics.append(
+            DetailMetric(
+                "Disponibel saldo (PSD2)",
+                _fmt_nok(psd2_available_total)
+                if psd2_available_total is not None
+                else "Ikke hentet ennå",
+                psd2_available_total,
+            )
+        )
+        psd2_metrics.append(
+            DetailMetric(
+                "Sist synkronisert (PSD2)",
+                _fmt_oslo_dt(psd2_last_synced_at),
+            )
+        )
+        if as_of == today and psd2_booked_total is not None and gl_1920 != psd2_booked_total:
+            live_diff = (gl_1920 - psd2_booked_total).quantize(ORE)
+            psd2_issues.append(
+                f"Sanntidssaldo i banken (PSD2: {_fmt_nok(psd2_booked_total)}) avviker fra "
+                f"hovedbok 1920 ({_fmt_nok(gl_1920)}) med {_fmt_nok(live_diff)} per i dag."
+            )
+    if psd2_expiring_consents > 0:
+        noun = "banksamtykke" if psd2_expiring_consents == 1 else "banksamtykker"
+        psd2_issues.append(
+            f"{psd2_expiring_consents} {noun} (PSD2) utløper snart eller har utløpt. "
+            "Forny samtykket med BankID under Betalinger for å beholde automatisk synkronisering."
+        )
+
     if not latest_per_account:
+        has_unverified_statements = len(statements) > 0
+        latest_unverified_date = (
+            max(s.to_date for s in statements) if has_unverified_statements else None
+        )
         details = BankCheckDetails(
             gl_1920_balance=gl_1920,
             statement_closing_balance=None,
-            statement_date=None,
-            statement_count=0,
+            statement_date=latest_unverified_date,
+            statement_count=len(statements),
             unmatched_count=unmatched_count,
             unmatched_lines=unmatched,
+            psd2_connected_count=psd2_connected_count,
+            psd2_booked_total=psd2_booked_total,
+            psd2_available_total=psd2_available_total,
+            psd2_last_synced_at=psd2_last_synced_at,
+            psd2_expiring_consents=psd2_expiring_consents,
+            psd2_accounts=psd2_accounts,
         )
+        missing_issues: list[str] = []
+        if has_unverified_statements:
+            summary_text = (
+                f"{len(statements)} CSV-kontoutskrift(er) uten bekreftet saldokolonne er importert "
+                f"per {as_of:%d.%m.%Y}. Hovedbok 1920 viser {_fmt_nok(gl_1920)}."
+            )
+            missing_issues.append(
+                "Importerte CSV-kontoutskrifter mangler bekreftet sluttbeholdning. Importer en "
+                "camt.053-fil, en CSV-fil med saldokolonne eller koble banken med PSD2 for å "
+                "dokumentere banksaldoen."
+            )
+            if unmatched_count > 0:
+                missing_issues.append(
+                    f"{unmatched_count} banklinje(r) til og med {as_of:%d.%m.%Y} mangler "
+                    "kobling til bilag."
+                )
+        else:
+            summary_text = (
+                f"Ingen kontoutskrift med bekreftet saldo er importert per {as_of:%d.%m.%Y}. "
+                f"Hovedbok 1920 viser {_fmt_nok(gl_1920)}."
+            )
+            missing_issues.append(
+                "Last opp camt.053- eller CSV-kontoutskrift fra banken (eller koble banken med "
+                "PSD2) for å dokumentere banksaldoen."
+            )
         check = ReconciliationCheck(
             code="bank",
             title="Bank (1920)",
@@ -379,18 +635,19 @@ async def _check_bank(
             gl_balance=gl_1920,
             reference_balance=None,
             difference=None,
-            summary=(
-                f"Ingen camt.053-kontoutskrift er importert per {as_of:%d.%m.%Y}. "
-                f"Hovedbok 1920 viser {_fmt_nok(gl_1920)}."
-            ),
+            summary=summary_text,
             drilldown_href="/bank/",
             drilldown_label="Gå til bankavstemming",
             metrics=(
                 DetailMetric("Saldo hovedbok (1920)", _fmt_nok(gl_1920), gl_1920),
-                DetailMetric("Importerte kontoutskrifter", "0"),
+                DetailMetric("Importerte kontoutskrifter", str(len(statements))),
                 DetailMetric("Uavstemte banklinjer", str(unmatched_count)),
+                *psd2_metrics,
             ),
-            issues=("Last opp camt.053-kontoutskrift fra banken for å dokumentere banksaldoen.",),
+            issues=(
+                *missing_issues,
+                *psd2_issues,
+            ),
         )
         return check, details
 
@@ -426,6 +683,8 @@ async def _check_bank(
     else:
         summary = issues[0]
 
+    issues.extend(psd2_issues)
+
     details = BankCheckDetails(
         gl_1920_balance=gl_1920,
         statement_closing_balance=stmt_closing,
@@ -433,6 +692,12 @@ async def _check_bank(
         statement_count=len(statements),
         unmatched_count=unmatched_count,
         unmatched_lines=unmatched,
+        psd2_connected_count=psd2_connected_count,
+        psd2_booked_total=psd2_booked_total,
+        psd2_available_total=psd2_available_total,
+        psd2_last_synced_at=psd2_last_synced_at,
+        psd2_expiring_consents=psd2_expiring_consents,
+        psd2_accounts=psd2_accounts,
     )
     check = ReconciliationCheck(
         code="bank",
@@ -454,6 +719,7 @@ async def _check_bank(
             ),
             DetailMetric("Differanse", _fmt_nok(diff), diff),
             DetailMetric("Uavstemte banklinjer", str(unmatched_count)),
+            *psd2_metrics,
         ),
         issues=tuple(issues),
     )
@@ -894,7 +1160,8 @@ async def _check_payroll(
             )
         )
     ).one()
-    fp_accrued = Decimal(str(fp_accrued_raw)).quantize(ORE)
+    fp_adj = await lonn_service.standing_feriepenger_adjustment_total(db, company, up_to=as_of)
+    fp_accrued = (Decimal(str(fp_accrued_raw)) + fp_adj).quantize(ORE)
     fp_paid = Decimal(str(fp_paid_raw)).quantize(ORE)
     expected_2940 = (ib_2940 + fp_accrued - fp_paid).quantize(ORE)
     diff_2940 = (closing_2940 - expected_2940).quantize(ORE)
@@ -1160,6 +1427,7 @@ async def build_reconciliation(
     year: int,
     as_of: date | None = None,
     include_skatteetaten: bool = False,
+    include_psd2: bool = True,
     today: date | None = None,
 ) -> ReconciliationReport:
     """Build the 6-part deterministic reconciliation report for ``company``."""
@@ -1199,7 +1467,14 @@ async def build_reconciliation(
     closing_2770 = _cr_minus_dr(cum, AGA_PAYABLE_ACCOUNT)
     closing_2940 = _cr_minus_dr(cum, HOLIDAY_PAY_PAYABLE_ACCOUNT)
 
-    bank_check, bank_details = await _check_bank(db, company, as_of=cutoff, gl_1920=gl_1920)
+    bank_check, bank_details = await _check_bank(
+        db,
+        company,
+        as_of=cutoff,
+        today=now_date,
+        gl_1920=gl_1920,
+        include_psd2=include_psd2,
+    )
     customer_check, customer_sub = await _check_subledger(
         db, company, party_type=PartyType.KUNDE, year=year, as_of=cutoff
     )

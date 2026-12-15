@@ -131,9 +131,13 @@ export const listSupplierInvoicesFx = (
   companyId: number,
   filter: SupplierInvoiceFilter = 'alle',
   partyId?: number | null,
+  options?: { fra?: string | null; til?: string | null; sok?: string | null },
 ): Promise<SupplierInvoiceListFx> => {
   const params = new URLSearchParams({ status: filter });
   if (partyId != null) params.set('party_id', String(partyId));
+  if (options?.fra) params.set('fra', options.fra);
+  if (options?.til) params.set('til', options.til);
+  if (options?.sok && options.sok.trim() !== '') params.set('sok', options.sok.trim());
   return request<SupplierInvoiceListFx>(
     `/api/v1/companies/${companyId}/leverandorfakturaer?${params.toString()}`,
   );

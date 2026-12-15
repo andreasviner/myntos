@@ -51,11 +51,16 @@ tilgang».
   from the account's name. The fødselsnummer is never shown to anyone.
 - Logging in to Myntos itself with BankID does not count. The link is made
   only through ID-porten.
+- **Narrow scope:** «Koble til ID-porten» asks ID-porten only for your
+  personal identity (`openid` and name) and zero Altinn scopes; Myntos stores
+  no refresh token.
 - Confirming the company with ID-porten links the person's login in the same
-  step.
+  step. Confirming the company via an Altinn 3 systembruker does not create a
+  personal ID-porten link, so you can use «Koble til ID-porten» separately if
+  you want the board list to show «Har tilgang».
 - Linking gives no extra access. It only makes the board list more certain.
 
 ## Related
 
 - [Read the board list and its access marks](https://myntos.no/llms/help/company-and-access/read-the-board-list.md)
-- [Confirm the company with ID-porten](https://myntos.no/llms/help/company-and-access/confirm-the-company.md)
+- [Confirm the company (ID-porten or Altinn system user)](https://myntos.no/llms/help/company-and-access/confirm-the-company.md)

@@ -247,7 +247,11 @@ def _issued_customer_invoice(
     tax_code: str = "0",
     issue_date: str = f"{YEAR}-03-01",
     due_date: str = f"{YEAR}-03-15",
+    payment_reference_auto: bool | None = None,
 ) -> dict[str, Any]:
+    extra: dict[str, Any] = {}
+    if payment_reference_auto is not None:
+        extra["payment_reference_auto"] = payment_reference_auto
     draft = create_draft(
         client,
         cid,
@@ -269,6 +273,7 @@ def _issued_customer_invoice(
                 "tax_code": tax_code,
             }
         ],
+        **extra,
     )
     issued = issue(client, cid, draft["id"])
     assert issued.status_code == 201, issued.text
@@ -692,7 +697,12 @@ def test_rule_suggestion_yields_to_voucher_kid_invoice_and_supplier_matches(
     )
     # 2. Issued customer invoice with KID matching incoming 5000.00.
     inv = _issued_customer_invoice(
-        client, cid, buyer_name="Fjordkunde AS", party_id=customer["id"], net_amount="5000.00"
+        client,
+        cid,
+        buyer_name="Fjordkunde AS",
+        party_id=customer["id"],
+        net_amount="5000.00",
+        payment_reference_auto=True,
     )
     # 3. Open supplier invoice matching outgoing 2200.00.
     _supplier_invoice(

@@ -1,0 +1,415 @@
+---
+import Mascot from '../components/Mascot.astro';
+import {
+  KI_PLANS,
+  KI_PLANS_FROM,
+  planPrice,
+} from '../data/kiplaner';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/**
+ * Full, åpen forklaring på alt Myntos tar betalt for, hvorfor disse eksterne
+ * kostnadene ikke kan dekkes på 0 kr-planen, og nøyaktig hvilke gratis
+ * alternativer som finnes for hvert enkelt punkt.
+ */
+const kiStart = KI_PLANS.find((p) => p.code === 'start');
+const kiPluss = KI_PLANS.find((p) => p.code === 'pluss');
+const kiPro = KI_PLANS.find((p) => p.code === 'pro');
+const kiEkspert = KI_PLANS.find((p) => p.code === 'ekspert');
+
+const highestPlanPrice = planPrice(kiEkspert?.priceExclVat ?? '1999.00');
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Priser', item: 'https://myntos.no/priser/' },
+      {
+        '@type': 'ListItem',
+        position: 3,
+        name: 'Hva vi tar betalt for, og hvorfor',
+        item: 'https://myntos.no/betalte-tillegg/',
+      },
+    ],
+  },
+];
+---
+
+<BaseLayout
+  title="Hva vi tar betalt for, og hvorfor | Myntos"
+  description="Full oversikt over alt som koster penger i Myntos, hvorfor vi må ta betalt for eksterne kostnader, og hvordan du bruker gratisalternativene til 0 kr."
+  width="wide"
+  schema={schema}
+>
+  <header class="page-banner paid-hero">
+    <div class="page-banner-copy">
+      <p class="pill">Åpenhet om priser</p>
+      <h1>Alt vi tar betalt for, og hvorfor</h1>
+      <p class="lead">
+        Selve regnskapsprogrammet i Myntos koster <strong>0 kr for alltid</strong>. Det eneste vi
+        tar betalt for, er tre tjenester der vi selv har direkte løpende kostnader til eksterne
+        leverandører per selskap, per transaksjon eller per bruk. For hvert eneste punkt finnes det
+        et gratis alternativ du kan bruke uten abonnement.
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="kaffe" width={144} />
+    </div>
+  </header>
+
+  <nav class="paid-jump" aria-label="Hopp til tema">
+    <a href="#bankintegrasjon">Bankintegrasjon (PSD2)</a>
+    <a href="#bankbetalinger">Utgående bankbetalinger</a>
+    <a href="#ki-modeller">Større KI-modeller</a>
+    <a href="#alltid-gratis">Alltid 0 kr</a>
+  </nav>
+
+  <div class="paid-sections">
+    <section class="card paid-item" id="bankintegrasjon">
+      <div class="paid-item-head">
+        <div>
+          <p class="eyebrow">Bank</p>
+          <h2>Direkte bankintegrasjon (PSD2)</h2>
+        </div>
+        <span class="pill">Fra {KI_PLANS_FROM}/md eks. mva</span>
+      </div>
+
+      <p class="paid-summary">
+        Kobler selskapets bankkontoer direkte til Myntos (90 norske banker) for automatisk
+        kontoutskrift, sanntidssaldo og direkte betalinger med BankID. Inngår i alle aktive betalte
+        planer (fra KI Start), men er ikke inkludert på gratisplanen eller i gratis prøveperiode.
+      </p>
+
+      <div class="paid-columns">
+        <div class="paid-col">
+          <h3>Hvorfor vi må ta betalt</h3>
+          <p>
+            For å koble direkte mot norske banker bruker Myntos den regulerte bankleverandøren ZTL
+            Payment. ZTL tar et <strong>fast månedlig gebyr per tilkoblet selskap</strong>, uansett
+            om selskapet har fem eller fem tusen transaksjoner den måneden. Hvis mange selskaper
+            kobler til på gratisplanen, blir det en fast løpende regning vi ikke kan dekke med 0 kr
+            i inntekt.
+          </p>
+        </div>
+        <div class="paid-col paid-col-alt">
+          <h3>Gratis alternativ (0 kr for alltid)</h3>
+          <p>
+            Du kan alltid avstemme banken manuelt uten abonnement. Last ned kontoutskrift
+            (<code>camt.053</code>, <code>CSV</code> eller OCR/<code>camt.054</code>) fra nettbanken
+            din og last den opp i Myntos. Det er ingen grense på antall kontoer eller bilag, og
+            selve bankavstemmingen fungerer helt likt.
+          </p>
+          <div class="paid-links">
+            <a class="btn btn-soft btn-small" href="/planer/">Se planer</a>
+            <a class="btn btn-ghost btn-small" href="/bank/" data-auth-only="inn" data-books-only>
+              Gå til manuell bankavstemming
+            </a>
+            <a class="btn btn-ghost btn-small" href="/funksjoner/#bank" data-auth-only="ut">
+              Les om manuell bankavstemming
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card paid-item" id="bankbetalinger">
+      <div class="paid-item-head">
+        <div>
+          <p class="eyebrow">Betalinger</p>
+          <h2>Utgående bankbetalinger via PSD2</h2>
+        </div>
+        <span class="pill">2,50 kr / 5,00 kr eks. mva</span>
+      </div>
+
+      <p class="paid-summary">
+        Lar deg sende leverandørbetalinger, mva, skatt og lønn direkte til banken fra Myntos,
+        signert med BankID. Krever et aktivt betalt abonnement og at selskapets eier godtar
+        gebyravtalen først.
+      </p>
+
+      <div class="paid-columns">
+        <div class="paid-col">
+          <h3>Hvorfor vi må ta betalt</h3>
+          <p>
+            Hver gjennomførte innenlands betaling som sendes gjennom PSD2-leverandøren har et
+            stykkegebyr per transaksjon. Derfor koster det <strong>2,50 kr</strong> per gjennomført
+            innenlands betaling, <strong>5,00 kr</strong> per gjennomført innenlands
+            lønnstransaksjon og <strong>0 kr</strong> for utenlandsbetaling (eks. mva). Gebyrene
+            samles opp og faktureres månedlig først når samlet beløp når 100 kr eks. mva. Avbrutte
+            eller avviste betalinger koster 0 kr.
+          </p>
+        </div>
+        <div class="paid-col paid-col-alt">
+          <h3>Gratis alternativ (0 kr for alltid)</h3>
+          <p>
+            Eksporter en betalingsfil (<code>pain.001</code>) gratis fra Myntos og last den opp i
+            nettbanken din, eller legg inn betalingen rett i nettbanken og avstem med{' '}
+            <code>camt.053</code> eller OCR etterpå. Merk at banken din kan ha egne priser på
+            bedriftskontoen.
+          </p>
+          <div class="paid-links">
+            <a
+              class="btn btn-ghost btn-small"
+              href="/betalinger/"
+              data-auth-only="inn"
+              data-books-only
+            >
+              Betalinger og pain.001
+            </a>
+            <a
+              class="btn btn-ghost btn-small"
+              href="/logg-inn/?neste=%2Fbetalinger%2F"
+              data-auth-only="ut"
+            >
+              Logg inn for betalinger og pain.001
+            </a>
+            <a class="btn btn-ghost btn-small" href="/bankpriser/">Se bankpriser for bedrift</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card paid-item" id="ki-modeller">
+      <div class="paid-item-head">
+        <div>
+          <p class="eyebrow">KI i Norge og EU</p>
+          <h2>Større KI-modeller (KI Start, Pluss, Pro og Ekspert)</h2>
+        </div>
+        <span class="pill">{KI_PLANS_FROM} til {highestPlanPrice}/md eks. mva</span>
+      </div>
+
+      <p class="paid-summary">
+        Valgfrie månedlige abonnementer uten bindingstid for større KI-modeller («Medium» og
+        «Smart» i Norge og EU, samt toppmodellen «Ultra» i EU på KI Pro og KI Ekspert), helt uten
+        modelltrening eller lagring av regnskapsinnhold.
+      </p>
+
+      <div class="paid-columns">
+        <div class="paid-col">
+          <h3>Hvorfor vi må ta betalt</h3>
+          <p>
+            Store språkmodeller som kjører på dedikerte europeiske GPU-er og lukkede EU-endepunkter
+            uten trening på kundedata, koster oss direkte per forespørsel og per tekstbit. De fire
+            planene ({planPrice(kiStart?.priceExclVat ?? '49.00')},{' '}
+            {planPrice(kiPluss?.priceExclVat ?? '149.00')},{' '}
+            {planPrice(kiPro?.priceExclVat ?? '399.00')} og {highestPlanPrice} eks. mva) dekker
+            denne regnekraften med en fast ukekvote som nullstilles hver mandag.
+          </p>
+        </div>
+        <div class="paid-col paid-col-alt">
+          <h3>Gratis alternativer (0 kr for alltid)</h3>
+          <ul class="paid-list">
+            <li>
+              <strong>KI «Lite» er alltid 0 kr</strong> for alle selskaper og hjelper deg å lese
+              bilag, kvitteringer og utkast til faktura.
+            </li>
+            <li>
+              <strong>Selvhost egne modeller til 0 kr</strong> via Ollama, vLLM eller en annen
+              OpenAI-kompatibel server du drifter selv.
+            </li>
+            <li>
+              <strong>Bruk Myntos helt uten KI</strong>, eller prøv vårt manuelle søsterprogram{' '}
+              <a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel.no</a>.
+            </li>
+          </ul>
+          <div class="paid-links">
+            <a class="btn btn-soft btn-small" href="/planer/">Se KI-planer</a>
+            <a class="btn btn-ghost btn-small" href="/ki/selvhosting/">Selvhost egne modeller</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card paid-free" id="alltid-gratis">
+      <div class="paid-item-head">
+        <div>
+          <p class="eyebrow">Løftet vårt</p>
+          <h2>Alt som alltid er 0 kr</h2>
+        </div>
+        <span class="pill pill-ok">0 kr for alltid</span>
+      </div>
+      <p class="paid-summary">
+        Ingenting som trengs for å føre lovlig norsk regnskap blir låst bak en betalingsmur. Vi
+        selger heller aldri dataene dine, viser ingen annonser i regnskapet og trener ingen
+        KI-modeller på tallene dine.
+      </p>
+      <ul class="ticks paid-free-grid">
+        <li>Ubegrenset bokføring, bilag og bilagsarkiv</li>
+        <li>Faktura med KID, purringer, tilbud og kunderegister</li>
+        <li>Lønn, feriepenger, skattekort, timer, reise og a-melding</li>
+        <li>Mva-melding, skattemelding (AS og ENK), RF-1086 og årsregnskap</li>
+        <li>Manuell bankavstemming (camt.053, OCR/camt.054 og pain.001)</li>
+        <li>Ubegrenset antall brukere, roller og selskaper</li>
+        <li>KI på nivået «Lite» og 100 % gratis EHF over Peppol (sending og mottak)</li>
+        <li>SAF-T inn og ut, REST API, webhooks og offentlig kildekode</li>
+      </ul>
+      <div class="paid-links">
+        <a
+          class="btn btn-primary btn-small"
+          href="/organisasjon/#oppsett"
+          data-auth-only="inn"
+          data-books-only
+        >
+          Tilbake til oppsett
+        </a>
+        <a class="btn btn-primary btn-small" href="/registrer/" data-auth-only="ut">
+          Opprett konto gratis
+        </a>
+        <a class="btn btn-ghost btn-small" href="/priser/">Se prissiden</a>
+        <a class="btn btn-ghost btn-small" href="/planer/">Se valgfrie planer</a>
+      </div>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .paid-hero {
+    padding: 1.5rem 0 0.5rem;
+    margin-bottom: 1.25rem;
+  }
+  .paid-hero .lead {
+    max-width: 64ch;
+    text-wrap: pretty;
+  }
+  .paid-jump {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0 0 1.75rem;
+  }
+  .paid-jump a {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.35rem 0.78rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.85rem;
+    font-weight: 560;
+    text-decoration: none;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .paid-jump a:hover,
+  .paid-jump a:focus-visible {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .paid-sections {
+    display: flex;
+    flex-direction: column;
+    gap: 1.35rem;
+  }
+  .paid-item,
+  .paid-free {
+    scroll-margin-top: 5.5rem;
+  }
+  .paid-item-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.65rem 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .paid-item-head h2 {
+    margin: 0.15rem 0 0;
+    font-size: 1.32rem;
+  }
+  .paid-summary {
+    margin: 0 0 1.25rem;
+    max-width: 68ch;
+    color: var(--muted);
+    line-height: 1.58;
+  }
+  .paid-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem 2rem;
+    padding-top: 1.15rem;
+    border-top: 1px solid var(--border);
+  }
+  .paid-col h3 {
+    margin: 0 0 0.5rem;
+    font-size: 0.98rem;
+    font-weight: 660;
+    color: var(--fg-strong);
+  }
+  .paid-col p {
+    margin: 0;
+    color: var(--fg);
+    font-size: 0.94rem;
+    line-height: 1.6;
+  }
+  .paid-col-alt {
+    padding-left: 1.5rem;
+    border-left: 1px solid var(--border);
+  }
+  .paid-list {
+    margin: 0;
+    padding-left: 1.15rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    font-size: 0.94rem;
+    line-height: 1.55;
+    color: var(--fg);
+  }
+  .paid-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1rem;
+  }
+  .paid-free {
+    border-color: var(--accent-line);
+    background: linear-gradient(165deg, var(--accent-soft), var(--surface) 58%);
+  }
+  .pill-ok {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .paid-free-grid {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem 1.75rem;
+    margin: 0 0 0.75rem;
+  }
+  .paid-free-grid li {
+    position: relative;
+    padding-left: 1.45rem;
+    font-size: 0.93rem;
+    line-height: 1.5;
+  }
+  .paid-free-grid li::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0.48em;
+    width: 0.64rem;
+    height: 0.34rem;
+    border-left: 2px solid var(--accent);
+    border-bottom: 2px solid var(--accent);
+    transform: rotate(-45deg);
+  }
+  @media (max-width: 52rem) {
+    .paid-columns,
+    .paid-free-grid {
+      grid-template-columns: 1fr;
+    }
+    .paid-col-alt {
+      padding-left: 0;
+      padding-top: 1rem;
+      border-left: 0;
+      border-top: 1px solid var(--border);
+    }
+  }
+</style>

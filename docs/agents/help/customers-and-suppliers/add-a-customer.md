@@ -38,6 +38,13 @@ On the customer page:
    business. Optionally fill in «Gateadresse (valgfritt)», «Postnummer»,
    «Poststed», «Land» (defaults to «Norge (NO)») and «Standard fakturaspråk
    (valgfritt)» («Norsk (bokmål)» or «Engelsk»).
+   If the customer always wants the same reference on its invoices, or rejects
+   invoices without one, open «Referanse på fakturaer»: «Standard «Deres
+   referanse» (valgfritt)» is filled in on every new invoice to the customer,
+   «Standard bestillingsnummer (PO) (valgfritt)» likewise for a customer that
+   invoices against the same purchase order every time,
+   and «Kunden krever referanse på fakturaen» stops an invoice without one
+   from being issued, so it is not rejected and has to be credited.
 5. Press «Lagre». The form says «… er lagret som nr. …», and the customer
    appears in the list.
 
@@ -66,8 +73,9 @@ Enhetsregisteret:
   a name alone does not satisfy the rules for invoices. A Norwegian business
   customer needs the organisation number, because electronic invoices are
   addressed by it.
-- Name, organisation number, street address, postcode, town, country and
-  default invoice language can all be edited later with «Rediger»; see
+- Name, organisation number, street address, postcode, town, country,
+  default invoice language and the invoice reference settings can all be
+  edited later with «Rediger»; see
   [Correct a customer's or supplier's orgnr or address](https://myntos.no/llms/help/customers-and-suppliers/correct-an-orgnr-or-address.md).
 
 ## Related

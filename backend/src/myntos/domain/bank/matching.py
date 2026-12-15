@@ -24,9 +24,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+from myntos.core.i18n import is_english
 from myntos.domain.ledger.cashflow import CashFlowDirection
 
 # How far a voucher's date may sit from the bank's booking date. Lopsided on
@@ -127,32 +128,60 @@ def in_window(line: LineFacts, on: date) -> bool:
     return line.booking_date - WINDOW_BEFORE <= on <= line.booking_date + WINDOW_AFTER
 
 
-def score(line: LineFacts, candidate: Candidate) -> Suggestion | None:
+def score(
+    line: LineFacts,
+    candidate: Candidate,
+    *,
+    preferred_voucher_id: int | None = None,
+) -> Suggestion | None:
     """Rank one candidate against one line, or ``None`` if it cannot be the one."""
     if candidate.direction is not line.direction or candidate.gross_amount != line.amount:
         return None
+    en = is_english()
+    if preferred_voucher_id is not None and candidate.voucher_id == preferred_voucher_id:
+        return Suggestion(
+            candidate=candidate,
+            score=100,
+            reasons=(
+                "Matches completed PSD2 payment in Myntos"
+                if en
+                else "Matcher utført PSD2-betaling i Myntos",
+            ),
+        )
     if not in_window(line, candidate.occurred_on):
         return None
 
     points = 30
-    reasons = ["Samme beløp og retning"]
+    reasons = ["Same amount and direction" if en else "Samme beløp og retning"]
 
     days = abs((candidate.occurred_on - line.booking_date).days)
     if days == 0:
         points += 30
-        reasons.append("Samme dato")
+        reasons.append("Same date" if en else "Samme dato")
     elif days <= 3:
         points += 20
-        reasons.append(f"{days} dag{'er' if days > 1 else ''} fra bokføringsdatoen i banken")
+        reasons.append(
+            f"{days} day{'s' if days > 1 else ''} from the bank booking date"
+            if en
+            else f"{days} dag{'er' if days > 1 else ''} fra bokføringsdatoen i banken"
+        )
     elif days <= 7:
         points += 10
-        reasons.append(f"{days} dager fra bokføringsdatoen i banken")
+        reasons.append(
+            f"{days} days from the bank booking date"
+            if en
+            else f"{days} dager fra bokføringsdatoen i banken"
+        )
 
     entered = words(candidate.description) | words(candidate.party_name)
     bank_name = words(line.counterparty_name)
     if bank_name and bank_name & entered:
         points += 30
-        reasons.append("Navnet i banken stemmer med bilaget")
+        reasons.append(
+            "Bank counterparty name matches the voucher"
+            if en
+            else "Navnet i banken stemmer med bilaget"
+        )
     else:
         # The bank's free text is where a card purchase names the shop, and the
         # payer's message is where a customer names the invoice. Weaker than a
@@ -160,26 +189,46 @@ def score(line: LineFacts, candidate: Candidate) -> Suggestion | None:
         said = words(line.remittance) | words(line.additional_info)
         if said & entered:
             points += 15
-            reasons.append("Teksten i banken går igjen i bilaget")
+            reasons.append(
+                "Bank text matches the voucher description"
+                if en
+                else "Teksten i banken går igjen i bilaget"
+            )
 
     if line.kid and line.kid in candidate.description:
         points += 30
-        reasons.append("KID-en står i beskrivelsen")
+        reasons.append(
+            "KID reference appears in the description" if en else "KID-en står i beskrivelsen"
+        )
 
     return Suggestion(candidate=candidate, score=min(points, 100), reasons=tuple(reasons))
 
 
-def rank(line: LineFacts, candidates: list[Candidate], *, limit: int = 3) -> list[Suggestion]:
+def rank(
+    line: LineFacts,
+    candidates: list[Candidate],
+    *,
+    limit: int = 3,
+    preferred_voucher_id: int | None = None,
+) -> list[Suggestion]:
     """The best few candidates for ``line``, best first.
 
-    Ties go to the voucher closest in date and then to the older id, so the
-    order is stable between two loads of the same page; a list that reshuffled
-    itself would make the person wonder what had changed.
+    Ties go to a PSD2-linked voucher first, then to the voucher closest in date
+    and then to the older id, so the order is stable between two loads of the
+    same page; a list that reshuffled itself would make the person wonder what
+    had changed.
     """
-    scored = [s for s in (score(line, c) for c in candidates) if s is not None]
+    scored = [
+        s
+        for s in (score(line, c, preferred_voucher_id=preferred_voucher_id) for c in candidates)
+        if s is not None
+    ]
     scored.sort(
         key=lambda s: (
             -s.score,
+            0
+            if (preferred_voucher_id is not None and s.candidate.voucher_id == preferred_voucher_id)
+            else 1,
             abs((s.candidate.occurred_on - line.booking_date).days),
             s.candidate.voucher_id,
         )
@@ -220,7 +269,10 @@ def _norm_ref(value: str | None) -> str:
 
 
 def score_supplier_invoice(
-    line: LineFacts, candidate: SupplierInvoiceCandidate
+    line: LineFacts,
+    candidate: SupplierInvoiceCandidate,
+    *,
+    preferred_supplier_invoice_id: int | None = None,
 ) -> SupplierInvoiceSuggestion | None:
     """Score one open supplier invoice against one outgoing bank line.
 
@@ -231,6 +283,18 @@ def score_supplier_invoice(
         return None
     if line.amount > candidate.outstanding:
         return None
+    en = is_english()
+    if (
+        preferred_supplier_invoice_id is not None
+        and candidate.supplier_invoice_id == preferred_supplier_invoice_id
+    ):
+        return SupplierInvoiceSuggestion(
+            candidate=candidate,
+            score=100,
+            reasons=(
+                "Paid directly via PSD2 in Myntos" if en else "Betalt direkte via PSD2 i Myntos",
+            ),
+        )
 
     points = 0
     reasons: list[str] = []
@@ -240,19 +304,31 @@ def score_supplier_invoice(
     kid_matched = bool(line_kid and cand_ref and line_kid == cand_ref)
     if kid_matched:
         points += 70
-        reasons.append("KID-en stemmer med leverandørfakturaen")
+        reasons.append(
+            "KID reference matches the supplier invoice"
+            if en
+            else "KID-en stemmer med leverandørfakturaen"
+        )
 
     exact_amount = line.amount == candidate.outstanding
     if exact_amount:
         points += 40
-        reasons.append("Samme beløp som utestående på leverandørfakturaen")
+        reasons.append(
+            "Same amount as outstanding on the supplier invoice"
+            if en
+            else "Samme beløp som utestående på leverandørfakturaen"
+        )
 
     inv_no = candidate.invoice_number.strip().lower()
     bank_text = " ".join(part for part in (line.remittance, line.additional_info) if part).lower()
     inv_no_matched = bool(len(inv_no) >= 3 and inv_no in bank_text)
     if inv_no_matched:
         points += 30
-        reasons.append("Fakturanummeret står i bankteksten")
+        reasons.append(
+            "Invoice number appears in the bank text"
+            if en
+            else "Fakturanummeret står i bankteksten"
+        )
 
     supplier_words = words(candidate.supplier_name)
     bank_words = (
@@ -261,7 +337,11 @@ def score_supplier_invoice(
     name_matched = bool(supplier_words and (supplier_words & bank_words))
     if name_matched:
         points += 30
-        reasons.append("Leverandørnavnet stemmer med banklinjen")
+        reasons.append(
+            "Supplier name matches the bank line"
+            if en
+            else "Leverandørnavnet stemmer med banklinjen"
+        )
 
     if not (kid_matched or exact_amount or (name_matched and inv_no_matched)):
         return None
@@ -269,7 +349,7 @@ def score_supplier_invoice(
     days_from_due = abs((line.booking_date - candidate.due_date).days)
     if days_from_due <= 14:
         points += 10
-        reasons.append("Betalt nær forfallsdato")
+        reasons.append("Paid near the due date" if en else "Betalt nær forfallsdato")
 
     return SupplierInvoiceSuggestion(
         candidate=candidate, score=min(points, 100), reasons=tuple(reasons)
@@ -281,14 +361,347 @@ def rank_supplier_invoices(
     candidates: list[SupplierInvoiceCandidate],
     *,
     limit: int = 3,
+    preferred_supplier_invoice_id: int | None = None,
 ) -> list[SupplierInvoiceSuggestion]:
     """The best few open supplier invoices for an outgoing bank line, best first."""
-    scored = [s for s in (score_supplier_invoice(line, c) for c in candidates) if s is not None]
+    scored = [
+        s
+        for s in (
+            score_supplier_invoice(
+                line, c, preferred_supplier_invoice_id=preferred_supplier_invoice_id
+            )
+            for c in candidates
+        )
+        if s is not None
+    ]
     scored.sort(
         key=lambda s: (
             -s.score,
+            0
+            if (
+                preferred_supplier_invoice_id is not None
+                and s.candidate.supplier_invoice_id == preferred_supplier_invoice_id
+            )
+            else 1,
             abs((line.booking_date - s.candidate.due_date).days),
             s.candidate.supplier_invoice_id,
+        )
+    )
+    return scored[:limit]
+
+
+_MIN_TEXT_KID_DIGITS = 5
+
+
+def _text_has_kid(bank_text: str, norm_kid: str) -> bool:
+    if not bank_text or len(norm_kid) < _MIN_TEXT_KID_DIGITS or not norm_kid.isdigit():
+        return False
+    return re.search(rf"(?<!\d){re.escape(norm_kid)}(?!\d)", bank_text) is not None
+
+
+@dataclass(frozen=True)
+class IncomingEhfCandidate:
+    """An unhandled incoming EHF invoice or credit note (``status=ny``) in Mottatt."""
+
+    incoming_id: int
+    document_type: str  # "faktura" | "kreditnota"
+    invoice_number: str
+    seller_name: str
+    seller_orgnr: str | None
+    issue_date: date | None
+    due_date: date | None
+    currency: str
+    gross_amount: Decimal
+    payment_reference: str | None
+    suggested_tax_code: str
+    suggested_party_id: int | None
+    received_on: date
+
+
+@dataclass(frozen=True)
+class IncomingEhfSuggestion:
+    candidate: IncomingEhfCandidate
+    score: int
+    reasons: tuple[str, ...]
+
+    @property
+    def strong(self) -> bool:
+        return self.score >= STRONG
+
+
+def _ehf_min_days(line: LineFacts, candidate: IncomingEhfCandidate) -> int:
+    refs = [d for d in (candidate.due_date, candidate.issue_date, candidate.received_on) if d]
+    return min((abs((line.booking_date - ref).days) for ref in refs), default=999)
+
+
+def score_incoming_ehf(
+    line: LineFacts,
+    candidate: IncomingEhfCandidate,
+) -> IncomingEhfSuggestion | None:
+    """Score one unhandled incoming EHF against one unmatched bank line."""
+    expected_direction = (
+        CashFlowDirection.INN if candidate.document_type == "kreditnota" else CashFlowDirection.UT
+    )
+    if line.direction is not expected_direction:
+        return None
+
+    en = is_english()
+    points = 0
+    reasons: list[str] = []
+
+    bank_text = " ".join(part for part in (line.remittance, line.additional_info) if part)
+    bank_text_lower = bank_text.lower()
+    line_kid = _norm_ref(line.kid)
+    cand_ref = _norm_ref(candidate.payment_reference)
+    kid_matched = bool(
+        cand_ref and ((line_kid and line_kid == cand_ref) or _text_has_kid(bank_text, cand_ref))
+    )
+    if kid_matched:
+        points += 70
+        reasons.append(
+            "KID reference matches the received EHF" if en else "KID-en stemmer med mottatt EHF"
+        )
+
+    is_nok = (candidate.currency or "NOK").upper() == "NOK"
+    exact_amount = is_nok and abs(candidate.gross_amount) == line.amount
+    if exact_amount:
+        points += 40
+        reasons.append("Same amount as the received EHF" if en else "Samme beløp som mottatt EHF")
+
+    inv_no = candidate.invoice_number.strip().lower()
+    inv_no_matched = bool(len(inv_no) >= 3 and inv_no in bank_text_lower)
+    if inv_no_matched:
+        points += 30
+        reasons.append(
+            "Invoice number appears in the bank text"
+            if en
+            else "Fakturanummeret står i bankteksten"
+        )
+
+    seller_words = words(candidate.seller_name)
+    bank_words = (
+        words(line.counterparty_name) | words(line.remittance) | words(line.additional_info)
+    )
+    name_matched = bool(seller_words and (seller_words & bank_words))
+    if name_matched:
+        points += 30
+        reasons.append(
+            "Supplier name matches the bank line"
+            if en
+            else "Leverandørnavnet stemmer med banklinjen"
+        )
+
+    if not (kid_matched or exact_amount or (name_matched and inv_no_matched)):
+        return None
+
+    min_days = _ehf_min_days(line, candidate)
+    # Require reasonable date proximity when exact NOK amount is the only signal
+    # so an unrelated old EHF with a round number is not matched months later.
+    if exact_amount and not (kid_matched or name_matched or inv_no_matched) and min_days > 45:
+        return None
+
+    date_refs = [d for d in (candidate.issue_date, candidate.due_date) if d is not None]
+    best_doc_days = min((abs((line.booking_date - ref).days) for ref in date_refs), default=999)
+    if best_doc_days <= 3:
+        points += 15
+        reasons.append(
+            "Paid near the invoice or due date" if en else "Betalt nær faktura- eller forfallsdato"
+        )
+    elif best_doc_days <= 14:
+        points += 10
+        reasons.append(
+            "Paid near the invoice or due date" if en else "Betalt nær faktura- eller forfallsdato"
+        )
+
+    return IncomingEhfSuggestion(
+        candidate=candidate, score=min(points, 100), reasons=tuple(reasons)
+    )
+
+
+def rank_incoming_ehf(
+    line: LineFacts,
+    candidates: list[IncomingEhfCandidate],
+    *,
+    limit: int = 3,
+) -> list[IncomingEhfSuggestion]:
+    """The best few unhandled incoming EHF documents for ``line``, best first."""
+    scored = [s for s in (score_incoming_ehf(line, c) for c in candidates) if s is not None]
+    scored.sort(
+        key=lambda s: (
+            -s.score,
+            _ehf_min_days(line, s.candidate),
+            s.candidate.incoming_id,
+        )
+    )
+    return scored[:limit]
+
+
+@dataclass(frozen=True)
+class IncomingMailCandidate:
+    """An unhandled e-mail or uploaded receipt (``status=ny``) in Mottatt."""
+
+    mail_id: int
+    source_kind: str  # "epost" | "opplasting"
+    filename: str
+    content_type: str
+    subject: str
+    sender_name: str | None
+    sender_email: str
+    sender_trust: str
+    security_warnings: tuple[str, ...]
+    received_at: datetime
+    hint_gross_amount: Decimal | None
+    hint_date: date | None
+    hint_vendor: str | None
+    hint_invoice_number: str | None
+    hint_kid: str | None
+    hint_is_credit_note: bool
+
+    @property
+    def received_on(self) -> date:
+        return self.received_at.date()
+
+
+@dataclass(frozen=True)
+class IncomingMailSuggestion:
+    candidate: IncomingMailCandidate
+    score: int
+    reasons: tuple[str, ...]
+
+    @property
+    def strong(self) -> bool:
+        return self.score >= STRONG
+
+
+def _mail_days(line: LineFacts, candidate: IncomingMailCandidate) -> int:
+    ref = candidate.hint_date or candidate.received_on
+    return abs((line.booking_date - ref).days)
+
+
+def score_incoming_mail(
+    line: LineFacts,
+    candidate: IncomingMailCandidate,
+) -> IncomingMailSuggestion | None:
+    """Score one unhandled Mottatt e-mail/uploaded document against one unmatched bank line."""
+    expected_direction = (
+        CashFlowDirection.INN if candidate.hint_is_credit_note else CashFlowDirection.UT
+    )
+    if line.direction is not expected_direction:
+        return None
+
+    en = is_english()
+    bank_text = " ".join(part for part in (line.remittance, line.additional_info) if part)
+    bank_text_lower = bank_text.lower()
+
+    line_kid = _norm_ref(line.kid)
+    cand_kid = _norm_ref(candidate.hint_kid)
+    kid_matched = bool(
+        cand_kid and ((line_kid and line_kid == cand_kid) or _text_has_kid(bank_text, cand_kid))
+    )
+
+    # When a deterministic NOK total was extracted and disagrees with the bank
+    # line (without a matching KID), refuse rather than suggesting the wrong bill.
+    if (
+        candidate.hint_gross_amount is not None
+        and candidate.hint_gross_amount != line.amount
+        and not kid_matched
+    ):
+        return None
+
+    points = 0
+    reasons: list[str] = []
+
+    if kid_matched:
+        points += 65
+        reasons.append(
+            "KID reference matches the document in Mottatt"
+            if en
+            else "KID-en stemmer med dokumentet i Mottatt"
+        )
+
+    exact_amount = (
+        candidate.hint_gross_amount is not None and candidate.hint_gross_amount == line.amount
+    )
+    if exact_amount:
+        points += 45
+        reasons.append(
+            "Same amount as read from the document" if en else "Samme beløp som lest fra dokumentet"
+        )
+
+    inv_no = (candidate.hint_invoice_number or "").strip().lower()
+    inv_no_matched = bool(len(inv_no) >= 3 and inv_no in bank_text_lower)
+    if inv_no_matched:
+        points += 30
+        reasons.append(
+            "Invoice number appears in the bank text"
+            if en
+            else "Fakturanummeret står i bankteksten"
+        )
+
+    bank_words = (
+        words(line.counterparty_name) | words(line.remittance) | words(line.additional_info)
+    )
+    vendor_words = words(candidate.hint_vendor) | words(candidate.sender_name)
+    meta_words = words(candidate.subject) | words(candidate.filename)
+
+    name_matched = False
+    if vendor_words and (vendor_words & bank_words):
+        name_matched = True
+        points += 30
+        reasons.append(
+            "Name matches the received document" if en else "Navnet stemmer med mottatt bilag"
+        )
+    elif meta_words and (meta_words & bank_words):
+        name_matched = True
+        points += 20
+        reasons.append(
+            "Text matches the subject or filename in Mottatt"
+            if en
+            else "Teksten stemmer med emne eller filnavn i Mottatt"
+        )
+
+    days = _mail_days(line, candidate)
+    eligible = (
+        kid_matched
+        or (exact_amount and (name_matched or inv_no_matched or days <= 45))
+        or (inv_no_matched and days <= 45)
+        or (name_matched and days <= 30)
+    )
+    if not eligible:
+        return None
+
+    if candidate.hint_date is not None:
+        if days == 0:
+            points += 20
+            reasons.append("Same date as the document" if en else "Samme dato som dokumentet")
+        elif days <= 14:
+            points += 15 if days <= 5 else 10
+            reasons.append("Near the document date" if en else "Nær dokumentdatoen")
+    elif days <= 3:
+        points += 15
+        reasons.append("Received close to the bank date" if en else "Mottatt rett ved bankdatoen")
+    elif days <= 10:
+        points += 10
+        reasons.append("Received near the bank date" if en else "Mottatt i nærheten av bankdatoen")
+
+    return IncomingMailSuggestion(
+        candidate=candidate, score=min(points, 100), reasons=tuple(reasons)
+    )
+
+
+def rank_incoming_mails(
+    line: LineFacts,
+    candidates: list[IncomingMailCandidate],
+    *,
+    limit: int = 3,
+) -> list[IncomingMailSuggestion]:
+    """The best few unhandled Mottatt e-mail/uploaded documents for ``line``, best first."""
+    scored = [s for s in (score_incoming_mail(line, c) for c in candidates) if s is not None]
+    scored.sort(
+        key=lambda s: (
+            -s.score,
+            _mail_days(line, s.candidate),
+            s.candidate.mail_id,
         )
     )
     return scored[:limit]

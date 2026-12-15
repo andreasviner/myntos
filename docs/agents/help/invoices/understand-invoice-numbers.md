@@ -1,7 +1,7 @@
 ---
 title: How invoice numbers work
 description: How Myntos numbers invoices and credit notes (yearly reset with leading year and configurable digit count/separator by default for new companies, or continuous sequential numbers with optional zero-padding), when the number is given, why a draft has none, why the series cannot have gaps, and how to change format or continue an existing invoice number series from another program. Use when someone asks why their invoice has no number, how to choose how many digits an invoice number has, how to set up YYYY-XXXX or YYYYXXXX numbering that resets each year, or how to continue a series from another program.
-pages: /faktura/ /avvikling/
+pages: /faktura/ /organisasjon/ /avvikling/
 skill: myntos-faktura
 ---
 
@@ -38,9 +38,9 @@ leaves no gap.
 
 ## Steps: see what the next number will be
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`). In the list,
-   drafts show «utkast» under «Nr.»; issued invoices and credit notes show
-   their number.
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`). On the
+   «Fakturaer» tab, drafts show «utkast» under «Nr.»; issued invoices and
+   credit notes show their number.
 2. In the invoice form, the grey «KID» field previews the payment reference for
    the coming number (and the review shows «settes ved utstedelse, trolig …»).
 3. The number is fixed when «Utsted fakturaen» (or «Utsted og send som EHF») is
@@ -69,9 +69,10 @@ leaves no gap.
    form updates immediately to show «Neste fakturanummer».
 6. Press «Lagre fakturanummerering».
 
-The same format and starting number controls are also available on
-`/avvikling/` (under «Mer» → «Avvikling og migrering» → «Migrering og bytte» →
-«Startnummer for fakturaserien»).
+The same format and starting number controls are also available under
+«Innstillinger for selskapet» → «Tilpasning» → «Fakturanummerering»
+(`/organisasjon/#nummerserie`) and on `/avvikling/` (under «Mer» → «Avvikling
+og migrering» → «Migrering og bytte» → «Startnummer for fakturaserien»).
 
 ## If something stops them
 

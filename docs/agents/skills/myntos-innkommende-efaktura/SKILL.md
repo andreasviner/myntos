@@ -1,6 +1,6 @@
 ---
 name: myntos-innkommende-efaktura
-description: Receive, inspect, verify sender security, download, book, dismiss or reopen incoming supplier invoices in Mottatt, covering both structured e-invoices (EHF) delivered over Peppol and PDF/image invoices sent to the company's @myntos.no e-mail inbox. Use when the person asks whether new supplier invoices have arrived, wants to see their @myntos.no address, wants to inspect sender security or attachments on e-mailed invoices, or wants to book received invoices into the ledger.
+description: Receive, upload, inspect, verify sender security, download, book, dismiss or reopen incoming supplier invoices and receipts in Mottatt, covering structured e-invoices (EHF) delivered over Peppol, PDF/image invoices sent to the company's @myntos.no e-mail inbox, and direct receipt/PDF uploads. Use when the person asks whether new supplier invoices have arrived, wants to upload receipts straight into Mottatt, wants to see their @myntos.no address, wants to inspect sender security or attachments on e-mailed invoices, or wants to book received invoices into the ledger.
 ---
 
 # Mottatt: receiving and booking EHF and e-mail invoices
@@ -13,12 +13,19 @@ Every company in Myntos has a unified **Mottatt** inbox combining two channels:
    The access point tells Myntos as each one arrives (Myntos also checks by
    itself every 15 minutes) and Myntos freezes each received XML verbatim with
    its SHA-256 digest (bokføringsloven § 13).
-2. **E-postfaktura (`<selskap>@myntos.no`):** Every company automatically gets
-   its own `@myntos.no` address (for example `Test AS` → `test@myntos.no`, or
-   `testas@myntos.no` if taken). Validated PDF and image attachments arrive in
-   Mottatt with full sender transparency (`sender_email`, `envelope_from`,
-   `reply_to`, `spf_result`, `dkim_result`, `dmarc_result`, `sender_trust`, and
-   `security_warnings`).
+2. **E-postfaktura (`<selskap>@myntos.no`) og direkte opplasting:** Every
+   company automatically gets its own `@myntos.no` address (for example `Test
+   AS` → `test@myntos.no`, or `testas@myntos.no` if taken). Validated PDF and
+   image attachments arrive in Mottatt with full sender transparency
+   (`sender_email`, `envelope_from`, `reply_to`, `spf_result`, `dkim_result`,
+   `dmarc_result`, `sender_trust`, and `security_warnings`). Members and agents
+   can also upload 1-10 receipt photos or PDFs directly into Mottatt via
+   `POST /api/v1/companies/{company_id}/mottak/last-opp` (`source_kind:
+   "opplasting"`, `sender_trust: "egen_opplasting"`, zero e-mail spoofing
+   warnings). Myntos extracts deterministic local matching hints
+   (`hint_gross_amount`, `hint_date`, `hint_vendor`, `hint_invoice_number`,
+   `hint_kid`, `hint_is_credit_note`) on ingest with zero AI calls so uploaded
+   and e-mailed receipts automatically match bank lines on `/bank/`.
 
 **Nothing received is ever deleted.** Both channels start as `ny`, move to
 `bokfort` once posted as a voucher (with the PDF/image archived automatically in
@@ -36,6 +43,7 @@ All paths are on `https://api.myntos.no`.
 - «hvem sendte e-postfakturaen …?» / «er avsenderen godkjent?»
 - «hva er KID og kontonummer på fakturaen fra …?»
 - «bokfør e-fakturaen eller e-postfakturaen fra … som programvare»
+- «last opp denne kvitteringen til Mottatt» / «legg disse fakturaene i Mottatt til bankavstemmingen»
 - «avvis fakturaen fra …, den er allerede ført»
 - «last ned PDF, vedlegg eller EHF på fakturaen fra …»
 
@@ -78,8 +86,10 @@ beside «Mottatt» in the top menu).
 3. **List received EHFs.**
    `GET /api/v1/companies/{company_id}/peppol/innkommende` lists received
    invoices and credit notes newest first. Pass `?status=ny`, `?status=bokfort`,
-   or `?status=avvist`, plus `limit` (1–500) and `offset`. Each item includes
-   `suggested_tax_code` and `suggested_party_id`.
+   or `?status=avvist`, optional `sok` (seller name, orgnr, invoice number, or
+   KID), `fra` / `til` (`YYYY-MM-DD` issue-date range), plus `limit` (1–500)
+   and `offset`. Each item includes `suggested_tax_code` (including reverse
+   charge `86`/`87` for `AE` 0 % lines) and `suggested_party_id`.
 
 4. **Read one received EHF in full.**
    `GET /api/v1/companies/{company_id}/peppol/innkommende/{incoming_id}` returns
@@ -141,9 +151,21 @@ beside «Mottatt» in the top menu).
    - `POST /api/v1/companies/{company_id}/peppol/innkommende/{incoming_id}/gjenapne`
      returns an `avvist` invoice to `ny`. Needs `write`.
 
-## Part B: E-postfaktura (`@myntos.no`)
+## Part B: E-postfaktura (`@myntos.no`) og direkte opplasting
 
-1. **Read the company's e-mail inbox address and sender security policy.**
+1. **Upload 1-10 receipt photos or PDFs directly into Mottatt (without booking yet).**
+   Call `POST /api/v1/companies/{company_id}/mottak/last-opp` as
+   `multipart/form-data` with `files` (1 to 10 validated PDF, PNG, JPEG, WebP,
+   GIF, or HEIC files, max 25 MB each) and optional `note` (max 255 chars,
+   stored as the item's `subject`). Needs `write`; may answer 202
+   `approval_pending`. Returns `201` with the created `IncomingMailSummary`
+   rows (`source_kind: "opplasting"`, `sender_trust: "egen_opplasting"`,
+   `status: "ny"`, and any deterministic `hint_*` fields extracted locally from
+   embedded PDF text or filename). Uploaded items sit ready in **Mottatt** to
+   be booked here or matched and booked directly from a bank line
+   (`myntos-bank`).
+
+2. **Read the company's e-mail inbox address and sender security policy.**
    `GET /api/v1/companies/{company_id}/mottak/epost-innstillinger` returns:
    - `available`: whether this deployment has inbound e-mail configured
    - `address`: the company's dedicated address (e.g. `test@myntos.no`)
@@ -152,15 +174,20 @@ beside «Mottatt» in the top menu).
    - `allowed_senders`: approved external sender addresses/domains
    - `member_emails`: verified company member addresses (always trusted)
 
-2. **List received e-mail invoices.**
+3. **List received e-mail and uploaded documents.**
    `GET /api/v1/companies/{company_id}/mottak/epost` lists validated PDF/image
    attachments newest first. Pass `?status=ny`, `?status=bokfort`, or
-   `?status=avvist`, plus `limit` (1–500) and `offset`. Every row includes
-   `sender_email`, `sender_name`, `envelope_from`, `reply_to`, `spf_result`,
-   `dkim_result`, `dmarc_result`, `sender_trust` (`egen_bruker`, `godkjent`,
-   `ukjent`, or `advarsel`), and `security_warnings`.
+   `?status=avvist`, optional `sok` (sender, subject, filename, vendor hint, or
+   invoice number hint), `fra` / `til` (`YYYY-MM-DD` received-date range), plus
+   `limit` (1–500) and `offset`. Every row includes `source_kind` (`epost` or
+   `opplasting`), `sender_email`, `sender_name`, `envelope_from`, `reply_to`,
+   `spf_result`, `dkim_result`, `dmarc_result`, `sender_trust`
+   (`egen_opplasting`, `egen_bruker`, `godkjent`, `ukjent`, or `advarsel`),
+   `security_warnings`, and deterministic local hints (`hint_gross_amount`,
+   `hint_date`, `hint_vendor`, `hint_invoice_number`, `hint_kid`,
+   `hint_is_credit_note`).
 
-3. **Inspect one e-mail invoice and download its attachment.**
+4. **Inspect one e-mail or uploaded document and download its attachment.**
    - `GET /api/v1/companies/{company_id}/mottak/epost/{mail_id}` returns full
      sender metadata, `body_excerpt` (plain text only), `sha256`, and security
      warnings.
@@ -172,7 +199,7 @@ beside «Mottatt» in the top menu).
      different domain), warn the person explicitly to verify the invoice and
      bank account before paying or booking.
 
-4. **Book a received e-mail invoice into the ledger.**
+5. **Book a received e-mail or uploaded document into the ledger.**
    Show the person sender identity, security status, date, amount, category, VAT
    code and description, wait for a yes, then call
    `POST /api/v1/companies/{company_id}/mottak/epost/{mail_id}/bokfor`:
@@ -198,7 +225,7 @@ beside «Mottatt» in the top menu).
      201 with `status: "bokfort"` and `voucher_id`, and files the attachment
      into the append-only bilag archive on that voucher.
 
-5. **Dismiss or reopen an unbooked e-mail attachment.**
+6. **Dismiss or reopen an unbooked e-mail or uploaded attachment.**
    - `POST /api/v1/companies/{company_id}/mottak/epost/{mail_id}/avvis` moves an
      unbooked `ny` attachment to `avvist` (for example spam, duplicate, or not a
      bilag). Needs `write`.

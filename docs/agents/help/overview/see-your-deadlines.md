@@ -33,7 +33,11 @@ it is registered for VAT, both on the company page.
 
 1. On «Oversikt», the card «Neste frister» shows the next three: anything
    «Over fristen» first, then what is still to do, soonest first. Each has its
-   date, what it is, and how far off it is («om 34 dager»).
+   date, what it is, and how far off it is («om 34 dager»). Deadlines that can
+   be delivered from Myntos show an arrow and are clickable, taking you directly
+   to the matching filing page and period or year (for example `/mva/#2026-6`,
+   `/aksjonaer/#2026`, `/skattemelding/#2026`, `/aarsregnskap/#2026`, or
+   `/amelding/`).
 2. Click «Alle frister →» under the card, or «Frister» in the note at the
    bottom of the overview, or open `https://myntos.no/frister/`. When more
    than three are over the deadline, the link says so: «Alle frister, 5 over
@@ -77,6 +81,7 @@ it is registered for VAT, both on the company page.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Over fristen» on a VAT return they sent from another program | The period is inside the books in Myntos and nothing was filed from Myntos | Record it on the VAT return page, and the row goes: [Mark a VAT period as filed from another program](https://myntos.no/llms/help/vat/mark-a-termin-filed-in-another-program.md) |
+| «Over fristen» on an A-melding they sent from another program | A posted payroll run exists for that month in Myntos, and nothing was filed from Myntos or confirmed via A07 yet | Open «A-melding» (`/amelding/`) and click «Hent A07 fra Skatteetaten» to confirm past months automatically, or click «Marker som sendt fra annet program» to clear it manually: [Submit A-melding, check A03 payment info, and reconcile A07](https://myntos.no/llms/help/payroll/submit-a-melding-and-reconcile.md) |
 | No status on a VAT return, with «Perioden er fra før regnskapet i Myntos begynner» | The period is from before the books in Myntos, so the old program may have sent it | Nothing, if it was sent. To have it shown as met, mark it the same way |
 | No status on the forskuddsskatt | Myntos does not see payments to Skatteetaten, and the amount is Skatteetaten's | Check the amount and the KID in Skatteetaten's letter or on skatteetaten.no. If the company has no forskuddsskatt, there is nothing to pay |
 | «Over fristen» on «Årsregnskapet for …» | Enhetsregisteret had not received the year's accounts when Myntos last asked, after the deadline. The date it asked is under the table | Send the accounts to Regnskapsregisteret. The row goes once the register lists them |

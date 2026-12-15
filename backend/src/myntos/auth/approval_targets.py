@@ -37,11 +37,13 @@ from myntos.domain.anlegg.register import get_asset
 from myntos.domain.attestering import service as attestering_service
 from myntos.domain.attestering.models import DocumentKind as AttesteringDocumentKind
 from myntos.domain.bank.rules import get_rule as get_bank_rule
-from myntos.domain.bank.service import get_line
+from myntos.domain.bank.service import get_line, get_statement
 from myntos.domain.faktura import recurring as recurring_service
 from myntos.domain.faktura.errors import ReminderNotFoundError
 from myntos.domain.faktura.models import DocumentType, InvoiceReminder, InvoiceStatus, ReminderKind
 from myntos.domain.faktura.service import get_document
+from myntos.domain.fravaer import nav_sync as fravaer_nav_sync
+from myntos.domain.fravaer import service as fravaer_service
 from myntos.domain.laan import service as laan_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.dimensions import get_dimension, get_value
@@ -66,6 +68,7 @@ from myntos.domain.reise.models import ClaimType
 from myntos.domain.tilbud import service as tilbud_service
 from myntos.domain.tilbud.models import QuoteKind
 from myntos.domain.timer import service as timer_service
+from myntos.integrations import ztl_service
 from myntos.saft.jobs import ImportNotFoundError
 from myntos.saft.models import ImportPurpose, SaftImport
 from myntos.skattemelding import service as skattemelding_service
@@ -204,6 +207,9 @@ async def _incoming_invoice(db: AsyncSession, company: Company, path: str, pk: i
 
 async def _incoming_mail(db: AsyncSession, company: Company, path: str, pk: int) -> str:
     doc = await mottak_service.get_mail_document(db, company=company, mail_id=pk)
+    if doc.source_kind == "opplasting":
+        note = f" «{doc.subject}»" if doc.subject and doc.subject != doc.filename else ""
+        return f"Opplastet bilag{note} ({doc.filename})"
     subject = f" «{doc.subject}»" if doc.subject else ""
     return f"E-postfaktura{subject} ({doc.filename}) fra {doc.sender_email}"
 
@@ -396,8 +402,10 @@ async def _loan_event(db: AsyncSession, company: Company, path: str, pk: int) ->
     event = await laan_service.get_loan_event_row(db, company=company, loan_event_id=pk)
     labels = {
         "utbetaling": "Låneutbetalingen",
+        "utvidelse": "Låneutvidelsen",
         "termin": "Låneterminen",
         "ekstra_avdrag": "Det ekstra avdraget",
+        "renter": "Renteposteringen",
     }
     label = labels.get(event.event_type, "Lånehendelsen")
     return f"{label} {_dato(event.event_date)} ({_kroner(event.total_amount)} kr)"
@@ -414,6 +422,65 @@ async def _dividend(db: AsyncSession, company: Company, path: str, pk: int) -> s
 async def _dividend_payout(db: AsyncSession, company: Company, path: str, pk: int) -> str:
     payout = await laan_service.get_dividend_payout_row(db, company=company, dividend_payout_id=pk)
     return f"Utbytteutbetalingen {_dato(payout.paid_on)} ({_kroner(payout.amount)} kr)"
+
+
+async def _bank_payment_instruction(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    instr = await ztl_service.get_payment_instruction(db, company=company, instruction_id=pk)
+    amt = (
+        f"{_kroner(instr.amount)} kr"
+        if instr.currency == "NOK"
+        else f"{instr.currency} {instr.amount}"
+    )
+    return (
+        f"PSD2-betalingen til {instr.creditor_name} ({amt}, "
+        f"forfall {_dato(instr.due_date)}, status {instr.status})"
+    )
+
+
+async def _connected_account(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    acct = await ztl_service.get_connected_account(db, company=company, connected_account_id=pk)
+    label = acct.name or acct.bban or acct.iban or f"#{acct.id}"
+    number = acct.bban or acct.iban
+    suffix = f" ({number})" if number and number != label else ""
+    return f"PSD2-bankkontoen {label}{suffix}"
+
+
+async def _bank_consent(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    consent = await ztl_service.get_company_consent(db, company=company, consent_id=pk)
+    bank = consent.bank_name or consent.bic or consent.provider
+    return f"PSD2-banksamtykket hos {bank} (status {consent.status})"
+
+
+async def _bank_statement(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    stmt = await get_statement(db, company=company, statement_pk=pk)
+    return (
+        f"Kontoutskriften for {stmt.bank_account.account} "
+        f"({_dato(stmt.from_date)} til {_dato(stmt.to_date)})"
+    )
+
+
+async def _inntektsmelding_draft(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    draft = await fravaer_service.get_inntektsmelding_draft(db, company, pk)
+    emp_name = draft.employee.full_name if draft.employee else f"ansatt #{draft.employee_id}"
+    return (
+        f"Inntektsmeldingen ({draft.ytelse}) for {emp_name}, "
+        f"første fraværsdag {_dato(draft.first_absence_day)}"
+    )
+
+
+async def _nav_sykmelding(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    row = await fravaer_nav_sync.get_nav_sykmelding(db, company, pk)
+    emp_label = row.employee.full_name if row.employee else (row.employee_name or row.fnr_masked)
+    return (
+        f"NAV-sykmeldingen for {emp_label} "
+        f"({_dato(row.start_date)} til {_dato(row.end_date)}, {row.degree_percent:.0f} %)"
+    )
+
+
+async def _nav_forespoersel(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    row = await fravaer_nav_sync.get_nav_forespoersel(db, company, pk)
+    emp_label = row.employee.full_name if row.employee else row.fnr_masked
+    return f"NAV-forespørselen om inntektsmelding ({row.ytelse}) for {emp_label}"
 
 
 _DESCRIBE: dict[str, Describe] = {
@@ -457,6 +524,13 @@ _DESCRIBE: dict[str, Describe] = {
     "loan_event_id": _loan_event,
     "dividend_id": _dividend,
     "dividend_payout_id": _dividend_payout,
+    "instruction_id": _bank_payment_instruction,
+    "connected_account_id": _connected_account,
+    "consent_id": _bank_consent,
+    "statement_id": _bank_statement,
+    "draft_id": _inntektsmelding_draft,
+    "sykmelding_id": _nav_sykmelding,
+    "forespoersel_id": _nav_forespoersel,
 }
 
 # Records with no lookup of their own above, named so the person at least
@@ -509,6 +583,13 @@ _GONE: dict[str, str] = {
     "loan_event_id": "Lånehendelsen",
     "dividend_id": "Utbyttevedtaket",
     "dividend_payout_id": "Utbytteutbetalingen",
+    "instruction_id": "PSD2-betalingen",
+    "connected_account_id": "PSD2-bankkontoen",
+    "consent_id": "PSD2-banksamtykket",
+    "statement_id": "Kontoutskriften",
+    "draft_id": "Inntektsmeldingen",
+    "sykmelding_id": "NAV-sykmeldingen",
+    "forespoersel_id": "NAV-forespørselen",
 }
 
 

@@ -23,9 +23,10 @@ from myntos.domain.faktura.pdf import (
     PAGE_WIDTH,
     _build_pdf,
     _kroner,
-    _logo_box,
     _Page,
     _quantity,
+    masthead,
+    right_column_left,
     truncate,
     wrap,
 )
@@ -166,7 +167,9 @@ def _data_from_invoice(document: SalesDocument) -> _PackingData:
         delivery_date=document.delivery_date,
         delivery_place=document.delivery_place,
         buyer_reference=document.buyer_reference,
-        order_reference=document.order_reference,
+        # The buyer's PO when there is one, else our quote or order number:
+        # either is what the goods are checked against on arrival.
+        order_reference=document.order_reference or document.sales_order_reference,
         note=document.note,
         lines=tuple(
             _PackingLine(
@@ -235,14 +238,41 @@ def _header(
     page.right(right, top - 4, labels["title"], size=15, bold=True)
     page.right(right, top - 18, labels["subtitle"], size=8.5)
 
-    seller_top = float(top - 4)
-    if logo is not None:
-        draw_w, draw_h = _logo_box(logo)
-        page.image(MARGIN, top - draw_h, draw_w, draw_h)
-        seller_top = top - draw_h - 14
+    meta: list[tuple[str, str, bool]] = [
+        (labels[data.ref_label_key], data.reference_number, True),
+    ]
+    if data.delivery_date is not None:
+        meta.append((labels["delivery_date"], data.delivery_date.isoformat(), True))
+    if data.issue_date is not None:
+        meta.append((labels["issue_date"], data.issue_date.isoformat(), False))
+    if data.order_reference and data.order_reference != data.reference_number:
+        meta.append((labels["order_ref"], data.order_reference, False))
+    if page_count > 1:
+        meta.append((labels["page"], f"{page_no} {labels['page_sep']} {page_count}", False))
 
-    page.text(MARGIN, seller_top, data.seller_name, size=14, bold=True)
-    y: float = seller_top - 16
+    # The seller's name beside a logo stops short of the subtitle under the
+    # title and of the meta labels, whichever reaches further left; a
+    # two-line name comes down as far as the first meta row.
+    y: float = masthead(
+        page,
+        data.seller_name,
+        logo=logo,
+        size=14,
+        clear_of=min(
+            right_column_left(
+                title=labels["title"],
+                title_size=15,
+                label_right=right,
+                labels=(labels["subtitle"],),
+            ),
+            right_column_left(
+                title=labels["title"],
+                title_size=15,
+                label_right=right - 95,
+                labels=(m[0] for m in meta),
+            ),
+        ),
+    )
     for value in (
         data.seller_address_line,
         " ".join(filter(None, (data.seller_postal_code, data.seller_city))),
@@ -255,18 +285,6 @@ def _header(
         suffix = " MVA" if data.seller_vat_registered else ""
         page.text(MARGIN, y, f"Org.nr. {data.seller_orgnr}{suffix}", size=8.5)
         y -= 11
-
-    meta: list[tuple[str, str, bool]] = [
-        (labels[data.ref_label_key], data.reference_number, True),
-    ]
-    if data.delivery_date is not None:
-        meta.append((labels["delivery_date"], data.delivery_date.isoformat(), True))
-    if data.issue_date is not None:
-        meta.append((labels["issue_date"], data.issue_date.isoformat(), False))
-    if data.order_reference and data.order_reference != data.reference_number:
-        meta.append((labels["order_ref"], data.order_reference, False))
-    if page_count > 1:
-        meta.append((labels["page"], f"{page_no} {labels['page_sep']} {page_count}", False))
 
     meta_y: float = top - 34
     for label, value, is_bold in meta:

@@ -25,6 +25,7 @@ from myntos.api.deps import (
     key_post,
 )
 from myntos.api.files import file_response
+from myntos.core.error_messages_en import localize_list, localize_text
 from myntos.domain.faktura import reminders as reminder_service
 from myntos.domain.faktura.models import ReminderKind
 from myntos.domain.faktura.payments import PaymentState
@@ -187,7 +188,9 @@ def _eligibility_response(
 ) -> ReminderEligibilityResponse:
     return ReminderEligibilityResponse(
         can_remind=info.can_remind,
-        reason_not_eligible=info.reason_not_eligible,
+        reason_not_eligible=(
+            localize_text(info.reason_not_eligible) if info.reason_not_eligible else None
+        ),
         payment_state=info.payment_state,
         invoice_total=info.invoice_total,
         paid=info.paid,
@@ -201,9 +204,11 @@ def _eligibility_response(
         inkassosats=info.inkassosats,
         max_legal_fee=info.max_legal_fee,
         fee_allowed=info.fee_allowed,
-        fee_reason=info.fee_reason,
+        fee_reason=localize_text(info.fee_reason) if info.fee_reason else None,
         inkassovarsel_allowed=info.inkassovarsel_allowed,
-        inkassovarsel_reason=info.inkassovarsel_reason,
+        inkassovarsel_reason=(
+            localize_text(info.inkassovarsel_reason) if info.inkassovarsel_reason else None
+        ),
         statutory_interest_rate=info.statutory_interest_rate,
         interest_days=info.interest_days,
         suggested_interest=info.suggested_interest,
@@ -233,10 +238,14 @@ def _preview_response(preview: reminder_service.ReminderPreview) -> ReminderPrev
         interest_amount=preview.interest_amount,
         total_amount=preview.total_amount,
         will_post_voucher=preview.will_post_voucher,
-        statutory_notice=preview.statutory_notice,
-        warnings=list(preview.warnings),
+        statutory_notice=(
+            localize_text(preview.statutory_notice) if preview.statutory_notice else None
+        ),
+        warnings=localize_list(preview.warnings),
         allowed=preview.allowed,
-        blocking_reason=preview.blocking_reason,
+        blocking_reason=(
+            localize_text(preview.blocking_reason) if preview.blocking_reason else None
+        ),
     )
 
 

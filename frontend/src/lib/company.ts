@@ -38,6 +38,8 @@ import {
   writeCachedCompanyLogo,
 } from './companylogo';
 import { orgnummer } from './format';
+import { PUBLIC_HOME_HREF, isPublicHomeRequest } from './homeview';
+import { LANG_EVENT, currentLanguage, type AppLanguage } from './i18n';
 import { isIndexable } from './indexing';
 import { incomingBadge, incomingBadgeTitle } from './mottak';
 import {
@@ -47,6 +49,7 @@ import {
   setActiveCompany,
   signedInHint,
 } from './session';
+import { setupBadge, setupBadgeTitle, visiblePendingSetupSteps } from './setup';
 import { activeCompanyId, activeCompanyMovedElsewhere } from './tenant';
 
 /** Routes on myntos.no an employee-only (`ansatt`) account is allowed to stay on. */
@@ -60,21 +63,78 @@ const ALLOWED_WITHOUT_BOOKS = new Set([
   '/glemt-passord/',
   '/nytt-passord/',
   '/bekreft-epost/',
+  '/frigjor-epost/',
   '/bytt-til-epost/',
   '/oauth-godkjenn/',
   '/vis-dokument/',
   '/fullfor-registrering/',
 ]);
 
-function hasBooksAccess(company: Company): boolean {
-  return Array.isArray(company.permissions) && company.permissions.includes('ledger:read');
+export function hasBooksAccess(company: Company | null | undefined): boolean {
+  return Boolean(
+    company && Array.isArray(company.permissions) && company.permissions.includes('ledger:read'),
+  );
 }
 
-export function shouldRedirectEmployeeToTimelister(pathname: string): boolean {
+/** Build the Timelister portal entry URL, preserving `?lang=en` when English is active. */
+export function timelisterPortalUrl(lang: AppLanguage = currentLanguage()): string {
+  const base = TIMELISTER_BASE_URL.endsWith('/') ? TIMELISTER_BASE_URL : `${TIMELISTER_BASE_URL}/`;
+  const url = new URL(base);
+  if (lang === 'en') url.searchParams.set('lang', 'en');
+  return url.toString();
+}
+
+export function shouldRedirectEmployeeToTimelister(
+  pathname: string,
+  search = '',
+  hash = '',
+  isNotFound = false,
+): boolean {
+  if (isNotFound) return false;
+  if (isPublicHomeRequest(pathname, search, hash)) return false;
   const path = pathname.endsWith('/') ? pathname : `${pathname}/`;
   if (path === '/') return true;
   if (ALLOWED_WITHOUT_BOOKS.has(path)) return false;
   return !isIndexable(path);
+}
+
+let portalLangBound = false;
+
+/** Sync any `[data-timelister-link]` anchor hrefs with the current UI language. */
+export function syncPortalReturnLinks(root: ParentNode = document): void {
+  const href = timelisterPortalUrl();
+  for (const link of root.querySelectorAll<HTMLAnchorElement>('[data-timelister-link]')) {
+    link.href = href;
+  }
+}
+
+/**
+ * Adapt shared header/banner chrome for employee-only (`ansatt`) sessions
+ * reading public pages or `/konto/` on myntos.no so no link bounces them into
+ * a redirect loop back to `timelister.myntos.no`.
+ */
+export function applyPortalOnlyChrome(isEmployeeOnly: boolean): void {
+  if (typeof document === 'undefined') return;
+  if (isEmployeeOnly) {
+    document.documentElement.dataset.portalOnly = 'true';
+    const brand = document.querySelector<HTMLAnchorElement>('a.brand');
+    if (brand !== null) brand.setAttribute('href', PUBLIC_HOME_HREF);
+    syncPortalReturnLinks();
+    if (!portalLangBound) {
+      portalLangBound = true;
+      document.addEventListener(LANG_EVENT, () => {
+        if (document.documentElement.dataset.portalOnly === 'true') {
+          syncPortalReturnLinks();
+        }
+      });
+    }
+  } else {
+    delete document.documentElement.dataset.portalOnly;
+    const brand = document.querySelector<HTMLAnchorElement>('a.brand');
+    if (brand !== null && brand.getAttribute('href') === PUBLIC_HOME_HREF) {
+      brand.setAttribute('href', '/');
+    }
+  }
 }
 
 let pending: Promise<Company[]> | null = null;
@@ -126,14 +186,21 @@ export function bootstrapHeaderCompany(): void {
     .then(async (session) => {
       if (session === null) return;
       const companies = await loadCompanies();
+      const isEmployeeOnly = companies.length > 0 && !companies.some(hasBooksAccess);
+      const isNotFound = document.querySelector('[data-not-found]') !== null;
       if (
-        companies.length > 0 &&
-        !companies.some(hasBooksAccess) &&
-        shouldRedirectEmployeeToTimelister(window.location.pathname)
+        isEmployeeOnly &&
+        shouldRedirectEmployeeToTimelister(
+          window.location.pathname,
+          window.location.search,
+          window.location.hash,
+          isNotFound,
+        )
       ) {
-        window.location.replace(`${TIMELISTER_BASE_URL}/`);
+        window.location.replace(timelisterPortalUrl());
         return;
       }
+      applyPortalOnlyChrome(isEmployeeOnly);
       // currentCompany fills the header name as a side effect; the answer is
       // needed here too, to mark the row the menu is already showing.
       const current = currentCompany(companies);
@@ -146,6 +213,7 @@ export function bootstrapHeaderCompany(): void {
       syncActiveCompanyLogo(current);
       mountApprovalsLink(current);
       mountIncomingBadge(current);
+      mountSetupBadge(current);
       watchHeaderBadges(current);
     })
     // Silent in UI: the header still carries whatever was stored last time, and
@@ -167,7 +235,7 @@ function mountApprovalsLink(current: Company | undefined): void {
   const link = document.querySelector<HTMLElement>('[data-approvals]');
   const badge = document.querySelector<HTMLElement>('[data-approvals-count]');
   if (link === null || badge === null) return;
-  link.hidden = current?.agent_access_enabled !== true;
+  link.hidden = !hasBooksAccess(current) || current?.agent_access_enabled !== true;
   if (current === undefined || link.hidden) return;
   void listApprovals(current.id, 'pending')
     .then((found) => showWaitingCount(found.filter(isWaiting).length))
@@ -233,6 +301,71 @@ export function showIncomingCount(count: number): void {
   } else {
     badge.title = label;
     badge.setAttribute('aria-label', label);
+  }
+}
+
+let lastSetupPendingSteps: string[] = [];
+let setupLangBound = false;
+
+/**
+ * Red pending-setup counter next to «Innstillinger for selskapet» inside the
+ * right-side company menu, for owners/admins whose company still has remaining
+ * setup steps (including live Bankintegrasjon once a paid tier is active).
+ * Kept out of the primary top bar so the header stays uncrowded.
+ *
+ * `GET /api/v1/companies` already carries `setup_pending_steps`, so initial
+ * paint costs zero extra round trips. Hidden at 0 once setup is done or skipped.
+ */
+function mountSetupBadge(current: Company | undefined): void {
+  if (!setupLangBound) {
+    setupLangBound = true;
+    document.addEventListener(LANG_EVENT, () => {
+      showSetupSteps(lastSetupPendingSteps);
+    });
+  }
+  refreshSetupBadge(current);
+}
+
+/** Recompute and repaint the company-menu setup badge for `company`. */
+export function refreshSetupBadge(
+  company: Pick<Company, 'id' | 'setup_pending_steps'> | undefined,
+): void {
+  showSetupSteps(visiblePendingSetupSteps(company));
+}
+
+/** Update the company-menu setup badge, closed-button dot, and link target from visible pending step codes. */
+export function showSetupSteps(steps: readonly string[]): void {
+  lastSetupPendingSteps = [...steps];
+  const trigger = document.querySelector<HTMLElement>('[data-company-trigger]');
+  const triggerDot = document.querySelector<HTMLElement>('[data-setup-trigger-dot]');
+  const menuLink = document.querySelector<HTMLAnchorElement>('[data-setup-menu-link]');
+  const menuBadge = document.querySelector<HTMLElement>('[data-setup-menu-count]');
+  const text = setupBadge(steps.length);
+  const label = setupBadgeTitle(steps);
+  const hasPending = text !== '';
+
+  if (triggerDot !== null) {
+    triggerDot.hidden = !hasPending;
+  }
+  if (trigger !== null) {
+    if (label === '') trigger.removeAttribute('title');
+    else trigger.title = label;
+  }
+  if (menuLink !== null) {
+    menuLink.setAttribute('href', hasPending ? '/organisasjon/#oppsett' : '/organisasjon/#selskap');
+    if (label === '') menuLink.removeAttribute('title');
+    else menuLink.title = label;
+  }
+  if (menuBadge !== null) {
+    menuBadge.textContent = text;
+    menuBadge.hidden = !hasPending;
+    if (label === '') {
+      menuBadge.removeAttribute('title');
+      menuBadge.removeAttribute('aria-label');
+    } else {
+      menuBadge.title = label;
+      menuBadge.setAttribute('aria-label', label);
+    }
   }
 }
 

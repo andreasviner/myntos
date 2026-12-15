@@ -658,6 +658,48 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #checks-grid :global(.issue-list li + li) {
     margin-top: 0.25rem;
   }
+  #checks-grid :global(.psd2-status-note) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.86rem;
+    line-height: 1.45;
+  }
+  #checks-grid :global(.psd2-status-note[data-tone='warn']) {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+  }
+  #checks-grid :global(.psd2-status-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+  }
+  #checks-grid :global(.psd2-status-text) {
+    margin: 0;
+    color: var(--fg);
+  }
+  #checks-grid :global(.psd2-status-link) {
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  #checks-grid :global(.psd2-status-link:hover) {
+    text-decoration: underline;
+  }
+  #checks-grid :global(.psd2-expiry-link) {
+    font-weight: 600;
+    color: var(--gold-ink);
+    text-decoration: none;
+  }
+  #checks-grid :global(.psd2-expiry-link:hover) {
+    text-decoration: underline;
+  }
   #checks-grid :global(.check-footer) {
     margin-top: auto;
     padding-top: 0.4rem;
@@ -776,6 +818,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getReconciliation,
     previewSkatteoppgjor,
     reconciliationZipUrl,
+    type BankPsd2Summary,
     type Company,
     type PlannedTaxLine,
     type ReconciliationCheck,
@@ -907,7 +950,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  function renderCheckCard(check: ReconciliationCheck): HTMLElement {
+  function renderCheckCard(
+    check: ReconciliationCheck,
+    bankPsd2?: BankPsd2Summary,
+  ): HTMLElement {
     const card = document.createElement('article');
     card.className = 'card check-card';
 
@@ -1000,6 +1046,52 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       card.append(ul);
     }
 
+    if (
+      check.code === 'bank' &&
+      bankPsd2 !== undefined &&
+      (bankPsd2.psd2_connected_count > 0 || bankPsd2.psd2_expiring_consents > 0)
+    ) {
+      const note = document.createElement('div');
+      note.className = 'psd2-status-note';
+      if (bankPsd2.psd2_expiring_consents > 0) {
+        note.dataset.tone = 'warn';
+      }
+
+      if (bankPsd2.psd2_connected_count > 0) {
+        const row = document.createElement('div');
+        row.className = 'psd2-status-row';
+        const text = document.createElement('p');
+        text.className = 'psd2-status-text';
+        const acctLabel =
+          bankPsd2.psd2_connected_count === 1
+            ? '1 tilkoblet konto'
+            : `${bankPsd2.psd2_connected_count} tilkoblede kontoer`;
+        const syncPart =
+          bankPsd2.psd2_last_synced_at !== null
+            ? ` · Sist synkronisert ${isoDate(bankPsd2.psd2_last_synced_at)}`
+            : ' · Ikke synkronisert ennå';
+        text.textContent = `Bankkobling (PSD2): ${acctLabel}${syncPart}`;
+
+        const bankLink = document.createElement('a');
+        bankLink.className = 'psd2-status-link';
+        bankLink.href = '/organisasjon/#bankintegrasjon';
+        bankLink.textContent = 'Bankintegrasjon →';
+        row.append(text, bankLink);
+        note.append(row);
+      }
+
+      if (bankPsd2.psd2_expiring_consents > 0) {
+        const renewLink = document.createElement('a');
+        renewLink.className = 'psd2-expiry-link';
+        renewLink.href = '/organisasjon/#bankintegrasjon';
+        renewLink.textContent =
+          'Banksamtykke utløper snart eller har utløpt. Forny med BankID →';
+        note.append(renewLink);
+      }
+
+      card.append(note);
+    }
+
     const footer = document.createElement('div');
     footer.className = 'check-footer';
     const link = document.createElement('a');
@@ -1057,7 +1149,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#count-mangler').textContent = String(report.summary.mangler_grunnlag_antall);
     el('#count-ikke-relevant').textContent = String(report.summary.ikke_relevant_antall);
 
-    checksGrid.replaceChildren(...report.checks.map((item) => renderCheckCard(item)));
+    checksGrid.replaceChildren(
+      ...report.checks.map((item) => renderCheckCard(item, report.bank)),
+    );
 
     el('#tax-2500').textContent = kroner(report.tax_balances.account_2500_provision);
     el('#tax-2540').textContent = kroner(report.tax_balances.account_2540_advance_tax);

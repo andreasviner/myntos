@@ -97,7 +97,16 @@ def _digits(raw: str | None) -> str:
 
 
 def _money(val: Decimal) -> Decimal:
-    return val.quantize(_CENT, rounding=ROUND_HALF_UP)
+    if not val.is_finite() or abs(val.adjusted()) > 15:
+        raise InvalidSkattemeldingImportError(
+            "XML-filen inneholder et beløp utenfor gyldig tallområde."
+        )
+    try:
+        return val.quantize(_CENT, rounding=ROUND_HALF_UP)
+    except InvalidOperation as err:
+        raise InvalidSkattemeldingImportError(
+            "XML-filen inneholder et ugyldig beløp som ikke kan avrundes."
+        ) from err
 
 
 def _parse_decimal(raw: str | None) -> Decimal | None:
@@ -114,9 +123,12 @@ def _parse_decimal(raw: str | None) -> Decimal | None:
     elif "," in cleaned:
         cleaned = cleaned.replace(",", ".")
     try:
-        return Decimal(cleaned)
+        val = Decimal(cleaned)
     except InvalidOperation:
         return None
+    if not val.is_finite() or abs(val.adjusted()) > 15:
+        return None
+    return val
 
 
 def _parse_xml_safe(data: bytes, *, filename: str | None = None) -> ET.Element:

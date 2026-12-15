@@ -87,8 +87,9 @@ All paths are on `https://api.myntos.no`.
    (`steps`), and status (`venter`, `delvis_godkjent`, `godkjent`, `avvist`,
    `trukket`).
    - Optional filters: `?status=venter` (or `delvis_godkjent`, `godkjent`,
-     `avvist`, `trukket`), `?document_kind=leverandorfaktura` (or `reise`), and
-     `?mine_only=true`.
+     `avvist`, `trukket`), `?document_kind=leverandorfaktura` (or `reise`),
+     `?mine_only=true`, plus `limit` (1 to 500, default 200) and `offset` for
+     paging.
    - When called with an API key, `can_approve` and `can_reject` are always
      `false` because approving and rejecting require a signed-in human session.
 2. `GET /api/v1/companies/{company_id}/attestering/foresporsler/{attestering_request_id}`

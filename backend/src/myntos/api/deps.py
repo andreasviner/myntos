@@ -69,6 +69,7 @@ from myntos.core.mail import Mailer, build_mailer
 from myntos.core.security import origin_allowed_for_path
 from myntos.db.session import get_session
 from myntos.domain.identity import service
+from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.agent_key_mail import integration_key_stopped_mail, key_stopped_mail
 from myntos.domain.identity.errors import (
     AgentRateLimitedError,
@@ -141,6 +142,19 @@ KEY_SEND_EXTENSION = "x-myntos-key-send"
 # request then runs with it.
 KEY_ID_PORTEN_EXTENSION = "x-myntos-key-id-porten"
 
+# Which purpose-scoped ID-porten login a ``key_send(..., id_porten=True)``
+# route requires (for example ``mva``, ``skattemelding``, ``aarsregnskap``).
+# Echoed on ``ApprovalResponse`` so ``/godkjenning/`` requests only the scopes
+# that action needs and refuses a login for an unrelated purpose.
+KEY_ID_PORTEN_PURPOSE_EXTENSION = "x-myntos-key-id-porten-purpose"
+
+# A route that exposes or syncs Open Banking / PSD2 bank details. Even when a
+# key holds ``read`` (or ``write``/``post``), calls to these routes wait on
+# /godkjenning/ until the key's person either approves the single request or
+# grants ongoing PSD2 bank access on the key (``AgentKey.psd2_read_allowed``).
+# A ``key_send(..., psd2=True)`` route still waits every time regardless.
+KEY_PSD2_EXTENSION = "x-myntos-key-psd2"
+
 # The purpose a route serves for a server's integration key (rule 15), and the
 # only thing such a key may call: a route without it is closed to every
 # integration key, whatever else it declares. ``faktura`` is the one purpose
@@ -155,47 +169,72 @@ def _for_keys(scope: AgentKeyScope) -> dict[str, Any]:
     return {KEY_SCOPE_EXTENSION: scope.value}
 
 
-def _writing(scope: AgentKeyScope, label: str, attachments: str | None) -> dict[str, Any]:
+def _writing(
+    scope: AgentKeyScope, label: str, attachments: str | None, *, psd2: bool = False
+) -> dict[str, Any]:
     extra = _for_keys(scope) | {KEY_APPROVAL_LABEL_EXTENSION: label}
     if attachments is not None:
         extra[KEY_APPROVAL_ATTACHMENTS_EXTENSION] = attachments
+    if psd2:
+        extra[KEY_PSD2_EXTENSION] = True
     return extra
 
 
-# Put on a route as ``openapi_extra=KEY_READ`` (or ``key_write(…)``,
-# ``key_post(…)``, ``KEY_PREVIEW``) and nowhere else. Which one is a decision
-# about the route, and the scopes are explained on
+# Put on a route as ``openapi_extra=KEY_READ`` (or ``key_psd2_read(…)``,
+# ``key_write(…)``, ``key_post(…)``, ``KEY_PREVIEW``) and nowhere else. Which
+# one is a decision about the route, and the scopes are explained on
 # :class:`~myntos.domain.identity.models.AgentKeyScope`: ``post`` is for
 # whatever cannot be undone.
 KEY_READ = _for_keys(AgentKeyScope.READ)
 KEY_PREVIEW = _for_keys(AgentKeyScope.WRITE) | {KEY_PREVIEW_EXTENSION: True}
 
 
-def key_write(label: str, *, attachments: str | None = None) -> dict[str, Any]:
+def key_psd2_read(label: str) -> dict[str, Any]:
+    """A read route returning Open Banking / PSD2 bank details.
+
+    Needs ``read``, and waits for approval on /godkjenning/ unless the key's
+    person has enabled ongoing PSD2 bank access on the key. ``label`` finishes
+    the sentence «Agenten vil …» in Norwegian bokmål.
+    """
+    return _for_keys(AgentKeyScope.READ) | {
+        KEY_APPROVAL_LABEL_EXTENSION: label,
+        KEY_PSD2_EXTENSION: True,
+    }
+
+
+def key_write(label: str, *, attachments: str | None = None, psd2: bool = False) -> dict[str, Any]:
     """A route that changes something that can be changed back, and what to call it.
 
     ``label`` finishes the sentence «Agenten vil …» for the person who
     approves it: «lage et utkast til faktura».
     """
-    return _writing(AgentKeyScope.WRITE, label, attachments)
+    return _writing(AgentKeyScope.WRITE, label, attachments, psd2=psd2)
 
 
-def key_post(label: str, *, attachments: str | None = None) -> dict[str, Any]:
+def key_post(label: str, *, attachments: str | None = None, psd2: bool = False) -> dict[str, Any]:
     """A route that does what cannot be undone, and what to call it: «utstede en faktura»."""
-    return _writing(AgentKeyScope.POST, label, attachments)
+    return _writing(AgentKeyScope.POST, label, attachments, psd2=psd2)
 
 
-def key_send(label: str, *, id_porten: bool = False) -> dict[str, Any]:
+def key_send(
+    label: str,
+    *,
+    id_porten: bool = False,
+    id_porten_purpose: str | None = None,
+    psd2: bool = False,
+) -> dict[str, Any]:
     """A route that sends something out of Myntos, and what to call it.
 
     «sende skattemeldingen til Skatteetaten». It needs ``post``, on the key's
     own or by asking, and always waits for the person, never runs on the
     key's own. ``id_porten`` for a send that goes with the person's ID-porten
-    login.
+    login, and ``id_porten_purpose`` for the purpose-scoped login it requires.
     """
-    extra = _writing(AgentKeyScope.POST, label, None) | {KEY_SEND_EXTENSION: True}
+    extra = _writing(AgentKeyScope.POST, label, None, psd2=psd2) | {KEY_SEND_EXTENSION: True}
     if id_porten:
         extra[KEY_ID_PORTEN_EXTENSION] = True
+    if id_porten_purpose is not None:
+        extra[KEY_ID_PORTEN_PURPOSE_EXTENSION] = id_porten_purpose
     return extra
 
 
@@ -363,6 +402,134 @@ def _is_send(route: object) -> bool:
     return extra.get(KEY_SEND_EXTENSION) is True
 
 
+def _is_psd2(route: object) -> bool:
+    extra = getattr(route, "openapi_extra", None) or {}
+    return extra.get(KEY_PSD2_EXTENSION) is True
+
+
+_TRUTHY_QUERY_VALUES = frozenset({"1", "true", "yes", "on", "t", "y"})
+
+
+async def _company_has_psd2_statements(db: AsyncSession, company_id: int) -> bool:
+    """Whether this company has bank statements synced via Open Banking / PSD2."""
+    from sqlalchemy import select
+
+    from myntos.domain.bank.models import BankStatementFile
+
+    found = await db.scalar(
+        select(BankStatementFile.id)
+        .where(
+            BankStatementFile.company_id == company_id,
+            BankStatementFile.camt_version == "ztl-v2",
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
+def _parse_int_path_param(raw_value: object) -> int | None:
+    """Parse a FastAPI integer path parameter identically to Pydantic/Starlette coercion.
+
+    FastAPI coerces ``+5`` or whitespace-padded integers via ``int(...)``; checking
+    ``.isdigit()`` alone would silently miss non-canonical integer path forms and
+    fail open on dynamic PSD2 gating.
+    """
+    if isinstance(raw_value, bool):
+        return None
+    if isinstance(raw_value, int):
+        return raw_value
+    if isinstance(raw_value, str):
+        try:
+            return int(raw_value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+async def _statement_is_psd2(db: AsyncSession, company_id: int, raw_statement_id: object) -> bool:
+    """Whether ``raw_statement_id`` belongs to this company and came from PSD2 sync."""
+    stmt_id = _parse_int_path_param(raw_statement_id)
+    if stmt_id is None:
+        return False
+    from sqlalchemy import select
+
+    from myntos.domain.bank.models import BankStatement, BankStatementFile
+
+    found = await db.scalar(
+        select(BankStatement.id)
+        .join(BankStatementFile, BankStatementFile.id == BankStatement.file_id)
+        .where(
+            BankStatement.id == stmt_id,
+            BankStatement.company_id == company_id,
+            BankStatementFile.camt_version == "ztl-v2",
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
+async def _line_is_psd2(db: AsyncSession, company_id: int, raw_line_id: object) -> bool:
+    """Whether ``raw_line_id`` belongs to a PSD2-synced statement in this company."""
+    line_id = _parse_int_path_param(raw_line_id)
+    if line_id is None:
+        return False
+    from sqlalchemy import select
+
+    from myntos.domain.bank.models import BankStatement, BankStatementFile, BankStatementLine
+
+    found = await db.scalar(
+        select(BankStatementLine.id)
+        .join(BankStatement, BankStatement.id == BankStatementLine.statement_id)
+        .join(BankStatementFile, BankStatementFile.id == BankStatement.file_id)
+        .where(
+            BankStatementLine.id == line_id,
+            BankStatementLine.company_id == company_id,
+            BankStatementFile.camt_version == "ztl-v2",
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
+async def _dynamic_psd2_label(request: Request, db: AsyncSession, company_id: int) -> str | None:
+    """Approval label when a general bank/liquidity route would expose or mutate PSD2 bank data."""
+    route = request.scope.get("route")
+    raw_path = getattr(route, "path", None)
+    if not isinstance(raw_path, str):
+        return None
+    normalized = raw_path.removeprefix("/api/v1")
+    if normalized.startswith("/companies/{company_id}/bank/linjer/{line_id}"):
+        if await _line_is_psd2(db, company_id, request.path_params.get("line_id")):
+            return "behandle banktransaksjon synkronisert fra Open Banking (PSD2)"
+        return None
+    if request.method.upper() != "GET":
+        return None
+    if normalized == "/companies/{company_id}/bank/kontoutskrifter":
+        if await _company_has_psd2_statements(db, company_id):
+            return "se kontoutskrifter synkronisert fra Open Banking (PSD2)"
+        return None
+    if normalized == "/companies/{company_id}/bank/linjer":
+        if await _company_has_psd2_statements(db, company_id):
+            return "se banktransaksjoner synkronisert fra Open Banking (PSD2)"
+        return None
+    if normalized == "/companies/{company_id}/bank/regler/forslag":
+        if await _company_has_psd2_statements(db, company_id):
+            return "se forslag basert på banktransaksjoner fra Open Banking (PSD2)"
+        return None
+    if normalized == "/companies/{company_id}/bank/kontoutskrifter/{statement_id}/fil":
+        if await _statement_is_psd2(db, company_id, request.path_params.get("statement_id")):
+            return "laste ned kontoutskrift fra Open Banking (PSD2)"
+        return None
+    if normalized in (
+        "/companies/{company_id}/likviditet",
+        "/companies/{company_id}/likviditet/csv",
+    ):
+        raw_live = (request.query_params.get("bruk_banksaldo") or "").strip().lower()
+        if raw_live in _TRUTHY_QUERY_VALUES:
+            return "se likviditetsprognose med sanntidssaldo fra banken (PSD2)"
+    return None
+
+
 def approval_label_of(route: object) -> str | None:
     """What the person is asked to approve when a key's call to ``route`` waits for them."""
     extra = getattr(route, "openapi_extra", None) or {}
@@ -423,15 +590,36 @@ async def _admit_key(request: Request, db: AsyncSession, post: Mailer, access: K
     await idempotency.claim_or_replay(
         request, actor_key=f"key:{key.id}", company_scope=key.company_id
     )
-    if _is_preview(route) or (needed in key.scope_set and not _is_send(route)):
+    is_send = _is_send(route)
+    is_psd2_route = _is_psd2(route)
+    can_read_books = has_permission(access.role, Permission.LEDGER_READ)
+    psd2_hold_needed = is_psd2_route and not key.psd2_read_allowed and can_read_books
+    dynamic_psd2_label = (
+        await _dynamic_psd2_label(request, db, key.company_id)
+        if (not is_psd2_route and not key.psd2_read_allowed and can_read_books)
+        else None
+    )
+    if (
+        not psd2_hold_needed
+        and dynamic_psd2_label is None
+        and (_is_preview(route) or (needed in key.scope_set and not is_send))
+    ):
         return
-    label = approval_label_of(route)
+    label = dynamic_psd2_label or approval_label_of(route)
     if label is None:
-        # A writing route without a label is a test failure
-        # (test_every_writing_route_says_what_it_asks), so this is the floor
+        # A writing or PSD2 route without a label is a test failure
+        # (test_every_writing_route_says_what_it_asks /
+        # test_every_psd2_route_says_what_it_asks), so this is the floor
         # under it rather than a path anybody takes.
         raise NotForAgentKeysError("denne handlingen kan ikke vente på godkjenning")
-    await approvals.hold(request, db, key, scope=needed, label=label)
+    await approvals.hold(
+        request,
+        db,
+        key,
+        scope=needed,
+        label=label,
+        is_psd2=is_psd2_route or dynamic_psd2_label is not None,
+    )
 
 
 async def _admit_integration_key(
@@ -794,6 +982,22 @@ async def get_company_context(
 
 
 CurrentCompany = Annotated[CompanyContext, Depends(get_company_context)]
+
+
+def can_see_psd2(request: Request, context: CompanyContext) -> bool:
+    """Whether the current caller may receive Open Banking / PSD2 bank details.
+
+    Humans (browser/bearer sessions) always see PSD2 data their role permits.
+    An agent key sees PSD2 data only when its person enabled ongoing PSD2 bank
+    access on the key (``psd2_read_allowed``) or when this request is the
+    replayed execution of a PSD2 approval the person just accepted.
+    """
+    if context.agent_key is None:
+        return True
+    if context.agent_key.psd2_read_allowed:
+        return True
+    replay = request.scope.get(approvals.REPLAY_SCOPE)
+    return isinstance(replay, approvals.Replay) and replay.is_psd2
 
 
 def get_document_storage() -> DocumentStorage:

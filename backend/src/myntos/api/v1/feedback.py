@@ -49,9 +49,11 @@ _FULL_PATH = f"/api/v1{PATH}"
 
 router = APIRouter(prefix=PATH, tags=["tilbakemelding"])
 
-# A reference is 20 characters; anything much longer is not one, and is
-# refused before it is hashed and looked for.
-Reference = Annotated[str, Path(min_length=8, max_length=64)]
+# A reference is 20 characters; lengths outside [8, 64] are refused as 404
+# feedback_not_found in domain/feedback/service.py rather than FastAPI 422 so
+# truncated/corrupted #ref= URLs show a clean localized message without logging
+# an ERROR on /drift/.
+Reference = Annotated[str, Path(max_length=256)]
 
 
 class _NotTheFeedbackRoutes(logging.Filter):
@@ -149,6 +151,7 @@ class FeedbackItem(BaseModel):
     reply: str | None
     created_at: datetime
     changed_at: datetime | None
+    resolved_at: datetime | None
 
 
 def _status_url(reference: str) -> str:
@@ -169,6 +172,7 @@ def _as_item(item: Feedback) -> FeedbackItem:
         reply=item.reply,
         created_at=as_utc(item.created_at),
         changed_at=as_utc(item.changed_at) if item.changed_at else None,
+        resolved_at=as_utc(item.resolved_at) if item.resolved_at else None,
     )
 
 
@@ -265,7 +269,7 @@ async def get_feedback(reference: Reference, db: DbSession) -> FeedbackItem:
     The reference is the only key, so this answers whoever holds it, with the
     text as it was sent. Poll it now and then, not in a loop: the operator
     reads feedback by hand. ``changed_at`` moves when the status or reply
-    changes.
+    changes; ``resolved_at`` records when the item was marked ``done``.
 
     Refusals: 404 ``feedback_not_found`` for a reference that was never given
     out, one that was withdrawn, and one whose item was deleted after it was

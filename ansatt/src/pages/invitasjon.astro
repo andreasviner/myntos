@@ -126,7 +126,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       ? `${lookup.inviter_name} har invitert deg til ${lookup.company_name}.`
       : `Du er invitert til ${lookup.company_name}.`;
     $('inv-company').textContent = lookup.company_name;
-    $('inv-role').textContent = ROLE_LABELS[lookup.role] ?? lookup.role;
+    $('inv-role').textContent = Object.hasOwn(ROLE_LABELS, lookup.role) ? ROLE_LABELS[lookup.role] : lookup.role;
     $('inv-email').textContent = lookup.email;
     $('inv-expires').textContent = fmtDateNo(lookup.expires_at);
     if (lookup.full_name) $<HTMLInputElement>('su-name').value = lookup.full_name;
@@ -211,6 +211,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
             full_name: fullName,
             password: $<HTMLInputElement>('su-password').value,
             organization_name: fullName,
+            invitation_token: token,
           });
           await api.acceptInvitation(token);
           try {

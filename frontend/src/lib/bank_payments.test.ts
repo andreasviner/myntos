@@ -4,12 +4,18 @@ import {
   SUPPORTED_PAYMENT_CURRENCIES,
   batchKindLabel,
   batchStatusBadge,
+  canDownloadPaymentProofPdf,
   canExportPain001,
   canUploadPain002,
   consentStatusBadge,
   countRenewableConsents,
   evaluateBatchApproval,
+  formatAutoSettledSentence,
   formatCountdownMmSs,
+  formatSingleAccountSyncSummary,
+  formatSyncAllSummary,
+  getBankUserIdGuide,
+  hasSyncablePsd2Account,
   isPsd2Approvable,
   isPsd2Cancellable,
   isValidBic,
@@ -17,6 +23,8 @@ import {
   isValidKid,
   isValidNorwegianAccount,
   itemKindLabel,
+  needsInitialConsentSync,
+  normaliseAndValidateBankUserId,
   ocrFormatLabel,
   ocrMatchBadge,
   onboardingStatusBadge,
@@ -168,6 +176,7 @@ describe('PSD2 ZTL V2 status badges, FX countdowns, and action gates', () => {
       tone: 'warn',
     });
     expect(onboardingStatusBadge('Rejected')).toEqual({ label: 'Avvist / avbrutt', tone: 'error' });
+    expect(onboardingStatusBadge('Cancelled')).toEqual({ label: 'Avsluttet', tone: 'neutral' });
 
     expect(psd2PaymentStatusBadge('Unsigned')).toEqual({
       label: 'Klar for godkjenning',
@@ -219,5 +228,175 @@ describe('PSD2 ZTL V2 status badges, FX countdowns, and action gates', () => {
     expect(isPsd2Cancellable('Completed')).toBe(false);
     expect(isPsd2Cancellable('Cancelled')).toBe(false);
     expect(isPsd2Cancellable('Rejected')).toBe(false);
+  });
+
+  it('allows payment proof PDF download only for cross-border FX payments in progress or completed', () => {
+    expect(
+      canDownloadPaymentProofPdf({
+        kind: 'cross_border',
+        external_payment_id: 'fx-1',
+        status: 'InProgress',
+      }),
+    ).toBe(true);
+    expect(
+      canDownloadPaymentProofPdf({
+        kind: 'cross_border',
+        external_payment_id: 'fx-1',
+        status: 'Completed',
+      }),
+    ).toBe(true);
+    expect(
+      canDownloadPaymentProofPdf({
+        kind: 'cross_border',
+        external_payment_id: 'fx-1',
+        status: 'Unsigned',
+      }),
+    ).toBe(false);
+    expect(
+      canDownloadPaymentProofPdf({
+        kind: 'cross_border',
+        external_payment_id: null,
+        status: 'Completed',
+      }),
+    ).toBe(false);
+    expect(
+      canDownloadPaymentProofPdf({
+        kind: 'domestic',
+        external_payment_id: 'pay-1',
+        status: 'Completed',
+      }),
+    ).toBe(false);
+  });
+
+  it('returns tailored userId guidance and validates DNB Bedrift format upfront', () => {
+    const dnbBiz = getBankUserIdGuide({ bic: 'DNBANOKK', platform: 'DNB', usage: 'BUSINESS' });
+    expect(dnbBiz.dnbBusinessFormatRequired).toBe(true);
+    expect(dnbBiz.placeholder).toContain('TB12345');
+    expect(dnbBiz.steps.length).toBeGreaterThanOrEqual(2);
+
+    const dnbPriv = getBankUserIdGuide({ bic: 'DNBANOKK', platform: 'DNB', usage: 'PRIVATE' });
+    expect(dnbPriv.dnbBusinessFormatRequired).toBe(false);
+    expect(dnbPriv.label).toContain('Fødselsnummer');
+
+    const danskeDist = getBankUserIdGuide({ bic: 'DABANO22', branch: 'DISTRICT' });
+    expect(danskeDist.title).toContain('District');
+
+    const evry = getBankUserIdGuide({ bic: 'SGFSNO21', platform: 'EVRY', country: 'NO' });
+    expect(evry.label).toContain('Fødselsnummer');
+
+    expect(
+      normaliseAndValidateBankUserId({
+        rawValue: '010190 12345',
+        bic: 'DNBANOKK',
+        usage: 'BUSINESS',
+      }).error,
+    ).toContain('7-tegns bruker-ID');
+
+    expect(
+      normaliseAndValidateBankUserId({
+        rawValue: 'tb 12345',
+        bic: 'DNBANOKK',
+        usage: 'BUSINESS',
+      }),
+    ).toEqual({ value: 'TB12345', error: null });
+
+    expect(
+      normaliseAndValidateBankUserId({
+        rawValue: '010190 12345',
+        bic: 'SGFSNO21',
+        platform: 'EVRY',
+        usage: 'BUSINESS',
+      }),
+    ).toEqual({ value: '01019012345', error: null });
+  });
+
+  it('detects syncable PSD2 accounts and when initial consent sync is needed', () => {
+    expect(hasSyncablePsd2Account(null)).toBe(false);
+    expect(
+      hasSyncablePsd2Account({
+        configured: false,
+        active_consents_count: 1,
+        connected_accounts: [
+          { company_bank_account_id: 4, consent_status: 'aktiv' } as never,
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      hasSyncablePsd2Account({
+        configured: true,
+        active_consents_count: 1,
+        connected_accounts: [
+          { company_bank_account_id: null, consent_status: 'aktiv' } as never,
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      hasSyncablePsd2Account({
+        configured: true,
+        active_consents_count: 1,
+        connected_accounts: [
+          { company_bank_account_id: 4, consent_status: 'aktiv' } as never,
+        ],
+      }),
+    ).toBe(true);
+
+    expect(
+      needsInitialConsentSync([{ company_bank_account_id: null, last_synced_at: null }]),
+    ).toBe(false);
+    expect(
+      needsInitialConsentSync([
+        { company_bank_account_id: 4, last_synced_at: '2026-12-13T04:00:00Z' },
+      ]),
+    ).toBe(false);
+    expect(
+      needsInitialConsentSync([{ company_bank_account_id: 4, last_synced_at: null }]),
+    ).toBe(true);
+  });
+
+  it('formats AIS sync and auto-settled KID invoice summaries cleanly', () => {
+    expect(formatAutoSettledSentence(0, 0)).toBe('');
+    expect(formatAutoSettledSentence(1, 0)).toBe(
+      '1 faktura ble automatisk merket som betalt (KID og beløp).',
+    );
+    expect(formatAutoSettledSentence(2, 0)).toBe(
+      '2 fakturaer ble automatisk merket som betalt (KID og beløp).',
+    );
+    expect(formatAutoSettledSentence(0, 1)).toBe(
+      '1 leverandørfaktura ble automatisk merket som betalt (KID og beløp).',
+    );
+    expect(formatAutoSettledSentence(1, 2)).toBe(
+      '1 faktura og 2 leverandørfakturaer ble automatisk merket som betalt (KID og beløp).',
+    );
+
+    const summary = formatSyncAllSummary(
+      {
+        accounts_synced: 1,
+        accounts_skipped: 0,
+        accounts_failed: 0,
+        total_lines_new: 3,
+        total_lines_known: 5,
+        kid_invoice_matches_count: 2,
+        auto_settled_invoices_count: 1,
+        auto_settled_supplier_invoices_count: 0,
+      },
+      { prefix: 'Tilbake fra banken.', includeKnown: true },
+    );
+    expect(summary).toContain('Tilbake fra banken.');
+    expect(summary).toContain('Synkroniserte 1 konto: 3 nye bevegelser (5 fantes fra før).');
+    expect(summary).toContain('1 faktura ble automatisk merket som betalt (KID og beløp).');
+    expect(summary).toContain('1 KID-treff krever gjennomgang under Bankavstemming.');
+    expect(summary).not.toContain('—');
+
+    const single = formatSingleAccountSyncSummary({
+      from_date: '2026-12-01',
+      to_date: '2026-12-13',
+      lines_new: 1,
+      lines_known: 2,
+      skipped_unbooked: 1,
+      auto_settled_invoices_count: 1,
+      auto_settled_supplier_invoices_count: 0,
+    });
+    expect(single).toContain('Synkronisert (2026-12-01–2026-12-13): 1 ny bevegelse');
+    expect(single).toContain('1 faktura ble automatisk merket som betalt (KID og beløp).');
   });
 });

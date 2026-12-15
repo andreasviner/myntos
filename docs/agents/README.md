@@ -80,6 +80,7 @@ search this folder for the old label.
 | `myntos-konsern` | Multi-company group consolidation (`konsern`), intercompany eliminations, interim balance sheets (`mellombalanse`), RF-1321 foreign-company schedules, and advanced AS/DA-ANS tax schedules |
 | `myntos-forening` | Associations and foundations (`forening`): member register, batch membership fee invoicing, § 6-50 gift reporting (CSV/XML), and MVA-kompensasjon |
 | `myntos-avtaler` | Contracts, commercial/property leases with KPI adjustments & batch invoicing, and signed HMS/audit checklists |
+| `myntos-dokumentarkiv` | Company document archive (`dokumentarkiv`): loan agreements, contracts, leases and other supporting papers filed under customers/suppliers, loans or contracts |
 | `myntos-klima` | Climate accounting (`klimaregnskap` / ESG): spend-based Scope 1/2/3 CO2e emissions, activity overrides, PDF/CSV reports |
 | `myntos-faktura` | Sales invoices, full and partial credit notes, line and document discounts, English PDFs, company logo, recurring invoice templates, and sending as EHF over Peppol |
 | `myntos-utsendelse` | Customer invoice/quote share links with read receipts, EEA outbound document email, pakkseddel PDFs, invoice attachments, customer groups, batch draft mass invoicing, auto-purring plans, and inkasso export |
@@ -256,7 +257,7 @@ features in the order a person does.
 | Area folder | Pages it explains | Matching skill |
 | --- | --- | --- |
 | `getting-started` | `/registrer/`, `/logg-inn/`, `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/`, `/fullfor-registrering/`, `/invitasjon/`, `/nytt-selskap/`, `/kom-i-gang/`, `/selvhosting/` | – |
-| `overview` | `/`, `/frister/`, `/meldinger/`, `/kontohjelp/`, `/forening/`, `/avtaler/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger`, `myntos-kontohjelp`, `myntos-forening`, `myntos-avtaler` |
+| `overview` | `/`, `/frister/`, `/meldinger/`, `/kontohjelp/`, `/forening/`, `/avtaler/`, `/dokumentarkiv/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger`, `myntos-kontohjelp`, `myntos-forening`, `myntos-avtaler`, `myntos-dokumentarkiv` |
 | `payments` | `/kontantstrom/`, `/oppgjor/`, `/firmakort/` | `myntos-kontantstrom`, `myntos-oppgjor`, `myntos-firmakort` |
 | `travel` | `/reise/` | `myntos-reise` |
 | `vouchers` | `/bilag/` | `myntos-bilag` |
@@ -264,7 +265,7 @@ features in the order a person does.
 | `analysis` | `/analyse/` | `myntos-analyse` |
 | `invoices` | `/faktura/`, `/massefakturering/`, `/vis-dokument/`, `/produkter/`, `/lager/`, `/tilbud/`, `/timer/`, `/innkommende/`, `/autopost/`, `/leverandorfaktura/`, `/attestering/` | `myntos-faktura`, `myntos-utsendelse`, `myntos-produkter`, `myntos-lager`, `myntos-tilbud`, `myntos-timer`, `myntos-innkommende-efaktura`, `myntos-autopost`, `myntos-leverandorfaktura`, `myntos-attestering` |
 | `customers-and-suppliers` | `/parter/`, `/crm/` | `myntos-parter`, `myntos-crm` |
-| `bank` | `/bank/`, `/betalinger/` | `myntos-bank`, `myntos-betalinger` |
+| `bank` | `/bank/`, `/betalinger/`, `/kid-og-ocr/` | `myntos-bank`, `myntos-betalinger` |
 | `vat` | `/mva/`, `/mva-justeringer/`, `/toll-og-mva/` | `myntos-mva`, `myntos-mva-justering`, `myntos-utvidet` |
 | `opening-balance-and-year-end` | `/inngaende-balanse/`, `/tidligere-program/`, `/manuelt-bilag/`, `/periodisering/`, `/laan/`, `/anlegg/`, `/arsavslutning/`, `/avvikling/`, `/avstemming/`, `/perioder/` | `myntos-inngaende-balanse`, `myntos-tidligere-program`, `myntos-manuelt-bilag`, `myntos-periodisering`, `myntos-laan`, `myntos-anlegg`, `myntos-arsavslutning`, `myntos-utvidet`, `myntos-avstemming`, `myntos-perioder` |
 | `tax-return` | `/skattemelding/` | `myntos-skattemelding` |

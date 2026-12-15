@@ -11,7 +11,7 @@ Four Norwegian accounting rules you must not get wrong here:
 
 - **Only store the last four digits (`last_four`).** Never store or repeat full card numbers (PAN) or CVC/CVV codes.
 - **Matching vs. booking.** Matching a card transaction (`POST .../match`) links it to an already-posted voucher (`matched_transaction_pk`) without creating a new GL entry. 1-click booking (`POST .../bokfor`) posts a new immutable voucher in journal `KORT` (Debit expense + input/reverse-charge VAT / Credit `2385` for charges; mirrored for negative refunds). Undoing a directly booked card voucher requires a formal reversal (`POST .../reverser`) with a written reason of at least 10 characters (bokføringsforskriften § 5-12).
-- **VAT rules on card purchases.** Only use domestic input VAT codes (`1`, `11`, `12`, `13`) or reverse-charge foreign service codes (`86`-`89`, `81`-`85`) when the company is MVA-registered on the posting date and has a valid underlying receipt/invoice. For foreign travel/hotel/meal receipts or non-VAT-registered companies, use `tax_code: "0"`.
+- **VAT rules on card purchases.** Only use domestic input VAT codes (`1`, `11`, `12`, `13`) or reverse-charge foreign service codes (`86`, `88`, `81`-`85`) when the company is MVA-registered on the posting date and has a valid underlying receipt/invoice. Non-VAT-registered companies with an organisation number may use reverse-charge codes `87`/`89` where applicable under mval. § 3-30; for foreign travel/hotel/meal receipts or standard non-VAT purchases, use `tax_code: "0"`.
 - **Monthly settlement (`oppgjor`) is VAT-free.** When the company pays the monthly credit card bill from the bank, post Debit `2385 Kredittkortgjeld` / Credit `1920 Bankinnskudd` (no VAT). Do not book the card bill payment as a new expense, or every purchase will be double-counted.
 
 Always send monetary amounts as **decimal strings** (`"12450.00"`), never floats.
@@ -39,7 +39,7 @@ You have an access token and the `company_id` ([myntos-connect](https://myntos.n
 
 ### 1. Inspect KPIs, missing receipts, and registered cards
 
-- `GET /api/v1/companies/{company_id}/firmakort/sammendrag`: company-wide corporate card KPIs, live general ledger credit-minus-debit balances per liability account (`2385`), and per-cardholder counts and amounts for unreconciled transactions and missing receipts (`cardholders`).
+- `GET /api/v1/companies/{company_id}/firmakort/sammendrag`: company-wide corporate card KPIs, live general ledger credit-minus-debit balances per liability account (always including `2385` even before any corporate cards are registered), and per-cardholder counts and amounts for unreconciled transactions and missing receipts (`cardholders`).
 - `GET /api/v1/companies/{company_id}/firmakort/kort`: lists all corporate cards with open counts, missing-receipt totals, and current GL liability balance. Pass `?kun_aktive=true` to list only active cards.
 
 ### 2. Register, update, or remove a corporate card

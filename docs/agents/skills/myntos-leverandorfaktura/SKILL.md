@@ -80,7 +80,9 @@ All paths are on `https://api.myntos.no`.
    - Filter with `?status=ubetalt` (open: unpaid, partially paid and overdue),
      `?status=forfalt` (overdue open), `?status=betalt` (settled),
      `?status=delvis_betalt`, `?status=reversert`, or `?status=alle` (default).
-   - Optionally narrow to one supplier with `&party_id=<id>`.
+   - Optionally narrow by `&party_id=<id>`, `&fra=YYYY-MM-DD`,
+     `&til=YYYY-MM-DD`, and `&sok=<text>` (invoice number, supplier name,
+     description, or KID).
 2. `GET /api/v1/companies/{company_id}/leverandorfakturaer/{supplier_invoice_id}`
    returns one supplier invoice with its posted cost `lines`, `attachments`,
    derived `payment_state`, `paid_amount`, `outstanding`, and standing
@@ -107,7 +109,8 @@ All paths are on `https://api.myntos.no`.
    `GET /api/v1/companies/{company_id}/cashflow/types`
    ([myntos-kontantstrom](https://myntos.no/llms/skills/myntos-kontantstrom.md)).
    Note: foreign supplier invoices without Norwegian VAT normally use
-   `tax_code: "0"` (or reverse-charge service codes where applicable).
+   `tax_code: "0"` or reverse-charge service codes (`86`/`88` when
+   VAT-registered; `87`/`89` when not VAT-registered under mval. § 3-30).
 3. If `currency` is not `"NOK"`, preview the exchange rate via
    `GET /api/v1/companies/{company_id}/leverandorfaktura/valutakurs` (or confirm
    an explicit rate from the person). Show the person the supplier, invoice

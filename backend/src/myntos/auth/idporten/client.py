@@ -49,9 +49,10 @@ import hmac
 import logging
 import secrets
 import uuid
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 
 import httpx
@@ -83,6 +84,63 @@ _CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer
 # they are ordered from Skatteetaten one at a time and inert until granted.
 _BASE_SCOPE = "openid"
 
+IdPortenPurpose = Literal[
+    "identitet",
+    "bekreft",
+    "klienter",
+    "mva",
+    "skattemelding",
+    "aarsregnskap",
+]
+
+# Stable presentation order for ``GET /skatt/status`` ``purposes``.
+IDPORTEN_PURPOSES: tuple[IdPortenPurpose, ...] = (
+    "identitet",
+    "bekreft",
+    "klienter",
+    "mva",
+    "skattemelding",
+    "aarsregnskap",
+)
+
+# Each purpose maps to ``(required_scopes, optional_scopes)``. Asking ID-porten
+# only for the scopes the current task needs keeps BankID consent screens clear
+# (confirming a company never asks to read or write tax filings) and ensures an
+# identity or confirmation login can never be reused to submit to Skatteetaten.
+_PURPOSE_SCOPES: dict[IdPortenPurpose, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "identitet": (("openid",), ("profile",)),
+    "bekreft": (
+        ("openid", "altinn:accessmanagement/authorizedparties"),
+        ("profile",),
+    ),
+    "klienter": (
+        ("openid", "altinn:clientdelegations/myclients.read"),
+        ("profile", "altinn:accessmanagement/authorizedparties"),
+    ),
+    "mva": (
+        (
+            "openid",
+            "skatteetaten:mvameldingvalidering",
+            "altinn:instances.read",
+            "altinn:instances.write",
+        ),
+        ("profile",),
+    ),
+    "skattemelding": (
+        (
+            "openid",
+            "skatteetaten:formueinntekt/skattemelding",
+            "altinn:instances.read",
+            "altinn:instances.write",
+        ),
+        ("profile",),
+    ),
+    "aarsregnskap": (
+        ("openid", "altinn:instances.read", "altinn:instances.write"),
+        ("profile",),
+    ),
+}
+
 
 def _client() -> httpx.AsyncClient:
     """The HTTP client one request runs on.
@@ -99,6 +157,14 @@ class IdPortenError(Exception):
 
 class IdPortenNotConfiguredError(IdPortenError):
     """ID-porten was used in a deployment that has not been set up for it."""
+
+
+class IdPortenScopeNotConfiguredError(IdPortenError):
+    """A requested purpose needs an ID-porten scope missing from ``IDPORTEN_SCOPES``.
+
+    Raised before redirecting to Digdir so a missing client registration fails
+    fast instead of bouncing the user back from ID-porten with ``invalid_scope``.
+    """
 
 
 @dataclass(frozen=True)
@@ -147,6 +213,10 @@ class GovernmentLogin:
     # and the name is only ever used to recognise the same person in
     # Enhetsregisteret.
     name: str | None = None
+    # Space-separated scopes returned by ID-porten's token response, if sent.
+    # Recorded on ``GovernmentLoginAttempt.granted_scope`` so downstream routes
+    # only accept tokens that actually hold the scopes their purpose requires.
+    scope: str | None = None
 
     def is_usable(self, *, at: datetime | None = None) -> bool:
         return (at or utc_now()) < self.expires_at
@@ -209,6 +279,7 @@ class IdPortenClient:
         code_challenge: str,
         login_hint: str | None = None,
         ui_locales: str = "nb",
+        scope: str | None = None,
     ) -> str:
         """The URL to send the browser to.
 
@@ -220,13 +291,17 @@ class IdPortenClient:
         environment (:mod:`myntos.auth.idporten.testid`), which is also where the
         guards against using it anywhere else live. A real login never sets it:
         which person is signing in is theirs to decide, not ours to hint at.
+
+        ``scope`` narrows the authorization request to a single purpose's scopes
+        (see :func:`resolve_scope_for_purpose`); omitted, falls back to the
+        client's full configured scope string.
         """
         metadata = await self._get_metadata()
         query = {
             "client_id": self._client_id,
             "response_type": "code",
             "redirect_uri": self._redirect_uri,
-            "scope": self._scope,
+            "scope": scope if scope is not None else self._scope,
             "state": state,
             "nonce": nonce,
             "code_challenge": code_challenge,
@@ -301,6 +376,11 @@ class IdPortenClient:
         except (TypeError, ValueError):
             lifetime = timedelta(0)
 
+        raw_scope = payload.get("scope")
+        granted_scope = (
+            raw_scope.strip() if isinstance(raw_scope, str) and raw_scope.strip() else None
+        )
+
         return GovernmentLogin(
             access_token=access_token,
             expires_at=utc_now() + lifetime,
@@ -309,6 +389,7 @@ class IdPortenClient:
             subject=str(claims["sub"]),
             refresh_token=refresh_token if isinstance(refresh_token, str) else None,
             name=_name_from(claims),
+            scope=granted_scope,
         )
 
     def _client_authentication(self, *, issuer: str) -> dict[str, str]:
@@ -529,6 +610,60 @@ def configured_scope(settings: Settings | None = None) -> str:
     settings = settings or get_settings()
     scopes = [_BASE_SCOPE, *settings.idporten_scopes.split()]
     return " ".join(dict.fromkeys(scopes))
+
+
+def required_scopes_for(purpose: IdPortenPurpose) -> frozenset[str]:
+    """The scopes an ID-porten token must carry to satisfy ``purpose``."""
+    return frozenset(_PURPOSE_SCOPES[purpose][0])
+
+
+def resolve_scope_for_purpose(
+    purpose: IdPortenPurpose | None,
+    settings: Settings | None = None,
+) -> str:
+    """Resolve the minimal ID-porten ``scope`` string for ``purpose``.
+
+    When ``purpose`` is ``None`` (legacy callers and older mobile binaries),
+    returns :func:`configured_scope` unchanged. When ``purpose`` is specified
+    and ``IDPORTEN_SCOPES`` is configured, refuses early with
+    :class:`IdPortenScopeNotConfiguredError` if any required scope other than
+    ``openid`` is missing from the deployment's configuration, and includes
+    optional scopes (such as ``profile``) only when configured.
+    """
+    settings = settings or get_settings()
+    if purpose is None:
+        return configured_scope(settings)
+    required, optional = _PURPOSE_SCOPES[purpose]
+    configured = set(settings.idporten_scopes.split())
+    if configured:
+        missing = [scope for scope in required if scope != _BASE_SCOPE and scope not in configured]
+        if missing:
+            raise IdPortenScopeNotConfiguredError(
+                f"ID-porten scope(s) not configured for purpose '{purpose}': {', '.join(missing)}"
+            )
+    scopes = [_BASE_SCOPE, *required, *(opt for opt in optional if opt in configured)]
+    return " ".join(dict.fromkeys(scopes))
+
+
+def satisfied_purposes(
+    granted_scopes: AbstractSet[str] | None,
+    *,
+    configured_scopes: AbstractSet[str] | None = None,
+) -> list[str]:
+    """Ordered list of purposes satisfied by a token's ``granted_scopes``.
+
+    Legacy rows recorded before purpose-scoped logins have
+    ``granted_scopes=None``; they were issued with the deployment's full
+    configured scope set, so they satisfy every purpose whose required scopes
+    are in ``configured_scopes`` (or every purpose when ``configured_scopes``
+    is empty, such as minimal unit-test fixtures).
+    """
+    if granted_scopes is None:
+        if configured_scopes:
+            effective = set(configured_scopes) | {_BASE_SCOPE}
+            return [p for p in IDPORTEN_PURPOSES if required_scopes_for(p) <= effective]
+        return list(IDPORTEN_PURPOSES)
+    return [p for p in IDPORTEN_PURPOSES if required_scopes_for(p) <= granted_scopes]
 
 
 # One client per process: it caches the discovery document and the key set, and

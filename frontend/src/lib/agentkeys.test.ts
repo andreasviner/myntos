@@ -10,10 +10,12 @@ import { describe, expect, it } from 'vitest';
 
 import type { AgentKey } from './api';
 import {
+  isAgentInviteWarningHidden,
   isLive,
   llmsUrl,
   modeOf,
   pasteText,
+  rememberAgentInviteWarningHidden,
   rightsLabel,
   scopesFor,
   settleModes,
@@ -113,5 +115,18 @@ describe('stateLabel', () => {
     expect(isLive(key({ state: 'active' }))).toBe(true);
     expect(isLive(key({ state: 'expired' }))).toBe(false);
     expect(isLive(key({ state: 'stopped' }))).toBe(false);
+  });
+});
+
+describe('isAgentInviteWarningHidden', () => {
+  it('defaults to false and honours the server account preference', () => {
+    expect(isAgentInviteWarningHidden(null)).toBe(false);
+    expect(isAgentInviteWarningHidden({ id: 7, hide_agent_invite_warning: false })).toBe(false);
+    expect(isAgentInviteWarningHidden({ id: 7, hide_agent_invite_warning: true })).toBe(true);
+  });
+
+  it('falls back safely when localStorage is unavailable', () => {
+    expect(() => rememberAgentInviteWarningHidden(99)).not.toThrow();
+    expect(isAgentInviteWarningHidden({ id: 99, hide_agent_invite_warning: false })).toBe(false);
   });
 });

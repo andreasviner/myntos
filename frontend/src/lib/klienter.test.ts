@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ClientOverviewRow } from './api';
 import {
+  clientPsd2Badges,
   filterClients,
   formatDelegatedAccess,
   formatOpenItems,
@@ -200,5 +201,32 @@ describe('summarizeClients and formatting helpers', () => {
     expect(newCompanyUrlFor('999 888 777', 'Klient AS')).toBe(
       '/nytt-selskap/?orgnr=999888777&navn=Klient+AS',
     );
+  });
+
+  it('builds calm PSD2 badges for connected accounts, consent warnings, and pending BankID payments', () => {
+    expect(clientPsd2Badges({})).toEqual([]);
+    expect(
+      clientPsd2Badges({
+        psd2_connected_accounts: 2,
+        psd2_consent_status: 'utlop_snart',
+        psd2_consent_expires_at: '2026-12-20T00:00:00+00:00',
+        psd2_pending_payments_count: 1,
+      }),
+    ).toEqual([
+      { label: '2 bankkontoer (PSD2)', tone: 'ok' },
+      { label: 'Banksamtykke utløper snart', tone: 'varsel' },
+      { label: '1 betaling venter på BankID', tone: 'varsel' },
+    ]);
+    expect(
+      clientPsd2Badges({
+        psd2_connected_accounts: 1,
+        psd2_consent_status: 'utlopt',
+        psd2_pending_payments_count: 3,
+      }),
+    ).toEqual([
+      { label: '1 bankkonto (PSD2)', tone: 'ok' },
+      { label: 'Banksamtykke utløpt', tone: 'fare' },
+      { label: '3 betalinger venter på BankID', tone: 'varsel' },
+    ]);
   });
 });

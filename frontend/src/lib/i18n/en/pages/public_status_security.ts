@@ -54,7 +54,7 @@ const EXACT: Record<string, string> = {
   'Aktiv kryptering i produksjon': 'Active production encryption',
   'Bekreftes direkte mot tjenesten (kun ja/nei-flagg, aldri nøkler eller kundedata).':
     'Verified live against the service (boolean flags only, never keys or customer data).',
-  'Kryptert overføring (TLS)': 'Encrypted transport (TLS)',
+  'Kryptert overføring (TLS 1.3 + PQC)': 'Encrypted transport (TLS 1.3 + PQC)',
   Aktiv: 'Active',
   'Bilag og vedlegg (AES-256-GCM)': 'Receipts & attachments (AES-256-GCM)',
   'Sjekker …': 'Checking …',
@@ -104,9 +104,10 @@ const EXACT: Record<string, string> = {
   'Misbruk av 2FA-hemmeligheter, signering eller tilgang til offentlige innleveringer':
     'Abuse of 2FA seeds, webhook signatures, or government filing sessions',
   'Trafikk i nettverket': 'Network traffic',
-  'TLS 1.3 (HTTPS) med HSTS og strenge sikkerhetsheadere på både frontend og API':
-    'TLS 1.3 (HTTPS) with HSTS and strict security headers across frontend and API',
-  'Avlytting og manipulering under overføring': 'Eavesdropping and tampering in transit',
+  'TLS 1.3 (HTTPS) med hybrid kvantesikker nøkkelutveksling (PQC, X25519MLKEM768), HSTS og strenge sikkerhetsheadere på både frontend og API':
+    'TLS 1.3 (HTTPS) with hybrid post-quantum key exchange (PQC, X25519MLKEM768), HSTS, and strict security headers across frontend and API',
+  'Avlytting, manipulering og «lagre nå, dekrypter senere»-angrep under overføring':
+    'Eavesdropping, tampering, and harvest-now, decrypt-later attacks in transit',
   'Hva kryptering beskytter mot, og hvor grensen går':
     'What encryption protects against, and where the boundary lies',
   'Beskyttet ved lagrings- og databasebrudd:': 'Protected in storage and database breaches:',
@@ -125,8 +126,8 @@ const EXACT: Record<string, string> = {
   Merknad: 'Notes',
   'Myntos API-server': 'Myntos API server',
   'Sandefjord, Norge (Gigahost AS)': 'Sandefjord, Norway (Gigahost AS)',
-  'Norskeid infrastruktur, direkte TLS uten mellomproxy for API-trafikk':
-    'Norwegian-owned infrastructure, direct TLS without an intermediary proxy for API traffic',
+  'Norskeid infrastruktur, direkte TLS 1.3 med PQC (X25519MLKEM768) uten mellomproxy for API-trafikk':
+    'Norwegian-owned infrastructure, direct TLS 1.3 with PQC (X25519MLKEM768) without an intermediary proxy for API traffic',
   'Database (PostgreSQL)': 'Database (PostgreSQL)',
   'Frankfurt, Tyskland (EØS)': 'Frankfurt, Germany (EEA)',
   'Kryptert lagring med løpende gjenopprettingspunkt (PITR)':

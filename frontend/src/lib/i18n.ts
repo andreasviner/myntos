@@ -87,26 +87,29 @@ export function storedLanguage(): AppLanguage | null {
 }
 
 /**
- * Append `Accept-Language: en` only when English is active.
+ * Attach `Accept-Language` matching the active UI language (`nb` or `en`).
  *
- * `Accept-Language` is a CORS-safelisted header (Fetch spec), so adding it never
- * triggers extra preflight OPTIONS requests, and leaving headers untouched in
- * Norwegian preserves exact existing request shapes and unit tests.
+ * Sending `Accept-Language: nb` explicitly when Norwegian is active is
+ * load-bearing: without it, browsers automatically attach the OS/browser
+ * locale (commonly `en-US` on Norwegian machines), which caused the backend
+ * to answer Norwegian UI pages with English API error messages and responses.
+ * Both `nb` and `en` are CORS-safelisted values (Fetch spec), so setting the
+ * header never triggers extra preflight OPTIONS requests.
  */
-export function applyLanguageHeader(headers?: HeadersInit): HeadersInit | undefined {
-  if (!isEnglish()) return headers;
-  if (headers === undefined) return { 'Accept-Language': 'en' };
-  if (headers instanceof Headers) {
+export function applyLanguageHeader(headers?: HeadersInit): HeadersInit {
+  const lang = currentLanguage();
+  if (headers === undefined) return { 'Accept-Language': lang };
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
     const next = new Headers(headers);
-    if (!next.has('Accept-Language')) next.set('Accept-Language', 'en');
+    if (!next.has('Accept-Language')) next.set('Accept-Language', lang);
     return next;
   }
   if (Array.isArray(headers)) {
     const has = headers.some(([k]) => k.toLowerCase() === 'accept-language');
-    return has ? headers : [...headers, ['Accept-Language', 'en']];
+    return has ? headers : [...headers, ['Accept-Language', lang]];
   }
   const has = Object.keys(headers).some((k) => k.toLowerCase() === 'accept-language');
-  return has ? headers : { ...headers, 'Accept-Language': 'en' };
+  return has ? headers : { ...headers, 'Accept-Language': lang };
 }
 
 /** Collapse internal runs of whitespace (matches Astro's lossless `compressHTML: true`). */
@@ -122,7 +125,10 @@ function lookupExact(dict: Readonly<Record<string, string>>, key: string): strin
  * Translate a single Norwegian string using the active English bundle (or a custom bundle).
  * Preserves leading and trailing whitespace so inline links and `<strong>` spacing stay exact.
  */
-export function translateText(raw: string, bundle: TranslationBundle | null = activeBundle): string {
+export function translateText(
+  raw: string,
+  bundle: TranslationBundle | null = isEnglish() ? activeBundle : null,
+): string {
   if (!bundle || raw === '') return raw;
   const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(raw);
   if (match === null) return raw;
@@ -427,6 +433,11 @@ function updateDocumentTitle(lang: AppLanguage, bundle: TranslationBundle | null
   }
 }
 
+const API_LANG_LINK_SELECTOR =
+  'a[href*="/api/v1/auth/"], a[href*="/api/v1/skatt/idporten/start"], a[href*="/lonn/kjoring"]';
+const API_LANG_LINK_PATH =
+  /(?:\/api\/v1\/auth\/[^/]+\/start|\/api\/v1\/skatt\/idporten\/start|\/lonn\/kjoring(?:er)?\/.+\/pdf)$/;
+
 function updateLanguageSwitchers(lang: AppLanguage): void {
   if (typeof document === 'undefined') return;
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-lang-toggle]')) {
@@ -456,6 +467,26 @@ function updateLanguageSwitchers(lang: AppLanguage): void {
       link.href = url.toString();
     } catch {
       // Ignore relative or malformed URLs
+    }
+  }
+  // Keep direct API navigation links (OAuth/BankID, ID-porten, payslip PDFs)
+  // carrying an explicit `lang=nb` or `lang=en` when toggled without reloading.
+  for (const link of document.querySelectorAll<HTMLAnchorElement>(API_LANG_LINK_SELECTOR)) {
+    try {
+      const attrHref = typeof link.getAttribute === 'function' ? link.getAttribute('href') : null;
+      const rawHref = attrHref ?? link.href;
+      if (!rawHref) continue;
+      const isRelative = rawHref.startsWith('/');
+      const base =
+        typeof window !== 'undefined' && window.location?.origin
+          ? window.location.origin
+          : 'https://myntos.no';
+      const url = isRelative ? new URL(rawHref, base) : new URL(link.href || rawHref);
+      if (!API_LANG_LINK_PATH.test(url.pathname)) continue;
+      url.searchParams.set('lang', lang);
+      link.href = isRelative ? `${url.pathname}${url.search}${url.hash}` : url.toString();
+    } catch {
+      // Ignore malformed URLs
     }
   }
 }

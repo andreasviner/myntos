@@ -82,7 +82,8 @@ codes are fine and are what makes a report useful.
    own memory.
 
 3. **Follow up, rarely.** `GET /api/v1/tilbakemeldinger/{reference}` answers
-   the item as sent, its `status`, the operator's `reply` and `changed_at`.
+   the item as sent, its `status`, the operator's `reply`, `changed_at`, and
+   `resolved_at` (set once marked `done`).
    The operator reads by hand, so look days apart, not in a loop.
 
 4. **Withdraw, only when the person asks.**

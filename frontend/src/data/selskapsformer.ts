@@ -47,7 +47,7 @@ export const selskapsformer: SelskapsformSide[] = [
     maskot: 'skatt',
     inkludert: [
       'Dobbel bokføring etter NS 4102 med bilagsarkiv og innebygd KI i Norge og EU («Lite» er 0 kr)',
-      'Faktura med KID og EHF 3.0 over Peppol (inntil 100 sendte/mottatte EHF i måneden gratis)',
+      'Faktura med KID og 100 % gratis EHF 3.0 over Peppol (sending og mottak)',
       'Lønn etter 2026-regler med skattekort, AGA-soner, feriepenger, OTP, lønnsslipper og a-melding (A02/A03/A07)',
       'Mva-melding kontrollert hos Skatteetaten og levert rett gjennom Altinn',
       'Aksjeeierbok (aksjeloven § 4-5) og innlevering av aksjonærregisteroppgave (RF-1086) over Altinn 3',
@@ -85,7 +85,7 @@ export const selskapsformer: SelskapsformSide[] = [
     sparerTekst:
       'Et vanlig lite AS uten ansatte betaler rundt 3 400–5 000 kr i året i abonnement og årsoppgjør hos etablerte leverandører, og mer med lønn og bankkobling. I Myntos er det 0 kr for alltid, også med flere brukere og regnskapsfører.',
     begrensningTekst:
-      'Det Myntos ikke har ennå, er direkte bankkobling (PSD2): kontoutskrifter lastes opp som camt.053-fil og utbetalinger eksporteres som pain.001-fil. Trenger du automatisk banksynkronisering eller bransjespesifikke partnerintegrasjoner, er Fiken eller Tripletex fortsatt et naturlig alternativ.',
+      'Filbasert bankavstemming (camt.053, OCR og pain.001) er alltid 0 kr i Myntos, mens direkte PSD2-bankkobling via ZTL Payment (90 norske banker, automatisk synk og BankID-betalinger) inngår i valgfrie betalte planer fra 49 kr/mnd eks. mva. Trenger du B2C eFaktura, AvtaleGiro eller bransjespesifikke partnerintegrasjoner, er Fiken eller Tripletex fortsatt et naturlig alternativ.',
     sporsmal: [
       {
         q: 'Er det lov å føre regnskapet for et AS i et gratis program?',
@@ -152,7 +152,7 @@ export const selskapsformer: SelskapsformSide[] = [
     sparerTekst:
       'Mange ENK-drivere betaler 3 500–4 800 kr i året for regnskapsprogram og næringsspesifikasjon, selv med bare noen titalls bilag. Med Myntos er både regnskapet, fakturering og skattemeldingen 0 kr, uten bilagsgrense og uten prøveperiode.',
     begrensningTekst:
-      'Bankavstemming i Myntos gjøres ved å laste opp kontoutskrift (camt.053) i stedet for direkte bankkobling. For et ENK med moderat antall bevegelser tar filopplastingen et minutt i måneden, og du slipper bankens eget API-gebyr i tillegg.',
+      'Filbasert bankavstemming (camt.053) er 0 kr for alltid, og for et ENK med moderat antall bevegelser tar filopplastingen et minutt i måneden uten bankens API-gebyr. Ønsker du automatisk banksynkronisering og direkte betaling, kan du aktivere PSD2-bankkobling (ZTL Payment) med en valgfri plan fra 49 kr/mnd eks. mva.',
     sporsmal: [
       {
         q: 'Trenger et lite ENK regnskapsprogram, eller holder Excel?',

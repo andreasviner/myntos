@@ -12,6 +12,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,7 +33,7 @@ from myntos.domain.bilag.models import (
     Attachment,
     sniff_content_type,
 )
-from myntos.domain.ledger.models import Company, Transaction
+from myntos.domain.ledger.models import Company, Journal, Transaction
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError, StorageError
 from myntos.storage.keys import thumbnail_key
 
@@ -41,6 +44,8 @@ logger = logging.getLogger(__name__)
 # filename escape into a path or into a Content-Disposition header.
 _UNSAFE_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._ -]+")
 _FILENAME_MAX_LENGTH = 200
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_MAX_CORRECTION_HOPS = 20
 
 
 #: Fallback name per format, for an upload that arrived with no usable one at
@@ -48,6 +53,7 @@ _FILENAME_MAX_LENGTH = 200
 #: auditor downloads by it years later.
 _FALLBACK_NAME = {
     "application/pdf": "bilag.pdf",
+    "application/xml": "dokument.xml",
     "image/png": "bilag.png",
     "image/jpeg": "bilag.jpg",
     "image/webp": "bilag.webp",
@@ -201,3 +207,185 @@ async def thumbnail_of(storage: DocumentStorage, attachment: Attachment) -> byte
         # Not kept, still shown. Logged at ERROR so storage outages reach /drift/.
         logger.exception("A thumbnail was made but could not be stored")
     return picture
+
+
+@dataclass(frozen=True)
+class DuplicateAttachmentMatch:
+    """An active voucher that already carries an identical file (by SHA-256).
+
+    Resolved to the live voucher in a correction chain: when a posted payment is
+    edited, its original voucher is reversed and keeps the append-only document,
+    while the replacement stands in the register. Naming the live replacement
+    means the warning points at the voucher the user actually sees.
+    """
+
+    sha256: str
+    attachment_id: int
+    filename: str
+    uploaded_at: datetime
+    voucher_id: int
+    voucher_no: str
+    financial_year: int
+    occurred_on: date
+    description: str
+    journal_id: str
+
+
+def normalise_sha256(digest: str) -> str | None:
+    """Lowercase 64-character hex digest, or ``None`` if malformed."""
+    cleaned = digest.strip().lower()
+    return cleaned if _SHA256_HEX.match(cleaned) else None
+
+
+async def find_duplicate_attachments(
+    db: AsyncSession,
+    *,
+    company: Company,
+    digests: Sequence[str],
+) -> list[DuplicateAttachmentMatch]:
+    """Find active vouchers in ``company`` that already hold any file in ``digests``.
+
+    **Company-scoped twice:** filters on both ``Attachment.company_id`` and
+    ``Journal.company_id`` so an identical PDF uploaded by another company
+    never leaks across books.
+
+    **Reversals vs. corrections:** a voucher that was purely reversed
+    («Reverser») no longer stands in the books, so re-uploading its receipt to
+    record the payment properly is not flagged. A voucher that was corrected
+    («Rediger») is still active under its newest non-reversed replacement, so
+    the match follows ``corrects_transaction_pk`` to that live voucher.
+    """
+    normalised = list(
+        dict.fromkeys(cleaned for digest in digests if (cleaned := normalise_sha256(digest)))
+    )
+    if not normalised:
+        return []
+
+    rows = (
+        await db.execute(
+            select(Attachment, Transaction, Journal.journal_id)
+            .join(Transaction, Transaction.id == Attachment.transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Attachment.company_id == company.id,
+                Journal.company_id == company.id,
+                Attachment.sha256.in_(normalised),
+                Transaction.reverses_transaction_pk.is_(None),
+            )
+            .order_by(Attachment.uploaded_at.desc(), Attachment.id.desc())
+        )
+    ).all()
+    if not rows:
+        return []
+
+    tx_ids = {tx.id for _, tx, _ in rows}
+    reversed_pks: set[int] = {
+        pk
+        for pk in await db.scalars(
+            select(Transaction.reverses_transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
+                Transaction.reverses_transaction_pk.in_(tx_ids),
+            )
+        )
+        if pk is not None
+    }
+
+    # Walk correction chains forward from any reversed voucher that holds a
+    # matched attachment, bounded so a corrupt cycle cannot spin forever.
+    replacements: dict[int, tuple[Transaction, str]] = {}
+    frontier = set(reversed_pks)
+    visited = set(tx_ids)
+    for _ in range(_MAX_CORRECTION_HOPS):
+        if not frontier:
+            break
+        rep_rows = (
+            await db.execute(
+                select(Transaction, Journal.journal_id)
+                .join(Journal, Journal.id == Transaction.journal_id)
+                .where(
+                    Journal.company_id == company.id,
+                    Transaction.corrects_transaction_pk.in_(frontier),
+                )
+                .order_by(Transaction.id.desc())
+            )
+        ).all()
+        next_frontier: set[int] = set()
+        for rep_tx, rep_journal in rep_rows:
+            orig_pk = rep_tx.corrects_transaction_pk
+            if orig_pk is None:
+                continue
+            if orig_pk not in replacements:
+                replacements[orig_pk] = (rep_tx, rep_journal)
+            if rep_tx.id not in visited:
+                visited.add(rep_tx.id)
+                next_frontier.add(rep_tx.id)
+        frontier = next_frontier
+
+    rep_ids = {rep_tx.id for rep_tx, _ in replacements.values()}
+    if rep_ids:
+        reversed_pks |= {
+            pk
+            for pk in await db.scalars(
+                select(Transaction.reverses_transaction_pk)
+                .join(Journal, Journal.id == Transaction.journal_id)
+                .where(
+                    Journal.company_id == company.id,
+                    Transaction.reverses_transaction_pk.in_(rep_ids),
+                )
+            )
+            if pk is not None
+        }
+
+    matches: list[DuplicateAttachmentMatch] = []
+    seen_pairs: set[tuple[str, int]] = set()
+    for attachment, tx, journal_code in rows:
+        cur_tx, cur_journal = tx, journal_code
+        seen_chain = {cur_tx.id}
+        while cur_tx.id in reversed_pks and cur_tx.id in replacements:
+            next_tx, next_journal = replacements[cur_tx.id]
+            if next_tx.id in seen_chain:
+                break
+            seen_chain.add(next_tx.id)
+            cur_tx, cur_journal = next_tx, next_journal
+        if cur_tx.id in reversed_pks:
+            continue
+
+        pair = (attachment.sha256, cur_tx.id)
+        if pair in seen_pairs:
+            continue
+        seen_pairs.add(pair)
+        matches.append(
+            DuplicateAttachmentMatch(
+                sha256=attachment.sha256,
+                attachment_id=attachment.id,
+                filename=attachment.filename,
+                uploaded_at=attachment.uploaded_at,
+                voucher_id=cur_tx.id,
+                voucher_no=cur_tx.transaction_id,
+                financial_year=cur_tx.financial_year,
+                occurred_on=cur_tx.transaction_date,
+                description=cur_tx.description,
+                journal_id=cur_journal,
+            )
+        )
+    return matches
+
+
+def format_duplicate_warning(
+    filename: str,
+    match: DuplicateAttachmentMatch,
+    *,
+    language: str = "nb",
+) -> str:
+    """Human-readable advisory warning when an uploaded file matches an existing voucher."""
+    label = sanitise_filename(filename) if filename else match.filename
+    desc = match.description.strip()
+    if language == "en":
+        when = match.occurred_on.isoformat()
+        detail = f"voucher {match.voucher_no}, {when}" + (f": {desc}" if desc else "")
+        return f'"{label}" may already have been uploaded ({detail}).'
+    when = match.occurred_on.strftime("%d.%m.%Y")
+    detail = f"bilag {match.voucher_no}, {when}" + (f": {desc}" if desc else "")
+    return f"«{label}» er kanskje allerede lastet opp ({detail})."

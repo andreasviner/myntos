@@ -190,7 +190,10 @@ def _enable_brreg_env(
         lambda: altinn_tokens.MachineTokenSource(provider),
     )
 
-    async def fake_gov_login(db: Any, user: Any, *, missing: str) -> tuple[None, str]:
+    async def fake_gov_login(
+        db: Any, user: Any, *, missing: str, purpose: Any = None
+    ) -> tuple[None, str]:
+        del db, user, missing, purpose
         return None, "idporten-access-token"
 
     monkeypatch.setattr(aarsregnskap_api, "government_login_for", fake_gov_login)

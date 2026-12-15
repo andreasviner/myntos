@@ -36,9 +36,12 @@ account, with which KID and by when.
    «Kontrollresultat». «Meldingen (XML)» is the melding exactly as sent.
    «Betalingsinformasjon» is only there when Myntos could not read it into
    the line above; it is an XML file, not something to read.
-5. If it says «Sendt, venter på kvittering», press «Hent kvittering». Without
-   an ID-porten login, the press goes through ID-porten and fetches the
-   receipt when they are back: one press.
+5. If it says «Sendt, venter på kvittering», Myntos automatically polls
+   Skatteetaten right after submission (and when opening the termin while
+   logged in with ID-porten), showing «Henter kvittering og betalingsinformasjon
+   fra Skatteetaten …». If the receipt is still not ready yet, press «Hent
+   kvittering» later. Without an ID-porten login, the press goes through
+   ID-porten and fetches the receipt when they are back: one press.
 6. Once paid from the bank, press «Før betalingen» (or «Før
    tilbakebetalingen» for a refund) to record it in the books:
    [Record the VAT payment or refund](https://myntos.no/llms/help/vat/record-the-vat-payment-or-refund.md).

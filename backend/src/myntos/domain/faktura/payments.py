@@ -37,7 +37,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.formatting import format_kroner as _kroner
@@ -46,6 +46,7 @@ from myntos.domain.faktura.errors import (
     NotRefundableError,
     PaymentExceedsOutstandingError,
     PaymentInFutureError,
+    PaymentNotFoundError,
     RefundExceedsCreditNoteError,
 )
 from myntos.domain.faktura.models import SalesDocument
@@ -66,7 +67,11 @@ from myntos.domain.ledger.chart import (
     SALES_JOURNAL_ID,
     SALES_JOURNAL_TYPE,
 )
-from myntos.domain.ledger.errors import ChartIncompleteError, InvalidAmountError
+from myntos.domain.ledger.errors import (
+    CannotReverseHereError,
+    ChartIncompleteError,
+    InvalidAmountError,
+)
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -796,6 +801,131 @@ async def register_payment(
         created_by_user_id=created_by_user_id,
     )
     return document, transaction
+
+
+_NON_PAYMENT_VOUCHER_TYPES: frozenset[str] = frozenset(
+    {REMINDER_VOUCHER_TYPE, BAD_DEBT_VOUCHER_TYPE, CREDIT_NOTE_REFUND_VOUCHER_TYPE}
+)
+
+_REALLOCATION_REVERSAL_MSG = (
+    "innbetalinger som er omført ved datoendring kan ikke reverseres direkte her: "
+    "reverser det opprinnelige betalingsbilaget under Betaling i stedet"
+)
+
+
+async def reverse_payment(
+    db: AsyncSession,
+    *,
+    company: Company,
+    document_pk: int,
+    voucher_pk: int,
+    created_by_user_id: int | None = None,
+) -> tuple[SalesDocument, Transaction]:
+    """Undo one customer payment on an issued invoice by posting its mirror reversal.
+
+    Posted payment vouchers are immutable under Norwegian bookkeeping law
+    (bokføringsloven § 9), so undoing a payment always posts an offsetting
+    reversal voucher in the original payment's period carrying the same
+    ``settles_document_pk``. The invoice's balance and status recalculate
+    immediately off the ledger.
+    """
+    await db.execute(
+        select(SalesDocument.id)
+        .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
+        .with_for_update()
+    )
+    document = await get_document(db, company=company, document_pk=document_pk)
+    # Look up the voucher scoped to both company and document before inspecting
+    # document state so a caller cannot probe another company's voucher ids
+    # through a draft or credit note of their own.
+    original = await db.scalar(
+        select(Transaction)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .join(TransactionLine, TransactionLine.transaction_pk == Transaction.id)
+        .where(
+            Journal.company_id == company.id,
+            Transaction.id == voucher_pk,
+            Transaction.posted_at.is_not(None),
+            Transaction.reverses_transaction_pk.is_(None),
+            TransactionLine.settles_document_pk == document.id,
+            or_(
+                Transaction.voucher_type.is_(None),
+                Transaction.voucher_type.not_in(_NON_PAYMENT_VOUCHER_TYPES),
+            ),
+        )
+        .limit(1)
+    )
+    if original is None:
+        raise PaymentNotFoundError("finner ikke denne innbetalingen på fakturaen")
+    if document.is_credit_note:
+        raise NotPayableError(
+            "en kreditnota har ingen innbetalinger å reversere: "
+            "reverser eventuelle utbetalinger i stedet"
+        )
+    if not document.is_issued:
+        raise NotPayableError(
+            "fakturaen er ikke utstedt ennå og har ingen innbetalinger å reversere"
+        )
+    if original.voucher_type == PAYMENT_REALLOCATION_VOUCHER_TYPE:
+        raise CannotReverseHereError(_REALLOCATION_REVERSAL_MSG)
+
+    reversal = await ledger_service.reverse_cash_flow(
+        db,
+        company=company,
+        voucher_pk=original.id,
+        created_by_user_id=created_by_user_id,
+    )
+    return document, reversal
+
+
+async def reverse_all_payments(
+    db: AsyncSession,
+    *,
+    company: Company,
+    document_pk: int,
+    created_by_user_id: int | None = None,
+) -> tuple[SalesDocument, list[Transaction]]:
+    """Mark a paid or partially paid invoice unpaid by reversing all standing payments atomically.
+
+    Posts one immutable mirror reversal voucher per standing payment inside the
+    same database transaction, so a locked period or closed financial year on
+    any payment rolls back the entire operation cleanly.
+    """
+    await db.execute(
+        select(SalesDocument.id)
+        .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
+        .with_for_update()
+    )
+    document = await get_document(db, company=company, document_pk=document_pk)
+    if document.is_credit_note:
+        raise NotPayableError(
+            "en kreditnota har ingen innbetalinger å reversere: "
+            "reverser eventuelle utbetalinger i stedet"
+        )
+    if not document.is_issued:
+        raise NotPayableError(
+            "fakturaen er ikke utstedt ennå og har ingen innbetalinger å reversere"
+        )
+
+    settlement = await settlement_of(db, company=company, document=document)
+    assert settlement is not None  # noqa: S101 - an issued faktura always has one
+    if not settlement.payments:
+        raise NotPayableError(
+            f"faktura {document.document_number} har ingen registrerte innbetalinger å reversere"
+        )
+    if any(payment.payment_account == RECEIVABLES_ACCOUNT for payment in settlement.payments):
+        raise CannotReverseHereError(_REALLOCATION_REVERSAL_MSG)
+
+    reversals: list[Transaction] = []
+    for payment in settlement.payments:
+        reversal = await ledger_service.reverse_cash_flow(
+            db,
+            company=company,
+            voucher_pk=payment.voucher_id,
+            created_by_user_id=created_by_user_id,
+        )
+        reversals.append(reversal)
+    return document, reversals
 
 
 async def register_credit_note_refund(

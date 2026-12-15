@@ -12,7 +12,7 @@
 import { isKiAvailable } from './features';
 import { shouldShowFeedbackFab } from './feedback';
 import { openFeedbackDialog } from './feedbackwidget';
-import { isEnglish, LANG_EVENT, t } from './i18n';
+import { isEnglish, LANG_EVENT, t, translateSubtree } from './i18n';
 import {
   ALL_QUICK_NAV_ITEMS,
   displayNavGroup,
@@ -20,6 +20,32 @@ import {
   filterQuickNav,
   type NavModuleItem,
 } from './quicknav';
+
+/** Fired after deferred signed-in chrome templates are unwrapped into the live DOM. */
+export const CHROME_HYDRATED_EVENT = 'myntos:chrome-hydrated';
+
+let navDocumentListenersBound = false;
+let quickNavBound = false;
+
+/**
+ * Unwrap any `<template data-auth-inn-template>` blocks placed on public pages
+ * to keep `noindex` application links out of crawler-visible HTML.
+ *
+ * Safe to call multiple times: returns `true` only when at least one template
+ * was actually unwrapped so callers can re-bind newly inserted controls once.
+ */
+export function hydrateSignedInChrome(): boolean {
+  const templates = [...document.querySelectorAll<HTMLTemplateElement>('template[data-auth-inn-template]')];
+  if (templates.length === 0) return false;
+  const english = isEnglish();
+  for (const template of templates) {
+    const fragment = template.content.cloneNode(true);
+    if (english) translateSubtree(fragment);
+    template.replaceWith(fragment);
+  }
+  document.dispatchEvent(new CustomEvent(CHROME_HYDRATED_EVENT));
+  return true;
+}
 
 export type Theme = 'dark' | 'light';
 
@@ -160,6 +186,8 @@ export function openCompanyMenu(event?: Event): void {
  */
 export function initNav(): void {
   for (const trigger of triggers()) {
+    if (trigger.dataset.navBound === 'true') continue;
+    trigger.dataset.navBound = 'true';
     setOpen(trigger, false);
     trigger.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -177,25 +205,28 @@ export function initNav(): void {
     });
   }
 
-  document.addEventListener('click', (event) => {
-    const target = event.target;
-    if (target instanceof Node) {
-      // A click inside an open menu is navigation, not dismissal.
-      const insideMenu = [...document.querySelectorAll('[data-menu]')].some((menu) =>
-        menu.contains(target),
-      );
-      if (insideMenu) return;
-    }
-    closeMenus();
-  });
+  if (!navDocumentListenersBound) {
+    navDocumentListenersBound = true;
+    document.addEventListener('click', (event) => {
+      const target = event.target;
+      if (target instanceof Node) {
+        // A click inside an open menu is navigation, not dismissal.
+        const insideMenu = [...document.querySelectorAll('[data-menu]')].some((menu) =>
+          menu.contains(target),
+        );
+        if (insideMenu) return;
+      }
+      closeMenus();
+    });
 
-  document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    const open = triggers().find((trigger) => trigger.getAttribute('aria-expanded') === 'true');
-    if (open === undefined) return;
-    closeMenus();
-    open.focus();
-  });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      const open = triggers().find((trigger) => trigger.getAttribute('aria-expanded') === 'true');
+      if (open === undefined) return;
+      closeMenus();
+      open.focus();
+    });
+  }
 
   initMerFilter();
   initQuickNavPalette();
@@ -206,6 +237,8 @@ function initMerFilter(): void {
   const input = document.querySelector<HTMLInputElement>('[data-mer-filter]');
   const container = document.getElementById('meny-mer');
   if (input === null || container === null) return;
+  if (container.dataset.merBound === 'true') return;
+  container.dataset.merBound = 'true';
   const empty = container.querySelector<HTMLElement>('[data-mer-empty]');
   const groups = [...container.querySelectorAll<HTMLElement>('[data-mer-group]')];
 
@@ -264,6 +297,7 @@ function initMerFilter(): void {
 
 /** Global Cmd/Ctrl+K quick-jump palette for signed-in users. */
 function initQuickNavPalette(): void {
+  if (quickNavBound) return;
   const dialog = document.getElementById('hurtigmeny') as HTMLDialogElement | null;
   if (dialog === null) return;
   const input = dialog.querySelector<HTMLInputElement>('[data-quicknav-input]');
@@ -271,6 +305,7 @@ function initQuickNavPalette(): void {
   const empty = dialog.querySelector<HTMLElement>('[data-quicknav-empty]');
   const countNote = dialog.querySelector<HTMLElement>('[data-quicknav-count]');
   if (input === null || list === null || empty === null) return;
+  quickNavBound = true;
 
   let activeIndex = 0;
   let currentMatches: NavModuleItem[] = [];
@@ -383,6 +418,7 @@ function initQuickNavPalette(): void {
 
   document.addEventListener('keydown', (event) => {
     if (document.documentElement.dataset.auth !== 'inn') return;
+    if (document.documentElement.dataset.portalOnly === 'true') return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       if (dialog.open) dialog.close();

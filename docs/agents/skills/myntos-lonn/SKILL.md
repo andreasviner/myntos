@@ -217,9 +217,14 @@ Send a one-sentence `Myntos-Note` header on every write.
    (`utkast`), persisting `variable_lines` and linking `travel_claim_ids` so
    included claims cannot be paid twice. May answer 202 `approval_pending`.
 4. `GET /api/v1/companies/{company_id}/lonn/kjoringer`: list payroll runs
-   (optional `?year=2026`).
+   (optional `?year=2026`). Posted runs include `payment_status` (derived from
+   live ledger balances on `2930`, `2600`, and `2770`: `open`, `partial`,
+   `paid`, or `not_applicable`, plus `open_count` and `all_settled`) so an agent
+   can see which bank payouts are still open and avoid double-booking payouts
+   already imported from Excel or bank statements.
 5. `GET /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}`: read
-   one run, its lines, variable lines, and linked `travel_claims`.
+   one run, its lines, variable lines, linked `travel_claims`, and live
+   `payment_status`.
 6. `PATCH /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}`:
    update an unposted `utkast` run (`payday`, `is_june_settlement`,
    `halv_skatt`, per-employee `overrides` including `extra_tax_amount` /
@@ -266,6 +271,36 @@ Send a one-sentence `Myntos-Note` header on every write.
    reverse a booked or paid NAV refund claim (reversing payout if any and
    accrual/AGA voucher atomically) with `{"reason": "..."}` (min 5 chars).
    Needs `post`; may answer 202 `approval_pending`.
+
+### 5. Year-to-date feriepenger accrual adjustment (etterberegn feriepenger)
+
+When a company changes holiday-pay rates mid-year (for example an owner-manager
+moving from 10.2 % to 0 %, or switching from 10.2 % to 12.0 % for 5 weeks) and
+wants to adjust already-posted payroll runs for the income year without
+reversing every past month:
+
+1. Preview first (read-only, `KEY_PREVIEW`):
+   `POST /api/v1/companies/{company_id}/lonn/feriepenger-justering/forhandsvis`
+   with `{"year": 2026, "entry_date": "2026-06-01", "target_rate": "0.0000"}`
+   (`entry_date`, `target_rate`, and `employee_ids` are optional; omitting
+   `target_rate` recalculates every employee using their current configured rate
+   or company default). Shows per-employee deltas, planned balanced `LONN`
+   voucher lines (`5020/2940` and `5401/2780`), warnings, `can_post`, and any
+   `previous_adjustments` for that year.
+2. **Show the person** the per-employee deltas, total feriepenger delta, total
+   AGA delta, and whether `apply_rate_to_settings` will also change future
+   runs. Wait for a clear yes.
+3. Post (needs `post`; may answer 202 `approval_pending`):
+   `POST /api/v1/companies/{company_id}/lonn/feriepenger-justering`
+   with the same fields plus optional `"apply_rate_to_settings": true` and
+   `"note": "..."`. Books one balanced `LONN` voucher (`5020/2940` and
+   `5401/2780`) without mutating posted runs or generating synthetic runs, and
+   immediately updates YTD payslip totals, next year's June holiday-pay
+   settlement, Sammenstillingsoppgave, and account `2940` reconciliation.
+4. Reverse an adjustment if posted in error (needs `post`; may answer 202
+   `approval_pending`):
+   `POST /api/v1/companies/{company_id}/lonn/feriepenger-justering/{transaction_pk}/reverser`
+   with `{"reason": "..."}` (min 5 chars).
 
 ## Refusals, and what to do about each
 

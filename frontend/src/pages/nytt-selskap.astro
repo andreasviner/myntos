@@ -24,11 +24,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <div class="oppsett">
     <header class="oppsett-head page-banner">
       <div class="page-banner-copy">
-        <p class="eyebrow">Nytt selskap</p>
         <h1 id="tittel">Sett opp regnskapet</h1>
         <p class="oppsett-ingress" id="ingress">
-          Vi henter det vi kan fra Enhetsregisteret og Altinn, så du slipper å skrive inn det som
-          allerede står registrert.
+          Sett opp for et selskap med organisasjonsnummer, eller som privatperson uten firma for å
+          sende faktura.
         </p>
       </div>
       <div class="page-banner-art">
@@ -40,7 +39,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         gjenstår skal kunne lese det. `aria-current` er det som sier hvor man
         er, så en skjermleser får samme svar som øyet. */}
     <ol class="steg" id="steg">
-      <li data-steg="selskap"><span class="steg-tall">1</span> Selskapet</li>
+      <li data-steg="selskap"><span class="steg-tall">1</span> Selskap eller privatperson</li>
       <li data-steg="regnskap"><span class="steg-tall">2</span> Regnskapet</li>
       <li data-steg="ferdig"><span class="steg-tall">3</span> Ferdig</li>
     </ol>
@@ -118,6 +117,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <div class="oppsett-knapper">
             <button class="btn btn-primary" type="submit">Neste</button>
           </div>
+          <p class="oppsett-privat-lenke">
+            Har du ikke firma eller organisasjonsnummer?
+            <button type="button" class="oppsett-tekstknapp" id="bytt-til-privat">
+              Sett opp som privatperson uten org.nr.
+            </button>
+          </p>
         </form>
       </div>
 
@@ -125,8 +130,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <h2>Privatperson uten organisasjonsnummer</h2>
         <p class="card-hint">
           For deg som fakturerer grunnleie, festeavgift, privat utleie eller enkeltstående oppdrag
-          uten enkeltpersonforetak eller selskap. MVA, EHF og offentlige innleveringer er slått av,
-          og du kan legge til organisasjonsnummer senere hvis du registrerer foretak.
+          uten enkeltpersonforetak eller selskap. Fakturaene viser navnet og adressen din i stedet
+          for organisasjonsnummer, og personnummer trengs ikke. MVA, EHF og offentlige innleveringer
+          er slått av, og du kan legge til organisasjonsnummer senere hvis du registrerer foretak.
         </p>
         <p class="status" id="privat-status" hidden></p>
         <form id="privat-form" class="oppsett-form">
@@ -351,7 +357,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
 
       <div class="oppsett-knapper oppsett-avslutt">
-        <a class="btn btn-primary" href="/">Åpne regnskapet</a>
+        <a class="btn btn-primary" id="ferdig-faktura" href="/faktura/" hidden>
+          Lag første faktura
+        </a>
+        <a class="btn btn-primary" id="ferdig-oversikt" href="/">Åpne regnskapet</a>
         <a class="btn btn-ghost" href="/organisasjon/">Til organisasjonen</a>
       </div>
     </section>
@@ -449,14 +458,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .oppsett-modus-knapp {
     appearance: none;
+    min-height: 2.75rem;
     border: 1px solid transparent;
     border-radius: calc(var(--radius-small) - 2px);
     background: transparent;
     color: var(--muted);
     font: inherit;
-    font-size: 0.88rem;
+    font-size: 0.9rem;
     font-weight: 550;
-    padding: 0.45rem 0.85rem;
+    padding: 0.5rem 0.95rem;
     cursor: pointer;
     transition:
       background-color 120ms ease,
@@ -466,11 +476,47 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .oppsett-modus-knapp:hover {
     color: var(--fg-strong);
   }
+  .oppsett-modus-knapp:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
   .oppsett-modus-knapp[aria-pressed='true'] {
     background: var(--surface);
-    border-color: var(--border-strong);
+    border-color: var(--accent);
     color: var(--fg-strong);
     font-weight: 650;
+  }
+  .oppsett-privat-lenke {
+    margin: 0.2rem 0 0;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.9rem;
+    color: var(--muted);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.5rem;
+  }
+  .oppsett-tekstknapp {
+    appearance: none;
+    border: 0;
+    background: none;
+    padding: 0.25rem 0;
+    min-height: 2.25rem;
+    color: var(--accent);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 0.2rem;
+    cursor: pointer;
+  }
+  .oppsett-tekstknapp:hover {
+    color: var(--fg-strong);
+  }
+  .oppsett-tekstknapp:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
   }
   .oppsett .card h2 {
     margin: 0 0 0.5rem;
@@ -1280,12 +1326,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
     };
 
-    void getGovernmentLoginStatus()
+    void getGovernmentLoginStatus('bekreft')
       .then((state) => {
         if (!state.available) return;
         altinnAvailable = true;
         show(block, !privateMode);
-        loginLink.href = governmentLoginStartUrl('/nytt-selskap/');
+        loginLink.href = governmentLoginStartUrl('/nytt-selskap/', 'bekreft');
         show(loginLink, !state.logged_in);
         if (!state.logged_in) return;
         intro.textContent =
@@ -1321,6 +1367,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   modusSelskapBtn.addEventListener('click', () => setModus(false));
   modusPrivatBtn.addEventListener('click', () => setModus(true));
+  el<HTMLButtonElement>('#bytt-til-privat').addEventListener('click', () => {
+    setModus(true);
+    el<HTMLInputElement>('input[name="private_name"]', privatForm).focus();
+  });
 
   const { registered, choose } = wireOrgnrLookup(selskapForm, () => {
     // Only when it is on screen: redrawing a hidden card is work nobody sees,
@@ -1359,7 +1409,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ehfReceiveCheck.disabled = true;
       show(ehfReceiveRow, false);
       ehfNote.textContent =
-        'Du kan aktivere e-faktura senere under Innstillinger for selskapet → E-faktura.';
+        'Du kan aktivere e-faktura senere under Innstillinger for selskapet → Tilkoblinger → E-faktura.';
       show(ehfNote, true);
       return;
     }
@@ -1373,7 +1423,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (fromAltinn === orgnr) {
       ehfNote.textContent =
         'Selskapet bekreftes i Altinn og e-faktura aktiveres med en gang. Du kan slå av mottak ' +
-        'når som helst under Innstillinger for selskapet → E-faktura.';
+        'når som helst under Innstillinger for selskapet → Tilkoblinger → E-faktura.';
     } else {
       ehfNote.textContent =
         'Du bekrefter eierskapet med ID-porten i neste steg, så aktiveres e-faktura automatisk.';
@@ -1826,11 +1876,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         el('#ferdig-tekst').textContent = isPrivate
           ? 'Kontoplanen og regnskapsåret er på plass. Du kan opprette fakturaer uten mva med en gang.'
           : 'Kontoplanen, mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med en gang.';
+        const ferdigFaktura = el<HTMLAnchorElement>('#ferdig-faktura');
+        const ferdigOversikt = el<HTMLAnchorElement>('#ferdig-oversikt');
+        show(ferdigFaktura, isPrivate);
+        ferdigOversikt.className = isPrivate ? 'btn btn-ghost' : 'btn btn-primary';
         showStep3EhfCard('hidden');
         visSteg('ferdig');
 
         if (isPrivate) {
-          el<HTMLInputElement>('#invitasjon-form input[name="email"]').focus();
+          ferdigFaktura.focus();
           return;
         }
 
@@ -2038,11 +2092,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   invitasjonForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    const company = createdCompany;
+    if (company === null) return;
     const data = new FormData(invitasjonForm);
     inviterKnapp.disabled = true;
     setStatus(invitasjonStatus, '');
     void inviteMember(
-      membership.organization_id,
+      company.id,
       String(data.get('email') ?? '').trim(),
       String(data.get('role') ?? 'member'),
     )
@@ -2218,11 +2274,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#laster').hidden = true;
     visSteg('selskap');
     // Forhåndsutfyll organisasjonsnummer (og eventuelt navn) når siden åpnes
-    // fra «Opprett i Myntos» på /klienter/.
+    // fra «Opprett i Myntos» på /klienter/, eller åpne direkte i privatmodus
+    // fra ?modus=privat.
     const query = new URLSearchParams(window.location.search);
+    const requestedModus = (query.get('modus') ?? '').trim().toLowerCase();
     const prefillOrgnr = digitsOf(query.get('orgnr') ?? '');
     const prefillName = (query.get('navn') ?? '').trim();
-    if (prefillOrgnr.length === 9) {
+    if (requestedModus === 'privat' && prefillOrgnr.length !== 9) {
+      setModus(true);
+      if (prefillName !== '') {
+        el<HTMLInputElement>('input[name="private_name"]', privatForm).value = prefillName;
+      }
+    } else if (prefillOrgnr.length === 9) {
       choose(prefillOrgnr, prefillName);
     }
     mountAltinn(choose);

@@ -54,6 +54,8 @@ client the same way, and each company's books are separate.
      «Neste». VAT, Foretaksregisteret, EHF/Peppol, and government filings are
      turned off automatically, and a 9-digit organisation number can be added
      later under «Innstillinger for selskapet» if they register a business.
+     No fødselsnummer (personnummer) is asked for or needed: name and address
+     identify the seller on the invoice.
    - **From Altinn** (for «Selskap (med org.nr.)»), when the card «Selskapene dine i Altinn» is shown:
      press «Hent selskapene mine» and log in with ID-porten. Back on the page,
      the card lists the companies they have rights for in Altinn (including

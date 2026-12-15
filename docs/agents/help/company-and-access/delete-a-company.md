@@ -77,7 +77,7 @@ that is the company's own copy of its accounts.
 7. Type the company's name in the field «Skriv … for å bekrefte», which shows
    the name to type. Upper and lower case do not matter.
 8. Press «Slett selskapet». («Avbryt» goes back without doing anything.)
-9. «Selskapet er slettet» says what was kept and until when. «Til forsiden»
+9. «Selskapet er slettet» says what was kept and until when. «Til oversikten»
    continues with another company if they have one.
 
 ## If something stops them

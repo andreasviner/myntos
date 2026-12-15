@@ -74,7 +74,7 @@ class ExtractedText:
         return not self.text.strip()
 
 
-def extract_text(content: bytes) -> ExtractedText:
+def extract_text(content: bytes, *, max_pages: int = MAX_PAGES) -> ExtractedText:
     """Read the text layer of ``content``.
 
     A PDF produced by an accounting system carries its text as text and comes
@@ -82,13 +82,14 @@ def extract_text(content: bytes) -> ExtractedText:
     comes out empty, which is the honest answer, not an error, since OCR is
     not something this system does.
     """
+    page_limit = max(1, max_pages)
     try:
         reader = PdfReader(BytesIO(content), strict=False)
         # An empty user password is common in invoices that are "protected" only
         # against editing; anything else is genuinely closed to us.
         if reader.is_encrypted and reader.decrypt("") == 0:
             return ExtractedText(text="", page_count=0, encrypted=True)
-        pages = reader.pages[:MAX_PAGES]
+        pages = reader.pages[:page_limit]
         parts = [page.extract_text() or "" for page in pages]
         page_count = len(reader.pages)
         title = _title(reader)
@@ -124,7 +125,7 @@ def _title(reader: PdfReader) -> str | None:
     return cleaned
 
 
-async def extract_text_isolated(content: bytes) -> ExtractedText:
+async def extract_text_isolated(content: bytes, *, max_pages: int = MAX_PAGES) -> ExtractedText:
     """Extract PDF text in a memory- and time-bounded child interpreter.
 
     Untrusted PDFs (from uploads or inbound email) can trigger parser infinite
@@ -132,12 +133,13 @@ async def extract_text_isolated(content: bytes) -> ExtractedText:
     child process with ``RLIMIT_AS`` and a strict timeout prevents a single
     malformed file from freezing or OOM-killing the shared API process.
     """
+    page_limit = max(1, max_pages)
+    cmd = [sys.executable, "-I", "-m", "myntos.domain.bilag.text"]
+    if page_limit != MAX_PAGES:
+        cmd.append(str(page_limit))
     async with _limiter():
         process = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-I",
-            "-m",
-            "myntos.domain.bilag.text",
+            *cmd,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -180,9 +182,15 @@ def _main() -> int:
     """Child-process entry point: read PDF bytes on stdin, write JSON to stdout."""
     import resource
 
+    max_pages = MAX_PAGES
+    if len(sys.argv) >= 2:
+        try:
+            max_pages = max(1, int(sys.argv[1]))
+        except ValueError:
+            max_pages = MAX_PAGES
     resource.setrlimit(resource.RLIMIT_AS, (_CHILD_ADDRESS_SPACE, _CHILD_ADDRESS_SPACE))
     try:
-        result = extract_text(sys.stdin.buffer.read())
+        result = extract_text(sys.stdin.buffer.read(), max_pages=max_pages)
     except Exception as error:
         print(type(error).__name__, file=sys.stderr)
         return 1

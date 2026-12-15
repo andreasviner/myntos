@@ -49,6 +49,9 @@ class PartyResponse(BaseModel):
     city: str | None
     country: str = "NO"
     invoice_language: str | None = None
+    default_buyer_reference: str | None = None
+    default_order_reference: str | None = None
+    reference_required: bool = False
     balance_account_id: int
 
 
@@ -64,6 +67,15 @@ class CreatePartyRequest(BaseModel):
     city: str | None = Field(default=None, max_length=128)
     country: str = Field(default="NO", max_length=8)
     invoice_language: str | None = Field(default=None, max_length=8)
+    # «Standard referanse»: copied onto a new invoice draft to this customer
+    # that is created without a reference of its own.
+    default_buyer_reference: str | None = Field(default=None, max_length=128)
+    # «Standard bestillingsnummer (PO)»: a framework-agreement PO, copied
+    # under the same rule.
+    default_order_reference: str | None = Field(default=None, max_length=128)
+    # «Krever referanse»: issue refuses an invoice to this customer that has
+    # neither «Deres referanse» nor a PO number.
+    reference_required: bool = False
 
 
 class UpdatePartyRequest(BaseModel):
@@ -74,6 +86,11 @@ class UpdatePartyRequest(BaseModel):
     city: str | None = Field(default=None, max_length=128)
     country: str | None = Field(default=None, max_length=8)
     invoice_language: str | None = Field(default=None, max_length=8)
+    # Both changed only when present in the body, like ``invoice_language``,
+    # so a caller that predates them does not wipe them on every edit.
+    default_buyer_reference: str | None = Field(default=None, max_length=128)
+    default_order_reference: str | None = Field(default=None, max_length=128)
+    reference_required: bool | None = None
 
 
 def _party_response(party: Party) -> PartyResponse:
@@ -88,6 +105,9 @@ def _party_response(party: Party) -> PartyResponse:
         city=party.city,
         country=party.country,
         invoice_language=party.invoice_language,
+        default_buyer_reference=party.default_buyer_reference,
+        default_order_reference=party.default_order_reference,
+        reference_required=party.reference_required,
         balance_account_id=party.balance_account_id,
     )
 
@@ -145,7 +165,10 @@ async def get_party(
 
     Returns the party's name, ``party_type``, human-facing ``party_id`` number,
     ``orgnr``, postal address, two-letter ISO ``country`` code, default
-    ``invoice_language``, and ledger balance account id. Refusals: 404
+    ``invoice_language``, the customer's standing invoice reference
+    and PO number (``default_buyer_reference``, ``default_order_reference``)
+    and whether its invoices must carry one
+    (``reference_required``), and ledger balance account id. Refusals: 404
     ``party_not_found`` when unknown or belonging to another company. Needs
     ``ledger:read``.
     """
@@ -177,6 +200,16 @@ async def create_party(
     (``address_line`` or ``postal_code``), or the invoice cannot be issued
     (bokføringsforskriften § 5-1-2).
 
+    Optional invoicing settings for a customer: ``default_buyer_reference``
+    («Deres referanse», EN 16931 BT-10) and ``default_order_reference`` (the
+    customer's standing purchase order number, BT-13) are copied onto new
+    invoice drafts that are created without a reference, and
+    ``reference_required=true`` makes
+    issue refuse an invoice to the customer that has neither
+    ``buyer_reference`` nor ``order_reference``. Use them for buyers whose
+    accounts payable rejects invoices without their reference or PO number.
+    Neither changes an invoice that is already issued.
+
     Refusals: 409 ``duplicate_party`` when that ``party_id`` is already taken for
     this type (leave it out and one is generated); 422 ``invalid_orgnr`` when
     the number's check digit is wrong (look it up in Enhetsregisteret, or leave
@@ -197,6 +230,9 @@ async def create_party(
         city=payload.city,
         country=payload.country,
         invoice_language=payload.invoice_language,
+        default_buyer_reference=payload.default_buyer_reference,
+        default_order_reference=payload.default_order_reference,
+        reference_required=payload.reference_required,
     )
     return _party_response(party)
 
@@ -211,9 +247,12 @@ async def update_party(
     """Correct a customer's or supplier's name, orgnr, address, country, and language.
 
     Replaces ``name``, ``orgnr``, ``address_line``, ``postal_code`` and ``city``:
-    any of those left out is cleared, not kept. ``country`` and
-    ``invoice_language`` are updated only when included in the request body so
-    existing callers that omit them do not wipe them. Read the party from
+    any of those left out is cleared, not kept. ``country``,
+    ``invoice_language``, ``default_buyer_reference``,
+    ``default_order_reference`` and ``reference_required`` are updated only
+    when included in the request body so existing callers that
+    omit them do not wipe them. Changing them affects new drafts and later
+    issues only, never an invoice already issued. Read the party from
     ``GET …/parties`` first and send back the values that are not changing.
     The type and the number (``party_id``) cannot be changed, because posted
     vouchers and SAF-T exports refer to them.
@@ -242,6 +281,11 @@ async def update_party(
         update_country="country" in payload.model_fields_set and payload.country is not None,
         invoice_language=payload.invoice_language,
         update_invoice_language="invoice_language" in payload.model_fields_set,
+        default_buyer_reference=payload.default_buyer_reference,
+        update_default_buyer_reference="default_buyer_reference" in payload.model_fields_set,
+        default_order_reference=payload.default_order_reference,
+        update_default_order_reference="default_order_reference" in payload.model_fields_set,
+        reference_required=payload.reference_required,
     )
     return _party_response(party)
 

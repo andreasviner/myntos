@@ -18,13 +18,17 @@ skill: myntos-connect
 1. Open «Innstillinger for selskapet» (gear icon at the top right) and go to
    «Tilgang».
 2. The card «KI-agenter og API-nøkler» lists the keys, with «Får gjøre»
-   (for example «Forbereder selv, bokfører etter godkjenning»), «Sist brukt»
-   (and which software used it) and «Status» («Venter på agenten», «I bruk»,
-   «Utløpt», or why it was stopped). The card only appears once keys are
-   switched on for the company.
-3. To stop a key, press «Stopp» on its row. It stops at once; the AI's next
-   request is refused, and anything it was waiting to have approved can no
-   longer be approved.
+   (for example «Forbereder selv, bokfører etter godkjenning», plus a
+   «Direkte PSD2-banktilgang» badge on keys allowed to fetch PSD2 bank details
+   automatically), «Sist brukt» (and which software used it) and «Status»
+   («Venter på agenten», «I bruk», «Utløpt», or why it was stopped). The card
+   only appears once keys are switched on for the company.
+3. To turn off ongoing PSD2 bank access without stopping the whole key, press
+   «Slå av banktilgang» on its row. Future PSD2 bank-data requests from that
+   key will immediately wait on «Godkjenning» again.
+4. To stop a key completely, press «Stopp» on its row. It stops at once; the
+   AI's next request is refused, and anything it was waiting to have approved
+   can no longer be approved.
 
 ## Good to know
 

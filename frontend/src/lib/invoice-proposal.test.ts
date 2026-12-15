@@ -9,8 +9,15 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { FakturaDraft, Party } from './api';
-import { describeFill, planFill, type FormState } from './invoice-proposal';
+import type { FakturaDraft, Party, RegisterBuyerSuggestion } from './api';
+import {
+  acceptRegisterBuyerSuggestion,
+  describeFill,
+  dismissRegisterBuyerSuggestion,
+  planFill,
+  shouldAskRegisterBuyerSuggestion,
+  type FormState,
+} from './invoice-proposal';
 
 function proposal(overrides: Partial<FakturaDraft> = {}): FakturaDraft {
   return {
@@ -46,6 +53,7 @@ function blankForm(overrides: Partial<FormState['values']> = {}): FormState {
       buyer_postal_code: '',
       buyer_city: '',
       buyer_reference: '',
+      order_reference: '',
       ...defaults,
       ...overrides,
     },
@@ -160,6 +168,26 @@ describe('planFill', () => {
   it('says nothing about the business tick when there is no buyer to say it of', () => {
     expect(planFill(proposal({ buyer_reference: 'PO-1' }), blankForm(), []).business).toBeNull();
   });
+
+  it('fills the PO number like any other term, and never over a typed one', () => {
+    const said = proposal({ buyer_reference: 'Kari Nordmann', order_reference: '4500123' });
+    expect(planFill(said, blankForm(), []).fields).toEqual({
+      buyer_reference: 'Kari Nordmann',
+      order_reference: '4500123',
+    });
+    expect(planFill(said, blankForm({ order_reference: '4500999' }), []).fields).toEqual({
+      buyer_reference: 'Kari Nordmann',
+    });
+    expect(describeFill(planFill(said, blankForm(), []), 0)).toBe(
+      'Fylte inn referansen og bestillingsnummeret.',
+    );
+  });
+
+  it('treats a backend that does not send order_reference as saying nothing', () => {
+    const older = proposal();
+    delete older.order_reference;
+    expect(planFill(older, blankForm(), []).fields).toEqual({});
+  });
 });
 
 describe('describeFill', () => {
@@ -193,5 +221,104 @@ describe('describeFill', () => {
     expect(describeFill(planFill(proposal(), blankForm(), []), 0)).toBe(
       'Det var ingenting i teksten å fylle inn.',
     );
+  });
+});
+
+const AS_SUGGESTION: RegisterBuyerSuggestion = {
+  orgnr: '938193045',
+  name: 'LINDEMAN TECHNOLOGIES AS',
+  organisation_form: 'AS',
+  organisation_form_description: 'Aksjeselskap',
+  address_line: 'Kaigata 4',
+  postal_code: '7010',
+  city: 'TRONDHEIM',
+  country: 'Norge',
+  bankrupt: false,
+  under_liquidation: false,
+};
+
+describe('register AS buyer suggestion', () => {
+  it('asks before filling when a bare buyer name matches an active AS unit', () => {
+    const bare = proposal({
+      buyer_name: 'Lindeman Technologies',
+      buyer_register_suggestion: AS_SUGGESTION,
+    });
+    const plan = planFill(bare, blankForm(), []);
+
+    expect(shouldAskRegisterBuyerSuggestion(bare, plan)).toBe(true);
+    expect(shouldAskRegisterBuyerSuggestion(proposal({ buyer_name: 'Lindeman' }), plan)).toBe(
+      false,
+    );
+  });
+
+  it('does not ask when the user already entered a buyer in the form', () => {
+    const bare = proposal({
+      buyer_name: 'Lindeman Technologies',
+      buyer_register_suggestion: AS_SUGGESTION,
+    });
+    const plan = planFill(bare, blankForm({ buyer_name: 'Eksisterende AS' }), []);
+
+    expect(plan.buyerKept).toBe(true);
+    expect(shouldAskRegisterBuyerSuggestion(bare, plan)).toBe(false);
+  });
+
+  it('accepts the AS suggestion and fills name, orgnr, and register address', () => {
+    const bare = proposal({
+      buyer_name: 'Lindeman Technologies',
+      buyer_register_suggestion: AS_SUGGESTION,
+    });
+
+    const accepted = acceptRegisterBuyerSuggestion(bare, []);
+    expect(accepted.buyer_name).toBe('LINDEMAN TECHNOLOGIES AS');
+    expect(accepted.buyer_orgnr).toBe('938193045');
+    expect(accepted.buyer_orgnr_source).toBe('enhetsregisteret');
+    expect(accepted.buyer_is_business).toBe(true);
+    expect(accepted.buyer_address_line).toBe('Kaigata 4');
+    expect(accepted.buyer_postal_code).toBe('7010');
+    expect(accepted.buyer_city).toBe('TRONDHEIM');
+    expect(accepted.buyer_register_suggestion).toBeNull();
+  });
+
+  it('keeps an address from the pasted text when accepting the AS suggestion', () => {
+    const withAddr = proposal({
+      buyer_name: 'Lindeman Technologies',
+      buyer_address_line: 'Postboks 99',
+      buyer_postal_code: '7400',
+      buyer_city: 'Trondheim',
+      buyer_register_suggestion: AS_SUGGESTION,
+    });
+
+    const accepted = acceptRegisterBuyerSuggestion(withAddr, []);
+    expect(accepted.buyer_name).toBe('LINDEMAN TECHNOLOGIES AS');
+    expect(accepted.buyer_orgnr).toBe('938193045');
+    expect(accepted.buyer_address_line).toBe('Postboks 99');
+    expect(accepted.buyer_postal_code).toBe('7400');
+    expect(accepted.buyer_city).toBe('Trondheim');
+  });
+
+  it('reuses a saved customer if one already has the confirmed orgnr', () => {
+    const bare = proposal({
+      buyer_name: 'Lindeman Technologies',
+      buyer_register_suggestion: AS_SUGGESTION,
+    });
+    const saved = [customer(12, 'LT', '938193045')];
+
+    const accepted = acceptRegisterBuyerSuggestion(bare, saved);
+    expect(accepted.party_id).toBe(12);
+    expect(accepted.party_match).toBe('orgnr');
+    expect(accepted.buyer_name).toBe('LT');
+    expect(accepted.buyer_register_suggestion).toBeNull();
+  });
+
+  it('dismisses the AS suggestion without altering the bare buyer name', () => {
+    const bare = proposal({
+      buyer_name: 'Lindeman Technologies',
+      buyer_register_suggestion: AS_SUGGESTION,
+    });
+
+    const dismissed = dismissRegisterBuyerSuggestion(bare);
+    expect(dismissed.buyer_name).toBe('Lindeman Technologies');
+    expect(dismissed.buyer_orgnr).toBeNull();
+    expect(dismissed.buyer_register_suggestion).toBeNull();
   });
 });

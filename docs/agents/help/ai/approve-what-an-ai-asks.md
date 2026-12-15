@@ -40,6 +40,10 @@ approve them.
      Skatteetaten»). If they are not logged in with ID-porten, the card shows
      «Logg inn med ID-porten» instead of «Godkjenn»: they log in, come back
      to the card, and approve;
+   - «Når du godkjenner, får nøkkelen tilgang til bankopplysninger fra PSD2
+     (Open Banking) for denne forespørselen.» (marked with the badge
+     «PSD2-bankopplysninger») marks a request to read or sync Open Banking
+     (PSD2) bank details;
    - «Gjelder» names what the request acts on, read by Myntos from the books:
      the voucher a reversal reverses («Bilag 2026-0014, 14.03.2026:
      Kontorrekvisita, 1 250,00 kr»), the invoice it issues, the account it
@@ -50,11 +54,23 @@ approve them.
    - the files sent with it (a receipt, say): press a file name to open it;
    - «Det som blir sendt»: open it to see every field the request carries;
    - «Se …» links to the page where the result will show.
-4. Press «Godkjenn». The button says «Utfører …» while it runs, then a
-   confirmation at the top of the page says «Utført.», or «Myntos avviste
-   det: …» if Myntos refused it (a closed year, a missing account), with the
-   reason. The notice stays visible until you close it with «Lukk» or act on
-   another request.
+4. Press «Godkjenn» (or, on a PSD2 bank-data request, «Godkjenn og tillat
+   fremover» to let this key fetch PSD2 bank details automatically next time):
+   - For **PSD2 bank-data requests**, pressing «Godkjenn» or «Godkjenn og tillat
+     fremover» always opens the external-AI privacy notice («Viktig om
+     personvern for eksterne KI-modeller») with «Greit, avbryt» and «Fortsett».
+     This notice is **never** skipped by «Fortsett og ikke vis igjen» from
+     «Inviter en KI».
+   - If you chose «Godkjenn og tillat fremover», pressing «Fortsett» shows a
+     second confirmation («Er du sikker på at du vil gi direkte banktilgang?»)
+     warning that the AI agent will have direct access to your banking history
+     and PSD2 bank details until you turn it off under «Innstillinger →
+     Tilgang». Confirm with «Ja, gi direkte banktilgang» or cancel with
+     «Greit, avbryt».
+   - While it runs, the button says «Utfører …», then a confirmation at the top
+     of the page says «Utført.», or «Myntos avviste det: …» if Myntos refused
+     it (a closed year, a missing account), with the reason. The notice stays
+     visible until you close it with «Lukk» or act on another request.
 5. Done requests move down to «Avgjort».
 
 ## If something stops them
@@ -76,6 +92,10 @@ approve them.
   voucher when the payment is approved.
 - Anything an AI wants to send out of Myntos waits here every time, even
   from a key allowed to post on its own («Selv»).
+- Requests to read or sync PSD2 (Open Banking) bank details wait here by
+  default even on a read-only key, unless you granted ongoing access via
+  «Godkjenn og tillat fremover». You can turn off ongoing PSD2 bank access at
+  any time on «Innstillinger → Tilgang» with «Slå av banktilgang».
 - Checks and filings with Skatteetaten, and requests to file them yourself:
   https://myntos.no/llms/help/ai/file-what-an-ai-asks-you-to-file.md.
 

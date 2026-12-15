@@ -85,6 +85,10 @@ def test_the_account_given_at_signup_becomes_the_primary(client: TestClient) -> 
             "iban": None,
             "bic": None,
             "is_primary": True,
+            "ocr_enabled": False,
+            "ocr_kid_format": "unik",
+            "ocr_kid_length": 10,
+            "ocr_kid_modulus": "mod10",
         }
     ]
 
@@ -327,3 +331,119 @@ def test_an_account_can_be_named_and_the_name_removed(client: TestClient) -> Non
         json={"label": ""},
     )
     assert cleared.json()["bank_accounts"][0]["label"] is None
+
+
+# --- OCR agreement (KID) ------------------------------------------------------------
+
+
+def test_an_account_defaults_to_ocr_disabled_and_can_toggle_ocr(client: TestClient) -> None:
+    """Automatic KID generation is opt-in per bank account with an active OCR agreement."""
+    company = a_company_with(client, DRIFT)
+    account_id = id_of(company, DRIFT)
+    assert company["bank_accounts"][0]["ocr_enabled"] is False
+
+    enabled = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{account_id}",
+        json={"ocr_enabled": True},
+    )
+    assert enabled.status_code == 200, enabled.text
+    assert enabled.json()["bank_accounts"][0]["ocr_enabled"] is True
+
+    added_with_ocr = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/bankkontoer",
+        json={"account": SPARE, "label": "OCR-konto", "ocr_enabled": True},
+    )
+    assert added_with_ocr.status_code == 201, added_with_ocr.text
+    by_acct = {row["account"]: row for row in added_with_ocr.json()["bank_accounts"]}
+    assert by_acct[SPARE]["ocr_enabled"] is True
+
+    disabled = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{account_id}",
+        json={"ocr_enabled": False},
+    )
+    assert disabled.status_code == 200, disabled.text
+    by_acct_after = {row["account"]: row for row in disabled.json()["bank_accounts"]}
+    assert by_acct_after[DRIFT]["ocr_enabled"] is False
+    assert by_acct_after[SPARE]["ocr_enabled"] is True
+
+
+def test_account_ocr_kid_format_length_and_modulus_validation(client: TestClient) -> None:
+    """Per-account OCR KID format, fixed/variable length, and modulus persist and validate."""
+    company = a_company_with(client, DRIFT)
+    account_id = id_of(company, DRIFT)
+
+    # Set fixed 12-digit dato_faktura + MOD11.
+    updated = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{account_id}",
+        json={
+            "ocr_enabled": True,
+            "ocr_kid_format": "dato_faktura",
+            "ocr_kid_length": 12,
+            "ocr_kid_modulus": "mod11",
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    row = updated.json()["bank_accounts"][0]
+    assert row["ocr_enabled"] is True
+    assert row["ocr_kid_format"] == "dato_faktura"
+    assert row["ocr_kid_length"] == 12
+    assert row["ocr_kid_modulus"] == "mod11"
+
+    # Omitting ocr_kid_length preserves 12.
+    renamed = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{account_id}",
+        json={"label": "Fakturakonto"},
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["bank_accounts"][0]["ocr_kid_length"] == 12
+
+    # Explicitly sending null clears fixed length back to variable.
+    variable = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{account_id}",
+        json={"ocr_kid_length": None},
+    )
+    assert variable.status_code == 200, variable.text
+    assert variable.json()["bank_accounts"][0]["ocr_kid_length"] is None
+
+    # Switching to faktura allows shorter fixed lengths like 7.
+    short_ok = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{account_id}",
+        json={"ocr_kid_format": "faktura", "ocr_kid_length": 7, "ocr_kid_modulus": "mod10"},
+    )
+    assert short_ok.status_code == 200, short_ok.text
+    assert short_ok.json()["bank_accounts"][0]["ocr_kid_format"] == "faktura"
+    assert short_ok.json()["bank_accounts"][0]["ocr_kid_length"] == 7
+
+    # Switching back to dato_faktura while keeping length 7 (< 10) is refused cleanly.
+    bad_combo = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{account_id}",
+        json={"ocr_kid_format": "dato_faktura"},
+    )
+    assert bad_combo.status_code == 422
+    assert bad_combo.json()["code"] == "invalid_bank_account"
+
+    # Adding a second account with invalid modulus is refused.
+    bad_mod = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/bankkontoer",
+        json={"account": SPARE, "ocr_enabled": True, "ocr_kid_modulus": "mod97"},
+    )
+    assert bad_mod.status_code == 422
+    assert bad_mod.json()["code"] == "invalid_bank_account"

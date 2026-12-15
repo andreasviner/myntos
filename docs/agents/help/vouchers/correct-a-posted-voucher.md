@@ -23,11 +23,11 @@ Under Norwegian bookkeeping law (bokføringsloven § 9 and bokføringsforskrifte
 
 ## Steps
 
-1. Open «Mer» → «Bilag» (`https://myntos.no/bilag/`) and check the voucher's journal prefix:
-   - **`KONTANT` / `KB` (Betaling):** Open «Betaling» (`/kontantstrom/`), locate the entry in the register, and click «Rediger» (reverses and replaces in one step) or «Reverser» (reverses without replacement). You can also ask Myntos KI (`/ki/`) to propose a reversal and confirm with «Bekreft og reverser».
+1. Open «Mer» → «Bilag» (`https://myntos.no/bilag/`) and expand the voucher row (or check its journal prefix):
+   - **`KONTANT` / `KB` (Betaling):** Click «Rediger betaling →» inside the expanded voucher drawer on «Bilag» to open the entry directly in edit mode on «Betaling» (`/kontantstrom/`), or open «Betaling» and click «Rediger» (reverses and replaces in one step), «Endre mva-kode på flere» (bulk VAT code updates), or «Reverser» (reverses without replacement). You can also ask Myntos KI (`/ki/`) to propose a reversal and confirm with «Bekreft og reverser».
    - **`SALG` / `F` (Faktura):** Open «Faktura» (`/faktura/`) and issue a credit note (**kreditnota**): issued sales documents can only be corrected with a credit note (bokføringsforskriften § 5-2-7).
    - **`KJOP` / `LF` (Leverandørfaktura):** Open «Leverandørfakturaer» (`/leverandorfaktura/`) and reverse the supplier invoice.
-   - **`MANUELT` / `M` (Manuelt bilag):** Open «Manuelt bilag» (`/manuelt-bilag/`), find the voucher, and click «Reverser» (or ask Myntos KI on `/ki/` to propose a reversal), then post the replacement.
+   - **`MANUELT` / `M` (Manuelt bilag):** Click «Åpne under Manuelt bilag →» in the expanded drawer (or open `/manuelt-bilag/`), find the voucher, and click «Rett» or «Reverser» (or ask Myntos KI on `/ki/` to propose a reversal).
    - **`LONN` (Lønn):** Open «Lønn» (`/lonn/`) and click «Reverser lønnskjøring» with a written reason.
    - **`REISE` (Reise og kjørebok):** Open «Reise og kjørebok» (`/reise/`) and click «Reverser» with a written reason.
 2. If you only need to reclassify an amount between two accounts without reversing the original receipt (for example moving a cost from `6800` to `6553`), you can also post a balanced reclassification entry under «Manuelt bilag» (`/manuelt-bilag/`).

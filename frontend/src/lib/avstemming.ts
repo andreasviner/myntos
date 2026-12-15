@@ -18,6 +18,7 @@ import type {
 } from './api';
 import { normaliseAmount } from './amount';
 import { kroner } from './format';
+import { t } from './i18n';
 
 export type BadgeTone = 'ok' | 'warn' | 'error' | 'muted';
 
@@ -110,17 +111,31 @@ export function settlementDirectionLabel(direction: SettlementDirection): string
  */
 export function describeReconciliationSummary(summary: ReconciliationSummary): string {
   if (summary.avvik_antall > 0) {
-    const noun = summary.avvik_antall === 1 ? 'område har avvik' : 'områder har avvik';
-    return `${summary.avvik_antall} ${noun} som bør følges opp før periodelås eller årsavslutning.`;
+    return summary.avvik_antall === 1
+      ? t(
+          '1 område har avvik som bør følges opp før periodelås eller årsavslutning.',
+          '1 area has discrepancies to review before period lock or year-end closing.',
+        )
+      : t(
+          `${summary.avvik_antall} områder har avvik som bør følges opp før periodelås eller årsavslutning.`,
+          `${summary.avvik_antall} areas have discrepancies to review before period lock or year-end closing.`,
+        );
   }
   if (summary.mangler_grunnlag_antall > 0) {
-    const noun =
-      summary.mangler_grunnlag_antall === 1
-        ? 'område mangler eksternt grunnlag'
-        : 'områder mangler eksternt grunnlag';
-    return `Ingen avvik funnet, men ${summary.mangler_grunnlag_antall} ${noun}.`;
+    return summary.mangler_grunnlag_antall === 1
+      ? t(
+          'Ingen avvik funnet, men 1 område mangler eksternt grunnlag.',
+          'No discrepancies found, but 1 area is missing external documentation.',
+        )
+      : t(
+          `Ingen avvik funnet, men ${summary.mangler_grunnlag_antall} områder mangler eksternt grunnlag.`,
+          `No discrepancies found, but ${summary.mangler_grunnlag_antall} areas are missing external documentation.`,
+        );
   }
-  return 'Alle relevante områder er avstemt per valgt dato.';
+  return t(
+    'Alle relevante områder er avstemt per valgt dato.',
+    'All relevant areas are reconciled as of the selected date.',
+  );
 }
 
 /**

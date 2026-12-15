@@ -38,7 +38,7 @@ only «Medium», «Smart» and «Ultra» count against the plan's weekly quota.
 
 - The role «Medlem», «Administrator» or «Eier».
 - KI switched on for the company under «Innstillinger for selskapet» →
-  «KI i Myntos» (`https://myntos.no/organisasjon/#ki`). With KI off,
+  «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`). With KI off,
   «KI-nivå» is not shown at all.
 - For «Medium» or «Smart»: an active KI plan with weekly quota left
   ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)), **or** an
@@ -63,7 +63,7 @@ only «Medium», «Smart» and «Ultra» count against the plan's weekly quota.
      with the link «Bytt plan» (`/planer/`, for owners) or «Om KI-nivåene»
      (`/ki/about/#nivaer`), when the weekly quota is spent.
 4. Press the page's button («Fyll ut fakturaen», «Foreslå linjer», or, on
-   «Betaling», pick the files). Before anyone picks a specific level, Myntos
+   «Betaling», «Fyll ut med KI» / «Oppdater»). Before anyone picks a specific level, Myntos
    defaults to the highest level the company's current plan supports («Ultra» on
    KI Pro/Ekspert, «Smart» on KI Start/Pluss, or «Lite» without a plan/quota).
    Any explicit choice is remembered in this browser for every KI box in Myntos,

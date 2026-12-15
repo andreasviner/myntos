@@ -285,7 +285,10 @@ def test_quote_lifecycle_promote_to_order_and_one_click_convert_exact_ore(
     assert invoice["status"] == "utkast"
     assert invoice["party_id"] == party_id
     assert invoice["buyer_reference"] == "PO-9981"
-    assert invoice["order_reference"] == "T-1"
+    # Our quote number is our sales order reference (BT-14), never the buyer's
+    # PO (BT-13): a buyer matching on POs would find no order called «T-1».
+    assert invoice["order_reference"] is None
+    assert invoice["sales_order_reference"] == "T-1"
     assert invoice["delivery_date"] == delivery
     assert invoice["language"] == "en"
     assert invoice["document_discount_amount"] == "100.00"

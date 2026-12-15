@@ -67,6 +67,8 @@ from myntos.api.deps import (
 from myntos.api.files import file_response
 from myntos.api.v1.peppol import TransmissionResponse, transmission_response
 from myntos.core.clock import as_utc, utc_now
+from myntos.core.error_messages_en import localize_text
+from myntos.core.i18n import is_english
 from myntos.domain.faktura import compliance, kid
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import payments as faktura_payments
@@ -79,11 +81,13 @@ from myntos.domain.faktura.errors import EhfNotAvailableError
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
     DEFAULT_PAYMENT_TERM_DAYS,
+    DEFAULT_PDF_STYLE,
     DEFAULT_UNIT_CODE,
     MAX_INVOICE_NOTE_LENGTH,
     DocumentNumberFormat,
     DocumentType,
     InvoiceStatus,
+    PdfStyle,
     RecurringInterval,
     RecurringInvoice,
     SalesDocument,
@@ -222,6 +226,13 @@ class ViolationResponse(BaseModel):
     severity: compliance.Severity
 
 
+def _violation_response(v: compliance.Violation) -> ViolationResponse:
+    msg = localize_text(v.message)
+    if is_english() and v.field == "sent":
+        msg = msg.replace("e-post", "email").replace("delingslenke", "share link")
+    return ViolationResponse(rule=v.rule, field=v.field, message=msg, severity=v.severity)
+
+
 class InvoicePaymentResponse(BaseModel):
     # The payment's voucher, in «Inn- og utbetalinger»; reversing it is how a
     # payment registered by mistake is undone.
@@ -310,7 +321,12 @@ class FakturaResponse(BaseModel):
     exchange_rate: Decimal | None = None
     exchange_rate_date: date | None = None
     buyer_reference: str | None
+    # The buyer's purchase order number (BT-13) and nothing else.
     order_reference: str | None
+    # Our own quote or order number (BT-14) and project (BT-11), set by the
+    # flows that made the draft from a quote or from hours.
+    sales_order_reference: str | None = None
+    project_reference: str | None = None
     payment_reference: str | None
     # Whether issue assigns the KID. On a draft that is the whole answer, since
     # payment_reference is still null; on an issued document the reference above
@@ -321,6 +337,7 @@ class FakturaResponse(BaseModel):
     document_discount_percent: Decimal = Decimal("0")
     document_discount_amount: Decimal = Decimal("0.00")
     language: str = DEFAULT_LANGUAGE
+    pdf_style: PdfStyle = PdfStyle.STANDARD
 
     lines: list[LineResponse]
     subtotals: list[TaxSubtotalResponse]
@@ -400,11 +417,17 @@ class CreateFakturaRequest(BaseModel):
     exchange_rate: Decimal | None = None
     exchange_rate_date: date | None = None
     buyer_reference: str | None = Field(default=None, max_length=128)
+    # The buyer's purchase order number (BT-13), «Bestillingsnummer (PO)».
     order_reference: str | None = Field(default=None, max_length=128)
+    # Our own quote/order number (BT-14) and project code (BT-11).
+    sales_order_reference: str | None = Field(default=None, max_length=128)
+    project_reference: str | None = Field(default=None, max_length=128)
     payment_reference: str | None = Field(default=None, max_length=32)
-    # Default on: almost nobody wants to invent a payment reference, and one
-    # derived from the invoice number is what makes a payment reconcilable.
-    payment_reference_auto: bool = True
+    # Omitted follows the chosen seller bank account's ``ocr_enabled`` flag
+    # (false unless the account has an active Nets OCR/KID agreement, because
+    # Norwegian banks reject KID payments to accounts without OCR). Pass true
+    # explicitly to force automatic KID generation.
+    payment_reference_auto: bool | None = None
     # Which account this invoice is paid into. Omitted means the company's
     # primary, which is what a company with one account always wants and what
     # the form leaves alone until there is a second one to choose between.
@@ -414,6 +437,7 @@ class CreateFakturaRequest(BaseModel):
     document_discount_percent: Decimal = Field(default=Decimal(0))
     document_discount_amount: Decimal = Field(default=Decimal(0))
     language: str | None = Field(default=None, max_length=8)
+    pdf_style: PdfStyle | None = None
     lines: list[LinePayload] = Field(default_factory=list)
 
 
@@ -441,6 +465,8 @@ class UpdateFakturaRequest(BaseModel):
     exchange_rate_date: date | None = None
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
+    sales_order_reference: str | None = Field(default=None, max_length=128)
+    project_reference: str | None = Field(default=None, max_length=128)
     # An empty string is the way to clear a KID: ``None`` means "leave it alone".
     payment_reference: str | None = Field(default=None, max_length=32)
     payment_reference_auto: bool | None = None
@@ -450,6 +476,7 @@ class UpdateFakturaRequest(BaseModel):
     document_discount_percent: Decimal | None = None
     document_discount_amount: Decimal | None = None
     language: str | None = Field(default=None, max_length=8)
+    pdf_style: PdfStyle | None = None
     lines: list[LinePayload] | None = None
 
 
@@ -475,6 +502,12 @@ class ChangeInvoiceDateRequest(BaseModel):
     due_date: date | None = None
     delivery_date: date | None = None
     note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
+
+
+class ChangeDueDateRequest(BaseModel):
+    """Target payment due date (forfallsdato) for an issued unpaid/partially paid invoice."""
+
+    due_date: date
 
 
 class ChangeInvoiceDatePreviewResponse(BaseModel):
@@ -522,9 +555,43 @@ class ChangeInvoiceDateResponse(BaseModel):
 class LogoResponse(BaseModel):
     has_logo: bool
     logo_version: str | None = None
+    logo_layout: logo_service.LogoLayout = logo_service.LogoLayout.SIDE_BY_SIDE
     content_type: str | None = None
     width_px: int | None = None
     height_px: int | None = None
+
+
+class UpdateLogoLayoutRequest(BaseModel):
+    """Choose how the uploaded company logo is arranged with the seller's name on PDFs."""
+
+    logo_layout: logo_service.LogoLayout = Field(
+        description=(
+            "Header layout on newly rendered invoice, credit note, quote, packing slip, "
+            "and payment reminder PDFs: `side_by_side` (logo, divider, smaller name), "
+            "`stacked` (logo above full-size name), `compact_name` (only the larger logo at "
+            "the top with the legal seller name in the page footer), or `none` (no logo on "
+            "PDFs, only the seller name)."
+        )
+    )
+
+
+class PdfStyleResponse(BaseModel):
+    """The company's default visual style for newly created invoice PDFs."""
+
+    invoice_pdf_style: PdfStyle = PdfStyle.STANDARD
+
+
+class UpdatePdfStyleRequest(BaseModel):
+    """Choose the default visual style for newly created invoice PDFs."""
+
+    invoice_pdf_style: PdfStyle = Field(
+        description=(
+            "Visual style preset for newly created invoice PDFs: `standard` (classic monochrome), "
+            "`moderne` (Nordic green accent with tinted header and structured payment card), "
+            "`klassisk` (Times serif typography with double rules), `minimalistisk` (airy "
+            "monochrome with muted labels), or `kontrast` (deep navy table header and total bar)."
+        )
+    )
 
 
 class RecurringInvoiceResponse(BaseModel):
@@ -766,6 +833,8 @@ def _faktura_response(
     today: date | None = None,
     peppol_setup_required: bool = False,
     violations_override: Sequence[compliance.Violation] | None = None,
+    seller_bank_account_ocr_enabled: bool | None = None,
+    seller_bank_account_kid_config: kid.KidConfig | None = None,
 ) -> FakturaResponse:
     computed = totals(document)
     nok = nok_restatement(document, computed)
@@ -783,6 +852,8 @@ def _faktura_response(
             today=today or document.issue_date or utc_now().date(),
             peppol_setup_required=peppol_setup_required,
             attachments=attachments,
+            seller_bank_account_ocr_enabled=seller_bank_account_ocr_enabled,
+            seller_bank_account_kid_config=seller_bank_account_kid_config,
         )
     credit_ids = list(credit_summary.document_ids) if credit_summary is not None else []
     latest_credit = credit_ids[-1] if credit_ids else credited_by
@@ -825,6 +896,8 @@ def _faktura_response(
         exchange_rate_date=document.exchange_rate_date,
         buyer_reference=document.buyer_reference,
         order_reference=document.order_reference,
+        sales_order_reference=document.sales_order_reference,
+        project_reference=document.project_reference,
         payment_reference=document.payment_reference,
         payment_reference_auto=document.payment_reference_auto,
         note=document.note,
@@ -832,12 +905,13 @@ def _faktura_response(
         document_discount_percent=document.document_discount_rate * 100,
         document_discount_amount=document.document_discount_amount,
         language=document.language or DEFAULT_LANGUAGE,
+        pdf_style=PdfStyle(getattr(document, "pdf_style", None) or DEFAULT_PDF_STYLE),
         lines=[_line_response(line) for line in document.lines],
         subtotals=[
             TaxSubtotalResponse(
                 category=subtotal.category.value,
                 rate_percent=subtotal.percent,
-                reason=subtotal.reason,
+                reason=localize_text(subtotal.reason) if subtotal.reason else None,
                 taxable_amount=subtotal.taxable_amount,
                 tax_amount=subtotal.tax_amount,
                 taxable_amount_nok=(
@@ -862,10 +936,7 @@ def _faktura_response(
         vat_total_nok=None if nok is None else nok.tax_total_nok,
         gross_total_nok=None if nok is None else nok.payable_nok,
         markings=compliance.describe_markings(document),
-        violations=[
-            ViolationResponse(rule=v.rule, field=v.field, message=v.message, severity=v.severity)
-            for v in violations
-        ],
+        violations=[_violation_response(v) for v in violations],
         voucher_id=document.transaction_pk,
         credits_document_id=document.credits_document_pk,
         credited_by_document_id=latest_credit,
@@ -1067,6 +1138,12 @@ async def list_faktura(
             refund_settlement=refunded.get(document.id),
             attachments=attachments_by_doc.get(document.id, ()),
             peppol_setup_required=setup_required,
+            seller_bank_account_ocr_enabled=faktura_service.chosen_bank_account_ocr_enabled(
+                document, context.company
+            ),
+            seller_bank_account_kid_config=faktura_service.chosen_bank_account_kid_config(
+                document, context.company
+            ),
         )
         for document in documents
     ]
@@ -1109,6 +1186,17 @@ async def create_faktura(
     discounts, Norwegian or English PDFs (``language``), and automatic KID
     generation (``payment_reference_auto``).
 
+    References: ``buyer_reference`` is «Deres referanse» (EN 16931 BT-10) and
+    ``order_reference`` the buyer's purchase order number (BT-13), the PO a
+    buyer's accounts payable matches the invoice against. Never put our own
+    numbers there: our quote or order number is ``sales_order_reference``
+    (BT-14) and a project code ``project_reference`` (BT-11). When the
+    request leaves both ``buyer_reference`` and ``order_reference`` out and
+    ``party_id`` names a customer with a ``default_buyer_reference`` or
+    ``default_order_reference``, those are used; send either key (even as null)
+    to opt out. A customer with ``reference_required=true`` gets a blocking
+    ``buyer_reference`` violation until one of the two is filled in.
+
     Returns the saved draft including live ``violations`` (the same compliance
     findings as ``GET …/faktura/{document_id}/kontroll``). Free to edit or delete
     until issued with ``POST …/faktura/{document_id}/utsted``. Refusals: 422
@@ -1133,6 +1221,8 @@ async def create_faktura(
         due_date=payload.due_date,
         buyer_reference=payload.buyer_reference,
         order_reference=payload.order_reference,
+        sales_order_reference=payload.sales_order_reference,
+        project_reference=payload.project_reference,
         payment_reference=payload.payment_reference,
         payment_reference_auto=payload.payment_reference_auto,
         bank_account_pk=payload.bank_account_id,
@@ -1141,10 +1231,16 @@ async def create_faktura(
         document_discount_rate=payload.document_discount_percent / 100,
         document_discount_amount=payload.document_discount_amount,
         language=payload.language,
+        pdf_style=payload.pdf_style,
         currency_code=payload.currency_code,
         exchange_rate=payload.exchange_rate,
         exchange_rate_date=payload.exchange_rate_date,
         lines=[line.to_input() for line in payload.lines],
+        # A key sent, even as null, is an answer; only a request that never
+        # mentioned references gets the customer's standing one.
+        inherit_party_reference=not (
+            {"buyer_reference", "order_reference"} & payload.model_fields_set
+        ),
     )
     setup_required = await _peppol_setup_required(db, context.company)
     violations = await faktura_service.check_with_books(
@@ -1208,9 +1304,38 @@ async def upload_faktura_logo(
     return LogoResponse(
         has_logo=True,
         logo_version=logo_service.logo_version(context.company),
+        logo_layout=logo_service.logo_layout_of(context.company),
         content_type=logo_service.LOGO_CONTENT_TYPE,
         width_px=uploaded.width_px,
         height_px=uploaded.height_px,
+    )
+
+
+@router.patch(
+    "/companies/{company_id}/faktura/logo",
+    openapi_extra=key_write("endre plassering av firmalogo på PDF"),
+)
+async def update_faktura_logo_layout(
+    context: CurrentCompany,
+    db: DbSession,
+    payload: UpdateLogoLayoutRequest,
+) -> LogoResponse:
+    """Update how the company's uploaded logo is arranged on outgoing PDF headers.
+
+    Applies to newly rendered invoice, credit note, quote, order confirmation,
+    packing slip, and payment reminder PDFs. Already issued documents keep the
+    archived PDF bytes they were issued with. Every layout keeps the seller's
+    full legal name on the PDF (bokføringsforskriften § 5-1-1 nr. 2). Requires
+    ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    updated = await logo_service.update_logo_layout(
+        db, company=context.company, layout=payload.logo_layout
+    )
+    return LogoResponse(
+        has_logo=context.company.logo_storage_key is not None,
+        logo_version=logo_service.logo_version(context.company),
+        logo_layout=updated,
     )
 
 
@@ -1235,8 +1360,95 @@ async def delete_faktura_logo(
     await logo_service.delete_logo(db, storage, company=context.company)
 
 
+@router.patch(
+    "/companies/{company_id}/faktura/utseende",
+    openapi_extra=key_write("endre standard fakturautseende"),
+)
+async def update_faktura_pdf_style(
+    context: CurrentCompany,
+    db: DbSession,
+    payload: UpdatePdfStyleRequest,
+) -> PdfStyleResponse:
+    """Update the company's default visual style for newly created invoice PDFs.
+
+    Applies as the default for new invoice drafts (`standard`, `moderne`,
+    `klassisk`, `minimalistisk`, or `kontrast`). Individual drafts can still
+    override `pdf_style` when created or edited, and already issued invoices
+    always keep the visual style they were issued with. Registered before
+    ``/faktura/{document_id}`` so the literal ``utseende`` segment never
+    collides with integer document ids. Requires ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    updated = await faktura_service.update_company_pdf_style(
+        db, company=context.company, pdf_style=payload.invoice_pdf_style
+    )
+    return PdfStyleResponse(invoice_pdf_style=updated)
+
+
+@router.get(
+    "/companies/{company_id}/faktura/utseende/eksempel",
+    openapi_extra=KEY_READ,
+)
+async def preview_faktura_pdf_style(
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+    stil: Annotated[PdfStyle | None, Query()] = None,
+    logo_utforming: Annotated[logo_service.LogoLayout | None, Query()] = None,
+    spraak: Annotated[Literal["nb", "en"] | None, Query()] = None,
+    inline: Annotated[bool, Query()] = False,
+) -> Response:
+    """Render an unsaved sample invoice PDF showing a chosen visual style and logo layout.
+
+    Uses the company's real seller details, uploaded logo (and logo layout),
+    primary bank account, and OCR/KID format (when enabled) with realistic
+    sample lines so a person can compare ``standard``, ``moderne``,
+    ``klassisk``, ``minimalistisk``, and ``kontrast`` (or ``side_by_side``,
+    ``stacked``, ``compact_name``, and ``none`` logo header placements) before
+    saving a default or issuing an invoice. Stores nothing and takes no number
+    from the invoice series. Pass ``?stil=<style>`` (defaults to the company's
+    configured style), ``?logo_utforming=<layout>`` (defaults to the company's
+    configured logo layout), ``?spraak=nb|en`` (defaults to the active request
+    language), and ``?inline=1`` for inline browser framing. Registered before
+    ``/faktura/{document_id}`` so the literal ``utseende`` segment never
+    collides with integer document ids. Requires ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    today = _oslo_today()
+    chosen_style = stil or faktura_service.company_pdf_style_of(context.company)
+    chosen_lang = spraak or ("en" if is_english() else "nb")
+    upcoming = await faktura_service.peek_next_document_number(
+        db, company=context.company, on=today
+    )
+    sample = faktura_pdf.build_sample_document(
+        context.company,
+        style=chosen_style,
+        language=chosen_lang,
+        issue_date=today,
+        document_number=upcoming,
+    )
+    logo = await logo_service.load_logo(
+        storage, company=context.company, layout_override=logo_utforming
+    )
+    filename = (
+        f"sample-invoice-{chosen_style.value}.pdf"
+        if chosen_lang == "en"
+        else f"eksempel-faktura-{chosen_style.value}.pdf"
+    )
+    return file_response(
+        faktura_pdf.render(sample, logo=logo, style=chosen_style),
+        media_type="application/pdf",
+        filename=filename,
+        disposition="inline" if inline else "attachment",
+        fallback="eksempel-faktura.pdf",
+    )
+
+
 def _number_series_response(
-    status_obj: faktura_service.NumberSeriesStatus, *, issue_date: date
+    status_obj: faktura_service.NumberSeriesStatus,
+    *,
+    issue_date: date,
+    kid_config: kid.KidConfig | None = None,
 ) -> InvoiceSeriesResponse:
     sep: Literal["-", ""] = "" if status_obj.year_separator == "" else "-"
     return InvoiceSeriesResponse(
@@ -1249,7 +1461,9 @@ def _number_series_response(
         next_number=status_obj.next_number,
         next_document_number=status_obj.next_document_number,
         next_payment_reference=kid.preview_for_next(
-            status_obj.next_document_number, issue_date=issue_date
+            status_obj.next_document_number,
+            issue_date=issue_date,
+            config=kid_config,
         ),
         minimum_next_number=status_obj.minimum_next_number,
         highest_issued_number=status_obj.highest_issued_number,
@@ -1279,7 +1493,11 @@ async def get_number_series(context: CurrentCompany, db: DbSession) -> InvoiceSe
     require_permission(context.membership.role, Permission.LEDGER_READ)
     today = _oslo_today()
     status_obj = await faktura_service.get_number_series(db, company=context.company, today=today)
-    return _number_series_response(status_obj, issue_date=today)
+    return _number_series_response(
+        status_obj,
+        issue_date=today,
+        kid_config=kid.config_from_bank_account(context.company.primary_bank_account),
+    )
 
 
 @router.put(
@@ -1322,7 +1540,11 @@ async def update_number_series(
         year_separator=payload.year_separator,
         today=today,
     )
-    return _number_series_response(status_obj, issue_date=today)
+    return _number_series_response(
+        status_obj,
+        issue_date=today,
+        kid_config=kid.config_from_bank_account(context.company.primary_bank_account),
+    )
 
 
 @router.get("/companies/{company_id}/faktura/neste-nummer", openapi_extra=KEY_READ)
@@ -1330,6 +1552,7 @@ async def next_number(
     context: CurrentCompany,
     db: DbSession,
     on: Annotated[date | None, Query()] = None,
+    bank_account_id: Annotated[int | None, Query()] = None,
 ) -> NextNumberResponse:
     """The number and KID the next issued invoice would get.
 
@@ -1340,9 +1563,12 @@ async def next_number(
 
     Pass optional ``?on=YYYY-MM-DD`` to preview the document number and KID for
     a chosen invoice date (important for ``YYYY-XXXX`` yearly number series and
-    for the date prefix in the automatic KID). Also returns
-    ``previous_month_end_lawful_date`` during the first 15 Norwegian business
-    days of a month (bokføringsforskriften § 5-1-3 tredje ledd).
+    for the date prefix in the automatic KID), and optional
+    ``?bank_account_id=<id>`` to preview the KID using that bank account's OCR
+    format, length, and modulus (defaults to the company's primary bank
+    account). Also returns ``previous_month_end_lawful_date`` during the first
+    15 Norwegian business days of a month (bokføringsforskriften § 5-1-3 tredje
+    ledd).
 
     It reserves nothing. Nothing is taken from the number series and nothing is
     written, so an invoice issued between this call and the next issue, or
@@ -1358,9 +1584,19 @@ async def next_number(
     upcoming = await faktura_service.peek_next_document_number(
         db, company=context.company, on=preview_date
     )
+    selected_account = context.company.primary_bank_account
+    if bank_account_id is not None:
+        for acct in context.company.bank_accounts:
+            if acct.id == bank_account_id:
+                selected_account = acct
+                break
     return NextNumberResponse(
         document_number=upcoming,
-        payment_reference=kid.preview_for_next(upcoming, issue_date=preview_date),
+        payment_reference=kid.preview_for_next(
+            upcoming,
+            issue_date=preview_date,
+            config=kid.config_from_bank_account(selected_account),
+        ),
     )
 
 
@@ -1496,6 +1732,19 @@ async def update_faktura(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     clear_issue_date = "issue_date" in payload.model_fields_set and payload.issue_date is None
+    clear_delivery_date = (
+        "delivery_date" in payload.model_fields_set and payload.delivery_date is None
+    )
+    clear_delivery_place = (
+        "delivery_place" in payload.model_fields_set and payload.delivery_place is None
+    )
+    clear_due_date = "due_date" in payload.model_fields_set and payload.due_date is None
+    clear_exchange_rate = (
+        "exchange_rate" in payload.model_fields_set and payload.exchange_rate is None
+    )
+    clear_exchange_rate_date = (
+        "exchange_rate_date" in payload.model_fields_set and payload.exchange_rate_date is None
+    )
     document = await faktura_service.update_draft(
         db,
         company=context.company,
@@ -1511,10 +1760,15 @@ async def update_faktura(
         issue_date=payload.issue_date,
         clear_issue_date=clear_issue_date,
         delivery_date=payload.delivery_date,
+        clear_delivery_date=clear_delivery_date,
         delivery_place=payload.delivery_place,
+        clear_delivery_place=clear_delivery_place,
         due_date=payload.due_date,
+        clear_due_date=clear_due_date,
         buyer_reference=payload.buyer_reference,
         order_reference=payload.order_reference,
+        sales_order_reference=payload.sales_order_reference,
+        project_reference=payload.project_reference,
         payment_reference=payload.payment_reference,
         payment_reference_auto=payload.payment_reference_auto,
         bank_account_pk=payload.bank_account_id,
@@ -1527,9 +1781,12 @@ async def update_faktura(
         ),
         document_discount_amount=payload.document_discount_amount,
         language=payload.language,
+        pdf_style=payload.pdf_style,
         currency_code=payload.currency_code,
         exchange_rate=payload.exchange_rate,
+        clear_exchange_rate=clear_exchange_rate,
         exchange_rate_date=payload.exchange_rate_date,
+        clear_exchange_rate_date=clear_exchange_rate_date,
         lines=None if payload.lines is None else [line.to_input() for line in payload.lines],
     )
     attachments = await portal_service.list_extra_attachments(
@@ -1604,7 +1861,16 @@ async def copy_faktura(document_id: int, context: CurrentCompany, db: DbSession)
         today=_oslo_today(),
     )
     setup_required = await _peppol_setup_required(db, context.company)
-    return _faktura_response(document, peppol_setup_required=setup_required)
+    return _faktura_response(
+        document,
+        peppol_setup_required=setup_required,
+        seller_bank_account_ocr_enabled=faktura_service.chosen_bank_account_ocr_enabled(
+            document, context.company
+        ),
+        seller_bank_account_kid_config=faktura_service.chosen_bank_account_kid_config(
+            document, context.company
+        ),
+    )
 
 
 @router.get("/companies/{company_id}/faktura/{document_id}/kontroll", openapi_extra=KEY_READ)
@@ -1632,10 +1898,7 @@ async def check_faktura(
         peppol_setup_required=setup_required,
         attachments=attachments,
     )
-    return [
-        ViolationResponse(rule=v.rule, field=v.field, message=v.message, severity=v.severity)
-        for v in findings
-    ]
+    return [_violation_response(v) for v in findings]
 
 
 @router.post(
@@ -1820,14 +2083,8 @@ async def preview_change_faktura_date(
         payments_to_transfer_nok=preview.payments_to_transfer_nok,
         payment_transfer_date=preview.payment_transfer_date,
         currency_code=preview.currency_code,
-        warnings=[
-            ViolationResponse(rule=v.rule, field=v.field, message=v.message, severity=v.severity)
-            for v in preview.warnings
-        ],
-        blocking=[
-            ViolationResponse(rule=v.rule, field=v.field, message=v.message, severity=v.severity)
-            for v in preview.blocking
-        ],
+        warnings=[_violation_response(v) for v in preview.warnings],
+        blocking=[_violation_response(v) for v in preview.blocking],
         can_proceed=preview.can_proceed,
     )
 
@@ -1965,10 +2222,62 @@ async def change_faktura_date(
         credit_note_same_period=result.credit_note_same_period,
         was_sent_to_customer=result.was_sent_to_customer,
         sent_channels=list(result.sent_channels),
-        warnings=[
-            ViolationResponse(rule=v.rule, field=v.field, message=v.message, severity=v.severity)
-            for v in result.warnings
-        ],
+        warnings=[_violation_response(v) for v in result.warnings],
+    )
+
+
+@router.patch(
+    "/companies/{company_id}/faktura/{document_id}/forfallsdato",
+    openapi_extra=key_write("endre forfallsdato på en ubetalt faktura"),
+)
+async def change_faktura_due_date(
+    document_id: int,
+    payload: ChangeDueDateRequest,
+    context: CurrentCompany,
+    db: DbSession,
+) -> FakturaResponse:
+    """Update the payment due date (forfallsdato) on an unpaid or partially paid issued invoice.
+
+    Undoable metadata update: adjusts only ``due_date`` (and thereby overdue
+    status, reminder eligibility, and cash-flow forecast dates) without issuing
+    a credit note or modifying any posted ledger voucher, frozen EHF XML, or
+    archived original bilag PDF.
+
+    Refusals: 404 ``invoice_not_found``; 409 ``invoice_date_change_not_allowed``
+    (draft, credit note, paid, credited, or written-off invoice); 422
+    ``invalid_invoice_date`` (before ``issue_date``, unchanged, or invalid year).
+    Requires ``ledger:write`` (and ``write`` scope for keys).
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    document = await faktura_service.change_due_date(
+        db,
+        company=context.company,
+        document_pk=document_id,
+        new_due_date=payload.due_date,
+    )
+    summaries = await faktura_service.credit_summaries(db, [document.id])
+    summary = summaries.get(document.id)
+    sent = await peppol_service.latest_transmissions(
+        db, company=context.company, document_pks=[document.id]
+    )
+    settled = await faktura_payments.settlements(
+        db,
+        company=context.company,
+        documents=[document],
+        credited_amounts={document.id: summary.credited_amount} if summary is not None else None,
+        credited_nok_amounts=(
+            {document.id: summary.credited_amount_nok} if summary is not None else None
+        ),
+    )
+    attachments = await portal_service.list_extra_attachments(
+        db, company=context.company, document_pk=document.id
+    )
+    return _faktura_response(
+        document,
+        credit_summary=summary,
+        sending=sent.get(document.id),
+        settlement=settled.get(document.id),
+        attachments=attachments,
     )
 
 
@@ -2023,10 +2332,6 @@ async def register_payment(
         payment_method=payload.payment_method,
         created_by_user_id=user.id,
     )
-    summaries = await faktura_service.credit_summaries(db, [document.id])
-    settlement = await faktura_payments.settlement_of(
-        db, company=context.company, document=document
-    )
     await webhook_service.schedule_event(
         db,
         request,
@@ -2036,15 +2341,122 @@ async def register_payment(
         resource_type="sales_document",
         resource_id=document.id,
     )
+    return await _settled_faktura_response(db, company=context.company, document=document)
+
+
+async def _settled_faktura_response(
+    db: DbSession,
+    *,
+    company: Company,
+    document: SalesDocument,
+) -> FakturaResponse:
+    """Build a complete ``FakturaResponse`` after mutating an issued invoice's payments."""
+    summaries = await faktura_service.credit_summaries(db, [document.id])
+    summary = summaries.get(document.id)
+    sent = await peppol_service.latest_transmissions(
+        db, company=company, document_pks=[document.id]
+    )
+    settled = await faktura_payments.settlements(
+        db,
+        company=company,
+        documents=[document],
+        credited_amounts={document.id: summary.credited_amount} if summary is not None else None,
+        credited_nok_amounts=(
+            {document.id: summary.credited_amount_nok} if summary is not None else None
+        ),
+    )
     attachments = await portal_service.list_extra_attachments(
-        db, company=context.company, document_pk=document.id
+        db, company=company, document_pk=document.id
     )
     return _faktura_response(
         document,
-        credit_summary=summaries.get(document.id),
-        settlement=settlement,
+        credit_summary=summary,
+        sending=sent.get(document.id),
+        settlement=settled.get(document.id),
         attachments=attachments,
     )
+
+
+@router.post(
+    "/companies/{company_id}/faktura/{document_id}/innbetalinger/reverser",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("markere en faktura som ubetalt ved å reversere innbetalinger"),
+)
+async def reverse_all_payments(
+    document_id: int,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> FakturaResponse:
+    """Mark a paid or partially paid invoice unpaid by reversing all standing payments atomically.
+
+    Norwegian bookkeeping law (bokføringsloven § 9) forbids deleting posted
+    payment vouchers. This endpoint posts an immutable mirror reversal voucher
+    in the original payment period for each standing payment on the invoice
+    (debiting 1500 Kundefordringer with ``settles_document_pk`` and crediting
+    1920/1900, plus any 8060/8160 FX or 2900 customer advance lines), restoring
+    the invoice to ``ubetalt`` in one atomic operation.
+
+    Returns the updated invoice with recomputed ``payment_state``,
+    ``outstanding``, ``overdue``, and empty ``payments``. To reverse only one
+    instalment on a partially paid invoice, call
+    ``POST …/faktura/{document_id}/innbetalinger/{voucher_id}/reverser``.
+
+    Refusals: 404 ``invoice_not_found``; 409 ``not_payable`` (draft, credit
+    note, or no standing payments); 409 ``cannot_reverse_here`` (payment was
+    reallocated via an invoice date change); 409 ``period_locked`` or
+    ``closed_financial_year``. Requires ``ledger:write`` and scope ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    document, _ = await faktura_payments.reverse_all_payments(
+        db,
+        company=context.company,
+        document_pk=document_id,
+        created_by_user_id=user.id,
+    )
+    return await _settled_faktura_response(db, company=context.company, document=document)
+
+
+@router.post(
+    "/companies/{company_id}/faktura/{document_id}/innbetalinger/{voucher_id}/reverser",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("reversere en innbetaling på en faktura"),
+)
+async def reverse_payment(
+    document_id: int,
+    voucher_id: int,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> FakturaResponse:
+    """Reverse one customer payment on an issued invoice by posting its mirror voucher.
+
+    Posted payment vouchers cannot be edited or deleted (bokføringsloven § 9).
+    This endpoint verifies that ``voucher_id`` belongs to a standing payment on
+    ``document_id`` in this company, posts an immutable mirror reversal in the
+    original payment's period (preserving ``settles_document_pk``), and returns
+    the updated invoice with recomputed ``payment_state`` (``ubetalt`` or
+    ``delvis_betalt``), ``outstanding``, ``overdue``, and remaining
+    ``payments``.
+
+    Use ``POST /api/v1/companies/{company_id}/faktura/{document_id}/innbetalinger/reverser``
+    to mark an invoice completely unpaid by reversing all standing payments in
+    one atomic call.
+
+    Refusals: 404 ``invoice_not_found`` or ``payment_not_found`` (voucher does
+    not belong to this invoice or company); 409 ``already_reversed``,
+    ``not_payable``, ``cannot_reverse_here``, ``period_locked``, or
+    ``closed_financial_year``. Requires ``ledger:write`` and scope ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    document, _ = await faktura_payments.reverse_payment(
+        db,
+        company=context.company,
+        document_pk=document_id,
+        voucher_pk=voucher_id,
+        created_by_user_id=user.id,
+    )
+    return await _settled_faktura_response(db, company=context.company, document=document)
 
 
 @router.post(
@@ -2266,7 +2678,16 @@ async def generate_due_faste_fakturaer(
     setup_required = await _peppol_setup_required(db, context.company)
     return [
         GenerateRecurringResponse(
-            draft=_faktura_response(draft, peppol_setup_required=setup_required),
+            draft=_faktura_response(
+                draft,
+                peppol_setup_required=setup_required,
+                seller_bank_account_ocr_enabled=faktura_service.chosen_bank_account_ocr_enabled(
+                    draft, context.company
+                ),
+                seller_bank_account_kid_config=faktura_service.chosen_bank_account_kid_config(
+                    draft, context.company
+                ),
+            ),
             template=_recurring_response(template),
         )
         for draft, template in generated
@@ -2393,6 +2814,15 @@ async def generate_fast_faktura(
     )
     setup_required = await _peppol_setup_required(db, context.company)
     return GenerateRecurringResponse(
-        draft=_faktura_response(draft, peppol_setup_required=setup_required),
+        draft=_faktura_response(
+            draft,
+            peppol_setup_required=setup_required,
+            seller_bank_account_ocr_enabled=faktura_service.chosen_bank_account_ocr_enabled(
+                draft, context.company
+            ),
+            seller_bank_account_kid_config=faktura_service.chosen_bank_account_kid_config(
+                draft, context.company
+            ),
+        ),
         template=_recurring_response(template),
     )

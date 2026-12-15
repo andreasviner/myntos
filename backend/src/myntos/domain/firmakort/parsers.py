@@ -207,6 +207,10 @@ def _decode_bytes(content: bytes) -> str:
         raise InvalidCardStatementError("CSV-filen er tom")
     if len(content) > MAX_CARD_CSV_BYTES:
         raise InvalidCardStatementError("CSV-filen er for stor (maks 5 MB)")
+    if b"\x00" in content:
+        raise InvalidCardStatementError(
+            "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
     for encoding in ("utf-8-sig", "cp1252", "latin-1"):
         try:
             return content.decode(encoding)
@@ -230,6 +234,10 @@ def _looks_like_header(cells: list[str]) -> bool:
 
 
 def _find_header_and_rows(text: str) -> tuple[list[str], list[list[str]]]:
+    if "\x00" in text:
+        raise InvalidCardStatementError(
+            "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
     raw_lines = [ln for ln in text.splitlines() if ln.strip()]
     if len(raw_lines) < 2:
         raise InvalidCardStatementError(
@@ -239,8 +247,13 @@ def _find_header_and_rows(text: str) -> tuple[list[str], list[list[str]]]:
     # are skipped deterministically.
     for idx in range(min(12, len(raw_lines))):
         sep = _detect_delimiter(raw_lines[idx])
-        reader = csv.reader(io.StringIO("\n".join(raw_lines[idx:])), delimiter=sep)
-        parsed_rows = list(reader)
+        try:
+            reader = csv.reader(io.StringIO("\n".join(raw_lines[idx:])), delimiter=sep)
+            parsed_rows = list(reader)
+        except csv.Error as error:
+            raise InvalidCardStatementError(
+                "CSV-filen er skadet eller har ugyldige anførselstegn"
+            ) from error
         if not parsed_rows:
             continue
         header = parsed_rows[0]
@@ -345,16 +358,25 @@ def parse_decimal_amount(raw: str) -> Decimal | None:
             text = f"{parts[0]}{parts[1]}"
         else:
             text = "".join(parts)
+    elif text.count(".") > 1:
+        # European thousands grouping without decimals, e.g. "1.234.567".
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", text):
+            text = text.replace(".", "")
+        else:
+            return None
 
     try:
         value = Decimal(text)
     except InvalidOperation:
         return None
-    if not value.is_finite():
+    if not value.is_finite() or abs(value.adjusted()) > 15:
         return None
     if negative:
         value = -value
-    return value.quantize(ORE, rounding=ROUND_HALF_UP)
+    try:
+        return value.quantize(ORE, rounding=ROUND_HALF_UP)
+    except InvalidOperation:
+        return None
 
 
 def _pick_col(header_index: dict[str, int], candidates: tuple[str, ...]) -> int | None:
@@ -457,7 +479,7 @@ def parse_card_csv(
             continue
 
         amount: Decimal | None = None
-        if debit_idx is not None or credit_idx is not None:
+        if debit_idx is not None and credit_idx is not None:
             raw_ut = _cell(row, debit_idx)
             raw_inn = _cell(row, credit_idx)
             ut_val = parse_decimal_amount(raw_ut)
@@ -470,6 +492,12 @@ def parse_card_csv(
                 amount = parse_decimal_amount(_cell(row, amount_idx))
         elif amount_idx is not None:
             amount = parse_decimal_amount(_cell(row, amount_idx))
+        elif debit_idx is not None:
+            amount = parse_decimal_amount(_cell(row, debit_idx))
+        elif credit_idx is not None:
+            inn_val = parse_decimal_amount(_cell(row, credit_idx))
+            if inn_val is not None and inn_val != ZERO:
+                amount = -abs(inn_val)
 
         if amount is None or amount == ZERO:
             warnings.append(f"Linje {row_no}: hoppet over (beløp mangler eller er 0,00)")

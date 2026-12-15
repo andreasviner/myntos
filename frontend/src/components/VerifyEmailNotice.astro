@@ -1,12 +1,14 @@
 ---
 ---
 
-{/* Merknaden om ubekreftet e-postadresse, på forsiden for den som er logget inn.
+{/* Merknaden om ubekreftet eller frigjort e-postadresse, på forsiden for den som er logget inn.
 
-    En egen komponent med eget skript, slik at forsiden bare får én linje mer.
-    Den vises bare når to ting er sanne: kontoen er ikke bekreftet, og
-    installasjonen sender e-post. Uten e-post finnes det ingen lenke å be om,
-    og en merknad man ikke kan gjøre noe med er bare støy.
+    En egen komponent med eget skript, slik at forsiden bare får en linje mer.
+    Den vises enten når en ubekreftet BankID-adresse er frigjort (slik at
+    brukeren får en tydelig vei til /konto/ uten å se plassholderadressen),
+    eller når kontoen ikke er bekreftet og installasjonen sender e-post. Uten
+    e-post finnes det ingen lenke å be om, og en merknad man ikke kan gjøre noe
+    med er bare støy.
 
     Den sperrer ingenting. En ubekreftet konto kan alt den kunne før, fordi
     alle passordkontoer laget før denne funksjonen fantes er ubekreftet. Det
@@ -14,14 +16,26 @@
     din som svaradresse, og det står her, så merknaden har en grunn. */}
 
 <div class="card verify-notice" id="verify-notice" hidden>
-  <p class="verify-text">
-    <strong>Bekreft e-postadressen din.</strong> Vi sendte en lenke til
-    <span id="verify-address"></span>. Til den er bekreftet, får invitasjoner du sender ikke din
-    adresse som svaradresse.
-  </p>
-  <div class="verify-actions">
-    <button class="btn btn-ghost" type="button" id="verify-resend">Send lenken på nytt</button>
-    <p class="status" id="verify-status" hidden></p>
+  <div id="verify-pending" hidden>
+    <p class="verify-text">
+      <strong>Bekreft e-postadressen din.</strong> Vi sendte en lenke til
+      <span id="verify-address" data-no-translate></span>. Til den er bekreftet, får invitasjoner du
+      sender ikke din adresse som svaradresse.
+    </p>
+    <div class="verify-actions">
+      <button class="btn btn-ghost" type="button" id="verify-resend">Send lenken på nytt</button>
+      <p class="status" id="verify-status" hidden></p>
+    </div>
+  </div>
+
+  <div id="verify-released" hidden>
+    <p class="verify-text">
+      <strong>E-postadressen din mangler.</strong> Den ubekreftede adressen fra registreringen er
+      frigjort. Legg inn din egen e-postadresse for å motta varsler og invitasjoner.
+    </p>
+    <div class="verify-actions">
+      <a class="btn btn-primary" href="/konto/#epost-kort">Legg inn e-postadresse</a>
+    </div>
   </div>
 </div>
 
@@ -46,6 +60,7 @@
 <script>
   import { ApiError, getProviders, sendVerificationMail } from '../lib/api';
   import { el, maybe, setStatus, show } from '../lib/dom';
+  import { t } from '../lib/i18n';
   import { loadSession } from '../lib/session';
 
   /*
@@ -55,13 +70,26 @@
     stoppet med en feil for hver besøkende som ikke er logget inn. Finnes
     merknaden ikke når svaret kommer heller, er det ingen å minne på noe.
   */
-  void Promise.all([loadSession(), getProviders()])
+  void Promise.all([loadSession(), getProviders().catch(() => null)])
     .then(([session, providers]) => {
-      if (session === null || session.user.email_verified || !providers.email_delivery) return;
+      if (session === null || session.user.email_verified) return;
       const notice = maybe<HTMLDivElement>('#verify-notice');
       if (notice === null) return;
+
+      // En frigjort adresse er byttet ut med en @released.invalid-plassholder:
+      // vis aldri plassholderen og skjul knappen for ny bekreftelseslenke.
+      if (session.user.email_released) {
+        show(el('#verify-pending', notice), false);
+        show(el('#verify-released', notice), true);
+        show(notice, true);
+        return;
+      }
+
+      if (!providers?.email_delivery) return;
       el('#verify-address', notice).textContent = session.user.email;
       wireResend(notice);
+      show(el('#verify-released', notice), false);
+      show(el('#verify-pending', notice), true);
       show(notice, true);
     })
     .catch(() => {
@@ -79,8 +107,14 @@
           setStatus(
             status,
             sent
-              ? 'Sendt. Den forrige lenken virker ikke lenger.'
-              : 'Vi fikk ikke sendt e-posten. Prøv igjen om litt.',
+              ? t(
+                  'Sendt. Den forrige lenken virker ikke lenger.',
+                  'Sent. The previous link is no longer valid.',
+                )
+              : t(
+                  'Vi fikk ikke sendt e-posten. Prøv igjen om litt.',
+                  'Could not send the email. Please try again shortly.',
+                ),
             sent ? 'ok' : 'error',
           );
           resend.disabled = sent;
@@ -91,7 +125,12 @@
             show(notice, false);
             return;
           }
-          setStatus(status, error instanceof ApiError ? error.message : 'Vi fikk ikke sendt e-posten.');
+          setStatus(
+            status,
+            error instanceof ApiError
+              ? error.message
+              : t('Vi fikk ikke sendt e-posten.', 'Could not send the email.'),
+          );
           resend.disabled = false;
         });
     });

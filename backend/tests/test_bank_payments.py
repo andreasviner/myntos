@@ -572,6 +572,15 @@ def test_ocr_and_camt054_import_dedup_settle_and_period_lock(
 ) -> None:
     company, _ = _create_company(payments_client)
     cid = company["id"]
+    # Enable OCR agreement on the primary bank account so issued invoices get automatic KIDs.
+    primary_ba_id = company["bank_accounts"][0]["id"]
+    ocr_patch = write(
+        payments_client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/bankkontoer/{primary_ba_id}",
+        json={"ocr_enabled": True},
+    )
+    assert ocr_patch.status_code == 200, ocr_patch.text
 
     # Create a customer and issue 2 invoices (with auto-generated KIDs).
     party = write(
@@ -1197,3 +1206,61 @@ def test_open_banking_configured_provider_consent_and_adapter(
     assert entries[0].original_currency == "EUR"
     assert entries[0].original_amount == Decimal("250.00")
     assert camt.dedup_keys(entries) == ["ref:ZTL-TX-001"]
+
+
+def test_pain001_supplier_item_can_override_kid_with_plain_message(
+    payments_client: TestClient,
+) -> None:
+    """Supplier invoices whose recipient lacks an OCR agreement can emit Ustrd instead of KID."""
+    company, _ = _create_company(payments_client)
+    cid = company["id"]
+    source_acct_id = company["bank_accounts"][0]["id"]
+
+    sup = write(
+        payments_client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={"party_type": "leverandor", "name": "Uten OCR AS", "country": "NO"},
+    )
+    assert sup.status_code == 201, sup.text
+    inv = write(
+        payments_client,
+        "POST",
+        f"/api/v1/companies/{cid}/leverandorfakturaer",
+        json={
+            "party_id": sup.json()["id"],
+            "invoice_number": "5",
+            "invoice_date": f"{YEAR}-03-01",
+            "due_date": f"{YEAR}-03-15",
+            "gross_amount": "61.25",
+            "type_code": "kontorrekvisita",
+            "tax_code": "0",
+            "description": "Abonnement",
+            "supplier_bank_account": CREDITOR_ACCOUNT_A,
+            "payment_reference": "2026113056",
+        },
+    )
+    assert inv.status_code == 201, inv.text
+    inv_id = inv.json()["id"]
+
+    batch = write(
+        payments_client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/remittering",
+        json={
+            "source_bank_account_id": source_acct_id,
+            "execution_date": f"{YEAR}-03-15",
+            "require_two_person_approval": False,
+            "supplier_items": [
+                {
+                    "supplier_invoice_id": inv_id,
+                    "use_message": True,
+                    "remittance_info": "Faktura 5",
+                }
+            ],
+        },
+    )
+    assert batch.status_code == 201, batch.text
+    item = batch.json()["items"][0]
+    assert item["kid"] is None
+    assert item["remittance_info"] == "Faktura 5"

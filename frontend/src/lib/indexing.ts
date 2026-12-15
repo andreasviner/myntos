@@ -31,13 +31,16 @@ export const PUBLIC_PAGES: readonly string[] = [
   '/funksjoner/',
   '/gratis-regnskapsprogram/',
   '/priser/',
+  '/betalte-tillegg/',
   '/planer/',
   '/bankpriser/',
+  '/kid-og-ocr/',
   '/ki/about/',
   '/ki/selvhosting/',
   '/selvhosting/',
   '/datadeling/',
   '/kom-i-gang/',
+  '/kalkulator/',
   '/kontohjelp/',
   '/ordbok/',
   '/regnskapsprogram/',
@@ -64,6 +67,7 @@ export const PUBLIC_PAGES: readonly string[] = [
  * step with the first.
  */
 const PUBLIC_SECTIONS: readonly string[] = [
+  '/kalkulator/',
   '/kom-i-gang/',
   '/ordbok/',
   '/regnskapsprogram/',

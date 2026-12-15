@@ -31,6 +31,11 @@ needed to fill in. Its ``rule`` says where it comes from rather than citing a
 paragraph that does not exist; if a check here ever wants to invent law, that
 is the bug.
 
+The same goes for :func:`_check_customer_reference`: a customer marked
+«Krever referanse» rejects an invoice without their reference or PO number,
+and the outcome is again a numbered invoice that can only be credited. Its
+``rule`` names the customer's setting, not a paragraph.
+
 The e-invoice requirement is the one that moves. Lov 19. juni 2026 nr. 39
 (pliktig digital bokføring og e-fakturering) makes documentation of sales to
 another bokføringspliktig issuable only in an electronic invoice format, with
@@ -47,6 +52,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
 
+from myntos.core.i18n import is_english
 from myntos.domain.faktura import ehf, kid
 from myntos.domain.faktura.models import (
     SUPPORTED_CURRENCIES,
@@ -119,6 +125,8 @@ def check(
     today: date,
     peppol_setup_required: bool = False,
     attachments: Sequence[AttachmentLike] = (),
+    seller_bank_account_ocr_enabled: bool | None = None,
+    seller_bank_account_kid_config: kid.KidConfig | None = None,
 ) -> list[Violation]:
     """Every requirement ``document`` does not meet, in the order § 5-1 states them.
 
@@ -147,9 +155,15 @@ def check(
     found: list[Violation] = []
     found += _check_seller(document)
     found += _check_buyer(document)
+    found += _check_customer_reference(document)
     found += _check_lines(rows)
     found += _check_delivery(document, today=today)
-    found += _check_payment(document, today=today)
+    found += _check_payment(
+        document,
+        today=today,
+        seller_bank_account_ocr_enabled=seller_bank_account_ocr_enabled,
+        seller_bank_account_kid_config=seller_bank_account_kid_config,
+    )
     found += _check_vat(document, rows)
     found += _check_e_invoice(document, today=today, peppol_setup_required=peppol_setup_required)
     found += _check_attachments(document, attachments)
@@ -158,26 +172,40 @@ def check(
 
 def _check_seller(document: SalesDocument) -> list[Violation]:
     """§ 5-1-2 second paragraph: the seller's own details."""
+    en = is_english()
     found: list[Violation] = []
     if not document.seller_name.strip():
         found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-2",
                 field="seller_name",
-                message="selgerens navn mangler",
+                message="seller name is missing" if en else "selgerens navn mangler",
             )
         )
     if document.seller_is_private:
         # Private individuals without an orgnr are identified by name and
-        # postal address rather than a 9-digit Brønnøysund number.
+        # postal address rather than a 9-digit Brønnøysund number. Not by
+        # fødselsnummer either, though users ask for that field: no rule on
+        # sales documents asks for one, and printing it on an invoice that goes
+        # through the buyer's accounts payable is processing it without the
+        # need personopplysningsloven § 12 requires. A business buyer that must
+        # report the payment in the a-melding asks the seller for it directly.
         if not (document.seller_address_line and document.seller_address_line.strip()):
             found.append(
                 Violation(
                     rule="Selgeropplysninger (privatperson)",
                     field="seller_address_line",
                     message=(
-                        "privatperson uten organisasjonsnummer må oppgi adresse på "
-                        "salgsdokumentet. Legg inn adresse under Organisasjon → Selskapet"
+                        (
+                            "a private individual without an organisation number must include an "
+                            "address on the sales document. Add an address under "
+                            "Settings -> Company"
+                        )
+                        if en
+                        else (
+                            "privatperson uten organisasjonsnummer må oppgi adresse på "
+                            "salgsdokumentet. Legg inn adresse under Organisasjon → Selskapet"
+                        )
                     ),
                 )
             )
@@ -187,8 +215,15 @@ def _check_seller(document: SalesDocument) -> list[Violation]:
                     rule="bokføringsforskriften § 5-1-2",
                     field="seller_in_foretaksregisteret",
                     message=(
-                        "privatperson uten organisasjonsnummer kan ikke være registrert i "
-                        "Foretaksregisteret"
+                        (
+                            "a private individual without an organisation number cannot be "
+                            "registered in Foretaksregisteret"
+                        )
+                        if en
+                        else (
+                            "privatperson uten organisasjonsnummer kan ikke være registrert i "
+                            "Foretaksregisteret"
+                        )
                     ),
                 )
             )
@@ -198,7 +233,11 @@ def _check_seller(document: SalesDocument) -> list[Violation]:
             Violation(
                 rule="bokføringsforskriften § 5-1-2",
                 field="seller_orgnr",
-                message="selgerens organisasjonsnummer mangler",
+                message=(
+                    "seller organisation number is missing"
+                    if en
+                    else "selgerens organisasjonsnummer mangler"
+                ),
             )
         )
     if document.seller_in_foretaksregisteret and not document.seller_address_line:
@@ -209,8 +248,15 @@ def _check_seller(document: SalesDocument) -> list[Violation]:
                 rule="bokføringsforskriften § 5-1-2",
                 field="seller_address_line",
                 message=(
-                    "foretak registrert i Foretaksregisteret må oppgi hovedkontorets adresse "
-                    "på salgsdokumentet"
+                    (
+                        "a business registered in Foretaksregisteret must include its head-office "
+                        "address on the sales document"
+                    )
+                    if en
+                    else (
+                        "foretak registrert i Foretaksregisteret må oppgi hovedkontorets adresse "
+                        "på salgsdokumentet"
+                    )
                 ),
             )
         )
@@ -227,9 +273,17 @@ def _check_seller(document: SalesDocument) -> list[Violation]:
                 rule="bokføringsforskriften § 5-1-2",
                 field="seller_in_foretaksregisteret",
                 message=(
-                    f"et {document.seller_organisation_form} er registrert i Foretaksregisteret, "
-                    f"og da skal ordet «Foretaksregisteret» stå på salgsdokumentet. "
-                    f"Kryss av for det under Organisasjon"
+                    (
+                        f"a {document.seller_organisation_form} is registered in "
+                        "Foretaksregisteret, so the word 'Foretaksregisteret' must appear on "
+                        "the sales document. Enable this under Settings"
+                    )
+                    if en
+                    else (
+                        f"et {document.seller_organisation_form} er registrert i "
+                        "Foretaksregisteret, og da skal ordet «Foretaksregisteret» stå på "
+                        "salgsdokumentet. Kryss av for det under Organisasjon"
+                    )
                 ),
             )
         )
@@ -238,13 +292,14 @@ def _check_seller(document: SalesDocument) -> list[Violation]:
 
 def _check_buyer(document: SalesDocument) -> list[Violation]:
     """§ 5-1-2 first paragraph: the buyer, by name and address or orgnr."""
+    en = is_english()
     found: list[Violation] = []
     if not document.buyer_name.strip():
         found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-2",
                 field="buyer_name",
-                message="kjøperens navn mangler",
+                message="buyer name is missing" if en else "kjøperens navn mangler",
             )
         )
     has_address = bool(document.buyer_address_line or document.buyer_postal_code)
@@ -254,22 +309,76 @@ def _check_buyer(document: SalesDocument) -> list[Violation]:
                 rule="bokføringsforskriften § 5-1-2",
                 field="buyer_address_line",
                 message=(
-                    "kjøperen må identifiseres med adresse eller organisasjonsnummer, "
-                    "navnet alene er ikke nok"
+                    (
+                        "the buyer must be identified by address or organisation number; "
+                        "name alone is not sufficient"
+                    )
+                    if en
+                    else (
+                        "kjøperen må identifiseres med adresse eller organisasjonsnummer, "
+                        "navnet alene er ikke nok"
+                    )
                 ),
             )
         )
     return found
 
 
+def _check_customer_reference(document: SalesDocument) -> list[Violation]:
+    """The customer's own rule: no invoice without their reference or PO number.
+
+    Not law. § 5-1-1 asks for no reference at all, and EHF falls back to a
+    placeholder ``BuyerReference`` when there is none. It blocks anyway, for the
+    reason the kontonummer check blocks: a customer who set «Krever referanse»
+    has an accounts payable that sends such an invoice straight back, and an
+    issued invoice has no edit path. The only fix afterwards is a credit note
+    and a new invoice, three documents for one missing field.
+
+    Read through ``document.party`` only when that relationship is already
+    loaded. This module never touches the database, and a lazy load on an async
+    session raises; :func:`~myntos.domain.faktura.service.get_document` loads it,
+    and ``_snapshot_buyer`` sets it on every draft it addresses to a customer.
+    """
+    if document.is_credit_note or "party" not in document.__dict__:
+        return []
+    party = document.__dict__["party"]
+    if party is None or not party.reference_required:
+        return []
+    if (document.buyer_reference or "").strip() or (document.order_reference or "").strip():
+        return []
+    en = is_english()
+    return [
+        Violation(
+            rule="kundens krav (Krever referanse)",
+            field="buyer_reference",
+            message=(
+                (
+                    "the customer requires a reference on the invoice. Enter 'Your reference' "
+                    "or 'Order number (PO)' provided by the customer"
+                )
+                if en
+                else (
+                    "kunden krever referanse på fakturaen. Fyll inn «Deres referanse» eller "
+                    "«Bestillingsnummer (PO)» med det kunden har gitt deg"
+                )
+            ),
+        )
+    ]
+
+
 def _check_lines(lines: list[SalesDocumentLine]) -> list[Violation]:
     """§ 5-1-1 nr. 3: ytelsens art og omfang."""
+    en = is_english()
     if not lines:
         return [
             Violation(
                 rule="bokføringsforskriften § 5-1-1 nr. 3",
                 field="lines",
-                message="salgsdokumentet må beskrive hva som er solgt; det har ingen linjer",
+                message=(
+                    "the sales document must describe what was sold; it has no lines"
+                    if en
+                    else "salgsdokumentet må beskrive hva som er solgt; det har ingen linjer"
+                ),
             )
         ]
     found: list[Violation] = []
@@ -279,7 +388,11 @@ def _check_lines(lines: list[SalesDocumentLine]) -> list[Violation]:
                 Violation(
                     rule="bokføringsforskriften § 5-1-1 nr. 3",
                     field=f"lines[{line.line_no}].description",
-                    message=f"linje {line.line_no} mangler beskrivelse av ytelsens art",
+                    message=(
+                        f"line {line.line_no} is missing a description of the goods or services"
+                        if en
+                        else f"linje {line.line_no} mangler beskrivelse av ytelsens art"
+                    ),
                 )
             )
         if line.quantity == ZERO:
@@ -287,7 +400,11 @@ def _check_lines(lines: list[SalesDocumentLine]) -> list[Violation]:
                 Violation(
                     rule="bokføringsforskriften § 5-1-1 nr. 3",
                     field=f"lines[{line.line_no}].quantity",
-                    message=f"linje {line.line_no} mangler omfang (antall)",
+                    message=(
+                        f"line {line.line_no} is missing a quantity"
+                        if en
+                        else f"linje {line.line_no} mangler omfang (antall)"
+                    ),
                 )
             )
     return found
@@ -295,13 +412,14 @@ def _check_lines(lines: list[SalesDocumentLine]) -> list[Violation]:
 
 def _check_delivery(document: SalesDocument, *, today: date) -> list[Violation]:
     """§ 5-1-1 nr. 4: leveringstidspunkt og leveringssted, and § 5-2-2's deadline."""
+    en = is_english()
     found: list[Violation] = []
     if document.delivery_date is None:
         found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-1 nr. 4",
                 field="delivery_date",
-                message="leveringstidspunktet mangler",
+                message="delivery date is missing" if en else "leveringstidspunktet mangler",
             )
         )
     elif (today - document.delivery_date).days > ISSUE_DEADLINE_DAYS:
@@ -313,8 +431,15 @@ def _check_delivery(document: SalesDocument, *, today: date) -> list[Violation]:
                 rule="bokføringsforskriften § 5-2-2",
                 field="delivery_date",
                 message=(
-                    "salgsdokumentet skulle vært utstedt senest en måned etter levering "
-                    f"({document.delivery_date.isoformat()})"
+                    (
+                        "the sales document should have been issued within one month of delivery "
+                        f"({document.delivery_date.isoformat()})"
+                    )
+                    if en
+                    else (
+                        "salgsdokumentet skulle vært utstedt senest en måned etter levering "
+                        f"({document.delivery_date.isoformat()})"
+                    )
                 ),
                 severity=Severity.ADVARSEL,
             )
@@ -324,13 +449,19 @@ def _check_delivery(document: SalesDocument, *, today: date) -> list[Violation]:
             Violation(
                 rule="bokføringsforskriften § 5-1-1 nr. 4",
                 field="delivery_place",
-                message="leveringsstedet mangler",
+                message="delivery location is missing" if en else "leveringsstedet mangler",
             )
         )
     return found
 
 
-def _check_payment(document: SalesDocument, *, today: date) -> list[Violation]:
+def _check_payment(
+    document: SalesDocument,
+    *,
+    today: date,
+    seller_bank_account_ocr_enabled: bool | None = None,
+    seller_bank_account_kid_config: kid.KidConfig | None = None,
+) -> list[Violation]:
     """§ 5-1-1 nr. 5: vederlag og forfallsdato.
 
     A kreditnota is exempt from the due date: it does not fall due, it reverses
@@ -338,16 +469,21 @@ def _check_payment(document: SalesDocument, *, today: date) -> list[Violation]:
     """
     if document.is_credit_note:
         return []
+    en = is_english()
     if document.due_date is None:
         return [
             Violation(
                 rule="bokføringsforskriften § 5-1-1 nr. 5",
                 field="due_date",
-                message="forfallsdato mangler",
+                message="due date is missing" if en else "forfallsdato mangler",
             )
         ]
     found = _check_payment_account(document)
-    found += _check_payment_reference(document)
+    found += _check_payment_reference(
+        document,
+        seller_bank_account_ocr_enabled=seller_bank_account_ocr_enabled,
+        seller_bank_account_kid_config=seller_bank_account_kid_config,
+    )
     if document.due_date < today:
         # Lawful (§ 5-1-1 nr. 5 asks for a forfallsdato, not for a future one)
         # and the ordinary consequence of invoicing late with terms counted from
@@ -358,8 +494,15 @@ def _check_payment(document: SalesDocument, *, today: date) -> list[Violation]:
                 rule="bokføringsforskriften § 5-1-1 nr. 5",
                 field="due_date",
                 message=(
-                    f"forfallsdatoen {document.due_date.isoformat()} har allerede vært; "
-                    f"fakturaen forfaller i det den sendes"
+                    (
+                        f"the due date {document.due_date.isoformat()} has already passed; "
+                        "the invoice will be overdue as soon as it is sent"
+                    )
+                    if en
+                    else (
+                        f"forfallsdatoen {document.due_date.isoformat()} har allerede vært; "
+                        "fakturaen forfaller i det den sendes"
+                    )
                 ),
                 severity=Severity.ADVARSEL,
             )
@@ -386,14 +529,23 @@ def _check_payment_account(document: SalesDocument) -> list[Violation]:
     is the case this finding is about. So the fix is always the same one place,
     which is what the message says.
     """
+    en = is_english()
     if not document.seller_bank_account:
         return [
             Violation(
                 rule="Betalingsinformasjon",
                 field="seller_bank_account",
                 message=(
-                    "selskapet har ikke noe kontonummer, så fakturaen ville blitt sendt uten "
-                    "å si hvor den skal betales. Legg inn en konto under Organisasjon → Selskapet"
+                    (
+                        "the company has no bank account number, so the invoice would be sent "
+                        "without payment details. Add a bank account under Settings -> Company"
+                    )
+                    if en
+                    else (
+                        "selskapet har ikke noe kontonummer, så fakturaen ville blitt sendt uten "
+                        "å si hvor den skal betales. Legg inn en konto under "
+                        "Organisasjon → Selskapet"
+                    )
                 ),
             )
         ]
@@ -403,9 +555,17 @@ def _check_payment_account(document: SalesDocument) -> list[Violation]:
                 rule="Internasjonal betaling",
                 field="seller_iban",
                 message=(
-                    f"fakturaen er i {document.currency_code}, men valgt bankkonto mangler IBAN. "
-                    "Legg inn IBAN og BIC/SWIFT på bankkontoen slik at utenlandske kunder kan "
-                    "betale fakturaen"
+                    (
+                        f"the invoice is in {document.currency_code}, but the selected bank "
+                        "account has no IBAN. Add IBAN and BIC/SWIFT to the bank account so "
+                        "international customers can pay the invoice"
+                    )
+                    if en
+                    else (
+                        f"fakturaen er i {document.currency_code}, men valgt bankkonto mangler "
+                        "IBAN. Legg inn IBAN og BIC/SWIFT på bankkontoen slik at utenlandske "
+                        "kunder kan betale fakturaen"
+                    )
                 ),
                 severity=Severity.ADVARSEL,
             )
@@ -413,41 +573,122 @@ def _check_payment_account(document: SalesDocument) -> list[Violation]:
     return []
 
 
-def _check_payment_reference(document: SalesDocument) -> list[Violation]:
-    """A hand-typed KID whose check digit does not work.
+def _check_payment_reference(
+    document: SalesDocument,
+    *,
+    seller_bank_account_ocr_enabled: bool | None = None,
+    seller_bank_account_kid_config: kid.KidConfig | None = None,
+) -> list[Violation]:
+    """Check KID validity and warn when KID disagrees with the account's OCR agreement.
 
     Not a legal requirement at all (a KID is a banking convenience, and nothing
-    in § 5-1 asks for one), so this can only ever be a warning. It is worth
-    making because the consequence is invisible until it happens: the payer's
-    bank refuses the number, or worse accepts it against a different invoice, and
-    the seller finds out when the payment does not reconcile.
-
-    Only a reference the user typed is checked. An automatic one is generated
-    with its own check digit (:mod:`myntos.domain.faktura.kid`), so a finding
-    here would be our bug rather than the user's, and the check runs against both
-    MOD10 and MOD11 because which one applies is between the seller and their
-    bank.
+    in § 5-1 asks for one), so these can only ever be warnings. They are worth
+    making because the consequence is invisible until the buyer tries to pay:
+    Norwegian banks reject any KID sent to an account without an active Nets OCR
+    agreement (``INVALID_OCR``), or reject a hand-typed KID whose length or
+    check digit does not match the account's OCR settings.
     """
-    if document.payment_reference_auto or not document.payment_reference:
-        return []
-    if kid.is_valid(document.payment_reference):
-        return []
-    return [
-        Violation(
-            rule="KID-avtale med banken",
-            field="payment_reference",
-            message=(
-                f"kontrollsifferet i KID-en {document.payment_reference} går ikke opp, verken "
-                f"etter mod10 eller mod11. Nettbanken til kjøperen vil trolig avvise den. "
-                f"Kontroller nummeret, eller la Myntos sette det"
-            ),
-            severity=Severity.ADVARSEL,
+    en = is_english()
+    found: list[Violation] = []
+    uses_kid = bool(document.payment_reference_auto or document.payment_reference)
+    if uses_kid and seller_bank_account_ocr_enabled is False:
+        found.append(
+            Violation(
+                rule="KID-avtale med banken",
+                field="payment_reference",
+                message=(
+                    (
+                        "KID on an invoice requires an active OCR agreement on the receiving "
+                        "bank account. Without one, the buyer's bank will reject KID payments. "
+                        "Enable OCR agreement (KID) on the account under Company settings if "
+                        "you have one, or turn off KID on this invoice"
+                    )
+                    if en
+                    else (
+                        "KID på faktura krever en aktiv OCR-avtale på mottakerkontoen i banken. "
+                        "Uten OCR-avtale avviser kundens bank betaling med KID. Slå på "
+                        "OCR-avtale (KID) på kontoen under Innstillinger for selskapet hvis "
+                        "kontoen har avtale, eller skru av KID på fakturaen"
+                    )
+                ),
+                severity=Severity.ADVARSEL,
+            )
         )
-    ]
+    if document.payment_reference_auto or not document.payment_reference:
+        return found
+    cleaned = document.payment_reference.strip()
+    if not kid.is_valid(cleaned):
+        found.append(
+            Violation(
+                rule="KID-avtale med banken",
+                field="payment_reference",
+                message=(
+                    (
+                        f"the check digit in KID {document.payment_reference} fails both MOD10 "
+                        "and MOD11 validation. The buyer's bank will likely reject it. Check the "
+                        "number or let Myntos generate it"
+                    )
+                    if en
+                    else (
+                        f"kontrollsifferet i KID-en {document.payment_reference} går ikke opp, "
+                        "verken etter mod10 eller mod11. Nettbanken til kjøperen vil trolig "
+                        "avvise den. Kontroller nummeret, eller la Myntos sette det"
+                    )
+                ),
+                severity=Severity.ADVARSEL,
+            )
+        )
+        return found
+    if seller_bank_account_ocr_enabled and seller_bank_account_kid_config is not None:
+        cfg = seller_bank_account_kid_config
+        expected_length = cfg.effective_length
+        if expected_length is not None and len(cleaned) != expected_length:
+            found.append(
+                Violation(
+                    rule="KID-avtale med banken",
+                    field="payment_reference",
+                    message=(
+                        (
+                            f"KID {cleaned} has {len(cleaned)} digits, but the receiving bank "
+                            f"account is configured for {expected_length} digits. The buyer's bank "
+                            "may reject it if your OCR agreement only allows fixed lengths"
+                        )
+                        if en
+                        else (
+                            f"KID-en {cleaned} har {len(cleaned)} siffer, men mottakerkontoen er "
+                            f"satt opp med fast KID-lengde på {expected_length} siffer. Kundens "
+                            "bank kan avvise betalingen hvis OCR-avtalen krever fast lengde"
+                        )
+                    ),
+                    severity=Severity.ADVARSEL,
+                )
+            )
+        if not kid.is_valid_for_modulus(cleaned, cfg.modulus):
+            mod_label = "MOD11" if cfg.modulus == "mod11" else "MOD10"
+            found.append(
+                Violation(
+                    rule="KID-avtale med banken",
+                    field="payment_reference",
+                    message=(
+                        (
+                            f"the check digit in KID {cleaned} does not match {mod_label}, "
+                            "which is configured on the receiving bank account"
+                        )
+                        if en
+                        else (
+                            f"kontrollsifferet i KID-en {cleaned} stemmer ikke med {mod_label}, "
+                            "som er valgt for OCR-avtalen på mottakerkontoen"
+                        )
+                    ),
+                    severity=Severity.ADVARSEL,
+                )
+            )
+    return found
 
 
 def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[Violation]:
     """§ 5-1-1 nr. 6 and nr. 7, and § 5-1-5's separate summing."""
+    en = is_english()
     found: list[Violation] = []
 
     # § 5-1-1 nr. 6: foreign-currency invoices are lawful provided the currency
@@ -459,8 +700,15 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 rule="bokføringsforskriften § 5-1-1 nr. 6",
                 field="currency_code",
                 message=(
-                    f"valutaen {document.currency_code!r} støttes ikke; velg en gyldig "
-                    "ISO-4217-valutakode (for eksempel NOK, EUR, USD, GBP, SEK eller DKK)"
+                    (
+                        f"currency {document.currency_code!r} is not supported; choose a valid "
+                        "ISO 4217 currency code (for example NOK, EUR, USD, GBP, SEK, or DKK)"
+                    )
+                    if en
+                    else (
+                        f"valutaen {document.currency_code!r} støttes ikke; velg en gyldig "
+                        "ISO-4217-valutakode (for eksempel NOK, EUR, USD, GBP, SEK eller DKK)"
+                    )
                 ),
             )
         )
@@ -472,9 +720,17 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                     rule="bokføringsforskriften § 5-1-1 nr. 6",
                     field="exchange_rate",
                     message=(
-                        f"merverdiavgiften på en faktura i {document.currency_code} skal angis "
-                        "i norske kroner, men valutakurs mangler eller kunne ikke hentes fra "
-                        "Norges Bank. Oppgi en gyldig valutakurs før utstedelse"
+                        (
+                            f"VAT on an invoice in {document.currency_code} must be stated in "
+                            "Norwegian kroner, but the exchange rate is missing or could not be "
+                            "fetched from Norges Bank. Enter a valid exchange rate before issuing"
+                        )
+                        if en
+                        else (
+                            f"merverdiavgiften på en faktura i {document.currency_code} skal angis "
+                            "i norske kroner, men valutakurs mangler eller kunne ikke hentes fra "
+                            "Norges Bank. Oppgi en gyldig valutakurs før utstedelse"
+                        )
                     ),
                 )
             )
@@ -486,8 +742,15 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                     rule="bokføringsforskriften § 5-1-1 nr. 6",
                     field=f"lines[{line.line_no}].tax_code",
                     message=(
-                        f"linje {line.line_no} bruker mva-koden {line.tax_code}, "
-                        f"som er en inngående kode og ikke kan stå på en salgsfaktura"
+                        (
+                            f"line {line.line_no} uses VAT code {line.tax_code}, which is an "
+                            "input VAT code and cannot appear on a sales invoice"
+                        )
+                        if en
+                        else (
+                            f"linje {line.line_no} bruker mva-koden {line.tax_code}, "
+                            "som er en inngående kode og ikke kan stå på en salgsfaktura"
+                        )
                     ),
                 )
             )
@@ -508,8 +771,15 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 rule="merverdiavgiftsloven § 15-14",
                 field="seller_vat_registered",
                 message=(
-                    "privatperson uten organisasjonsnummer kan ikke være mva-registrert "
-                    "eller beregne merverdiavgift på salgsdokumentet"
+                    (
+                        "a private individual without an organisation number cannot be "
+                        "VAT-registered or charge VAT on a sales document"
+                    )
+                    if en
+                    else (
+                        "privatperson uten organisasjonsnummer kan ikke være mva-registrert "
+                        "eller beregne merverdiavgift på salgsdokumentet"
+                    )
                 ),
             )
         )
@@ -519,8 +789,15 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 rule="merverdiavgiftsloven § 15-14",
                 field="seller_vat_registered",
                 message=(
-                    "selskapet er ikke registrert i Merverdiavgiftsregisteret og kan "
-                    "ikke oppgi merverdiavgift på salgsdokumentet"
+                    (
+                        "the company is not registered in the Norwegian VAT Register and "
+                        "cannot charge VAT on the sales document"
+                    )
+                    if en
+                    else (
+                        "selskapet er ikke registrert i Merverdiavgiftsregisteret og kan "
+                        "ikke oppgi merverdiavgift på salgsdokumentet"
+                    )
                 ),
             )
         )
@@ -535,8 +812,15 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 rule="EN 16931 BR-O-11",
                 field="lines",
                 message=(
-                    "omsetning utenfor merverdiavgiftsloven kan ikke stå på samme "
-                    "faktura som avgiftspliktig omsetning. Skriv to fakturaer"
+                    (
+                        "supplies outside the Norwegian VAT Act cannot appear on the same "
+                        "invoice as VAT-taxable supplies. Issue two separate invoices"
+                    )
+                    if en
+                    else (
+                        "omsetning utenfor merverdiavgiftsloven kan ikke stå på samme "
+                        "faktura som avgiftspliktig omsetning. Skriv to fakturaer"
+                    )
                 ),
             )
         )
@@ -554,9 +838,16 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                     rule="bokføringsforskriften § 5-1-1 nr. 7",
                     field="reverse_charge",
                     message=(
-                        f"fakturaen er merket omvendt avgiftsplikt, så det beregnes ikke "
-                        f"merverdiavgift, heller ikke på de {len(charged)} linjene som "
-                        f"har en avgiftspliktig mva-kode"
+                        (
+                            "the invoice is marked for reverse charge, so no VAT is calculated, "
+                            f"not even on the {len(charged)} line(s) carrying a taxable VAT code"
+                        )
+                        if en
+                        else (
+                            "fakturaen er merket omvendt avgiftsplikt, så det beregnes ikke "
+                            f"merverdiavgift, heller ikke på de {len(charged)} linjene som "
+                            "har en avgiftspliktig mva-kode"
+                        )
                     ),
                     severity=Severity.ADVARSEL,
                 )
@@ -567,7 +858,11 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
             Violation(
                 rule="bokføringsforskriften § 5-1-1 nr. 5",
                 field="lines",
-                message="salgsdokumentet har ikke noe vederlag",
+                message=(
+                    "the sales document has no payable amount"
+                    if en
+                    else "salgsdokumentet har ikke noe vederlag"
+                ),
             )
         )
     elif document.currency_code != "NOK" and not document.is_credit_note:
@@ -577,7 +872,11 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 Violation(
                     rule="bokføringsforskriften § 5-1-1 nr. 5",
                     field="lines",
-                    message="salgsdokumentet gir et omregnet beløp på 0,00 kr i NOK",
+                    message=(
+                        "the sales document converts to 0.00 NOK"
+                        if en
+                        else "salgsdokumentet gir et omregnet beløp på 0,00 kr i NOK"
+                    ),
                 )
             )
     return found
@@ -603,6 +902,7 @@ def _check_e_invoice(
     """
     if document.seller_is_private or not document.buyer_is_business:
         return []
+    en = is_english()
     found: list[Violation] = []
     if peppol_setup_required and not document.is_credit_note:
         found.append(
@@ -610,9 +910,17 @@ def _check_e_invoice(
                 rule="lov 19. juni 2026 nr. 39 (pliktig e-fakturering)",
                 field="peppol_registration",
                 message=(
-                    "selskapet må være satt opp for e-faktura (EHF) før du kan utstede "
-                    "faktura til en bedrift. Sett opp e-faktura på Faktura-siden eller under "
-                    "Organisasjon → E-faktura"
+                    (
+                        "the company must be set up for e-invoicing (EHF) before issuing an "
+                        "invoice to a business. Set up e-invoicing on the Invoices page or "
+                        "under Settings -> E-invoicing"
+                    )
+                    if en
+                    else (
+                        "selskapet må være satt opp for e-faktura (EHF) før du kan utstede "
+                        "faktura til en bedrift. Sett opp e-faktura på Faktura-siden eller under "
+                        "Organisasjon → E-faktura"
+                    )
                 ),
                 severity=Severity.BLOKKERENDE,
             )
@@ -624,10 +932,19 @@ def _check_e_invoice(
                 rule="lov 19. juni 2026 nr. 39 (pliktig e-fakturering)",
                 field="buyer_orgnr",
                 message=(
-                    "kjøperen er bokføringspliktig, og da skal salgsdokumentet sendes som "
-                    "elektronisk faktura. Uten kjøperens organisasjonsnummer kan den ikke "
-                    "sendes som e-faktura"
-                    + ("" if mandatory else ". Kravet gjelder fra 1. januar 2027")
+                    (
+                        "the buyer is subject to bookkeeping rules, so the sales document must be "
+                        "sent as an electronic invoice. Without the buyer's organisation number it "
+                        "cannot be sent as EHF"
+                        + ("" if mandatory else ". This requirement takes effect on 1 January 2027")
+                    )
+                    if en
+                    else (
+                        "kjøperen er bokføringspliktig, og da skal salgsdokumentet sendes som "
+                        "elektronisk faktura. Uten kjøperens organisasjonsnummer kan den ikke "
+                        "sendes som e-faktura"
+                        + ("" if mandatory else ". Kravet gjelder fra 1. januar 2027")
+                    )
                 ),
                 severity=Severity.BLOKKERENDE if mandatory else Severity.ADVARSEL,
             )
@@ -642,6 +959,7 @@ def _check_attachments(
     """Check Peppol BIS Billing 3.0 rules for embedded EHF attachments."""
     if not attachments:
         return []
+    en = is_english()
     found: list[Violation] = []
     ehf_total_bytes = 0
     for att in attachments:
@@ -653,9 +971,19 @@ def _check_attachments(
                     rule="Peppol BIS Billing 3.0 (CL001)",
                     field="attachments",
                     message=(
-                        f"vedlegget «{att.filename}» ({att.content_type}) støttes ikke i EHF "
-                        f"og blir ikke lagt inn i EHF-filen, bare på kundeportal og e-post. "
-                        f"Bruk PDF, PNG, JPEG, CSV, XLSX eller ODS hvis det skal følge med EHF-en"
+                        (
+                            f"attachment '{att.filename}' ({att.content_type}) is not supported in "
+                            "EHF and will not be embedded in the EHF file, only on the customer "
+                            "portal and email. Use PDF, PNG, JPEG, CSV, XLSX, or ODS if it must "
+                            "be included in EHF"
+                        )
+                        if en
+                        else (
+                            f"vedlegget «{att.filename}» ({att.content_type}) støttes ikke i EHF "
+                            "og blir ikke lagt inn i EHF-filen, bare på kundeportal og e-post. "
+                            "Bruk PDF, PNG, JPEG, CSV, XLSX eller ODS hvis det skal følge med "
+                            "EHF-en"
+                        )
                     ),
                     severity=Severity.ADVARSEL,
                 )
@@ -667,8 +995,15 @@ def _check_attachments(
                 rule="Peppol BIS Billing 3.0",
                 field="attachments",
                 message=(
-                    f"samlet størrelse på vedlegg til EHF-faktura overstiger grensen på "
-                    f"{max_mb} MB. Fjern eller komprimer vedlegg før utstedelse"
+                    (
+                        f"total size of EHF invoice attachments exceeds the {max_mb} MB limit. "
+                        "Remove or compress attachments before issuing"
+                    )
+                    if en
+                    else (
+                        "samlet størrelse på vedlegg til EHF-faktura overstiger grensen på "
+                        f"{max_mb} MB. Fjern eller komprimer vedlegg før utstedelse"
+                    )
                 ),
                 severity=Severity.BLOKKERENDE,
             )

@@ -1,0 +1,511 @@
+"""Multi-bank-account GL mapping, balance comparisons, and split-voucher matching."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.core.clock import utc_now
+from myntos.core.formatting import format_kroner as _kroner
+from myntos.domain.bank import camt
+from myntos.domain.bank.errors import (
+    BankLineAlreadyMatchedError,
+    BankMatchMismatchError,
+    InvalidBankStatementError,
+    UnsupportedStatementCurrencyError,
+    VoucherAlreadyMatchedError,
+)
+from myntos.domain.bank.models import (
+    BankLineVoucherMatch,
+    BankStatement,
+    BankStatementFile,
+    BankStatementLine,
+)
+from myntos.domain.bank.payment_models import BankConnectedAccount, BankVoucherSplitLine
+from myntos.domain.faktura import payments as faktura_payments
+from myntos.domain.ledger import period_locks
+from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger.cashflow import CashFlowDirection
+from myntos.domain.ledger.chart import BANK_ACCOUNT, CASH_ACCOUNT
+from myntos.domain.ledger.errors import (
+    AccountNotFoundError,
+    BankAccountNotFoundError,
+    ClosedFinancialYearError,
+    InactiveAccountError,
+)
+from myntos.domain.ledger.models import (
+    Account,
+    AccountType,
+    Company,
+    CompanyBankAccount,
+    FinancialYear,
+    Journal,
+    Transaction,
+    TransactionLine,
+)
+from myntos.domain.ledger.posting import ZERO
+
+from ._common import (
+    _ORE,
+    MATCH_SPLIT_VOUCHER,
+    MAX_MULTI_VOUCHER_MATCHES,
+    bank_movement,
+    get_line,
+    is_line_matched_clause,
+    reversed_vouchers,
+)
+from .suggestions import connected_accounts_by_bank_account
+
+# --- Multi-bank-account GL mapping & balance comparison (#73) ---------------------
+
+BalanceCheckStatus = Literal["avstemt", "avvik", "mangler_utskrift"]
+
+
+@dataclass(frozen=True)
+class BankAccountBalanceComparison:
+    """Comparison between a company bank account's latest statement and its mapped GL account."""
+
+    company_id: int
+    bank_account_id: int
+    account: str
+    label: str | None
+    currency: str
+    ledger_account_number: str
+    ledger_account_description: str | None
+    as_of: date
+    gl_balance: Decimal
+    statement_closing_balance: Decimal | None
+    statement_date: date | None
+    statement_id: int | None
+    difference: Decimal | None
+    unmatched_line_count: int
+    status: BalanceCheckStatus
+    connected_account_id: int | None = None
+    psd2_booked_balance: Decimal | None = None
+    psd2_available_balance: Decimal | None = None
+    psd2_balance_currency: str | None = None
+    psd2_balance_fetched_at: datetime | None = None
+    psd2_last_synced_at: datetime | None = None
+    psd2_consent_status: str | None = None
+    live_gl_difference: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class SplitVoucherResult:
+    """One posted bank voucher reconciled across two or more bank statement lines."""
+
+    voucher: Transaction
+    direction: CashFlowDirection
+    total_amount: Decimal
+    lines: tuple[BankStatementLine, ...]
+    splits: tuple[BankVoucherSplitLine, ...]
+
+
+async def update_bank_account_gl_mapping(
+    db: AsyncSession,
+    *,
+    company: Company,
+    bank_account_pk: int,
+    ledger_account_number: str | None,
+    currency: str | None = None,
+) -> CompanyBankAccount:
+    """Map a company's physical bank account to a GL account (default 1920) and currency.
+
+    Validates that the bank account belongs to ``company`` (404 otherwise),
+    that any named GL account exists in the company's chart of accounts, is
+    active, and is a balance-sheet asset or liability account (e.g. ``1920``,
+    ``1921``, ``1925``, or ``2390`` driftskreditt). Non-default mapped accounts
+    are also flagged ``is_bank_account = True`` so bank matching and cash-flow
+    summaries count their movements consistently.
+    """
+    bank_account = await db.scalar(
+        select(CompanyBankAccount).where(
+            CompanyBankAccount.id == bank_account_pk,
+            CompanyBankAccount.company_id == company.id,
+        )
+    )
+    if bank_account is None:
+        raise BankAccountNotFoundError("finner ikke bankkontoen")
+
+    cleaned_gl = ledger_account_number.strip() if ledger_account_number is not None else None
+    if cleaned_gl == "":
+        cleaned_gl = None
+
+    if cleaned_gl is not None:
+        gl_account = await db.scalar(
+            select(Account).where(
+                Account.company_id == company.id,
+                Account.account_number == cleaned_gl,
+            )
+        )
+        if gl_account is None:
+            raise AccountNotFoundError(f"finner ikke hovedbokskonto {cleaned_gl} i kontoplanen")
+        if not gl_account.is_active:
+            raise InactiveAccountError(
+                f"hovedbokskonto {cleaned_gl} er deaktivert. Aktiver den i kontoplanen først"
+            )
+        if gl_account.account_type not in {AccountType.EIENDEL, AccountType.GJELD}:
+            raise InvalidBankStatementError(
+                f"konto {cleaned_gl} ({gl_account.description}) er ikke en balansekonto for bank "
+                "eller driftskreditt. Velg en eiendels- eller gjeldskonto (for eksempel 1920, "
+                "1921, 1925 eller 2390)"
+            )
+        if gl_account.account_number not in {BANK_ACCOUNT, CASH_ACCOUNT}:
+            gl_account.is_bank_account = True
+
+    if currency is not None:
+        norm_ccy = currency.strip().upper()
+        if norm_ccy not in camt.SUPPORTED_STATEMENT_CURRENCIES:
+            raise UnsupportedStatementCurrencyError(
+                f"valutaen {norm_ccy or '(tom)'} støttes ikke for bankkonto"
+            )
+        bank_account.currency = norm_ccy
+
+    bank_account.ledger_account_number = cleaned_gl
+    await db.flush()
+    return bank_account
+
+
+async def compare_bank_account_balance(
+    db: AsyncSession,
+    *,
+    company: Company,
+    bank_account_pk: int,
+    as_of: date | None = None,
+) -> BankAccountBalanceComparison:
+    """Compare one bank account's latest statement closing balance against its mapped GL account."""
+    bank_account = await db.scalar(
+        select(CompanyBankAccount).where(
+            CompanyBankAccount.id == bank_account_pk,
+            CompanyBankAccount.company_id == company.id,
+        )
+    )
+    if bank_account is None:
+        raise BankAccountNotFoundError("finner ikke bankkontoen")
+    connected_map = await connected_accounts_by_bank_account(db, company=company)
+    return await _compare_single_account(
+        db,
+        company=company,
+        bank_account=bank_account,
+        as_of=as_of,
+        connected_account=connected_map.get(bank_account.id),
+    )
+
+
+async def compare_all_bank_account_balances(
+    db: AsyncSession,
+    *,
+    company: Company,
+    as_of: date | None = None,
+    include_psd2: bool = True,
+) -> list[BankAccountBalanceComparison]:
+    """Compare every registered bank account on ``company`` against its mapped GL account."""
+    accounts = list(
+        await db.scalars(
+            select(CompanyBankAccount)
+            .where(CompanyBankAccount.company_id == company.id)
+            .order_by(CompanyBankAccount.is_primary.desc(), CompanyBankAccount.id)
+        )
+    )
+    connected_map = (
+        await connected_accounts_by_bank_account(db, company=company) if include_psd2 else {}
+    )
+    results: list[BankAccountBalanceComparison] = []
+    for bank_account in accounts:
+        results.append(
+            await _compare_single_account(
+                db,
+                company=company,
+                bank_account=bank_account,
+                as_of=as_of,
+                connected_account=connected_map.get(bank_account.id),
+                include_psd2=include_psd2,
+            )
+        )
+    return results
+
+
+async def _compare_single_account(
+    db: AsyncSession,
+    *,
+    company: Company,
+    bank_account: CompanyBankAccount,
+    as_of: date | None,
+    connected_account: BankConnectedAccount | None = None,
+    include_psd2: bool = True,
+) -> BankAccountBalanceComparison:
+    stmt_query = select(BankStatement).where(
+        BankStatement.company_id == company.id,
+        BankStatement.bank_account_id == bank_account.id,
+        BankStatement.has_verified_balance.is_(True),
+    )
+    if not include_psd2:
+        stmt_query = stmt_query.join(
+            BankStatementFile, BankStatementFile.id == BankStatement.file_id
+        ).where(BankStatementFile.camt_version != "ztl-v2")
+    if as_of is not None:
+        stmt_query = stmt_query.where(BankStatement.to_date <= as_of)
+    latest_stmt = await db.scalar(
+        stmt_query.order_by(BankStatement.to_date.desc(), BankStatement.id.desc()).limit(1)
+    )
+
+    cutoff = as_of or (
+        latest_stmt.to_date if latest_stmt is not None else faktura_payments.today_in_norway()
+    )
+    gl_number = bank_account.effective_ledger_account
+    gl_account = await db.scalar(
+        select(Account).where(
+            Account.company_id == company.id,
+            Account.account_number == gl_number,
+        )
+    )
+
+    row = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(TransactionLine.debit), ZERO),
+                func.coalesce(func.sum(TransactionLine.credit), ZERO),
+            )
+            .join(Account, Account.id == TransactionLine.account_id)
+            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
+                Account.company_id == company.id,
+                Account.account_number == gl_number,
+                Transaction.posted_at.is_not(None),
+                Transaction.transaction_date <= cutoff,
+            )
+        )
+    ).one()
+    gl_balance = (Decimal(str(row[0])) - Decimal(str(row[1]))).quantize(_ORE)
+
+    unmatched_query = select(func.count(BankStatementLine.id)).where(
+        BankStatementLine.company_id == company.id,
+        BankStatementLine.bank_account_id == bank_account.id,
+        BankStatementLine.booking_date <= cutoff,
+        ~is_line_matched_clause(),
+    )
+    if not include_psd2:
+        unmatched_query = (
+            unmatched_query.join(BankStatement, BankStatement.id == BankStatementLine.statement_id)
+            .join(BankStatementFile, BankStatementFile.id == BankStatement.file_id)
+            .where(BankStatementFile.camt_version != "ztl-v2")
+        )
+    unmatched_count_raw = await db.scalar(unmatched_query)
+    unmatched_count = int(unmatched_count_raw or 0)
+
+    if latest_stmt is None:
+        stmt_balance: Decimal | None = None
+        stmt_date: date | None = None
+        stmt_id: int | None = None
+        difference: Decimal | None = None
+        check_status: BalanceCheckStatus = "mangler_utskrift"
+    else:
+        stmt_balance = latest_stmt.closing_balance.quantize(_ORE)
+        stmt_date = latest_stmt.to_date
+        stmt_id = latest_stmt.id
+        difference = (gl_balance - stmt_balance).quantize(_ORE)
+        check_status = "avstemt" if difference == ZERO else "avvik"
+
+    currency = bank_account.currency or camt.NOK
+    connected_account_id: int | None = None
+    psd2_booked_balance: Decimal | None = None
+    psd2_available_balance: Decimal | None = None
+    psd2_balance_currency: str | None = None
+    psd2_balance_fetched_at: datetime | None = None
+    psd2_last_synced_at: datetime | None = None
+    psd2_consent_status: str | None = None
+    live_gl_difference: Decimal | None = None
+
+    if connected_account is not None:
+        connected_account_id = connected_account.id
+        if connected_account.booked_balance is not None:
+            psd2_booked_balance = connected_account.booked_balance.quantize(_ORE)
+        if connected_account.available_balance is not None:
+            psd2_available_balance = connected_account.available_balance.quantize(_ORE)
+        psd2_balance_currency = (
+            connected_account.balance_currency or connected_account.currency or currency
+        ).upper()
+        psd2_balance_fetched_at = connected_account.balance_fetched_at
+        psd2_last_synced_at = connected_account.last_synced_at
+        psd2_consent_status = (
+            connected_account.consent.status if connected_account.consent is not None else None
+        )
+        effective_psd2_ccy = (psd2_balance_currency or currency).upper()
+        if psd2_booked_balance is not None and effective_psd2_ccy == camt.NOK:
+            live_gl_difference = (gl_balance - psd2_booked_balance).quantize(_ORE)
+
+    return BankAccountBalanceComparison(
+        company_id=company.id,
+        bank_account_id=bank_account.id,
+        account=bank_account.account,
+        label=bank_account.label,
+        currency=currency,
+        ledger_account_number=gl_number,
+        ledger_account_description=gl_account.description if gl_account is not None else None,
+        as_of=cutoff,
+        gl_balance=gl_balance,
+        statement_closing_balance=stmt_balance,
+        statement_date=stmt_date,
+        statement_id=stmt_id,
+        difference=difference,
+        unmatched_line_count=unmatched_count,
+        status=check_status,
+        connected_account_id=connected_account_id,
+        psd2_booked_balance=psd2_booked_balance,
+        psd2_available_balance=psd2_available_balance,
+        psd2_balance_currency=psd2_balance_currency,
+        psd2_balance_fetched_at=psd2_balance_fetched_at,
+        psd2_last_synced_at=psd2_last_synced_at,
+        psd2_consent_status=psd2_consent_status,
+        live_gl_difference=live_gl_difference,
+    )
+
+
+async def split_voucher_across_lines(
+    db: AsyncSession,
+    *,
+    company: Company,
+    voucher_pk: int,
+    line_pks: Sequence[int],
+    user_id: int | None,
+) -> SplitVoucherResult:
+    """Reconcile ONE posted bank voucher across two or more bank statement lines.
+
+    Validates company ownership on the voucher and every bank line first (so any
+    sibling-company id answers 404), enforces period locks and open financial
+    years on every line's ``booking_date``, checks that neither the voucher nor
+    any line is already reconciled, and verifies that every line matches the
+    voucher's direction and sums to the voucher's bank movement to the exact øre.
+    """
+    if len(line_pks) > MAX_MULTI_VOUCHER_MATCHES:
+        raise BankMatchMismatchError(
+            f"ett bilag kan fordeles på høyst {MAX_MULTI_VOUCHER_MATCHES} banklinjer samtidig"
+        )
+
+    # Resolve voucher and every line scoped to company first so foreign IDs always 404.
+    voucher = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
+    unique_line_pks = list(dict.fromkeys(line_pks))
+    lines: list[BankStatementLine] = []
+    for line_pk in unique_line_pks:
+        lines.append(await get_line(db, company=company, line_pk=line_pk))
+
+    if len(unique_line_pks) != len(line_pks):
+        raise BankMatchMismatchError("samme banklinje kan ikke velges to ganger for ett bilag")
+    if len(lines) < 2:
+        raise BankMatchMismatchError(
+            "velg minst to banklinjer for å fordele ett bilag på flere banklinjer"
+        )
+
+    if voucher.posted_at is None:
+        raise BankMatchMismatchError(
+            f"bilag {voucher.transaction_id} er ikke bokført og kan ikke avstemmes mot banken"
+        )
+    rev_ids = await reversed_vouchers(db, [voucher.id])
+    if voucher.reverses_transaction_pk is not None or voucher.id in rev_ids:
+        raise BankMatchMismatchError(
+            f"bilag {voucher.transaction_id} er reversert, eller er selv en reversering, "
+            "og forklarer ikke lenger noen bevegelse på kontoen"
+        )
+
+    movement = bank_movement(voucher)
+    if movement is None:
+        raise BankMatchMismatchError(
+            f"bilag {voucher.transaction_id} har ingen bevegelse på bankkonto (1920 eller "
+            "bankmerket konto), så det kan ikke fordeles på banklinjer"
+        )
+    voucher_dir = CashFlowDirection.INN if movement > ZERO else CashFlowDirection.UT
+
+    # Check voucher is not already matched anywhere (1:1, 1:N, or N:1).
+    already_single = await db.scalar(
+        select(BankStatementLine.id).where(BankStatementLine.transaction_pk == voucher.id)
+    )
+    already_multi = await db.scalar(
+        select(BankLineVoucherMatch.id).where(BankLineVoucherMatch.transaction_pk == voucher.id)
+    )
+    already_split = await db.scalar(
+        select(BankVoucherSplitLine.id).where(BankVoucherSplitLine.transaction_pk == voucher.id)
+    )
+    if already_single is not None or already_multi is not None or already_split is not None:
+        raise VoucherAlreadyMatchedError(
+            f"bilag {voucher.transaction_id} er allerede avstemt mot banken"
+        )
+
+    # Check every selected bank line is unmatched and in an open period/year.
+    already_split_lines = set(
+        await db.scalars(
+            select(BankVoucherSplitLine.bank_line_id).where(
+                BankVoucherSplitLine.bank_line_id.in_(unique_line_pks)
+            )
+        )
+    )
+    for line in lines:
+        if line.is_matched or line.id in already_split_lines:
+            raise BankLineAlreadyMatchedError(f"banklinje {line.id} er allerede avstemt")
+        await period_locks.require_period_open(db, company=company, on=line.booking_date)
+        fy = await db.scalar(
+            select(FinancialYear).where(
+                FinancialYear.company_id == company.id,
+                FinancialYear.year == line.booking_date.year,
+            )
+        )
+        if fy is not None and fy.closed_at is not None:
+            raise ClosedFinancialYearError(
+                f"regnskapsåret {line.booking_date.year} er avsluttet. "
+                "Gjenåpne året under Årsavslutning før banklinjene kan avstemmes"
+            )
+        if line.direction is not voucher_dir:
+            raise BankMatchMismatchError(
+                f"banklinje {line.id} går {line.direction.value}, men bilag "
+                f"{voucher.transaction_id} gjelder {voucher_dir.value}. Alle linjer må ha samme "
+                "retning som bilaget"
+            )
+
+    lines_sum = sum((line.amount for line in lines), ZERO).quantize(_ORE)
+    expected_abs = abs(movement).quantize(_ORE)
+    if lines_sum != expected_abs:
+        raise BankMatchMismatchError(
+            f"summen av de valgte banklinjene ({voucher_dir.value} {_kroner(lines_sum)} kr) "
+            f"stemmer ikke med bilag {voucher.transaction_id} ({voucher_dir.value} "
+            f"{_kroner(expected_abs)} kr). Beløpet må gå opp på øret"
+        )
+
+    now = utc_now()
+    created_splits: list[BankVoucherSplitLine] = []
+    for line in lines:
+        split_row = BankVoucherSplitLine(
+            company_id=company.id,
+            transaction_pk=voucher.id,
+            bank_line_id=line.id,
+            allocated_amount=line.amount.quantize(_ORE),
+            matched_at=now,
+            matched_by_user_id=user_id,
+        )
+        db.add(split_row)
+        created_splits.append(split_row)
+        line.match_kind = MATCH_SPLIT_VOUCHER
+        line.matched_at = now
+        line.matched_by_user_id = user_id
+
+    try:
+        await db.flush()
+    except IntegrityError as error:
+        raise BankLineAlreadyMatchedError(
+            "en av banklinjene ble avstemt samtidig. Prøv igjen"
+        ) from error
+
+    return SplitVoucherResult(
+        voucher=voucher,
+        direction=voucher_dir,
+        total_amount=expected_abs,
+        lines=tuple(lines),
+        splits=tuple(created_splits),
+    )

@@ -35,7 +35,8 @@ MVA-melding.
 
 ## Steps
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`) and switch to
+   the «Fakturaer» tab.
 2. In the list «Utstedte fakturaer og utkast», click the unpaid invoice to open
    its detail card, then press **«Tapsfør fordring»**.
 3. A card titled «Tapsfør fordring for faktura …» opens below the compact list,

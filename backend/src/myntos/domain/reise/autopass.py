@@ -143,6 +143,10 @@ def _decode(content: bytes) -> str:
         raise InvalidTravelClaimError("AutoPASS CSV-filen er tom")
     if len(content) > MAX_AUTOPASS_CSV_BYTES:
         raise InvalidTravelClaimError("AutoPASS CSV-filen er for stor (maks 5 MB)")
+    if b"\x00" in content:
+        raise InvalidTravelClaimError(
+            "AutoPASS CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
     for encoding in ("utf-8-sig", "cp1252", "latin-1"):
         try:
             return content.decode(encoding)
@@ -164,6 +168,10 @@ def _looks_like_header(cells: list[str]) -> bool:
 
 
 def _find_header(text: str) -> tuple[list[str], list[list[str]]]:
+    if "\x00" in text:
+        raise InvalidTravelClaimError(
+            "AutoPASS CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
     raw_lines = [ln for ln in text.splitlines() if ln.strip()]
     if len(raw_lines) < 2:
         raise InvalidTravelClaimError(
@@ -171,7 +179,12 @@ def _find_header(text: str) -> tuple[list[str], list[list[str]]]:
         )
     for idx in range(min(12, len(raw_lines))):
         sep = _detect_delimiter(raw_lines[idx])
-        rows = list(csv.reader(io.StringIO("\n".join(raw_lines[idx:])), delimiter=sep))
+        try:
+            rows = list(csv.reader(io.StringIO("\n".join(raw_lines[idx:])), delimiter=sep))
+        except csv.Error as error:
+            raise InvalidTravelClaimError(
+                "AutoPASS CSV-filen er skadet eller har ugyldige anførselstegn"
+            ) from error
         if rows and _looks_like_header(rows[0]):
             return rows[0], rows[1:]
     raise InvalidTravelClaimError(
@@ -229,13 +242,22 @@ def _parse_amount(raw: str) -> Decimal | None:
             text = f"{parts[0]}.{parts[1]}"
         else:
             text = "".join(parts)
+    elif text.count(".") > 1:
+        # European thousands grouping without decimals, e.g. "1.234.567".
+        if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+", text):
+            text = text.replace(".", "")
+        else:
+            return None
     try:
         value = Decimal(text)
     except InvalidOperation:
         return None
-    if not value.is_finite():
+    if not value.is_finite() or abs(value.adjusted()) > 15:
         return None
-    return value.quantize(ORE, rounding=ROUND_HALF_UP)
+    try:
+        return value.quantize(ORE, rounding=ROUND_HALF_UP)
+    except InvalidOperation:
+        return None
 
 
 def _pick_col(header_index: dict[str, int], candidates: tuple[str, ...]) -> int | None:

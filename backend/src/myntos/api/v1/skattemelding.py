@@ -20,11 +20,13 @@ The routes follow the lifecycle, as ``/mva`` does:
     Fetches the current skattemelding from Skatteetaten (on orgnr for AS, on
     the logged-in owner's fødselsnummer for ENK), prepares the pair, sends it
     to Skatteetaten's validation, and keeps the exact envelope with the answer.
-    Nothing is filed. Needs the ID-porten login.
+    Nothing is filed. Uses the caller's ID-porten login when active, or an
+    approved Altinn 3 systembruker for AS (ENK always requires ID-porten).
 
 ``POST /companies/{id}/skattemelding/innsendinger/{filing}/send``
     Files the checked envelope through Altinn, byte for byte, and only while
-    the books still build the same næringsspesifikasjon.
+    the books still build the same næringsspesifikasjon. Always requires a
+    personal ID-porten login (never systembruker).
 
 ``POST /companies/{id}/skattemelding/innsendinger/{filing}/tilbakemelding``
     Fetches Skatteetaten's answer once it has processed the melding.
@@ -46,7 +48,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
@@ -67,11 +69,16 @@ from myntos.api.deps import (
 )
 from myntos.api.files import file_response
 from myntos.api.v1.skatt import government_login_for
+from myntos.api.v1.systembruker import is_systemuser_available
+from myntos.auth.maskinporten.client import MaskinportenError
 from myntos.core.clock import oslo_today as _today
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.core.error_messages_en import localize_text
 from myntos.core.formatting import filename_orgnr
 from myntos.core.urls import safe_https_url
+from myntos.domain.altinn import service as systemuser_service
+from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.arsoppgjor.findings import Finding, Severity
 from myntos.domain.bilag.errors import AttachmentNotFoundError
 from myntos.domain.bilag.models import Attachment
@@ -81,6 +88,7 @@ from myntos.domain.identity.models import GovernmentLoginAttempt, User
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.verdipapirer import service as verdipapirer_service
+from myntos.integrations.altinn import systemregister
 from myntos.integrations.altinn.attachments import (
     SKATTEMELDING_ATTACHMENT_RULES,
     AltinnAttachmentError,
@@ -424,6 +432,11 @@ class YearResponse(BaseModel):
     revisor_unknown: bool
     # Whether this installation can check and file at all.
     submission_available: bool
+    # Whether this AS has an approved Altinn 3 systembruker covering
+    # ``app_skd_formueinntekt-skattemelding-v2`` (allowing validation and
+    # prior-year fetch without an active ID-porten login; final submission
+    # always requires personal ID-porten, and ENK always requires ID-porten).
+    systembruker_approved: bool = False
     regnskapsplikt: str
     rules: str | None
     has_auditor: bool | None
@@ -533,13 +546,13 @@ def _async_job_response(
         payload_bytes=len(job.request_xml.encode("utf-8")),
         poll_url=f"/api/v1/companies/{job.company_id}/skattemelding/{job.year}/validering-jobb/{job.job_id}",
         filing=_filing_response(filing, is_enk=is_enk) if filing is not None else None,
-        error=job.error,
+        error=localize_text(job.error) if job.error else None,
     )
 
 
 def _finding(finding: Finding) -> FindingResponse:
     return FindingResponse(
-        severity=finding.severity.value, code=finding.code, message=finding.message
+        severity=finding.severity.value, code=finding.code, message=localize_text(finding.message)
     )
 
 
@@ -654,7 +667,17 @@ def _filing_response(
         naeringsbeskrivelse=enk_answers.naeringsbeskrivelse if enk_answers is not None else None,
         antall_maaneder=enk_answers.antall_maaneder if enk_answers is not None else None,
         andel_innehaver=enk_answers.andel_innehaver if enk_answers is not None else None,
-        findings=[FindingResponse(**item) for item in filing.findings],
+        findings=[
+            FindingResponse(
+                **{
+                    **item,
+                    "message": localize_text(str(item.get("message", ""))),
+                }
+            )
+            if isinstance(item, dict) and "message" in item
+            else FindingResponse(**item)
+            for item in filing.findings
+        ],
         avvik=avvik,
         veiledninger=veiledninger,
         reasons=reasons,
@@ -666,7 +689,7 @@ def _filing_response(
         outcome=filing.outcome,
         outcome_text=filing.outcome_text,
         feedback_received_at=filing.feedback_received_at,
-        error=filing.error,
+        error=localize_text(filing.error) if filing.error else None,
         documents=[
             DocumentResponse(
                 data_type=d.data_type,
@@ -785,6 +808,70 @@ def _log_validation_rejected(
     )
 
 
+def _is_as(company: Company) -> bool:
+    return (company.organisation_form or "").strip().upper() == "AS"
+
+
+async def _approved_skattemelding_systemuser(
+    db: DbSession, company: Company
+) -> CompanySystemUser | None:
+    """Approved Altinn 3 systembruker for AS skattemelding read/validate calls, or None.
+
+    Strictly restricted to AS companies with an orgnr when systembruker is
+    configured on this deployment. ENK returns always file on the owner's
+    personal fødselsnummer and therefore never use systembruker.
+    """
+    if not _is_as(company) or not company.has_orgnr or not is_systemuser_available(get_settings()):
+        return None
+    return await systemuser_service.approved_for_resource(
+        db, company, systemregister.SKATTEMELDING_RESOURCE
+    )
+
+
+@dataclass(frozen=True)
+class _SkatteetatenAuth:
+    """Resolved Skatteetaten auth for read/validate calls: ID-porten or AS systembruker."""
+
+    attempt: GovernmentLoginAttempt | None = None
+    id_porten_token: str | None = None
+    systemuser_org: str | None = None
+    external_ref: str | None = None
+
+
+async def _resolve_read_or_validate_auth(
+    db: DbSession,
+    company: Company,
+    user: User,
+    *,
+    missing: str,
+) -> _SkatteetatenAuth:
+    """Use an active ID-porten login when present, else fall back to AS systembruker.
+
+    Never used for final submission (``POST .../innsendinger/{id}/send``), which
+    always requires personal ID-porten by Skatteetaten policy. ENK companies
+    always require ID-porten on every Skatteetaten call because they file on the
+    owner's fødselsnummer.
+    """
+    try:
+        attempt, token = await government_login_for(
+            db, user, missing=missing, purpose="skattemelding"
+        )
+        return _SkatteetatenAuth(attempt=attempt, id_porten_token=token)
+    except HTTPException as idp_error:
+        if idp_error.status_code not in (
+            status.HTTP_409_CONFLICT,
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+        ):
+            raise
+        sys_user = await _approved_skattemelding_systemuser(db, company)
+        if sys_user is not None and company.orgnr:
+            return _SkatteetatenAuth(
+                systemuser_org=company.orgnr,
+                external_ref=sys_user.external_ref,
+            )
+        raise
+
+
 def _require_pid(attempt: GovernmentLoginAttempt | None) -> str:
     """The 11-digit fødselsnummer of the logged-in ID-porten user, for ENK filings."""
     from myntos.api.v1.skatt import open_attempt_pid
@@ -846,6 +933,7 @@ async def _build_year_response(
             business_type=nsp.business_type.value,
         )
     ]
+    sys_approved = await _approved_skattemelding_systemuser(db, company) is not None
     return YearResponse(
         company_id=company.id,
         year=year,
@@ -858,6 +946,7 @@ async def _build_year_response(
         likvidasjonsvederlag_forslag=payout,
         revisor_unknown=prepared.auditor.deleted,
         submission_available=_submission_configured(),
+        systembruker_approved=sys_approved,
         regnskapsplikt=nsp.regnskapsplikt.value,
         rules=nsp.rules,
         has_auditor=prepared.auditor.has_auditor,
@@ -1229,7 +1318,11 @@ async def import_prior_year_skattemelding(
 
 @router.post(
     "/companies/{company_id}/skattemelding/hent-fjoraret",
-    openapi_extra=key_send("hente fjorårets skattemelding fra Skatteetaten", id_porten=True),
+    openapi_extra=key_send(
+        "hente fjorårets skattemelding fra Skatteetaten",
+        id_porten=True,
+        id_porten_purpose="skattemelding",
+    ),
 )
 async def fetch_prior_year_from_skatteetaten(
     payload: FetchPriorSkattemeldingPayload,
@@ -1239,10 +1332,17 @@ async def fetch_prior_year_from_skatteetaten(
 ) -> SkattemeldingPriorImportResponse:
     """Fetch last year's assessed skattemelding from Skatteetaten and carry values forward.
 
-    **Requires an ID-porten login** (``key_send(..., id_porten=True)``): fetches
-    ``aar - 1`` (``fastsatt`` or ``gjeldende``) from Skatteetaten's API on the
-    company's orgnr (AS) or the logged-in owner's fødselsnummer (ENK). If
-    Myntos also holds a prior-year filing for ``aar - 1``, its
+    Uses the caller's active ID-porten login (``purpose="skattemelding"``) when
+    present; for an aksjeselskap (AS) with an approved Altinn 3 systembruker
+    covering ``app_skd_formueinntekt-skattemelding-v2``, falls back to
+    Maskinporten systembruker without requiring ID-porten. ENK always requires
+    ID-porten because it fetches on the owner's fødselsnummer. For an agent
+    key, the request always waits on /godkjenning/ (``key_send(...,
+    id_porten=True)``).
+
+    Fetches ``aar - 1`` (``fastsatt`` or ``gjeldende``) from Skatteetaten's API
+    on the company's orgnr (AS) or the logged-in owner's fødselsnummer (ENK).
+    If Myntos also holds a prior-year filing for ``aar - 1``, its
     næringsspesifikasjon is merged so saldogrupper, midlertidige forskjeller,
     fremførbart underskudd, and closing equity are all carried into ``aar``.
 
@@ -1255,36 +1355,57 @@ async def fetch_prior_year_from_skatteetaten(
     prior_year = year - 1
     service.require_supported(year, company=company)
 
-    attempt, id_porten_token = await government_login_for(
+    auth = await _resolve_read_or_validate_auth(
         db,
+        company,
         user,
         missing="Logg inn med ID-porten for å hente fjorårets skattemelding fra Skatteetaten.",
     )
-    identifier = _require_pid(attempt) if service.is_enk(company) else orgnr
+    identifier = _require_pid(auth.attempt) if service.is_enk(company) else orgnr
     client = _client()
 
     fetched_docs: list[tuple[str, bytes]] = []
     try:
         try:
-            raw_xml = await client.fetch(
-                inntektsaar=prior_year,
-                identifier=identifier,
-                variant="fastsatt",
-                id_porten_token=id_porten_token,
-            )
-            fetched_docs.append((f"skattemelding-{prior_year}-fastsatt.xml", raw_xml))
-        except skattemelding_integration.SkatteetatenError as first_err:
-            if first_err.status_code in (403, 404):
+            if auth.systemuser_org is not None:
                 raw_xml = await client.fetch(
                     inntektsaar=prior_year,
                     identifier=identifier,
-                    variant="gjeldende",
-                    id_porten_token=id_porten_token,
+                    variant="fastsatt",
+                    id_porten_token=auth.id_porten_token,
+                    systemuser_org=auth.systemuser_org,
+                    external_ref=auth.external_ref,
                 )
+            else:
+                raw_xml = await client.fetch(
+                    inntektsaar=prior_year,
+                    identifier=identifier,
+                    variant="fastsatt",
+                    id_porten_token=auth.id_porten_token,
+                )
+            fetched_docs.append((f"skattemelding-{prior_year}-fastsatt.xml", raw_xml))
+        except skattemelding_integration.SkatteetatenError as first_err:
+            if first_err.status_code in (403, 404):
+                if auth.systemuser_org is not None:
+                    raw_xml = await client.fetch(
+                        inntektsaar=prior_year,
+                        identifier=identifier,
+                        variant="gjeldende",
+                        id_porten_token=auth.id_porten_token,
+                        systemuser_org=auth.systemuser_org,
+                        external_ref=auth.external_ref,
+                    )
+                else:
+                    raw_xml = await client.fetch(
+                        inntektsaar=prior_year,
+                        identifier=identifier,
+                        variant="gjeldende",
+                        id_porten_token=auth.id_porten_token,
+                    )
                 fetched_docs.append((f"skattemelding-{prior_year}-gjeldende.xml", raw_xml))
             else:
                 raise
-    except skattemelding_integration.SkatteetatenError as err:
+    except (skattemelding_integration.SkatteetatenError, MaskinportenError) as err:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Klarte ikke å hente skattemelding for {prior_year} fra Skatteetaten: {err}",
@@ -1358,7 +1479,11 @@ class ValidationPayload(BaseModel):
 @router.post(
     "/companies/{company_id}/skattemelding/kontroll",
     response_model=None,
-    openapi_extra=key_send("sende skattemeldingen til kontroll hos Skatteetaten", id_porten=True),
+    openapi_extra=key_send(
+        "sende skattemeldingen til kontroll hos Skatteetaten",
+        id_porten=True,
+        id_porten_purpose="skattemelding",
+    ),
 )
 async def validate_year(
     payload: ValidationPayload,
@@ -1380,7 +1505,13 @@ async def validate_year(
     books, fetches the company's current ``skattemeldingUpersonlig`` on orgnr,
     adds formue and ``ytelser_til_aksjonaerer`` (required for AS), sends the
     pair to Skatteetaten's validation, and stores the exact envelope as a new
-    filing (``validert`` or ``avvist``).
+    filing (``validert`` or ``avvist``). When the caller has an active
+    ID-porten login (``purpose="skattemelding"``), that login is used;
+    otherwise an AS with an approved Altinn 3 systembruker covering
+    ``app_skd_formueinntekt-skattemelding-v2`` authenticates validation via
+    Maskinporten systembruker without requiring ID-porten (final submission
+    via ``.../innsendinger/{filing_id}/send`` still always requires personal
+    ID-porten).
 
     For an **enkeltpersonforetak (ENK)**, it fetches the logged-in owner's
     personal ``skattemeldingPersonlig`` on their fødselsnummer from ID-porten
@@ -1481,7 +1612,9 @@ async def validate_year(
             ),
         )
         client = _client()
-        attempt, government_token = await government_login_for(db, user, missing=_NO_LOGIN)
+        attempt, government_token = await government_login_for(
+            db, user, missing=_NO_LOGIN, purpose="skattemelding"
+        )
         pid = _require_pid(attempt)
         try:
             fetched_raw = await client.fetch(
@@ -1655,17 +1788,33 @@ async def validate_year(
             "(likvidasjonsvederlag), i hele kroner. Fikk de ingenting, oppgi 0"
         )
     client = _client()
-    _, government_token = await government_login_for(db, user, missing=_NO_LOGIN)
+    auth = await _resolve_read_or_validate_auth(db, company, user, missing=_NO_LOGIN)
     try:
-        fetched = await forhaandsfastsetting.fetch_for_check(
-            client,
-            orgnr=orgnr,
-            year=year,
-            token=government_token,
-            final=final,
-            today=today,
-        )
-    except (skattemelding_integration.SkatteetatenError, envelope.EnvelopeError) as error:
+        if auth.systemuser_org is not None:
+            fetched = await forhaandsfastsetting.fetch_for_check(
+                client,
+                orgnr=orgnr,
+                year=year,
+                token=auth.id_porten_token,
+                final=final,
+                today=today,
+                systemuser_org=auth.systemuser_org,
+                external_ref=auth.external_ref,
+            )
+        else:
+            fetched = await forhaandsfastsetting.fetch_for_check(
+                client,
+                orgnr=orgnr,
+                year=year,
+                token=auth.id_porten_token,
+                final=final,
+                today=today,
+            )
+    except (
+        skattemelding_integration.SkatteetatenError,
+        MaskinportenError,
+        envelope.EnvelopeError,
+    ) as error:
         # At ERROR, as every failure on the way to Skatteetaten in this file,
         # so the operator's page and mail have it (docs/operator.md).
         logger.exception(
@@ -1761,13 +1910,23 @@ async def validate_year(
     )
     if skattemelding_integration.should_use_async(request):
         try:
-            async_handle = await client.validate_async_start(
-                inntektsaar=year,
-                identifier=orgnr,
-                payload=request,
-                id_porten_token=government_token,
-            )
-        except skattemelding_integration.SkatteetatenError as error:
+            if auth.systemuser_org is not None:
+                async_handle = await client.validate_async_start(
+                    inntektsaar=year,
+                    identifier=orgnr,
+                    payload=request,
+                    id_porten_token=auth.id_porten_token,
+                    systemuser_org=auth.systemuser_org,
+                    external_ref=auth.external_ref,
+                )
+            else:
+                async_handle = await client.validate_async_start(
+                    inntektsaar=year,
+                    identifier=orgnr,
+                    payload=request,
+                    id_porten_token=auth.id_porten_token,
+                )
+        except (skattemelding_integration.SkatteetatenError, MaskinportenError) as error:
             logger.exception(
                 "skattemelding async validation start failed for company %s "
                 "(%s, status=%s, code=%s)",
@@ -1804,14 +1963,28 @@ async def validate_year(
             content=_async_job_response(job).model_dump(mode="json"),
         )
     try:
-        answer = await client.validate(
-            inntektsaar=year,
-            identifier=orgnr,
-            payload=request,
-            id_porten_token=government_token,
-        )
+        if auth.systemuser_org is not None:
+            answer = await client.validate(
+                inntektsaar=year,
+                identifier=orgnr,
+                payload=request,
+                id_porten_token=auth.id_porten_token,
+                systemuser_org=auth.systemuser_org,
+                external_ref=auth.external_ref,
+            )
+        else:
+            answer = await client.validate(
+                inntektsaar=year,
+                identifier=orgnr,
+                payload=request,
+                id_porten_token=auth.id_porten_token,
+            )
         result = envelope.parse_validation(answer.content)
-    except (skattemelding_integration.SkatteetatenError, envelope.EnvelopeError) as error:
+    except (
+        skattemelding_integration.SkatteetatenError,
+        MaskinportenError,
+        envelope.EnvelopeError,
+    ) as error:
         logger.exception(
             "skattemelding validation failed for company %s (%s, status=%s, code=%s)",
             company.id,
@@ -1853,7 +2026,11 @@ async def validate_year(
 
 @router.get(
     "/companies/{company_id}/skattemelding/{year}/validering-jobb/{job_id}",
-    openapi_extra=key_send("sjekke status på asynkron kontroll av skattemeldingen", id_porten=True),
+    openapi_extra=key_send(
+        "sjekke status på asynkron kontroll av skattemeldingen",
+        id_porten=True,
+        id_porten_purpose="skattemelding",
+    ),
 )
 async def poll_validation_job(
     year: int,
@@ -1869,12 +2046,14 @@ async def poll_validation_job(
     starts an asynchronous validation job and returns HTTP 202 with ``job_id``
     and ``poll_url``. Poll this route until ``status`` is ``completed`` (with
     ``filing`` populated as a standard validated or rejected filing) or
-    ``failed``. Needs ``ledger:write`` and the person's ID-porten login while
-    polling Skatteetaten.
+    ``failed``. Needs ``ledger:write`` and either an active ID-porten login
+    (``purpose="skattemelding"``) or, for AS companies, an approved Altinn 3
+    systembruker covering ``app_skd_formueinntekt-skattemelding-v2``.
 
     Refusals: 404 ``skattemelding_validation_job_not_found``; 409 without a
-    code when the ID-porten login is missing or expired; 502 when Skatteetaten
-    does not answer or returns unreadable XML; 503 when not configured.
+    code when the ID-porten login is missing or expired (and no AS systembruker
+    is approved); 502 when Skatteetaten does not answer or returns unreadable
+    XML; 503 when not configured.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
@@ -1887,12 +2066,21 @@ async def poll_validation_job(
         return _async_job_response(job, is_enk=er_enk)
 
     client = _client()
-    _, government_token = await government_login_for(db, user, missing=_NO_LOGIN)
+    auth = await _resolve_read_or_validate_auth(db, company, user, missing=_NO_LOGIN)
     try:
-        remote = await client.validate_async_status(
-            job_id=job.job_id, id_porten_token=government_token
-        )
-    except skattemelding_integration.SkatteetatenError as error:
+        if auth.systemuser_org is not None:
+            remote = await client.validate_async_status(
+                job_id=job.job_id,
+                id_porten_token=auth.id_porten_token,
+                systemuser_org=auth.systemuser_org,
+                external_ref=auth.external_ref,
+            )
+        else:
+            remote = await client.validate_async_status(
+                job_id=job.job_id,
+                id_porten_token=auth.id_porten_token,
+            )
+    except (skattemelding_integration.SkatteetatenError, MaskinportenError) as error:
         logger.exception(
             "skattemelding async validation poll failed for company %s (%s, status=%s, code=%s)",
             company.id,
@@ -2181,10 +2369,12 @@ def _failed(filing: SkattemeldingFiling, message: str) -> JSONResponse:
         "Se i innboksen til selskapet på altinn.no før du prøver igjen, "
         "og kontroller skattemeldingen på nytt."
     )
+    from myntos.api.errors import localized_error_detail
+
     return JSONResponse(
         status_code=status.HTTP_502_BAD_GATEWAY,
         content={
-            "detail": detail,
+            "detail": localized_error_detail("submission_failed", detail),
             "code": "submission_failed",
             "filing": _filing_response(filing).model_dump(mode="json"),
         },
@@ -2194,7 +2384,11 @@ def _failed(filing: SkattemeldingFiling, message: str) -> JSONResponse:
 @router.post(
     "/companies/{company_id}/skattemelding/innsendinger/{filing_id}/send",
     response_model=None,
-    openapi_extra=key_send("sende skattemeldingen til Skatteetaten", id_porten=True),
+    openapi_extra=key_send(
+        "sende skattemeldingen til Skatteetaten",
+        id_porten=True,
+        id_porten_purpose="skattemelding",
+    ),
 )
 async def submit_filing(
     filing_id: int,
@@ -2285,7 +2479,9 @@ async def submit_filing(
             "regnskapet for året er endret etter kontrollen; kontroller skattemeldingen på nytt"
         )
     client = _client()
-    attempt, government_token = await government_login_for(db, user, missing=_NO_LOGIN)
+    attempt, government_token = await government_login_for(
+        db, user, missing=_NO_LOGIN, purpose="skattemelding"
+    )
     pid = _require_pid(attempt) if er_enk else None
     filer = await _filer_name(db, user)
     try:
@@ -2367,7 +2563,11 @@ async def submit_filing(
 
 @router.post(
     "/companies/{company_id}/skattemelding/innsendinger/{filing_id}/tilbakemelding",
-    openapi_extra=key_send("hente Skatteetatens svar på skattemeldingen", id_porten=True),
+    openapi_extra=key_send(
+        "hente Skatteetatens svar på skattemeldingen",
+        id_porten=True,
+        id_porten_purpose="skattemelding",
+    ),
 )
 async def fetch_feedback(
     filing_id: int,
@@ -2405,7 +2605,9 @@ async def fetch_feedback(
     if filing.status == SkattemeldingStatus.MOTTATT.value:
         return _filing_response(filing)
     client = _client()
-    _, government_token = await government_login_for(db, user, missing=_NO_LOGIN)
+    _, government_token = await government_login_for(
+        db, user, missing=_NO_LOGIN, purpose="skattemelding"
+    )
     try:
         altinn_token = (await exchange_id_porten_token(government_token)).value
         answer = await client.feedback(

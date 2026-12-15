@@ -911,6 +911,22 @@ account, party, VAT, and immutability invariants apply identically.
 - **Excel `.xlsx` + banner-row skipping** added to `saldobalanse`, `parter-csv`,
   and `produkter-csv`, plus `Bilag-240-2026.pdf` and date-split voucher matching
   in `bilag-zip`.
+- **Hardened `bilag-zip` voucher matching & EHF XML archiving (2026-12-14):**
+  Because `bilag_attachment` is append-only (bokføringsloven § 13), `_match_vouchers`
+  in `domain/skatt_ekstra/migrering.py` resolves structured voucher paths first
+  (Fiken's `bilag/<year>/<nr>-...`, `bilag/<year>/<nr>/...`, and Myntos dumps
+  `bilag/<year>/<tx_id>_...` — authoritative per year, never falling through when
+  a voucher is missing), never matches filenames inside non-voucher folders
+  (`lønnsslipp/`, `ehf/`, `innboks/`, `bank/`, `mva/`, `skatt/`, etc.), strips
+  full ISO and European calendar dates before filename matching, enforces strict
+  non-alphanumeric token boundaries (so `Invoice_NO2023-13325.pdf` cannot match
+  `2023-13`), requires explicit voucher context for `YYYY-MM`-shaped IDs (`01`–`12`),
+  and drops unlabeled number guessing (`_ANY_NUM_RE`). Files already stored in
+  `ImportedDocument` without a voucher link (e.g. from an earlier Fiken SAF-T
+  complete export) still attach onto their matched vouchers cleanly, while original
+  EHF/UBL XML documents (`Invoice`, `CreditNote`, `StandardBusinessDocument`,
+  `Reminder`, DTD-safe) are archived byte-for-byte in `ImportedDocument` instead
+  of being refused as unsupported.
 - **`POST /companies/{id}/saft/innlesing`** accepts optional `format` (`auto`,
   `saft`, `tripletex_csv`, `sie4`, `gbat10`, `journal_csv`, `journal_xlsx`) and
   `program` fields alongside up to 200 uploaded files.

@@ -12,20 +12,31 @@ and re-implementing the verifier in the test.
 """
 
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any, cast
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from myntos.api.v1 import auth as auth_endpoints
-from myntos.auth.oidc import OidcClient, OidcError, OidcProfile
+from myntos.auth.oidc import (
+    AppleIdentityVerifier,
+    OidcClient,
+    OidcError,
+    OidcProfile,
+    ProviderConfig,
+)
+from myntos.auth.oidc import client as oidc_client_mod
 from myntos.auth.oidc.providers import (
     GOOGLE_ISSUERS,
     microsoft_issuer,
     microsoft_profile,
     microsoft_well_known,
 )
+from myntos.core.clock import utc_now
+from myntos.domain.server_errors.recorder import RECORDER
 from tests.conftest import (
     PASSWORD,
     TEST_ORIGIN,
@@ -510,3 +521,257 @@ def test_microsoft_well_known_follows_the_tenant() -> None:
         "https://login.microsoftonline.com/common/v2.0/"
     )
     assert TENANT in microsoft_well_known(TENANT)
+
+
+# --- OIDC transport resilience & stale-cache fallback ------------------------------
+
+
+def _apple_test_config() -> ProviderConfig:
+    return ProviderConfig(
+        code="apple",
+        label="Apple",
+        scope="name email",
+        client_id="no.myntos.web",
+        client_secret="test-secret",
+        redirect_uri="https://api.myntos.no/api/v1/auth/apple/callback",
+        well_known_url="https://appleid.apple.com/.well-known/openid-configuration",
+        authorization_params={"response_mode": "form_post"},
+        send_pkce=False,
+    )
+
+
+_APPLE_DISCOVERY: dict[str, Any] = {
+    "issuer": "https://appleid.apple.com",
+    "authorization_endpoint": "https://appleid.apple.com/auth/authorize",
+    "token_endpoint": "https://appleid.apple.com/auth/token",
+    "jwks_uri": "https://appleid.apple.com/auth/keys",
+}
+
+
+async def test_oidc_discovery_retries_once_on_transient_connect_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A single CDN edge connect timeout retries cleanly without recording an ERROR."""
+    monkeypatch.setattr(oidc_client_mod, "_RETRY_BACKOFF_SECONDS", 0.0)
+    attempts = 0
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.ConnectTimeout("timed out", request=request)
+        return httpx.Response(200, json=_APPLE_DISCOVERY)
+
+    monkeypatch.setattr(
+        oidc_client_mod, "_http", lambda: httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+    )
+
+    RECORDER.take()
+    oidc = OidcClient(_apple_test_config())
+    url = await oidc.authorization_url(state="st-1", nonce="nn-1", code_challenge="cc-1")
+
+    assert attempts == 2
+    assert url.startswith("https://appleid.apple.com/auth/authorize?")
+    assert RECORDER.take() == []
+
+
+async def test_oidc_discovery_reuses_stale_cache_when_refresh_times_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Hourly metadata refresh failures fall back to cached metadata for up to 24 hours."""
+    monkeypatch.setattr(oidc_client_mod, "_RETRY_BACKOFF_SECONDS", 0.0)
+    calls = 0
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(200, json=_APPLE_DISCOVERY)
+        raise httpx.ConnectTimeout("timed out", request=request)
+
+    monkeypatch.setattr(
+        oidc_client_mod, "_http", lambda: httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+    )
+
+    oidc = OidcClient(_apple_test_config())
+    first = await oidc.authorization_url(state="st-1", nonce="nn-1", code_challenge="cc-1")
+    assert first.startswith("https://appleid.apple.com/auth/authorize?")
+
+    # Simulate TTL expiry (2 hours old, still inside the 24-hour stale fallback window).
+    oidc._metadata_fetched_at = utc_now() - timedelta(hours=2)
+    RECORDER.take()
+
+    second = await oidc.authorization_url(state="st-2", nonce="nn-2", code_challenge="cc-2")
+    assert second.startswith("https://appleid.apple.com/auth/authorize?")
+    assert calls == 3  # 1 initial + 2 failed refresh attempts
+    assert RECORDER.take() == []
+
+
+async def test_oidc_cold_cache_outage_raises_and_records_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real outages with no cached metadata still fail visibly and reach /drift/."""
+    monkeypatch.setattr(oidc_client_mod, "_RETRY_BACKOFF_SECONDS", 0.0)
+    calls = 0
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        raise httpx.ConnectTimeout("timed out", request=request)
+
+    monkeypatch.setattr(
+        oidc_client_mod, "_http", lambda: httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+    )
+
+    RECORDER.take()
+    oidc = OidcClient(_apple_test_config())
+    with pytest.raises(OidcError, match="could not reach apple"):
+        await oidc.authorization_url(state="st-1", nonce="nn-1", code_challenge="cc-1")
+
+    assert calls == 2
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert "fetch failed" in recorded[0].template
+
+
+async def test_oidc_jwks_stale_fallback_applies_only_to_routine_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Routine TTL refresh may reuse cached JWKS; forced key-rotation refresh must fail."""
+    monkeypatch.setattr(oidc_client_mod, "_RETRY_BACKOFF_SECONDS", 0.0)
+    jwks_doc: dict[str, Any] = {"keys": [{"kty": "RSA", "kid": "k1"}]}
+    fail_jwks = False
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/keys"):
+            if fail_jwks:
+                raise httpx.ConnectTimeout("timed out", request=request)
+            return httpx.Response(200, json=jwks_doc)
+        return httpx.Response(200, json=_APPLE_DISCOVERY)
+
+    monkeypatch.setattr(
+        oidc_client_mod, "_http", lambda: httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+    )
+
+    oidc = OidcClient(_apple_test_config())
+    assert await oidc._get_jwks() == jwks_doc
+
+    fail_jwks = True
+    oidc._jwks_fetched_at = utc_now() - timedelta(hours=2)
+    RECORDER.take()
+    assert await oidc._get_jwks(refresh=False) == jwks_doc
+    assert RECORDER.take() == []
+
+    # Forced refresh (unknown kid) must never hide a key-rotation fetch failure.
+    with pytest.raises(OidcError, match="could not reach apple"):
+        await oidc._get_jwks(refresh=True)
+    assert len(RECORDER.take()) == 1
+
+
+async def test_oidc_token_exchange_retries_connect_timeout_not_read_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /token retries once when TCP never connected, never after ReadTimeout."""
+    monkeypatch.setattr(oidc_client_mod, "_RETRY_BACKOFF_SECONDS", 0.0)
+    post_calls = 0
+
+    def _connect_then_reject(request: httpx.Request) -> httpx.Response:
+        nonlocal post_calls
+        if request.method == "GET":
+            return httpx.Response(200, json=_APPLE_DISCOVERY)
+        post_calls += 1
+        if post_calls == 1:
+            raise httpx.ConnectTimeout("connect timed out", request=request)
+        return httpx.Response(400, json={"error": "invalid_grant"})
+
+    monkeypatch.setattr(
+        oidc_client_mod,
+        "_http",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(_connect_then_reject)),
+    )
+    oidc = OidcClient(_apple_test_config())
+    with pytest.raises(OidcError, match="rejected the authorization code"):
+        await oidc.exchange_code(code="c1", code_verifier="v1", nonce="n1")
+    assert post_calls == 2
+
+    read_calls = 0
+
+    def _read_timeout(request: httpx.Request) -> httpx.Response:
+        nonlocal read_calls
+        if request.method == "GET":
+            return httpx.Response(200, json=_APPLE_DISCOVERY)
+        read_calls += 1
+        raise httpx.ReadTimeout("read timed out", request=request)
+
+    monkeypatch.setattr(
+        oidc_client_mod,
+        "_http",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(_read_timeout)),
+    )
+    with pytest.raises(OidcError, match="could not reach apple"):
+        await oidc.exchange_code(code="c2", code_verifier="v2", nonce="n2")
+    assert read_calls == 1
+
+
+async def test_apple_verifier_jwks_retries_and_falls_back_on_routine_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Native Sign in with Apple JWKS retries transient errors and honors stale fallback."""
+    monkeypatch.setattr(oidc_client_mod, "_RETRY_BACKOFF_SECONDS", 0.0)
+    jwks_doc: dict[str, Any] = {"keys": [{"kty": "RSA", "kid": "apple-1"}]}
+    calls = 0
+    always_fail = False
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if always_fail or calls == 1:
+            raise httpx.ConnectTimeout("timed out", request=request)
+        return httpx.Response(200, json=jwks_doc)
+
+    monkeypatch.setattr(
+        oidc_client_mod, "_http", lambda: httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+    )
+
+    RECORDER.take()
+    verifier = AppleIdentityVerifier(audience="no.myntos.app")
+    assert await verifier._get_jwks() == jwks_doc
+    assert calls == 2
+    assert RECORDER.take() == []
+
+    always_fail = True
+    verifier._jwks_fetched_at = utc_now() - timedelta(hours=2)
+    assert await verifier._get_jwks(refresh=False) == jwks_doc
+    assert RECORDER.take() == []
+
+    with pytest.raises(OidcError, match="could not reach Apple"):
+        await verifier._get_jwks(refresh=True)
+    assert len(RECORDER.take()) == 1
+
+
+async def test_oidc_warm_metadata_is_silent_in_error_recorder_on_startup_blip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup discovery prefetch warms the cache when healthy and warns only on blip."""
+    monkeypatch.setattr(oidc_client_mod, "_RETRY_BACKOFF_SECONDS", 0.0)
+
+    def _fail(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("timed out", request=request)
+
+    monkeypatch.setattr(
+        oidc_client_mod, "_http", lambda: httpx.AsyncClient(transport=httpx.MockTransport(_fail))
+    )
+    RECORDER.take()
+    oidc = OidcClient(_apple_test_config())
+    assert await oidc.warm_metadata() is False
+    assert RECORDER.take() == []
+
+    monkeypatch.setattr(
+        oidc_client_mod,
+        "_http",
+        lambda: httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=_APPLE_DISCOVERY))
+        ),
+    )
+    assert await oidc.warm_metadata() is True
+    assert oidc._metadata == _APPLE_DISCOVERY

@@ -319,15 +319,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
       </section>
 
-      {/* --- NAV Inntektsmelding -------------------------------------------- */}
+      {/* --- NAV Inntektsmelding og sykmelding ------------------------------ */}
       <section class="card" id="inntektsmelding">
         <div class="card-head">
           <div>
-            <h2 class="card-title">NAV Inntektsmelding (XML og PDF)</h2>
+            <h2 class="card-title">NAV Inntektsmelding og sykmelding</h2>
             <p class="card-hint">
-              Beregner månedsinntekt fra siste tre bokførte lønnskjøringer (folketrygdloven § 8-28)
-              og eksporterer XML til manuell opplasting i Altinn/NAV samt personvernsikker
-              sammendrags-PDF uten fødselsnummer.
+              Hent sykmeldinger og forespørsler direkte fra NAV, sammenlign mot A-inntekt og send
+              inntektsmelding digitalt. Manuell eksport av XML og PDF fungerer alltid som reserve.
             </p>
           </div>
           <div class="card-actions" id="im-header-actions" hidden>
@@ -335,6 +334,119 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               Ny inntektsmelding
             </button>
           </div>
+        </div>
+
+        {/* NAV-tilkobling statuslinje */}
+        <div class="nav-connect-bar" id="nav-status-bar" hidden>
+          <p class="nav-notice" id="nav-not-configured" hidden>
+            Direkte NAV-integrasjon er ikke aktivert i denne installasjonen. Manuell eksport av XML
+            og PDF fungerer som vanlig.
+          </p>
+          <div class="nav-ready-row" id="nav-ready-row" hidden>
+            <span class="nav-ready-label">NAV-tilkobling:</span>
+            <div class="nav-pill-list" id="nav-ready-pills"></div>
+          </div>
+          <p class="nav-notice" data-tone="warning" id="nav-missing-notice" hidden>
+            <span>
+              For å hente sykmeldinger og sende inntektsmelding direkte til NAV må selskapet
+              godkjenne NAV-tjenestene på Altinn-systembrukeren. Åpne «Avansert: endre tilganger
+              for systembruker» og velg NAV-tjenestene.
+            </span>{' '}
+            <a class="nav-notice-link" href="/organisasjon/#altinn">Oppdater Altinn-tilkobling</a>
+          </p>
+          <p class="nav-notice" id="nav-underenhet-notice" hidden>
+            <span>
+              Virksomhetsnummer (underenhet) er ikke satt ennå. NAV knytter forespørsler og
+              sykmeldinger til underenheten.
+            </span>{' '}
+            <a class="nav-notice-link" href="/lonn/#innstillinger">
+              Sett virksomhetsnummer (underenhet) under Lønn
+            </a>
+          </p>
+        </div>
+
+        {/* Sykmeldinger fra NAV */}
+        <div class="nav-sub" id="nav-sykmeldinger-section" hidden>
+          <div class="nav-sub-head">
+            <div>
+              <h3 class="nav-sub-title">
+                Sykmeldinger fra NAV
+                <span class="badge" data-tone="warning" id="nav-sykm-count" hidden></span>
+              </h3>
+              <p class="card-hint" id="nav-sykm-hint">
+                Digitale sykmeldinger fra NAV kan importeres direkte til fraværslisten og lastes ned
+                som PDF.
+              </p>
+            </div>
+            <div class="card-actions" id="nav-sykm-actions" hidden>
+              <button type="button" class="btn btn-soft btn-small" id="nav-sykm-sync-btn">
+                Hent sykmeldinger fra NAV
+              </button>
+            </div>
+          </div>
+
+          <p class="status" id="nav-sykm-status" role="status" hidden></p>
+
+          <div class="table-scroll" id="nav-sykm-table-wrap" hidden>
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Ansatt</th>
+                  <th>Periode</th>
+                  <th class="num">Grad</th>
+                  <th>Merknad</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="nav-sykm-body"></tbody>
+            </table>
+          </div>
+          <p class="muted nav-empty-note" id="nav-sykm-empty" hidden>
+            Ingen sykmeldinger hentet fra NAV ennå. Klikk «Hent sykmeldinger fra NAV» for å sjekke
+            etter nye sykmeldinger.
+          </p>
+        </div>
+
+        {/* Forespørsler om inntektsmelding fra NAV */}
+        <div class="nav-sub" id="nav-forespoersler-section" hidden>
+          <div class="nav-sub-head">
+            <div>
+              <h3 class="nav-sub-title">
+                Forespørsler om inntektsmelding fra NAV
+                <span class="badge" data-tone="warning" id="nav-foresp-count" hidden></span>
+              </h3>
+              <p class="card-hint" id="nav-foresp-hint">
+                Hent forespørsler fra NAV og opprett ferdig utfylte utkast med ett klikk.
+              </p>
+            </div>
+            <div class="card-actions" id="nav-foresp-actions" hidden>
+              <button type="button" class="btn btn-soft btn-small" id="nav-foresp-sync-btn">
+                Hent forespørsler fra NAV
+              </button>
+            </div>
+          </div>
+
+          <p class="status" id="nav-foresp-status" role="status" hidden></p>
+
+          <div class="table-scroll" id="nav-foresp-table-wrap" hidden>
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Ansatt</th>
+                  <th>Ytelse</th>
+                  <th>Periode / inntektsdato</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="nav-foresp-body"></tbody>
+            </table>
+          </div>
+          <p class="muted nav-empty-note" id="nav-foresp-empty" hidden>
+            Ingen forespørsler hentet fra NAV ennå. Klikk «Hent forespørsler fra NAV» for å sjekke
+            åpne forespørsler.
+          </p>
         </div>
 
         <form id="im-form" class="subform" novalidate hidden>
@@ -384,6 +496,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <span>Arbeidsgiver krever refusjon fra NAV (forskutterer lønn)</span>
             </label>
           </div>
+          <details class="im-advanced">
+            <summary>Avansert</summary>
+            <div class="form-grid im-advanced-grid">
+              <label class="field">
+                <span>Kontaktperson (valgfritt)</span>
+                <input type="text" id="im-contact-name" maxlength="120" />
+              </label>
+              <label class="field">
+                <span>Telefon til kontaktperson (valgfritt)</span>
+                <input
+                  type="tel"
+                  id="im-contact-phone"
+                  maxlength="32"
+                  placeholder="F.eks. 90000000"
+                />
+              </label>
+              <label class="field">
+                <span>NAV forespørsels-ID (valgfritt)</span>
+                <input
+                  type="text"
+                  id="im-nav-forespoersel-id"
+                  maxlength="64"
+                  placeholder="UUID fra NAV-forespørsel"
+                />
+              </label>
+            </div>
+          </details>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary btn-small" id="im-save-btn">
               Beregn og opprett utkast
@@ -393,15 +532,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <p class="status" id="im-form-status" role="status" hidden></p>
         </form>
 
-        <p class="status" id="im-list-status" role="status" hidden></p>
+        <div class="nav-sub nav-drafts-sub">
+          <h3 class="nav-sub-title">Utkast og innsendte inntektsmeldinger</h3>
+          <p class="status" id="im-list-status" role="status" hidden></p>
 
-        <div id="im-list" class="im-list" hidden></div>
-        <div class="empty-box empty-box-compact" id="im-empty" hidden>
-          <Mascot pose="bilag" width={92} />
-          <p>
-            Ingen utkast til NAV-inntektsmelding ennå. Klikk «Ny inntektsmelding» for å beregne
-            grunnlag fra bokførte lønnskjøringer.
-          </p>
+          <div id="im-list" class="im-list" hidden></div>
+          <div class="empty-box empty-box-compact" id="im-empty" hidden>
+            <Mascot pose="bilag" width={92} />
+            <p>
+              Ingen utkast til NAV-inntektsmelding ennå. Klikk «Ny inntektsmelding» for å beregne
+              grunnlag fra bokførte lønnskjøringer.
+            </p>
+          </div>
         </div>
       </section>
     </div>
@@ -502,9 +644,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .card {
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
-    padding: 1.25rem;
+    box-shadow: var(--shadow);
+    padding: 1.35rem 1.5rem;
     display: flex;
     flex-direction: column;
     gap: 0.9rem;
@@ -738,6 +881,187 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--fg);
     font-size: 0.84rem;
   }
+  .nav-connect-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  .nav-ready-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.65rem;
+    padding: 0.55rem 0.85rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    font-size: 0.86rem;
+  }
+  .nav-ready-label {
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .nav-pill-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .nav-notice {
+    margin: 0;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    font-size: 0.86rem;
+    color: var(--fg);
+    line-height: 1.5;
+  }
+  .nav-notice[data-tone='warning'] {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+  }
+  .nav-notice-link {
+    color: var(--accent);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .nav-sub {
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+  }
+  .nav-drafts-sub {
+    padding-top: 0.9rem;
+  }
+  .nav-sub-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.65rem 1rem;
+  }
+  .nav-sub-title {
+    margin: 0;
+    font-size: 0.98rem;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .nav-empty-note {
+    margin: 0;
+    font-size: 0.86rem;
+  }
+  .im-advanced,
+  .fravaer-page :global(.im-advanced) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.55rem 0.8rem;
+    background: var(--surface);
+  }
+  .im-advanced summary,
+  .fravaer-page :global(.im-advanced summary) {
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.86rem;
+    color: var(--fg);
+  }
+  .im-advanced-grid,
+  .fravaer-page :global(.im-advanced-grid) {
+    margin-top: 0.65rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr));
+    gap: 0.7rem;
+  }
+  .fravaer-page :global(.nav-emp-select) {
+    display: block;
+    margin-top: 0.3rem;
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.82rem;
+    max-width: 15rem;
+  }
+  .fravaer-page :global(.tabular) {
+    font-variant-numeric: tabular-nums;
+  }
+  .fravaer-page :global(.im-nav-error) {
+    margin: 0;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--danger-line);
+    border-radius: var(--radius-small);
+    background: var(--danger-bg);
+    color: var(--danger);
+    font-size: 0.85rem;
+    line-height: 1.45;
+  }
+  .fravaer-page :global(.im-ainntekt-box) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.7rem 0.85rem;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+  }
+  .fravaer-page :global(.im-ainntekt-box[data-diff='true']) {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+  }
+  .fravaer-page :global(.im-ainntekt-months) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .fravaer-page :global(.im-send-panel) {
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    padding: 0.9rem 1rem;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .fravaer-page :global(.im-send-panel h4) {
+    margin: 0;
+    font-size: 0.94rem;
+  }
+  .fravaer-page :global(.im-send-summary) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 1.25rem;
+    font-size: 0.86rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .fravaer-page :global(.im-send-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr));
+    gap: 0.7rem;
+  }
+  .fravaer-page :global(.im-send-field) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.84rem;
+  }
+  .fravaer-page :global(.im-send-field input),
+  .fravaer-page :global(.im-send-field select) {
+    padding: 0.45rem 0.58rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.88rem;
+  }
 </style>
 
 <script>
@@ -745,19 +1069,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     approveAbsence,
     createAbsence,
+    createDraftFromNavForespoersel,
     createInntektsmeldingDraft,
     createNavRefundFromAbsence,
     deleteAbsence,
     downloadInntektsmeldingPdf,
     downloadInntektsmeldingXml,
+    fetchNavAinntektComparison,
+    fetchNavSykmeldingPdf,
+    getNavStatus,
+    importNavSykmelding,
     listAbsences,
     listInntektsmeldingDrafts,
+    listNavForespoersler,
+    listNavSykmeldinger,
     listSickLeaveFollowups,
     listVacationBalances,
+    refreshInntektsmeldingNavStatus,
     rejectAbsence,
+    sendInntektsmeldingToNav,
+    syncNavForespoersler,
+    syncNavSykmeldinger,
     updateAbsence,
     updateInntektsmeldingDraft,
     upsertVacationEntitlement,
+    type AarsakInnsending,
     type AbsenceKind,
     type AbsenceListResponse,
     type AbsenceRecord,
@@ -765,6 +1101,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type InntektsmeldingListResponse,
     type InntektsmeldingStatus,
     type InntektsmeldingYtelse,
+    type NavAinntektComparison,
+    type NavEndringAarsakItem,
+    type NavForespoersel,
+    type NavForespoerselListResponse,
+    type NavIntegrationStatus,
+    type NavSykmelding,
+    type NavSykmeldingListResponse,
     type SickLeaveFollowupListResponse,
     type VacationBalance,
     type VacationBalanceListResponse,
@@ -776,17 +1119,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     ABSENCE_KIND_OPTIONS,
     INNTEKTSMELDING_STATUS_OPTIONS,
     INNTEKTSMELDING_YTELSE_OPTIONS,
+    NAV_ENDRING_AARSAK_OPTIONS,
     absenceKindLabel,
     absenceStatusMeta,
     canApproveOrReject,
     canCancelAbsence,
+    canCreateDraftFromForespoersel,
     canCreateNavRefund,
     canDeleteAbsence,
     formatDays,
     formatDaysUntilDue,
     formatPeriodSplit,
+    hasAnyNavInntektsmeldingReady,
+    hasNonZeroDecimalDifference,
     inntektsmeldingStatusMeta,
+    isManualDraftStatus,
+    isNavResourceReadyForYtelse,
     milestoneStatusMeta,
+    navApiFamilyLabel,
+    navForespoerselStatusMeta,
+    navReadyServiceLabels,
     normaliseDecimalInput,
     summarizeFravaerKpis,
     ytelseLabel,
@@ -806,6 +1158,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const imForm = el<HTMLFormElement>('#im-form');
   const imFormStatus = el<HTMLParagraphElement>('#im-form-status');
   const imListStatus = el<HTMLParagraphElement>('#im-list-status');
+  const navSykmStatus = el<HTMLParagraphElement>('#nav-sykm-status');
+  const navForespStatus = el<HTMLParagraphElement>('#nav-foresp-status');
 
   let company: Company;
   let employees: Employee[] = [];
@@ -813,6 +1167,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let absenceData: AbsenceListResponse;
   let followupData: SickLeaveFollowupListResponse;
   let inntektsmeldingData: InntektsmeldingListResponse;
+  let navStatus: NavIntegrationStatus | null = null;
+  let navForespoerslerData: NavForespoerselListResponse = {
+    company_id: 0,
+    open_count: 0,
+    items: [],
+  };
+  let navSykmeldingerData: NavSykmeldingListResponse = {
+    company_id: 0,
+    unimported_count: 0,
+    items: [],
+  };
+  const ainntektByDraftId = new Map<number, NavAinntektComparison>();
+  let openSendDraftId: number | null = null;
   let selectedYear = new Date().getFullYear();
 
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
@@ -947,6 +1314,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       followupData.overdue_milestone_count > 0 ? 'true' : 'false';
   }
 
+  function prefillImContactFields(): void {
+    const contactNameInput = el<HTMLInputElement>('#im-contact-name');
+    const contactPhoneInput = el<HTMLInputElement>('#im-contact-phone');
+    if (!contactNameInput.value.trim() && company?.name) {
+      contactNameInput.value = company.name;
+    }
+    if (!contactPhoneInput.value.trim() && company?.phone) {
+      contactPhoneInput.value = company.phone;
+    }
+  }
+
   function openInntektsmeldingForCase(employeeId: number, absenceId: number, firstDay: string): void {
     setStatus(imFormStatus, '');
     el<HTMLSelectElement>('#im-emp').value = String(employeeId);
@@ -956,6 +1334,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLInputElement>('#im-first-day').value = firstDay;
     el<HTMLInputElement>('#im-agp-start').value = '';
     el<HTMLInputElement>('#im-agp-end').value = '';
+    el<HTMLInputElement>('#im-nav-forespoersel-id').value = '';
+    prefillImContactFields();
     show(imForm, true);
     imForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
@@ -1334,6 +1714,657 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#abs-empty'), false);
   }
 
+  function buildUnmatchedEmployeeSelect(ariaLabel: string): HTMLSelectElement {
+    const sel = document.createElement('select');
+    sel.className = 'nav-emp-select';
+    sel.setAttribute('aria-label', ariaLabel);
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Velg ansatt …';
+    sel.append(placeholder);
+    for (const emp of employees) {
+      const opt = document.createElement('option');
+      opt.value = String(emp.id);
+      opt.textContent = emp.employee_number
+        ? `${emp.full_name} (#${emp.employee_number})`
+        : emp.full_name;
+      sel.append(opt);
+    }
+    return sel;
+  }
+
+  function renderNavStatus(): void {
+    const bar = el('#nav-status-bar');
+    if (navStatus === null) {
+      show(bar, false);
+      return;
+    }
+    show(bar, true);
+
+    if (!navStatus.maskinporten_configured) {
+      show(el('#nav-not-configured'), true);
+      show(el('#nav-ready-row'), false);
+      show(el('#nav-missing-notice'), false);
+      show(el('#nav-underenhet-notice'), false);
+      return;
+    }
+
+    show(el('#nav-not-configured'), false);
+
+    const readyLabels = navReadyServiceLabels(navStatus);
+    const pillsHost = el('#nav-ready-pills');
+    const pills: HTMLSpanElement[] = readyLabels.map((lbl) => makeBadge(lbl, 'positive'));
+    if (navStatus.environment === 'test') {
+      pills.push(makeBadge('NAV testmiljø', 'warning'));
+    }
+    pillsHost.replaceChildren(...pills);
+    show(el('#nav-ready-row'), readyLabels.length > 0);
+    const missingNotice = el('#nav-missing-notice');
+    missingNotice.dataset.tone = readyLabels.length === 0 ? 'warning' : 'neutral';
+    show(missingNotice, navStatus.missing_resources.length > 0);
+    show(el('#nav-underenhet-notice'), !navStatus.has_underenhet_configured);
+  }
+
+  async function safeRefreshAll(): Promise<void> {
+    try {
+      await refreshAll();
+    } catch {
+      // Do not overwrite a completed write's status message if the follow-up list reload fails.
+    }
+  }
+
+  async function safeRefreshAndScrollToDraft(draftId: number): Promise<void> {
+    await safeRefreshAll();
+    document.getElementById(`im-draft-${draftId}`)?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'center',
+    });
+  }
+
+  function renderNavSykmeldinger(): void {
+    const section = el('#nav-sykmeldinger-section');
+    const ready = Boolean(navStatus?.maskinporten_configured && navStatus.sykepenger_sykmelding_ready);
+    const items = navSykmeldingerData.items;
+    const shouldShow = ready || items.length > 0;
+    show(section, shouldShow);
+    if (!shouldShow) return;
+
+    const writable = mayWrite();
+    show(el('#nav-sykm-actions'), writable && ready);
+
+    const countBadge = el('#nav-sykm-count');
+    if (navSykmeldingerData.unimported_count > 0) {
+      countBadge.textContent = `${navSykmeldingerData.unimported_count} ikke importert`;
+      show(countBadge, true);
+    } else {
+      show(countBadge, false);
+    }
+
+    const hintEl = el('#nav-sykm-hint');
+    hintEl.textContent = navStatus?.last_sykmeldinger_sync_at
+      ? `Sist hentet fra NAV: ${isoDate(navStatus.last_sykmeldinger_sync_at)}. Digitale sykmeldinger kan importeres til fraværslisten og lastes ned som PDF.`
+      : 'Digitale sykmeldinger fra NAV kan importeres direkte til fraværslisten og lastes ned som PDF.';
+
+    const tbody = el('#nav-sykm-body');
+    if (items.length === 0) {
+      tbody.replaceChildren();
+      show(el('#nav-sykm-table-wrap'), false);
+      show(el('#nav-sykm-empty'), true);
+      return;
+    }
+
+    tbody.replaceChildren(
+      ...items.map((row: NavSykmelding) => {
+        const tr = document.createElement('tr');
+        const tdEmp = document.createElement('td');
+        let empSelect: HTMLSelectElement | null = null;
+
+        if (row.employee_id !== null && row.employee_name) {
+          const strong = document.createElement('strong');
+          strong.textContent = row.employee_name;
+          tdEmp.append(strong);
+          const fnrSub = document.createElement('span');
+          fnrSub.className = 'sub-note tabular';
+          fnrSub.textContent = row.fnr_masked;
+          tdEmp.append(fnrSub);
+        } else {
+          const unmatched = document.createElement('strong');
+          unmatched.textContent = `Ikke koblet (${row.fnr_masked})`;
+          tdEmp.append(unmatched);
+          if (row.employee_name) {
+            const navName = document.createElement('span');
+            navName.className = 'sub-note';
+            navName.textContent = row.employee_name;
+            tdEmp.append(navName);
+          }
+          if (writable && row.absence_record_id === null) {
+            if (employees.length > 0) {
+              empSelect = buildUnmatchedEmployeeSelect(`Velg ansatt for sykmelding #${row.id}`);
+              tdEmp.append(empSelect);
+            } else {
+              const noEmp = document.createElement('span');
+              noEmp.className = 'sub-note';
+              noEmp.textContent = 'Registrer ansatt under Lønn først.';
+              tdEmp.append(noEmp);
+            }
+          }
+        }
+
+        const tdPeriod = cell(`${isoDate(row.start_date)} – ${isoDate(row.end_date)}`, 'tabular');
+        const tdDegree = cell(`${row.degree_percent} %`, 'num');
+        const tdNote = cell(row.followup_note ?? '–');
+
+        const tdStatus = document.createElement('td');
+        tdStatus.append(
+          row.absence_record_id !== null
+            ? makeBadge('Importert', 'positive')
+            : makeBadge('Ny fra NAV', 'warning'),
+        );
+
+        const tdAct = document.createElement('td');
+        if (writable) {
+          const wrap = document.createElement('span');
+          wrap.className = 'table-actions';
+
+          if (row.absence_record_id === null) {
+            const importBtn = document.createElement('button');
+            importBtn.type = 'button';
+            importBtn.className = 'btn btn-primary btn-small';
+            importBtn.textContent = 'Importer til fravær';
+            importBtn.addEventListener('click', () => {
+              const chosenEmpId = empSelect ? Number(empSelect.value) : null;
+              if (row.employee_id === null && (!chosenEmpId || Number.isNaN(chosenEmpId))) {
+                setStatus(
+                  navSykmStatus,
+                  'Velg hvilken ansatt sykmeldingen gjelder før du importerer.',
+                );
+                return;
+              }
+              importBtn.disabled = true;
+              importBtn.textContent = 'Importerer …';
+              setStatus(navSykmStatus, '');
+              void importNavSykmelding(
+                company.id,
+                row.id,
+                chosenEmpId ? { employee_id: chosenEmpId } : {},
+              )
+                .then((res) => {
+                  setStatus(
+                    navSykmStatus,
+                    `Importerte sykmelding for ${res.absence.employee_name} til fraværslisten.`,
+                    'ok',
+                  );
+                  return safeRefreshAll();
+                })
+                .catch((err: unknown) => {
+                  setStatus(
+                    navSykmStatus,
+                    err instanceof ApiError
+                      ? err.message
+                      : 'Klarte ikke å importere sykmeldingen.',
+                  );
+                })
+                .finally(() => {
+                  importBtn.disabled = false;
+                  importBtn.textContent = 'Importer til fravær';
+                });
+            });
+            wrap.append(importBtn);
+          }
+
+          if (ready) {
+            const pdfBtn = document.createElement('button');
+            pdfBtn.type = 'button';
+            pdfBtn.className = 'btn btn-ghost btn-small';
+            pdfBtn.textContent = 'Last ned PDF';
+            pdfBtn.addEventListener('click', () => {
+              pdfBtn.disabled = true;
+              pdfBtn.textContent = 'Henter PDF …';
+              setStatus(navSykmStatus, '');
+              void fetchNavSykmeldingPdf(company.id, row.id)
+                .then((blob) => {
+                  triggerBlobDownload(blob, `sykmelding-${row.id}-${row.start_date}.pdf`);
+                })
+                .catch((err: unknown) => {
+                  setStatus(
+                    navSykmStatus,
+                    err instanceof ApiError
+                      ? err.message
+                      : 'Klarte ikke å laste ned sykmeldings-PDF.',
+                  );
+                })
+                .finally(() => {
+                  pdfBtn.disabled = false;
+                  pdfBtn.textContent = 'Last ned PDF';
+                });
+            });
+            wrap.append(pdfBtn);
+          }
+
+          tdAct.append(wrap);
+        }
+
+        tr.append(tdEmp, tdPeriod, tdDegree, tdNote, tdStatus, tdAct);
+        return tr;
+      }),
+    );
+
+    show(el('#nav-sykm-table-wrap'), true);
+    show(el('#nav-sykm-empty'), false);
+  }
+
+  function renderNavForespoersler(): void {
+    const section = el('#nav-forespoersler-section');
+    const ready = hasAnyNavInntektsmeldingReady(navStatus);
+    const items = navForespoerslerData.items;
+    const shouldShow = ready || items.length > 0;
+    show(section, shouldShow);
+    if (!shouldShow) return;
+
+    const writable = mayWrite();
+    show(el('#nav-foresp-actions'), writable && ready);
+
+    const countBadge = el('#nav-foresp-count');
+    if (navForespoerslerData.open_count > 0) {
+      countBadge.textContent = `${navForespoerslerData.open_count} åpne`;
+      show(countBadge, true);
+    } else {
+      show(countBadge, false);
+    }
+
+    const hintEl = el('#nav-foresp-hint');
+    hintEl.textContent = navStatus?.last_forespoersler_sync_at
+      ? `Sist hentet fra NAV: ${isoDate(navStatus.last_forespoersler_sync_at)}. Opprett ferdig utfylte utkast med ett klikk.`
+      : 'Hent forespørsler fra NAV og opprett ferdig utfylte utkast med ett klikk.';
+
+    const tbody = el('#nav-foresp-body');
+    if (items.length === 0) {
+      tbody.replaceChildren();
+      show(el('#nav-foresp-table-wrap'), false);
+      show(el('#nav-foresp-empty'), true);
+      return;
+    }
+
+    const existingDrafts = inntektsmeldingData?.items ?? [];
+
+    tbody.replaceChildren(
+      ...items.map((row: NavForespoersel) => {
+        const tr = document.createElement('tr');
+        const tdEmp = document.createElement('td');
+        const canDraft = canCreateDraftFromForespoersel(row, existingDrafts);
+        let empSelect: HTMLSelectElement | null = null;
+
+        if (row.employee_id !== null && row.employee_name) {
+          const strong = document.createElement('strong');
+          strong.textContent = row.employee_name;
+          tdEmp.append(strong);
+          const fnrSub = document.createElement('span');
+          fnrSub.className = 'sub-note tabular';
+          fnrSub.textContent = row.fnr_masked;
+          tdEmp.append(fnrSub);
+        } else {
+          const unmatched = document.createElement('strong');
+          unmatched.textContent = `Ikke koblet (${row.fnr_masked})`;
+          tdEmp.append(unmatched);
+          if (writable && canDraft) {
+            if (employees.length > 0) {
+              empSelect = buildUnmatchedEmployeeSelect(`Velg ansatt for forespørsel #${row.id}`);
+              tdEmp.append(empSelect);
+            } else {
+              const noEmp = document.createElement('span');
+              noEmp.className = 'sub-note';
+              noEmp.textContent = 'Registrer ansatt under Lønn først.';
+              tdEmp.append(noEmp);
+            }
+          }
+        }
+
+        const tdYtelse = document.createElement('td');
+        tdYtelse.textContent = ytelseLabel(row.ytelse);
+        const famNote = document.createElement('span');
+        famNote.className = 'sub-note';
+        famNote.textContent = navApiFamilyLabel(row.api_family);
+        tdYtelse.append(famNote);
+
+        const tdPeriod = document.createElement('td');
+        tdPeriod.className = 'tabular';
+        const firstPeriod = row.periods[0];
+        if (firstPeriod?.fom && firstPeriod?.tom) {
+          tdPeriod.textContent = `${isoDate(firstPeriod.fom)} – ${isoDate(firstPeriod.tom)}`;
+        } else if (row.first_absence_day) {
+          tdPeriod.textContent = isoDate(row.first_absence_day);
+        } else if (row.inntektsdato) {
+          tdPeriod.textContent = isoDate(row.inntektsdato);
+        } else {
+          tdPeriod.textContent = '–';
+        }
+        if (row.inntektsdato) {
+          const innSub = document.createElement('span');
+          innSub.className = 'sub-note';
+          innSub.textContent = `Inntektsdato ${isoDate(row.inntektsdato)}`;
+          tdPeriod.append(innSub);
+        }
+
+        const tdStatus = document.createElement('td');
+        const stMeta = navForespoerselStatusMeta(row.status);
+        tdStatus.append(makeBadge(stMeta.label, stMeta.tone));
+
+        const tdAct = document.createElement('td');
+        const wrap = document.createElement('span');
+        wrap.className = 'table-actions';
+
+        if (!canDraft && row.draft_id !== null) {
+          wrap.append(makeBadge('Utkast opprettet', 'positive'));
+        } else if (writable && canDraft) {
+          const draftBtn = document.createElement('button');
+          draftBtn.type = 'button';
+          draftBtn.className = 'btn btn-primary btn-small';
+          draftBtn.textContent = 'Opprett utkast';
+          draftBtn.addEventListener('click', () => {
+            const chosenEmpId = empSelect ? Number(empSelect.value) : null;
+            if (row.employee_id === null && (!chosenEmpId || Number.isNaN(chosenEmpId))) {
+              setStatus(
+                navForespStatus,
+                'Velg hvilken ansatt forespørselen gjelder før du oppretter utkast.',
+              );
+              return;
+            }
+            draftBtn.disabled = true;
+            draftBtn.textContent = 'Oppretter utkast …';
+            setStatus(navForespStatus, '');
+            void createDraftFromNavForespoersel(company.id, row.id, {
+              employee_id: chosenEmpId ?? undefined,
+              contact_name: company.name || undefined,
+              contact_phone: company.phone || undefined,
+            })
+              .then((created) => {
+                setStatus(
+                  navForespStatus,
+                  `Opprettet utkast #${created.id} fra NAV-forespørsel (${kroner(created.effective_monthly_income)}/mnd).`,
+                  'ok',
+                );
+                return safeRefreshAndScrollToDraft(created.id);
+              })
+              .catch((err: unknown) => {
+                setStatus(
+                  navForespStatus,
+                  err instanceof ApiError
+                    ? err.message
+                    : 'Klarte ikke å opprette utkast fra NAV-forespørsel.',
+                );
+              })
+              .finally(() => {
+                draftBtn.disabled = false;
+                draftBtn.textContent = 'Opprett utkast';
+              });
+          });
+          wrap.append(draftBtn);
+        }
+
+        tdAct.append(wrap);
+        tr.append(tdEmp, tdYtelse, tdPeriod, tdStatus, tdAct);
+        return tr;
+      }),
+    );
+
+    show(el('#nav-foresp-table-wrap'), true);
+    show(el('#nav-foresp-empty'), false);
+  }
+
+  function buildAinntektBox(cmp: NavAinntektComparison): HTMLDivElement {
+    const box = document.createElement('div');
+    box.className = 'im-ainntekt-box';
+    const hasDiff = hasNonZeroDecimalDifference(cmp.difference);
+    box.dataset.diff = hasDiff ? 'true' : 'false';
+
+    const title = document.createElement('strong');
+    title.textContent =
+      cmp.gjennomsnitt_av_maaneder !== null
+        ? `NAV A-inntekt (3-måneders snitt): ${kroner(cmp.gjennomsnitt_av_maaneder)}`
+        : 'NAV A-inntekt (3-måneders grunnlag)';
+    box.append(title);
+
+    const monthEntries = Object.entries(cmp.inntekt_per_maaned).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
+    if (monthEntries.length > 0) {
+      const monthsRow = document.createElement('div');
+      monthsRow.className = 'im-ainntekt-months';
+      for (const [ym, amount] of monthEntries) {
+        const sp = document.createElement('span');
+        sp.textContent = `${ym}: ${amount !== null ? kroner(amount) : '–'}`;
+        monthsRow.append(sp);
+      }
+      box.append(monthsRow);
+    }
+
+    const diffLine = document.createElement('span');
+    diffLine.className = 'tabular';
+    diffLine.textContent =
+      cmp.difference !== null
+        ? hasDiff
+          ? `Avvik mot Myntos-grunnlag (${kroner(cmp.effective_monthly_income)}): ${kroner(cmp.difference)}. Du kan velge årsak til avvik før innsending.`
+          : `Stemmer med Myntos-grunnlaget (${kroner(cmp.effective_monthly_income)}, 0,00 kr avvik).`
+        : `Myntos-grunnlag: ${kroner(cmp.effective_monthly_income)}.`;
+    box.append(diffLine);
+
+    return box;
+  }
+
+  function buildNavSendPanel(
+    draft: InntektsmeldingDraft,
+    cmp: NavAinntektComparison | undefined,
+    onClose: () => void,
+  ): HTMLFormElement {
+    const panel = document.createElement('form');
+    panel.className = 'im-send-panel';
+    panel.noValidate = true;
+
+    const heading = document.createElement('h4');
+    heading.textContent = 'Kontroller før innsending til NAV';
+
+    const summary = document.createElement('div');
+    summary.className = 'im-send-summary';
+    const sEmp = document.createElement('span');
+    sEmp.textContent = `Ansatt: ${draft.employee_name}`;
+    const sInc = document.createElement('span');
+    sInc.textContent = `Månedsinntekt: ${kroner(draft.effective_monthly_income)}`;
+    const sRef = document.createElement('span');
+    sRef.textContent = draft.employer_requests_refund
+      ? `Refusjon: ${kroner(draft.refund_amount_monthly)}/mnd`
+      : 'Ingen refusjon (NAV utbetaler direkte)';
+    summary.append(sEmp, sInc, sRef);
+    if (draft.nav_ainntekt_avg !== null) {
+      const sAi = document.createElement('span');
+      sAi.textContent = `NAV A-inntekt: ${kroner(draft.nav_ainntekt_avg)}`;
+      summary.append(sAi);
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'im-send-grid';
+
+    const nameField = document.createElement('label');
+    nameField.className = 'im-send-field';
+    const nameLbl = document.createElement('span');
+    nameLbl.textContent = 'Kontaktperson';
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.maxLength = 120;
+    nameInput.value = draft.contact_name ?? company.name ?? '';
+    nameField.append(nameLbl, nameInput);
+
+    const phoneField = document.createElement('label');
+    phoneField.className = 'im-send-field';
+    const phoneLbl = document.createElement('span');
+    phoneLbl.textContent = 'Telefon til kontaktperson';
+    const phoneInput = document.createElement('input');
+    phoneInput.type = 'tel';
+    phoneInput.maxLength = 32;
+    phoneInput.placeholder = 'F.eks. 90000000';
+    phoneInput.value = draft.contact_phone ?? company.phone ?? '';
+    phoneInput.required = true;
+    phoneField.append(phoneLbl, phoneInput);
+
+    const causeField = document.createElement('label');
+    causeField.className = 'im-send-field';
+    const causeLbl = document.createElement('span');
+    causeLbl.textContent = 'Type innsending';
+    const causeSel = document.createElement('select');
+    const nyOpt = document.createElement('option');
+    nyOpt.value = 'Ny';
+    nyOpt.textContent = 'Ny inntektsmelding';
+    const endrOpt = document.createElement('option');
+    endrOpt.value = 'Endring';
+    endrOpt.textContent = 'Endringsmelding';
+    causeSel.append(nyOpt, endrOpt);
+    const alreadySubmitted = draft.status === 'sendt_nav' || draft.status === 'godkjent_nav';
+    causeSel.value = alreadySubmitted ? 'Endring' : draft.aarsak_innsending || 'Ny';
+    causeField.append(causeLbl, causeSel);
+
+    grid.append(nameField, phoneField, causeField);
+
+    // Collapsed <details> for optional income-deviation reason (endringAarsaker)
+    const advDetails = document.createElement('details');
+    advDetails.className = 'im-advanced';
+    const hasDiff = hasNonZeroDecimalDifference(cmp?.difference);
+    if (hasDiff || draft.endring_aarsaker.length > 0) {
+      advDetails.open = true;
+    }
+    const advSum = document.createElement('summary');
+    advSum.textContent = 'Avansert: årsak til avvik fra A-inntekt';
+
+    const advGrid = document.createElement('div');
+    advGrid.className = 'im-advanced-grid';
+
+    const reasonField = document.createElement('label');
+    reasonField.className = 'im-send-field';
+    const reasonLbl = document.createElement('span');
+    reasonLbl.textContent = 'Årsak til endret inntekt (valgfritt)';
+    const reasonSel = document.createElement('select');
+    const noneReason = document.createElement('option');
+    noneReason.value = '';
+    noneReason.textContent = 'Ingen valgt';
+    reasonSel.append(noneReason);
+    for (const opt of NAV_ENDRING_AARSAK_OPTIONS) {
+      const o = document.createElement('option');
+      o.value = opt.code;
+      o.textContent = opt.label;
+      reasonSel.append(o);
+    }
+    const existingReason = draft.endring_aarsaker[0];
+    if (existingReason?.aarsak) {
+      reasonSel.value = existingReason.aarsak;
+    }
+    reasonField.append(reasonLbl, reasonSel);
+
+    const gjelderField = document.createElement('label');
+    gjelderField.className = 'im-send-field';
+    const gjelderLbl = document.createElement('span');
+    gjelderLbl.textContent = 'Gjelder fra (valgfritt)';
+    const gjelderInput = document.createElement('input');
+    gjelderInput.type = 'date';
+    gjelderInput.value = existingReason?.gjelder_fra ?? '';
+    gjelderField.append(gjelderLbl, gjelderInput);
+
+    const fomField = document.createElement('label');
+    fomField.className = 'im-send-field';
+    const fomLbl = document.createElement('span');
+    fomLbl.textContent = 'Periode fra (valgfritt)';
+    const fomInput = document.createElement('input');
+    fomInput.type = 'date';
+    fomInput.value = existingReason?.fom ?? '';
+    fomField.append(fomLbl, fomInput);
+
+    const tomField = document.createElement('label');
+    tomField.className = 'im-send-field';
+    const tomLbl = document.createElement('span');
+    tomLbl.textContent = 'Periode til (valgfritt)';
+    const tomInput = document.createElement('input');
+    tomInput.type = 'date';
+    tomInput.value = existingReason?.tom ?? '';
+    tomField.append(tomLbl, tomInput);
+
+    advGrid.append(reasonField, gjelderField, fomField, tomField);
+    advDetails.append(advSum, advGrid);
+
+    const panelStatus = document.createElement('p');
+    panelStatus.className = 'status';
+    panelStatus.setAttribute('role', 'status');
+    panelStatus.hidden = true;
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'form-actions';
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'submit';
+    confirmBtn.className = 'btn btn-primary btn-small';
+    confirmBtn.textContent = 'Bekreft og send til NAV';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', onClose);
+
+    btnRow.append(confirmBtn, cancelBtn);
+
+    panel.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const phone = phoneInput.value.trim();
+      if (!phone) {
+        setStatus(panelStatus, 'Oppgi telefonnummer til kontaktperson før innsending til NAV.');
+        return;
+      }
+
+      const endringAarsaker: NavEndringAarsakItem[] | undefined = reasonSel.value
+        ? [
+            {
+              aarsak: reasonSel.value,
+              gjelder_fra: gjelderInput.value || undefined,
+              fom: fomInput.value || undefined,
+              tom: tomInput.value || undefined,
+            },
+          ]
+        : undefined;
+
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'Sender til NAV …';
+      setStatus(panelStatus, '');
+
+      void sendInntektsmeldingToNav(company.id, draft.id, {
+        contact_name: nameInput.value.trim() || undefined,
+        contact_phone: phone,
+        aarsak_innsending: causeSel.value as AarsakInnsending,
+        endring_aarsaker: endringAarsaker,
+      })
+        .then((updated) => {
+          openSendDraftId = null;
+          const stLabel = inntektsmeldingStatusMeta(updated.status).label;
+          setStatus(
+            imListStatus,
+            `Inntektsmelding #${updated.id} ble sendt til NAV (${stLabel}).`,
+            updated.status === 'avvist_nav' ? undefined : 'ok',
+          );
+          return safeRefreshAll();
+        })
+        .catch((err: unknown) => {
+          setStatus(
+            panelStatus,
+            err instanceof ApiError
+              ? err.message
+              : 'Klarte ikke å sende inntektsmelding til NAV.',
+          );
+        })
+        .finally(() => {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = 'Bekreft og send til NAV';
+        });
+    });
+
+    panel.append(heading, summary, grid, advDetails, btnRow, panelStatus);
+    return panel;
+  }
+
   function renderInntektsmeldinger(): void {
     const host = el<HTMLDivElement>('#im-list');
     const writable = mayWrite();
@@ -1350,24 +2381,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ...inntektsmeldingData.items.map((draft: InntektsmeldingDraft) => {
         const card = document.createElement('article');
         card.className = 'im-card';
+        card.id = `im-draft-${draft.id}`;
 
         const head = document.createElement('div');
         head.className = 'im-head';
         const title = document.createElement('strong');
         title.textContent = `#${draft.id} · ${draft.employee_name} · ${ytelseLabel(draft.ytelse)}`;
+        const headBadges = document.createElement('div');
+        headBadges.className = 'table-actions';
         const sm = inntektsmeldingStatusMeta(draft.status);
-        head.append(title, makeBadge(sm.label, sm.tone));
+        headBadges.append(makeBadge(sm.label, sm.tone));
+        if (draft.aarsak_innsending === 'Endring') {
+          headBadges.append(makeBadge('Endringsmelding', 'neutral'));
+        }
+        head.append(title, headBadges);
 
         const meta = document.createElement('p');
-        meta.className = 'im-meta';
+        meta.className = 'im-meta tabular';
         const agpText =
           draft.employer_period_start && draft.employer_period_end
             ? ` · Arbeidsgiverperiode ${isoDate(draft.employer_period_start)} – ${isoDate(draft.employer_period_end)}`
             : '';
-        meta.textContent = `Første fraværsdag ${isoDate(draft.first_absence_day)}${agpText}`;
+        const submittedText = draft.submitted_to_nav_at
+          ? ` · Sendt til NAV ${isoDate(draft.submitted_to_nav_at)}`
+          : '';
+        meta.textContent = `Første fraværsdag ${isoDate(draft.first_absence_day)}${agpText}${submittedText}`;
 
         const metrics = document.createElement('div');
-        metrics.className = 'im-metrics';
+        metrics.className = 'im-metrics tabular';
         const m1 = document.createElement('span');
         m1.textContent = `Innrapportert månedsinntekt: ${kroner(draft.effective_monthly_income)}`;
         const m2 = document.createElement('span');
@@ -1379,13 +2420,111 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const m4 = document.createElement('span');
         m4.textContent = `6G-tak: ${kroner(draft.monthly_6g_cap)}/mnd`;
         metrics.append(m1, m2, m3, m4);
+        if (draft.nav_ainntekt_avg !== null) {
+          const m5 = document.createElement('span');
+          m5.textContent = `NAV A-inntekt (3 mnd): ${kroner(draft.nav_ainntekt_avg)}`;
+          metrics.append(m5);
+        }
 
         const basis = document.createElement('p');
         basis.className = 'im-meta';
         basis.textContent = draft.income_basis_note ?? '';
 
+        const navReadyForDraft = isNavResourceReadyForYtelse(navStatus, draft.ytelse);
+        const cmp = ainntektByDraftId.get(draft.id);
+
         const actions = document.createElement('div');
         actions.className = 'im-actions';
+
+        let sendPanel: HTMLFormElement | null = null;
+
+        if (writable && draft.nav_forespoersel_id && navReadyForDraft) {
+          const sendToggleBtn = document.createElement('button');
+          sendToggleBtn.type = 'button';
+          sendToggleBtn.className = 'btn btn-primary btn-small';
+          const isAmendment = draft.status === 'sendt_nav' || draft.status === 'godkjent_nav';
+          sendToggleBtn.textContent = isAmendment ? 'Send endring til NAV' : 'Send til NAV';
+
+          sendPanel = buildNavSendPanel(draft, cmp, () => {
+            openSendDraftId = null;
+            if (sendPanel) show(sendPanel, false);
+          });
+          show(sendPanel, openSendDraftId === draft.id);
+
+          sendToggleBtn.addEventListener('click', () => {
+            openSendDraftId = openSendDraftId === draft.id ? null : draft.id;
+            renderInntektsmeldinger();
+          });
+          actions.append(sendToggleBtn);
+
+          const ainntektBtn = document.createElement('button');
+          ainntektBtn.type = 'button';
+          ainntektBtn.className = 'btn btn-ghost btn-small';
+          ainntektBtn.textContent = 'Sammenlign med A-inntekt';
+          ainntektBtn.addEventListener('click', () => {
+            ainntektBtn.disabled = true;
+            ainntektBtn.textContent = 'Henter A-inntekt …';
+            setStatus(imListStatus, '');
+            void fetchNavAinntektComparison(company.id, draft.id)
+              .then((res) => {
+                ainntektByDraftId.set(draft.id, res);
+                setStatus(
+                  imListStatus,
+                  `Hentet A-inntekt-grunnlag fra NAV for inntektsmelding #${draft.id}.`,
+                  'ok',
+                );
+                return safeRefreshAll();
+              })
+              .catch((err: unknown) => {
+                setStatus(
+                  imListStatus,
+                  err instanceof ApiError
+                    ? err.message
+                    : 'Klarte ikke å hente A-inntekt fra NAV.',
+                );
+              })
+              .finally(() => {
+                ainntektBtn.disabled = false;
+                ainntektBtn.textContent = 'Sammenlign med A-inntekt';
+              });
+          });
+          actions.append(ainntektBtn);
+        }
+
+        if (writable && draft.nav_innsending_id && navReadyForDraft) {
+          const pollBtn = document.createElement('button');
+          pollBtn.type = 'button';
+          pollBtn.className = 'btn btn-soft btn-small';
+          pollBtn.textContent = 'Oppdater status';
+          pollBtn.addEventListener('click', () => {
+            pollBtn.disabled = true;
+            pollBtn.textContent = 'Oppdaterer status …';
+            setStatus(imListStatus, '');
+            void refreshInntektsmeldingNavStatus(company.id, draft.id)
+              .then((updated) => {
+                const stLabel = inntektsmeldingStatusMeta(updated.status).label;
+                setStatus(
+                  imListStatus,
+                  `NAV-status for inntektsmelding #${updated.id}: ${stLabel}.`,
+                  updated.status === 'avvist_nav' ? undefined : 'ok',
+                );
+                return safeRefreshAll();
+              })
+              .catch((err: unknown) => {
+                setStatus(
+                  imListStatus,
+                  err instanceof ApiError
+                    ? err.message
+                    : 'Klarte ikke å oppdatere status fra NAV.',
+                );
+              })
+              .finally(() => {
+                pollBtn.disabled = false;
+                pollBtn.textContent = 'Oppdater status';
+              });
+          });
+          actions.append(pollBtn);
+        }
 
         const xmlBtn = document.createElement('button');
         xmlBtn.type = 'button';
@@ -1439,7 +2578,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         actions.append(xmlBtn, pdfBtn);
 
-        if (writable) {
+        if (writable && isManualDraftStatus(draft.status)) {
           const statusSel = document.createElement('select');
           statusSel.className = 'im-status-select';
           statusSel.setAttribute('aria-label', `Status for inntektsmelding #${draft.id}`);
@@ -1480,7 +2619,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         card.append(head, meta, metrics);
         if (draft.income_basis_note) card.append(basis);
+
+        if (draft.status === 'avvist_nav' || draft.nav_error_message) {
+          const errBox = document.createElement('p');
+          errBox.className = 'im-nav-error';
+          if (draft.nav_error_message && draft.nav_error_code) {
+            errBox.textContent = `Tilbakemelding fra NAV (${draft.nav_error_code}): ${draft.nav_error_message}`;
+          } else if (draft.nav_error_message) {
+            errBox.textContent = `Tilbakemelding fra NAV: ${draft.nav_error_message}`;
+          } else if (draft.nav_error_code) {
+            errBox.textContent = `NAV avviste inntektsmeldingen (${draft.nav_error_code}). Kontroller opplysningene og send på nytt.`;
+          } else {
+            errBox.textContent =
+              'NAV avviste inntektsmeldingen. Kontroller opplysningene og send på nytt.';
+          }
+          card.append(errBox);
+        }
+
+        if (cmp) {
+          card.append(buildAinntektBox(cmp));
+        }
+
+        if (writable && navReadyForDraft && !draft.nav_forespoersel_id) {
+          const linkHint = document.createElement('p');
+          linkHint.className = 'im-meta';
+          linkHint.textContent =
+            'Koble utkastet til en NAV-forespørsel for å sende direkte til NAV, eller last ned XML og PDF manuelt.';
+          card.append(linkHint);
+        }
+
         card.append(actions);
+        if (sendPanel) card.append(sendPanel);
         return card;
       }),
     );
@@ -1509,7 +2678,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const kind = el<HTMLSelectElement>('#filter-kind').value;
     const statusVal = el<HTMLSelectElement>('#filter-status').value;
 
-    const [emps, vac, abs, fu, im] = await Promise.all([
+    const [emps, vac, abs, fu, im, nStat, nForesp, nSykm] = await Promise.all([
       listEmployees(company.id, false),
       listVacationBalances(company.id, selectedYear),
       listAbsences(company.id, {
@@ -1519,6 +2688,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }),
       listSickLeaveFollowups(company.id, asOf),
       listInntektsmeldingDrafts(company.id),
+      getNavStatus(company.id),
+      listNavForespoersler(company.id),
+      listNavSykmeldinger(company.id),
     ]);
 
     employees = emps;
@@ -1526,6 +2698,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     absenceData = abs;
     followupData = fu;
     inntektsmeldingData = im;
+    navStatus = nStat;
+    navForespoerslerData = nForesp;
+    navSykmeldingerData = nSykm;
 
     populateEmployeeSelects();
     populateAbsenceLinkSelect();
@@ -1533,6 +2708,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderFollowups();
     renderVacationBalances();
     renderAbsences();
+    renderNavStatus();
+    renderNavSykmeldinger();
+    renderNavForespoersler();
     renderInntektsmeldinger();
   }
 
@@ -1583,7 +2761,60 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#toggle-im-form').addEventListener('click', () => {
     setStatus(imFormStatus, '');
     populateAbsenceLinkSelect();
+    prefillImContactFields();
     show(imForm, imForm.hidden);
+  });
+
+  el('#nav-sykm-sync-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#nav-sykm-sync-btn');
+    btn.disabled = true;
+    btn.textContent = 'Henter fra NAV …';
+    setStatus(navSykmStatus, '');
+    void syncNavSykmeldinger(company.id, {})
+      .then((res) => {
+        setStatus(
+          navSykmStatus,
+          `Hentet ${res.fetched_count} sykmeldinger fra NAV (${res.created_count} nye, ${res.updated_count} oppdatert).`,
+          'ok',
+        );
+        return safeRefreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          navSykmStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å hente sykmeldinger fra NAV.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+        btn.textContent = 'Hent sykmeldinger fra NAV';
+      });
+  });
+
+  el('#nav-foresp-sync-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#nav-foresp-sync-btn');
+    btn.disabled = true;
+    btn.textContent = 'Henter fra NAV …';
+    setStatus(navForespStatus, '');
+    void syncNavForespoersler(company.id, {})
+      .then((res) => {
+        setStatus(
+          navForespStatus,
+          `Hentet ${res.fetched_count} forespørsler fra NAV (${res.created_count} nye, ${res.updated_count} oppdatert).`,
+          'ok',
+        );
+        return safeRefreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          navForespStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å hente forespørsler fra NAV.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+        btn.textContent = 'Hent forespørsler fra NAV';
+      });
   });
   el('#im-cancel-btn').addEventListener('click', () => show(imForm, false));
   el('#im-emp').addEventListener('change', populateAbsenceLinkSelect);
@@ -1725,6 +2956,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const btn = el<HTMLButtonElement>('#im-save-btn');
     btn.disabled = true;
     setStatus(imFormStatus, '');
+    const contactName = el<HTMLInputElement>('#im-contact-name').value.trim() || null;
+    const contactPhone = el<HTMLInputElement>('#im-contact-phone').value.trim() || null;
+    const navForespId = el<HTMLInputElement>('#im-nav-forespoersel-id').value.trim() || null;
     void createInntektsmeldingDraft(company.id, {
       employee_id: Number(empRaw),
       absence_record_id: absLinkRaw ? Number(absLinkRaw) : null,
@@ -1739,11 +2973,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       refund_amount_monthly: normaliseDecimalInput(el<HTMLInputElement>('#im-refund-amt').value),
       naturalytelser_dropped_monthly:
         normaliseDecimalInput(el<HTMLInputElement>('#im-nat-dropped').value) ?? '0.00',
+      contact_name: contactName,
+      contact_phone: contactPhone,
+      nav_forespoersel_id: navForespId,
     })
       .then((created) => {
         el<HTMLInputElement>('#im-override-income').value = '';
         el<HTMLInputElement>('#im-refund-amt').value = '';
         el<HTMLInputElement>('#im-nat-dropped').value = '0,00';
+        el<HTMLInputElement>('#im-nav-forespoersel-id').value = '';
         show(imForm, false);
         setStatus(
           imListStatus,

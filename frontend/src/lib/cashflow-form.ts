@@ -10,23 +10,87 @@ import type { CashFlowEntry, CashFlowType, Direction, InvoiceSuggestion } from '
 import { kroner } from './format';
 
 /**
+ * The active direction represented by the form page right now.
+ *
+ * The form headline reads «Registrer en inntekt» when `inn` is active and
+ * «Registrer en utgift» otherwise, so every AI autofill request sends this
+ * active side as `retning`. That guarantees the model can never silently flip
+ * the page from utgift to inntekt (or vice versa) without showing the human
+ * confirmation prompt first.
+ */
+export function activeFormDirection(direction: Direction | null): Direction {
+  return direction ?? 'ut';
+}
+
+/**
+ * The form card's heading above the upload box.
+ *
+ * Mirrors the direction so arriving via «Registrer inntekt» (`?retning=inn`)
+ * or selecting «Penger inn» reads «Registrer en inntekt», while «Penger ut»
+ * and the default read «Registrer en utgift». While editing an existing
+ * voucher, the heading always names that voucher.
+ */
+export function formTitleLabel(
+  direction: Direction | null,
+  editingVoucherNo: string | null = null,
+): string {
+  if (editingVoucherNo !== null) return `Rediger bilag ${editingVoucherNo}`;
+  return direction === 'inn' ? 'Registrer en inntekt' : 'Registrer en utgift';
+}
+
+/**
+ * The description textarea's placeholder, matching the form heading's direction.
+ */
+export function descriptionPlaceholder(direction: Direction | null): string {
+  return direction === 'inn' ? 'Hva gjaldt inntekten?' : 'Hva gjaldt utgiften?';
+}
+
+/**
+ * The KI button inside the description box.
+ *
+ * Reads «Fyll ut med KI» before the form has values, and switches to
+ * «Oppdater» once a receipt, description, edit, or manual entry has already
+ * populated the form so re-running KI clearly updates what is there.
+ */
+export function aiFillLabel(alreadyFilled: boolean): string {
+  return alreadyFilled ? 'Oppdater' : 'Fyll ut med KI';
+}
+
+/**
+ * Prompt shown in the collapsed direction-confirmation box when the model's
+ * direction pre-check disagrees with what the user clicked on the website, or
+ * explicitly reports that it is unsure whether the entry is income or an expense.
+ */
+export function directionMismatchMessage(
+  detected: Direction | null,
+  _requested: Direction | null = null,
+): string {
+  if (detected === null) {
+    return 'KI er usikker på om dette er en inntekt eller en utgift. Hva vil du registrere det som?';
+  }
+  return detected === 'ut'
+    ? 'Dette ser ut som en utgift (penger ut), ikke en inntekt. Hva vil du registrere det som?'
+    : 'Dette ser ut som en inntekt (penger inn), ikke en utgift. Hva vil du registrere det som?';
+}
+
+/**
  * The submit button's idle label.
  *
  * Mirrors the two buttons on the overview: «Registrer inntekt» when money is
- * coming in, «Registrer betaling» when money is going out (or before a
- * direction is chosen). A person who uploaded a supplier bill and sees
- * «Registrer inntekt» at the bottom immediately notices the direction flipped,
- * instead of clicking «Registrer betaling» and filing a cost as revenue.
+ * coming in, «Registrer utgift» when money is going out (or before a direction
+ * is chosen). A person who uploaded a supplier bill and sees «Registrer
+ * inntekt» at the bottom immediately notices the direction flipped, instead of
+ * clicking «Registrer utgift» and filing a cost as revenue.
  */
 export function submitLabel(direction: Direction | null, editing: boolean): string {
   if (editing) return 'Lagre endringer';
-  return direction === 'inn' ? 'Registrer inntekt' : 'Registrer betaling';
+  return direction === 'inn' ? 'Registrer inntekt' : 'Registrer utgift';
 }
 
 /** What the submit button says while the posting request is in flight. */
 export function submittingLabel(direction: Direction | null, editing: boolean): string {
   if (editing) return 'Lagrer endringene …';
-  return direction === 'inn' ? 'Fører inntekten …' : 'Fører betalingen …';
+  return direction === 'inn' ? 'Fører inntekten …' : 'Fører utgiften …';
 }
 
 export interface PostedReceipt {
@@ -59,7 +123,7 @@ export function postedReceipt(
       ? `Bilag ${editedVoucherNo} er rettet · Nytt bilag ${entry.voucher_no}`
       : entry.direction === 'inn'
         ? `Inntekt registrert · Bilag ${entry.voucher_no}`
-        : `Betaling registrert · Bilag ${entry.voucher_no}`;
+        : `Utgift registrert · Bilag ${entry.voucher_no}`;
 
   const parts: string[] = [
     `${kroner(entry.gross_amount)} ${entry.direction === 'inn' ? 'inn' : 'ut'}`,

@@ -35,11 +35,12 @@ archive when the payment is registered.
 2. Click «Ta bilde av kvitteringen» under the upload box. The camera opens.
    The link only shows on a touch screen; on a computer, use «Last opp
    faktura, kvittering eller skjermbilder» to choose saved pictures instead.
-3. Take the picture and accept it. Myntos starts reading it at once («Leser
-   bilaget …»).
-4. To add another picture to the same payment (a long receipt, or the order
-   and the bank line), tap «Ta bilde av kvitteringen» again or «Legg til flere
-   filer». Every picture is one bilag together.
+3. Take the picture and accept it. To add another picture to the same payment
+   (a long receipt, or the order and the bank line), tap «Ta bilde av
+   kvitteringen» again or «Legg til flere filer». Every picture is one bilag
+   together.
+4. Optionally add a note in «Beskrivelse», then tap «Fyll ut med KI» so Myntos
+   reads the pictures («Leser bilaget …») and fills in the form.
 5. Check the fields that were filled in, and press «Registrer betaling», as in
    [Record a payment from a receipt](https://myntos.no/llms/help/payments/record-a-payment-from-a-receipt.md).
 
@@ -48,7 +49,7 @@ archive when the payment is registered.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «ikke lest» after the picture | Nothing could be read from it, or it was not read at all just then (see the next two rows) | Go by the warning above the form |
-| «Vi fikk ikke lest bildene denne gangen. Prøv igjen om litt, eller fyll inn feltene selv.» | The pictures were never read: Myntos's AI did not answer just then. Nothing is known to be wrong with the pictures | Do not retake the photo. Wait a minute, then write something in «Beskrivelse» or pick the picture again with «Legg til flere filer»; either reads the bilag again. Or fill in the fields |
+| «Vi fikk ikke lest bildene denne gangen. Prøv igjen om litt, eller fyll inn feltene selv.» | The pictures were never read: Myntos's AI did not answer just then. Nothing is known to be wrong with the pictures | Do not retake the photo. Wait a minute, then tap «Fyll ut med KI» (or «Oppdater») to read the bilag again. Or fill in the fields |
 | «Vi fikk ikke lest tekst ut av bildene. Prøv et skarpere bilde, eller fyll inn feltene selv.» | The pictures were read and no text came out of them | Retake in better light, or fill in the fields |
 | «KI er ikke brukt på dette bilaget, …» | The company's AI is off, so pictures cannot be read | Fill in the fields by hand; the picture is still attached when they register. An administrator can switch AI on on the KI page: «KI og KI-plan» in the company menu at the top right |
 | No «Ta bilde av kvitteringen» link | They are on a computer | Upload the saved picture with «Last opp faktura, kvittering eller skjermbilder» |

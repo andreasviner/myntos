@@ -28,6 +28,14 @@ export interface BankAccountBalanceComparison {
   difference: string | null;
   unmatched_line_count: number;
   status: BalanceCheckStatus;
+  connected_account_id?: number | null;
+  psd2_booked_balance?: string | null;
+  psd2_available_balance?: string | null;
+  psd2_balance_currency?: string | null;
+  psd2_balance_fetched_at?: string | null;
+  psd2_last_synced_at?: string | null;
+  psd2_consent_status?: string | null;
+  live_gl_difference?: string | null;
 }
 
 export interface UpdateBankAccountGlMappingPayload {
@@ -167,10 +175,14 @@ export interface OcrSettleResponse {
   ocr_file: OcrImportFile;
 }
 
-export function listOcrImports(companyId: number, limit = 50): Promise<OcrImportFile[]> {
-  return request<OcrImportFile[]>(
-    `/api/v1/companies/${companyId}/betalinger/ocr?limit=${encodeURIComponent(String(limit))}`,
-  );
+export function listOcrImports(
+  companyId: number,
+  limit = 50,
+  offset = 0,
+): Promise<OcrImportFile[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (offset > 0) params.set('offset', String(offset));
+  return request<OcrImportFile[]>(`/api/v1/companies/${companyId}/betalinger/ocr?${params.toString()}`);
 }
 
 export function importOcrFile(companyId: number, file: File): Promise<OcrImportFile> {
@@ -272,6 +284,8 @@ export interface SupplierPaymentItemInput {
   creditor_account?: string | null;
   creditor_bic?: string | null;
   creditor_country?: string | null;
+  use_message?: boolean;
+  remittance_info?: string | null;
 }
 
 export interface ManualPaymentItemInput {
@@ -303,9 +317,16 @@ export interface CreatePaymentBatchPayload {
 export function listPaymentBatches(
   companyId: number,
   status?: PaymentBatchStatus,
+  options?: { limit?: number; offset?: number },
 ): Promise<PaymentBatch[]> {
-  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
-  return request<PaymentBatch[]>(`/api/v1/companies/${companyId}/betalinger/remittering${qs}`);
+  const params = new URLSearchParams();
+  if (status) params.set('status', status);
+  if (options?.limit != null) params.set('limit', String(options.limit));
+  if (options?.offset != null && options.offset > 0) params.set('offset', String(options.offset));
+  const qs = params.toString();
+  return request<PaymentBatch[]>(
+    `/api/v1/companies/${companyId}/betalinger/remittering${qs ? `?${qs}` : ''}`,
+  );
 }
 
 export function getPaymentBatch(companyId: number, batchId: number): Promise<PaymentBatch> {
@@ -412,6 +433,7 @@ export interface BankOnboarding {
   id: number;
   company_id: number;
   provider: string;
+  ais_only?: boolean;
   country_code: string;
   organization_number: string;
   external_onboarding_id: string | null;
@@ -448,6 +470,7 @@ export interface ConnectedBankAccount {
   balance_currency: string | null;
   balance_fetched_at: string | null;
   last_synced_at: string | null;
+  last_auto_sync_at?: string | null;
   consent_status: string | null;
 }
 
@@ -471,6 +494,9 @@ export interface Psd2PaymentInstruction {
   consent_id: number | null;
   connected_account_id: number | null;
   payroll_run_id: number | null;
+  supplier_invoice_id?: number | null;
+  mva_filing_id?: number | null;
+  settled_transaction_pk?: number | null;
   external_payment_id: string | null;
   external_approval_id: string | null;
   end_to_end_id: string;
@@ -532,6 +558,7 @@ export interface BankConsent {
   expires_at: string | null;
   revoked_at: string | null;
   last_synced_at: string | null;
+  auto_sync_enabled?: boolean;
   days_until_expiry: number | null;
   needs_renewal_reminder: boolean;
   renewal_message: string | null;
@@ -549,11 +576,86 @@ export interface OpenBankingStatusResponse {
   plan_allowed: boolean;
   paid_plan_required: boolean;
   plan_message: string | null;
+  fee_agreement_accepted?: boolean;
+  fee_agreement_required?: boolean;
+  unbilled_fee_total_nok?: string;
+  fee_billing_threshold_nok?: string;
   providers: OpenBankingProviderStatus[];
+  ais_ready?: boolean;
+  payments_enabled?: boolean;
   onboarding: BankOnboarding | null;
+  payments_onboarding?: BankOnboarding | null;
   consents: BankConsent[];
   connected_accounts: ConnectedBankAccount[];
   payments: Psd2PaymentInstruction[];
+}
+
+export interface ExpiringConsentSummary {
+  consent_id: number;
+  bank_name: string | null;
+  bic: string | null;
+  effective_status: string;
+  expires_at: string | null;
+  days_until_expiry: number | null;
+  renewal_message: string | null;
+}
+
+export interface OpenBankingOverviewResponse {
+  company_id: number;
+  configured: boolean;
+  environment: string;
+  onboarding_status: string | null;
+  active_consents_count: number;
+  expiring_consents: ExpiringConsentSummary[];
+  connected_accounts: ConnectedBankAccount[];
+  total_booked_nok: string | null;
+  total_available_nok: string | null;
+  pending_approvals_count: number;
+  partly_signed_count: number;
+  in_progress_count: number;
+  completed_unbooked_count: number;
+  unmatched_bank_lines_count: number;
+  fee_agreement_accepted?: boolean;
+  fee_agreement_required?: boolean;
+  unbilled_fee_total_nok?: string;
+  fee_billing_threshold_nok?: string;
+}
+
+export interface Psd2FeeEntry {
+  id: number;
+  instruction_id: number | null;
+  transaction_ref: string;
+  kind: 'domestic' | 'payroll' | 'cross_border';
+  unit_price_excl_vat: string;
+  currency: string;
+  occurred_at: string;
+  invoiced_at: string | null;
+  billing_invoice_ref: string | null;
+  billing_period_month: string | null;
+}
+
+export interface Psd2FeeStatus {
+  company_id: number;
+  domestic_fee_nok: string;
+  payroll_fee_nok: string;
+  international_fee_nok: string;
+  billing_threshold_nok: string;
+  terms_version: string;
+  fee_agreement_required: boolean;
+  accepted: boolean;
+  accepted_at: string | null;
+  accepted_terms_version: string | null;
+  billing_email: string | null;
+  needs_reacceptance: boolean;
+  unbilled_total_excl_vat: string;
+  unbilled_total_incl_vat: string;
+  unbilled_domestic_count: number;
+  unbilled_payroll_count: number;
+  unbilled_international_count: number;
+  remaining_to_threshold_nok: string;
+  threshold_reached: boolean;
+  billed_total_excl_vat: string;
+  recent_entries: Psd2FeeEntry[];
 }
 
 export interface InitiateConsentPayload {
@@ -584,6 +686,8 @@ export interface SyncAccountTransactionsResponse {
   balance_currency: string | null;
   ais_max_date_range_months: number | null;
   ais_max_date_range_note: string | null;
+  auto_settled_invoices_count?: number;
+  auto_settled_supplier_invoices_count?: number;
 }
 
 export interface Psd2PaymentLinePayload {
@@ -685,9 +789,141 @@ export interface CrossBorderRequirementsResponse {
   regulatory_reporting_codes: Array<Record<string, unknown>>;
 }
 
+export interface SupportedCompanyType {
+  code: string;
+  description: string;
+}
+
+export interface SupportedCompanyTypesResponse {
+  company_id: number;
+  country_code: string;
+  company_types: SupportedCompanyType[];
+  company_organisation_form: string | null;
+  company_supported: boolean | null;
+}
+
+export interface SyncAllAccountItem {
+  connected_account_id: number;
+  company_bank_account_id: number | null;
+  account_name: string | null;
+  account_number: string | null;
+  status: 'synced' | 'skipped' | 'error';
+  statement_id: number | null;
+  from_date: string | null;
+  to_date: string | null;
+  lines_new: number;
+  lines_known: number;
+  skipped_unbooked: number;
+  booked_balance: string | null;
+  available_balance: string | null;
+  balance_currency: string | null;
+  auto_settled_invoices_count?: number;
+  auto_settled_supplier_invoices_count?: number;
+  error_code: string | null;
+  error_detail: string | null;
+}
+
+export interface SyncAllAccountsResponse {
+  company_id: number;
+  accounts_synced: number;
+  accounts_skipped: number;
+  accounts_failed: number;
+  total_lines_new: number;
+  total_lines_known: number;
+  kid_invoice_matches_count: number;
+  auto_settled_invoices_count?: number;
+  auto_settled_supplier_invoices_count?: number;
+  results: SyncAllAccountItem[];
+}
+
+export interface RegisterConnectedBankAccountPayload {
+  label?: string | null;
+  ledger_account_number?: string | null;
+  is_primary?: boolean | null;
+}
+
+export interface RegisterConnectedBankAccountResponse {
+  company_id: number;
+  created: boolean;
+  connected_account: ConnectedBankAccount;
+  bank_account_id: number;
+  account_number: string;
+  label: string;
+  ledger_account_number: string | null;
+  currency: string;
+  is_primary: boolean;
+  iban: string | null;
+  bic: string | null;
+}
+
+export interface ConnectedAccountEntryDetailsResponse {
+  company_id: number;
+  connected_account_id: number;
+  transaction_id: string;
+  status: string | null;
+  type: string | null;
+  amount: string | null;
+  currency: string;
+  booking_date: string | null;
+  value_date: string | null;
+  purpose_text: string | null;
+  remittance_reference: string | null;
+  remittance_unstructured: string[];
+  creditor: Record<string, unknown> | null;
+  debtor: Record<string, unknown> | null;
+  end_to_end_id: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface ArchivedPaymentProofResponse {
+  company_id: number;
+  instruction_id: number;
+  document_id: number;
+  title: string;
+  filename: string;
+  content_type: string;
+  byte_size: number;
+  sha256: string;
+  uploaded_at: string;
+  uploaded_by_user_id: number | null;
+  uploaded_by_name: string | null;
+  ztl_request_id: string | null;
+}
+
+export interface ValidateFxPaymentPayload {
+  connected_account_id?: number | null;
+  consent_id?: number | null;
+  item: Psd2PaymentLinePayload;
+}
+
+export interface ValidateFxPaymentResponse {
+  company_id: number;
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  is_forward: boolean;
+  ztl_request_id: string | null;
+}
+
+export interface DeactivateZtlSubscriptionResponse {
+  company_id: number;
+  country_code: string;
+  organization_number: string;
+  remote_cancelled: boolean;
+  onboardings_updated: number;
+  consents_revoked: number;
+  ztl_request_id: string | null;
+}
+
 export function getOpenBankingStatus(companyId: number): Promise<OpenBankingStatusResponse> {
   return request<OpenBankingStatusResponse>(
     `/api/v1/companies/${companyId}/betalinger/bankkobling`,
+  );
+}
+
+export function getOpenBankingOverview(companyId: number): Promise<OpenBankingOverviewResponse> {
+  return request<OpenBankingOverviewResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/oversikt`,
   );
 }
 
@@ -722,9 +958,10 @@ export function getOpenBankingOnboarding(
 export function startOpenBankingOnboarding(
   companyId: number,
   payload: {
-    redirect_url: string;
+    redirect_url?: string | null;
     country_code?: 'NO' | 'SE' | 'DK';
     organization_number_override?: string | null;
+    ais_only?: boolean;
   },
 ): Promise<BankOnboarding> {
   return json<BankOnboarding>(
@@ -854,6 +1091,103 @@ export function initiatePsd2Payroll(
   );
 }
 
+export interface InitiatePsd2SupplierInvoicesPayload {
+  supplier_invoice_ids: number[];
+  amounts?: Record<string, string>;
+  creditor_accounts?: Record<string, string>;
+  creditor_bics?: Record<string, string>;
+  creditor_countries?: Record<string, string>;
+  messages?: Record<string, string>;
+  use_message_instead_of_kid?: number[];
+  due_date?: string | null;
+  connected_account_id?: number | null;
+  consent_id?: number | null;
+}
+
+export function initiatePsd2SupplierInvoices(
+  companyId: number,
+  payload: InitiatePsd2SupplierInvoicesPayload,
+): Promise<InitiatePsd2PaymentsResponse> {
+  return json<InitiatePsd2PaymentsResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/leverandorfakturaer`,
+    'POST',
+    payload,
+  );
+}
+
+export interface InitiatePsd2PayrollRunPayload {
+  due_date?: string | null;
+  include_forskuddstrekk?: boolean;
+  forskuddstrekk_kid?: string | null;
+  forskuddstrekk_due_date?: string | null;
+  connected_account_id?: number | null;
+  consent_id?: number | null;
+}
+
+export interface InitiatePsd2PayrollRunResponse {
+  company_id: number;
+  payroll_instruction: Psd2PaymentInstruction | null;
+  international_instructions: Psd2PaymentInstruction[];
+  forskuddstrekk_instruction: Psd2PaymentInstruction | null;
+  requires_separate_sca: boolean;
+  timing_note: string | null;
+  warnings: string[];
+}
+
+export function initiatePsd2PayrollRun(
+  companyId: number,
+  payrollRunId: number,
+  payload: InitiatePsd2PayrollRunPayload = {},
+): Promise<InitiatePsd2PayrollRunResponse> {
+  return json<InitiatePsd2PayrollRunResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/lonnskjoringer/${payrollRunId}`,
+    'POST',
+    payload,
+  );
+}
+
+export interface InitiatePsd2MvaFilingPayload {
+  due_date?: string | null;
+  amount?: string | null;
+  connected_account_id?: number | null;
+  consent_id?: number | null;
+}
+
+export function initiatePsd2MvaFiling(
+  companyId: number,
+  filingId: number,
+  payload: InitiatePsd2MvaFilingPayload = {},
+): Promise<InitiatePsd2PaymentsResponse> {
+  return json<InitiatePsd2PaymentsResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/mva/${filingId}`,
+    'POST',
+    payload,
+  );
+}
+
+export interface InitiatePsd2TaxClaimPayload {
+  creditor_account: string;
+  amount: string;
+  due_date: string;
+  kid?: string | null;
+  description?: string | null;
+  creditor_name?: string;
+  purpose_code?: 'TAXS' | 'VATX';
+  connected_account_id?: number | null;
+  consent_id?: number | null;
+}
+
+export function initiatePsd2TaxClaim(
+  companyId: number,
+  payload: InitiatePsd2TaxClaimPayload,
+): Promise<InitiatePsd2PaymentsResponse> {
+  return json<InitiatePsd2PaymentsResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/skattekrav`,
+    'POST',
+    payload,
+  );
+}
+
 export function approvePsd2Payments(
   companyId: number,
   payload: {
@@ -893,5 +1227,164 @@ export function cancelPsd2Payment(
     `/api/v1/companies/${companyId}/betalinger/bankkobling/betalinger/${instructionId}/avbryt`,
     'POST',
     payload,
+  );
+}
+
+export function getSupportedCompanyTypes(
+  companyId: number,
+  country: 'NO' | 'SE' | 'DK' = 'NO',
+): Promise<SupportedCompanyTypesResponse> {
+  return request<SupportedCompanyTypesResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/selskapstyper?land=${encodeURIComponent(country)}`,
+  );
+}
+
+export function updateConsentAutoSync(
+  companyId: number,
+  consentId: number,
+  autoSyncEnabled: boolean,
+): Promise<BankConsentDetail> {
+  return json<BankConsentDetail>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/samtykke/${consentId}/autosynk`,
+    'PATCH',
+    { auto_sync_enabled: autoSyncEnabled },
+  );
+}
+
+export function syncAllOpenBankingAccounts(
+  companyId: number,
+  payload: {
+    from_date?: string | null;
+    to_date?: string | null;
+    only_if_stale_minutes?: number | null;
+  } = {},
+): Promise<SyncAllAccountsResponse> {
+  return json<SyncAllAccountsResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/synkroniser-alle`,
+    'POST',
+    payload,
+  );
+}
+
+export function registerConnectedBankAccount(
+  companyId: number,
+  connectedAccountId: number,
+  payload: RegisterConnectedBankAccountPayload = {},
+): Promise<RegisterConnectedBankAccountResponse> {
+  return json<RegisterConnectedBankAccountResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/kontoer/${connectedAccountId}/registrer-bankkonto`,
+    'POST',
+    payload,
+  );
+}
+
+export function getConnectedAccountEntryDetails(
+  companyId: number,
+  connectedAccountId: number,
+  transactionId: string,
+): Promise<ConnectedAccountEntryDetailsResponse> {
+  return request<ConnectedAccountEntryDetailsResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/kontoer/${connectedAccountId}/transaksjoner/${encodeURIComponent(transactionId)}/detaljer`,
+  );
+}
+
+export function downloadPsd2PaymentProofPdf(
+  companyId: number,
+  instructionId: number,
+): Promise<Blob> {
+  return requestBlob(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/betalinger/${instructionId}/kvittering.pdf`,
+  );
+}
+
+export function archivePsd2PaymentProofPdf(
+  companyId: number,
+  instructionId: number,
+): Promise<ArchivedPaymentProofResponse> {
+  return request<ArchivedPaymentProofResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/betalinger/${instructionId}/arkiver-kvittering`,
+    { method: 'POST' },
+  );
+}
+
+export function validateCrossBorderPayment(
+  companyId: number,
+  payload: ValidateFxPaymentPayload,
+): Promise<ValidateFxPaymentResponse> {
+  return json<ValidateFxPaymentResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/valuta/valider`,
+    'POST',
+    payload,
+  );
+}
+
+export interface BookPsd2PaymentPayload {
+  paid_on?: string | null;
+  cashflow_type_code?: string | null;
+  note?: string | null;
+}
+
+export interface BookPsd2PaymentResponse {
+  company_id: number;
+  instruction: Psd2PaymentInstruction;
+  voucher_id: number;
+  voucher_no: string;
+  booked_on: string;
+  linked_bank_line_id: number | null;
+}
+
+export function bookPsd2PaymentInstruction(
+  companyId: number,
+  instructionId: number,
+  payload: BookPsd2PaymentPayload = {},
+): Promise<BookPsd2PaymentResponse> {
+  return json<BookPsd2PaymentResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/betalinger/${instructionId}/bokfor`,
+    'POST',
+    payload,
+  );
+}
+
+export function deactivateZtlSubscription(
+  companyId: number,
+  countryCode: 'NO' | 'SE' | 'DK' = 'NO',
+): Promise<DeactivateZtlSubscriptionResponse> {
+  return json<DeactivateZtlSubscriptionResponse>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/abonnement/avslutt`,
+    'POST',
+    { country_code: countryCode },
+  );
+}
+
+export function getPsd2FeeStatus(companyId: number, limit = 50): Promise<Psd2FeeStatus> {
+  return request<Psd2FeeStatus>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/gebyr?grense=${encodeURIComponent(String(limit))}`,
+  );
+}
+
+export function acceptPsd2FeeAgreement(
+  companyId: number,
+  termsVersion: string,
+  billingEmail?: string | null,
+): Promise<Psd2FeeStatus> {
+  const payload: { accepted: true; terms_version: string; billing_email?: string | null } = {
+    accepted: true,
+    terms_version: termsVersion,
+  };
+  if (billingEmail !== undefined) {
+    payload.billing_email = billingEmail;
+  }
+  return json<Psd2FeeStatus>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/gebyravtale`,
+    'POST',
+    payload,
+  );
+}
+
+export function revokePsd2FeeAgreement(companyId: number): Promise<Psd2FeeStatus> {
+  return json<Psd2FeeStatus>(
+    `/api/v1/companies/${companyId}/betalinger/bankkobling/gebyravtale`,
+    'POST',
+    { accepted: false },
   );
 }

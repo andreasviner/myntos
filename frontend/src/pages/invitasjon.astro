@@ -124,7 +124,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
       </header>
       <div class="velkommen-knapper">
-        <a class="btn btn-ghost" href="/">Til forsiden</a>
+        <a class="btn btn-ghost" href="/" data-auth-only="ut">Til forsiden</a>
+        <a class="btn btn-primary" href="/" data-auth-only="inn" data-books-only>Til oversikten</a>
+        <a
+          class="btn btn-primary"
+          href="https://timelister.myntos.no/"
+          data-auth-only="inn"
+          data-portal-only-item
+          data-timelister-link
+        >
+          Til Timelister ↗
+        </a>
+        <a class="btn btn-ghost" href="/?forside=1" data-auth-only="inn">Offentlig forside</a>
       </div>
     </div>
   </div>

@@ -41,10 +41,12 @@ anything. The one way from BankID to a password is
 for, and which takes effect only when the link it mails is used.
 """
 
+import secrets
 from dataclasses import dataclass
 from datetime import timedelta
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth.oauth_models import OAuthAuthCode
@@ -54,11 +56,14 @@ from myntos.auth.tokens import generate_token, hash_token
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.domain.identity.errors import (
+    AccountDisabledError,
     AccountMailRateLimitedError,
     BankidAccountError,
+    EmailAlreadyRegisteredError,
     EmailAlreadyVerifiedError,
     IdentityNotFoundError,
     InvalidEmailTokenError,
+    ReleasedEmailMissingError,
 )
 from myntos.domain.identity.models import (
     BiometricDevice,
@@ -80,6 +85,34 @@ from myntos.domain.identity.service import (
 
 _RATE_WINDOW = timedelta(hours=1)
 
+# The reserved domain assigned when the real owner of an inbox releases an
+# unconfirmed address typed during a BankID signup. ``.invalid`` is reserved
+# (RFC 2606), so mail can never be delivered to it, and pydantic's EmailStr /
+# validate_email_address refuses it so nobody can pre-register it ahead of a
+# release. Matches the reasoning of TOMBSTONE_EMAIL in erasure.py.
+RELEASED_EMAIL_DOMAIN = "released.invalid"
+
+_RELEASED_EMAIL_MISSING_DETAIL = (
+    "kontoen har ingen e-postadresse ennå. Legg inn e-postadressen din under «Din konto» først."
+)
+
+_ACTIVE_LINK_PURPOSES = (
+    EmailTokenPurpose.VERIFY_EMAIL,
+    EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL,
+    EmailTokenPurpose.RESET_PASSWORD,
+    EmailTokenPurpose.SWITCH_TO_PASSWORD,
+)
+
+
+def released_unconfirmed_email(user_id: int) -> str:
+    """Return a unique, non-routable placeholder email for a released BankID address."""
+    return f"released-{user_id}-{secrets.token_hex(6)}@{RELEASED_EMAIL_DOMAIN}"
+
+
+def is_released_placeholder_email(email: str) -> bool:
+    """Whether ``email`` is a placeholder left after releasing an unconfirmed BankID address."""
+    return email.lower().endswith(f"@{RELEASED_EMAIL_DOMAIN}")
+
 
 @dataclass(frozen=True)
 class IssuedLink:
@@ -96,22 +129,28 @@ class IssuedLink:
 
 @dataclass(frozen=True)
 class BankidNotice:
-    """The answer to a reset request for a BankID account: a message, and no link.
+    """The answer to a reset request for a BankID account.
 
     The account has no password to reset and may not be given one this way, so
     what goes to the inbox says that it signs in with BankID and where to do
-    it. Recorded like a link, so the hourly cap counts it, but nothing here
-    can be redeemed.
+    it. When the account's email address has never been confirmed,
+    ``release_token`` carries a single-use link letting the real owner of that
+    inbox detach their address without touching or accessing the BankID account.
     """
 
     user: User
+    release_token: str | None = None
 
 
 def _lifetime(purpose: EmailTokenPurpose) -> timedelta:
     settings = get_settings()
-    # Both of these set a password, so both are short: a link in an inbox is a
-    # password for as long as it lives.
-    if purpose in (EmailTokenPurpose.RESET_PASSWORD, EmailTokenPurpose.SWITCH_TO_PASSWORD):
+    # Password-setting and unconfirmed-email release links are all short-lived
+    # (30 minutes by default) so they do not sit live in an inbox for days.
+    if purpose in (
+        EmailTokenPurpose.RESET_PASSWORD,
+        EmailTokenPurpose.SWITCH_TO_PASSWORD,
+        EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL,
+    ):
         return timedelta(minutes=settings.password_reset_lifetime_minutes)
     return timedelta(hours=settings.email_verification_lifetime_hours)
 
@@ -137,6 +176,19 @@ async def _retire_live_links(db: AsyncSession, user_id: int, purpose: EmailToken
         .where(
             UserEmailToken.user_id == user_id,
             UserEmailToken.purpose == purpose,
+            UserEmailToken.consumed_at.is_(None),
+        )
+        .values(consumed_at=utc_now())
+    )
+
+
+async def _retire_all_live_links(db: AsyncSession, user_id: int) -> None:
+    """Stamp every unspent link of any redeemable purpose for ``user_id`` as spent."""
+    await db.execute(
+        update(UserEmailToken)
+        .where(
+            UserEmailToken.user_id == user_id,
+            UserEmailToken.purpose.in_(_ACTIVE_LINK_PURPOSES),
             UserEmailToken.consumed_at.is_(None),
         )
         .values(consumed_at=utc_now())
@@ -182,6 +234,8 @@ async def issue_verification_link(
     double-clicks wait ``email_verification_cooldown_seconds`` instead of
     burning the hourly quota in seconds.
     """
+    if is_released_placeholder_email(user.email):
+        raise ReleasedEmailMissingError(_RELEASED_EMAIL_MISSING_DETAIL)
     if user.email_verified:
         raise EmailAlreadyVerifiedError("e-postadressen er allerede bekreftet")
     if enforce_cooldown:
@@ -234,10 +288,15 @@ async def request_password_reset(
         return None
     try:
         if await is_bankid_account(db, user.id):
-            # The token is minted and dropped: the row exists for the cap, and
-            # no message ever carries it.
-            await issue_link(db, user, EmailTokenPurpose.BANKID_NOTICE)
-            return BankidNotice(user=user)
+            if is_released_placeholder_email(user.email):
+                return None
+            if user.email_verified:
+                # The token is minted and dropped: the row exists for the cap, and
+                # no message ever carries it. Verified addresses are never released.
+                await issue_link(db, user, EmailTokenPurpose.BANKID_NOTICE)
+                return BankidNotice(user=user)
+            release_link = await issue_link(db, user, EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL)
+            return BankidNotice(user=user, release_token=release_link.token)
         return await issue_link(db, user, EmailTokenPurpose.RESET_PASSWORD)
     except AccountMailRateLimitedError:
         return None
@@ -282,9 +341,11 @@ async def verify_email(db: AsyncSession, *, token: str) -> User:
     user = await _redeem(db, token, EmailTokenPurpose.VERIFY_EMAIL)
     if user.email_verified_at is None:
         user.email_verified_at = utc_now()
-    # Any other confirmation link still sitting in the inbox now says nothing
-    # new, and a live credential that says nothing is only a liability.
+    # Any other confirmation link or unconfirmed-email release link still
+    # sitting in the inbox now says nothing valid, and a live credential that
+    # says nothing is only a liability.
     await _retire_live_links(db, user.id, EmailTokenPurpose.VERIFY_EMAIL)
+    await _retire_live_links(db, user.id, EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL)
     return user
 
 
@@ -369,6 +430,8 @@ async def request_switch_to_email(db: AsyncSession, user: User) -> IssuedLink:
         raise IdentityNotFoundError(
             "kontoen logger ikke inn med BankID, så det er ingenting å bytte fra"
         )
+    if is_released_placeholder_email(user.email):
+        raise ReleasedEmailMissingError(_RELEASED_EMAIL_MISSING_DETAIL)
     return await issue_link(db, user, EmailTokenPurpose.SWITCH_TO_PASSWORD)
 
 
@@ -400,7 +463,80 @@ async def complete_switch_to_email(db: AsyncSession, *, token: str, new_password
         user.email_verified_at = utc_now()
     user.failed_login_attempts = 0
     user.locked_until = None
-    for purpose in (EmailTokenPurpose.SWITCH_TO_PASSWORD, EmailTokenPurpose.RESET_PASSWORD):
+    for purpose in (
+        EmailTokenPurpose.SWITCH_TO_PASSWORD,
+        EmailTokenPurpose.RESET_PASSWORD,
+        EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL,
+    ):
         await _retire_live_links(db, user.id, purpose)
     await db.flush()
+    return user
+
+
+# --- Releasing and replacing an unconfirmed BankID email address ----------------
+#
+# A BankID signup accepts whatever address the person types, unconfirmed. Because
+# a password reset never reaches a BankID account (ID-veksling), the real owner
+# of a mistyped or squatted address needs a way to free their address without
+# touching or accessing the BankID account. Redeeming the single-use release link
+# moves that BankID account onto a synthetic ``@released.invalid`` placeholder,
+# leaving its BankID identity and accounting books completely intact; the BankID
+# user can then enter their real email address on ``/konto/``.
+
+
+async def release_unconfirmed_bankid_email(db: AsyncSession, *, token: str) -> User:
+    """Release an unconfirmed email address held by a BankID account.
+
+    Moves the BankID account onto a unique ``@released.invalid`` placeholder and
+    retires every open email token for that account so the inbox's real owner
+    can register their own account. Verified BankID addresses can never be
+    released: raising :class:`InvalidEmailTokenError` rolls back the request.
+    """
+    user = await _redeem(db, token, EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL)
+    if (
+        not await is_bankid_account(db, user.id)
+        or user.email_verified_at is not None
+        or is_released_placeholder_email(user.email)
+    ):
+        raise InvalidEmailTokenError("lenken er ugyldig, allerede brukt eller utløpt")
+    user.email = released_unconfirmed_email(user.id)
+    user.email_verified_at = None
+    user.is_active = True
+    await _retire_all_live_links(db, user.id)
+    await db.flush()
+    return user
+
+
+async def update_unconfirmed_bankid_email(db: AsyncSession, user: User, *, new_email: str) -> User:
+    """Set or replace an unconfirmed email address on an active BankID account.
+
+    Allowed only while ``user`` is an active BankID account whose email address
+    has not yet been confirmed (including after a release onto
+    ``@released.invalid``). Retires all live email tokens once the address
+    changes so stale links sent to the previous address stop working.
+    """
+    if not user.is_active:
+        raise AccountDisabledError("kontoen er deaktivert")
+    if user.email_verified_at is not None:
+        raise EmailAlreadyVerifiedError(
+            "e-postadressen er allerede bekreftet og kan ikke endres her"
+        )
+    if not await is_bankid_account(db, user.id):
+        raise IdentityNotFoundError(
+            "bare BankID-kontoer med ubekreftet e-postadresse kan oppdatere adressen her"
+        )
+    normalised = validate_email_address(new_email)
+    if normalised == user.email:
+        return user
+    if await get_user_by_email(db, normalised) is not None:
+        raise EmailAlreadyRegisteredError("det finnes allerede en konto med denne e-postadressen.")
+    user.email = normalised
+    user.email_verified_at = None
+    try:
+        await db.flush()
+    except IntegrityError as error:
+        raise EmailAlreadyRegisteredError(
+            "det finnes allerede en konto med denne e-postadressen."
+        ) from error
+    await _retire_all_live_links(db, user.id)
     return user

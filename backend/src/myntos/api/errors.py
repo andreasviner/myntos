@@ -59,14 +59,18 @@ from myntos.aksjonaer.errors import (
     ShareholderNotFoundError,
 )
 from myntos.amelding.errors import (
+    AmeldingAlreadyClosedError,
     AmeldingNotAvailableError,
+    AmeldingNotFiledElsewhereError,
     AmeldingNotFoundError,
     AmeldingNotReadyError,
     AmeldingRemoteError,
     InvalidAmeldingDataError,
 )
-from myntos.auth.approvals import ApprovalHeld
+from myntos.auth.agent_keys import is_agent_credential
+from myntos.auth.approvals import REPLAY_SCOPE, ApprovalHeld
 from myntos.auth.idempotency import IDEMPOTENCY_REPLAYED_HEADER, IdempotencyReplayedError
+from myntos.auth.integration_keys import is_integration_key
 from myntos.auth.oauth_mcp import (
     InvalidAuthCodeError,
     InvalidOAuthRequestError,
@@ -99,6 +103,8 @@ from myntos.domain.altinn.errors import (
     InvalidSystemUserResourceError,
     SystemUserNotApprovedError,
     SystemUserNotAvailableError,
+    SystemUserOrgnrMismatchError,
+    SystemUserRateLimitedError,
     SystemUserRemoteError,
     SystemUserRequestNotFoundError,
 )
@@ -154,10 +160,13 @@ from myntos.domain.bank.errors import (
     InvalidBankStatementError,
     OpenBankingConflictError,
     OpenBankingConsentRequiredError,
+    OpenBankingFeeAgreementRequiredError,
     OpenBankingNotConfiguredError,
     OpenBankingNotFoundError,
+    OpenBankingOcrNotSupportedError,
     OpenBankingOnboardingRequiredError,
     OpenBankingPlanRequiredError,
+    OpenBankingRateLimitedError,
     OpenBankingRemoteError,
     UnbalancedBankStatementError,
     UnknownStatementAccountError,
@@ -184,6 +193,10 @@ from myntos.domain.byraa.errors import (
     InvalidByraaDataError,
     VoucherCommentNotFoundError,
 )
+from myntos.domain.dokumentarkiv.errors import (
+    ArchiveDocumentNotFoundError,
+    InvalidArchiveDocumentError,
+)
 from myntos.domain.faktura.errors import (
     AlreadyCreditedError,
     CreditExceedsInvoiceError,
@@ -197,6 +210,7 @@ from myntos.domain.faktura.errors import (
     InvalidLineError,
     InvalidLogoError,
     InvalidNumberSeriesError,
+    InvalidPdfStyleError,
     InvalidRecurringInvoiceError,
     InvalidReminderError,
     InvalidWriteOffError,
@@ -213,6 +227,7 @@ from myntos.domain.faktura.errors import (
     NumberSeriesConflictError,
     PaymentExceedsOutstandingError,
     PaymentInFutureError,
+    PaymentNotFoundError,
     RecurringInvoiceNotFoundError,
     RefundExceedsCreditNoteError,
     ReminderNotAllowedError,
@@ -233,6 +248,11 @@ from myntos.domain.fravaer.errors import (
     AbsenceStateError,
     InntektsmeldingNotFoundError,
     InvalidAbsenceDataError,
+    NavForespoerselNotFoundError,
+    NavInntektsmeldingNotAvailableError,
+    NavInntektsmeldingRemoteError,
+    NavInntektsmeldingStateError,
+    NavSykmeldingNotFoundError,
 )
 from myntos.domain.identity.errors import (
     AccountDisabledError,
@@ -302,6 +322,7 @@ from myntos.domain.identity.errors import (
     PermissionDeniedError,
     ReauthenticationFailedError,
     ReauthenticationRequiredError,
+    ReleasedEmailMissingError,
     ReopenBlockedError,
     SessionNotFoundError,
     TooManyPendingApprovalsError,
@@ -440,6 +461,11 @@ from myntos.domain.mva.errors import (
     SubmissionFailedError,
     UnsupportedCategoryError,
 )
+from myntos.domain.notifications.errors import (
+    InvalidPushDeviceError,
+    NotificationError,
+    PushCompanyNotFoundError,
+)
 from myntos.domain.oppgjor.errors import (
     InvalidOppgjorError,
     OppgjorError,
@@ -496,6 +522,7 @@ from myntos.domain.reise.errors import (
 from myntos.domain.server_errors.errors import ServerErrorLogError, ServerErrorNotFoundError
 from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE, bind_request_scope
 from myntos.domain.skatt.krav import InvalidKravPeriodError
+from myntos.domain.skatt_ekstra.errors import CustomsAltinnRemoteError
 from myntos.domain.status.errors import (
     InvalidStatusIncidentError,
     StatusError,
@@ -590,6 +617,7 @@ HandledError = (
     | StatusError
     | TimerError
     | WebhookError
+    | NotificationError
     | ByraaError
     | PasskeyError
     | OAuthMcpError
@@ -611,6 +639,7 @@ _HANDLED_ERROR_BASES: list[type[Exception]] = [
     StatusError,
     TimerError,
     WebhookError,
+    NotificationError,
     ByraaError,
     PasskeyError,
     OAuthMcpError,
@@ -685,6 +714,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # 400 for every unusable confirmation or reset link, like an invitation.
     InvalidEmailTokenError: status.HTTP_400_BAD_REQUEST,
     EmailAlreadyVerifiedError: status.HTTP_409_CONFLICT,
+    ReleasedEmailMissingError: status.HTTP_409_CONFLICT,
     # 429, the status the login lockout uses: the same per-account throttle,
     # on the mail side.
     AccountMailRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
@@ -875,6 +905,8 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     TaxRateNotFoundError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnsupportedDocumentError: status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
     DocumentTooLargeError: status.HTTP_413_CONTENT_TOO_LARGE,
+    ArchiveDocumentNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidArchiveDocumentError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # --- Bank import ---
     # 404 for a statement or a line belonging to the company next door, for the
     # reason every other sub-resource gives.
@@ -899,10 +931,13 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     OpenBankingNotConfiguredError: status.HTTP_503_SERVICE_UNAVAILABLE,
     OpenBankingRemoteError: status.HTTP_502_BAD_GATEWAY,
     OpenBankingNotFoundError: status.HTTP_404_NOT_FOUND,
+    OpenBankingOcrNotSupportedError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     OpenBankingPlanRequiredError: status.HTTP_403_FORBIDDEN,
+    OpenBankingFeeAgreementRequiredError: status.HTTP_403_FORBIDDEN,
     OpenBankingOnboardingRequiredError: status.HTTP_409_CONFLICT,
     OpenBankingConsentRequiredError: status.HTTP_409_CONFLICT,
     OpenBankingConflictError: status.HTTP_409_CONFLICT,
+    OpenBankingRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
     # --- Kontoplan ---
     # 404 like every sub-resource: another company's account does not exist.
     AccountNotFoundError: status.HTTP_404_NOT_FOUND,
@@ -946,6 +981,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     NotPayableError: status.HTTP_409_CONFLICT,
     PaymentExceedsOutstandingError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     PaymentInFutureError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    PaymentNotFoundError: status.HTTP_404_NOT_FOUND,
     # 404 for another company's or missing reminder; 409 when the invoice state
     # cannot take a reminder or write-off; 422 when fee, deadline, or date
     # breaches statutory rules.
@@ -961,6 +997,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidLineError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidDiscountError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidLanguageError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidPdfStyleError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     CreditExceedsInvoiceError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     LogoNotFoundError: status.HTTP_404_NOT_FOUND,
     InvalidLogoError: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -1153,6 +1190,8 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     SystemUserNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
     SystemUserRequestNotFoundError: status.HTTP_404_NOT_FOUND,
     SystemUserNotApprovedError: status.HTTP_409_CONFLICT,
+    SystemUserOrgnrMismatchError: status.HTTP_409_CONFLICT,
+    SystemUserRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
     InvalidSystemUserResourceError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     SystemUserRemoteError: status.HTTP_502_BAD_GATEWAY,
     DialogNotFoundError: status.HTTP_404_NOT_FOUND,
@@ -1203,6 +1242,9 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidWebhookUrlError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidWebhookEventsError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidWebhookDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # --- Mobilvarsler (push) ---
+    PushCompanyNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidPushDeviceError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # --- Lønn og a-melding ---
     EmployeeNotFoundError: status.HTTP_404_NOT_FOUND,
     EmploymentNotFoundError: status.HTTP_404_NOT_FOUND,
@@ -1215,6 +1257,8 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     PayrollRunConflictError: status.HTTP_409_CONFLICT,
     NavRefundStateError: status.HTTP_409_CONFLICT,
     AmeldingNotReadyError: status.HTTP_409_CONFLICT,
+    AmeldingAlreadyClosedError: status.HTTP_409_CONFLICT,
+    AmeldingNotFiledElsewhereError: status.HTTP_409_CONFLICT,
     InvalidPayrollDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidAmeldingDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     SkattekortRemoteError: status.HTTP_502_BAD_GATEWAY,
@@ -1238,9 +1282,16 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # --- Ferie, fravær og NAV Inntektsmelding ---
     AbsenceNotFoundError: status.HTTP_404_NOT_FOUND,
     InntektsmeldingNotFoundError: status.HTTP_404_NOT_FOUND,
+    NavForespoerselNotFoundError: status.HTTP_404_NOT_FOUND,
+    NavSykmeldingNotFoundError: status.HTTP_404_NOT_FOUND,
     AbsenceOverlapError: status.HTTP_409_CONFLICT,
     AbsenceStateError: status.HTTP_409_CONFLICT,
+    NavInntektsmeldingStateError: status.HTTP_409_CONFLICT,
     InvalidAbsenceDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    NavInntektsmeldingRemoteError: status.HTTP_502_BAD_GATEWAY,
+    NavInntektsmeldingNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    # --- Tolletaten (Altinn 3 Correspondence) ---
+    CustomsAltinnRemoteError: status.HTTP_502_BAD_GATEWAY,
     # --- Byråfunksjonalitet ---
     AmlCheckNotFoundError: status.HTTP_404_NOT_FOUND,
     EngagementLetterNotFoundError: status.HTTP_404_NOT_FOUND,
@@ -1395,25 +1446,149 @@ def _safe_log_path(path: str, route: str | None) -> str:
     return path
 
 
+def _localize_validation_issue(item: dict[str, object], *, language: str) -> dict[str, object]:
+    """Localize one FastAPI/Pydantic 422 issue ``msg`` while preserving ``loc`` and ``type``."""
+    raw_msg = item.get("msg")
+    if not isinstance(raw_msg, str):
+        return item
+    issue_type = str(item.get("type") or "")
+    raw_ctx = item.get("ctx")
+    ctx: dict[str, object] = raw_ctx if isinstance(raw_ctx, dict) else {}
+
+    # Strip Pydantic's noisy "Value error, " prefix on custom validator messages.
+    if issue_type == "value_error" and raw_msg.startswith("Value error, "):
+        stripped = raw_msg.removeprefix("Value error, ").strip()
+        if language == "en":
+            translated = translate_http_detail(stripped, language="en")
+            return {**item, "msg": str(translated)}
+        if stripped.startswith("value is not a valid email address"):
+            return {**item, "msg": "Skriv inn en gyldig e-postadresse."}
+        return {**item, "msg": stripped}
+
+    if language == "en":
+        if issue_type == "value_error":
+            translated = translate_http_detail(raw_msg, language="en")
+            if translated != raw_msg:
+                return {**item, "msg": str(translated)}
+        return item
+
+    # Norwegian Bokmål translations for Pydantic's built-in English validation types.
+    nb_msg: str | None = None
+    if issue_type == "missing":
+        nb_msg = "Feltet må fylles ut."
+    elif issue_type == "string_too_short" and "min_length" in ctx:
+        nb_msg = f"Må være minst {ctx['min_length']} tegn."
+    elif issue_type == "string_too_long" and "max_length" in ctx:
+        nb_msg = f"Kan være høyst {ctx['max_length']} tegn."
+    elif issue_type == "string_pattern_mismatch":
+        nb_msg = "Ugyldig format."
+    elif issue_type == "greater_than" and "gt" in ctx:
+        nb_msg = f"Må være større enn {ctx['gt']}."
+    elif issue_type == "greater_than_equal" and "ge" in ctx:
+        nb_msg = f"Må være minst {ctx['ge']}."
+    elif issue_type == "less_than" and "lt" in ctx:
+        nb_msg = f"Må være mindre enn {ctx['lt']}."
+    elif issue_type == "less_than_equal" and "le" in ctx:
+        nb_msg = f"Kan være høyst {ctx['le']}."
+    elif issue_type in {"int_parsing", "int_type"}:
+        nb_msg = "Må være et heltall."
+    elif issue_type in {"decimal_parsing", "decimal_type", "float_parsing", "float_type"}:
+        nb_msg = "Må være et gyldig tall."
+    elif issue_type in {"date_parsing", "date_from_datetime_parsing", "date_type"}:
+        nb_msg = "Oppgi en gyldig dato."
+    elif issue_type in {"datetime_parsing", "datetime_from_date_parsing", "datetime_type"}:
+        nb_msg = "Oppgi en gyldig dato og klokkeslett."
+    elif issue_type in {"bool_parsing", "bool_type"}:
+        nb_msg = "Ugyldig verdi."
+    elif issue_type == "json_invalid":
+        nb_msg = "Ugyldig JSON-format i forespørselen."
+    elif issue_type in {"literal_error", "enum"}:
+        nb_msg = "Ugyldig valg."
+    elif issue_type in {"list_type", "dict_type", "model_type"}:
+        nb_msg = "Ugyldig datastruktur i forespørselen."
+    elif raw_msg.startswith("value is not a valid email address"):
+        nb_msg = "Skriv inn en gyldig e-postadresse."
+    elif raw_msg == "path parameter must be a canonical unsigned integer":
+        nb_msg = "Ugyldig ID i adressen."
+
+    if nb_msg is not None:
+        return {**item, "msg": nb_msg}
+    return item
+
+
+# Unauthenticated endpoints used exclusively by external API agents/integrations
+# to exchange or revoke keys (never called by first-party web/mobile apps).
+_EXTERNAL_AGENT_AUTH_PATHS = frozenset({"/agent/token", "/agent/revoke"})
+
+
+def _is_external_api_key_request(request: Request) -> bool:
+    """Whether a 422 came from an external agent or server integration key caller.
+
+    First-party web frontends authenticate with session cookies, mobile apps
+    use unprefixed session bearer tokens, and ``/drift/`` uses ``myntos_op_``;
+    none of them ever send ``myntos_at_``/``myntos_ik_``/``myntos_ck_``/
+    ``myntos_rt_`` credentials or call ``/agent/token``/``/agent/revoke``.
+    External AI agents and third-party integrations are outside our control and
+    routinely self-correct from a 422 payload error on their next call, so
+    their 422 validation refusals belong at WARNING in the journal rather than
+    as ERROR alerts on ``/drift/``. Held-approval replays (``REPLAY_SCOPE``)
+    stay at ERROR so schema drift between hold and approval never goes unseen.
+    """
+    if REPLAY_SCOPE in request.scope:
+        return False
+    raw_path = getattr(request.scope.get("route"), "path", None)
+    if isinstance(raw_path, str) and raw_path.removeprefix("/api/v1") in _EXTERNAL_AGENT_AUTH_PATHS:
+        return True
+    header = request.headers.get("authorization")
+    if not header:
+        return False
+    scheme, _, value = header.partition(" ")
+    if scheme.lower() != "bearer":
+        return False
+    token = value.strip()
+    return is_agent_credential(token) or is_integration_key(token)
+
+
 async def validation_error_handler(request: Request, exc: Exception) -> Response:
     """Log FastAPI 422 request validation errors before returning the standard 422 JSON.
 
-    A Pydantic/FastAPI 422 on our own API routes usually indicates a frontend-to-
-    backend contract mismatch (such as a missing Content-Type header or renamed
-    field). Logging at ERROR with the route template ensures it appears on
-    ``/drift/`` without ever keeping request input values.
+    A Pydantic/FastAPI 422 from our own web/mobile clients or approval replays
+    usually indicates a frontend-to-backend contract mismatch (such as a
+    missing Content-Type header or renamed field), so it logs at ERROR with the
+    route template to reach ``/drift/`` without ever keeping request input
+    values. External agent/integration key 422 payload mistakes log at WARNING
+    in the journal only.
     """
     if not isinstance(exc, RequestValidationError):  # pragma: no cover - registered for this type
         raise exc
     route = _route_template(request)
-    _logger.error(
-        "request validation failed on %s (%s)",
-        route or f"{request.method} <unmatched>",
-        _validation_summary(exc),
-        exc_info=_sanitized_validation_error(exc),
-        extra={ROUTE_ATTRIBUTE: route},
+    if _is_external_api_key_request(request):
+        _logger.warning(
+            "API key request validation failed on %s (%s)",
+            route or f"{request.method} <unmatched>",
+            _validation_summary(exc),
+        )
+    else:
+        _logger.error(
+            "request validation failed on %s (%s)",
+            route or f"{request.method} <unmatched>",
+            _validation_summary(exc),
+            exc_info=_sanitized_validation_error(exc),
+            extra={ROUTE_ATTRIBUTE: route},
+        )
+    lang = current_language()
+    localized_errors = [
+        _localize_validation_issue(dict(item), language=lang) if isinstance(item, dict) else item
+        for item in exc.errors()
+    ]
+    return await request_validation_exception_handler(
+        request, RequestValidationError(errors=localized_errors)
     )
-    return await request_validation_exception_handler(request, exc)
+
+
+def localized_error_detail(code: str, detail: str) -> str:
+    """Localize an error ``detail`` for the active request language."""
+    return translate_error_detail(code, detail, language=current_language())
 
 
 async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -1444,7 +1619,9 @@ async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse
             code,
             route or f"{request.method} <unmatched>",
         )
-    detail = translate_error_detail(code, str(exc), language=current_language())
+    detail = (
+        str(exc) if getattr(exc, "localized", False) else localized_error_detail(code, str(exc))
+    )
     response = JSONResponse(
         status_code=status_code,
         content={"detail": detail, "code": code},
@@ -1470,6 +1647,8 @@ async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse
             AccountMailRateLimitedError,
             AuthRateLimitedError,
             InvitationRateLimitedError,
+            OpenBankingRateLimitedError,
+            SystemUserRateLimitedError,
         ),
     ):
         # Rolling-window throttle; callers can retry after the cooldown/hour window.

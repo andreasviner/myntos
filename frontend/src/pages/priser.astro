@@ -2,8 +2,6 @@
 import Mascot from '../components/Mascot.astro';
 import UltraBadge from '../components/UltraBadge.astro';
 import {
-  formatPlanCount,
-  FREE_EHF_MONTHLY_LIMIT,
   KI_PLANS,
   KI_PLANS_FROM,
   planPrice,
@@ -29,7 +27,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 const questions = [
   {
     q: 'Hva koster Myntos?',
-    a: `Regnskapsprogrammet koster 0 kr, for alltid. Ikke som kampanje, ikke som prøveperiode og ikke opp til et visst antall bilag. Det eneste du kan betale for, er større KI-modeller, med en KI-plan fra ${KI_PLANS_FROM} i måneden eks. mva. Den er et valg: KI-en på nivået «Lite» er med for alle.`,
+    a: `Regnskapsprogrammet koster 0 kr, for alltid. Ikke som kampanje, ikke som prøveperiode og ikke opp til et visst antall bilag eller EHF. Filbasert bankavstemming (camt.053, OCR/camt.054 og pain.001), sending og mottak av EHF over Peppol og KI på nivået «Lite» er også 0 kr for alltid. Det du kan betale for, er en valgfri betalt plan fra ${KI_PLANS_FROM} i måneden eks. mva for større KI-modeller og direkte PSD2-bankkobling (som krever et aktivt betalt abonnement, med 2,50 kr per innenlands betaling, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utenlandsbetaling eks. mva, fakturert månedlig når påløpt beløp når 100 kr).`,
   },
   {
     q: 'Kommer det en pris på regnskapet senere?',
@@ -37,11 +35,15 @@ const questions = [
   },
   {
     q: 'Blir noe av det jeg bruker plutselig en betalt funksjon?',
-    a: 'Nei. Det som er gratis i dag, forblir gratis, også KI-en på nivået «Lite», og det gjelder det som kommer senere i regnskapsprogrammet også. KI-planene låser aldri opp nye funksjoner; de gir sterkere KI-modeller og større ukekvote for løpende driftskostnader. Du kan også selvhoste egne KI-modeller gratis.',
+    a: 'Nei. Det som er gratis i dag, forblir gratis, også KI-en på nivået «Lite», EHF over Peppol, manuell bankavstemming (camt.053, OCR/camt.054 og pain.001) og alle lovpålagte innleveringer. Valgfrie betalte planer dekker løpende eksterne driftskostnader for større KI-modeller og direkte PSD2-bankkobling via ZTL Payment. Du kan også selvhoste Myntos og egne KI-modeller gratis.',
   },
   {
     q: 'Hva er en KI-plan?',
-    a: 'Et valgfritt månedlig abonnement som gir sterkere KI-modeller med fokus på personvern og sikker KI: «Medium» og «Smart» (åpne modeller i Norge og EU), samt den lukkede toppmodellen «Ultra» i EU på KI Pro og KI Ekspert. Ukekvoten nullstilles hver mandag og gjenspeiler løpende kostnader Myntos har for selskapet, først og fremst betalt KI-bruk, men også andre direkte integrasjonskostnader som bankintegrasjoner og EHF over Peppol. Full funksjonalitet i hele Myntos virker uten plan, du kan selvhoste egne modeller til 0 kr, og det er ingen bindingstid.',
+    a: `Et valgfritt månedlig abonnement fra ${KI_PLANS_FROM}/md eks. mva som gir sterkere KI-modeller med fokus på personvern og sikker KI («Medium» og «Smart» i Norge og EU, samt «Ultra» i EU på KI Pro og KI Ekspert) og direkte PSD2-bankkobling via ZTL Payment (90 norske banker, sanntidssaldo, automatisk synk og BankID-betalinger). Ukekvoten nullstilles hver mandag og gjenspeiler løpende eksterne kostnader for selskapet. Hele regnskapsprogrammet, EHF over Peppol, «Lite» og filbasert bankavstemming (camt.053 / OCR / pain.001) virker alltid til 0 kr uten bindingstid.`,
+  },
+  {
+    q: 'Hva koster utgående bankbetalinger via PSD2?',
+    a: 'Direkte PSD2-bankkobling krever et aktivt betalt abonnement (ikke gratisplan eller prøveperiode). Selve kontokoblingen og automatisk transaksjonssynk inngår i abonnementet. For gjennomførte utgående bankbetalinger via PSD2 betaler du 2,50 kr per innenlands betaling, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utenlandsbetaling (eks. mva), etter at selskapets eier har godtatt gebyravtalen. Påløpte gebyrer samles opp og faktureres månedlig først når totalen når 100 kr eks. mva. Avbrutte eller avviste betalinger koster 0 kr.',
   },
   {
     q: 'Hva med innlevering til Altinn og Skatteetaten?',
@@ -57,7 +59,7 @@ const questions = [
   },
   {
     q: 'Hva er haken?',
-    a: 'Det finnes ingen hake i prisen. Det du bør sjekke før du flytter hele regnskapet hit, er om Myntos dekker det selskapet ditt trenger: direkte bankkobling som henter transaksjoner automatisk er ikke i Myntos ennå, så i dag lastes kontoutskrifter (camt.053) og betalingsfiler (pain.001) opp som fil. Funksjonssiden har hele lista.',
+    a: 'Det finnes ingen hake i prisen. Kjerneregnskapet, faktura, lønn, alle innleveringer og filbasert bankavstemming (camt.053, OCR og pain.001) er 0 kr for alltid, mens direkte PSD2-bankkobling krever et aktivt betalt abonnement (ikke prøveperiode) og koster 2,50 kr per innenlands betaling, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utland (eks. mva, fakturert månedlig ved 100 kr). Det som ikke er bygget ennå, er blant annet B2C eFaktura, AvtaleGiro og ferdige nettbutikkoblinger. Funksjonssiden har hele lista.',
   },
 ];
 
@@ -84,7 +86,8 @@ const schema = [
       {
         '@type': 'Offer',
         name: 'Myntos regnskapsprogram (gratis for alltid)',
-        description: `Hele regnskapsprogrammet til 0 kr for alltid, inkludert KI-nivå «Lite», offentlige innleveringer og inntil ${formatPlanCount(FREE_EHF_MONTHLY_LIMIT)} Peppol EHF per måned.`,
+        description:
+          'Hele regnskapsprogrammet til 0 kr for alltid, inkludert KI-nivå «Lite», 100 % gratis Peppol EHF (sending og mottak) og alle offentlige innleveringer.',
         price: '0',
         priceCurrency: 'NOK',
         availability: 'https://schema.org/InStock',
@@ -93,7 +96,7 @@ const schema = [
       ...KI_PLANS.map((plan) => ({
         '@type': 'Offer',
         name: plan.name,
-        description: `${plan.summary} ${plan.quotaLabel}, inntil ${formatPlanCount(plan.ehfMonthlyLimit)} Peppol EHF/mnd.`,
+        description: `${plan.summary} ${plan.quotaLabel} og direkte PSD2-bankkobling.`,
         price: plan.priceExclVat,
         priceCurrency: 'NOK',
         availability: 'https://schema.org/InStock',
@@ -133,7 +136,8 @@ const schema = [
       <p class="lead">
         Regnskapsprogrammet er ikke en prøveperiode eller et startnivå du vokser ut av. Myntos
         finnes fordi regnskapet til et lite norsk selskap ikke burde ha en prisliste. Det eneste du
-        kan betale for, er større KI-modeller, og de er et valg, ikke en forutsetning.
+        kan betale for, er valgfrie planer for større KI-modeller og direkte PSD2-bankkobling, og de
+        er et valg, ikke en forutsetning.
       </p>
     </div>
     <div class="page-banner-art">
@@ -149,7 +153,8 @@ const schema = [
       Ingen betalingsopplysninger. Ingen bindingstid. Ingenting å si opp.<br />
       Og ingen som kjøper dataene dine på veien.
     </p>
-    <a class="btn btn-primary btn-large" href="/registrer/">Kom i gang</a>
+    <a class="btn btn-primary btn-large" href="/registrer/" data-auth-only="ut">Kom i gang</a>
+    <a class="btn btn-primary btn-large" href="/" data-auth-only="inn">Gå til oversikten</a>
   </div>
 
   <div class="tiers">
@@ -163,15 +168,16 @@ const schema = [
         <li>Ubegrenset føring av inn- og utbetalinger</li>
         <li>KI som leser bilag og fyller ut faktura, på nivået «Lite»</li>
         <li>Bilagsarkiv med PDF-er og bilder</li>
-        <li>Faktura med EHF-fil og KID (inntil {formatPlanCount(FREE_EHF_MONTHLY_LIMIT)} EHF/md over Peppol)</li>
+        <li>Faktura med KID og 100 % gratis EHF over Peppol (sending og mottak)</li>
         <li>Lønn med a-melding, timelister, prosjekter, reiseregning og HR</li>
         <li>Merverdiavgift og mva-melding</li>
-        <li>Bankavstemming og årsavslutning</li>
+        <li>Bankavstemming (camt.053, OCR og pain.001) og årsavslutning</li>
         <li>Flere brukere med roller</li>
         <li>Så mange selskaper du vil på samme konto</li>
         <li>SAF-T inn og ut</li>
       </ul>
-      <a class="btn btn-primary btn-block" href="/registrer/">Kom i gang gratis</a>
+      <a class="btn btn-primary btn-block" href="/registrer/" data-auth-only="ut">Kom i gang gratis</a>
+      <a class="btn btn-primary btn-block" href="/" data-auth-only="inn">Gå til oversikten</a>
       <p class="tier-note">Database og dokumentlager i EØS.</p>
     </article>
 
@@ -225,13 +231,17 @@ const schema = [
   */}
   <section class="ki-plans" id="ki-planer">
     <div class="ki-plans-head">
-      <h2>Valgfritt: større KI-modeller</h2>
+      <h2>Valgfritt: større KI-modeller og direkte bankkobling</h2>
       <p class="card-hint">
-        Hele regnskapsprogrammet og nivået «Lite» virker alltid uten plan, og du kan
-        <a href="/ki/selvhosting/">selvhoste egne modeller</a> til 0 kr. En KI-plan gir større åpne
-        modeller i Norge og EU («Medium» og «Smart»), samt lukket toppmodell «Ultra» i EU på
-        <strong>KI Pro</strong> og <strong>KI Ekspert</strong>, uten modelltrening eller
-        bindingstid.
+        Hele regnskapsprogrammet, nivået «Lite» og filbasert bankavstemming (camt.053, OCR og
+        pain.001) virker alltid til 0 kr uten plan, og du kan{' '}
+        <a href="/ki/selvhosting/">selvhoste egne modeller</a> til 0 kr. Et aktivt betalt abonnement
+        gir større åpne modeller i Norge og EU («Medium» og «Smart»), lukket toppmodell «Ultra» i EU
+        på <strong>KI Pro</strong> og <strong>KI Ekspert</strong>, samt direkte
+        PSD2-bankkobling via ZTL Payment (ikke inkludert i prøveperiode; utgående PSD2-betalinger
+        koster 2,50 kr innenlands, 5,00 kr per innenlands lønnstransaksjon og 0 kr utland eks. mva,
+        fakturert månedlig når samlet beløp når 100 kr), uten modelltrening eller bindingstid.{' '}
+        <a href="/betalte-tillegg/">Les hvorfor disse koster penger, og se gratis alternativer</a>.
       </p>
     </div>
     <div class="tiers ki-plan-tiers">
@@ -258,7 +268,10 @@ const schema = [
                 {plan.quotaLabel} på{' '}
                 {plan.includesUltra ? '«Medium», «Smart» og «Ultra»' : '«Medium» og «Smart»'}
               </li>
-              <li>Inntil {formatPlanCount(plan.ehfMonthlyLimit)} EHF over Peppol i måneden</li>
+              <li>
+                Direkte PSD2-bankkobling (90 norske banker; utgående betaling 2,50 kr, lønn 5,00 kr,
+                utland 0 kr eks. mva)
+              </li>
               <li>{plan.summary}</li>
               <li>Kvoten nullstilles hver mandag, og «Lite» svarer ellers</li>
             </ul>

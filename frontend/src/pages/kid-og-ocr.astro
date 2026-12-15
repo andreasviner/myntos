@@ -1,0 +1,1279 @@
+---
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/**
+ * Offentlig veiledning for å opprette OCR-avtale (KID) i norske banker og
+ * koble den opp i Myntos (/kid-og-ocr/).
+ *
+ * Skrevet for norske bedriftseiere som vil ta i bruk KID på faktura uten å gå
+ * i dyre ERP- eller gebyrfeller. Strukturerte data (BreadcrumbList, HowTo og
+ * FAQPage) bygges fra de samme listene som siden tegner, slik at HTML og
+ * JSON-LD aldri driver fra hverandre.
+ */
+
+const SJEKKET = '2026-12-13';
+const URL = 'https://myntos.no/kid-og-ocr/';
+
+interface OppsettSteg {
+  tittel: string;
+  tekst: string;
+}
+
+const aktiveringsSteg: readonly OppsettSteg[] = [
+  {
+    tittel: 'Vent på bekreftelse fra banken',
+    tekst:
+      'Det tar normalt 1 til 5 virkedager før banken har registrert avtalen hos Mastercard Payment Services (tidligere Nets). Ikke slå på KID i Myntos før banken har bekreftet at avtalen er aktiv, ellers blir kundenes KID-betalinger avvist.',
+  },
+  {
+    tittel: 'Slå på OCR på riktig bankkonto i Myntos',
+    tekst:
+      'Åpne «KID-innstillinger» rett over på denne siden, under Faktura (Avansert eller Innstillinger), under Betalinger, eller under Innstillinger for selskapet → Tilpasning, og kryss av for «Kontoen har OCR-avtale (KID) i banken».',
+  },
+  {
+    tittel: 'Still inn stil, lengde og modulus likt som i banken',
+    tekst:
+      'Velg samme KID-stil («Dato + fakturanummer», «År + fakturanummer», «Kun fakturanummer» eller «Unik KID (uten mønster)»), KID-lengde («Automatisk (variabel lengde)» eller samme faste sifferlengde som i banken) og «Modulus (kontrollsiffer)» (Modulus 10 eller Modulus 11). Sjekk forhåndsvisningen og trykk «Lagre KID-innstillinger».',
+  },
+  {
+    tittel: 'Send en testbetaling og følg opp innbetalingene',
+    tekst:
+      'På nye fakturaer under Faktura krysses «Bruk KID på fakturaen» nå av automatisk. Betal gjerne 1 kr til deg selv fra en annen bank med den genererte KID-en for å se at den går rett gjennom. Innkommende KID-betalinger fanges opp automatisk ved PSD2-bankkobling under Bankavstemming, eller ved gratis filimport (OCR / camt.054) under Betalinger.',
+  },
+];
+
+interface Sporsmal {
+  q: string;
+  a: string;
+}
+
+const vanligeSporsmal: readonly Sporsmal[] = [
+  {
+    q: 'Hvorfor blir betalinger med KID avvist når kontoen ikke har OCR-avtale?',
+    a: 'Når en kunde taster inn KID i nettbanken, slår kjøpers bank opp mottakerkontoen i Nets-registeret for OCR. Finnes det ingen aktiv OCR-avtale på kontoen, eller stemmer ikke lengden eller kontrollsifferet, stopper banken betalingen med feilmelding som INVALID_OCR.',
+  },
+  {
+    q: 'Må jeg kjøpe bankintegrasjon (API eller SFTP) for å bruke KID i Myntos?',
+    a: 'Nei. Velg levering av OCR-filer via nettbank når du bestiller avtalen. Myntos leser innkommende KID-referanser automatisk via PSD2-bankkobling (på betalt plan), og du kan alltid laste ned OCR- eller camt.054-filer fra nettbanken og importere dem gratis (0 kr) under Betalinger i Myntos.',
+  },
+  {
+    q: 'Hva skal jeg velge når banken spør om regnskapssystem eller ERP?',
+    a: 'Velg «Annet ERP» eller «Annet regnskapssystem» og skriv Myntos manuelt. Ikke velg direkte levering til ERP hvis banken ber om en Nets Datasentral KundeenhetID eller legger på en egen SFTP-pakke.',
+  },
+  {
+    q: 'Bør jeg svare Ja eller Nei på «Må alle betalinger ha KID?»?',
+    a: 'Svar alltid Nei. Hvis tvungen KID slås på, avviser banken alle vanlige overføringer uten KID til kontoen, inkludert refusjoner, utbetalinger og kunder som glemmer KID.',
+  },
+  {
+    q: 'Hvilken KID-lengde bør jeg velge i banken?',
+    a: 'Vi anbefaler standardoppsettet i Myntos: «Unik KID (uten mønster)» med fast 10 siffer og Modulus 10 (den vanligste KID-lengden i Norge). Da fyller du bare inn 10 i KID 1 lengde i banken, slipper fremtidige endringer og røper ikke fakturanummer eller volum. Du kan også velge fast 10 siffer med «År + fakturanummer» eller «Kun fakturanummer», eller 12 eller 15 siffer med «Dato + fakturanummer».',
+  },
+];
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Kontohjelp', item: 'https://myntos.no/kontohjelp/' },
+      { '@type': 'ListItem', position: 3, name: 'OCR-avtale og KID', item: URL },
+    ],
+  },
+  {
+    '@type': 'HowTo',
+    '@id': `${URL}#guide`,
+    name: 'Slik setter du opp OCR-avtale (KID) i banken og i Myntos',
+    description:
+      'Praktisk guide til å bestille OCR-avtale for KID i norske banker, velge riktig KID-lengde og modulus, unngå gebyrfeller og aktivere KID på bankkontoen i Myntos.',
+    inLanguage: 'nb-NO',
+    dateModified: SJEKKET,
+    step: aktiveringsSteg.map((steg, index) => ({
+      '@type': 'HowToStep',
+      position: index + 1,
+      name: steg.tittel,
+      text: steg.tekst,
+    })),
+  },
+  {
+    '@type': 'FAQPage',
+    mainEntity: vanligeSporsmal.map((item) => ({
+      '@type': 'Question',
+      name: item.q,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: item.a,
+      },
+    })),
+  },
+];
+---
+
+<BaseLayout
+  title="Slik setter du opp OCR-avtale (KID) i banken | Myntos"
+  description="Steg-for-steg-guide til OCR-avtale og KID i norske banker (DNB, SpareBank 1, Nordea m.fl.): priser, KID-lengde, feller å unngå og oppsett i Myntos."
+  width="wide"
+  schema={schema}
+  dateModified={SJEKKET}
+>
+  <div class="ocr-guide">
+    <nav class="crumbs" aria-label="Brødsmuler">
+      <a href="/" data-auth-only="ut">Myntos</a>
+      <a href="/?forside=1" data-auth-only="inn">Myntos</a>
+      <span aria-hidden="true">/</span>
+      <a href="/kontohjelp/">Kontohjelp</a>
+      <span aria-hidden="true">/</span>
+      <span>OCR-avtale og KID</span>
+    </nav>
+
+    <div class="head page-banner">
+      <div class="page-banner-copy">
+        <h1>Slik setter du opp OCR-avtale (KID) i banken</h1>
+        <p class="lead">
+          For å motta fakturabetalinger med KID i Norge må mottakerkontoen din ha en aktiv
+          OCR-avtale i banken. Her er alt du trenger å vite om priser, gebyrfeller, valg av
+          KID-lengde og oppsett bank for bank, slik at det fungerer første gang i Myntos.
+        </p>
+      </div>
+      <div class="page-banner-art">
+        <Mascot pose="bank" width={148} />
+      </div>
+    </div>
+
+    <nav class="jump-bar" aria-label="Innhold på siden">
+      <a class="chip chip-live" id="ocr-live-chip" href="#mine-innstillinger" hidden>
+        Dine KID-innstillinger
+      </a>
+      <a class="chip" href="#hva-er-ocr">Hva er OCR?</a>
+      <a class="chip" href="#priser-og-feller">Priser og gebyrfelle</a>
+      <a class="chip" href="#kid-lengde">KID-format og lengde</a>
+      <a class="chip" href="#bestilling-i-banken">Viktig i skjemaet</a>
+      <a class="chip" href="#bank-for-bank">Bank for bank</a>
+      <a class="chip" href="#oppsett-i-myntos">Skru på i Myntos</a>
+      <a class="chip" href="#sporsmal">Vanlige spørsmål</a>
+    </nav>
+
+    <section class="card ocr-live-card" id="mine-innstillinger" hidden></section>
+    <template id="ocr-live-settings-template">
+      <div class="ocr-live-head">
+        <div>
+          <h2 class="ocr-live-title">
+            Dine KID- og OCR-innstillinger for <span data-ocr-company-name></span>
+          </h2>
+          <p class="ocr-live-sub">
+            Se og lagre KID-stil, fast eller variabel lengde og kontrollsiffer mens du fyller ut
+            bankens OCR-skjema. Du kan også åpne de samme innstillingene rett fra Faktura.
+          </p>
+        </div>
+      </div>
+      <div data-ocr-editor-host></div>
+    </template>
+
+    <div class="quick-bar" id="ocr-quick-bar" data-auth-only="inn">
+      <p>
+        <strong>Har du allerede fått bekreftet OCR-avtale fra banken?</strong> Slå den på og still
+        inn KID-lengde og modulus direkte på bankkontoen din.
+      </p>
+      <a class="btn btn-primary btn-small" href="/organisasjon/#selskap">
+        Åpne kontoinnstillinger →
+      </a>
+    </div>
+
+    <section class="guide-section" id="hva-er-ocr">
+      <h2>Hva er OCR-avtale, og hvorfor kan jeg ikke bare slå på KID?</h2>
+      <p>
+        <strong>OCR Giro</strong> (driftet av Mastercard Payment Services, tidligere Nets) er
+        bankinfrastrukturen i Norge som knytter KID-nummer til en bestemt mottakerkonto. Hver gang
+        en kunde legger inn et KID-nummer i nettbanken sin, sjekker kundens bank både at
+        kontrollsifferet stemmer og at mottakerkontoen har en aktiv OCR-avtale i registeret.
+      </p>
+      <p>
+        Hvis kontoen din <strong>ikke</strong> har aktiv OCR-avtale, avviser kundens bank
+        betalingen med feilmelding (ofte vist som <code>INVALID_OCR</code> eller at mottakerkontoen
+        ikke støtter KID). Det samme skjer hvis KID-en har en annen lengde eller et annet
+        kontrollsiffer (modulus) enn det som står i avtalen din.
+      </p>
+      <p>
+        Derfor er KID slått av som standard i Myntos. Sender du bare noen få fakturaer i måneden,
+        trenger du ikke OCR-avtale i det hele tatt: kunden betaler da helt vanlig til kontonummeret
+        ditt med fakturanummeret i meldingsfeltet, uten faste bankgebyrer.
+      </p>
+    </section>
+
+    <section class="guide-section" id="priser-og-feller">
+      <h2>Hva koster en OCR-avtale, og gebyrfellen mange overser</h2>
+      <p>
+        Prisene varierer fra bank til bank, men for en vanlig norsk bedriftskonto ligger en
+        OCR-avtale typisk i dette området (sjekk alltid gjeldende prisliste hos din bank og se vår
+        oversikt over <a href="/bankpriser/#kid">bankpriser for bedrift</a>):
+      </p>
+
+      <dl class="fee-summary" aria-label="Typiske bankpriser for OCR-avtale">
+        <div class="fee-row">
+          <dt>Etablering</dt>
+          <dd class="fee-val">ca. 300–500 kr</dd>
+          <dd class="fee-note">Engangsgebyr (opptil 600 kr i enkelte storbanker)</dd>
+        </div>
+        <div class="fee-row">
+          <dt>Månedspris</dt>
+          <dd class="fee-val">ca. 80–110 kr/mnd</dd>
+          <dd class="fee-note">Fast avgift per konto med OCR-avtale</dd>
+        </div>
+        <div class="fee-row">
+          <dt>Per innbetaling med KID</dt>
+          <dd class="fee-val">ca. 2,00–2,50 kr</dd>
+          <dd class="fee-note">Stykkpris per innkommende KID-betaling</dd>
+        </div>
+      </dl>
+
+      <aside class="callout callout-warn" role="note" aria-label="Viktig gebyrfelle ved OCR-avtale">
+        <h3>Pass på gebyret for «Innbetaling uten KID» (ca. 2,50 kr)</h3>
+        <p>
+          På nyere innbetalingsavtaler i banken, som DNBs <em>Innbetalingsavtale</em>, tas det et
+          eget transaksjonsgebyr på rundt <strong>2,50 kr</strong> for <em>hver eneste eksterne
+          innbetaling uten KID</em> til kontoen med avtale. Det gjelder altså refusjoner, vanlige
+          overføringer uten KID, MVA-tilgodebeløp og utbetalinger fra Vipps eller Stripe.
+        </p>
+        <p>
+          Overføringer mellom dine egne kontoer i samme bank er derimot normalt <strong>0 kr</strong>.
+          <strong>Sparetips:</strong> Hvis du mottar mange innkommende overføringer uten KID, kan du
+          opprette en egen underkonto i nettbanken kun for kundeinnbetalinger med KID, og la andre
+          innbetalinger gå til driftskontoen.
+        </p>
+      </aside>
+    </section>
+
+    <section class="guide-section" id="kid-lengde">
+      <h2>Velg riktig KID-format og lengde (banken mot Myntos)</h2>
+      <p>
+        De fleste norske banker og Nets krever at du oppgir <strong>faste KID-lengder</strong> i
+        bestillingsskjemaet, ikke «variabel lengde». DNB gir deg for eksempel tre felter:
+        <code>KID 1 lengde</code>, <code>KID 2 lengde</code> og <code>KID 3 lengde</code>.
+      </p>
+      <p>
+        I Myntos kan du stille inn både KID-stil, fast eller variabel lengde og modulus per
+        bankkonto rett øverst på denne siden (når du er innlogget), under «KID-innstillinger» på
+        <a href="/faktura/">Faktura</a> eller under
+        <a href="/organisasjon/#kid">Innstillinger for selskapet → Tilpasning</a>. Under ser du de ryddigste
+        oppsettene som passer rett inn i bankens skjema:
+      </p>
+
+      <div class="table-scroll">
+        <table class="data kid-table">
+          <thead>
+            <tr>
+              <th scope="col">Oppsett i Myntos</th>
+              <th scope="col">Hva du fyller inn i banken</th>
+              <th scope="col">Eksempel på KID (13.12.2026)</th>
+              <th scope="col">Passer best for</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <strong>Unik KID uten mønster (standard og anbefalt)</strong><br />
+                <span class="cell-sub">«Unik KID (uten mønster)», fast <strong>10</strong> siffer (8–25), Modulus 10</span>
+              </td>
+              <td>
+                Modulus <strong>10</strong><br />
+                <code>KID 1 lengde</code>: <strong>10</strong><br />
+                La <code>KID 2</code> og <code>KID 3</code> stå tomme
+              </td>
+              <td class="num-col">
+                <code>5200546959</code> <span class="cell-sub">(eksempel, 10 siffer)</span><br />
+                <code>3405400197</code> <span class="cell-sub">(ny unik KID per faktura)</span>
+              </td>
+              <td>
+                Standard i Myntos og den vanligste lengden i norske banker. Røper ikke
+                fakturanummer, dato eller volum, og krever aldri endring i bankavtalen.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <strong>Fast lengde, dato + fakturanummer</strong><br />
+                <span class="cell-sub">«Dato + fakturanummer», fast <strong>12</strong> eller <strong>15</strong> siffer, Modulus 10</span>
+              </td>
+              <td>
+                Modulus <strong>10</strong><br />
+                <code>KID 1 lengde</code>: <strong>12</strong> (eller <strong>15</strong>)<br />
+                La <code>KID 2</code> og <code>KID 3</code> stå tomme
+              </td>
+              <td class="num-col">
+                <code>202612130015</code> <span class="cell-sub">(faktura 1, 12 siffer)</span><br />
+                <code>202612130429</code> <span class="cell-sub">(faktura 42, 12 siffer)</span><br />
+                <code>202612130000423</code> <span class="cell-sub">(15 siffer)</span>
+              </td>
+              <td>
+                Hvis du vil se utstedelsesdato og fakturanummer rett i KID-en. 12 siffer dekker
+                1–999; 15 siffer dekker opptil 999 999 fakturaer.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <strong>Fast lengde, år + fakturanummer</strong><br />
+                <span class="cell-sub">«År + fakturanummer», fast <strong>10</strong> siffer, Modulus 10</span>
+              </td>
+              <td>
+                Modulus <strong>10</strong><br />
+                <code>KID 1 lengde</code>: <strong>10</strong><br />
+                La <code>KID 2</code> og <code>KID 3</code> stå tomme
+              </td>
+              <td class="num-col">
+                <code>2026000055</code> <span class="cell-sub">(faktura 5)</span><br />
+                <code>2026000428</code> <span class="cell-sub">(faktura 42 / 2026-0042)</span>
+              </td>
+              <td>
+                Kort, fast 10-sifret KID med lesbart årstall foran. Gir plass til opptil 99 999
+                fakturaer i året.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <strong>Fast lengde, kun fakturanummer</strong><br />
+                <span class="cell-sub">«Kun fakturanummer», fast <strong>10</strong> siffer, Modulus 10</span>
+              </td>
+              <td>
+                Modulus <strong>10</strong><br />
+                <code>KID 1 lengde</code>: <strong>10</strong><br />
+                La <code>KID 2</code> og <code>KID 3</code> stå tomme
+              </td>
+              <td class="num-col">
+                <code>0000000422</code> <span class="cell-sub">(faktura 42)</span><br />
+                <code>0202600011</code> <span class="cell-sub">(faktura 2026-0001)</span>
+              </td>
+              <td>
+                Kort, fast KID uansett volum, og gir plass til hele årsbaserte fakturanumre som
+                <code>2026-0001</code> uten avkorting.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <strong>Variabel lengde, dato + fakturanummer</strong><br />
+                <span class="cell-sub">«Dato + fakturanummer», «Automatisk (variabel lengde)», Modulus 10</span>
+              </td>
+              <td>
+                Modulus <strong>10</strong><br />
+                <code>KID 1 lengde</code>: <strong>10</strong><br />
+                <code>KID 2 lengde</code>: <strong>11</strong><br />
+                <code>KID 3 lengde</code>: <strong>12</strong>
+              </td>
+              <td class="num-col">
+                <code>2026121315</code> <span class="cell-sub">(faktura 1–9: 10 siffer)</span><br />
+                <code>20261213423</code> <span class="cell-sub">(faktura 10–99: 11 siffer)</span><br />
+                <code>202612131377</code> <span class="cell-sub">(faktura 100–999: 12 siffer)</span>
+              </td>
+              <td>
+                Enkle, lesbare KID-er uten ledende nuller for fortløpende fakturanumre 1 til 999.
+                Husk å utvide lengden før faktura 1 000.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <aside class="callout callout-info" role="note" aria-label="Tips om årsbaserte fakturanumre og Modulus">
+        <h3>Bruker du årsbasert fakturanummer (f.eks. 2026-0001)?</h3>
+        <p>
+          Nye selskaper i Myntos starter med årsbasert nummerering som <code>2026-0001</code>, som
+          inneholder 8 siffer (<code>20260001</code>). Velger du «Dato + fakturanummer» med variabel
+          lengde, blir KID-en da <strong>17 siffer</strong> (<code>20261213202600012</code>). Vil du
+          ha en kortere, fast lengde som aldri endrer seg, velg <strong>«Kun fakturanummer» med fast
+          10 siffer</strong> (<code>0202600011</code>) eller <strong>«Dato + fakturanummer» med fast
+          17 siffer</strong>. Du ser alltid eksakt antall siffer i forhåndsvisningen på bankkontoen
+          under <a href="/organisasjon/#kid">Innstillinger for selskapet → Tilpasning</a> og i «Forventet KID
+          i dag» under <a href="/faktura/">Faktura</a> → Innstillinger.
+        </p>
+        <p>
+          <strong>Modulus 10 eller 11?</strong> Velg alltid <strong>Modulus 10</strong> hvis du
+          bestiller en ny avtale. Har du allerede en eldre OCR-avtale med Modulus 11, støtter Myntos
+          det også under bankkontoens OCR-innstillinger.
+        </p>
+      </aside>
+    </section>
+
+    <section class="guide-section" id="bestilling-i-banken">
+      <h2>Fire ting du alltid må huske i bankens bestillingsskjema</h2>
+      <ul class="order-rules">
+        <li>
+          <h3>Sett «Må alle betalinger ha KID?» til Nei</h3>
+          <p>
+            Noen banker kaller dette «Tvungen KID» eller «Kun betalinger med KID». Velger du
+            <strong>Ja</strong>, avviser banken alle refusjoner, oppgjør og kundebetalinger som
+            mangler KID. Velg alltid <strong>Nei</strong>.
+          </p>
+        </li>
+        <li>
+          <h3>Velg «Annet ERP» og skriv Myntos</h3>
+          <p>
+            Myntos er foreløpig ikke forhåndsoppført som Nets Datasentral (<code>KundeenhetID</code>)
+            eller bank-SFTP-partner i bankenes nedtrekkslister. Velg <strong>«Annet ERP»</strong>
+            eller <strong>«Annet regnskapssystem»</strong> og skriv <code>Myntos</code> i feltet.
+          </p>
+        </li>
+        <li>
+          <h3>Velg levering via nettbank, ikke direkte ERP</h3>
+          <p>
+            Velg levering <strong>via nettbank</strong> (for eksempel <em>«Via DNB nettbank til mitt
+            ERP/regnskapssystem»</em>). Direkte ERP-levering krever en Nets Datasentral
+            <code>KundeenhetID</code> eller en dyr bankintegrasjonspakke. Myntos henter KID-er
+            automatisk via live PSD2-bankkobling, og importerer manuelle <code>OCR</code>- og
+            <code>camt.054</code>-filer gratis (0 kr) under <a href="/betalinger/">Betalinger</a>.
+          </p>
+        </li>
+        <li>
+          <h3>Hopp over tillegg og last ned PDF-kvittering</h3>
+          <p>
+            I bestillingsveiviseren foreslår banken ofte <strong>AvtaleGiro</strong>, betalte
+            ERP-filpakker eller <strong>Vipps</strong>. Hopp over alt du ikke trenger, og last ned
+            ordrebekreftelsen som PDF med en gang etter signering (DNB sender den for eksempel ikke
+            på e-post).
+          </p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="guide-section" id="bank-for-bank">
+      <h2>Slik bestiller du bank for bank</h2>
+      <p>
+        Menyveiene i norske nettbanker endres iblant, men feltene banken trenger er de samme. Velg
+        banken din under for konkret oppsett.
+      </p>
+
+      <div class="bank-list">
+        <details class="bank-item" open id="bank-dnb">
+          <summary>
+            <span class="bank-summary-main">
+              <span class="bank-name">DNB</span>
+              <span class="bank-tag">Nettbank Bedrift · DNB Innbetalingsavtale</span>
+            </span>
+            <svg class="bank-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </summary>
+          <div class="bank-body">
+            <ol class="bank-steps">
+              <li>
+                Logg inn i <strong>DNB Nettbank Bedrift</strong> og åpne
+                <strong>Filoverføring → Fakturere med KID</strong> (eller søk etter
+                <em>Innbetalingsavtale / OCR</em> i <strong>Tjenestebutikken</strong>).
+              </li>
+              <li>
+                Velg bedriftskontoen som skal motta kundeinnbetalinger. Vurder en egen underkonto
+                hvis hovedkontoen mottar mange overføringer uten KID.
+              </li>
+              <li>
+                Under regnskapssystem velger du <strong>«Annet ERP»</strong> og skriver
+                <code>Myntos</code> manuelt.
+              </li>
+              <li>
+                Velg filformat <strong>OCR</strong> og kontrollsiffer <strong>Modulus 10</strong>.
+              </li>
+              <li>
+                Fyll inn KID-lengde i feltene <code>KID 1 lengde</code>, <code>KID 2 lengde</code>
+                og <code>KID 3 lengde</code>: enten <strong>10, 11 og 12</strong> (for variabel
+                «Dato + fakturanummer» på faktura 1–999), eller kun <strong>en fast lengde</strong>
+                i <code>KID 1 lengde</code> (f.eks. <strong>10</strong> med «Kun fakturanummer»,
+                eller <strong>12</strong> / <strong>15</strong> med «Dato + fakturanummer»).
+              </li>
+              <li>
+                Sett <strong>«Må alle betalinger ha KID?»</strong> til <strong>Nei</strong>.
+              </li>
+              <li>
+                Under fillevering velger du <strong>«Via DNB nettbank til mitt
+                ERP/regnskapssystem»</strong>. Ikke velg «Direkte til mitt ERP/regnskapssystem»
+                (den spør etter Nets <code>KundeenhetID</code> eller krever egen ERP-filavtale).
+              </li>
+              <li>
+                På steg 3 (tilleggstjenester) hopper du over <strong>AvtaleGiro</strong> og
+                <strong>Vipps</strong> hvis du bare skal fakturere med KID.
+              </li>
+              <li>
+                Signer bestillingen og <strong>last ned ordrebekreftelsen som PDF med en
+                gang</strong>. DNB sender den ikke på e-post.
+              </li>
+            </ol>
+            <p class="bank-note">
+              <strong>Prisnivå hos DNB:</strong> Standard DNB Innbetalingsavtale koster normalt ca.
+              300 kr i etablering, ca. 90 kr/mnd, ca. 2,25 kr per innbetaling med KID og ca. 2,50 kr
+              per ekstern innbetaling uten KID (interne overføringer mellom egne DNB-kontoer er
+              0 kr). Kontroller oppdatert pris i DNBs prisliste før du signerer.
+            </p>
+          </div>
+        </details>
+
+        <details class="bank-item" id="bank-sparebank1">
+          <summary>
+            <span class="bank-summary-main">
+              <span class="bank-name">SpareBank 1 (SMN, Østlandet, Sør-Norge, Nord-Norge m.fl.)</span>
+              <span class="bank-tag">Nettbank Bedrift · Faktura med KID (OCR)</span>
+            </span>
+            <svg class="bank-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </summary>
+          <div class="bank-body">
+            <ol class="bank-steps">
+              <li>
+                Logg inn i <strong>Nettbank Bedrift</strong> eller åpne bedriftssidene til din
+                lokale SpareBank 1-bank under <strong>Bedrift → Daglig drift / Regnskap → Faktura
+                med KID (OCR)</strong>. Du kan også be bedriftsrådgiveren din om bestillingsskjema.
+              </li>
+              <li>
+                Velg mottakerkontoen og oppgi <strong>«Annet regnskapssystem»</strong> med navn
+                <code>Myntos</code>.
+              </li>
+              <li>
+                Be om levering av <strong>OCR</strong>- eller <strong>camt.054</strong>-filer via
+                nettbank, slik at du slipper dyre SFTP- eller integrasjonspakker (for eksempel tar
+                enkelte SpareBank 1-banker 5 000 kr for SFTP-mottak).
+              </li>
+              <li>
+                Velg <strong>Modulus 10</strong>, fast KID-lengde (anbefalt: <strong>10</strong>
+                for «Kun fakturanummer», eller <strong>12</strong> / <strong>15</strong> for «Dato +
+                fakturanummer»; eventuelt <strong>10, 11 og 12</strong> ved variabel lengde), og
+                oppgi at kontoen fortsatt skal ta imot betalinger uten KID.
+              </li>
+            </ol>
+            <p class="bank-note">
+              <strong>Prisnivå i SpareBank 1:</strong> Prisene settes av hver lokal SpareBank
+              1-bank og ligger normalt rundt 250–500 kr i etablering, 65–95 kr/mnd og 1,50–2,50 kr
+              per KID-innbetaling.
+            </p>
+          </div>
+        </details>
+
+        <details class="bank-item" id="bank-nordea">
+          <summary>
+            <span class="bank-summary-main">
+              <span class="bank-name">Nordea (Nordea Business)</span>
+              <span class="bank-tag">Nordea Business · OCR-avtale</span>
+            </span>
+            <svg class="bank-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </summary>
+          <div class="bank-body">
+            <ol class="bank-steps">
+              <li>
+                Logg inn i <strong>Nordea Business</strong> (eller Corporate Netbank) og se under
+                <strong>Konto og betalinger</strong> / <strong>Innbetalinger</strong> etter
+                <strong>OCR-avtale</strong>. Finner du ikke skjemaet i din nettbankversjon, send en
+                melding til Kundeservice Bedrift inne i nettbanken og be om avtaleskjema for OCR.
+              </li>
+              <li>
+                Velg mottakerkonto og oppgi <code>Myntos</code> under annet regnskapssystem. Velg
+                returfiler (OCR / <code>camt.054</code>) via nettbank, slik at du slipper etablering
+                av Corporate Access Account Reporting.
+              </li>
+              <li>
+                Sett kontrollmetode til <strong>Modulus 10</strong>, legg inn KID-lengde (Nordea
+                støtter normalt opptil tre lengder mellom 4 og 25 siffer, for eksempel fast
+                <strong>10</strong>, <strong>12</strong> eller <strong>15</strong>, eller
+                <strong>10 / 11 / 12</strong>), og velg <strong>Nei</strong> på tvungen KID.
+              </li>
+            </ol>
+            <p class="bank-note">
+              <strong>Prisnivå hos Nordea:</strong> Publisert standardpris for OCR ligger normalt
+              rundt 600 kr i etablering, 90 kr/mnd og 2,50 kr per KID-transaksjon, i tillegg til
+              vanlig Nordea Business-abonnement.
+            </p>
+          </div>
+        </details>
+
+        <details class="bank-item" id="bank-handelsbanken-danske">
+          <summary>
+            <span class="bank-summary-main">
+              <span class="bank-name">Handelsbanken og Danske Bank</span>
+              <span class="bank-tag">Nettbedrift · District</span>
+            </span>
+            <svg class="bank-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </summary>
+          <div class="bank-body">
+            <p>
+              <strong>Handelsbanken:</strong> Logg inn i <strong>Nettbedrift</strong> med
+              administratorrettigheter og åpne <strong>Administrasjon → OCR Bestilling</strong>.
+              Velg mottakerkonto, oppgi <code>Myntos</code> som økonomisystem, velg levering via
+              Nettbedrift (unngå egen sFTP-avtale), <strong>Modulus 10</strong>, ønsket KID-lengde
+              og <strong>Nei</strong> på tvungen KID. Avtalen er som regel klar neste virkedag.
+            </p>
+            <p>
+              <strong>Danske Bank:</strong> Logg inn i bedriftsnettbanken <strong>District</strong>
+              og se under <strong>Marketplace</strong> eller <strong>Innstillinger / Avtaler</strong>,
+              eller kontakt Danske Bank Bedrift via meldingsinnboksen i District for å opprette
+              OCR-avtale. Be om standard OCR-avtale uten dyr API- eller SFTP-pakke (som ellers kan
+              koste 3 000–4 000 kr i etablering), med <code>Myntos</code> som system,
+              <strong>Modulus 10</strong>, fast KID-lengde og <strong>Nei</strong> på tvungen KID.
+            </p>
+          </div>
+        </details>
+
+        <details class="bank-item" id="bank-andre-norske">
+          <summary>
+            <span class="bank-summary-main">
+              <span class="bank-name">BN Bank, Cultura Bank, Landkreditt Bank og Sparebanken Norge</span>
+              <span class="bank-tag">Standard Nets OCR-giro og camt.054</span>
+            </span>
+            <svg class="bank-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </summary>
+          <div class="bank-body">
+            <p>
+              Alle fire er norske banker som tilbyr standard Nets <strong>OCR-giro</strong> (og hos
+              flere også <code>camt.054</code> / <em>Innbetaling Total</em>). Bestilling gjøres i
+              bedriftsnettbanken eller ved å sende inn avtaleskjema til bankens bedriftsservice,
+              signert av daglig leder eller person med signaturrett.
+            </p>
+            <ul>
+              <li>
+                Oppgi mottakerkonto, <code>Myntos</code> som regnskapssystem («Annet»), fillevering
+                via nettbank, <strong>Modulus 10</strong>, ønsket KID-lengde (helst en fast lengde
+                som <strong>10</strong>, <strong>12</strong> eller <strong>15</strong>) og at
+                betalinger uten KID fortsatt skal tillates.
+              </li>
+              <li>
+                <strong>Cultura Bank:</strong> Publisert pris for OCR-giro ligger rundt 500 kr i
+                etablering og 80 kr/mnd per avtale.
+              </li>
+              <li>
+                <strong>Landkreditt Bank:</strong> Tilbyr både vanlig OCR-giro via Nets og
+                <em>Innbetaling Total</em> (<code>camt.054</code>). Ved ny OCR-avtale kan banken og
+                Nets be om en kort godkjenningstest før oppstart.
+              </li>
+              <li>
+                <strong>BN Bank og Sparebanken Norge:</strong> Kontakt bedriftsavdelingen eller bruk
+                avtaleskjemaet i nettbank bedrift; be om vanlig nettbanklevering uten egen
+                SFTP-etablering (som ellers kan være svært kostbar).
+              </li>
+            </ul>
+          </div>
+        </details>
+
+        <details class="bank-item" id="bank-folio">
+          <summary>
+            <span class="bank-summary-main">
+              <span class="bank-name">Folio</span>
+              <span class="bank-tag">Krever Standard/Avansert · forbehold om partnerkobling</span>
+            </span>
+            <svg class="bank-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </summary>
+          <div class="bank-body">
+            <p>
+              Folio (med konto gjennom Sparebanken Norge) tilbyr KID/OCR kun på abonnementene
+              <strong>Standard</strong> og <strong>Avansert</strong> (0 kr etablering, 2,25 kr per
+              mottatt KID-betaling).
+            </p>
+            <p>
+              <strong>Viktig forbehold for Myntos-brukere:</strong> Folios egen KID/OCR-aktivering er
+              bygget rundt direkteintegrerte regnskapspartnere (som Fiken og Tripletex) og krever
+              normalt en støttet partnerkobling for å aktivere full OCR-fillevering. Ta kontakt med
+              Folio før du oppgraderer for å avklare om de kan aktivere frittstående OCR på kontoen
+              din. Hvis ikke, lar du OCR stå av på Folio-kontoen i Myntos og lar kundene betale med
+              fakturanummer i meldingsfeltet, eller bruker en annen norsk bedriftskonto til
+              KID-fakturaer.
+            </p>
+          </div>
+        </details>
+
+        <details class="bank-item" id="bank-uten-ocr">
+          <summary>
+            <span class="bank-summary-main">
+              <span class="bank-name">Banker uten norsk OCR/KID (Lunar Business, Wise, Revolut m.fl.)</span>
+              <span class="bank-tag">Ingen norsk OCR-avtale · fakturer uten KID</span>
+            </span>
+            <svg class="bank-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </summary>
+          <div class="bank-body">
+            <p>
+              Utenlandske banker og e-pengeforetak som <strong>Lunar Business</strong>,
+              <strong>Wise</strong> og <strong>Revolut</strong> er ikke koblet til norsk Nets
+              OCR-giro og kan ikke motta norske KID-betalinger.
+            </p>
+            <p>
+              Bruker du en slik konto, skal du <strong>la «Kontoen har OCR-avtale (KID) i banken»
+              stå avslått</strong> i Myntos og sende fakturaer uten KID. Kundene betaler da med
+              fakturanummeret i vanlig betalingsmelding, og du avstemmer innbetalingene manuelt under
+              <a href="/bank/">Bankavstemming</a>. Se <a href="/bankpriser/#kid">Bankpriser for
+              bedrift</a> for oversikt over hvilke banker som støtter KID/OCR.
+            </p>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section class="guide-section" id="oppsett-i-myntos">
+      <h2>Slik skrur du på KID i Myntos når banken har bekreftet</h2>
+      <ol class="steps steps-accent">
+        {
+          aktiveringsSteg.map((steg) => (
+            <li>
+              <h3>{steg.tittel}</h3>
+              <p>{steg.tekst}</p>
+            </li>
+          ))
+        }
+      </ol>
+      <p class="myntos-note">
+        <strong>Trenger du å importere OCR-filer manuelt?</strong> På <a href="/betalinger/">Betalinger</a>
+        under fanen <strong>«OCR og camt.054»</strong> laster du opp <code>.ocr</code>-,
+        <code>.txt</code>-, <code>.dat</code>- eller <code>camt.054</code>-filer fra nettbanken helt
+        gratis (0 kr) og bokfører alle matchede kundefakturaer med ett klikk. Har du betalt plan med
+        live PSD2-bankkobling, henter Myntos innkommende transaksjoner med KID rett inn i
+        <a href="/bank/">Bankavstemming</a>.
+      </p>
+    </section>
+
+    <section class="guide-section" id="sporsmal">
+      <h2>Vanlige spørsmål om KID og OCR</h2>
+      <div class="faq-list">
+        {
+          vanligeSporsmal.map((item) => (
+            <details class="faq-item">
+              <summary>{item.q}</summary>
+              <p>{item.a}</p>
+            </details>
+          ))
+        }
+      </div>
+    </section>
+
+    <div class="cta cta-banner card" data-auth-only="inn">
+      <div class="cta-banner-lead">
+        <Mascot pose="faktura" width={92} />
+        <div class="cta-banner-copy">
+          <h2 class="cta-title">Klar til å aktivere KID på bankkontoen?</h2>
+          <p class="card-hint">
+            Åpne Innstillinger for selskapet for å skru på OCR-avtale, velge KID-lengde og se
+            forhåndsvisning av KID før du utsteder neste faktura.
+          </p>
+        </div>
+      </div>
+      <div class="cta-actions">
+        <a class="btn btn-primary" href="/organisasjon/#kid">Til KID-innstillinger</a>
+        <a class="btn btn-ghost" href="/faktura/">Til Faktura</a>
+      </div>
+    </div>
+
+    <div class="cta cta-banner card" data-auth-only="ut">
+      <div class="cta-banner-lead">
+        <Mascot pose="velkommen" width={92} />
+        <div class="cta-banner-copy">
+          <h2 class="cta-title">Fakturer med KID gratis i Myntos</h2>
+          <p class="card-hint">
+            Myntos koster 0 kr for alltid, med støtte for KID, EHF, gratis import av OCR- og
+            camt.054-filer og full bokføring for AS og ENK.
+          </p>
+        </div>
+      </div>
+      <div class="cta-actions">
+        <a class="btn btn-primary" href="/registrer/">Opprett gratis konto</a>
+        <a class="btn btn-ghost" href="/bankpriser/#kid">Se bankpriser</a>
+      </div>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .ocr-guide {
+    max-width: 64rem;
+  }
+
+  .crumbs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    font-size: 0.86rem;
+    color: var(--faint);
+    padding-top: 0.5rem;
+  }
+  .crumbs a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .crumbs a:hover,
+  .crumbs a:focus-visible {
+    color: var(--fg-strong);
+    text-decoration: underline;
+  }
+
+  .head {
+    padding: 1rem 0 0.5rem;
+    margin-bottom: 0.75rem;
+  }
+  .head .page-banner-copy {
+    max-width: 44rem;
+  }
+  .lead {
+    font-size: 1.08rem;
+    max-width: 64ch;
+  }
+
+  .jump-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0.5rem 0 1.75rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.4rem 0.82rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.85rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+  }
+  .chip:hover,
+  .chip:focus-visible {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .chip-live {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 620;
+  }
+
+  .ocr-live-card {
+    margin-bottom: 2rem;
+    border: 1px solid var(--accent-line);
+    scroll-margin-top: 5.5rem;
+  }
+  .ocr-live-head {
+    margin-bottom: 1rem;
+  }
+  .ocr-live-title {
+    margin: 0 0 0.35rem;
+    font-size: 1.2rem;
+  }
+  .ocr-live-sub {
+    margin: 0;
+    font-size: 0.93rem;
+    color: var(--muted);
+    max-width: 66ch;
+    line-height: 1.55;
+  }
+
+  .quick-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem 1.25rem;
+    padding: 1rem 1.25rem;
+    margin-bottom: 2rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius);
+    background: var(--accent-soft);
+  }
+  .quick-bar p {
+    margin: 0;
+    font-size: 0.94rem;
+    color: var(--fg);
+    max-width: 44rem;
+  }
+
+  .guide-section {
+    margin-top: 2.75rem;
+    scroll-margin-top: 5.5rem;
+  }
+  .guide-section h2 {
+    margin: 0 0 0.85rem;
+  }
+  .guide-section > p {
+    max-width: 68ch;
+    margin: 0 0 0.95rem;
+    color: var(--fg);
+  }
+
+  .fee-summary {
+    margin: 1.2rem 0 1.4rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .fee-row {
+    display: grid;
+    grid-template-columns: minmax(11rem, 15rem) minmax(9rem, 11.5rem) minmax(0, 1fr);
+    gap: 0.4rem 1.25rem;
+    align-items: baseline;
+    padding: 0.85rem 1.2rem;
+  }
+  .fee-row + .fee-row {
+    border-top: 1px solid var(--border);
+  }
+  .fee-row dt {
+    font-weight: 600;
+    color: var(--fg-strong);
+    font-size: 0.94rem;
+  }
+  .fee-row dd {
+    margin: 0;
+  }
+  .fee-val {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-weight: 650;
+    color: var(--fg-strong);
+    font-size: 0.96rem;
+    white-space: nowrap;
+  }
+  .fee-note {
+    font-size: 0.88rem;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+
+  .callout {
+    margin: 1.25rem 0 0;
+    padding: 1.15rem 1.3rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .callout h3 {
+    margin: 0 0 0.5rem;
+    font-size: 1.02rem;
+  }
+  .callout p {
+    margin: 0 0 0.65rem;
+    max-width: 68ch;
+    font-size: 0.94rem;
+    line-height: 1.6;
+  }
+  .callout p:last-child {
+    margin-bottom: 0;
+  }
+  .callout-warn {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+  }
+  .callout-warn h3 {
+    color: var(--gold-ink);
+  }
+  .callout-info {
+    border-color: var(--accent-line);
+    background: var(--surface-2);
+  }
+
+  .table-scroll {
+    margin: 1.2rem 0 1.35rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overflow-x: auto;
+  }
+  .kid-table {
+    width: 100%;
+    min-width: 46rem;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .kid-table th,
+  .kid-table td {
+    padding: 0.85rem 0.95rem;
+    vertical-align: top;
+    text-align: left;
+  }
+  .kid-table thead th {
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.76rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .kid-table tbody tr + tr td {
+    border-top: 1px solid var(--border);
+  }
+  .cell-sub {
+    color: var(--muted);
+    font-size: 0.83rem;
+  }
+  .num-col code {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .order-rules {
+    list-style: none;
+    margin: 1rem 0 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .order-rules li {
+    padding: 1.05rem 1.25rem;
+  }
+  .order-rules li + li {
+    border-top: 1px solid var(--border);
+  }
+  .order-rules h3 {
+    margin: 0 0 0.35rem;
+    font-size: 1rem;
+  }
+  .order-rules p {
+    margin: 0;
+    max-width: 68ch;
+    font-size: 0.93rem;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+
+  .bank-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-top: 1.1rem;
+  }
+  .bank-item {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .bank-item[open] {
+    border-color: var(--border-strong);
+  }
+  .bank-item summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    min-height: 3.1rem;
+    padding: 0.9rem 1.2rem;
+    cursor: pointer;
+    list-style: none;
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+  .bank-item summary::-webkit-details-marker {
+    display: none;
+  }
+  .bank-item summary:hover {
+    background: var(--surface-2);
+  }
+  .bank-summary-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.9rem;
+    min-width: 0;
+  }
+  .bank-name {
+    font-size: 1.02rem;
+  }
+  .bank-tag {
+    font-size: 0.82rem;
+    font-weight: 450;
+    color: var(--muted);
+  }
+  .bank-chevron {
+    flex: 0 0 auto;
+    color: var(--muted);
+    transition: transform 160ms ease;
+  }
+  .bank-item[open] .bank-chevron {
+    transform: rotate(180deg);
+  }
+  .bank-body {
+    padding: 0 1.25rem 1.2rem;
+    border-top: 1px solid var(--border);
+  }
+  .bank-body p {
+    margin: 0.85rem 0 0;
+    max-width: 68ch;
+    font-size: 0.94rem;
+    line-height: 1.62;
+  }
+  .bank-steps,
+  .bank-body ul {
+    margin: 0.85rem 0 0;
+    padding-left: 1.35rem;
+    max-width: 68ch;
+  }
+  .bank-steps li,
+  .bank-body ul li {
+    margin-bottom: 0.5rem;
+    font-size: 0.94rem;
+    line-height: 1.58;
+  }
+  .bank-note {
+    padding: 0.75rem 0.95rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+
+  .steps {
+    list-style: none;
+    counter-reset: steg;
+    padding: 0;
+    margin: 1.2rem 0 0;
+  }
+  .steps li {
+    counter-increment: steg;
+    position: relative;
+    padding: 0 0 1.35rem 3.1rem;
+  }
+  .steps li::before {
+    content: counter(steg);
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 2rem;
+    height: 2rem;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.85rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .steps li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    left: 1rem;
+    top: 2.25rem;
+    bottom: 0.45rem;
+    width: 1px;
+    background: var(--border);
+  }
+  .steps h3 {
+    margin: 0.15rem 0 0.3rem;
+    font-size: 1.02rem;
+  }
+  .steps p {
+    margin: 0;
+    max-width: 66ch;
+    color: var(--muted);
+    font-size: 0.95rem;
+    line-height: 1.6;
+  }
+
+  .myntos-note {
+    margin-top: 0.4rem;
+    max-width: 68ch;
+    padding: 0.95rem 1.15rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    font-size: 0.92rem;
+    line-height: 1.6;
+  }
+
+  .faq-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    margin-top: 0.9rem;
+  }
+  .faq-item {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    padding: 0.85rem 1.15rem;
+  }
+  .faq-item summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .faq-item p {
+    margin: 0.65rem 0 0;
+    max-width: 66ch;
+    color: var(--muted);
+    font-size: 0.93rem;
+    line-height: 1.6;
+  }
+
+  .cta {
+    margin-top: 2.75rem;
+  }
+  .cta-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    align-items: center;
+  }
+
+  code {
+    font-family: var(--font-numeric);
+    font-size: 0.87em;
+    background: color-mix(in srgb, var(--border) 48%, transparent);
+    padding: 0.08rem 0.32rem;
+    border-radius: 5px;
+  }
+
+  @media (max-width: 50rem) {
+    .fee-row {
+      grid-template-columns: 1fr;
+      gap: 0.2rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chip,
+    .bank-chevron {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  import { getNextFakturaNumber } from '../lib/api';
+  import { currentCompany, hasBooksAccess, loadCompanies } from '../lib/company';
+  import { show } from '../lib/dom';
+  import { mountKidSettingsEditor } from '../lib/ocr_kid_settings';
+  import { loadSession } from '../lib/session';
+
+  async function initLiveKidSettings(): Promise<void> {
+    const host = document.querySelector<HTMLElement>('#mine-innstillinger');
+    const template = document.querySelector<HTMLTemplateElement>('#ocr-live-settings-template');
+    const chip = document.querySelector<HTMLAnchorElement>('#ocr-live-chip');
+    const quickBar = document.querySelector<HTMLElement>('#ocr-quick-bar');
+    if (host === null || template === null) return;
+
+    const session = await loadSession().catch(() => null);
+    if (session === null) return;
+
+    const companies = await loadCompanies().catch(() => []);
+    const active = currentCompany(companies);
+    if (active === undefined || !hasBooksAccess(active)) return;
+
+    const fragment = template.content.cloneNode(true) as DocumentFragment;
+    const companyNameSlot = fragment.querySelector<HTMLElement>('[data-ocr-company-name]');
+    if (companyNameSlot !== null) companyNameSlot.textContent = active.name;
+    const editorHost = fragment.querySelector<HTMLElement>('[data-ocr-editor-host]');
+    if (editorHost === null) return;
+
+    host.replaceChildren(fragment);
+    const controller = mountKidSettingsEditor(editorHost, {
+      company: active,
+      mode: 'inline',
+      showGuideLink: false,
+      showManageAccountsLink: true,
+      closeOnSave: false,
+    });
+
+    show(host, true);
+    if (chip !== null) show(chip, true);
+    if (quickBar !== null) show(quickBar, false);
+
+    const next = await getNextFakturaNumber(active.id).catch(() => null);
+    if (next !== null && next.document_number) {
+      controller.setNextDocumentNumber(next.document_number);
+    }
+  }
+
+  void initLiveKidSettings();
+</script>

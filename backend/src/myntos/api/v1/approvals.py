@@ -25,13 +25,25 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    File,
+    Form,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 
 from myntos.api.deps import (
     KEY_APPROVAL_ATTACHMENTS_EXTENSION,
     KEY_ID_PORTEN_EXTENSION,
+    KEY_ID_PORTEN_PURPOSE_EXTENSION,
+    KEY_PSD2_EXTENSION,
     KEY_READ,
     KEY_SEND_EXTENSION,
     CompanyContext,
@@ -43,6 +55,7 @@ from myntos.api.deps import (
 from myntos.api.files import file_response
 from myntos.api.v1.skatt import has_usable_login
 from myntos.auth import approval_targets, approvals
+from myntos.auth.idporten.client import IDPORTEN_PURPOSES, IdPortenPurpose
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.domain.bilag import service as bilag_service
@@ -58,6 +71,7 @@ from myntos.domain.identity.errors import (
     AttachmentsNotAcceptedError,
     FilingIsDoneOnThePageError,
     IdPortenLoginRequiredError,
+    InvalidAgentScopeError,
     NotYourAgentError,
 )
 from myntos.domain.identity.models import (
@@ -79,6 +93,7 @@ from myntos.domain.mva.errors import (
     NotVatRegisteredError,
     PeriodNotOverError,
 )
+from myntos.domain.notifications import service as notifications_service
 from myntos.skattemelding import service as skattemelding_service
 from myntos.skattemelding.errors import SkattemeldingYearNotSupportedError
 
@@ -134,6 +149,15 @@ class ApprovalResponse(BaseModel):
     # Whether it goes with the person's own ID-porten login, which they must
     # hold when they approve (409 id_porten_login_required until they do).
     needs_id_porten: bool
+    # Which purpose-scoped ID-porten login this approval requires (for example
+    # ``mva``, ``skattemelding``, ``aarsregnskap``), or null when not applicable.
+    id_porten_purpose: str | None = None
+    # Whether this request accesses or syncs Open Banking / PSD2 bank details.
+    # Always triggers the external-AI data-training warning on /godkjenning/.
+    is_psd2: bool = False
+    # Whether the key behind this approval currently has ongoing PSD2 bank
+    # access enabled (``AgentKey.psd2_read_allowed``).
+    key_psd2_read_allowed: bool = False
     # The agent's own sentence about it. Written by the agent, and so to be
     # read as the agent's claim, beside what was actually sent.
     note: str | None
@@ -187,6 +211,13 @@ def _declared(app: Any, approval: AgentApproval) -> dict[str, Any]:
     return approvals.operation_for(app, approval.method, approval.path) or {}
 
 
+def _id_porten_purpose(declared: dict[str, Any]) -> IdPortenPurpose | None:
+    raw = declared.get(KEY_ID_PORTEN_PURPOSE_EXTENSION)
+    if isinstance(raw, str) and raw in IDPORTEN_PURPOSES:
+        return raw
+    return None
+
+
 def _response(
     approval: AgentApproval,
     *,
@@ -214,6 +245,9 @@ def _response(
         label=approval.label,
         sends_out=declared.get(KEY_SEND_EXTENSION) is True,
         needs_id_porten=declared.get(KEY_ID_PORTEN_EXTENSION) is True,
+        id_porten_purpose=_id_porten_purpose(declared),
+        is_psd2=bool(approval.is_psd2 or declared.get(KEY_PSD2_EXTENSION) is True),
+        key_psd2_read_allowed=bool(approval.key.psd2_read_allowed),
         note=approval.note,
         target=target or [],
         method=approval.method,
@@ -315,6 +349,8 @@ async def list_approvals(
     user: CurrentUser,
     db: DbSession,
     status_filter: Annotated[Literal["pending", "all"], Query(alias="status")] = "all",
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> list[ApprovalResponse]:
     """What keys asked to do and how it went, newest first («godkjenning»).
 
@@ -327,7 +363,8 @@ async def list_approvals(
     With a key: only what this key asked. Signed in: what your own keys asked,
     and with ``member:manage`` everybody's. ``status=pending`` narrows it to
     what still waits (stored as waiting; a few of those may show as
-    ``expired`` or ``key_stopped``).
+    ``expired`` or ``key_stopped``). Paginate with ``limit`` (1-500, default
+    100) and ``offset`` (default 0).
 
     ``status`` on each: ``pending`` waits; ``done`` ran and ``result`` is what
     the route answered (a voucher, an invoice); ``failed`` ran and was refused,
@@ -348,6 +385,8 @@ async def list_approvals(
         key_id=caller.key.key.id if caller.key is not None else None,
         user_id=None if caller.key is not None or everyone else user.id,
         pending_only=status_filter == "pending",
+        limit=limit,
+        offset=offset,
     )
     await approvals.settle_filings(db, found)
     await db.flush()
@@ -522,6 +561,7 @@ async def add_attachment(
 async def request_filing(
     payload: FilingRequest,
     request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     caller: CurrentCaller,
     user: CurrentUser,
@@ -614,6 +654,14 @@ async def request_filing(
         )
         db.add(waiting)
         await db.flush()
+        await notifications_service.schedule_agent_approval_push(
+            db,
+            request,
+            background,
+            user_id=caller.key.key.user_id,
+            company_id=company.id,
+            approval_id=waiting.id,
+        )
     approval = await approvals.get_approval(db, company_id=company.id, approval_id=waiting.id)
     return _response(approval, user_id=None, app=request.app)
 
@@ -680,6 +728,9 @@ class ApproveRequest(BaseModel):
     # Every file the person was shown with the request, by the ``id`` in
     # ``files``; an empty list when there were none. See ApprovalChangedError.
     files: list[int] = Field(max_length=500)
+    # Optional opt-in on a PSD2 bank-data approval: grants ongoing direct PSD2
+    # bank access to this agent key until the user disables it under Tilgang.
+    allow_psd2_future: bool = False
 
 
 @router.post("/companies/{company_id}/godkjenninger/{approval_id}/godkjenn")
@@ -717,6 +768,12 @@ async def approve(
     than those is refused with 409 ``approval_changed``, still waits, and is to
     be looked at again: a yes covers what was on the screen, and nothing the
     key added after that.
+
+    For a PSD2 bank-data approval (``is_psd2=true`` and ``sends_out=false``),
+    setting ``allow_psd2_future=true`` also enables ongoing PSD2 bank access on
+    the key so future PSD2 bank-data fetches run without waiting for approval
+    until disabled under Innstillinger → Tilgang. Refused with 422
+    ``invalid_agent_scope`` on non-PSD2 or outbound ``sends_out`` requests.
     """
     approval = await _visible(db, caller, context, approval_id)
     if approval.kind is AgentApprovalKind.FILING:
@@ -735,13 +792,25 @@ async def approve(
             "forespørselen har fått andre filer enn dem du så. Se over den igjen før du godkjenner."
         )
     app = request.app
-    if _declared(app, approval).get(KEY_ID_PORTEN_EXTENSION) is True and not (
-        await has_usable_login(db, user)
-    ):
-        raise IdPortenLoginRequiredError(
-            "dette sendes til Skatteetaten med din egen ID-porten-innlogging. Logg inn med "
-            "ID-porten, og godkjenn så igjen."
+    declared = _declared(app, approval)
+    is_psd2 = bool(approval.is_psd2 or declared.get(KEY_PSD2_EXTENSION) is True)
+    sends_out = declared.get(KEY_SEND_EXTENSION) is True
+    if payload.allow_psd2_future and (not is_psd2 or sends_out):
+        raise InvalidAgentScopeError(
+            "fremtidig banktilgang kan bare gis når du godkjenner en PSD2-forespørsel om bankdata"
         )
+    if declared.get(KEY_ID_PORTEN_EXTENSION) is True:
+        purpose = _id_porten_purpose(declared)
+        usable = (
+            await has_usable_login(db, user, purpose=purpose)
+            if purpose is not None
+            else await has_usable_login(db, user)
+        )
+        if not usable:
+            raise IdPortenLoginRequiredError(
+                "dette sendes til Skatteetaten med din egen ID-porten-innlogging. Logg inn med "
+                "ID-porten, og godkjenn så igjen."
+            )
     claimed = approvals.Claimed.of(
         approval,
         _attachments_route(request, approval),
@@ -767,6 +836,13 @@ async def approve(
     )
     if getattr(claim, "rowcount", 0) != 1:
         raise ApprovalNotPendingError("forespørselen ble avgjort i samme øyeblikk et annet sted")
+    if payload.allow_psd2_future:
+        await db.execute(
+            update(AgentKey)
+            .where(AgentKey.id == approval.key_id, AgentKey.company_id == approval.company_id)
+            .values(psd2_read_allowed=True)
+            .execution_options(synchronize_session=False)
+        )
     await db.commit()
 
     try:

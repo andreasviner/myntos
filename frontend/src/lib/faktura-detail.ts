@@ -6,7 +6,7 @@
  * tones without spinning up a browser.
  */
 
-import type { Faktura, InvoiceLine, Unit } from './api';
+import type { Faktura, InvoiceLine, InvoicePayment, Unit } from './api';
 import { isEnglish } from './i18n';
 
 /** True when a decimal string carries any non-zero digit, without converting to float. */
@@ -137,6 +137,46 @@ export function findRelatedDocuments(doc: Faktura, all: readonly Faktura[]): Rel
     .filter((item): item is Faktura => item !== undefined);
 
   return { creditsDoc, creditedByDocs };
+}
+
+/**
+ * Whether a payment entry on an invoice can be reversed directly from `/faktura/`.
+ *
+ * Payments with `payment_account === '1500'` are internal 1500 reallocations
+ * created during an atomic invoice date change (`endre-dato`); those cannot be
+ * reversed in isolation without stranding the original credited invoice.
+ */
+export function isReversiblePayment(
+  payment: Pick<InvoicePayment, 'payment_account'>,
+): boolean {
+  return payment.payment_account !== '1500';
+}
+
+/** Readable Norwegian Bokmål source label for a payment's counter-account. */
+export function paymentAccountLabel(paymentAccount: string): string {
+  if (paymentAccount === '1900') return 'kontant';
+  if (paymentAccount === '1500') return 'omført fra tidligere faktura';
+  return 'til banken';
+}
+
+/**
+ * Whether the «Marker som ubetalt» bulk-reversal action should be offered.
+ *
+ * Shown for writers on issued paid invoices whose standing payments are all
+ * directly reversible bank/cash receipts (excluding 1500 reallocations).
+ */
+export function canMarkInvoiceUnpaid(
+  doc: Pick<Faktura, 'status' | 'document_type' | 'payment_state' | 'payments'>,
+  mayWrite: boolean,
+): boolean {
+  return (
+    mayWrite &&
+    doc.status === 'utstedt' &&
+    doc.document_type === 'faktura' &&
+    doc.payment_state === 'betalt' &&
+    doc.payments.length > 0 &&
+    doc.payments.every(isReversiblePayment)
+  );
 }
 
 /**

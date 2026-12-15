@@ -30,7 +30,7 @@ that you must explicitly approve first.
 - The role «Medlem», «Administrator» or «Eier» (`ledger:write`). A «Leser» can
   view saved conversations and proposals, but cannot confirm and execute them.
 - KI switched on for the company under «Innstillinger for selskapet» →
-  «KI i Myntos» (`https://myntos.no/organisasjon/#ki`).
+  «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`).
 
 ## Steps
 

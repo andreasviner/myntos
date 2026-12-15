@@ -10,6 +10,7 @@ import type {
   ChartAxis,
   ChartSeries,
   KiQuestionSurface,
+  KiQuestionTriageStatus,
   OperatorActivityStats,
   OperatorCompanyHistoryPoint,
   OperatorCompanyStats,
@@ -20,12 +21,15 @@ import type {
   OperatorKiQuestionsView,
   OperatorLoginMethodCount,
   OperatorLoginMethodStats,
+  OperatorOpenBankingStats,
+  OperatorResolutionStats,
   OperatorTierStats,
   ServerErrorEntry,
   ServerErrorFrame,
   ServerErrorStatus,
 } from './api';
 import { dateLong } from './charts';
+import type { FeedbackKind, FeedbackStatus } from './feedback';
 
 export const OPERATOR_KEY_PREFIX = 'myntos_op_';
 
@@ -147,6 +151,102 @@ export function feedbackTallyLabel(activeCount: number, doneCount: number): stri
 export function earlierFeedbackButtonLabel(doneCount: number, expanded: boolean): string {
   const verb = expanded ? 'Skjul' : 'Vis';
   return `${verb} tidligere tilbakemeldinger (${formatCount(doneCount)})`;
+}
+
+/** Format an elapsed solve time in concise Norwegian Bokmål (`< 1 min`, `14 min`, `3 t 20 min`, `2 d 4 t`). */
+export function formatResolveDuration(seconds: number | null | undefined): string | null {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+    return null;
+  }
+  const totalMinutes = Math.round(seconds / 60);
+  if (totalMinutes < 1) return '< 1 min';
+  if (totalMinutes < 60) return `${formatCount(totalMinutes)} min`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours < 24) {
+    return minutes > 0 ? `${formatCount(hours)} t ${formatCount(minutes)} min` : `${formatCount(hours)} t`;
+  }
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${formatCount(days)} d ${formatCount(remHours)} t` : `${formatCount(days)} d`;
+}
+
+export function errorsResolutionSummary(
+  stats: Pick<OperatorResolutionStats, 'errors_resolved' | 'errors_avg_resolve_seconds'> | undefined,
+): string | null {
+  if (!stats || stats.errors_resolved <= 0) return null;
+  const dur = formatResolveDuration(stats.errors_avg_resolve_seconds);
+  if (dur === null) return null;
+  return `Snitt løsningstid: ${dur} (${formatCount(stats.errors_resolved)} løst)`;
+}
+
+export function bugReportsResolutionSummary(
+  stats:
+    | Pick<OperatorResolutionStats, 'bug_reports_resolved' | 'bug_reports_avg_resolve_seconds'>
+    | undefined,
+): string | null {
+  if (!stats || stats.bug_reports_resolved <= 0) return null;
+  const dur = formatResolveDuration(stats.bug_reports_avg_resolve_seconds);
+  if (dur === null) return null;
+  return `Snitt tid til feilretting: ${dur} (${formatCount(stats.bug_reports_resolved)} løst)`;
+}
+
+// --- Thanking a sender ------------------------------------------------------------------
+//
+// A sender who left an address can be mailed from the page
+// (POST /api/v1/drift/tilbakemeldinger/{number}/epost). The text is sent and
+// never stored, and nothing is sent without it, so «Ferdig» with an empty box
+// only changes the status (docs/feedback.md).
+
+/** The backend's cap on the operator's text, as on the sender's. */
+export const FEEDBACK_MAIL_MAX_LENGTH = 5000;
+
+/**
+ * Who the mail comes from before it is sent. The answer to a send names the
+ * address the server actually used, which a self-hosted MAIL_FROM can change.
+ */
+export const FEEDBACK_MAIL_SENDER = 'kontakt@myntos.no';
+
+/** Bokmål whatever language the page is in: it goes into a Bokmål e-mail. */
+const THANK_YOU_OPENINGS: Readonly<Record<FeedbackKind, string>> = {
+  bug: 'Tusen takk for at du meldte fra om feilen.',
+  improvement: 'Tusen takk for forslaget ditt.',
+  request: 'Tusen takk for ønsket ditt.',
+};
+
+export function defaultThankYouMessage(kind: FeedbackKind): string {
+  return `${THANK_YOU_OPENINGS[kind]} Vi har lest det du skrev, og slike tilbakemeldinger hjelper oss å gjøre Myntos bedre.`;
+}
+
+/** Done and declined: the item is settled, so a mail no longer closes it. */
+export function isSettledFeedback(status: FeedbackStatus): boolean {
+  return status === 'done' || status === 'declined';
+}
+
+export function feedbackMailButtonLabel(status: FeedbackStatus): string {
+  return isSettledFeedback(status) ? 'Send e-post' : 'Send og merk som ferdig';
+}
+
+export function feedbackMailHint(email: string, status: FeedbackStatus): string {
+  const when = isSettledFeedback(status)
+    ? ''
+    : ' når du trykker på knappen eller setter status til Ferdig';
+  return `Sendes fra ${FEEDBACK_MAIL_SENDER} til ${email}${when}. Teksten lagres ikke.`;
+}
+
+/** Choosing «Ferdig» with a message written sends it; without one it does not. */
+export function sendsMailOnStatusChange(next: string, draft: string): boolean {
+  return next === 'done' && draft.trim() !== '';
+}
+
+export function feedbackMailSentLabel(
+  number: number,
+  email: string,
+  sender: string,
+  markedDone: boolean,
+): string {
+  const sent = `sendt fra ${sender} til ${email}.`;
+  return markedDone ? `#${number} er merket som ferdig, og e-posten er ${sent}` : `E-posten er ${sent}`;
 }
 
 export type ErrorSourceFilter = 'all' | 'server' | 'client';
@@ -389,6 +489,40 @@ export function activityRows(stats: OperatorActivityStats): ActivityFact[] {
   ];
 }
 
+export function openBankingSummary(stats: OperatorOpenBankingStats): string {
+  const envLabel = stats.environment === 'production' ? 'Produksjon' : 'Sandkasse';
+  const apiLabel = stats.configured ? 'API konfigurert' : 'API ikke konfigurert';
+  const hookLabel = stats.webhook_configured ? 'Webhook konfigurert' : 'Webhook mangler';
+  return `${envLabel} · ${apiLabel} · ${hookLabel}`;
+}
+
+export function openBankingRows(stats: OperatorOpenBankingStats): ActivityFact[] {
+  const expiringPart =
+    stats.expiring_consents > 0 ? ` (${formatCount(stats.expiring_consents)} utløper snart)` : '';
+  return [
+    {
+      label: 'Bedrifter godkjent (onboarding)',
+      value: `${formatCount(stats.onboarded_companies_accepted)} godkjent · ${formatCount(stats.onboardings_in_progress)} pågår`,
+    },
+    {
+      label: 'Aktive samtykker og kontoer',
+      value: `${noun(stats.active_consents, 'samtykke', 'samtykker')}${expiringPart} · ${noun(stats.connected_accounts, 'konto', 'kontoer')}`,
+    },
+    {
+      label: 'Betalinger (siste 30 dager)',
+      value: `${formatCount(stats.payments_last_30d_total)} totalt · ${formatCount(stats.payments_last_30d_completed)} fullført · ${formatCount(stats.payments_last_30d_failed)} feilet`,
+    },
+    {
+      label: 'Ventende betalinger nå',
+      value: formatCount(stats.payments_pending_now),
+    },
+    {
+      label: 'Innkommende ZTL-webhooks (siste 24 t)',
+      value: formatCount(stats.inbound_webhooks_last_24h),
+    },
+  ];
+}
+
 // --- KI analysis deployment metrics (WP8) -------------------------------------------
 
 export const KI_KIND_LABELS: Record<string, string> = {
@@ -521,6 +655,84 @@ export function kiSurfaceLabel(surface: string): string {
 export function kiOutcomeLabel(outcome: string | null): string | null {
   if (outcome === null || outcome === '') return null;
   return KI_OUTCOME_LABELS[outcome] ?? outcome;
+}
+
+export const KI_TRIAGE_OPEN_ORDER: readonly KiQuestionTriageStatus[] = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8,
+];
+
+export const KI_TRIAGE_HANDLED_ORDER: readonly KiQuestionTriageStatus[] = [
+  22, 23, 24, 26, 27, 28,
+];
+
+export const KI_TRIAGE_STATUS_ORDER: readonly KiQuestionTriageStatus[] = [
+  ...KI_TRIAGE_OPEN_ORDER,
+  ...KI_TRIAGE_HANDLED_ORDER,
+];
+
+const KI_TRIAGE_VALID_SET: ReadonlySet<number> = new Set<number>(KI_TRIAGE_STATUS_ORDER);
+
+export function isValidKiTriageStatus(value: number): value is KiQuestionTriageStatus {
+  return Number.isInteger(value) && KI_TRIAGE_VALID_SET.has(value);
+}
+
+export const KI_TRIAGE_STATUS_LABELS: Readonly<Record<KiQuestionTriageStatus, string>> = {
+  0: '0 · Ubehandlet',
+  1: '1 · OK',
+  2: '2 · Teknisk feil',
+  3: '3 · Mangler funksjon',
+  4: '4 · Kunnskapshull',
+  5: '5 · Spam / test',
+  6: '6 · UX-friksjon',
+  7: '7 · Trenger vurdering',
+  8: '8 · Modell for svak',
+  22: '22 · Teknisk feil (behandlet)',
+  23: '23 · Mangler funksjon (behandlet)',
+  24: '24 · Kunnskapshull (behandlet)',
+  26: '26 · UX-friksjon (behandlet)',
+  27: '27 · Trenger vurdering (behandlet)',
+  28: '28 · Modell for svak (behandlet)',
+};
+
+export type KiTriageTone = 'neutral' | 'ok' | 'danger' | 'warn' | 'accent';
+
+export function kiTriageStatusLabel(status: number): string {
+  return (KI_TRIAGE_STATUS_LABELS as Record<number, string>)[status] ?? `Status ${status}`;
+}
+
+export function kiTriageStatusTone(status: number): KiTriageTone {
+  switch (status) {
+    case 1:
+    case 22:
+    case 23:
+    case 24:
+    case 26:
+    case 27:
+    case 28:
+      return 'ok';
+    case 2:
+      return 'danger';
+    case 3:
+    case 7:
+    case 8:
+      return 'warn';
+    case 4:
+    case 6:
+      return 'accent';
+    default:
+      return 'neutral';
+  }
+}
+
+export function kiPaginationSummary(
+  totalMatching: number,
+  offset: number,
+  shownCount: number,
+): string {
+  if (totalMatching <= 0 || shownCount <= 0) return 'Ingen treff';
+  const start = offset + 1;
+  const end = Math.min(offset + shownCount, totalMatching);
+  return `Viser ${formatCount(start)}–${formatCount(end)} av ${formatCount(totalMatching)}`;
 }
 
 export function kiQuestionsSummary(

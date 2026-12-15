@@ -57,7 +57,9 @@ high-volume invoicing workflows in one workspace:
 
 ## Steps: configure and run the automatic purring plan
 
-1. Click the tab **«Purreplan og inkasso»**.
+1. Click the tab **«Purreplan og inkasso»** (you can also configure the same
+   plan settings under «Innstillinger for selskapet» → «Tilpasning» →
+   «Automatisk purreplan» at `/organisasjon/#purreplan`).
 2. In **«Automatisk purreplan»**:
    - Tick **«Aktiver planlagt purreløp»**.
    - Check the statutory thresholds:

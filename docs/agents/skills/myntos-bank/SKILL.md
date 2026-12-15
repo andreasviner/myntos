@@ -1,18 +1,21 @@
 ---
 name: myntos-bank
-description: Import a Norwegian company's bank statement (kontoutskrift, a camt.053 file from the nettbank) into Myntos, see which movements on the account are explained by a posted voucher and which are not, confirm or remove a match, set up and confirm per-company bank rules (bankregler), post a voucher or composite multi-line entry (sammensatt bilag) directly from a bank line, and settle one or multiple customer or supplier invoices from a single bank line. Use when the person talks about the bank, bankavstemming, bankregler, a statement file, settling several invoices on one transfer, splitting a farm or Vipps settlement from the bank line, or asks what is missing from the books.
+description: Import a Norwegian company's bank statement (kontoutskrift, either ISO 20022 camt.053 XML or a bank CSV export) into Myntos, preview and map CSV columns, see which movements on the account are explained by a posted voucher and which are not, confirm or remove a match, set up and confirm per-company bank rules (bankregler), post a voucher or composite multi-line entry (sammensatt bilag) directly from a bank line, and settle one or multiple customer or supplier invoices from a single bank line. Use when the person talks about the bank, bankavstemming, bankregler, a statement file (camt.053 or CSV), settling several invoices on one transfer, splitting a farm or Vipps settlement from the bank line, or asks what is missing from the books.
 ---
 
 # Bank: statements and reconciliation
 
 A bank statement (kontoutskrift) is the bank's own record of every movement
-of money on one of the company's accounts. Myntos reads it as a camt.053 file
-(ISO 20022 XML) that the person downloads from their nettbank, archives the
-file, and sets each movement (a bank line; the page calls them «bevegelser»)
-beside the vouchers (bilag) already posted. Each line is then either explained
-by an entry in the books («avstemt», reconciled) or visibly not («ikke
-avstemt»). That comparison is bankavstemming, bank reconciliation, and it is
-how a person finds the payments nobody has entered yet.
+of money on one of the company's accounts. Myntos gets it in three ways:
+automatically from the bank when Open Banking / PSD2 is connected (see
+`myntos-betalinger`), as an ISO 20022 `camt.053` XML file, or as a bank CSV
+export (DNB, SpareBank 1, Nordea, Sbanken, Handelsbanken, Folio, Danske Bank,
+Bulder, Revolut, Wise, or generic CSV). Myntos archives the statement file and
+sets each movement (a bank line; the page calls them «bevegelser») beside the
+vouchers (bilag) already posted. Each line is then either explained by an entry
+in the books («avstemt», reconciled) or visibly not («ikke avstemt»). That
+comparison is bankavstemming, bank reconciliation, and it is how a person finds
+the payments nobody has entered yet.
 
 The one thing not to get wrong: **a match is a link, never a posting.**
 Matching a line to a voucher, or removing the match, changes nothing in the
@@ -23,7 +26,7 @@ primary documentation and has no delete.
 
 ## When the person says
 
-- «Her er kontoutskriften fra banken» / «last opp denne camt-filen»
+- «Her er kontoutskriften fra banken» / «last opp denne camt-filen» / «importer denne CSV-filen fra banken»
 - «Stemmer regnskapet med banken?»
 - «Hva mangler i regnskapet?» / «hvilke betalinger er ikke ført?»
 - «Den betalingen på 1 250 kroner er kvitteringen fra Kontorland»
@@ -41,6 +44,15 @@ You have an access token and the `company_id` (myntos-connect). Never repeat
 a key back to the person.
 
 - Reading statements, lines, bank rules and rule proposals needs `read`.
+  When a company has bank statements synced via Open Banking / PSD2 (`ztl-v2`),
+  calls to `GET .../bank/kontoutskrifter`, `GET .../bank/linjer`,
+  `GET .../bank/regler/forslag`, or downloading a PSD2 statement file answer
+  `202 approval_pending` (`is_psd2: true`) until the person approves the
+  request or enables ongoing PSD2 bank access on the key (`psd2_read_allowed:
+  true` on `GET /api/v1/agent/me`). On companies with only manual `camt.053`
+  statements, these routes return `200` directly (with PSD2 overlay fields
+  `psd2_payment` and `connected_account_id` omitted until PSD2 access is
+  enabled).
   Confirming or removing a match and creating, editing or deleting bank rules
   need `write`. Importing a statement, posting a voucher (single, composite or
   from bank rules) and registering a line as payment of one or several invoices
@@ -63,8 +75,11 @@ a key back to the person.
 
 1. `GET /api/v1/companies/{company_id}/bank/linjer?status=uavstemt`: the
    lines no voucher explains yet, newest booking first. `status` is `alle`
-   (the default), `uavstemt` (not matched) or `avstemt` (matched); `limit`
-   (1 to 500, default 200) and `offset` page through. Each line carries:
+   (the default), `uavstemt` (not matched) or `avstemt` (matched); optional
+   filters `fra` / `til` (`YYYY-MM-DD` booking-date range), `bank_account_id`,
+   and `sok` (case-insensitive text match on counterparty, remittance, KID, or
+   additional info); `limit` (1 to 500, default 200) and `offset` page through.
+   Each line carries:
 
    | Field | Means |
    | --- | --- |
@@ -75,26 +90,36 @@ a key back to the person.
    | `voucher_id`, `voucher_no`, `match_kind` | The voucher that explains it when single-matched. `match_kind` is `bekreftet` (existing voucher confirmed), `opprettet` (voucher posted from this line), or `flere_bilag` (reconciled against several existing vouchers) |
    | `matched_vouchers` | Every posted voucher linked to this bank line (`voucher_id`, `voucher_no`, `occurred_on`, `description`, `amount`, `direction`, `reversed`), populated for both 1:1 and multi-voucher matches |
    | `voucher_reversed` | Any matched voucher has been reversed since, so the line is no longer explained by standing vouchers |
-   | `suggestions` | For an unmatched line, up to three posted vouchers that could be its booking, best first |
+   | `suggestions` | For an unmatched line, up to three posted vouchers that could be its booking, best first (boosted to score `100` when the line's `end_to_end_id` matches a company PSD2 payment's `settled_transaction_pk`) |
    | `invoice` | The line's KID belongs to an invoice the company issued: a customer paying it. `document_id`, `document_number`, `buyer_name`, and `outstanding` and `payment_state` as the invoice stands now (`ubetalt`, `delvis_betalt`, `betalt`, `kreditert`) |
-   | `supplier_invoice_suggestions` | For an unmatched outgoing line, up to three open supplier invoices that match by KID, outstanding amount, invoice number or supplier name (`supplier_invoice_id`, `invoice_number`, `supplier_name`, `due_date`, `outstanding`, `confidence`, `reasons`) |
-   | `rule_suggestion` | First matching active bank rule (`rule_id`, `rule_name`, `type_code`, `type_label`, `tax_code`, `party_id`, `party_name`, `dimension_value_ids`, `description`) when no existing voucher, open KID invoice or open supplier invoice match already won |
+   | `supplier_invoice_suggestions` | For an unmatched outgoing line, up to three open supplier invoices that match by KID, outstanding amount, invoice number, supplier name, or an unbooked PSD2 payment's `end_to_end_id` (boosted to score `100`) (`supplier_invoice_id`, `invoice_number`, `supplier_name`, `due_date`, `outstanding`, `confidence`, `reasons`) |
+   | `incoming_ehf_suggestions` | For an unmatched line, up to three unhandled (`ny`) incoming EHF invoices (`ut`) or credit notes (`inn`) in Mottatt that match by KID, exact NOK gross amount, invoice number, seller name, and date proximity (`incoming_id`, `document_type`, `invoice_number`, `seller_name`, `gross_amount`, `suggested_tax_code`, `suggested_party_id`, `confidence`, `reasons`) |
+   | `incoming_mail_suggestions` | For an unmatched line, up to three unhandled (`ny`) e-mail or directly uploaded receipts in Mottatt that match by extracted KID, gross amount, invoice number, vendor/subject/filename overlap, and date proximity (`mail_id`, `source_kind`, `filename`, `subject`, `sender_trust`, `security_warnings`, `hint_gross_amount`, `hint_date`, `hint_vendor`, `confidence`, `reasons`) |
+   | `rule_suggestion` | First matching active bank rule (`rule_id`, `rule_name`, `type_code`, `type_label`, `tax_code`, `party_id`, `party_name`, `dimension_value_ids`, `description`) when no existing voucher, open KID invoice, open supplier invoice, incoming EHF, or strong Mottatt receipt match already won |
+   | `psd2_payment` | Present when the line's `end_to_end_id` matches a PSD2 payment instruction initiated in Myntos (`instruction_id`, `kind`, `status`, `creditor_name`, `amount`, `currency`, `cost_amount`, `cost_currency`, `exchange_rate`, `supplier_invoice_id`, `payroll_run_id`, `mva_filing_id`, `payment_batch_id`, `settled_transaction_pk`, `can_book`) |
+   | `connected_account_id` | Present when the line belongs to an actively connected PSD2 account and carries a `bank_reference`, allowing extended ASPSP metadata lookup via `GET .../betalinger/bankkobling/kontoer/{connected_account_id}/transaksjoner/{transaction_id}/detaljer` |
 
 2. `GET /api/v1/companies/{company_id}/bank/kontoutskrifter`: the statements
-   imported so far, latest period first, with the account, the period
-   (`from_date`, `to_date`), the bank's opening and closing balance, and how
-   many lines each added. Use it to tell the person which period the
-   reconciliation covers, and to spot a gap between two statements.
+   imported so far, latest period first (optional `limit` and `offset` for
+   paging), with the account, the period (`from_date`, `to_date`), the bank's
+   opening and closing balance (`has_verified_balance` is `false` for CSV
+   exports without a verified running balance column, so those do not drive
+   closing-balance checks in `/avstemming/`), and how many lines each added.
+   Use it to tell the person which period the reconciliation covers, and to
+   spot a gap between two statements.
 
 3. Tell the person, in a sentence or two, how many lines are unexplained and
    which ones have a likely voucher. Do not act yet.
 
-### Import a statement
+### Import a camt.053 statement
 
-1. Get the file. It must be camt.053 (often offered as «ISO 20022 XML»): not
-   PDF, CSV or Excel, and not camt.052 (an intraday report whose entries can
-   still change) or camt.054 (single notifications without balances). If the
-   person does not know how, point them at
+1. Get the file. If the company has an active PSD2 bank connection, Myntos
+   fetches statements from the bank automatically (in the background and when
+   opening `/bank/`; see `myntos-betalinger`). For manual import, use either
+   ISO 20022 `camt.053` XML (below) or a CSV export (next section); PDF and
+   Excel files cannot be imported directly, nor can `camt.052` (an intraday
+   report) or `camt.054` (single notifications without balances). If the person
+   needs help getting the file, point them at
    [Get a camt.053 file from the bank](https://myntos.no/llms/help/bank/get-a-camt053-file-from-the-bank.md).
 2. Check that the account is the company's: `GET /api/v1/companies/{company_id}`
    lists `bank_accounts`. A statement for an account not on that list is
@@ -108,8 +133,8 @@ a key back to the person.
    `multipart/form-data`, the file in the field `file`, and optionally its
    name in the field `filename`. Needs `post`. May answer 202
    `approval_pending` (see myntos-godkjenning). The 201 answer holds
-   `statements` (each with `lines_new` and `lines_known`), `already_imported`
-   and `skipped_unbooked`.
+   `statements` (each with `lines_new`, `lines_known` and
+   `has_verified_balance`), `already_imported` and `skipped_unbooked`.
    - The same file again is not an error: `already_imported: true`, nothing
      stored, and `statements` are the ones the first import made.
    - A statement overlapping one already imported adds only the lines that are
@@ -120,6 +145,42 @@ a key back to the person.
      is not a failure: do not send it again.
 5. Tell the person how many new movements arrived and for which period, then
    continue with "See where things stand".
+
+### Preview and import a CSV bank statement
+
+Use this when the bank only provides a CSV export (`.csv`), or for banks such
+as Folio, Sbanken, Bulder, Revolut, Wise, or basic DNB/SpareBank 1/Nordea
+agreements without `camt.053`.
+
+1. List the company's registered accounts with
+   `GET /api/v1/companies/{company_id}` (`bank_accounts`), because CSV exports
+   rarely contain the 11-digit account number.
+2. Preview first (stores nothing, `KEY_PREVIEW`, needs `ledger:write`):
+   `POST /api/v1/companies/{company_id}/bank/kontoutskrifter/forhandsvis-csv`
+   as `multipart/form-data` with `file`, and optional `filename`,
+   `bank_account_id`, `mapping_json` (JSON object overriding `delimiter`,
+   `date_column`, `amount_column`, `in_column`, `out_column`,
+   `description_column`, `counterparty_column`, `kid_column`,
+   `reference_column`, `balance_column`, `currency_column`, `type_column`,
+   `status_column`, `invert_amount_sign`, `skip_rows`),
+   `skip_existing_matches` (default `true`, skips rows matching existing lines
+   from PSD2/`camt.053` by date, direction, and amount), and `exchange_rate`
+   for foreign currencies.
+3. Show the person the preview: `detected_bank`, target bank account
+   (`suggested_bank_account_id`), date range (`from_date` to `to_date`),
+   `total_rows`, `new_rows`, `overlap_skipped_rows`, `has_verified_balance`
+   (plus `opening_balance` / `closing_balance` when verified), any `warnings`,
+   and the `sample_lines`. Wait for an explicit yes on which bank account the
+   CSV belongs to. **The import is final:** the CSV file is archived as primary
+   documentation and cannot be deleted.
+4. Import: `POST /api/v1/companies/{company_id}/bank/kontoutskrifter/csv` as
+   `multipart/form-data` with `file`, required `bank_account_id`, and the same
+   optional `filename`, `mapping_json`, `skip_existing_matches`, and
+   `exchange_rate` fields. Needs `post`; may answer 202 `approval_pending`
+   (see myntos-godkjenning). Returns the same `ImportResponse` shape as
+   `camt.053`, with `camt_version: "csv-v1"`.
+5. Tell the person how many new movements arrived and whether the CSV carried a
+   verified closing balance, then continue with "See where things stand".
 
 ### Match a line to a voucher already posted
 
@@ -208,24 +269,64 @@ match, then match or post the right one.
 5. Show the person what will be posted: the date (the line's `booking_date`),
    the amount and direction, the category's `label`, the description and the
    VAT code. Wait for a yes. **This is final.**
-6. `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/bilag` with
-   `{"type_code": "bankgebyr", "description": "Gebyr DNB mars"}` (plus
-   `tax_code` and `party_id` when chosen; the code must be one from the
-   catalogue). There is no amount, date or direction in the body: they are
-   the bank's and cannot be changed. Needs `post`. May answer 202
-   `approval_pending` (see myntos-godkjenning). The 201 answer is the line,
-   matched with `match_kind: "opprettet"` and the new `voucher_id`.
-7. If the person has the receipt or invoice for it, attach it to the new
-   voucher: `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/dokument`
+6. Choose one of two routes depending on whether you are attaching receipt files
+   in the same call:
+   - **Without files (JSON):** `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/bilag`
+     with `{"type_code": "bankgebyr", "description": "Gebyr DNB mars"}` (plus
+     optional `tax_code`, `party_id`, `account_number`, and
+     `dimension_value_ids`). There is no amount, date or direction in the body:
+     they are the bank's and cannot be changed.
+   - **With 1-10 receipt/PDF files in one atomic step (`multipart/form-data`):**
+     `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/bilag-med-vedlegg`
+     with form fields `type_code`, `description`, `files` (1 to 10 validated
+     PDF/PNG/JPEG/WebP/GIF/HEIC files, max 25 MB each), and optional `tax_code`,
+     `party_id`, `account_number`, and `dimension_value_ids` (JSON array such as
+     `"[1, 2]"` or comma-separated integers). Every file is validated by magic
+     bytes before anything is posted, so an invalid file never leaves an
+     undocumented voucher behind.
+   Both need `post` and may answer 202 `approval_pending` (see
+   myntos-godkjenning). The 201 answer is the line, matched with
+   `match_kind: "opprettet"` and the new `voucher_id`.
+7. If you posted via `.../bilag` without attachments and the person provides
+   the receipt later, attach it to the new voucher:
+   `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/dokument`
    (myntos-kontantstrom). A voucher needs its documentation, and for a
    purchase the bank line is not that.
 
-This route always books to the category's own account with the default
-payment method, the bank. To book to an account the company added to its
-kontoplan (a 6820 for hosting, say), post through
-`POST /api/v1/companies/{company_id}/cashflow` with `account_number`
-(myntos-kontantstrom), dated on the line's `booking_date` with exactly the
-line's amount, and then match it as above.
+### Book an unhandled EHF or Mottatt receipt directly from a bank line
+
+When an unmatched bank line matches an unhandled (`ny`) document already sitting
+in **Mottatt** (either an incoming EHF over Peppol or a forwarded/uploaded
+receipt or PDF), book the voucher, archive the receipt, mark the Mottatt item
+`bokfort`, and reconcile the bank line in one single atomic transaction.
+
+1. Read `incoming_ehf_suggestions` and `incoming_mail_suggestions` on the
+   unmatched bank line (or list open items with
+   `GET /api/v1/companies/{company_id}/peppol/innkommende?status=ny` and
+   `GET /api/v1/companies/{company_id}/mottak/epost?status=ny`, taught in
+   `myntos-innkommende-efaktura`).
+2. For an e-mail receipt (`source_kind: "epost"`), **always report `sender_trust`
+   and every item in `security_warnings` to the person before booking.**
+3. Show the person the bank line (date, amount, direction), the matched EHF or
+   Mottatt document, and the proposed `type_code`, `tax_code`, `party_id`, and
+   `description`. Wait for a yes. **This is final.**
+4. Post atomically (both need `post` and may answer 202 `approval_pending`):
+   - **Unhandled EHF:**
+     `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/ehf/{incoming_id}`
+     with `{"type_code": "datakostnad", "tax_code": "1", "description": "Leverandør AS, faktura 4201", "create_supplier": true}`
+     (plus optional `party_id`, `account_number`, `dimension_value_ids`).
+     Enforces direction (`faktura` requires `ut`, `kreditnota` requires `inn`),
+     archives the EHF PDF into the bilag archive, marks the EHF `bokfort`, and
+     reconciles the bank line.
+   - **Unhandled Mottatt e-mail or uploaded receipt:**
+     `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/mottak/{mail_id}`
+     with `{"type_code": "datakostnad", "tax_code": "1", "party_id": null, "description": "Kvittering Kontorland"}`
+     (plus optional `account_number`, `dimension_value_ids`). Archives the
+     Mottatt file into the bilag archive, marks the Mottatt row `bokfort`, and
+     reconciles the bank line.
+
+Both routes use the bank line's exact `booking_date`, `amount`, and `direction`,
+and return the reconciled `LineResponse` with `match_kind: "opprettet"`.
 
 ### Register a line as a customer's payment of an invoice
 
@@ -391,13 +492,17 @@ and is fit to show the person, and `code`, which is what to branch on.
 | Status and code | Means | Do |
 | --- | --- | --- |
 | 202 `approval_pending` | Not a refusal: the request waits for the person, and nothing has happened yet | Do not resend. Tell the person it waits for them under «Godkjenning» in Myntos (myntos-godkjenning) |
-| 422 `invalid_bank_statement` | Not a readable camt.053: a PDF or CSV, camt.052 or camt.054, broken XML, an empty file, a missing balance or date, or a foreign account | Show `detail`; ask for a fresh camt.053 download of the whole period |
-| 422 `unbalanced_bank_statement` | The file's own arithmetic does not hold: opening balance plus the entries is not the closing balance, or the bank's totals disagree with the entries. The file is cut short or edited | Nothing was imported. Ask for a fresh download |
-| 422 `unsupported_statement_currency` | An amount or the account is not in Norwegian kroner | Cannot be imported yet. Tell the person; those payments are entered by hand (myntos-kontantstrom) |
+| 422 `invalid_bank_statement` | Not a readable camt.053 or CSV file: a PDF or Excel file, camt.052 or camt.054, broken XML, missing CSV date/amount columns, an empty file, invalid dates/amounts, or a foreign account | Show `detail`; for camt.053 ask for a fresh XML download, or for CSV adjust `mapping_json` and preview again |
+| 422 `unbalanced_bank_statement` | The camt.053 file's own arithmetic does not hold: opening balance plus the entries is not the closing balance, or the bank's totals disagree with the entries. The file is cut short or edited | Nothing was imported. Ask for a fresh download |
+| 422 `unsupported_statement_currency` | An unsupported ISO currency, mixed currencies inside one CSV file, or a missing Norges Bank rate | Supply `exchange_rate` for a supported foreign currency, or split mixed currencies into one file per currency |
 | 422 `unknown_statement_account` | The file is for an account not registered on this company | Compare with `bank_accounts`. Either it is another company's file, or the person adds the account in Myntos first (see the end) |
 | 409 `bank_statement_conflict` | A bank reference already imported comes back with another amount, date or direction; or two imports of the same account ran at once | If `detail` ends «Prøv igjen», retry once. Otherwise tell the person: the bank changed a booking or two files are mixed up, and the bank is who to ask |
 | 413 `document_too_large` | The file is over 25 MB | Ask for a shorter period |
 | 404 `bank_statement_not_found`, `bank_line_not_found`, `bank_rule_not_found` | No such statement, line or bank rule in this company | List again and use ids from these books |
+| 404 `incoming_invoice_not_found`, `mail_document_not_found` | No such received EHF or Mottatt document in this company | List `…/peppol/innkommende?status=ny` or `…/mottak/epost?status=ny` and use an `id` from this company |
+| 409 `incoming_invoice_already_booked`, `mail_document_already_booked` | That EHF or Mottatt document has already been booked | Do not book again; check its `voucher_id` and match the bank line to that voucher instead |
+| 409 `incoming_invoice_dismissed`, `mail_document_dismissed` | That EHF or Mottatt document is dismissed (`avvist`) | Reopen it first with `…/gjenapne` if it should be booked |
+| 415 `unsupported_document` | One of the uploaded receipt files is empty, corrupt, over the 10-file cap, or not PDF/PNG/JPEG/WebP/GIF/HEIC | Nothing was posted; ask for a valid PDF or image |
 | 422 `invalid_bank_rule` | Missing text/counterparty filter, `min_amount > max_amount`, direction disagrees with `type_code`, or invalid priority | Fix the rule fields and retry |
 | 422 `bank_rule_not_matched` | No active rule matches this bank line, or the named `rule_id` does not match it | Check the line's text, direction and amount against the rule, or post directly |
 | 409 `bank_line_already_matched` | The line already has a voucher | Read the line again; remove the match first if it is the wrong one |

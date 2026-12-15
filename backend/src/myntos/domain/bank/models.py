@@ -130,6 +130,15 @@ class BankStatement(Base):
     # would invent a posting that does not exist.
     opening_balance: Mapped[Decimal] = mapped_column(MONEY)
     closing_balance: Mapped[Decimal] = mapped_column(MONEY)
+    # True when opening_balance and closing_balance were explicitly reported by
+    # the bank and arithmetically verified (camt.053, ZTL PSD2 with booked
+    # balance, or a CSV whose running Saldo column checks out to the exact øre).
+    # False for balance-less CSV exports (or PSD2 syncs where the bank omitted
+    # booked_balance) so /avstemming/ never compares ledger 1920 against a
+    # fabricated 0.00 closing balance.
+    has_verified_balance: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     # How many of the file's lines for this statement were new, and how many
     # were already held from an earlier, overlapping import.
     lines_new: Mapped[int] = mapped_column(Integer, default=0)

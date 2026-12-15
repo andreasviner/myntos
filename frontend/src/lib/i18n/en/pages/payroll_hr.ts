@@ -69,7 +69,18 @@ const YTELSE_EN: Record<string, string> = {
   Foreldrepenger: 'Parental benefit',
   Svangerskapspenger: 'Pregnancy benefit',
   Pleiepenger: 'Care allowance',
+  'Pleiepenger i livets sluttfase': 'Care allowance at end of life',
+  Opplæringspenger: 'Training allowance',
   Omsorgspenger: 'Care benefit',
+};
+
+const IM_STATUS_EN: Record<string, string> = {
+  Utkast: 'Draft',
+  Klar: 'Ready',
+  'Sendt manuelt': 'Submitted manually',
+  'Sendt til NAV': 'Sent to NAV',
+  'Godkjent av NAV': 'Approved by NAV',
+  'Avvist av NAV': 'Rejected by NAV',
 };
 
 const CONTRACT_TYPES_EN: Record<string, string> = {
@@ -178,6 +189,12 @@ const EXACT: Record<string, string> = {
     'Submit the monthly A-melding (A02) by the 5th, retrieve A03 receipts, reconcile A07, and download annual employee income statements.',
   'Betaling til Skatteetaten (7694 05 24802)':
     'Payment to Skatteetaten (7694 05 24802)',
+  'Har du allerede levert a-melding utenfor Myntos?':
+    'Already submitted A-melding outside Myntos?',
+  'Hent tidligere måneder direkte fra Skatteetaten (A07), last opp a-melding som PDF, JSON eller XML fra Altinn, eller merk måneder manuelt under.':
+    'Fetch earlier months directly from Skatteetaten (A07), upload an A-melding as PDF, JSON, or XML from Altinn, or mark months manually below.',
+  'Hent fra Skatteetaten eller last opp PDF': 'Fetch from Skatteetaten or upload PDF',
+  'Marker måned manuelt': 'Mark month manually',
   'Henter a-meldingsoversikt …': 'Loading A-melding overview …',
   'Forhåndsvis og send a-melding': 'Preview and submit A-melding',
   'Bygges fra bokførte lønnskjøringer og aktive arbeidsforhold for valgt måned. Forskuddstrekk rapporteres med negativt fortegn etter Skatteetatens spesifikasjon.':
@@ -199,12 +216,25 @@ const EXACT: Record<string, string> = {
     'To submit directly to Skatteetaten, the company needs an approved Altinn system user with access to "A-melding" under',
   '. Du kan alltid laste ned A02 XML og levere manuelt.':
     '. You can always download the A02 XML and submit it manually.',
+  'Valgt måned er allerede registrert som sendt fra et annet program. Angre merkingen under hvis du vil sende en erstatningsmelding fra Myntos.':
+    'The selected month is already recorded as submitted from another program. Withdraw the mark below if you want to submit a replacement A-melding from Myntos.',
   'Innsendte a-meldinger og betalingsinformasjon (A03)':
     'Submitted A-meldinger and payment information (A03)',
-  'Oppdater status for å hente A03-tilbakemelding fra Skatteetaten med KID-nummer og forfallsdatoer for forskuddstrekk og arbeidsgiveravgift.':
-    "Refresh status to fetch the A03 receipt from Skatteetaten with KID references and due dates for withholding tax and employer's NIC (AGA).",
+  'Oppdater status for å hente A03-tilbakemelding fra Skatteetaten med KID-nummer og forfallsdatoer for forskuddstrekk og arbeidsgiveravgift. Måneder sendt fra et annet program eller bekreftet via A07 vises også her og rydder opp på Frister.':
+    "Refresh status to fetch the A03 receipt from Skatteetaten with KID references and due dates for withholding tax and employer's NIC (AGA). Months submitted from another program or confirmed via A07 also appear here and clear Deadlines.",
+  'Marker som sendt fra annet program': 'Mark as submitted from another program',
+  'Bruk dette for tidligere måneder som allerede er sendt fra et annet lønnssystem eller direkte i Altinn. Ingenting sendes til Skatteetaten, og du kan angre merkingen senere.':
+    'Use this for previous months already submitted from another payroll program or directly in Altinn. Nothing is sent to Skatteetaten, and you can withdraw the mark later.',
+  'Innsendt dato': 'Submission date',
+  'F.eks. Fiken, Tripletex eller Altinn': 'E.g. Fiken, Tripletex, or Altinn',
+  'Lagre merking': 'Save mark',
   'Ingen a-meldinger er sendt fra Myntos ennå.':
     'No A-meldinger have been submitted from Myntos yet.',
+  'Har du levert tidligere måneder fra et annet program? Hent A07 under for å bekrefte dem automatisk, eller merk dem manuelt over.':
+    'Have you submitted earlier months from another program? Fetch A07 below to confirm them automatically, or mark them manually above.',
+  'A07 dokumenterer hva som er innrapportert til Skatteetaten. Betaling av forskuddstrekk (2600) og arbeidsgiveravgift (2770) dokumenteres i':
+    "A07 documents what was reported to Skatteetaten. Payment of withholding tax (2600) and employer's NIC (2770) is documented in",
+  'og under': 'and under',
   'Avstemming mot regnskapet (A07)': 'Reconciliation against the ledger (A07)',
   'Sammenligner innrapporterte tall mot bokførte føringer i journalen LONN (konto 5000, 2600 og 2770) ned til hvert øre.':
     'Compares reported figures against posted entries in journal LONN (accounts 5000, 2600, and 2770) down to the øre.',
@@ -217,17 +247,25 @@ const EXACT: Record<string, string> = {
   'Bokført i regnskapet': 'Posted in ledger',
   'Importer ansatte og arbeidsforhold fra Altinn (A07)':
     'Import employees and employments from Altinn (A07)',
+  'Importer a-melding og ansatte fra Altinn (A07 / PDF)':
+    'Import A-melding and employees from Altinn (A07 / PDF)',
   'Hent ansatte, arbeidsforhold med eksakt arbeidsforhold-ID, underenhet og AGA-sone direkte fra Skatteetaten eller ved å laste opp en A07-fil (JSON eller XML) fra Altinn. Importen oppretter ikke lønnskjøring eller lønnsslipp og bokfører ingenting i regnskapet.':
     'Import employees, employments with exact employment IDs, sub-unit number, and AGA zone directly from Skatteetaten or by uploading an A07 file (JSON or XML) from Altinn. The import does not create a payroll run or payslip and posts nothing to the ledger.',
+  'Hent ansatte, arbeidsforhold, underenhet og bekreftede måneder direkte fra Skatteetaten (A07), eller last opp en a-melding eller A07-fil (PDF, JSON eller XML) fra Altinn. Importen oppretter ikke lønnskjøring eller lønnsslipp og bokfører ingenting i regnskapet.':
+    'Fetch employees, employments, sub-unit number, and confirmed months directly from Skatteetaten (A07), or upload an A-melding or A07 file (PDF, JSON, or XML) from Altinn. The import does not create a payroll run or payslip and posts nothing to the ledger.',
   'Kilde for A07-import': 'Source for A07 import',
   'Hent direkte fra Skatteetaten (A07)': 'Fetch directly from Skatteetaten (A07)',
   'Last opp A07-fil fra Altinn (JSON eller XML)': 'Upload A07 file from Altinn (JSON or XML)',
+  'Last opp fil fra Altinn (PDF, JSON eller XML)':
+    'Upload file from Altinn (PDF, JSON, or XML)',
   'Forhåndsvis import': 'Preview import',
   'Direkte henting krever godkjent Altinn-systembruker med tilgang til «A-melding avstemmingsinformasjon (A07)» under':
     'Direct fetching requires an approved Altinn system user with access to "A-melding avstemmingsinformasjon (A07)" under',
   '. Du kan laste opp en A07-fil fra Altinn uten systembruker.':
     '. You can upload an A07 file from Altinn without a system user.',
   'A07-fil fra Altinn (JSON eller XML)': 'A07 file from Altinn (JSON or XML)',
+  'A-melding eller A07-fil fra Altinn (PDF, JSON eller XML)':
+    'A-melding or A07 file from Altinn (PDF, JSON, or XML)',
   'Periode i A07': 'Period in A07',
   'Ikke oppgitt i filen': 'Not specified in file',
   'Underenhet / AGA-sone': 'Sub-unit / AGA zone',
@@ -252,9 +290,17 @@ const EXACT: Record<string, string> = {
   'Ingen arbeidsforhold': 'No employments',
   'Velg en A07-fil (JSON eller XML) før du forhåndsviser.':
     'Select an A07 file (JSON or XML) before previewing.',
+  'Velg en a-melding- eller A07-fil (PDF, JSON eller XML) før du forhåndsviser.':
+    'Select an A-melding or A07 file (PDF, JSON, or XML) before previewing.',
   'Henter A07 fra Skatteetaten …': 'Fetching A07 from Skatteetaten …',
   'Leser A07-filen …': 'Reading the A07 file …',
+  'Leser filen …': 'Reading the file …',
   'Importerer fra A07 …': 'Importing from A07 …',
+  'Import fullført fra PDF: bekreftede måneder og A07-avstemmingsgrunnlaget er lagret.':
+    'Import complete from PDF: confirmed months and the A07 reconciliation baseline have been saved.',
+  'Import fullført fra PDF.': 'Import complete from PDF.',
+  'PDF-importen registrerer bekreftede måneder og sumtall til avstemming. For å importere ansatte og arbeidsforhold-ID automatisk, bruk «Hent direkte fra Skatteetaten (A07)» eller last opp A07 som JSON eller XML.':
+    'PDF import records confirmed months and summary totals for reconciliation. To import employees and employment IDs automatically, use "Fetch directly from Skatteetaten (A07)" or upload A07 as JSON or XML.',
   'Klarte ikke å forhåndsvise A07-importen.': 'Could not preview the A07 import.',
   'Klarte ikke å gjennomføre A07-importen.': 'Could not complete the A07 import.',
   'Sammenstillingsoppgave til ansatte': 'Annual income statement for employees',
@@ -275,6 +321,17 @@ const EXACT: Record<string, string> = {
   'Venter på A03': 'Awaiting A03',
   'Oppdater status (A03)': 'Refresh status (A03)',
   'Godkjent (A03)': 'Accepted (A03)',
+  'Bekreftet i A07': 'Confirmed in A07',
+  'Sendt fra et annet program': 'Submitted from another program',
+  'Merking angret': 'Mark withdrawn',
+  'Angre merking': 'Withdraw mark',
+  'Bekreftet levert hos Skatteetaten via A07.': 'Confirmed delivered to Skatteetaten via A07.',
+  'Registrert som sendt fra et annet program.': 'Recorded as submitted from another program.',
+  'Bekreftet via A07 fra Skatteetaten': 'Confirmed via A07 from Skatteetaten',
+  'Oppgi innsendingsdato før du lagrer merkingen.':
+    'Enter a submission date before saving the mark.',
+  'Klarte ikke å lagre merkingen.': 'Could not save the mark.',
+  'Klarte ikke å angre merkingen.': 'Could not withdraw the mark.',
   'Sendt (venter på A03)': 'Submitted (awaiting A03)',
   'Avvist av Skatteetaten': 'Rejected by Skatteetaten',
   'Innsending feilet': 'Submission failed',
@@ -387,9 +444,39 @@ const EXACT: Record<string, string> = {
   'Arbeidsgiver / NAV': 'Employer / NAV',
   'Ingen fraværsregistreringer matcher valgte filtre.':
     'No absence records match the selected filters.',
-  'NAV Inntektsmelding (XML og PDF)': 'NAV Income Report (XML & PDF)',
-  'Beregner månedsinntekt fra siste tre bokførte lønnskjøringer (folketrygdloven § 8-28) og eksporterer XML til manuell opplasting i Altinn/NAV samt personvernsikker sammendrags-PDF uten fødselsnummer.':
-    'Calculates monthly income from the last three posted payroll runs (National Insurance Act § 8-28) and exports XML for manual upload to Altinn/NAV plus a privacy-safe summary PDF without national ID numbers.',
+  'NAV Inntektsmelding og sykmelding': 'NAV Income Report and sick notes',
+  'Hent sykmeldinger og forespørsler direkte fra NAV, sammenlign mot A-inntekt og send inntektsmelding digitalt. Manuell eksport av XML og PDF fungerer alltid som reserve.':
+    'Fetch sick notes and requests directly from NAV, compare against A-inntekt, and submit income reports digitally. Manual XML and PDF export always remain available as fallback.',
+  'Direkte NAV-integrasjon er ikke aktivert i denne installasjonen. Manuell eksport av XML og PDF fungerer som vanlig.':
+    'Direct NAV integration is not enabled in this installation. Manual XML and PDF export works as usual.',
+  'NAV-tilkobling:': 'NAV connection:',
+  'For å hente sykmeldinger og sende inntektsmelding direkte til NAV må selskapet godkjenne NAV-tjenestene på Altinn-systembrukeren. Åpne «Avansert: endre tilganger for systembruker» og velg NAV-tjenestene.':
+    'To fetch sick notes and submit income reports directly to NAV, the company must approve the NAV services on the Altinn system user. Open "Advanced: edit system user permissions" and select the NAV services.',
+  'Oppdater Altinn-tilkobling': 'Update Altinn connection',
+  'Virksomhetsnummer (underenhet) er ikke satt ennå. NAV knytter forespørsler og sykmeldinger til underenheten.':
+    'Sub-unit organisation number (underenhet) is not set yet. NAV associates requests and sick notes with the sub-unit.',
+  'Sett virksomhetsnummer (underenhet) under Lønn':
+    'Set sub-unit organisation number under Payroll',
+  'Sykmeldinger fra NAV': 'Sick notes from NAV',
+  'Digitale sykmeldinger fra NAV kan importeres direkte til fraværslisten og lastes ned som PDF.':
+    'Digital sick notes from NAV can be imported directly to the absence list and downloaded as PDF.',
+  'Hent sykmeldinger fra NAV': 'Fetch sick notes from NAV',
+  Grad: 'Degree',
+  'Ingen sykmeldinger hentet fra NAV ennå. Klikk «Hent sykmeldinger fra NAV» for å sjekke etter nye sykmeldinger.':
+    'No sick notes fetched from NAV yet. Click "Fetch sick notes from NAV" to check for new sick notes.',
+  'Forespørsler om inntektsmelding fra NAV': 'Income report requests from NAV',
+  'Hent forespørsler fra NAV og opprett ferdig utfylte utkast med ett klikk.':
+    'Fetch requests from NAV and create pre-filled drafts in one click.',
+  'Hent forespørsler fra NAV': 'Fetch requests from NAV',
+  'Periode / inntektsdato': 'Period / income date',
+  'Ingen forespørsler hentet fra NAV ennå. Klikk «Hent forespørsler fra NAV» for å sjekke åpne forespørsler.':
+    'No requests fetched from NAV yet. Click "Fetch requests from NAV" to check open requests.',
+  'Kontaktperson (valgfritt)': 'Contact person (optional)',
+  'Telefon til kontaktperson (valgfritt)': 'Contact phone (optional)',
+  'F.eks. 90000000': 'E.g. 90000000',
+  'NAV forespørsels-ID (valgfritt)': 'NAV request ID (optional)',
+  'UUID fra NAV-forespørsel': 'UUID from NAV request',
+  'Utkast og innsendte inntektsmeldinger': 'Drafts and submitted income reports',
   'Ny inntektsmelding': 'New income report',
   'Opprett utkast til NAV-inntektsmelding': 'Create NAV income report draft',
   'Knytt til fravær (valgfritt)': 'Link to absence (optional)',
@@ -423,10 +510,78 @@ const EXACT: Record<string, string> = {
   Foreldrepenger: 'Parental benefit',
   Svangerskapspenger: 'Pregnancy benefit',
   Pleiepenger: 'Care allowance',
+  'Pleiepenger i livets sluttfase': 'Care allowance at end of life',
+  Opplæringspenger: 'Training allowance',
   Omsorgspenger: 'Care benefit',
   'Klar for innsending': 'Ready for submission',
   'Sendt manuelt til NAV': 'Submitted manually to NAV',
   'Sendt manuelt': 'Submitted manually',
+  'Sendt til NAV': 'Sent to NAV',
+  'Godkjent av NAV': 'Approved by NAV',
+  'Avvist av NAV': 'Rejected by NAV',
+  Besvart: 'Answered',
+  Forkastet: 'Discarded',
+  'Sykdom i familien': 'Family illness benefits',
+  Sykmeldinger: 'Sick notes',
+  'Varig lønnsendring': 'Permanent salary change',
+  Nyansatt: 'New hire',
+  Tariffendring: 'Collective wage adjustment',
+  Ferietrekk: 'Holiday deduction',
+  'Ny stilling': 'New position',
+  'Ny stillingsprosent': 'New FTE percentage',
+  Permisjon: 'Leave of absence',
+  Permittering: 'Temporary layoff',
+  Sykefravær: 'Sick leave',
+  Feilregistrert: 'Incorrectly registered',
+  'NAV testmiljø': 'NAV test environment',
+  'Velg ansatt …': 'Select employee …',
+  'Registrer ansatt under Lønn først.': 'Register an employee under Payroll first.',
+  Importert: 'Imported',
+  'Ny fra NAV': 'New from NAV',
+  'Importer til fravær': 'Import to absences',
+  'Importerer …': 'Importing …',
+  'Henter PDF …': 'Fetching PDF …',
+  'Velg hvilken ansatt sykmeldingen gjelder før du importerer.':
+    'Select which employee the sick note applies to before importing.',
+  'Klarte ikke å importere sykmeldingen.': 'Could not import the sick note.',
+  'Klarte ikke å laste ned sykmeldings-PDF.': 'Could not download the sick note PDF.',
+  'Utkast opprettet': 'Draft created',
+  'Oppretter utkast …': 'Creating draft …',
+  'Velg hvilken ansatt forespørselen gjelder før du oppretter utkast.':
+    'Select which employee the request applies to before creating a draft.',
+  'Klarte ikke å opprette utkast fra NAV-forespørsel.':
+    'Could not create draft from NAV request.',
+  'NAV A-inntekt (3-måneders grunnlag)': 'NAV A-inntekt (3-month basis)',
+  'Kontroller før innsending til NAV': 'Review before submitting to NAV',
+  Kontaktperson: 'Contact person',
+  'Telefon til kontaktperson': 'Contact phone',
+  'Type innsending': 'Submission type',
+  Endringsmelding: 'Amendment',
+  'Avansert: årsak til avvik fra A-inntekt': 'Advanced: reason for A-inntekt difference',
+  'Årsak til endret inntekt (valgfritt)': 'Reason for changed income (optional)',
+  'Ingen valgt': 'None selected',
+  'Gjelder fra (valgfritt)': 'Effective from (optional)',
+  'Periode fra (valgfritt)': 'Period from (optional)',
+  'Periode til (valgfritt)': 'Period to (optional)',
+  'Bekreft og send til NAV': 'Confirm and submit to NAV',
+  'Sender til NAV …': 'Submitting to NAV …',
+  'Oppgi telefonnummer til kontaktperson før innsending til NAV.':
+    'Enter a contact phone number before submitting to NAV.',
+  'Klarte ikke å sende inntektsmelding til NAV.': 'Could not submit the income report to NAV.',
+  'Send til NAV': 'Submit to NAV',
+  'Send endring til NAV': 'Submit amendment to NAV',
+  'Sammenlign med A-inntekt': 'Compare with A-inntekt',
+  'Henter A-inntekt …': 'Fetching A-inntekt …',
+  'Klarte ikke å hente A-inntekt fra NAV.': 'Could not fetch A-inntekt from NAV.',
+  'Oppdaterer status …': 'Refreshing status …',
+  'Klarte ikke å oppdatere status fra NAV.': 'Could not refresh status from NAV.',
+  'NAV avviste inntektsmeldingen. Kontroller opplysningene og send på nytt.':
+    'NAV rejected the income report. Review the details and submit again.',
+  'Koble utkastet til en NAV-forespørsel for å sende direkte til NAV, eller last ned XML og PDF manuelt.':
+    'Link this draft to a NAV request to submit directly to NAV, or download XML and PDF manually.',
+  'Henter fra NAV …': 'Fetching from NAV …',
+  'Klarte ikke å hente sykmeldinger fra NAV.': 'Could not fetch sick notes from NAV.',
+  'Klarte ikke å hente forespørsler fra NAV.': 'Could not fetch requests from NAV.',
   Klar: 'Ready',
   'Innen 7 dager': 'Within 7 days',
   Kommende: 'Upcoming',
@@ -642,6 +797,13 @@ const EXACT: Record<string, string> = {
   // =========================================================================
   Reiseregninger: 'Travel claims',
   'Gå til a-melding →': 'Go to A-melding →',
+  'Før lønnsutbetaling': 'Record salary payout',
+  'Før forskuddstrekk': 'Record withholding tax',
+  'Før arbeidsgiveravgift': "Record employer's NIC (AGA)",
+  'Før lønnsbetalinger': 'Record payroll payments',
+  'Bokføring av lønnskjøringen rører ikke bankkontoen. Her godkjenner og fører du bankutbetalingene en etter en når pengene har gått ut av konto. Har du allerede importert betalingene fra Excel eller bank, hopper du over det som allerede står som betalt.':
+    'Posting payroll does not deduct from your bank account. Approve and record each bank payment below once the money has left your account. If you already imported them from Excel or your bank, skip any already marked as paid.',
+  'Åpne fullt betalingsskjema →': 'Open full payment form →',
   'Kjør fastlønn, timelønn, overtid, reiseregninger og NAV-refusjoner med 2026-satser, bokført i':
     'Run fixed salary, hourly wages, overtime, travel claims, and NAV refunds with 2026 rates, posted to',
   'med lønnsslipper.': 'with payslips.',
@@ -978,6 +1140,7 @@ const EXACT: Record<string, string> = {
   'Klarte ikke å bokføre lønnskjøringen.': 'Could not post the payroll run.',
   'Klarte ikke å forhåndsvise lønnskjøringen.':
     'Could not preview the payroll run.',
+  'Klarte ikke å hente ansattlisten.': 'Could not load the employee list.',
   'Klarte ikke å hente skattekort fra Skatteetaten.':
     'Could not fetch tax cards from Skatteetaten.',
   'Klarte ikke å lagre arbeidsforholdet.': 'Could not save the employment.',
@@ -1569,6 +1732,51 @@ const EXACT: Record<string, string> = {
   'Reisekostnad, opplysningspliktig': 'Travel expense, reportable',
   'Bilgodtgjørelse, opplysningspliktig': 'Mileage allowance, reportable',
   'mangler underenhet': 'missing sub-unit',
+
+  // --- /lonn/ year-to-date feriepenger adjustment ---
+  'Etterberegn feriepenger for året': 'Recalculate holiday pay for the year',
+  'Juster avsatte feriepenger for alle bokførte lønnskjøringer i året uten å reversere tidligere måneder. Endringen bokføres som ett bilag i lønnsjournalen og oppdaterer avstemming og neste års feriepengeoppgjør.':
+    'Adjust accrued holiday pay for all posted payroll runs this year without reversing earlier months. The change is posted as a single voucher in the payroll journal and updates reconciliation and next year’s holiday pay settlement.',
+  'Ny feriepengesats': 'New holiday pay rate',
+  'Gjeldende satser (ansatte og innstillinger)': 'Current rates (employees and settings)',
+  'F.eks. korrigert fra 10,2 % til 0 %': 'E.g. corrected from 10.2% to 0%',
+  'Oppdater også standard feriepengesats for fremtidige lønnskjøringer':
+    'Also update the default holiday pay rate for future payroll runs',
+  'Forhåndsvis justering': 'Preview adjustment',
+  'Bokfør feriepengejustering': 'Post holiday pay adjustment',
+  'Avsatt hittil i år': 'Accrued year to date',
+  'Grunnlag i år': 'Basis this year',
+  'Avsatt nå': 'Accrued now',
+  'Ny sats': 'New rate',
+  'Ny avsetning': 'New accrual',
+  Justering: 'Adjustment',
+  'Justering feriepenger': 'Holiday pay adjustment',
+  'Justering AGA på feriepenger': 'AGA on holiday pay adjustment',
+  'Bilagslinjer (regnskapseffekt)': 'Voucher lines (accounting impact)',
+  'Tidligere feriepengejusteringer i året': 'Previous holiday pay adjustments this year',
+  'Begrunnelse for reversering': 'Reason for reversal',
+  'Minst 5 tegn, f.eks. valgte feil feriepengesats':
+    'At least 5 characters, e.g. selected the wrong holiday pay rate',
+  'Oppgi et gyldig inntektsår (2020-2100).': 'Enter a valid income year (2020-2100).',
+  'Klarte ikke å forhåndsvise feriepengejustering.':
+    'Could not preview the holiday pay adjustment.',
+  'Klarte ikke å bokføre feriepengejusteringen.':
+    'Could not post the holiday pay adjustment.',
+  'Klarte ikke å reversere feriepengejusteringen.':
+    'Could not reverse the holiday pay adjustment.',
+  'Oppgi en begrunnelse på minst 5 tegn.': 'Enter a reason of at least 5 characters.',
+  'Lønnsinnstillingene er lagret. Vil du justere allerede bokførte lønnskjøringer i år? Bruk «Etterberegn feriepenger for året» nedenfor.':
+    'Payroll settings saved. Want to adjust already-posted payroll runs this year? Use "Recalculate holiday pay for the year" below.',
+  'Utbetal lønn via bank (PSD2)': 'Pay salary via bank (PSD2)',
+  'Oppgi beløp manuelt (valgfritt)': 'Enter amounts manually (optional)',
+  'Har du kjørt lønn i Myntos for denne måneden, hentes beløpene automatisk. Fyll bare inn her hvis lønnen ble ført i et annet program.':
+    'If you ran payroll in Myntos for this month, the amounts are fetched automatically. Only fill in here if payroll was recorded in another program.',
+  'Bruttolønn (kr)': 'Gross salary (NOK)',
+  Automatisk: 'Automatic',
+  'Forskuddstrekk (kr)': 'Withholding tax (NOK)',
+  'Arbeidsgiveravgift (kr)': "Employer's NIC (NOK)",
+  'Filtrer lønnskjøringer på år': 'Filter payroll runs by year',
+  'Vis inaktive': 'Show inactive',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -1648,6 +1856,54 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Fetched A03 receipt for $1.',
   },
   {
+    pattern: /^Henter A03-tilbakemelding for (.+) fra Skatteetaten …$/,
+    replace: 'Fetching A03 receipt for $1 from Skatteetaten …',
+  },
+  {
+    pattern: /^A-melding for (.+) er sendt til Skatteetaten\. A03-tilbakemelding hentes automatisk\.$/,
+    replace: 'A-melding for $1 has been submitted to Skatteetaten. The A03 receipt is being fetched automatically.',
+  },
+  {
+    pattern: /^A-melding for (.+) ble avvist av Skatteetaten\. Se tilbakemeldingen under\.$/,
+    replace: 'A-melding for $1 was rejected by Skatteetaten. Review the feedback below.',
+  },
+  {
+    pattern: /^A03-tilbakemeldingen for (.+) er ikke klar ennå\. Bruk «Oppdater status \(A03\)» igjen om litt\.$/,
+    replace: 'The A03 receipt for $1 is not ready yet. Click "Refresh status (A03)" again in a moment.',
+  },
+  {
+    pattern: /^Bekreftet levert hos Skatteetaten via A07 \(frist\/dato (.+?)\)\.$/,
+    replace: (_m, d) => `Confirmed delivered to Skatteetaten via A07 (due/date ${translateDateSegment(d)}).`,
+  },
+  {
+    pattern: /^Registrert som sendt fra et annet program (.+?)\.$/,
+    replace: (_m, d) => `Recorded as submitted from another program on ${translateDateSegment(d)}.`,
+  },
+  {
+    pattern: /^Bekreftet via A07 fra Skatteetaten \(ref\. (.+?)\)$/,
+    replace: 'Confirmed via A07 from Skatteetaten (ref. $1)',
+  },
+  {
+    pattern: /^Merket a-melding for (.+?) som sendt fra et annet program\.$/,
+    replace: 'Marked A-melding for $1 as submitted from another program.',
+  },
+  {
+    pattern: /^Angret merking for (.+?)\.$/,
+    replace: 'Withdrew mark for $1.',
+  },
+  {
+    pattern:
+      /^Hentet A07 fra Skatteetaten\. Tallene stemmer mot regnskapet \(0,00 kr avvik\), og (\d+) tidligere måned(?:er)? ble bekreftet\.$/,
+    replace: (_m, n) =>
+      `Fetched A07 from Skatteetaten. Figures match the ledger (NOK 0.00 discrepancy), and ${n} earlier ${n === '1' ? 'month was' : 'months were'} confirmed.`,
+  },
+  {
+    pattern:
+      /^Hentet A07 fra Skatteetaten og bekreftet (\d+) tidligere måned(?:er)?\. Se avvikene som er markert under\.$/,
+    replace: (_m, n) =>
+      `Fetched A07 from Skatteetaten and confirmed ${n} earlier ${n === '1' ? 'month' : 'months'}. Review the discrepancies highlighted below.`,
+  },
+  {
     pattern: /^A-melding for (.+?) er sendt til Skatteetaten \(status: (.+?)\)\.$/,
     replace: (_m, period, st) =>
       `A-melding for ${period} has been submitted to Skatteetaten (status: ${EXACT[st] ?? st}).`,
@@ -1686,6 +1942,12 @@ const PATTERNS: readonly PatternRule[] = [
       /^(Januar|Februar|Mars|April|Mai|Juni|Juli|August|September|Oktober|November|Desember)\u2013(januar|februar|mars|april|mai|juni|juli|august|september|oktober|november|desember) (\d{4})$/,
     replace: (_m, m1, m2, yr) =>
       `${NB_MONTH_NAMES[m1.toLowerCase()] ?? m1}\u2013${NB_MONTH_NAMES[m2.toLowerCase()] ?? m2} ${yr}`,
+  },
+  {
+    pattern:
+      /^Forhåndsvisning klar fra PDF \((.+)\)\. Kontroller tallene før du importerer\.$/,
+    replace: (_m, period) =>
+      `Preview ready from PDF (${translatePeriod(period)}). Review the figures before importing.`,
   },
   {
     pattern:
@@ -2067,9 +2329,14 @@ const PATTERNS: readonly PatternRule[] = [
       `Recorded ${ABSENCE_KINDS_EN[kind] ?? kind} (${decDot(n)} ${unit === 'dag' ? 'day' : 'days'}) for ${name}.`,
   },
   {
-    pattern: /^Første fraværsdag (.+?)(?: · Arbeidsgiverperiode (.+?) – (.+))?$/,
-    replace: (_m, d, agp1, agp2) =>
-      `First day of absence ${translateDateSegment(d)}${agp1 && agp2 ? ` · Employer period ${translateDateSegment(agp1)} – ${translateDateSegment(agp2)}` : ''}`,
+    pattern:
+      /^Første fraværsdag (.+?)(?: · Arbeidsgiverperiode (.+?) – (.+?))?(?: · Sendt til NAV (.+))?$/,
+    replace: (_m, d, agp1, agp2, sent) =>
+      `First day of absence ${translateDateSegment(d)}` +
+      (agp1 && agp2
+        ? ` · Employer period ${translateDateSegment(agp1)} – ${translateDateSegment(agp2)}`
+        : '') +
+      (sent ? ` · Sent to NAV ${translateDateSegment(sent)}` : ''),
   },
   {
     pattern: /^Innrapportert månedsinntekt: (.+)$/,
@@ -2117,8 +2384,123 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^#(\d+) · (.+?) · (Sykepenger|Foreldrepenger|Svangerskapspenger|Pleiepenger|Omsorgspenger)$/,
+      /^#(\d+) · (.+?) · (Sykepenger|Foreldrepenger|Svangerskapspenger|Pleiepenger|Pleiepenger i livets sluttfase|Opplæringspenger|Omsorgspenger)$/,
     replace: (_m, id, name, yt) => `#${id} · ${name} · ${YTELSE_EN[yt] ?? yt}`,
+  },
+  {
+    pattern: /^(\d+) ikke importert$/,
+    replace: '$1 not imported',
+  },
+  {
+    pattern: /^(\d+) åpne$/,
+    replace: '$1 open',
+  },
+  {
+    pattern:
+      /^Sist hentet fra NAV: (.+?)\. Digitale sykmeldinger kan importeres til fraværslisten og lastes ned som PDF\.$/,
+    replace: (_m, d) =>
+      `Last fetched from NAV: ${translateDateSegment(d)}. Digital sick notes can be imported to the absence list and downloaded as PDF.`,
+  },
+  {
+    pattern:
+      /^Sist hentet fra NAV: (.+?)\. Opprett ferdig utfylte utkast med ett klikk\.$/,
+    replace: (_m, d) =>
+      `Last fetched from NAV: ${translateDateSegment(d)}. Create pre-filled drafts in one click.`,
+  },
+  {
+    pattern: /^Ikke koblet \((.+)\)$/,
+    replace: 'Unmatched ($1)',
+  },
+  {
+    pattern: /^Velg ansatt for sykmelding #(\d+)$/,
+    replace: 'Select employee for sick note #$1',
+  },
+  {
+    pattern: /^Velg ansatt for forespørsel #(\d+)$/,
+    replace: 'Select employee for request #$1',
+  },
+  {
+    pattern: /^Importerte sykmelding for (.+?) til fraværslisten\.$/,
+    replace: 'Imported sick note for $1 to the absence list.',
+  },
+  {
+    pattern: /^Inntektsdato (.+)$/,
+    replace: (_m, d) => `Income date ${translateDateSegment(d)}`,
+  },
+  {
+    pattern: /^Opprettet utkast #(\d+) fra NAV-forespørsel \((.+?)\/mnd\)\.$/,
+    replace: 'Created draft #$1 from NAV request ($2/month).',
+  },
+  {
+    pattern: /^NAV A-inntekt \(3-måneders snitt\): (.+)$/,
+    replace: 'NAV A-inntekt (3-month average): $1',
+  },
+  {
+    pattern:
+      /^Avvik mot Myntos-grunnlag \((.+?)\): (.+?)\. Du kan velge årsak til avvik før innsending\.$/,
+    replace:
+      'Difference from Myntos basis ($1): $2. You can select a reason for the difference before submitting.',
+  },
+  {
+    pattern: /^Stemmer med Myntos-grunnlaget \((.+?), 0,00 kr avvik\)\.$/,
+    replace: 'Matches the Myntos basis ($1, NOK 0.00 difference).',
+  },
+  {
+    pattern: /^Myntos-grunnlag: (.+?)\.$/,
+    replace: 'Myntos basis: $1.',
+  },
+  {
+    pattern: /^Ansatt: (.+)$/,
+    replace: 'Employee: $1',
+  },
+  {
+    pattern: /^Månedsinntekt: (.+)$/,
+    replace: 'Monthly income: $1',
+  },
+  {
+    pattern: /^Refusjon: (.+?)\/mnd$/,
+    replace: 'Refund: $1/month',
+  },
+  {
+    pattern: /^NAV A-inntekt: (.+)$/,
+    replace: 'NAV A-inntekt: $1',
+  },
+  {
+    pattern: /^NAV A-inntekt \(3 mnd\): (.+)$/,
+    replace: 'NAV A-inntekt (3 mo.): $1',
+  },
+  {
+    pattern: /^Inntektsmelding #(\d+) ble sendt til NAV \((.+?)\)\.$/,
+    replace: (_m, id, st) =>
+      `Income report #${id} was submitted to NAV (${IM_STATUS_EN[st] ?? st}).`,
+  },
+  {
+    pattern: /^Hentet A-inntekt-grunnlag fra NAV for inntektsmelding #(\d+)\.$/,
+    replace: 'Fetched A-inntekt basis from NAV for income report #$1.',
+  },
+  {
+    pattern: /^NAV-status for inntektsmelding #(\d+): (.+?)\.$/,
+    replace: (_m, id, st) => `NAV status for income report #${id}: ${IM_STATUS_EN[st] ?? st}.`,
+  },
+  {
+    pattern: /^Tilbakemelding fra NAV \(([^)]+)\): (.+)$/,
+    replace: 'Feedback from NAV ($1): $2',
+  },
+  {
+    pattern: /^Tilbakemelding fra NAV: (.+)$/,
+    replace: 'Feedback from NAV: $1',
+  },
+  {
+    pattern: /^NAV avviste inntektsmeldingen \(([^)]+)\)\. Kontroller opplysningene og send på nytt\.$/,
+    replace: 'NAV rejected the income report ($1). Review the details and submit again.',
+  },
+  {
+    pattern: /^Hentet (\d+) sykmeldinger fra NAV \((\d+) nye, (\d+) oppdatert\)\.$/,
+    replace: 'Fetched $1 sick notes from NAV ($2 new, $3 updated).',
+  },
+  {
+    pattern: /^Hentet (\d+) forespørsler fra NAV \((\d+) nye, (\d+) oppdatert\)\.$/,
+    replace: 'Fetched $1 requests from NAV ($2 new, $3 updated).',
   },
 
   // --- /hr/ dynamic lines ---
@@ -2580,8 +2962,92 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Remove allocation $1',
   },
   {
+    pattern: /^Feriepengeavsetningen stemmer allerede med valgt sats for (\d{4})\.$/,
+    replace: 'Holiday pay accrual already matches the selected rate for $1.',
+  },
+  {
+    pattern: /^Begrunnelse for reversering av bilag (.+)$/,
+    replace: 'Reason for reversing voucher $1',
+  },
+  {
+    pattern:
+      /^Feriepengejustering er bokført som bilag (.+?) \((.+?) feriepenger, (.+?) AGA\)\.$/,
+    replace: 'Holiday pay adjustment posted as voucher $1 ($2 holiday pay, $3 AGA).',
+  },
+  {
+    pattern: /^Feriepengejusteringen er reversert med bilag (.+)\.$/,
+    replace: 'The holiday pay adjustment has been reversed with voucher $1.',
+  },
+  {
+    pattern: /^Ingen bokførte lønnskjøringer med feriepengegrunnlag funnet for (\d{4})\.$/,
+    replace: 'No posted payroll runs with a holiday pay basis were found for $1.',
+  },
+  {
+    pattern: /^Regnskapsåret (\d{4}) er avsluttet og kan ikke bokføres i\.$/,
+    replace: 'Financial year $1 is closed and cannot be posted to.',
+  },
+  {
+    pattern: /^Perioden (\d{4}-\d{2}) er låst\. Velg en åpen bokføringsdato i (\d{4})\.$/,
+    replace: 'Period $1 is locked. Choose an open posting date in $2.',
+  },
+  {
+    pattern:
+      /^Selskapet er oppløst per ([^,]+), og det kan ikke bokføres etter dette\.$/,
+    replace: 'The company was wound up on $1 and cannot be posted to after this date.',
+  },
+  {
+    pattern:
+      /^(.+) har allerede fått utbetalt ([\d.]+) kr i feriepenger for (\d{4}) i (\d{4}), som er mer enn ny avsetning \(([\d.]+) kr\)\.$/,
+    replace:
+      '$1 has already been paid NOK $2 in holiday pay for $3 in $4, which exceeds the new accrual (NOK $5).',
+  },
+  {
+    pattern: /^Etterberegning feriepenger (\d{4})$/,
+    replace: 'Holiday pay recalculation $1',
+  },
+  {
+    pattern: /^Etterberegning skyldige feriepenger (\d{4})$/,
+    replace: 'Holiday pay liability recalculation $1',
+  },
+  {
+    pattern: /^Nedjustering skyldige feriepenger (\d{4})$/,
+    replace: 'Holiday pay liability reduction $1',
+  },
+  {
+    pattern: /^Nedjustering feriepenger (\d{4})$/,
+    replace: 'Holiday pay reduction $1',
+  },
+  {
+    pattern: /^Etterberegning AGA av feriepenger (\d{4})$/,
+    replace: 'AGA on holiday pay recalculation $1',
+  },
+  {
+    pattern: /^Etterberegning påløpt AGA på feriepenger (\d{4})$/,
+    replace: 'Accrued AGA on holiday pay recalculation $1',
+  },
+  {
+    pattern: /^Nedjustering påløpt AGA på feriepenger (\d{4})$/,
+    replace: 'Accrued AGA on holiday pay reduction $1',
+  },
+  {
+    pattern: /^Nedjustering AGA av feriepenger (\d{4})$/,
+    replace: 'AGA on holiday pay reduction $1',
+  },
+  {
+    pattern: /^Omfordeling skyldige feriepenger (\d{4})$/,
+    replace: 'Holiday pay liability reallocation $1',
+  },
+  {
+    pattern: /^Omfordeling påløpt AGA på feriepenger (\d{4})$/,
+    replace: 'Accrued AGA on holiday pay reallocation $1',
+  },
+  {
     pattern: /^Publiserte (\d+) vakter for uken\.$/,
     replace: 'Published $1 shifts for the week.',
+  },
+  {
+    pattern: /^([^:]+): (\d+(?:,\d+)?) t$/,
+    replace: (_m, code: string, hrs: string) => `${code}: ${hrs.replace(',', '.')} h`,
   },
 ];
 

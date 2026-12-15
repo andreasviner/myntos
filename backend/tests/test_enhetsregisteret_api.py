@@ -914,3 +914,73 @@ def test_refresh_populates_vat_registered_from_and_preserves_manual_override(
     refreshed_again = write(client, "POST", f"/api/v1/companies/{company['id']}/hent").json()
     assert refreshed_again["company"]["vat_registered_from"] == "2026-10-14"
     assert "vat_registered_from" in refreshed_again["changed"]
+
+
+# --- Search endpoint (/api/v1/enhetsregisteret?q=...) ------------------------------
+
+
+def test_search_endpoint_requires_sign_in(client: TestClient) -> None:
+    assert client.get("/api/v1/enhetsregisteret", params={"q": "Equinor"}).status_code == 401
+
+
+def test_search_endpoint_returns_matching_units_with_limit(
+    client: TestClient, brreg_answers: Callable[[Handler], list[str]]
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"_embedded": {"enheter": [UNIT, FULL_UNIT]}})
+
+    brreg_answers(handler)
+
+    response = signed_in(client).get(
+        "/api/v1/enhetsregisteret", params={"q": "Equinor", "limit": 1}
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body) == 1
+    assert body[0]["orgnr"] == ORGNR
+    assert body[0]["name"] == "EQUINOR ASA"
+    assert seen[0].url.params["navn"] == "Equinor"
+    assert seen[0].url.params["size"] == "1"
+
+
+def test_search_endpoint_handles_nine_digit_orgnr_lookup(
+    client: TestClient, brreg_answers: Callable[[Handler], list[str]]
+) -> None:
+    brreg_answers(lambda _request: httpx.Response(200, json=UNIT))
+
+    response = signed_in(client).get("/api/v1/enhetsregisteret", params={"q": "923 609 016"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body) == 1
+    assert body[0]["orgnr"] == ORGNR
+
+
+def test_search_endpoint_returns_empty_for_bad_check_digit_orgnr(
+    client: TestClient, brreg_answers: Callable[[Handler], list[str]]
+) -> None:
+    called = brreg_answers(lambda _request: httpx.Response(200, json=UNIT))
+
+    response = signed_in(client).get("/api/v1/enhetsregisteret", params={"q": "923609011"})
+
+    assert response.status_code == 200
+    assert response.json() == []
+    assert called == []
+
+
+def test_search_endpoint_surfaces_unreachable_register_as_502(
+    client: TestClient, brreg_answers: Callable[[Handler], list[str]]
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("nede", request=request)
+
+    brreg_answers(handler)
+
+    response = signed_in(client).get("/api/v1/enhetsregisteret", params={"q": "Equinor"})
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "register_unavailable"

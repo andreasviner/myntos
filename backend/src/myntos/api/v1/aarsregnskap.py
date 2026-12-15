@@ -294,6 +294,7 @@ class AarsregnskapOverviewResponse(BaseModel):
     year_closed: bool
     has_prior_year_in_books: bool
     uses_prior_year_overrides: bool
+    brreg_last_submitted_year: int | None = None
     driftsinntekter: int
     driftsresultat: int
     resultat_for_skatt: int
@@ -487,7 +488,9 @@ async def _overview_response(
         is not None
     )
     idp_available = idporten_is_configured() and vault_is_configured()
-    idp_logged_in = await has_usable_login(db, user) if idp_available else False
+    idp_logged_in = (
+        await has_usable_login(db, user, purpose="aarsregnskap") if idp_available else False
+    )
     filings = await aarsregnskap_service.list_filings(db, context.company, year=computed.year)
 
     n = computed.notes
@@ -504,6 +507,7 @@ async def _overview_response(
         year_closed=computed.year_closed,
         has_prior_year_in_books=computed.has_prior_year_in_books,
         uses_prior_year_overrides=computed.uses_prior_year_overrides,
+        brreg_last_submitted_year=computed.brreg_last_submitted_year,
         driftsinntekter=computed.driftsinntekter,
         driftsresultat=computed.driftsresultat,
         resultat_for_skatt=computed.resultat_for_skatt,
@@ -1078,12 +1082,19 @@ async def prepare_with_systembruker(
             created_by_user_id=user.id,
             error=str(err),
         )
+        from myntos.core.error_messages_en import translate_error_detail
+        from myntos.core.i18n import current_language
+
         return JSONResponse(
             status_code=502,
             content={
-                "detail": (
-                    "Klarte ikke å klargjøre årsregnskapet i Altinn. "
-                    "Kontroller feilen og prøv igjen."
+                "detail": translate_error_detail(
+                    "aarsregnskap_remote",
+                    (
+                        "Klarte ikke å klargjøre årsregnskapet i Altinn. "
+                        "Kontroller feilen og prøv igjen."
+                    ),
+                    language=current_language(),
                 ),
                 "code": "aarsregnskap_remote",
                 "filing_id": failed.id,
@@ -1160,7 +1171,9 @@ async def prepare_with_systembruker(
 @router.post(
     "/companies/{company_id}/aarsregnskap/send",
     openapi_extra=key_send(
-        "klargjøre og sende årsregnskapet i Altinn med ID-porten", id_porten=True
+        "klargjøre og sende årsregnskapet i Altinn med ID-porten",
+        id_porten=True,
+        id_porten_purpose="aarsregnskap",
     ),
     response_model=AarsregnskapFilingResponse,
 )
@@ -1200,6 +1213,7 @@ async def prepare_or_submit_with_idporten(
         db,
         user,
         missing="Logg inn med ID-porten for å sende årsregnskapet til Altinn.",
+        purpose="aarsregnskap",
     )
 
     hoved_xml = xmlwriter.render_hovedskjema(context.company, computed)
@@ -1266,11 +1280,19 @@ async def prepare_or_submit_with_idporten(
             created_by_user_id=user.id,
             error=str(err),
         )
+        from myntos.core.error_messages_en import translate_error_detail
+        from myntos.core.i18n import current_language
+
         return JSONResponse(
             status_code=502,
             content={
-                "detail": (
-                    "Klarte ikke å sende årsregnskapet til Altinn. Kontroller feilen og prøv igjen."
+                "detail": translate_error_detail(
+                    "aarsregnskap_remote",
+                    (
+                        "Klarte ikke å sende årsregnskapet til Altinn. "
+                        "Kontroller feilen og prøv igjen."
+                    ),
+                    language=current_language(),
                 ),
                 "code": "aarsregnskap_remote",
                 "filing_id": failed.id,
@@ -1380,6 +1402,7 @@ async def prepare_or_submit_with_idporten(
     openapi_extra=key_send(
         "signere og sende inn årsregnskapet til Regnskapsregisteret",
         id_porten=True,
+        id_porten_purpose="aarsregnskap",
     ),
     response_model=AarsregnskapFilingResponse,
 )
@@ -1439,6 +1462,7 @@ async def sign_aarsregnskap_filing(
         db,
         user,
         missing="Logg inn med ID-porten for å signere og sende inn årsregnskapet.",
+        purpose="aarsregnskap",
     )
 
     try:
@@ -1455,11 +1479,16 @@ async def sign_aarsregnskap_filing(
         filing.status = AarsregnskapFilingStatus.FEILET.value
         filing.error = str(err)[:1000]
         await db.flush()
+        from myntos.core.error_messages_en import translate_error_detail
+        from myntos.core.i18n import current_language
+
         return JSONResponse(
             status_code=502,
             content={
-                "detail": (
-                    "Signeringen i Altinn feilet. Kontroller rettigheter i Altinn og prøv igjen."
+                "detail": translate_error_detail(
+                    "aarsregnskap_remote",
+                    "Signeringen i Altinn feilet. Kontroller rettigheter i Altinn og prøv igjen.",
+                    language=current_language(),
                 ),
                 "code": "aarsregnskap_remote",
                 "filing_id": filing.id,
@@ -1503,6 +1532,7 @@ async def sign_aarsregnskap_filing(
     openapi_extra=key_send(
         "hente status og kvittering for årsregnskapet fra Altinn",
         id_porten=True,
+        id_porten_purpose="aarsregnskap",
     ),
     response_model=AarsregnskapFilingResponse,
 )
@@ -1531,6 +1561,7 @@ async def refresh_aarsregnskap_status(
         db,
         user,
         missing="Logg inn med ID-porten for å hente status og kvittering fra Altinn.",
+        purpose="aarsregnskap",
     )
 
     try:
@@ -1539,10 +1570,17 @@ async def refresh_aarsregnskap_status(
         result = await _client_for(app_url).fetch_status(ref, token=altinn_token)
     except (AarsregnskapClientError, AltinnInstanceError, AltinnError):
         logger.exception("Årsregnskap status poll failed for filing %s", filing.id)
+        from myntos.core.error_messages_en import translate_error_detail
+        from myntos.core.i18n import current_language
+
         return JSONResponse(
             status_code=502,
             content={
-                "detail": "Klarte ikke å hente status fra Altinn. Prøv igjen senere.",
+                "detail": translate_error_detail(
+                    "aarsregnskap_remote",
+                    "Klarte ikke å hente status fra Altinn. Prøv igjen senere.",
+                    language=current_language(),
+                ),
                 "code": "aarsregnskap_remote",
                 "filing_id": filing.id,
             },

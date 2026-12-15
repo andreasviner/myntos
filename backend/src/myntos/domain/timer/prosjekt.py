@@ -670,7 +670,7 @@ async def bill_fixed_price_milestone(
         delivery_date=delivery_date,
         delivery_place=customer.city or company.city,
         due_date=due_date,
-        order_reference=project.code[:128],
+        project_reference=project.code[:128],
         note=resolved_note,
         lines=[
             faktura_service.LineInput(

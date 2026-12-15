@@ -164,8 +164,8 @@ describe('checkCompanyExternalReceiving', () => {
 
 describe('startConfirmAndActivateEhf', () => {
   it('saves pending state and redirects to ID-porten when not logged in', async () => {
-    const { ehfSetup, peppol, assignMock } = await load(
-      jsonResponse(200, { available: true, logged_in: false }),
+    const { ehfSetup, peppol, fetchMock, assignMock } = await load(
+      jsonResponse(200, { available: true, logged_in: false, purposes: [] }),
     );
     const result = await ehfSetup.startConfirmAndActivateEhf(
       unconfirmedCompany,
@@ -173,9 +173,10 @@ describe('startConfirmAndActivateEhf', () => {
       '/nytt-selskap/',
     );
     expect(result.status).toBe('redirecting');
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/skatt/status?purpose=bekreft');
     expect(assignMock).toHaveBeenCalledTimes(1);
     expect(String(assignMock.mock.calls[0]?.[0])).toContain(
-      '/api/v1/skatt/idporten/start?redirect_to=%2Fnytt-selskap%2F',
+      '/api/v1/skatt/idporten/start?redirect_to=%2Fnytt-selskap%2F&purpose=bekreft',
     );
     expect(peppol.takePendingEhfSetup('/nytt-selskap/', COMPANY_ID)).toEqual({
       companyId: COMPANY_ID,
@@ -187,8 +188,8 @@ describe('startConfirmAndActivateEhf', () => {
   it('confirms ownership and activates EHF inline when already logged into ID-porten', async () => {
     const confirmed = { ...unconfirmedCompany, verified: true };
     const onConfirmed = vi.fn();
-    const { ehfSetup, assignMock } = await load(
-      jsonResponse(200, { available: true, logged_in: true }),
+    const { ehfSetup, fetchMock, assignMock } = await load(
+      jsonResponse(200, { available: true, logged_in: true, purposes: ['bekreft'] }),
       jsonResponse(200, confirmed),
       jsonResponse(200, STANDING_BOTH),
     );
@@ -202,12 +203,13 @@ describe('startConfirmAndActivateEhf', () => {
     expect(result.company.verified).toBe(true);
     expect(result.activation?.standing.can_receive).toBe(true);
     expect(onConfirmed).toHaveBeenCalledWith(confirmed);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/skatt/status?purpose=bekreft');
     expect(assignMock).not.toHaveBeenCalled();
   });
 
   it('redirects to ID-porten if the government login lapses with 409 before /bekreft', async () => {
     const { ehfSetup, assignMock } = await load(
-      jsonResponse(200, { available: true, logged_in: true }),
+      jsonResponse(200, { available: true, logged_in: true, purposes: ['bekreft'] }),
       jsonResponse(409, { detail: 'Ingen aktiv ID-porten-innlogging.' }),
     );
     const result = await ehfSetup.startConfirmAndActivateEhf(
@@ -217,5 +219,8 @@ describe('startConfirmAndActivateEhf', () => {
     );
     expect(result.status).toBe('redirecting');
     expect(assignMock).toHaveBeenCalledTimes(1);
+    expect(String(assignMock.mock.calls[0]?.[0])).toContain(
+      '/api/v1/skatt/idporten/start?redirect_to=%2Finnkommende%2F&purpose=bekreft',
+    );
   });
 });

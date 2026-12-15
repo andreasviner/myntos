@@ -33,7 +33,8 @@ customer's accounting system updates the balance immediately.
 
 ## Steps
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`) and switch to
+   the «Fakturaer» tab.
 2. In the list «Utstedte fakturaer og utkast», click the issued invoice to open
    its detail card, then press «Krediter».
 3. The «Kreditnota» card opens, showing the original amount, any amount already

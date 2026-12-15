@@ -515,3 +515,171 @@ def test_turnstile_inactive_by_default_and_enforced_when_configured(
         headers={"Origin": TEST_ORIGIN},
     )
     assert outage_forgot.status_code == 202
+
+
+def test_turnstile_exempts_live_invitation_signup_and_rejects_misuse(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = register(client, email="owner@fjord-regnskap.no")
+    org_id = session["memberships"][0]["organization_id"]
+    comp = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": org_id,
+            "orgnr": "910000004",
+            "name": "Fjord Regnskap AS",
+            "first_financial_year": 2026,
+            "vat_registered": True,
+            "organisation_form": "AS",
+        },
+    )
+    assert comp.status_code == 201, comp.text
+    cid = comp.json()["id"]
+
+    inv = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/invitations",
+        json={"email": "ansatt@fjord-regnskap.no", "role": "ansatt"},
+    )
+    assert inv.status_code == 201, inv.text
+    invite_token = inv.json()["invite_url"].split("#token=", 1)[1]
+
+    # Sign out the owner and enable Turnstile.
+    assert write(client, "POST", "/api/v1/auth/logout").status_code == 204
+    monkeypatch.setenv("TURNSTILE_SITE_KEY", "0x4AAAAAABBBCCC")
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "0x4SECRETKEY")
+    get_settings.cache_clear()
+
+    # Forged invitation_token must NOT bypass Turnstile.
+    bad_tok = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "ansatt@fjord-regnskap.no",
+            "password": PASSWORD,
+            "full_name": "Kari Ansatt",
+            "invitation_token": "not-a-real-token",
+        },
+        headers={"Origin": TEST_ORIGIN},
+    )
+    assert bad_tok.status_code == 400
+    assert bad_tok.json()["code"] == "turnstile_verification"
+
+    # Real invitation_token used with a different email must NOT bypass Turnstile.
+    wrong_email = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "other@fjord-regnskap.no",
+            "password": PASSWORD,
+            "full_name": "Feil Person",
+            "invitation_token": invite_token,
+        },
+        headers={"Origin": TEST_ORIGIN},
+    )
+    assert wrong_email.status_code == 400
+    assert wrong_email.json()["code"] == "turnstile_verification"
+
+    # Matching email + live invitation_token registers cleanly without Turnstile.
+    invited_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "ANSATT@fjord-regnskap.no",
+            "password": PASSWORD,
+            "full_name": "Kari Ansatt",
+            "invitation_token": invite_token,
+        },
+        headers={"Origin": TEST_ORIGIN},
+    )
+    assert invited_reg.status_code == 201, invited_reg.text
+
+    # The invitation was not consumed by register() so accept() still works.
+    accepted = write(
+        client,
+        "POST",
+        "/api/v1/auth/invitations/accept",
+        json={"token": invite_token},
+    )
+    assert accepted.status_code == 200, accepted.text
+
+    # Once accepted, the spent invitation token no longer bypasses Turnstile.
+    assert write(client, "POST", "/api/v1/auth/logout").status_code == 204
+    spent = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "ansatt@fjord-regnskap.no",
+            "password": PASSWORD,
+            "full_name": "Kari Ansatt",
+            "invitation_token": invite_token,
+        },
+        headers={"Origin": TEST_ORIGIN},
+    )
+    assert spent.status_code == 400
+    assert spent.json()["code"] == "turnstile_verification"
+
+
+def test_turnstile_exempts_bankid_provider_signup_hold(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from myntos.auth.oidc import OidcProfile
+    from myntos.db.session import get_session
+    from myntos.domain.identity import provider_signup
+    from myntos.domain.identity.models import IdentityProvider
+
+    async def _create_hold() -> str:
+        session_override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
+        gen = session_override()
+        session = await anext(gen)
+        try:
+            tok = await provider_signup.hold(
+                session,
+                IdentityProvider.BANKID,
+                OidcProfile(
+                    subject="bankid-turnstile-test-sub",
+                    email=None,
+                    email_verified=False,
+                    full_name="BankID Bruker",
+                ),
+                redirect_to="/",
+            )
+            await session.commit()
+            return tok
+        finally:
+            await gen.aclose()
+
+    hold_token = asyncio.run(_create_hold())
+
+    monkeypatch.setenv("TURNSTILE_SITE_KEY", "0x4AAAAAABBBCCC")
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "0x4SECRETKEY")
+    get_settings.cache_clear()
+
+    # Unknown token fails on invalid_provider_signup without needing Turnstile.
+    bogus = client.post(
+        "/api/v1/auth/provider-signup",
+        json={"token": "not-a-valid-bankid-hold", "email": "bot@fjord-regnskap.no"},
+        headers={"Origin": TEST_ORIGIN},
+    )
+    assert bogus.status_code == 400
+    assert bogus.json()["code"] == "invalid_provider_signup"
+
+    # Valid BankID hold succeeds without turnstile_token.
+    completed = client.post(
+        "/api/v1/auth/provider-signup",
+        json={"token": hold_token, "email": "bankid-bruker@fjord-regnskap.no"},
+        headers={"Origin": TEST_ORIGIN},
+    )
+    assert completed.status_code == 201, completed.text
+
+    # Reusing the single-use hold fails cleanly.
+    reused = client.post(
+        "/api/v1/auth/provider-signup",
+        json={"token": hold_token, "email": "bankid-bruker2@fjord-regnskap.no"},
+        headers={"Origin": TEST_ORIGIN},
+    )
+    assert reused.status_code == 400
+    assert reused.json()["code"] == "invalid_provider_signup"

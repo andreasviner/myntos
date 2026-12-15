@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import csv
 import io
+import re
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -176,14 +177,13 @@ def _digits(raw: str | None) -> str:
 
 
 def _parse_amount(raw: Any) -> Decimal | None:
-    if raw is None:
+    if raw is None or isinstance(raw, bool):
         return None
     if isinstance(raw, Decimal):
-        return raw
-    if isinstance(raw, bool):
-        return None
+        return raw if (raw.is_finite() and abs(raw.adjusted()) <= 15) else None
     if isinstance(raw, int):
-        return Decimal(raw)
+        val = Decimal(raw)
+        return val if abs(val.adjusted()) <= 15 else None
     text = str(raw).strip()
     if not text:
         return None
@@ -196,15 +196,28 @@ def _parse_amount(raw: Any) -> Decimal | None:
             cleaned = cleaned.replace(",", "")
     elif "," in cleaned:
         cleaned = cleaned.replace(",", ".")
+    elif cleaned.count(".") > 1:
+        if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+", cleaned):
+            cleaned = cleaned.replace(".", "")
+        else:
+            return None
     try:
-        return Decimal(cleaned)
+        val = Decimal(cleaned)
     except InvalidOperation:
         return None
+    if not val.is_finite() or abs(val.adjusted()) > 15:
+        return None
+    return val
 
 
 def _round_opt(raw: Any) -> int | None:
     val = _parse_amount(raw)
-    return round_kr(val) if val is not None else None
+    if val is None:
+        return None
+    try:
+        return round_kr(val)
+    except (InvalidOperation, ValueError, OverflowError):
+        return None
 
 
 def _nested(obj: Any, *keys: str) -> Any:
@@ -909,11 +922,20 @@ def _parse_naeringsspesifikasjon(
 
 
 def _decode_text(raw: bytes) -> str:
+    if b"\x00" in raw:
+        raise InvalidAarsregnskapDataError(
+            "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses."
+        )
     for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
         try:
-            return raw.decode(enc)
+            text = raw.decode(enc)
         except UnicodeDecodeError:
             continue
+        if "\x00" in text:
+            raise InvalidAarsregnskapDataError(
+                "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses."
+            )
+        return text
     raise InvalidAarsregnskapDataError("Kunne ikke lese tegnsettet i CSV-filen.")
 
 
@@ -938,7 +960,12 @@ def _parse_saldobalanse_csv(
     else:
         delimiter = ","
 
-    reader = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    try:
+        reader = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    except csv.Error as err:
+        raise InvalidAarsregnskapDataError(
+            "CSV-filen er skadet eller har ugyldige anførselstegn."
+        ) from err
     if not reader:
         raise InvalidAarsregnskapDataError("Tom CSV-fil.")
 

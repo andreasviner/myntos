@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, Field
@@ -34,12 +34,18 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     key_post,
+    key_send,
     key_write,
 )
 from myntos.api.files import file_response
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
-from myntos.domain.fravaer import service
-from myntos.domain.fravaer.models import AbsenceRecord, InntektsmeldingDraft
+from myntos.domain.fravaer import nav_sync, service
+from myntos.domain.fravaer.models import (
+    AbsenceRecord,
+    InntektsmeldingDraft,
+    NavForespoersel,
+    NavSykmelding,
+)
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn.feriepenger import six_g_cap_on
@@ -214,7 +220,86 @@ class SickLeaveFollowupListResponse(BaseModel):
     cases: list[SickLeaveFollowupCaseResponse]
 
 
-# --- Schemas: NAV Inntektsmelding drafts ----------------------------------------------
+# --- Schemas: NAV Inntektsmelding drafts & live NAV LPS -------------------------------
+
+
+class NavEndringAarsakItem(BaseModel):
+    aarsak: str = Field(min_length=1, max_length=64)
+    fom: date | None = None
+    tom: date | None = None
+    gjelder_fra: date | None = None
+    ble_kjent_fra: date | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"aarsak": self.aarsak}
+        if self.fom is not None:
+            out["fom"] = self.fom.isoformat()
+        if self.tom is not None:
+            out["tom"] = self.tom.isoformat()
+        if self.gjelder_fra is not None:
+            out["gjelder_fra"] = self.gjelder_fra.isoformat()
+        if self.ble_kjent_fra is not None:
+            out["ble_kjent_fra"] = self.ble_kjent_fra.isoformat()
+        return out
+
+
+class NavNaturalytelseItem(BaseModel):
+    naturalytelse: str = Field(min_length=1, max_length=64)
+    beloep_per_maaned: Decimal = Field(ge=ZERO)
+    bortfaller_fra: date
+    bortfaller_til: date | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "naturalytelse": self.naturalytelse,
+            "beloep_per_maaned": f"{quantize_money(self.beloep_per_maaned):.2f}",
+            "bortfaller_fra": self.bortfaller_fra.isoformat(),
+        }
+        if self.bortfaller_til is not None:
+            out["bortfaller_til"] = self.bortfaller_til.isoformat()
+        return out
+
+
+class NavRefusjonEndringItem(BaseModel):
+    beloep_per_maaned: Decimal = Field(ge=ZERO)
+    startdato: date
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "beloep_per_maaned": f"{quantize_money(self.beloep_per_maaned):.2f}",
+            "startdato": self.startdato.isoformat(),
+        }
+
+
+class NavDatePeriodItem(BaseModel):
+    fom: date
+    tom: date
+
+    def to_dict(self) -> dict[str, str]:
+        return {"fom": self.fom.isoformat(), "tom": self.tom.isoformat()}
+
+
+class NavPartialDayItem(BaseModel):
+    dato: date
+    timer: Decimal = Field(gt=ZERO, le=Decimal("24.00"))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"dato": self.dato.isoformat(), "timer": f"{quantize_money(self.timer):.2f}"}
+
+
+class NavOmsorgspengerInfoInput(BaseModel):
+    har_utbetalt_pliktige_dager: bool = True
+    fravaer_hele_dagen_perioder: list[NavDatePeriodItem] = Field(default_factory=list)
+    fravaer_deler_av_dager: list[NavPartialDayItem] = Field(default_factory=list)
+    trukket_perioder: list[NavDatePeriodItem] = Field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "har_utbetalt_pliktige_dager": self.har_utbetalt_pliktige_dager,
+            "fravaer_hele_dagen_perioder": [p.to_dict() for p in self.fravaer_hele_dagen_perioder],
+            "fravaer_deler_av_dager": [d.to_dict() for d in self.fravaer_deler_av_dager],
+            "trukket_perioder": [p.to_dict() for p in self.trukket_perioder],
+        }
 
 
 class InntektsmeldingDraftResponse(BaseModel):
@@ -237,6 +322,22 @@ class InntektsmeldingDraftResponse(BaseModel):
     refund_amount_monthly: Decimal
     naturalytelser_dropped_monthly: Decimal
     status: str
+    nav_forespoersel_id: str | None = None
+    nav_innsending_id: str | None = None
+    nav_ytelse_api: str | None = None
+    nav_status: str | None = None
+    nav_error_code: str | None = None
+    nav_error_message: str | None = None
+    contact_name: str | None = None
+    contact_phone: str | None = None
+    aarsak_innsending: str = "Ny"
+    endring_aarsaker: list[dict[str, Any]] = Field(default_factory=list)
+    naturalytelser: list[dict[str, Any]] = Field(default_factory=list)
+    refusjon_endringer: list[dict[str, Any]] = Field(default_factory=list)
+    submitted_to_nav_at: datetime | None = None
+    submitted_by_user_id: int | None = None
+    nav_status_checked_at: datetime | None = None
+    nav_ainntekt_avg: Decimal | None = None
     created_at: datetime
 
 
@@ -248,7 +349,7 @@ class InntektsmeldingListResponse(BaseModel):
 class CreateInntektsmeldingRequest(BaseModel):
     employee_id: int
     absence_record_id: int | None = None
-    ytelse: str = Field(default="sykepenger", max_length=24)
+    ytelse: str = Field(default="sykepenger", max_length=32)
     first_absence_day: date | None = None
     employer_period_start: date | None = None
     employer_period_end: date | None = None
@@ -256,6 +357,13 @@ class CreateInntektsmeldingRequest(BaseModel):
     employer_requests_refund: bool = True
     refund_amount_monthly: Decimal | None = None
     naturalytelser_dropped_monthly: Decimal = Decimal("0.00")
+    nav_forespoersel_id: str | None = Field(default=None, max_length=64)
+    contact_name: str | None = Field(default=None, max_length=120)
+    contact_phone: str | None = Field(default=None, max_length=32)
+    aarsak_innsending: str = Field(default="Ny", max_length=16)
+    endring_aarsaker: list[NavEndringAarsakItem] | None = None
+    naturalytelser: list[NavNaturalytelseItem] | None = None
+    refusjon_endringer: list[NavRefusjonEndringItem] | None = None
 
 
 class UpdateInntektsmeldingRequest(BaseModel):
@@ -268,6 +376,167 @@ class UpdateInntektsmeldingRequest(BaseModel):
     refund_amount_monthly: Decimal | None = None
     naturalytelser_dropped_monthly: Decimal | None = None
     status: str | None = Field(default=None, max_length=20)
+    nav_forespoersel_id: str | None = Field(default=None, max_length=64)
+    clear_nav_forespoersel_id: bool = False
+    contact_name: str | None = Field(default=None, max_length=120)
+    contact_phone: str | None = Field(default=None, max_length=32)
+    aarsak_innsending: str | None = Field(default=None, max_length=16)
+    endring_aarsaker: list[NavEndringAarsakItem] | None = None
+    naturalytelser: list[NavNaturalytelseItem] | None = None
+    refusjon_endringer: list[NavRefusjonEndringItem] | None = None
+
+
+class NavLpsStatusResponse(BaseModel):
+    company_id: int
+    maskinporten_configured: bool
+    environment: str
+    company_orgnr: str | None
+    underenhet_orgnr: str | None
+    effective_underenhet_orgnr: str | None
+    has_underenhet_configured: bool
+    sykepenger_inntektsmelding_ready: bool
+    sykepenger_sykmelding_ready: bool
+    foreldrepenger_ready: bool
+    sif_ready: bool
+    approved_resources: list[str]
+    missing_resources: list[str]
+    open_forespoersler_count: int
+    unimported_sykmeldinger_count: int
+    last_forespoersler_sync_at: datetime | None
+    last_sykmeldinger_sync_at: datetime | None
+
+
+class NavForespoerselResponse(BaseModel):
+    company_id: int
+    id: int
+    employee_id: int | None
+    employee_name: str | None
+    fnr_masked: str
+    api_family: str
+    nav_forespoersel_id: str
+    nav_loepenr: int | None
+    underenhet_orgnr: str
+    ytelse: str
+    nav_ytelse_raw: str | None
+    forespoersel_type: str | None
+    status: str
+    first_absence_day: date | None
+    inntektsdato: date | None
+    periods: list[dict[str, Any]]
+    egenmeldinger: list[dict[str, Any]]
+    nav_inntektsmelding_id: str | None
+    draft_id: int | None
+    nav_created_at: datetime | None
+    synced_at: datetime
+    created_at: datetime
+
+
+class NavForespoerselListResponse(BaseModel):
+    company_id: int
+    open_count: int
+    items: list[NavForespoerselResponse]
+
+
+class SyncNavForespoerslerRequest(BaseModel):
+    api_families: list[str] | None = None
+    fom: date | None = None
+    tom: date | None = None
+
+
+class SyncNavForespoerslerResponse(BaseModel):
+    company_id: int
+    fetched_count: int
+    created_count: int
+    updated_count: int
+    matched_employees_count: int
+    api_families_synced: list[str]
+    items: list[NavForespoerselResponse]
+
+
+class NavSykmeldingResponse(BaseModel):
+    company_id: int
+    id: int
+    employee_id: int | None
+    employee_name: str | None
+    fnr_masked: str
+    absence_record_id: int | None
+    nav_sykmelding_id: str
+    nav_loepenr: int | None
+    underenhet_orgnr: str
+    status: str
+    start_date: date
+    end_date: date
+    degree_percent: Decimal
+    periods: list[dict[str, Any]]
+    egenmeldinger: list[dict[str, Any]]
+    followup_note: str | None
+    sent_at: datetime | None
+    synced_at: datetime
+    created_at: datetime
+
+
+class NavSykmeldingListResponse(BaseModel):
+    company_id: int
+    unimported_count: int
+    items: list[NavSykmeldingResponse]
+
+
+class SyncNavSykmeldingerRequest(BaseModel):
+    fom: date | None = None
+    tom: date | None = None
+
+
+class SyncNavSykmeldingerResponse(BaseModel):
+    company_id: int
+    fetched_count: int
+    created_count: int
+    updated_count: int
+    matched_employees_count: int
+    items: list[NavSykmeldingResponse]
+
+
+class ImportNavSykmeldingRequest(BaseModel):
+    employee_id: int | None = None
+
+
+class ImportNavSykmeldingResponse(BaseModel):
+    company_id: int
+    sykmelding: NavSykmeldingResponse
+    absence: AbsenceRecordResponse
+
+
+class CreateDraftFromForespoerselRequest(BaseModel):
+    employee_id: int | None = None
+    absence_record_id: int | None = None
+    overridden_monthly_income: Decimal | None = None
+    employer_requests_refund: bool = True
+    refund_amount_monthly: Decimal | None = None
+    contact_name: str | None = Field(default=None, max_length=120)
+    contact_phone: str | None = Field(default=None, max_length=32)
+    aarsak_innsending: str = Field(default="Ny", max_length=16)
+
+
+class NavAinntektComparisonResponse(BaseModel):
+    company_id: int
+    draft_id: int
+    api_family: str
+    nav_forespoersel_id: str
+    inntektsdato: date
+    inntekt_per_maaned: dict[str, Decimal | None]
+    gjennomsnitt_av_maaneder: Decimal
+    myntos_calculated_monthly_income: Decimal
+    effective_monthly_income: Decimal
+    difference: Decimal
+
+
+class SubmitNavInntektsmeldingRequest(BaseModel):
+    contact_name: str | None = Field(default=None, max_length=120)
+    contact_phone: str | None = Field(default=None, max_length=32)
+    aarsak_innsending: str | None = Field(default=None, max_length=16)
+    endring_aarsaker: list[NavEndringAarsakItem] | None = None
+    naturalytelser: list[NavNaturalytelseItem] | None = None
+    refusjon_endringer: list[NavRefusjonEndringItem] | None = None
+    omsorgspenger_info: NavOmsorgspengerInfoInput | None = None
 
 
 # --- Response mappers -----------------------------------------------------------------
@@ -350,6 +619,75 @@ def _draft_response(row: InntektsmeldingDraft) -> InntektsmeldingDraftResponse:
         refund_amount_monthly=row.refund_amount_monthly,
         naturalytelser_dropped_monthly=row.naturalytelser_dropped_monthly,
         status=row.status,
+        nav_forespoersel_id=row.nav_forespoersel_id,
+        nav_innsending_id=row.nav_innsending_id,
+        nav_ytelse_api=row.nav_ytelse_api,
+        nav_status=row.nav_status,
+        nav_error_code=row.nav_error_code,
+        nav_error_message=row.nav_error_message,
+        contact_name=row.contact_name,
+        contact_phone=row.contact_phone,
+        aarsak_innsending=row.aarsak_innsending,
+        endring_aarsaker=service.decode_json_list(row.endring_aarsaker_json),
+        naturalytelser=service.decode_json_list(row.naturalytelser_json),
+        refusjon_endringer=service.decode_json_list(row.refusjon_endringer_json),
+        submitted_to_nav_at=row.submitted_to_nav_at,
+        submitted_by_user_id=row.submitted_by_user_id,
+        nav_status_checked_at=row.nav_status_checked_at,
+        nav_ainntekt_avg=row.nav_ainntekt_avg,
+        created_at=row.created_at,
+    )
+
+
+def _forespoersel_response(row: NavForespoersel) -> NavForespoerselResponse:
+    return NavForespoerselResponse(
+        company_id=row.company_id,
+        id=row.id,
+        employee_id=row.employee_id,
+        employee_name=row.employee.full_name if row.employee else None,
+        fnr_masked=row.employee.fnr_masked if row.employee else row.fnr_masked,
+        api_family=row.api_family,
+        nav_forespoersel_id=row.nav_forespoersel_id,
+        nav_loepenr=row.nav_loepenr,
+        underenhet_orgnr=row.underenhet_orgnr,
+        ytelse=row.ytelse,
+        nav_ytelse_raw=row.nav_ytelse_raw,
+        forespoersel_type=row.forespoersel_type,
+        status=row.status,
+        first_absence_day=row.first_absence_day,
+        inntektsdato=row.inntektsdato,
+        periods=service.decode_json_list(row.periods_json),
+        egenmeldinger=service.decode_json_list(row.egenmeldinger_json),
+        nav_inntektsmelding_id=row.nav_inntektsmelding_id,
+        draft_id=row.draft_id,
+        nav_created_at=row.nav_created_at,
+        synced_at=row.synced_at,
+        created_at=row.created_at,
+    )
+
+
+def _sykmelding_response(row: NavSykmelding) -> NavSykmeldingResponse:
+    emp_name = row.employee.full_name if row.employee else row.employee_name
+    fnr_masked = row.employee.fnr_masked if row.employee else row.fnr_masked
+    return NavSykmeldingResponse(
+        company_id=row.company_id,
+        id=row.id,
+        employee_id=row.employee_id,
+        employee_name=emp_name,
+        fnr_masked=fnr_masked,
+        absence_record_id=row.absence_record_id,
+        nav_sykmelding_id=row.nav_sykmelding_id,
+        nav_loepenr=row.nav_loepenr,
+        underenhet_orgnr=row.underenhet_orgnr,
+        status=row.status,
+        start_date=row.start_date,
+        end_date=row.end_date,
+        degree_percent=row.degree_percent,
+        periods=service.decode_json_list(row.periods_json),
+        egenmeldinger=service.decode_json_list(row.egenmeldinger_json),
+        followup_note=row.followup_note,
+        sent_at=row.sent_at,
+        synced_at=row.synced_at,
         created_at=row.created_at,
     )
 
@@ -856,6 +1194,25 @@ async def create_inntektsmelding_draft(
         employer_requests_refund=payload.employer_requests_refund,
         refund_amount_monthly=payload.refund_amount_monthly,
         naturalytelser_dropped_monthly=payload.naturalytelser_dropped_monthly,
+        nav_forespoersel_id=payload.nav_forespoersel_id,
+        contact_name=payload.contact_name,
+        contact_phone=payload.contact_phone,
+        aarsak_innsending=payload.aarsak_innsending,
+        endring_aarsaker=(
+            [item.to_dict() for item in payload.endring_aarsaker]
+            if payload.endring_aarsaker is not None
+            else None
+        ),
+        naturalytelser=(
+            [item.to_dict() for item in payload.naturalytelser]
+            if payload.naturalytelser is not None
+            else None
+        ),
+        refusjon_endringer=(
+            [item.to_dict() for item in payload.refusjon_endringer]
+            if payload.refusjon_endringer is not None
+            else None
+        ),
         user_id=user.id,
     )
     return _draft_response(row)
@@ -913,6 +1270,26 @@ async def update_inntektsmelding_draft(
         refund_amount_monthly=payload.refund_amount_monthly,
         naturalytelser_dropped_monthly=payload.naturalytelser_dropped_monthly,
         status=payload.status,
+        nav_forespoersel_id=payload.nav_forespoersel_id,
+        clear_nav_forespoersel_id=payload.clear_nav_forespoersel_id,
+        contact_name=payload.contact_name,
+        contact_phone=payload.contact_phone,
+        aarsak_innsending=payload.aarsak_innsending,
+        endring_aarsaker=(
+            [item.to_dict() for item in payload.endring_aarsaker]
+            if payload.endring_aarsaker is not None
+            else None
+        ),
+        naturalytelser=(
+            [item.to_dict() for item in payload.naturalytelser]
+            if payload.naturalytelser is not None
+            else None
+        ),
+        refusjon_endringer=(
+            [item.to_dict() for item in payload.refusjon_endringer]
+            if payload.refusjon_endringer is not None
+            else None
+        ),
     )
     return _draft_response(row)
 
@@ -984,3 +1361,438 @@ async def download_inntektsmelding_pdf(
         fallback="inntektsmelding.pdf",
         extra_headers={"Cache-Control": "private, no-store"},
     )
+
+
+# --- Routes: Live NAV LPS (status, forespørsler, sykmeldinger, A-inntekt, submit) ----
+
+
+@router.get(
+    "/companies/{company_id}/fravaer/nav/status",
+    summary="Check NAV LPS integration readiness and queue counts",
+    openapi_extra=KEY_READ,
+)
+async def get_nav_lps_status(
+    context: CurrentCompany,
+    db: DbSession,
+) -> NavLpsStatusResponse:
+    """Inspect whether this company is ready for live NAV LPS Inntektsmelding & Sykmelding APIs.
+
+    Reports Maskinporten configuration, target environment (``production`` or
+    ``test``), hovedenhet vs. ``PayrollSettings.underenhet_orgnr``, which of the
+    four Altinn 3 systembruker NAV resources are approved vs. missing
+    (``nav_sykepenger_inntektsmelding``, ``nav_sykepenger_sykmelding``,
+    ``nav_foreldrepenger_inntektsmelding``,
+    ``nav_sykdom-i-familien_inntektsmelding``), and local counts of open
+    forespørsler and unimported sykmeldinger. Needs ``ledger:read``; keys need
+    ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    view = await nav_sync.get_nav_lps_status(db, context.company)
+    return NavLpsStatusResponse(
+        company_id=context.company.id,
+        maskinporten_configured=view.maskinporten_configured,
+        environment=view.environment,
+        company_orgnr=view.company_orgnr,
+        underenhet_orgnr=view.underenhet_orgnr,
+        effective_underenhet_orgnr=view.effective_underenhet_orgnr,
+        has_underenhet_configured=view.has_underenhet_configured,
+        sykepenger_inntektsmelding_ready=view.sykepenger_inntektsmelding_ready,
+        sykepenger_sykmelding_ready=view.sykepenger_sykmelding_ready,
+        foreldrepenger_ready=view.foreldrepenger_ready,
+        sif_ready=view.sif_ready,
+        approved_resources=list(view.approved_resources),
+        missing_resources=list(view.missing_resources),
+        open_forespoersler_count=view.open_forespoersler_count,
+        unimported_sykmeldinger_count=view.unimported_sykmeldinger_count,
+        last_forespoersler_sync_at=view.last_forespoersler_sync_at,
+        last_sykmeldinger_sync_at=view.last_sykmeldinger_sync_at,
+    )
+
+
+@router.get(
+    "/companies/{company_id}/fravaer/nav/forespoersler",
+    summary="List synced NAV Inntektsmelding requests (forespørsler)",
+    openapi_extra=KEY_READ,
+)
+async def list_nav_forespoersler(
+    context: CurrentCompany,
+    db: DbSession,
+    api_family: Annotated[str | None, Query()] = None,
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+    employee_id: Annotated[int | None, Query()] = None,
+) -> NavForespoerselListResponse:
+    """List synced NAV requests (forespørsler om inntektsmelding) stored for this company.
+
+    Supports filtering by ``api_family`` (``sykepenger``, ``foreldrepenger``,
+    ``sif``), NAV ``status``, and matched ``employee_id``. Employee national
+    IDs are never stored in plaintext and are strictly masked (``fnr_masked``).
+    Needs ``ledger:read``; keys need ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    rows = await nav_sync.list_nav_forespoersler(
+        db,
+        context.company,
+        api_family=api_family,
+        status=status_filter,
+        employee_id=employee_id,
+    )
+    open_count = sum(1 for r in rows if r.status.upper() in nav_sync._OPEN_FORESPOERSEL_STATUSES)
+    return NavForespoerselListResponse(
+        company_id=context.company.id,
+        open_count=open_count,
+        items=[_forespoersel_response(r) for r in rows],
+    )
+
+
+@router.post(
+    "/companies/{company_id}/fravaer/nav/forespoersler/hent",
+    summary="Sync Inntektsmelding requests (forespørsler) from NAV",
+    openapi_extra=key_send("hente forespørsler om inntektsmelding fra NAV"),
+)
+async def sync_nav_forespoersler(
+    context: CurrentCompany,
+    db: DbSession,
+    payload: SyncNavForespoerslerRequest | None = None,
+) -> SyncNavForespoerslerResponse:
+    """Fetch new or updated Inntektsmelding requests from NAV's LPS APIs.
+
+    Authenticates with a raw Maskinporten systembruker JWT for the company's
+    hovedenhet and queries NAV using ``PayrollSettings.underenhet_orgnr``
+    (falling back to ``company.orgnr``). When ``api_families`` is omitted,
+    syncs every family (``sykepenger``, ``foreldrepenger``, ``sif``) whose
+    Altinn 3 systembruker resource is approved. Incoming employee national IDs
+    are matched against ``Employee.fnr_hmac`` and never persisted in plaintext.
+    Leaves Myntos: agent keys always wait for human approval (202
+    ``approval_pending``). Refusals: 422 ``invalid_absence_data``, 502
+    ``nav_inntektsmelding_remote``, 503 ``nav_inntektsmelding_not_available``.
+    Needs ``ledger:write``; keys need ``post`` (always held).
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    body = payload or SyncNavForespoerslerRequest()
+    result = await nav_sync.sync_nav_forespoersler(
+        db,
+        context.company,
+        api_families=body.api_families,
+        fom=body.fom,
+        tom=body.tom,
+    )
+    return SyncNavForespoerslerResponse(
+        company_id=context.company.id,
+        fetched_count=result.fetched_count,
+        created_count=result.created_count,
+        updated_count=result.updated_count,
+        matched_employees_count=result.matched_employees_count,
+        api_families_synced=list(result.api_families_synced),
+        items=[_forespoersel_response(r) for r in result.items],
+    )
+
+
+@router.get(
+    "/companies/{company_id}/fravaer/nav/sykmeldinger",
+    summary="List synced NAV digital sick notes (sykmeldinger)",
+    openapi_extra=KEY_READ,
+)
+async def list_nav_sykmeldinger(
+    context: CurrentCompany,
+    db: DbSession,
+    employee_id: Annotated[int | None, Query()] = None,
+    only_unimported: Annotated[bool, Query()] = False,
+) -> NavSykmeldingListResponse:
+    """List digital sick notes (sykmeldinger) synced from NAV for this company.
+
+    Supports filtering by matched ``employee_id`` and ``only_unimported=true``
+    to show only sick notes not yet imported into the absence register
+    (``absence_record_id IS NULL``). National IDs are strictly masked. Needs
+    ``ledger:read``; keys need ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    rows = await nav_sync.list_nav_sykmeldinger(
+        db,
+        context.company,
+        employee_id=employee_id,
+        only_unimported=only_unimported,
+    )
+    unimported_count = sum(1 for r in rows if r.absence_record_id is None)
+    return NavSykmeldingListResponse(
+        company_id=context.company.id,
+        unimported_count=unimported_count,
+        items=[_sykmelding_response(r) for r in rows],
+    )
+
+
+@router.post(
+    "/companies/{company_id}/fravaer/nav/sykmeldinger/hent",
+    summary="Sync digital sick notes (sykmeldinger) from NAV",
+    openapi_extra=key_send("hente sykmeldinger fra NAV"),
+)
+async def sync_nav_sykmeldinger(
+    context: CurrentCompany,
+    db: DbSession,
+    payload: SyncNavSykmeldingerRequest | None = None,
+) -> SyncNavSykmeldingerResponse:
+    """Fetch digital sick notes (sykmeldinger) from NAV Sykepenger LPS API.
+
+    Requires an approved Altinn 3 systembruker covering
+    ``nav_sykepenger_sykmelding`` (scope ``nav:helseytelser/sykepenger``).
+    Uses incremental ``fraLoepenr`` polling when ``fom`` and ``tom`` are
+    omitted, matches employees by keyed ``fnr_hmac``, and encrypts sensitive
+    sick-note details at rest. Leaves Myntos: agent keys always wait for human
+    approval (202 ``approval_pending``). Refusals: 422 ``invalid_absence_data``,
+    502 ``nav_inntektsmelding_remote``, 503
+    ``nav_inntektsmelding_not_available``. Needs ``ledger:write``; keys need
+    ``post`` (always held).
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    body = payload or SyncNavSykmeldingerRequest()
+    result = await nav_sync.sync_nav_sykmeldinger(
+        db,
+        context.company,
+        fom=body.fom,
+        tom=body.tom,
+    )
+    return SyncNavSykmeldingerResponse(
+        company_id=context.company.id,
+        fetched_count=result.fetched_count,
+        created_count=result.created_count,
+        updated_count=result.updated_count,
+        matched_employees_count=result.matched_employees_count,
+        items=[_sykmelding_response(r) for r in result.items],
+    )
+
+
+@router.post(
+    "/companies/{company_id}/fravaer/nav/sykmeldinger/{sykmelding_id}/importer",
+    status_code=status.HTTP_201_CREATED,
+    summary="Import a synced NAV sykmelding into the absence list",
+    openapi_extra=key_write("importere en NAV-sykmelding til fraværslisten"),
+)
+async def import_nav_sykmelding(
+    sykmelding_id: int,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    payload: ImportNavSykmeldingRequest | None = None,
+) -> ImportNavSykmeldingResponse:
+    """Create a ``sykemelding`` absence record from a synced NAV sykmelding.
+
+    Computes Norwegian workdays (excluding public holidays) and updates the
+    employee's 16-day arbeidsgiverperiode (folketrygdloven § 8-19) and
+    statutory follow-up calendar. Optionally accepts ``employee_id`` when the
+    sykmelding could not be matched automatically during sync. Refusals: 404
+    ``nav_sykmelding_not_found`` or ``employee_not_found``, 409
+    ``nav_inntektsmelding_state`` (already imported or unmatched employee) or
+    ``absence_overlap``. Needs ``ledger:write``; keys need ``write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    body = payload or ImportNavSykmeldingRequest()
+    sykm, absence = await nav_sync.import_nav_sykmelding(
+        db,
+        context.company,
+        sykmelding_id,
+        employee_id=body.employee_id,
+        user_id=user.id,
+    )
+    return ImportNavSykmeldingResponse(
+        company_id=context.company.id,
+        sykmelding=_sykmelding_response(sykm),
+        absence=_absence_response(absence),
+    )
+
+
+@router.get(
+    "/companies/{company_id}/fravaer/nav/sykmeldinger/{sykmelding_id}/pdf",
+    summary="Download NAV official sykmelding PDF (human session only)",
+)
+async def download_nav_sykmelding_pdf(
+    sykmelding_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> Response:
+    """Fetch and stream NAV's official PDF for a synced sykmelding.
+
+    GDPR restriction: NAV's official sykmelding PDF contains the employee's
+    unmasked 11-digit fødselsnummer and sensitive medical leave information, so
+    this route is strictly closed to agent API keys and requires a human
+    session with ``ledger:write``. Enforces strict UUID validation and a 10 MB
+    download cap. Refusals: 404 ``nav_sykmelding_not_found``, 502
+    ``nav_inntektsmelding_remote``, 503 ``nav_inntektsmelding_not_available``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    pdf_bytes, filename = await nav_sync.fetch_nav_sykmelding_pdf(
+        db,
+        context.company,
+        sykmelding_id,
+    )
+    return file_response(
+        pdf_bytes,
+        media_type=PDF_CONTENT_TYPE,
+        filename=filename,
+        fallback="sykmelding.pdf",
+        extra_headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.post(
+    "/companies/{company_id}/fravaer/nav/forespoersler/{forespoersel_id}/utkast",
+    status_code=status.HTTP_201_CREATED,
+    summary="Create an Inntektsmelding draft from a synced NAV forespørsel",
+    openapi_extra=key_write("opprette inntektsmeldingsutkast fra en NAV-forespørsel"),
+)
+async def create_draft_from_nav_forespoersel(
+    forespoersel_id: int,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    payload: CreateDraftFromForespoerselRequest | None = None,
+) -> InntektsmeldingDraftResponse:
+    """Pre-fill a new ``InntektsmeldingDraft`` linked to a synced NAV forespørsel.
+
+    Calculates 3-month § 8-28 monthly salary from posted payroll runs (falling
+    back to ``Employment.monthly_salary``), copies the NAV forespørsel UUID and
+    employer period dates when present, and links the new draft back onto the
+    forespørsel row. Pass ``aarsak_innsending="Endring"`` to create a new
+    amendment draft for an already-answered forespørsel. Refusals: 404
+    ``nav_forespoersel_not_found`` or ``employee_not_found``, 409
+    ``nav_inntektsmelding_state``, 422 ``invalid_absence_data``. Needs
+    ``ledger:write``; keys need ``write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    body = payload or CreateDraftFromForespoerselRequest()
+    draft = await nav_sync.create_draft_from_forespoersel(
+        db,
+        context.company,
+        forespoersel_id,
+        employee_id=body.employee_id,
+        absence_record_id=body.absence_record_id,
+        overridden_monthly_income=body.overridden_monthly_income,
+        employer_requests_refund=body.employer_requests_refund,
+        refund_amount_monthly=body.refund_amount_monthly,
+        contact_name=body.contact_name,
+        contact_phone=body.contact_phone,
+        aarsak_innsending=body.aarsak_innsending,
+        user_id=user.id,
+    )
+    return _draft_response(draft)
+
+
+@router.post(
+    "/companies/{company_id}/fravaer/inntektsmelding/{draft_id}/nav-inntekt",
+    summary="Fetch NAV A-inntekt 3-month comparison for an Inntektsmelding draft",
+    openapi_extra=key_send("hente A-inntekt-grunnlag fra NAV for inntektsmelding"),
+)
+async def fetch_nav_ainntekt_for_draft(
+    draft_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> NavAinntektComparisonResponse:
+    """Query NAV's A-inntekt comparison endpoint for a draft linked to a NAV forespørsel.
+
+    Calls ``GET /v1/inntekt`` (Sykepenger) or ``GET /v1/inntekt/{forespoerselId}``
+    (Foreldrepenger / K9), saves NAV's 3-month average onto
+    ``draft.nav_ainntekt_avg``, and returns the month-by-month breakdown
+    alongside Myntos's calculated income and exact ``Decimal`` difference.
+    Leaves Myntos: agent keys always wait for human approval (202
+    ``approval_pending``). Refusals: 404 ``inntektsmelding_not_found``, 409
+    ``nav_inntektsmelding_state`` (missing ``nav_forespoersel_id``), 502
+    ``nav_inntektsmelding_remote``, 503 ``nav_inntektsmelding_not_available``.
+    Needs ``ledger:write``; keys need ``post`` (always held).
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    comparison = await nav_sync.fetch_nav_ainntekt_for_draft(db, context.company, draft_id)
+    return NavAinntektComparisonResponse(
+        company_id=context.company.id,
+        draft_id=comparison.draft_id,
+        api_family=comparison.api_family,
+        nav_forespoersel_id=comparison.nav_forespoersel_id,
+        inntektsdato=comparison.inntektsdato,
+        inntekt_per_maaned=comparison.inntekt_per_maaned,
+        gjennomsnitt_av_maaneder=comparison.gjennomsnitt_av_maaneder,
+        myntos_calculated_monthly_income=comparison.myntos_calculated_monthly_income,
+        effective_monthly_income=comparison.effective_monthly_income,
+        difference=comparison.difference,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/fravaer/inntektsmelding/{draft_id}/send",
+    summary="Submit an Inntektsmelding directly to NAV via Maskinporten LPS API",
+    openapi_extra=key_send("sende inntektsmelding direkte til NAV"),
+)
+async def send_inntektsmelding_to_nav(
+    draft_id: int,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    payload: SubmitNavInntektsmeldingRequest | None = None,
+) -> InntektsmeldingDraftResponse:
+    """Submit an Inntektsmelding draft live to NAV (Sykepenger, Foreldrepenger, or K9).
+
+    Dispatches automatically to the right NAV LPS API based on ``ytelse`` /
+    ``nav_ytelse_api``, including self-initiated omsorgspenger refund claims
+    (``omsorgspenger_info`` without a prior ``nav_forespoersel_id``). Requires
+    ``contact_phone`` (either stored on the draft or supplied in the request)
+    and an approved Altinn 3 systembruker covering the matching NAV resource.
+    Leaves Myntos: agent keys always wait for human approval on
+    ``/godkjenning/`` (202 ``approval_pending``). Refusals: 404
+    ``inntektsmelding_not_found``, 409 ``nav_inntektsmelding_state`` (already
+    sent without ``Endring``, missing ``nav_forespoersel_id``, or NAV 409
+    duplicate), 422 ``invalid_absence_data``, 502
+    ``nav_inntektsmelding_remote``, 503 ``nav_inntektsmelding_not_available``.
+    Needs ``ledger:write``; keys need ``post`` (always held).
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    body = payload or SubmitNavInntektsmeldingRequest()
+    draft = await nav_sync.submit_inntektsmelding_to_nav(
+        db,
+        context.company,
+        draft_id,
+        contact_name=body.contact_name,
+        contact_phone=body.contact_phone,
+        aarsak_innsending=body.aarsak_innsending,
+        endring_aarsaker=(
+            [item.to_dict() for item in body.endring_aarsaker]
+            if body.endring_aarsaker is not None
+            else None
+        ),
+        naturalytelser=(
+            [item.to_dict() for item in body.naturalytelser]
+            if body.naturalytelser is not None
+            else None
+        ),
+        refusjon_endringer=(
+            [item.to_dict() for item in body.refusjon_endringer]
+            if body.refusjon_endringer is not None
+            else None
+        ),
+        omsorgspenger_info=(
+            body.omsorgspenger_info.to_dict() if body.omsorgspenger_info is not None else None
+        ),
+        user_id=user.id,
+    )
+    return _draft_response(draft)
+
+
+@router.post(
+    "/companies/{company_id}/fravaer/inntektsmelding/{draft_id}/oppdater-status",
+    summary="Poll NAV for the status of a submitted Inntektsmelding",
+    openapi_extra=key_send("hente status for innsendt inntektsmelding fra NAV"),
+)
+async def refresh_inntektsmelding_nav_status(
+    draft_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> InntektsmeldingDraftResponse:
+    """Poll NAV for the latest validation status of an already-submitted Inntektsmelding.
+
+    Updates ``nav_status``, ``status`` (``sendt_nav`` / ``godkjent_nav`` /
+    ``avvist_nav``), ``nav_error_code``, ``nav_error_message``, and
+    ``nav_status_checked_at`` on the draft. Leaves Myntos: agent keys always
+    wait for human approval (202 ``approval_pending``). Refusals: 404
+    ``inntektsmelding_not_found``, 409 ``nav_inntektsmelding_state`` (not yet
+    submitted to NAV), 502 ``nav_inntektsmelding_remote``, 503
+    ``nav_inntektsmelding_not_available``. Needs ``ledger:write``; keys need
+    ``post`` (always held).
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    draft = await nav_sync.refresh_nav_inntektsmelding_status(db, context.company, draft_id)
+    return _draft_response(draft)

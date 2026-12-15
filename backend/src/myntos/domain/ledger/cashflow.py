@@ -34,10 +34,12 @@ from dataclasses import dataclass
 
 from myntos.domain.ledger.chart import (
     ACCOUNTS_BY_NUMBER,
+    ADVANCE_TAX_ACCOUNT,
     CREDIT_CARD_ACCOUNT,
     KNOWN_ACCOUNTS,
     NO_VAT_CODE,
     TAX_CODES_BY_CODE,
+    TAX_PAYABLE_ACCOUNT,
 )
 from myntos.domain.ledger.errors import UnknownCashFlowTypeError
 
@@ -307,8 +309,9 @@ _BASE: tuple[CashFlowType, ...] = (
         account_number="5000",
         default_tax_code=NO_VAT_CODE,
         note=(
-            "Utbetalt lønn. Husk at forskuddstrekk og arbeidsgiveravgift "
-            "føres og innrapporteres for seg (a-melding)."
+            "Kostnadsført lønn direkte ved utbetaling (når lønn ikke kjøres i Lønn-modulen). "
+            "Har du kjørt lønn i Myntos, bruk «Utbetalt skyldig nettolønn» så gjelden på 2930 "
+            "gjøres opp uten å kostnadsføre lønnen på nytt."
         ),
     ),
     CashFlowType(
@@ -317,7 +320,11 @@ _BASE: tuple[CashFlowType, ...] = (
         direction=CashFlowDirection.UT,
         account_number="5400",
         default_tax_code=NO_VAT_CODE,
-        note="Innbetalt arbeidsgiveravgift.",
+        note=(
+            "Kostnadsført arbeidsgiveravgift direkte ved betaling (når lønn ikke kjøres i "
+            "Lønn-modulen). Har du kjørt lønn i Myntos, bruk «Innbetalt skyldig "
+            "arbeidsgiveravgift» så gjelden på 2770 gjøres opp."
+        ),
     ),
     CashFlowType(
         code="husleie",
@@ -505,6 +512,17 @@ _BASE: tuple[CashFlowType, ...] = (
         ),
     ),
     CashFlowType(
+        code="lonn_utbetaling",
+        label="Utbetalt skyldig nettolønn",
+        direction=CashFlowDirection.UT,
+        account_number="2930",
+        default_tax_code=NO_VAT_CODE,
+        note=(
+            "Utbetaling av nettolønn fra bankkonto etter en bokført lønnskjøring. Lønnskostnaden "
+            "er allerede ført i lønnskjøringen, så dette gjør bare opp gjelden på 2930."
+        ),
+    ),
+    CashFlowType(
         code="forskuddstrekk",
         label="Innbetalt forskuddstrekk",
         direction=CashFlowDirection.UT,
@@ -514,6 +532,43 @@ _BASE: tuple[CashFlowType, ...] = (
             "Skattetrekket du holdt tilbake fra lønnen og nå betaler videre. Kostnaden ble "
             "ført med lønnen, så dette gjør bare opp gjelden. Arbeidsgiveravgiften har sin "
             "egen type."
+        ),
+    ),
+    CashFlowType(
+        code="arbeidsgiveravgift_oppgjor",
+        label="Innbetalt skyldig arbeidsgiveravgift",
+        direction=CashFlowDirection.UT,
+        account_number="2770",
+        default_tax_code=NO_VAT_CODE,
+        note=(
+            "Innbetaling av arbeidsgiveravgift til Skatteetaten når avgiften allerede er "
+            "beregnet i en lønnskjøring eller hentet inn fra tidligere regnskap. Gjør opp "
+            "gjelden på 2770 uten å kostnadsføre den på nytt."
+        ),
+    ),
+    CashFlowType(
+        code="forskuddsskatt",
+        label="Forskuddsskatt",
+        direction=CashFlowDirection.UT,
+        account_number=ADVANCE_TAX_ACCOUNT,
+        default_tax_code=NO_VAT_CODE,
+        note=(
+            "Innbetaling av forskuddsskatt for aksjeselskap. Dette er ikke en driftskostnad "
+            "og har ikke mva: beløpet føres i balansen på konto 2540 og avregnes mot fastsatt "
+            "skatt når skatteoppgjøret kommer. For enkeltpersonforetak er skatt privat og "
+            "føres som «Uttak til eier» (2060)."
+        ),
+    ),
+    CashFlowType(
+        code="skatt_oppgjor",
+        label="Betalt restskatt / betalbar skatt",
+        direction=CashFlowDirection.UT,
+        account_number=TAX_PAYABLE_ACCOUNT,
+        default_tax_code=NO_VAT_CODE,
+        note=(
+            "Innbetaling av fastsatt betalbar skatt eller restskatt for aksjeselskap. "
+            "Skattekostnaden er allerede avsatt i årsavslutningen, så dette gjør opp "
+            "skattegjelden på konto 2500 uten mva."
         ),
     ),
     CashFlowType(
@@ -1139,11 +1194,15 @@ _NO_REFUND = frozenset(
     {
         "privatuttak",
         "lonn",
+        "lonn_utbetaling",
         "arbeidsgiveravgift",
+        "arbeidsgiveravgift_oppgjor",
         "forskuddstrekk",
         "avdrag_lan",
         "kredittkort_oppgjor",
         "mva_oppgjor",
+        "forskuddsskatt",
+        "skatt_oppgjor",
         "valutatap",
         "landbruk_trekk_avgift",
         "landbruk_trekk_andel",
@@ -1368,9 +1427,13 @@ NO_DOCUMENT_ALLOWED_TYPES: frozenset[str] = frozenset(
         "kredittkort_oppgjor",
         "mva_oppgjor",
         "mva_tilgode",
+        "forskuddsskatt",
+        "skatt_oppgjor",
         "forskuddstrekk",
         "arbeidsgiveravgift",
+        "arbeidsgiveravgift_oppgjor",
         "lonn",
+        "lonn_utbetaling",
     }
 )
 

@@ -57,6 +57,59 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </nav>
 
   <div class="konto-panel" id="panel-sikkerhet" role="tabpanel" aria-labelledby="tab-sikkerhet">
+  {/* Ubekreftet eller frigjort e-postadresse. Vises bare når adressen ikke er
+      bekreftet ennå: en konto med bekreftet e-post ser ikke dette kortet. For
+      BankID-kontoer med ubekreftet adresse lar skjemaet brukeren legge inn
+      eller rette adressen sin, enten etter frigjøring eller ved skrivefeil. */}
+  <section class="card" id="epost-kort" aria-labelledby="epost-kort-tittel" hidden>
+    <h2 class="card-title" id="epost-kort-tittel">E-postadresse</h2>
+    <p class="status" id="epost-status" hidden></p>
+
+    <p class="advarsel" id="epost-frigjort-varsel" hidden>
+      <strong>Ingen bekreftet e-postadresse.</strong> Adressen som ble oppgitt ved registrering er
+      frigjort fordi den ikke var bekreftet. Legg inn din egen e-postadresse under for å motta
+      varsler og invitasjoner.
+    </p>
+
+    <p class="card-hint" id="epost-ubekreftet-bankid" hidden>
+      E-postadressen <strong id="epost-kort-adresse-bankid" data-no-translate></strong> er ikke
+      bekreftet ennå. Skrev du feil adresse ved registrering, kan du endre den under.
+    </p>
+
+    <p class="card-hint" id="epost-ubekreftet-vanlig" hidden>
+      E-postadressen <strong id="epost-kort-adresse-vanlig" data-no-translate></strong> er ikke
+      bekreftet ennå.
+    </p>
+
+    <div class="handlinger" id="epost-send-rad" hidden>
+      <button type="button" class="btn btn-ghost btn-small" id="epost-send-ny">
+        Send bekreftelse på nytt
+      </button>
+    </div>
+
+    <form class="bytte" id="epost-form" novalidate hidden>
+      <label class="field epost-felt">
+        <span>E-postadresse</span>
+        <input
+          type="email"
+          id="epost-input"
+          name="account-email"
+          autocomplete="email"
+          placeholder="navn@eksempel.no"
+          required
+        />
+        <span class="field-hint" id="epost-input-hint">
+          Vi sender en bekreftelseslenke til adressen du lagrer.
+        </span>
+      </label>
+      <div class="handlinger">
+        <button type="submit" class="btn btn-primary btn-small" id="epost-lagre">
+          Lagre e-postadresse
+        </button>
+      </div>
+    </form>
+  </section>
+
   {/* Hvordan du kommer inn, ikke hvor du er logget inn (det er kortet under).
       Om en innlogging kan fjernes, avgjør backend: den siste veien inn skal
       aldri kunne fjernes, og knappen vises bare når svaret er ja.
@@ -119,6 +172,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </button>
     <p class="card-hint" id="til-epost-umulig" hidden>
       Denne installasjonen sender ikke e-post, så kontoen kan ikke bytte fra BankID herfra.
+    </p>
+    <p class="card-hint" id="til-epost-mangler-adresse" hidden>
+      Legg inn en gyldig e-postadresse under «E-postadresse» over før du kan bytte til innlogging
+      med e-post.
     </p>
     <form class="bytte" id="til-epost" novalidate hidden>
       <p class="advarsel">
@@ -725,6 +782,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     padding-top: 1rem;
     border-top: 1px solid var(--border);
   }
+  .epost-felt {
+    max-width: 24rem;
+  }
   #passkey-tom {
     margin-top: 0.75rem;
   }
@@ -856,10 +916,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     requestSwitchToEmail,
     revokeAllBiometricDevices,
     revokeBiometricDevice,
+    sendVerificationMail,
     startBankidLink,
     startProviderLink,
     startTotpSetup,
     unlinkAccountIdentity,
+    updateAccountEmail,
     type AccountIdentity,
     type AccountSession,
     type BiometricDevice,
@@ -921,6 +983,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const key = rawHash.replace(/^#/, '').toLowerCase();
     switch (key) {
       case 'sikkerhet':
+      case 'epost':
+      case 'epost-kort':
       case 'innloggingsmater':
       case 'tofaktor':
       case 'passnokler':
@@ -968,6 +1032,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (options.scrollTarget !== undefined) {
       const key = options.scrollTarget.replace(/^#/, '').toLowerCase();
       if (
+        key === 'epost-kort' ||
         key === 'tofaktor' ||
         key === 'passnokler' ||
         key === 'mobilenheter' ||
@@ -1030,11 +1095,154 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const passwordInput = el<HTMLInputElement>('input[name="password"]');
 
   let session: Session;
+  let sessionLoaded = false;
+  let emailDeliveryAvailable = false;
+  let emailInputTouched = false;
   let plan: ErasurePlan | null = null;
 
   function message(error: unknown, fallback: string): string {
     return error instanceof ApiError ? error.message : fallback;
   }
+
+  // --- E-postadresse (ubekreftet / frigjort BankID-adresse) ---------------------------
+
+  const headerEmail = el<HTMLParagraphElement>('#epost');
+  const emailCard = el<HTMLElement>('#epost-kort');
+  const emailStatus = el<HTMLParagraphElement>('#epost-status');
+  const emailReleasedWarn = el<HTMLParagraphElement>('#epost-frigjort-varsel');
+  const emailUnverifiedBankid = el<HTMLParagraphElement>('#epost-ubekreftet-bankid');
+  const emailUnverifiedRegular = el<HTMLParagraphElement>('#epost-ubekreftet-vanlig');
+  const emailSendRow = el<HTMLDivElement>('#epost-send-rad');
+  const emailResendBtn = el<HTMLButtonElement>('#epost-send-ny');
+  const emailForm = el<HTMLFormElement>('#epost-form');
+  const emailInput = el<HTMLInputElement>('#epost-input');
+  const emailInputHint = el<HTMLSpanElement>('#epost-input-hint');
+  const emailSaveBtn = el<HTMLButtonElement>('#epost-lagre');
+
+  function renderHeaderEmail(): void {
+    if (!sessionLoaded) return;
+    if (session.user.email_released) {
+      headerEmail.removeAttribute('data-no-translate');
+      headerEmail.textContent = t('Ingen bekreftet e-postadresse', 'No confirmed email address');
+    } else {
+      headerEmail.setAttribute('data-no-translate', '');
+      headerEmail.textContent = session.user.email;
+    }
+  }
+
+  function renderEmailSection(): void {
+    if (!sessionLoaded) return;
+    const bankid = isBankidAccount(session.user);
+    const verified = session.user.email_verified;
+    const released = Boolean(session.user.email_released);
+    const showCard = !verified && (bankid || emailDeliveryAvailable);
+    show(emailCard, showCard);
+    if (!showCard) return;
+
+    show(emailReleasedWarn, released);
+    show(emailUnverifiedBankid, bankid && !released);
+    show(emailUnverifiedRegular, !bankid && !released);
+    if (!released) {
+      el('#epost-kort-adresse-bankid').textContent = session.user.email;
+      el('#epost-kort-adresse-vanlig').textContent = session.user.email;
+    }
+    show(emailSendRow, !released && emailDeliveryAvailable);
+    show(emailForm, bankid && !verified);
+    show(emailInputHint, emailDeliveryAvailable);
+    if (bankid && !verified && !emailInputTouched) {
+      emailInput.value = released ? '' : session.user.email;
+    }
+  }
+
+  emailInput.addEventListener('input', () => {
+    emailInputTouched = true;
+  });
+
+  emailResendBtn.addEventListener('click', () => {
+    if (!sessionLoaded || session.user.email_released) return;
+    emailResendBtn.disabled = true;
+    clearStatusOf(emailStatus);
+    void sendVerificationMail()
+      .then(({ sent }) => {
+        setStatus(
+          emailStatus,
+          sent
+            ? t(
+                'Ny bekreftelseslenke er sendt. Den forrige lenken virker ikke lenger.',
+                'A new confirmation link has been sent. The previous link no longer works.',
+              )
+            : t(
+                'Vi fikk ikke sendt e-posten. Prøv igjen om litt.',
+                'We could not send the email. Please try again shortly.',
+              ),
+          sent ? 'ok' : 'error',
+        );
+        emailResendBtn.disabled = sent;
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.code === 'email_already_verified') {
+          void loadSession(true).then((refreshed) => {
+            if (refreshed !== null) session = refreshed;
+            renderHeaderEmail();
+            renderEmailSection();
+          });
+          return;
+        }
+        setStatus(
+          emailStatus,
+          message(error, t('Vi fikk ikke sendt e-posten.', 'We could not send the email.')),
+        );
+        emailResendBtn.disabled = false;
+      });
+  });
+
+  emailForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!sessionLoaded) return;
+    const nextEmail = emailInput.value.trim();
+    if (nextEmail === '') {
+      setStatus(emailStatus, t('Skriv inn en e-postadresse.', 'Enter an email address.'));
+      emailInput.focus();
+      return;
+    }
+    emailSaveBtn.disabled = true;
+    clearStatusOf(emailStatus);
+    void updateAccountEmail(nextEmail)
+      .then(async (updatedUser) => {
+        const refreshed = await loadSession(true);
+        session =
+          refreshed !== null
+            ? { ...refreshed, user: { ...refreshed.user, ...updatedUser } }
+            : { ...session, user: updatedUser };
+        emailInputTouched = false;
+        emailResendBtn.disabled = false;
+        renderHeaderEmail();
+        renderEmailSection();
+        await refreshWays();
+        setStatus(
+          emailStatus,
+          emailDeliveryAvailable
+            ? t(
+                `E-postadressen er lagret. Vi har sendt en bekreftelseslenke til ${updatedUser.email}.`,
+                `Email address saved. We have sent a confirmation link to ${updatedUser.email}.`,
+              )
+            : t('E-postadressen er lagret.', 'Email address saved.'),
+          'ok',
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          emailStatus,
+          message(
+            error,
+            t('Vi fikk ikke lagret e-postadressen.', 'We could not save the email address.'),
+          ),
+        );
+      })
+      .finally(() => {
+        emailSaveBtn.disabled = false;
+      });
+  });
 
   // --- Slik logger du inn -------------------------------------------------------------
 
@@ -1232,9 +1440,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
 
       const mailed = offered?.email_delivery ?? false;
+      emailDeliveryAvailable = mailed;
+      renderEmailSection();
+      const emailReleased = Boolean(session.user.email_released);
       if (bankid) show(toBankid, false);
       else show(toEmail, false);
-      show(toEmailStart, bankid && mailed && toEmail.hidden);
+      if (emailReleased) show(toEmail, false);
+      show(toEmailStart, bankid && mailed && !emailReleased && toEmail.hidden);
+      show(el('#til-epost-mangler-adresse'), bankid && mailed && emailReleased);
       show(el('#til-epost-umulig'), bankid && offered !== null && !mailed);
     } catch (error: unknown) {
       setStatus(waysStatus, message(error, 'Vi fikk ikke hentet innloggingsmåtene dine.'));
@@ -2184,6 +2397,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       '#panel-sikkerhet',
       '#panel-enheter',
       '#panel-slett',
+      '#epost-kort',
       '#innloggingsmater',
       '#sprak-kort',
       '#tofaktor',
@@ -2218,6 +2432,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   sprakSelect.value = currentLanguage();
   document.addEventListener(LANG_EVENT, () => {
     sprakSelect.value = currentLanguage();
+    renderHeaderEmail();
   });
   sprakSelect.addEventListener('change', () => {
     const next: AppLanguage = sprakSelect.value === 'en' ? 'en' : 'nb';
@@ -2238,8 +2453,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     session = current;
+    sessionLoaded = true;
     sprakSelect.value = currentLanguage();
-    el('#epost').textContent = current.user.email;
+    renderHeaderEmail();
+    renderEmailSection();
     if (switched !== null || linkError !== null) forgetQuery();
     if (switched === 'bankid' && isBankidAccount(current.user)) {
       setStatus(

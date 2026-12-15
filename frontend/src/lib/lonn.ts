@@ -6,6 +6,7 @@
  */
 
 import { normaliseAmount } from './amount';
+import type { PayrollRunPaymentItemStatus, PayrollRunPaymentStatus } from './api';
 
 export const BANK_KID_WARNING =
   'Viktig ved betaling til Skatteetaten (7694 05 24802): Merk aldri bankoverføringen med ' +
@@ -570,4 +571,135 @@ export function parseOverrideTargetTax(
     };
   }
   return { ok: true, provided: true, value: padTwoDecimals(norm) };
+}
+
+export type PayrollPayoutKey = 'net_salary' | 'forskuddstrekk' | 'aga';
+
+export interface PayrollPayoutItemPlan {
+  key: PayrollPayoutKey;
+  typeCode: 'lonn_utbetaling' | 'forskuddstrekk' | 'arbeidsgiveravgift_oppgjor';
+  accountNumber: '2930' | '2600' | '2770';
+  defaultDate: string;
+  dueDate: string | null;
+  runAmount: string;
+  remainingAmount: string;
+  accountBalance: string;
+  status: 'open' | 'partial' | 'paid';
+  defaultDescriptionNb: string;
+  defaultDescriptionEn: string;
+}
+
+const EN_MONTH_NAMES: ReadonlyArray<string> = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+export function formatPeriodLabelEn(year: number, month: number): string {
+  const name = EN_MONTH_NAMES[month - 1] ?? `Month ${month}`;
+  return `${name} ${year}`;
+}
+
+/**
+ * Build the ordered list of bank payouts (net salary 2930, withholding tax 2600,
+ * and employer's NIC / AGA 2770) for one posted payroll run, skipping zero-krone
+ * items and attaching live ledger settlement state when returned by the backend.
+ */
+export function buildPayrollPayoutPlan(run: {
+  year: number;
+  month: number;
+  payday: string;
+  forskuddstrekk_due_date: string;
+  aga_due_date: string;
+  total_net: string;
+  total_forskuddstrekk: string;
+  total_aga: string;
+  payment_status?: PayrollRunPaymentStatus | null;
+}): PayrollPayoutItemPlan[] {
+  const periodNb = formatPeriodLabel(run.year, run.month);
+  const periodEn = formatPeriodLabelEn(run.year, run.month);
+  const items: PayrollPayoutItemPlan[] = [];
+
+  const pushIfPositive = (
+    key: PayrollPayoutKey,
+    typeCode: PayrollPayoutItemPlan['typeCode'],
+    accountNumber: PayrollPayoutItemPlan['accountNumber'],
+    runAmount: string,
+    defaultDate: string,
+    dueDate: string | null,
+    defaultDescriptionNb: string,
+    defaultDescriptionEn: string,
+    statusItem: PayrollRunPaymentItemStatus | undefined,
+  ): void => {
+    if (Number(runAmount) <= 0) return;
+    const status: 'open' | 'partial' | 'paid' =
+      statusItem &&
+      (statusItem.status === 'paid' ||
+        statusItem.status === 'partial' ||
+        statusItem.status === 'open')
+        ? statusItem.status
+        : 'open';
+    items.push({
+      key,
+      typeCode,
+      accountNumber,
+      defaultDate,
+      dueDate,
+      runAmount,
+      remainingAmount: statusItem ? statusItem.remaining_amount : runAmount,
+      accountBalance: statusItem ? statusItem.account_balance : runAmount,
+      status,
+      defaultDescriptionNb,
+      defaultDescriptionEn,
+    });
+  };
+
+  pushIfPositive(
+    'net_salary',
+    'lonn_utbetaling',
+    '2930',
+    run.total_net,
+    run.payday,
+    null,
+    `Lønnsutbetaling ${periodNb}`,
+    `Salary payout ${periodEn}`,
+    run.payment_status?.net_salary,
+  );
+  pushIfPositive(
+    'forskuddstrekk',
+    'forskuddstrekk',
+    '2600',
+    run.total_forskuddstrekk,
+    run.forskuddstrekk_due_date,
+    run.forskuddstrekk_due_date,
+    `Forskuddstrekk ${periodNb}`,
+    `Withholding tax ${periodEn}`,
+    run.payment_status?.forskuddstrekk,
+  );
+  pushIfPositive(
+    'aga',
+    'arbeidsgiveravgift_oppgjor',
+    '2770',
+    run.total_aga,
+    run.aga_due_date,
+    run.aga_due_date,
+    `Arbeidsgiveravgift ${periodNb}`,
+    `Employer's NIC (AGA) ${periodEn}`,
+    run.payment_status?.aga,
+  );
+  return items;
+}
+
+/** Count how many payroll payout items in `plan` still have an open or partial balance. */
+export function openPayrollPayoutCount(plan: readonly PayrollPayoutItemPlan[]): number {
+  return plan.filter((item) => item.status !== 'paid').length;
 }

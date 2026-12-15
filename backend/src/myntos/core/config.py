@@ -7,6 +7,7 @@ ship a ``.env`` file.
 """
 
 import os
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -90,14 +91,10 @@ class Settings(BaseSettings):
 
     @property
     def all_cors_origins(self) -> list[str]:
-        """CORS / CSRF trusted origins: ``cors_origins`` plus any configured portal URLs."""
-        origins = list(self.cors_origins)
-        for extra in (self.timelister_base_url, self.ansatt_base_url):
-            if extra:
-                cleaned = extra.rstrip("/")
-                if cleaned not in origins:
-                    origins.append(cleaned)
-        return origins
+        """CORS / CSRF trusted origins (strips plain HTTP/loopback origins in production)."""
+        from myntos.core.security import resolve_cors_origins
+
+        return resolve_cors_origins(self)
 
     session_cookie_name: str = "myntos_session"
     # Set when the API and the frontend live on different subdomains of one site
@@ -142,9 +139,11 @@ class Settings(BaseSettings):
     # so rapid double-clicks do not burn the hourly quota or trigger provider retries.
     email_verification_cooldown_seconds: int = 60
     # Per-IP rolling-hour caps for public unauthenticated endpoints that trigger
-    # outbound email (registration and password reset). Set to 0 to disable.
+    # outbound email (registration and password reset) or dynamic OAuth 2.1 client
+    # registration (RFC 7591 for MCP clients). Set to 0 to disable.
     auth_register_max_per_ip_per_hour: int = 5
     auth_password_reset_max_per_ip_per_hour: int = 10
+    oauth_dcr_max_per_ip_per_hour: int = 60
     # Rolling-hour caps on company invitations so a newly created (especially
     # unverified) account cannot abuse the sending domain as an open invite relay.
     invitation_max_per_user_per_hour: int = 30
@@ -420,6 +419,23 @@ class Settings(BaseSettings):
     apple_redirect_uri: str | None = None
     apple_well_known_url: str = "https://appleid.apple.com/.well-known/openid-configuration"
 
+    # --- Mobile push notifications (APNs direct HTTP/2 & Expo Push API) ---
+    # Direct APNs is used for iOS devices whenever key_id + team_id + private key
+    # are configured so notifications go straight from Norway to Apple without a
+    # third-party relay. Otherwise Expo Push API delivers both iOS and Android
+    # push notifications (with iOS Time-Sensitive interruptionLevel support).
+    push_notifications_enabled: bool = True
+    push_expo_enabled: bool = True
+    expo_access_token: SecretStr | None = None
+    apns_key_id: str | None = None
+    apns_team_id: str | None = None
+    apns_bundle_id: str | None = None
+    apns_private_key_path: Path | None = None
+    apns_private_key: SecretStr | None = None
+    apns_use_sandbox: bool = False
+    # Background statutory deadline notification sweep (seconds; <= 0 disables).
+    notification_sweep_interval_seconds: int = 900
+
     # BankID, through any OpenID Connect broker; Idura (formerly Criipto, part of
     # Stø, which runs BankID) is the documented one. docs/ARCHITECTURE.md,
     # "Federated providers", has the values and the pages they were read from.
@@ -590,6 +606,11 @@ class Settings(BaseSettings):
     # was /skatt/systembruker/godkjent, which never existed, and it would have
     # been the production registration's only allowed URL (2026-11-25).
     altinn_system_redirect_url: str = "https://myntos.no/organisasjon/"
+    # Rolling-hour caps on Altinn 3 systembruker creation requests so an
+    # unverified company cannot spam Altinn's vendor request API or probe
+    # organisation numbers. Set to 0 to disable.
+    system_user_max_per_user_per_hour: int = 10
+    system_user_max_per_company_per_hour: int = 5
 
     # --- Skatteetaten ---
     # Three separate hosts, because Skatteetaten splits them by auth plane and
@@ -632,6 +653,15 @@ class Settings(BaseSettings):
     # Skatteetaten's asynchronous validation job API instead of the synchronous
     # endpoint (default 10 MB per Skatteetaten's v2 limit).
     skattemelding_async_threshold_bytes: int = 10 * 1024 * 1024
+
+    # --- NAV LPS Inntektsmelding & Sykmelding APIs ---
+    # Optional explicit base URL overrides. When unset, each API resolves to
+    # NAV's production host when MASKINPORTEN_WELL_KNOWN_URL points to
+    # production maskinporten.no and to NAV's ekstern.dev.nav.no test host
+    # otherwise (see resolved_nav_*_base_url properties below).
+    nav_sykepenger_api_base_url: str | None = None
+    nav_foreldrepenger_api_base_url: str | None = None
+    nav_sif_api_base_url: str | None = None
 
     # --- Ademico (the Peppol access point for sending and receiving EHF) ---
     # Optional like Løynd: without credentials and the environment token nothing
@@ -699,10 +729,37 @@ class Settings(BaseSettings):
     ztl_webhook_signing_secret: SecretStr | None = None
     ztl_webhook_bearer_token: SecretStr | None = None
     ztl_webhook_tolerance_seconds: int = 300
+    # Default target URL registered by ``python -m myntos.integrations.ztl_sync on``.
+    ztl_webhook_url: str = "https://api.myntos.no/api/v1/webhooks/ztl"
+    # Background ZTL sweep cadence (seconds) for polling non-final onboardings,
+    # payments, consent expiries, and unattended AIS syncs; 0 disables the loop.
+    ztl_sweep_interval_seconds: int = 3600
+    # PSD2 RTS Art. 36(5): maximum unattended AIS syncs per Oslo calendar day
+    # per connected bank account when the PSU is not present. Default 2 keeps
+    # unattended traffic safely inside banks' 4/24h cap even when a bank counts
+    # entries + balances as two separate accesses (2 x 2 = 4).
+    ztl_auto_sync_max_per_day: int = 2
+    # Optional comma-separated Oslo wall-clock times (HH:MM) for unattended AIS
+    # syncs (e.g. ``00:15,12:15``; empty string disables fixed clock slots and
+    # uses pure interval pacing). When unset, derives ``ztl_auto_sync_max_per_day``
+    # evenly spaced Oslo slots anchored at 00:15 (default: 00:15 and 12:15) so
+    # midnight 00:00 bank bookings settle before the overnight sync runs.
+    ztl_auto_sync_times_oslo: str | None = None
     # Paid-plan enforcement for live PSD2 bank integration (which incurs
     # per-company onboarding/connectivity fees in production). Unset defaults
     # to ``True`` in production and ``False`` in sandbox.
     ztl_require_paid_plan: bool | None = None
+    # Pay-per-payment transaction fees (NOK excl. VAT, 25% MVA added on the
+    # monthly section 5-1 invoice once closed-month unbilled fees reach the
+    # threshold). International payments are free (0.00 NOK).
+    ztl_domestic_payment_fee_nok: Decimal = Decimal("2.50")
+    ztl_payroll_payment_fee_nok: Decimal = Decimal("5.00")
+    ztl_international_payment_fee_nok: Decimal = Decimal("0.00")
+    ztl_fee_billing_threshold_nok: Decimal = Decimal("100.00")
+    # Explicit billing agreement requirement before initiating or approving
+    # outgoing PSD2 payments. Unset follows ``ztl_paid_plan_required`` (True in
+    # production, False in sandbox).
+    ztl_require_fee_agreement: bool | None = None
 
     @property
     def ztl_paid_plan_required(self) -> bool:
@@ -710,6 +767,13 @@ class Settings(BaseSettings):
         if self.ztl_require_paid_plan is not None:
             return self.ztl_require_paid_plan
         return self.ztl_environment == "production"
+
+    @property
+    def ztl_fee_agreement_required(self) -> bool:
+        """Whether outgoing PSD2 payments require an accepted fee billing agreement."""
+        if self.ztl_require_fee_agreement is not None:
+            return self.ztl_require_fee_agreement
+        return self.ztl_paid_plan_required
 
     @property
     def ztl_webhook_configured(self) -> bool:
@@ -770,7 +834,41 @@ class Settings(BaseSettings):
         """The ID-porten key file as an absolute path, or ``None``."""
         return _repo_relative(self.idporten_jwk_path)
 
-    @field_validator("bankid_jwk_path", mode="before")
+    @property
+    def apns_private_key_material(self) -> bytes | None:
+        """Direct APNs ES256 ``.p8`` signing key bytes (inline or from file), or ``None``."""
+        inline = _key_material(self.apns_private_key)
+        if inline is not None:
+            return inline
+        path = _repo_relative(self.apns_private_key_path)
+        if path is None or not path.is_file():
+            return None
+        return path.read_bytes()
+
+    @property
+    def apns_configured(self) -> bool:
+        """Whether direct Apple Push Notification service (APNs) credentials are set."""
+        return bool(
+            (self.apns_key_id or "").strip()
+            and (self.apns_team_id or "").strip()
+            and self.apns_private_key_material is not None
+        )
+
+    @property
+    def push_transport_configured(self) -> bool:
+        """Whether at least one push transport (direct APNs or Expo Push) is active."""
+        return bool(
+            self.push_notifications_enabled and (self.apns_configured or self.push_expo_enabled)
+        )
+
+    @field_validator(
+        "bankid_jwk_path",
+        "apns_private_key_path",
+        "apple_private_key_path",
+        "maskinporten_jwk_path",
+        "idporten_jwk_path",
+        mode="before",
+    )
     @classmethod
     def _blank_path_is_unset(cls, value: object) -> object:
         """Read ``BANKID_JWK_PATH=`` as unset, not as the current directory.
@@ -805,6 +903,13 @@ class Settings(BaseSettings):
         "ztl_oidc_base_url",
         "ztl_oauth_scope",
         "ztl_require_paid_plan",
+        "ztl_require_fee_agreement",
+        "apns_key_id",
+        "apns_team_id",
+        "apns_bundle_id",
+        "nav_sykepenger_api_base_url",
+        "nav_foreldrepenger_api_base_url",
+        "nav_sif_api_base_url",
         mode="before",
     )
     @classmethod
@@ -818,6 +923,44 @@ class Settings(BaseSettings):
     def error_notify_to(self) -> str | None:
         """Server error notice recipient: ``SERVER_ERROR_NOTIFY_TO``, else ``DEVELOPER_MAIL``."""
         return self.server_error_notify_to or self.developer_mail
+
+    @property
+    def _nav_is_production(self) -> bool:
+        """Whether Maskinporten is pointed at Digdir's production issuer."""
+        return "test.maskinporten.no" not in (self.maskinporten_well_known_url or "").lower()
+
+    @property
+    def resolved_nav_sykepenger_base_url(self) -> str:
+        """Base URL for NAV's Sykepenger LPS API (``nav:helseytelser/sykepenger``)."""
+        if self.nav_sykepenger_api_base_url:
+            return self.nav_sykepenger_api_base_url.rstrip("/")
+        return (
+            "https://sykepenger-api.nav.no"
+            if self._nav_is_production
+            else "https://sykepenger-api.ekstern.dev.nav.no"
+        )
+
+    @property
+    def resolved_nav_foreldrepenger_base_url(self) -> str:
+        """Base URL for NAV's Foreldrepenger LPS API (``nav:inntektsmelding/foreldrepenger``)."""
+        if self.nav_foreldrepenger_api_base_url:
+            return self.nav_foreldrepenger_api_base_url.rstrip("/")
+        return (
+            "https://foreldrepenger-inntektsmelding-api.nav.no"
+            if self._nav_is_production
+            else "https://foreldrepenger-inntektsmelding-api.ekstern.dev.nav.no"
+        )
+
+    @property
+    def resolved_nav_sif_base_url(self) -> str:
+        """Base URL for NAV's Sykdom i familien (K9) LPS API (``nav:inntektsmelding/sif``)."""
+        if self.nav_sif_api_base_url:
+            return self.nav_sif_api_base_url.rstrip("/")
+        return (
+            "https://k9-inntektsmelding-api.nav.no"
+            if self._nav_is_production
+            else "https://k9-inntektsmelding-api.ekstern.dev.nav.no"
+        )
 
     @property
     def operator_key_digest(self) -> str | None:
@@ -862,22 +1005,10 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _enforce_production_guardrails(self) -> "Settings":
         """Fail closed at startup if dangerous development settings reach production."""
-        if self.environment != "production":
-            return self
-        if "*" in self.all_cors_origins:
-            raise ValueError("Wildcard CORS ('*') is forbidden in production")
-        if self.webhook_allow_insecure_urls:
-            raise ValueError("WEBHOOK_ALLOW_INSECURE_URLS must be false in production")
-        if (
-            self.smtp_host
-            and self.smtp_tls_mode == "none"
-            and self.smtp_host.strip().lower() not in {"localhost", "127.0.0.1", "::1"}
-        ):
-            raise ValueError("SMTP_TLS_MODE=none is forbidden for non-loopback SMTP in production")
-        if self.database_url == "postgresql+asyncpg://myntos:myntos@localhost:5432/myntos":
-            raise ValueError(
-                "Default development DATABASE_URL credentials are forbidden in production"
-            )
+        if self.environment == "production":
+            from myntos.core.security import enforce_production_settings
+
+            enforce_production_settings(self)
         return self
 
 

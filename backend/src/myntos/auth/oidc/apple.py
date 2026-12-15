@@ -20,6 +20,7 @@ single claim:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -156,25 +157,67 @@ class AppleIdentityVerifier:
         self._jwks_fetched_at = utc_now() - _JWKS_TTL
 
     async def _get_jwks(self, *, refresh: bool = False) -> dict[str, Any]:
-        if self._jwks is not None and not refresh and utc_now() - self._jwks_fetched_at < _JWKS_TTL:
+        now = utc_now()
+        if self._jwks is not None and not refresh and now - self._jwks_fetched_at < _JWKS_TTL:
             return self._jwks
-        try:
-            async with oidc_client._http() as http:
-                response = await http.get(self._jwks_url)
-        except httpx.HTTPError as error:
-            logger.error("Apple JWKS fetch failed: %s", type(error).__name__, exc_info=error)
-            raise OidcError("could not reach Apple for its key set") from error
+        can_reuse_stale = (
+            not refresh
+            and self._jwks is not None
+            and now - self._jwks_fetched_at < oidc_client._STALE_FALLBACK_TTL
+        )
+        last_error: httpx.HTTPError | None = None
+        response: httpx.Response | None = None
+        for attempt in range(1, oidc_client._TRANSIENT_MAX_ATTEMPTS + 1):
+            try:
+                async with oidc_client._http() as http:
+                    response = await http.get(self._jwks_url)
+                break
+            except httpx.TransportError as error:
+                last_error = error
+                if attempt < oidc_client._TRANSIENT_MAX_ATTEMPTS:
+                    logger.warning(
+                        "Apple JWKS fetch failed (%s); retrying once",
+                        type(error).__name__,
+                    )
+                    if oidc_client._RETRY_BACKOFF_SECONDS > 0:
+                        await asyncio.sleep(oidc_client._RETRY_BACKOFF_SECONDS)
+                    continue
+                if can_reuse_stale and self._jwks is not None:
+                    logger.warning("Apple JWKS refresh failed; reusing cached JWKS")
+                    return self._jwks
+                logger.error("Apple JWKS fetch failed: %s", type(error).__name__, exc_info=error)
+                raise OidcError("could not reach Apple for its key set") from error
+            except httpx.HTTPError as error:
+                if can_reuse_stale and self._jwks is not None:
+                    logger.warning("Apple JWKS refresh failed; reusing cached JWKS")
+                    return self._jwks
+                logger.error("Apple JWKS fetch failed: %s", type(error).__name__, exc_info=error)
+                raise OidcError("could not reach Apple for its key set") from error
+        if response is None:  # pragma: no cover - loop always sets response or raises
+            raise OidcError("could not reach Apple for its key set") from last_error
         if response.status_code != httpx.codes.OK:
+            if can_reuse_stale and self._jwks is not None:
+                logger.warning(
+                    "Apple JWKS refresh answered HTTP %d; reusing cached JWKS",
+                    response.status_code,
+                )
+                return self._jwks
             logger.error("Apple JWKS returned HTTP %d", response.status_code)
             raise OidcError(f"could not read Apple key set ({response.status_code})")
         try:
             document: Any = response.json()
         except ValueError as error:
+            if can_reuse_stale and self._jwks is not None:
+                logger.warning("Apple JWKS refresh returned invalid JSON; reusing cached JWKS")
+                return self._jwks
             raise OidcError("Apple key set was not valid JSON") from error
         if not isinstance(document, dict) or not isinstance(document.get("keys"), list):
+            if can_reuse_stale and self._jwks is not None:
+                logger.warning("Apple JWKS refresh had unexpected shape; reusing cached JWKS")
+                return self._jwks
             raise OidcError("Apple key set had an unexpected shape")
         self._jwks = document
-        self._jwks_fetched_at = utc_now()
+        self._jwks_fetched_at = now
         return document
 
     @staticmethod

@@ -65,9 +65,11 @@ through global quick search (`Ctrl+K` / `Cmd+K`) and the «Mer» menu.
 ### Company and account settings (top right)
 
 - Click your **company name / user name** at the top right to switch company,
-  create a new company («Nytt selskap»), open «Innstillinger for selskapet»
-  (`/organisasjon/`), open «Min konto» (`/konto/`), or manage «Utvikler og
-  API» (`/utvikler/`).
+  create a new company («Legg til selskap»), open «Innstillinger for selskapet»
+  (`/organisasjon/`), open «Offentlig forside» (`/?forside=1`, also linked in
+  the footer and searchable in `Ctrl+K` / `Cmd+K` so you can read the public
+  front page without signing out), open «Din konto» (`/konto/`), or manage
+  «Utviklerinnstillinger» (`/utvikler/`).
 
 ## If something stops them
 

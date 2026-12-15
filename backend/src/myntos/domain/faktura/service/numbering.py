@@ -1,0 +1,565 @@
+"""Document numbering series, formatting, and § 5-1-3 sequence bounds."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.core.clock import utc_now
+from myntos.domain.faktura.errors import InvalidNumberSeriesError, NumberSeriesConflictError
+from myntos.domain.faktura.models import (
+    DEFAULT_DOCUMENT_NUMBER_FORMAT,
+    DEFAULT_SEQUENTIAL_DIGITS,
+    DEFAULT_YEAR_DIGITS,
+    DEFAULT_YEAR_SEPARATOR,
+    MAX_SEQUENTIAL_DIGITS,
+    MAX_YEAR_DIGITS,
+    MIN_SEQUENTIAL_DIGITS,
+    MIN_YEAR_DIGITS,
+    VALID_YEAR_SEPARATORS,
+    DocumentNumberFormat,
+    DocumentSeries,
+    DocumentYearSeries,
+    InvoiceStatus,
+    SalesDocument,
+)
+from myntos.domain.ledger.models import Company
+
+# --- Issuing -------------------------------------------------------------------------
+
+_MAX_SERIES_NUMBER = 999_999_999
+
+
+@dataclass(frozen=True)
+class NumberSeriesStatus:
+    """Snapshot of a company's invoice numbering settings and § 5-1-3 bounds."""
+
+    number_format: DocumentNumberFormat
+    sequence_digits: int
+    year_digits: int
+    year_separator: str
+    sequential_digits: int
+    current_year: int
+    next_number: int
+    next_document_number: str
+    minimum_next_number: int
+    highest_issued_number: int | None
+    sequential_next_number: int
+    sequential_minimum_next_number: int
+    sequential_highest_issued: int | None
+    year_next_number: int
+    year_minimum_next_number: int
+    year_highest_issued: int | None
+    issued_count: int
+
+
+def format_document_number(
+    number_format: DocumentNumberFormat,
+    sequence: int,
+    *,
+    year: int,
+    year_digits: int = DEFAULT_YEAR_DIGITS,
+    year_separator: str = DEFAULT_YEAR_SEPARATOR,
+    sequential_digits: int = DEFAULT_SEQUENTIAL_DIGITS,
+) -> str:
+    """Format a sequence integer according to ``number_format`` and digit settings.
+
+    ``YEAR_SEQUENCE`` prefixes the four-digit calendar year and optional
+    separator (``"-"`` or ``""``), zero-padding the sequence to at least
+    ``year_digits`` (2..6, growing naturally past the width without truncation).
+    ``SEQUENTIAL`` outputs plain integers when ``sequential_digits == 1``
+    (``1, 2, 1051``) or zero-padded integers for ``2..6`` (``0001, 0002``).
+    """
+    if number_format is DocumentNumberFormat.YEAR_SEQUENCE:
+        return f"{year}{year_separator}{sequence:0{year_digits}d}"
+    if sequential_digits > 1:
+        return f"{sequence:0{sequential_digits}d}"
+    return str(sequence)
+
+
+def _unseparated_year_sequence(
+    num: str,
+    issue_date: date | None,
+    year_series_by_year: dict[int, int],
+) -> tuple[int, int] | None:
+    """Detect a ``YYYYNNNN`` number issued in ``year_sequence`` without a hyphen.
+
+    Pure-digit numbers can come from either ``sequential`` or unseparated
+    ``year_sequence`` (e.g. ``20260001``). Checking that the company has an
+    active per-year counter row for ``issue_date.year`` whose counter already
+    passed the suffix keeps unseparated yearly invoices out of the sequential
+    floor calculation (so switching to ``sequential`` does not force a jump
+    past 20 260 001).
+    """
+    if not num.isdigit() or issue_date is None or len(num) < 6:
+        return None
+    year_prefix = str(issue_date.year)
+    if not num.startswith(year_prefix):
+        return None
+    year_next = year_series_by_year.get(issue_date.year)
+    if year_next is None or year_next <= 1:
+        return None
+    seq = int(num[4:])
+    if 1 <= seq < year_next:
+        return (issue_date.year, seq)
+    return None
+
+
+def _highest_issued_in_mode(
+    issued_docs: Sequence[tuple[str, date | None]],
+    *,
+    number_format: DocumentNumberFormat,
+    year: int,
+    year_series_by_year: dict[int, int],
+) -> int | None:
+    if number_format is DocumentNumberFormat.SEQUENTIAL:
+        parsed = [
+            int(num)
+            for num, doc_date in issued_docs
+            if num.isdigit()
+            and _unseparated_year_sequence(num, doc_date, year_series_by_year) is None
+        ]
+        return max(parsed) if parsed else None
+    hyphen_pattern = re.compile(rf"^{year}-(\d+)$")
+    parsed_year: list[int] = []
+    for num, doc_date in issued_docs:
+        if (m := hyphen_pattern.match(num)) is not None:
+            parsed_year.append(int(m.group(1)))
+            continue
+        unsep = _unseparated_year_sequence(num, doc_date, year_series_by_year)
+        if unsep is not None and unsep[0] == year:
+            parsed_year.append(unsep[1])
+    return max(parsed_year) if parsed_year else None
+
+
+async def _issued_documents_meta(
+    db: AsyncSession, company: Company
+) -> list[tuple[str, date | None]]:
+    rows = await db.execute(
+        select(SalesDocument.document_number, SalesDocument.issue_date).where(
+            SalesDocument.company_id == company.id,
+            SalesDocument.status == InvoiceStatus.UTSTEDT,
+            SalesDocument.document_number.is_not(None),
+        )
+    )
+    return [(num, doc_date) for num, doc_date in rows if num is not None]
+
+
+async def _year_series_map(db: AsyncSession, company: Company) -> dict[int, int]:
+    rows = await db.execute(
+        select(DocumentYearSeries.year, DocumentYearSeries.next_number).where(
+            DocumentYearSeries.company_id == company.id
+        )
+    )
+    return {int(year): int(nxt) for year, nxt in rows}
+
+
+async def _next_document_number(db: AsyncSession, company: Company, *, issue_date: date) -> str:
+    """Take the next number from the company's series for ``issue_date``.
+
+    ``with_for_update`` locks the counter row for the rest of the transaction, so
+    two concurrent issues queue rather than both reading the same value. SQLite
+    renders no locking clause and ignores it, which is fine: the unique
+    constraint on ``(company_id, document_number)`` is the backstop that turns a
+    race into a failed request instead of two invoices sharing a number.
+    """
+    series = await db.scalar(
+        select(DocumentSeries).where(DocumentSeries.company_id == company.id).with_for_update()
+    )
+    if series is None:
+        series = DocumentSeries(
+            company_id=company.id,
+            number_format=DEFAULT_DOCUMENT_NUMBER_FORMAT,
+            year_digits=DEFAULT_YEAR_DIGITS,
+            year_separator=DEFAULT_YEAR_SEPARATOR,
+            sequential_digits=DEFAULT_SEQUENTIAL_DIGITS,
+            next_number=1,
+        )
+        db.add(series)
+        await db.flush()
+
+    if series.number_format is DocumentNumberFormat.YEAR_SEQUENCE:
+        year = issue_date.year
+        year_series = await db.scalar(
+            select(DocumentYearSeries)
+            .where(
+                DocumentYearSeries.company_id == company.id,
+                DocumentYearSeries.year == year,
+            )
+            .with_for_update()
+        )
+        if year_series is None:
+            year_series = DocumentYearSeries(company_id=company.id, year=year, next_number=1)
+            db.add(year_series)
+            await db.flush()
+        number = year_series.next_number
+        year_series.next_number = number + 1
+        await db.flush()
+        return format_document_number(
+            series.number_format,
+            number,
+            year=year,
+            year_digits=series.year_digits,
+            year_separator=series.year_separator,
+            sequential_digits=series.sequential_digits,
+        )
+
+    number = series.next_number
+    series.next_number = number + 1
+    await db.flush()
+    return format_document_number(
+        series.number_format,
+        number,
+        year=issue_date.year,
+        year_digits=series.year_digits,
+        year_separator=series.year_separator,
+        sequential_digits=series.sequential_digits,
+    )
+
+
+async def peek_next_document_number(
+    db: AsyncSession, *, company: Company, on: date | None = None, offset: int = 0
+) -> str:
+    """What :func:`_next_document_number` would hand out on ``on``, without taking it.
+
+    No lock and no write, because this is a preview for a form and not a claim on
+    the series. Two people looking at a new invoice at the same time see the same
+    number, and whichever issues first gets it, which is the honest outcome. The
+    alternative, reserving on sight, would let an abandoned draft take a number
+    out of the series and leave the gap an auditor reads as a deleted invoice.
+
+    A company that has never configured or issued anything yet has no series row;
+    new companies default to ``YEAR_SEQUENCE`` (``YYYY-0001``).
+    """
+    effective_date = on or utc_now().date()
+    series = await db.scalar(select(DocumentSeries).where(DocumentSeries.company_id == company.id))
+    fmt = series.number_format if series is not None else DEFAULT_DOCUMENT_NUMBER_FORMAT
+    year_digits = series.year_digits if series is not None else DEFAULT_YEAR_DIGITS
+    year_separator = series.year_separator if series is not None else DEFAULT_YEAR_SEPARATOR
+    sequential_digits = (
+        series.sequential_digits if series is not None else DEFAULT_SEQUENTIAL_DIGITS
+    )
+    if fmt is DocumentNumberFormat.YEAR_SEQUENCE:
+        year_next = await db.scalar(
+            select(DocumentYearSeries.next_number).where(
+                DocumentYearSeries.company_id == company.id,
+                DocumentYearSeries.year == effective_date.year,
+            )
+        )
+        return format_document_number(
+            fmt,
+            (year_next if year_next is not None else 1) + offset,
+            year=effective_date.year,
+            year_digits=year_digits,
+            year_separator=year_separator,
+            sequential_digits=sequential_digits,
+        )
+    seq_next = series.next_number if series is not None else 1
+    return format_document_number(
+        fmt,
+        seq_next + offset,
+        year=effective_date.year,
+        year_digits=year_digits,
+        year_separator=year_separator,
+        sequential_digits=sequential_digits,
+    )
+
+
+async def peek_next_number(db: AsyncSession, *, company: Company, on: date | None = None) -> int:
+    """The next sequence integer in the company's active series without taking it."""
+    effective_date = on or utc_now().date()
+    series = await db.scalar(select(DocumentSeries).where(DocumentSeries.company_id == company.id))
+    fmt = series.number_format if series is not None else DEFAULT_DOCUMENT_NUMBER_FORMAT
+    if fmt is DocumentNumberFormat.YEAR_SEQUENCE:
+        year_next = await db.scalar(
+            select(DocumentYearSeries.next_number).where(
+                DocumentYearSeries.company_id == company.id,
+                DocumentYearSeries.year == effective_date.year,
+            )
+        )
+        return year_next if year_next is not None else 1
+    return series.next_number if series is not None else 1
+
+
+async def get_number_series(
+    db: AsyncSession,
+    *,
+    company: Company,
+    today: date | None = None,
+) -> NumberSeriesStatus:
+    """Read the company's invoice numbering configuration and § 5-1-3 bounds."""
+    effective_date = today or utc_now().date()
+    year = effective_date.year
+    series = await db.scalar(select(DocumentSeries).where(DocumentSeries.company_id == company.id))
+    year_series_by_year = await _year_series_map(db, company)
+    issued_docs = await _issued_documents_meta(db, company)
+
+    fmt = series.number_format if series is not None else DEFAULT_DOCUMENT_NUMBER_FORMAT
+    year_digits = series.year_digits if series is not None else DEFAULT_YEAR_DIGITS
+    year_separator = series.year_separator if series is not None else DEFAULT_YEAR_SEPARATOR
+    sequential_digits = (
+        series.sequential_digits if series is not None else DEFAULT_SEQUENTIAL_DIGITS
+    )
+
+    seq_counter = series.next_number if series is not None else 1
+    seq_highest = _highest_issued_in_mode(
+        issued_docs,
+        number_format=DocumentNumberFormat.SEQUENTIAL,
+        year=year,
+        year_series_by_year=year_series_by_year,
+    )
+    seq_min = max(seq_counter, (seq_highest + 1) if seq_highest is not None else 1)
+
+    year_counter = year_series_by_year.get(year, 1)
+    year_highest = _highest_issued_in_mode(
+        issued_docs,
+        number_format=DocumentNumberFormat.YEAR_SEQUENCE,
+        year=year,
+        year_series_by_year=year_series_by_year,
+    )
+    year_min = max(year_counter, (year_highest + 1) if year_highest is not None else 1)
+
+    if fmt is DocumentNumberFormat.YEAR_SEQUENCE:
+        active_next = year_counter
+        active_min = year_min
+        active_highest = year_highest
+        active_digits = year_digits
+    else:
+        active_next = seq_counter
+        active_min = seq_min
+        active_highest = seq_highest
+        active_digits = sequential_digits
+
+    return NumberSeriesStatus(
+        number_format=fmt,
+        sequence_digits=active_digits,
+        year_digits=year_digits,
+        year_separator=year_separator,
+        sequential_digits=sequential_digits,
+        current_year=year,
+        next_number=active_next,
+        next_document_number=format_document_number(
+            fmt,
+            active_next,
+            year=year,
+            year_digits=year_digits,
+            year_separator=year_separator,
+            sequential_digits=sequential_digits,
+        ),
+        minimum_next_number=active_min,
+        highest_issued_number=active_highest,
+        sequential_next_number=seq_counter,
+        sequential_minimum_next_number=seq_min,
+        sequential_highest_issued=seq_highest,
+        year_next_number=year_counter,
+        year_minimum_next_number=year_min,
+        year_highest_issued=year_highest,
+        issued_count=len(issued_docs),
+    )
+
+
+async def update_number_series(
+    db: AsyncSession,
+    *,
+    company: Company,
+    number_format: DocumentNumberFormat | None = None,
+    next_number: int | None = None,
+    year: int | None = None,
+    sequence_digits: int | None = None,
+    year_separator: str | None = None,
+    today: date | None = None,
+) -> NumberSeriesStatus:
+    """Update a company's invoice numbering format, digit width, separator, and/or next counter.
+
+    Enforces bokføringsforskriften § 5-1-3:
+    - Already-issued documents are never altered.
+    - Switching between ``year_sequence`` (e.g. ``2026-0001`` or ``20260001``)
+      and ``sequential`` (e.g. ``1, 2, 3`` or ``0001, 0002``) preserves each
+      format's own monotonic counter and digit preferences so neither series
+      can ever collide with an already-issued number.
+    - ``next_number`` may only move forward within the chosen format (and year
+      for ``year_sequence``), never backwards or onto an already-issued
+      document number.
+    """
+    effective_date = today or utc_now().date()
+    if next_number is not None:
+        if next_number < 1:
+            raise InvalidNumberSeriesError("neste fakturanummer må være minst 1")
+        if next_number > _MAX_SERIES_NUMBER:
+            raise InvalidNumberSeriesError("neste fakturanummer er for høyt")
+    if year is not None and not 1900 <= year <= 9999:
+        raise InvalidNumberSeriesError("årstallet må være et firesifret årstall")
+
+    series = await db.scalar(
+        select(DocumentSeries).where(DocumentSeries.company_id == company.id).with_for_update()
+    )
+    if series is None:
+        series = DocumentSeries(
+            company_id=company.id,
+            number_format=DEFAULT_DOCUMENT_NUMBER_FORMAT,
+            year_digits=DEFAULT_YEAR_DIGITS,
+            year_separator=DEFAULT_YEAR_SEPARATOR,
+            sequential_digits=DEFAULT_SEQUENTIAL_DIGITS,
+            next_number=1,
+        )
+        db.add(series)
+        await db.flush()
+
+    target_format = number_format if number_format is not None else series.number_format
+    if target_format is DocumentNumberFormat.SEQUENTIAL:
+        if year is not None:
+            raise InvalidNumberSeriesError(
+                "årstall kan bare oppgis for årstallsserien, ikke for fortløpende serie"
+            )
+        if year_separator is not None:
+            raise InvalidNumberSeriesError(
+                "skilletegn kan bare brukes sammen med årstall og løpenummer"
+            )
+        if sequence_digits is not None and not (
+            MIN_SEQUENTIAL_DIGITS <= sequence_digits <= MAX_SEQUENTIAL_DIGITS
+        ):
+            raise InvalidNumberSeriesError(
+                f"antall sifre for fortløpende serie må være mellom {MIN_SEQUENTIAL_DIGITS} "
+                f"og {MAX_SEQUENTIAL_DIGITS}"
+            )
+    else:
+        if sequence_digits is not None and not (
+            MIN_YEAR_DIGITS <= sequence_digits <= MAX_YEAR_DIGITS
+        ):
+            raise InvalidNumberSeriesError(
+                f"antall sifre for årstallsserien må være mellom {MIN_YEAR_DIGITS} "
+                f"og {MAX_YEAR_DIGITS}"
+            )
+        if year_separator is not None and year_separator not in VALID_YEAR_SEPARATORS:
+            raise InvalidNumberSeriesError(
+                "skilletegn må være bindestrek («-») eller uten skilletegn"
+            )
+
+    target_year = year if year is not None else effective_date.year
+    target_year_digits = (
+        sequence_digits
+        if target_format is DocumentNumberFormat.YEAR_SEQUENCE and sequence_digits is not None
+        else series.year_digits
+    )
+    target_year_separator = (
+        year_separator
+        if target_format is DocumentNumberFormat.YEAR_SEQUENCE and year_separator is not None
+        else series.year_separator
+    )
+    target_sequential_digits = (
+        sequence_digits
+        if target_format is DocumentNumberFormat.SEQUENTIAL and sequence_digits is not None
+        else series.sequential_digits
+    )
+
+    issued_docs = await _issued_documents_meta(db, company)
+    issued_set = {num for num, _ in issued_docs}
+    year_series_by_year = await _year_series_map(db, company)
+
+    if target_format is DocumentNumberFormat.YEAR_SEQUENCE:
+        year_series = await db.scalar(
+            select(DocumentYearSeries)
+            .where(
+                DocumentYearSeries.company_id == company.id,
+                DocumentYearSeries.year == target_year,
+            )
+            .with_for_update()
+        )
+        current_counter = year_series.next_number if year_series is not None else 1
+        highest_issued = _highest_issued_in_mode(
+            issued_docs,
+            number_format=DocumentNumberFormat.YEAR_SEQUENCE,
+            year=target_year,
+            year_series_by_year=year_series_by_year,
+        )
+        minimum_allowed = max(
+            current_counter, (highest_issued + 1) if highest_issued is not None else 1
+        )
+        if next_number is not None and next_number < minimum_allowed:
+            formatted_min = format_document_number(
+                DocumentNumberFormat.YEAR_SEQUENCE,
+                minimum_allowed,
+                year=target_year,
+                year_digits=target_year_digits,
+                year_separator=target_year_separator,
+            )
+            raise NumberSeriesConflictError(
+                f"kan ikke sette neste løpenummer til {next_number} for {target_year}: "
+                f"fakturaserien kan ikke gå bakover (neste tillatte nummer er minst "
+                f"{minimum_allowed}, dvs. {formatted_min})"
+            )
+        desired = max(next_number if next_number is not None else current_counter, minimum_allowed)
+        candidate = format_document_number(
+            DocumentNumberFormat.YEAR_SEQUENCE,
+            desired,
+            year=target_year,
+            year_digits=target_year_digits,
+            year_separator=target_year_separator,
+        )
+        if candidate in issued_set:
+            raise NumberSeriesConflictError(
+                f"fakturanummer {candidate} er allerede utstedt; velg et høyere neste nummer "
+                f"eller et annet format"
+            )
+        series.number_format = DocumentNumberFormat.YEAR_SEQUENCE
+        series.year_digits = target_year_digits
+        series.year_separator = target_year_separator
+        if year_series is None:
+            year_series = DocumentYearSeries(
+                company_id=company.id, year=target_year, next_number=desired
+            )
+            db.add(year_series)
+        else:
+            year_series.next_number = desired
+    else:
+        current_counter = series.next_number
+        highest_issued = _highest_issued_in_mode(
+            issued_docs,
+            number_format=DocumentNumberFormat.SEQUENTIAL,
+            year=effective_date.year,
+            year_series_by_year=year_series_by_year,
+        )
+        minimum_allowed = max(
+            current_counter, (highest_issued + 1) if highest_issued is not None else 1
+        )
+        if next_number is not None and next_number < minimum_allowed:
+            formatted_min = format_document_number(
+                DocumentNumberFormat.SEQUENTIAL,
+                minimum_allowed,
+                year=effective_date.year,
+                sequential_digits=target_sequential_digits,
+            )
+            raise NumberSeriesConflictError(
+                f"kan ikke sette neste fakturanummer til {next_number}: fakturaserien kan ikke "
+                f"gå bakover (neste tillatte nummer er minst {minimum_allowed}, "
+                f"dvs. {formatted_min})"
+            )
+        desired = max(next_number if next_number is not None else current_counter, minimum_allowed)
+        candidate = format_document_number(
+            DocumentNumberFormat.SEQUENTIAL,
+            desired,
+            year=effective_date.year,
+            sequential_digits=target_sequential_digits,
+        )
+        if candidate in issued_set:
+            raise NumberSeriesConflictError(
+                f"fakturanummer {candidate} er allerede utstedt; velg et høyere neste nummer "
+                f"eller et annet format"
+            )
+        series.number_format = DocumentNumberFormat.SEQUENTIAL
+        series.sequential_digits = target_sequential_digits
+        series.next_number = desired
+
+    await db.flush()
+    return await get_number_series(
+        db,
+        company=company,
+        today=date(target_year, effective_date.month, min(effective_date.day, 28))
+        if year is not None and year != effective_date.year
+        else effective_date,
+    )

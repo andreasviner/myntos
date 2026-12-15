@@ -1150,3 +1150,129 @@ def test_zero_feriepenger_override_beats_company_default_and_books_no_holiday_pa
     )
     assert refused.status_code == 422
     assert refused.json()["detail"].startswith("Invalid holiday pay rate.")
+
+
+def test_payroll_run_payment_status_tracks_open_partial_and_settled_liabilities(
+    client: TestClient, payroll_pii_key: str
+) -> None:
+    """Posted runs expose live open/partial/paid state from ledger accounts 2930, 2600, 2770."""
+    del payroll_pii_key
+    session = register(client, "payout-status@example.no")
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, orgnr="910000063", name="Utbetaling AS")
+    cid = int(company["id"])
+
+    emp_id = int(
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/lonn/ansatte",
+            json={"full_name": "Kari Lønn", "fnr": TENOR_FNR_1},
+        ).json()["id"]
+    )
+    assert (
+        write(
+            client,
+            "PUT",
+            f"/api/v1/companies/{cid}/lonn/ansatte/{emp_id}/skattekort",
+            json={"skattekort_type": "prosentkort", "year": THIS_YEAR, "prosent": "30.00"},
+        ).status_code
+        == 200
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/lonn/ansatte/{emp_id}/arbeidsforhold",
+            json={"start_date": f"{THIS_YEAR}-01-01", "monthly_salary": "50000.00"},
+        ).status_code
+        == 201
+    )
+
+    # Draft run has payment_status=None until posted.
+    jan_draft = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/lonn/kjoringer",
+        json={"year": THIS_YEAR, "month": 1, "payday": f"{THIS_YEAR}-01-25"},
+    ).json()
+    jan_id = int(jan_draft["id"])
+    assert jan_draft["payment_status"] is None
+
+    # Post January and February runs: both start with 3 open payments (2930, 2600, 2770).
+    jan_posted = write(
+        client, "POST", f"/api/v1/companies/{cid}/lonn/kjoringer/{jan_id}/bokfor"
+    ).json()
+    assert jan_posted["payment_status"]["open_count"] == 3
+    assert jan_posted["payment_status"]["all_settled"] is False
+    assert jan_posted["payment_status"]["net_salary"]["status"] == "open"
+    assert Decimal(jan_posted["payment_status"]["net_salary"]["remaining_amount"]) == Decimal(
+        "35000.00"
+    )
+    assert Decimal(jan_posted["payment_status"]["forskuddstrekk"]["remaining_amount"]) == Decimal(
+        "15000.00"
+    )
+    aga_one = Decimal(jan_posted["total_aga"])
+    assert Decimal(jan_posted["payment_status"]["aga"]["remaining_amount"]) == aga_one
+
+    feb_id = int(
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/lonn/kjoringer",
+            json={"year": THIS_YEAR, "month": 2, "payday": f"{THIS_YEAR}-02-25"},
+        ).json()["id"]
+    )
+    assert (
+        write(client, "POST", f"/api/v1/companies/{cid}/lonn/kjoringer/{feb_id}/bokfor").status_code
+        == 200
+    )
+
+    # Pay January net salary (full), half of February net salary (partial), January tax, and
+    # combined Jan+Feb bimonthly AGA in one transfer: FIFO marks January settled and February
+    # open/partial accurately.
+    for type_code, amount, day, desc in (
+        ("lonn_utbetaling", "35000.00", f"{THIS_YEAR}-01-25", "Lønn januar"),
+        ("lonn_utbetaling", "10000.00", f"{THIS_YEAR}-02-25", "Delbetaling lønn februar"),
+        ("forskuddstrekk", "15000.00", f"{THIS_YEAR}-01-26", "Forskuddstrekk januar"),
+        (
+            "arbeidsgiveravgift_oppgjor",
+            f"{(aga_one * 2):.2f}",
+            f"{THIS_YEAR}-03-15",
+            "AGA 1. termin",
+        ),
+    ):
+        res = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/cashflow",
+            json={
+                "type_code": type_code,
+                "occurred_on": day,
+                "gross_amount": amount,
+                "description": desc,
+                "tax_code": "0",
+            },
+        )
+        assert res.status_code == 201, res.text
+
+    runs = client.get(f"/api/v1/companies/{cid}/lonn/kjoringer").json()
+    by_id = {int(r["id"]): r for r in runs}
+
+    jan_ps = by_id[jan_id]["payment_status"]
+    assert jan_ps["all_settled"] is True
+    assert jan_ps["open_count"] == 0
+    assert jan_ps["net_salary"]["status"] == "paid"
+    assert jan_ps["forskuddstrekk"]["status"] == "paid"
+    assert jan_ps["aga"]["status"] == "paid"
+
+    feb_ps = by_id[feb_id]["payment_status"]
+    assert feb_ps["all_settled"] is False
+    assert feb_ps["open_count"] == 2
+    assert feb_ps["net_salary"]["status"] == "partial"
+    assert Decimal(feb_ps["net_salary"]["remaining_amount"]) == Decimal("25000.00")
+    assert Decimal(feb_ps["net_salary"]["account_balance"]) == Decimal("25000.00")
+    assert feb_ps["forskuddstrekk"]["status"] == "open"
+    assert Decimal(feb_ps["forskuddstrekk"]["remaining_amount"]) == Decimal("15000.00")
+    assert feb_ps["aga"]["status"] == "paid"
+    assert Decimal(feb_ps["aga"]["account_balance"]) == Decimal("0.00")

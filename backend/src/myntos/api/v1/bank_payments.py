@@ -19,6 +19,7 @@ Security policy (docs/agents-and-api.md rule 5):
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -32,12 +33,16 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     Storage,
+    can_see_psd2,
     key_post,
+    key_psd2_read,
     key_send,
     key_write,
 )
 from myntos.api.files import file_response
 from myntos.api.v1 import open_banking_ztl as ztl_api
+from myntos.core.error_messages_en import translate_error_detail
+from myntos.core.i18n import current_language
 from myntos.domain.bank import ocr as ocr_service
 from myntos.domain.bank import pain001 as pain001_service
 from myntos.domain.bank import service as bank_service
@@ -77,6 +82,14 @@ class BankAccountBalanceResponse(BaseModel):
     difference: Decimal | None
     unmatched_line_count: int
     status: Literal["avstemt", "avvik", "mangler_utskrift"]
+    connected_account_id: int | None = None
+    psd2_booked_balance: Decimal | None = None
+    psd2_available_balance: Decimal | None = None
+    psd2_balance_currency: str | None = None
+    psd2_balance_fetched_at: datetime | None = None
+    psd2_last_synced_at: datetime | None = None
+    psd2_consent_status: str | None = None
+    live_gl_difference: Decimal | None = None
 
 
 class UpdateBankAccountGlMappingRequest(BaseModel):
@@ -227,6 +240,8 @@ class SupplierPaymentItemRequest(BaseModel):
     creditor_account: str | None = Field(default=None, max_length=34)
     creditor_bic: str | None = Field(default=None, max_length=16)
     creditor_country: str | None = Field(default=None, max_length=8)
+    use_message: bool = False
+    remittance_info: str | None = Field(default=None, max_length=140)
 
 
 class ManualPaymentItemRequest(BaseModel):
@@ -349,6 +364,7 @@ class BankConsentResponse(BaseModel):
     expires_at: datetime | None
     revoked_at: datetime | None = None
     last_synced_at: datetime | None
+    auto_sync_enabled: bool = True
     days_until_expiry: int | None
     needs_renewal_reminder: bool
     renewal_message: str | None
@@ -364,8 +380,15 @@ class OpenBankingStatusResponse(BaseModel):
     plan_allowed: bool = True
     paid_plan_required: bool = False
     plan_message: str | None = None
+    fee_agreement_accepted: bool = False
+    fee_agreement_required: bool = False
+    unbilled_fee_total_nok: Decimal = Decimal("0.00")
+    fee_billing_threshold_nok: Decimal = Decimal("100.00")
     providers: list[OpenBankingProviderStatusResponse]
+    ais_ready: bool = False
+    payments_enabled: bool = False
     onboarding: ztl_api.BankOnboardingResponse | None = None
+    payments_onboarding: ztl_api.BankOnboardingResponse | None = None
     consents: list[BankConsentResponse]
     connected_accounts: list[ztl_api.ConnectedAccountResponse] = []
     payments: list[ztl_api.PaymentInstructionResponse] = []
@@ -486,6 +509,60 @@ def _batch_response(batch: PaymentBatch) -> PaymentBatchResponse:
     )
 
 
+_RENEWAL_EXPIRED_RE = re.compile(r"^PSD2-samtykket \((\d+) dager\) har utløpt\.")
+_RENEWAL_SOON_RE = re.compile(r"^PSD2-samtykket utløper om (\d+) dager\.")
+_PROVIDER_READY_ENV_RE = re.compile(
+    r"^(.+?) \((sandbox|produksjon)\) er konfigurert og klar for PSD2-bankkobling\.$"
+)
+_PROVIDER_READY_RE = re.compile(r"^(.+?) er konfigurert og klar for PSD2-samtykke\.$")
+_PROVIDER_UNCONFIGURED_RE = re.compile(
+    r"^(.+?) er ikke aktivert ennå\. Legg inn (.+?) i serverens \.env-fil "
+)
+
+
+def _localize_open_banking_message(message: str | None) -> str | None:
+    """Translate Open Banking status, renewal, and plan prose when request language is English."""
+    if message is None:
+        return None
+    lang = current_language()
+    if lang != "en":
+        return message
+    translated = translate_error_detail("", message, language=lang)
+    if translated != message:
+        return translated
+    if match := _RENEWAL_EXPIRED_RE.match(message):
+        return (
+            f"The PSD2 consent ({match.group(1)} days) has expired. "
+            "Renew the consent with BankID to resume automatic bank synchronisation."
+        )
+    if match := _RENEWAL_SOON_RE.match(message):
+        return (
+            f"The PSD2 consent expires in {match.group(1)} days. "
+            "Renew the consent soon to avoid interruptions in bank transactions."
+        )
+    if match := _PROVIDER_READY_ENV_RE.match(message):
+        env_en = "sandbox" if match.group(2) == "sandbox" else "production"
+        return f"{match.group(1)} ({env_en}) is configured and ready for PSD2 bank connection."
+    if match := _PROVIDER_READY_RE.match(message):
+        return f"{match.group(1)} is configured and ready for PSD2 consent."
+    if match := _PROVIDER_UNCONFIGURED_RE.match(message):
+        vars_en = match.group(2).replace(" og ", " and ").replace(" eller ", " or ")
+        return (
+            f"{match.group(1)} is not enabled yet. Add {vars_en} to the server's .env file "
+            "to enable automatic bank connection (PSD2). In the meantime, you can import "
+            "camt.053 bank statements and OCR/camt.054 files manually."
+        )
+    if "Automatisk bankkobling (PSD2) krever en betalt plan" in message:
+        return (
+            "Automatic bank connection (PSD2) requires a paid plan in production. "
+            "On the free plan you can still import camt.053 bank statements, "
+            "OCR/camt.054 files, and export pain.001 payment files for free."
+        )
+    if "Automatisk bankkobling (PSD2) krever et aktivt betalt abonnement" in message:
+        return "Automatic bank connection (PSD2) requires an active paid subscription."
+    return translated
+
+
 def _consent_response(
     consent: BankConsent,
     health: open_banking.ConsentHealth,
@@ -515,9 +592,10 @@ def _consent_response(
         expires_at=consent.expires_at,
         revoked_at=consent.revoked_at,
         last_synced_at=consent.last_synced_at,
+        auto_sync_enabled=consent.auto_sync_enabled,
         days_until_expiry=health.days_until_expiry,
         needs_renewal_reminder=health.needs_renewal_reminder,
-        renewal_message=health.renewal_message,
+        renewal_message=_localize_open_banking_message(health.renewal_message),
         created_at=consent.created_at,
     )
 
@@ -531,6 +609,7 @@ def _consent_response(
     openapi_extra=KEY_READ,
 )
 async def list_bank_account_reconciliation(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     per_dato: Annotated[
@@ -554,7 +633,10 @@ async def list_bank_account_reconciliation(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     rows = await bank_service.compare_all_bank_account_balances(
-        db, company=context.company, as_of=per_dato
+        db,
+        company=context.company,
+        as_of=per_dato,
+        include_psd2=can_see_psd2(request, context),
     )
     return [
         BankAccountBalanceResponse(
@@ -573,6 +655,14 @@ async def list_bank_account_reconciliation(
             difference=r.difference,
             unmatched_line_count=r.unmatched_line_count,
             status=r.status,
+            connected_account_id=r.connected_account_id,
+            psd2_booked_balance=r.psd2_booked_balance,
+            psd2_available_balance=r.psd2_available_balance,
+            psd2_balance_currency=r.psd2_balance_currency,
+            psd2_balance_fetched_at=r.psd2_balance_fetched_at,
+            psd2_last_synced_at=r.psd2_last_synced_at,
+            psd2_consent_status=r.psd2_consent_status,
+            live_gl_difference=r.live_gl_difference,
         )
         for r in rows
     ]
@@ -720,17 +810,21 @@ async def list_ocr_imports(
     context: CurrentCompany,
     db: DbSession,
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
 ) -> list[OcrImportResponse]:
     """List previously imported Nets OCR Giro and ISO 20022 ``camt.054`` payment files for
     this company, newest first, with live KID matching against open customer invoices on
     account ``1500``.
 
+    Supports pagination via ``limit`` (1-200, default 50) and ``offset`` (default 0).
     Unsettled items dynamically reflect each matched invoice's current outstanding balance
     (``treff``, ``overbetaling``, ``allerede_betalt``, ``ukjent_kid``), while already-settled
     items show their posted ``innbetaling_faktura`` voucher id and number. Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    views = await ocr_service.list_ocr_imports(db, company=context.company, limit=limit)
+    views = await ocr_service.list_ocr_imports(
+        db, company=context.company, limit=limit, offset=offset
+    )
     return [_ocr_response(view) for view in views]
 
 
@@ -802,18 +896,20 @@ async def list_payment_batches(
     db: DbSession,
     status_filter: Annotated[PaymentBatchStatus | None, Query(alias="status")] = None,
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
 ) -> list[PaymentBatchResponse]:
     """List ISO 20022 ``pain.001`` payment batches (remitteringsbunter) for this company,
     newest first.
 
     Filter optionally by lifecycle ``status`` (``utkast``, ``godkjent``, ``eksportert``,
-    ``sendt``, ``betalt``, ``delvis_betalt``, ``avvist``). Each batch includes all credit
+    ``sendt``, ``betalt``, ``delvis_betalt``, ``avvist``) and paginate with ``limit``
+    (1-200, default 50) and ``offset`` (default 0). Each batch includes all credit
     transfer items, approval timestamps, ``pain.001`` SHA-256 digest, and ``pain.002`` bank
     feedback status. Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     batches = await pain001_service.list_payment_batches(
-        db, company=context.company, status_filter=status_filter, limit=limit
+        db, company=context.company, status_filter=status_filter, limit=limit, offset=offset
     )
     return [_batch_response(batch) for batch in batches]
 
@@ -893,6 +989,8 @@ async def create_payment_batch(
                 creditor_account=item.creditor_account,
                 creditor_bic=item.creditor_bic,
                 creditor_country=item.creditor_country,
+                use_message=item.use_message,
+                remittance_info=item.remittance_info,
             )
             for item in payload.supplier_items
         ],
@@ -1054,7 +1152,7 @@ async def import_payment_batch_pain002(
 @router.get(
     "/companies/{company_id}/betalinger/bankkobling",
     summary="Check Open Banking / PSD2 provider availability and company bank consents",
-    openapi_extra=KEY_READ,
+    openapi_extra=key_psd2_read("se status, samtykker og kontoer for Open Banking (PSD2)"),
 )
 async def get_open_banking_status(
     context: CurrentCompany,
@@ -1069,10 +1167,15 @@ async def get_open_banking_status(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     providers = open_banking.list_provider_statuses()
-    consents = await open_banking.list_company_consents(db, company=context.company)
-    plan_access = await ztl_service.evaluate_plan_access(db, company=context.company)
-    onboarding = await ztl_service.get_latest_onboarding(db, company=context.company)
     connected_accounts = await ztl_service.list_connected_accounts(db, company=context.company)
+    consents = await open_banking.list_company_consents(
+        db, company=context.company, connected_accounts=connected_accounts
+    )
+    plan_access = await ztl_service.evaluate_plan_access(db, company=context.company)
+    fee_status = await ztl_service.get_payment_fee_status(db, company=context.company, limit=0)
+    caps = await ztl_service.get_onboarding_capabilities(db, company=context.company)
+    onboarding = caps.latest
+    payments_onboarding = caps.active_payments_onboarding or caps.accepted_full_onboarding
     payments = await ztl_service.list_payment_instructions(db, company=context.company, limit=50)
     return OpenBankingStatusResponse(
         company_id=context.company.id,
@@ -1080,7 +1183,11 @@ async def get_open_banking_status(
         ztl_environment=ztl.resolve_environment(),
         plan_allowed=plan_access.allowed,
         paid_plan_required=plan_access.paid_plan_required,
-        plan_message=plan_access.message,
+        plan_message=_localize_open_banking_message(plan_access.message),
+        fee_agreement_accepted=fee_status.accepted,
+        fee_agreement_required=fee_status.fee_agreement_required,
+        unbilled_fee_total_nok=fee_status.unbilled_total_excl_vat,
+        fee_billing_threshold_nok=fee_status.billing_threshold_nok,
         providers=[
             OpenBankingProviderStatusResponse(
                 code=p.code,
@@ -1088,11 +1195,18 @@ async def get_open_banking_status(
                 configured=p.configured,
                 default_valid_days=p.default_valid_days,
                 required_env_vars=list(p.required_env_vars),
-                status_message=p.status_message,
+                status_message=_localize_open_banking_message(p.status_message) or p.status_message,
             )
             for p in providers
         ],
+        ais_ready=caps.ais_ready,
+        payments_enabled=caps.payments_enabled,
         onboarding=ztl_api.onboarding_response(onboarding) if onboarding is not None else None,
+        payments_onboarding=(
+            ztl_api.onboarding_response(payments_onboarding)
+            if payments_onboarding is not None
+            else None
+        ),
         consents=[_consent_response(c, health) for c, health in consents],
         connected_accounts=[ztl_api.connected_account_response(a) for a in connected_accounts],
         payments=[ztl_api.instruction_response(p) for p in payments],
@@ -1104,7 +1218,7 @@ async def get_open_banking_status(
     status_code=status.HTTP_201_CREATED,
     response_model=BankConsentResponse,
     summary="Initiate a PSD2 Open Banking bank consent flow (ZTL, Aritma, Neonomics)",
-    openapi_extra=key_send("starte Open Banking-samtykke mot banken"),
+    openapi_extra=key_send("starte Open Banking-samtykke mot banken", psd2=True),
 )
 async def initiate_open_banking_consent(
     payload: InitiateConsentRequest,

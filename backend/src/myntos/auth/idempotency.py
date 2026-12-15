@@ -81,6 +81,7 @@ _FORBIDDEN_PREFIXES = (
     "/api/v1/agent/revoke",
     "/api/v1/account/totp",
     "/api/v1/account/devices",
+    "/api/v1/account/notifications",
     "/api/v1/account/passkeys",
     "/api/v1/account/switch-to-email",
     "/api/v1/account/password",

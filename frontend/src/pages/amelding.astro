@@ -34,6 +34,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </details>
 
+    <div class="external-hint" id="amelding-outside-hint" hidden>
+      <p>
+        <strong>Har du allerede levert a-melding utenfor Myntos?</strong> Hent tidligere måneder
+        direkte fra Skatteetaten (A07), last opp a-melding som PDF, JSON eller XML fra Altinn, eller
+        merk måneder manuelt under.
+      </p>
+      <div class="external-hint-actions">
+        <a class="btn btn-soft btn-small" href="#import-a07">Hent fra Skatteetaten eller last opp PDF</a>
+        <a class="btn btn-ghost btn-small" href="#innsendinger">Marker måned manuelt</a>
+        <a class="btn btn-ghost btn-small" href="/meldinger/">Sjekk betalinger hos Skatteetaten</a>
+      </div>
+    </div>
+
     <p class="status" id="page-status" role="status" hidden></p>
     <div class="loading-box" id="loading">
       <Loader variant="screen" label="Henter a-meldingsoversikt …" />
@@ -120,6 +133,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             Send a-melding til Skatteetaten
           </button>
         </div>
+        <p class="card-hint" id="am-elsewhere-hint" hidden>
+          Valgt måned er allerede registrert som sendt fra et annet program. Angre merkingen under
+          hvis du vil sende en erstatningsmelding fra Myntos.
+        </p>
         <p class="card-hint" id="am-sysuser-hint" hidden>
           For å sende direkte til Skatteetaten må selskapet ha godkjent Altinn-systembruker med
           tilgang til «A-melding» under <a href="/organisasjon/#altinn">Altinn-tilkobling</a>. Du
@@ -135,15 +152,84 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <h2 class="card-title">Innsendte a-meldinger og betalingsinformasjon (A03)</h2>
             <p class="card-hint">
               Oppdater status for å hente A03-tilbakemelding fra Skatteetaten med KID-nummer og
-              forfallsdatoer for forskuddstrekk og arbeidsgiveravgift.
+              forfallsdatoer for forskuddstrekk og arbeidsgiveravgift. Måneder sendt fra et annet
+              program eller bekreftet via A07 vises også her og rydder opp på Frister.
             </p>
           </div>
+          <div class="period-controls">
+            <button type="button" class="btn btn-ghost btn-small" id="elsewhere-toggle-btn" hidden>
+              Marker som sendt fra annet program
+            </button>
+          </div>
         </div>
+
+        <form class="elsewhere-panel" id="elsewhere-form" novalidate hidden>
+          <p class="card-hint">
+            Bruk dette for tidligere måneder som allerede er sendt fra et annet lønnssystem eller
+            direkte i Altinn. Ingenting sendes til Skatteetaten, og du kan angre merkingen senere.
+          </p>
+          <div class="period-controls elsewhere-fields">
+            <label class="inline-field">
+              <span>År</span>
+              <input type="number" id="ew-year" min="2020" max="2100" />
+            </label>
+            <label class="inline-field">
+              <span>Måned</span>
+              <select id="ew-month"></select>
+            </label>
+            <label class="inline-field">
+              <span>Innsendt dato</span>
+              <input type="date" id="ew-filed-on" />
+            </label>
+            <label class="inline-field elsewhere-note-field">
+              <span>Merknad (valgfritt)</span>
+              <input
+                type="text"
+                id="ew-note"
+                maxlength="500"
+                placeholder="F.eks. Fiken, Tripletex eller Altinn"
+              />
+            </label>
+          </div>
+          <details class="ew-amounts-details">
+            <summary>Oppgi beløp manuelt (valgfritt)</summary>
+            <p class="card-hint">
+              Har du kjørt lønn i Myntos for denne måneden, hentes beløpene automatisk. Fyll bare inn
+              her hvis lønnen ble ført i et annet program.
+            </p>
+            <div class="period-controls elsewhere-fields">
+              <label class="inline-field">
+                <span>Bruttolønn (kr)</span>
+                <input type="text" inputmode="decimal" id="ew-gross" placeholder="Automatisk" />
+              </label>
+              <label class="inline-field">
+                <span>Forskuddstrekk (kr)</span>
+                <input type="text" inputmode="decimal" id="ew-tax" placeholder="Automatisk" />
+              </label>
+              <label class="inline-field">
+                <span>Arbeidsgiveravgift (kr)</span>
+                <input type="text" inputmode="decimal" id="ew-aga" placeholder="Automatisk" />
+              </label>
+            </div>
+          </details>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="ew-submit-btn">
+              Lagre merking
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="ew-cancel-btn">Avbryt</button>
+          </div>
+        </form>
+
         <p class="status" id="subs-status" role="status" hidden></p>
+        <p class="card-hint poll-status" id="subs-poll-status" role="status" hidden></p>
         <div id="subs-list" class="subs-list"></div>
         <div class="empty-box empty-box-compact" id="subs-empty" hidden>
           <Mascot pose="tom" width={88} />
           <p>Ingen a-meldinger er sendt fra Myntos ennå.</p>
+          <p class="card-hint">
+            Har du levert tidligere måneder fra et annet program? Hent A07 under for å bekrefte dem
+            automatisk, eller merk dem manuelt over.
+          </p>
         </div>
       </section>
 
@@ -196,18 +282,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="rec-body"></tbody>
           </table>
         </div>
+        <p class="card-hint rec-payment-hint">
+          A07 dokumenterer hva som er innrapportert til Skatteetaten. Betaling av forskuddstrekk
+          (2600) og arbeidsgiveravgift (2770) dokumenteres i <a href="/bank/">Bankavstemming</a> og
+          under <a href="/meldinger/">Meldinger og krav</a>.
+        </p>
       </section>
 
       {/* --- Importer ansatte og arbeidsforhold fra Altinn (A07) ---------- */}
       <section class="card" id="import-a07" hidden>
         <div class="card-head">
           <div>
-            <h2 class="card-title">Importer ansatte og arbeidsforhold fra Altinn (A07)</h2>
+            <h2 class="card-title">Importer a-melding og ansatte fra Altinn (A07 / PDF)</h2>
             <p class="card-hint">
-              Hent ansatte, arbeidsforhold med eksakt arbeidsforhold-ID, underenhet og AGA-sone
-              direkte fra Skatteetaten eller ved å laste opp en A07-fil (JSON eller XML) fra Altinn.
-              Importen oppretter ikke lønnskjøring eller lønnsslipp og bokfører ingenting i
-              regnskapet.
+              Hent ansatte, arbeidsforhold, underenhet og bekreftede måneder direkte fra
+              Skatteetaten (A07), eller last opp en a-melding eller A07-fil (PDF, JSON eller XML)
+              fra Altinn. Importen oppretter ikke lønnskjøring eller lønnsslipp og bokfører
+              ingenting i regnskapet.
             </p>
           </div>
         </div>
@@ -217,7 +308,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             Hent direkte fra Skatteetaten (A07)
           </button>
           <button type="button" class="a07-mode-btn" id="a07-mode-file" aria-pressed="true">
-            Last opp A07-fil fra Altinn (JSON eller XML)
+            Last opp fil fra Altinn (PDF, JSON eller XML)
           </button>
         </div>
 
@@ -249,11 +340,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div class="a07-source-panel" id="a07-panel-file">
           <div class="period-controls">
             <label class="inline-field a07-file-field">
-              <span>A07-fil fra Altinn (JSON eller XML)</span>
+              <span>A-melding eller A07-fil fra Altinn (PDF, JSON eller XML)</span>
               <input
                 type="file"
                 id="a07-file"
-                accept=".json,.xml,application/json,application/xml,text/xml"
+                accept=".pdf,.json,.xml,application/pdf,application/json,application/xml,text/xml"
               />
             </label>
             <button type="button" class="btn btn-soft btn-small" id="a07-preview-file-btn">
@@ -442,10 +533,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-top: 0.35rem;
     color: var(--fg);
   }
+  .external-hint {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    padding: 0.9rem 1.15rem;
+    margin-bottom: 1.1rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    font-size: 0.92rem;
+  }
+  .external-hint p {
+    margin: 0;
+    max-width: 56ch;
+  }
+  .external-hint-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
   .card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    padding: 1.15rem;
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    padding: 1.35rem 1.5rem;
     margin-bottom: 1.25rem;
   }
   .card-head {
@@ -700,6 +815,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
+  .elsewhere-panel {
+    margin: 0 0 1rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+  }
+  .elsewhere-fields {
+    margin-top: 0.65rem;
+  }
+  .elsewhere-note-field {
+    flex: 1 1 14rem;
+    min-width: 12rem;
+  }
+  .elsewhere-note-field input {
+    width: 100%;
+  }
+  .ew-amounts-details {
+    margin-top: 0.7rem;
+  }
+  .ew-amounts-details summary {
+    cursor: pointer;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--accent);
+  }
+  .rec-payment-hint {
+    margin-top: 0.85rem;
+  }
+  .poll-status {
+    margin: 0 0 0.75rem;
+  }
 </style>
 
 <script>
@@ -713,8 +860,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listSammenstilling,
     pollAmeldingA03,
     previewAmelding,
+    recordAmeldingFiledElsewhere,
     sammenstillingPdfUrl,
     submitAmelding,
+    withdrawAmeldingFiledElsewhere,
     type AmeldingOverview,
     type AmeldingPreview,
     type AmeldingReconciliation,
@@ -725,12 +874,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     BANK_KID_WARNING,
     FORSKUDDSTREKK_2026_INFO,
+    ameldingA03ToAutoPoll,
     ameldingStatusMeta,
+    defaultElsewhereFiledDate,
     formatA07Period,
     formatAccountNumber,
     hasDiscrepancy,
     incomeDescriptionLabel,
+    isAmeldingA03Resolved,
+    periodFromHash,
     reconciliationSourceLabel,
+    sammenstillingYearFromLocation,
   } from '../lib/amelding';
   import {
     importA07FromFile,
@@ -738,19 +892,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type A07ImportResult,
   } from '../lib/api_a07_import';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { normaliseAmount } from '../lib/amount';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner, orgnummer } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { MONTH_NAMES, formatPeriodLabel } from '../lib/lonn';
+  import { createStatusPoller } from '../lib/polling';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const sendStatus = el<HTMLParagraphElement>('#am-send-status');
   const subsStatus = el<HTMLParagraphElement>('#subs-status');
+  const subsPollStatus = el<HTMLParagraphElement>('#subs-poll-status');
   const recStatus = el<HTMLParagraphElement>('#rec-status');
   const a07Status = el<HTMLParagraphElement>('#a07-status');
 
   let company: Company;
   let overview: AmeldingOverview;
+  let lastPreview: AmeldingPreview | null = null;
+  const a03Poller = createStatusPoller();
+  const autoPolledA03Ids = new Set<number>();
   let a07Mode: 'live' | 'file' = 'file';
   let a07ModeInitialized = false;
   let a07LastPreview: A07ImportResult | null = null;
@@ -759,11 +920,92 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
 
+  function stopA03Polling(): void {
+    a03Poller.stop();
+    subsPollStatus.textContent = '';
+    show(subsPollStatus, false);
+  }
+
+  function startA03Polling(sub: AmeldingSubmission, initialDelayMs = 3500): void {
+    autoPolledA03Ids.add(sub.id);
+    subsPollStatus.textContent = `Henter A03-tilbakemelding for ${sub.period} fra Skatteetaten …`;
+    show(subsPollStatus, true);
+    a03Poller.start({
+      poll: () => pollAmeldingA03(company.id, sub.id),
+      isDone: (updated) => isAmeldingA03Resolved(updated),
+      initialDelayMs,
+      intervalMs: 3500,
+      maxAttempts: 9,
+      onDone: async (updated) => {
+        subsPollStatus.textContent = '';
+        show(subsPollStatus, false);
+        await Promise.all([refreshOverview(), loadReconciliation()]);
+        setStatus(
+          subsStatus,
+          updated.status === 'avvist'
+            ? `A-melding for ${updated.period} ble avvist av Skatteetaten. Se tilbakemeldingen under.`
+            : `Hentet A03-tilbakemelding for ${updated.period}.`,
+          updated.status === 'avvist' ? undefined : 'ok',
+        );
+      },
+      onTimeout: () => {
+        subsPollStatus.textContent =
+          `A03-tilbakemeldingen for ${sub.period} er ikke klar ennå. Bruk «Oppdater status (A03)» igjen om litt.`;
+        show(subsPollStatus, true);
+      },
+      onError: () => {
+        subsPollStatus.textContent = '';
+        show(subsPollStatus, false);
+      },
+    });
+  }
+
+  function maybeStartActiveMonthA03Polling(): void {
+    const activeYear = Number(el<HTMLInputElement>('#am-year').value);
+    const activeMonth = Number(el<HTMLSelectElement>('#am-month').value);
+    const pending = ameldingA03ToAutoPoll(
+      overview.submissions,
+      activeYear,
+      activeMonth,
+      overview.systembruker_amelding_klar,
+      mayWrite(),
+    );
+    if (pending !== null && !autoPolledA03Ids.has(pending.id)) {
+      startA03Polling(pending, 1500);
+    }
+  }
+
+  function localTodayIso(): string {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function syncElsewhereFiledDateDefault(): void {
+    const y = Number(el<HTMLInputElement>('#ew-year').value);
+    const m = Number(el<HTMLSelectElement>('#ew-month').value);
+    if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) return;
+    el<HTMLInputElement>('#ew-filed-on').value = defaultElsewhereFiledDate(y, m, localTodayIso());
+  }
+
   function cell(text: string, className?: string): HTMLTableCellElement {
     const td = document.createElement('td');
     if (className) td.className = className;
     td.textContent = text;
     return td;
+  }
+
+  function populateMonthOptions(sel: HTMLSelectElement): void {
+    sel.replaceChildren(
+      ...MONTH_NAMES.map((name, idx) => {
+        const opt = document.createElement('option');
+        opt.value = String(idx + 1);
+        opt.textContent = `${idx + 1}. ${name}`;
+        return opt;
+      }),
+    );
   }
 
   function populateDefaults(): void {
@@ -773,26 +1015,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const now = new Date();
     const y = now.getFullYear();
     const m = now.getMonth() + 1;
-    el<HTMLInputElement>('#am-year').value = String(y);
+    const wantedPeriod = periodFromHash(window.location.hash);
+    const wantedSamYear = sammenstillingYearFromLocation(
+      window.location.search,
+      window.location.hash,
+    );
+    const amYear = wantedPeriod?.year ?? y;
+    const amMonth = wantedPeriod?.month ?? m;
+    el<HTMLInputElement>('#am-year').value = String(amYear);
     el<HTMLInputElement>('#rec-year').value = String(y);
     el<HTMLInputElement>('#a07-year').value = String(y);
     el<HTMLInputElement>('#a07-from').value = '1';
     el<HTMLInputElement>('#a07-to').value = String(m);
-    el<HTMLInputElement>('#sam-year').value = String(y);
+    el<HTMLInputElement>('#sam-year').value = String(wantedSamYear ?? y);
 
     const monthSel = el<HTMLSelectElement>('#am-month');
-    monthSel.replaceChildren(
-      ...MONTH_NAMES.map((name, idx) => {
-        const opt = document.createElement('option');
-        opt.value = String(idx + 1);
-        opt.textContent = `${idx + 1}. ${name}`;
-        return opt;
-      }),
-    );
-    monthSel.value = String(m);
+    populateMonthOptions(monthSel);
+    monthSel.value = String(amMonth);
+
+    const prevMonth = m === 1 ? 12 : m - 1;
+    const prevYear = m === 1 ? y - 1 : y;
+    el<HTMLInputElement>('#ew-year').value = String(prevYear);
+    const ewMonthSel = el<HTMLSelectElement>('#ew-month');
+    populateMonthOptions(ewMonthSel);
+    ewMonthSel.value = String(prevMonth);
+    syncElsewhereFiledDateDefault();
   }
 
   function renderPreview(prev: AmeldingPreview): void {
+    lastPreview = prev;
     const blocking = prev.findings.filter((f) => f.blocking);
     const notes = prev.findings.filter((f) => !f.blocking);
 
@@ -866,23 +1117,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#am-recipients-empty'), prev.inntektsmottakere.length === 0);
 
     const writable = mayWrite();
+    const markedElsewhere = overview.submissions.some(
+      (s) => s.status === 'annet_program' && s.year === prev.year && s.month === prev.month,
+    );
     show(el('#am-send-actions'), writable && prev.submittable);
     const xmlLink = el<HTMLAnchorElement>('#am-download-xml');
     xmlLink.href = ameldingPreviewXmlUrl(company.id, prev.year, prev.month);
 
     const sendBtn = el<HTMLButtonElement>('#am-send-btn');
-    const canSend = writable && prev.submittable && overview.systembruker_amelding_klar;
+    const canSend =
+      writable && prev.submittable && overview.systembruker_amelding_klar && !markedElsewhere;
     sendBtn.disabled = !canSend;
-    show(el('#am-sysuser-hint'), writable && !overview.systembruker_amelding_klar);
+    show(el('#am-elsewhere-hint'), markedElsewhere);
+    show(el('#am-sysuser-hint'), writable && !overview.systembruker_amelding_klar && !markedElsewhere);
   }
 
   function renderSubmissions(subs: AmeldingSubmission[]): void {
     const writable = mayWrite();
+    show(el('#elsewhere-toggle-btn'), writable);
+    if (!writable) show(el('#elsewhere-form'), false);
     const list = el('#subs-list');
     list.replaceChildren(
       ...subs.map((sub) => {
         const card = document.createElement('article');
         card.className = 'sub-card';
+        const isElsewhere = sub.status === 'annet_program';
 
         const head = document.createElement('div');
         head.className = 'sub-head';
@@ -891,7 +1150,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           `${formatPeriodLabel(sub.year, sub.month)}` +
           (sub.is_replacement ? ' (erstatningsmelding)' : '');
         const badge = document.createElement('span');
-        const st = ameldingStatusMeta(sub.status);
+        const st = ameldingStatusMeta(sub.status, sub.filed_elsewhere_source);
         badge.className = 'badge';
         badge.dataset.tone = st.tone;
         badge.textContent = st.label;
@@ -906,20 +1165,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           (sub.forsendelses_id ? ` · Forsendelse: ${sub.forsendelses_id}` : '');
         card.append(meta);
 
-        const pay = document.createElement('div');
-        pay.className = 'pay-grid';
-        const p1 = document.createElement('div');
-        p1.textContent = `Kontonummer Skatteetaten: ${formatAccountNumber(sub.betaling_kontonummer ?? overview.skatteetaten_payment_account)}`;
-        const p2 = document.createElement('div');
-        p2.textContent =
-          `Forskuddstrekk KID: ${sub.forskuddstrekk_kid ?? 'Venter på A03'}` +
-          (sub.forskuddstrekk_forfall ? ` (forfall ${isoDate(sub.forskuddstrekk_forfall)})` : '');
-        const p3 = document.createElement('div');
-        p3.textContent =
-          `AGA KID: ${sub.aga_kid ?? 'Venter på A03'}` +
-          (sub.aga_forfall ? ` (forfall ${isoDate(sub.aga_forfall)})` : '');
-        pay.append(p1, p2, p3);
-        card.append(pay);
+        if (isElsewhere) {
+          const info = document.createElement('p');
+          info.className = 'sub-meta';
+          if (sub.filed_elsewhere_source === 'a07') {
+            info.textContent = sub.filed_elsewhere_on
+              ? `Bekreftet levert hos Skatteetaten via A07 (frist/dato ${isoDate(sub.filed_elsewhere_on)}).`
+              : 'Bekreftet levert hos Skatteetaten via A07.';
+          } else {
+            info.textContent = sub.filed_elsewhere_on
+              ? `Registrert som sendt fra et annet program ${isoDate(sub.filed_elsewhere_on)}.`
+              : 'Registrert som sendt fra et annet program.';
+          }
+          card.append(info);
+          if (sub.filed_elsewhere_note) {
+            const noteP = document.createElement('p');
+            noteP.className = 'sub-meta';
+            noteP.textContent = sub.filed_elsewhere_note;
+            card.append(noteP);
+          }
+        } else {
+          const pay = document.createElement('div');
+          pay.className = 'pay-grid';
+          const p1 = document.createElement('div');
+          p1.textContent = `Kontonummer Skatteetaten: ${formatAccountNumber(sub.betaling_kontonummer ?? overview.skatteetaten_payment_account)}`;
+          const p2 = document.createElement('div');
+          p2.textContent =
+            `Forskuddstrekk KID: ${sub.forskuddstrekk_kid ?? 'Venter på A03'}` +
+            (sub.forskuddstrekk_forfall ? ` (forfall ${isoDate(sub.forskuddstrekk_forfall)})` : '');
+          const p3 = document.createElement('div');
+          p3.textContent =
+            `AGA KID: ${sub.aga_kid ?? 'Venter på A03'}` +
+            (sub.aga_forfall ? ` (forfall ${isoDate(sub.aga_forfall)})` : '');
+          pay.append(p1, p2, p3);
+          card.append(pay);
+        }
 
         if (sub.error_message) {
           const errP = document.createElement('p');
@@ -930,37 +1210,109 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         const actions = document.createElement('div');
         actions.className = 'form-actions';
-        if (writable && sub.forsendelses_id && overview.systembruker_amelding_klar) {
-          const pollBtn = document.createElement('button');
-          pollBtn.type = 'button';
-          pollBtn.className = 'btn btn-ghost btn-small';
-          pollBtn.textContent = 'Oppdater status (A03)';
-          pollBtn.addEventListener('click', () => {
-            pollBtn.disabled = true;
+        if (writable && sub.status !== 'opphevet' && sub.status !== 'avvist') {
+          const periodLabel = formatPeriodLabel(sub.year, sub.month);
+          if (Number(sub.total_forskuddstrekk) > 0) {
+            const taxLink = document.createElement('a');
+            taxLink.className = 'btn btn-soft btn-small';
+            const taxText = sub.forskuddstrekk_kid
+              ? t(
+                  `Forskuddstrekk ${periodLabel} (KID ${sub.forskuddstrekk_kid})`,
+                  `Withholding tax ${periodLabel} (KID ${sub.forskuddstrekk_kid})`,
+                )
+              : t(`Forskuddstrekk ${periodLabel}`, `Withholding tax ${periodLabel}`);
+            const taxParams = new URLSearchParams({
+              type: 'forskuddstrekk',
+              belop: sub.total_forskuddstrekk,
+              tekst: taxText,
+              part: 'Skatteetaten',
+            });
+            if (sub.forskuddstrekk_forfall) taxParams.set('dato', sub.forskuddstrekk_forfall);
+            taxLink.href = `/kontantstrom/?${taxParams.toString()}`;
+            taxLink.textContent = 'Før forskuddstrekk';
+            actions.append(taxLink);
+          }
+          if (Number(sub.total_aga) > 0) {
+            const agaLink = document.createElement('a');
+            agaLink.className = 'btn btn-soft btn-small';
+            const agaText = sub.aga_kid
+              ? t(
+                  `Arbeidsgiveravgift ${periodLabel} (KID ${sub.aga_kid})`,
+                  `Employer's NIC (AGA) ${periodLabel} (KID ${sub.aga_kid})`,
+                )
+              : t(`Arbeidsgiveravgift ${periodLabel}`, `Employer's NIC (AGA) ${periodLabel}`);
+            const agaParams = new URLSearchParams({
+              type: 'arbeidsgiveravgift_oppgjor',
+              belop: sub.total_aga,
+              tekst: agaText,
+              part: 'Skatteetaten',
+            });
+            if (sub.aga_forfall) agaParams.set('dato', sub.aga_forfall);
+            agaLink.href = `/kontantstrom/?${agaParams.toString()}`;
+            agaLink.textContent = 'Før arbeidsgiveravgift';
+            actions.append(agaLink);
+          }
+        }
+        if (writable && isElsewhere) {
+          const undoBtn = document.createElement('button');
+          undoBtn.type = 'button';
+          undoBtn.className = 'btn btn-ghost btn-small';
+          undoBtn.textContent = 'Angre merking';
+          undoBtn.addEventListener('click', () => {
+            undoBtn.disabled = true;
             setStatus(subsStatus, '');
-            void pollAmeldingA03(company.id, sub.id)
+            void withdrawAmeldingFiledElsewhere(company.id, sub.id)
               .then(() => {
-                setStatus(subsStatus, `Hentet A03-tilbakemelding for ${sub.period}.`, 'ok');
-                return refreshOverview();
+                setStatus(subsStatus, `Angret merking for ${sub.period}.`, 'ok');
+                return Promise.all([refreshOverview(), loadReconciliation()]);
               })
               .catch((err: unknown) => {
                 setStatus(
                   subsStatus,
-                  err instanceof ApiError ? err.message : 'Klarte ikke å hente A03 fra Skatteetaten.',
+                  err instanceof ApiError ? err.message : 'Klarte ikke å angre merkingen.',
                 );
               })
               .finally(() => {
-                pollBtn.disabled = false;
+                undoBtn.disabled = false;
               });
           });
-          actions.append(pollBtn);
-        }
-        if (writable) {
-          const xmlLink = document.createElement('a');
-          xmlLink.className = 'btn btn-ghost btn-small';
-          xmlLink.href = ameldingSubmissionXmlUrl(company.id, sub.id);
-          xmlLink.textContent = 'A02 XML';
-          actions.append(xmlLink);
+          actions.append(undoBtn);
+        } else {
+          if (writable && sub.forsendelses_id && overview.systembruker_amelding_klar) {
+            const pollBtn = document.createElement('button');
+            pollBtn.type = 'button';
+            pollBtn.className = 'btn btn-ghost btn-small';
+            pollBtn.textContent = 'Oppdater status (A03)';
+            pollBtn.addEventListener('click', () => {
+              stopA03Polling();
+              pollBtn.disabled = true;
+              setStatus(subsStatus, '');
+              void pollAmeldingA03(company.id, sub.id)
+                .then(() => {
+                  setStatus(subsStatus, `Hentet A03-tilbakemelding for ${sub.period}.`, 'ok');
+                  return Promise.all([refreshOverview(), loadReconciliation()]);
+                })
+                .catch((err: unknown) => {
+                  setStatus(
+                    subsStatus,
+                    err instanceof ApiError
+                      ? err.message
+                      : 'Klarte ikke å hente A03 fra Skatteetaten.',
+                  );
+                })
+                .finally(() => {
+                  pollBtn.disabled = false;
+                });
+            });
+            actions.append(pollBtn);
+          }
+          if (writable && sub.status !== 'opphevet') {
+            const xmlLink = document.createElement('a');
+            xmlLink.className = 'btn btn-ghost btn-small';
+            xmlLink.href = ameldingSubmissionXmlUrl(company.id, sub.id);
+            xmlLink.textContent = 'A02 XML';
+            actions.append(xmlLink);
+          }
         }
         if (actions.childNodes.length > 0) card.append(actions);
 
@@ -1082,6 +1434,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function renderA07ImportAccess(): void {
     const writable = mayWrite();
     show(el('#import-a07'), writable);
+    show(el('#amelding-outside-hint'), writable);
     if (!writable) return;
     const liveReady = overview.systembruker_avstemming_klar;
     el<HTMLButtonElement>('#a07-preview-live-btn').disabled = !liveReady;
@@ -1171,32 +1524,131 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     overview = await getAmeldingOverview(company.id);
     renderSubmissions(overview.submissions);
     renderA07ImportAccess();
+    if (lastPreview !== null) renderPreview(lastPreview);
   }
 
-  el('#am-refresh-btn').addEventListener('click', () => {
-    setStatus(sendStatus, '');
-    void loadPreview().catch((err: unknown) => {
+  el('#elsewhere-toggle-btn').addEventListener('click', () => {
+    const form = el('#elsewhere-form');
+    const willOpen = form.hidden;
+    show(form, willOpen);
+    if (willOpen) {
+      setStatus(subsStatus, '');
+      syncElsewhereFiledDateDefault();
+    }
+  });
+
+  el('#ew-cancel-btn').addEventListener('click', () => {
+    show(el('#elsewhere-form'), false);
+    setStatus(subsStatus, '');
+  });
+
+  el('#ew-year').addEventListener('change', syncElsewhereFiledDateDefault);
+  el('#ew-month').addEventListener('change', syncElsewhereFiledDateDefault);
+
+  el('#elsewhere-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const btn = el<HTMLButtonElement>('#ew-submit-btn');
+    const year = Number(el<HTMLInputElement>('#ew-year').value);
+    const month = Number(el<HTMLSelectElement>('#ew-month').value);
+    const filedOn = el<HTMLInputElement>('#ew-filed-on').value.trim();
+    const note = el<HTMLInputElement>('#ew-note').value.trim();
+    const grossRaw = el<HTMLInputElement>('#ew-gross').value.trim();
+    const taxRaw = el<HTMLInputElement>('#ew-tax').value.trim();
+    const agaRaw = el<HTMLInputElement>('#ew-aga').value.trim();
+    if (!filedOn) {
+      setStatus(subsStatus, 'Oppgi innsendingsdato før du lagrer merkingen.');
+      return;
+    }
+    const grossVal = grossRaw ? normaliseAmount(grossRaw) : null;
+    const taxVal = taxRaw ? normaliseAmount(taxRaw) : null;
+    const agaVal = agaRaw ? normaliseAmount(agaRaw) : null;
+    if ((grossRaw && grossVal === null) || (taxRaw && taxVal === null) || (agaRaw && agaVal === null)) {
       setStatus(
-        sendStatus,
-        err instanceof ApiError ? err.message : 'Klarte ikke å laste forhåndsvisningen.',
+        subsStatus,
+        t(
+          'Ett av beløpene kunne ikke leses. Bruk tall, for eksempel 15000 eller 15000,50.',
+          'One of the amounts could not be parsed. Use numbers, for example 15000 or 15000.50.',
+        ),
       );
-    });
+      return;
+    }
+    btn.disabled = true;
+    setStatus(subsStatus, '');
+    void recordAmeldingFiledElsewhere(company.id, {
+      year,
+      month,
+      filed_on: filedOn,
+      total_gross: grossVal,
+      total_forskuddstrekk: taxVal,
+      total_aga: agaVal,
+      note: note || null,
+    })
+      .then((sub) => {
+        el<HTMLInputElement>('#ew-note').value = '';
+        el<HTMLInputElement>('#ew-gross').value = '';
+        el<HTMLInputElement>('#ew-tax').value = '';
+        el<HTMLInputElement>('#ew-aga').value = '';
+        show(el('#elsewhere-form'), false);
+        setStatus(
+          subsStatus,
+          `Merket a-melding for ${sub.period} som sendt fra et annet program.`,
+          'ok',
+        );
+        return Promise.all([refreshOverview(), loadReconciliation()]);
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          subsStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å lagre merkingen.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#am-year').addEventListener('change', stopA03Polling);
+  el('#am-month').addEventListener('change', stopA03Polling);
+
+  el('#am-refresh-btn').addEventListener('click', () => {
+    stopA03Polling();
+    setStatus(sendStatus, '');
+    void loadPreview()
+      .then(() => {
+        maybeStartActiveMonthA03Polling();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          sendStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å laste forhåndsvisningen.',
+        );
+      });
   });
 
   el('#am-send-btn').addEventListener('click', () => {
+    stopA03Polling();
     const btn = el<HTMLButtonElement>('#am-send-btn');
     btn.disabled = true;
     setStatus(sendStatus, '');
     const year = Number(el<HTMLInputElement>('#am-year').value);
     const month = Number(el<HTMLSelectElement>('#am-month').value);
     void submitAmelding(company.id, year, month)
-      .then((sub) => {
+      .then(async (sub) => {
+        const willPoll =
+          sub.status === 'sendt' &&
+          Boolean(sub.forsendelses_id) &&
+          overview.systembruker_amelding_klar;
         setStatus(
           sendStatus,
-          `A-melding for ${sub.period} er sendt til Skatteetaten (status: ${ameldingStatusMeta(sub.status).label}).`,
+          willPoll
+            ? `A-melding for ${sub.period} er sendt til Skatteetaten. A03-tilbakemelding hentes automatisk.`
+            : `A-melding for ${sub.period} er sendt til Skatteetaten (status: ${ameldingStatusMeta(sub.status).label}).`,
           'ok',
         );
-        return Promise.all([refreshOverview(), loadReconciliation()]);
+        await Promise.all([refreshOverview(), loadReconciliation()]);
+        if (willPoll) {
+          startA03Polling(sub, 3500);
+        }
       })
       .catch((err: unknown) => {
         setStatus(
@@ -1229,6 +1681,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     void fetchA07Reconciliation(company.id, year, from, to)
       .then((rec) => {
         renderReconciliation(rec);
+        const synced = rec.synced_external_count ?? 0;
+        if (synced > 0) {
+          const monthText = synced === 1 ? '1 tidligere måned' : `${synced} tidligere måneder`;
+          setStatus(
+            recStatus,
+            rec.is_balanced
+              ? `Hentet A07 fra Skatteetaten. Tallene stemmer mot regnskapet (0,00 kr avvik), og ${monthText} ble bekreftet.`
+              : `Hentet A07 fra Skatteetaten og bekreftet ${monthText}. Se avvikene som er markert under.`,
+            rec.is_balanced ? 'ok' : undefined,
+          );
+          return refreshOverview();
+        }
         setStatus(
           recStatus,
           rec.is_balanced
@@ -1323,20 +1787,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const input = el<HTMLInputElement>('#a07-file');
     const file = input.files?.[0] ?? a07SelectedFile;
     if (!file) {
-      setStatus(a07Status, 'Velg en A07-fil (JSON eller XML) før du forhåndsviser.');
+      setStatus(a07Status, 'Velg en a-melding- eller A07-fil (PDF, JSON eller XML) før du forhåndsviser.');
       return;
     }
     a07SelectedFile = file;
     const btn = el<HTMLButtonElement>('#a07-preview-file-btn');
     btn.disabled = true;
-    btn.textContent = 'Leser A07-filen …';
+    btn.textContent = 'Leser filen …';
     setStatus(a07Status, '');
     void importA07FromFile(company.id, file, { save_reconciliation: false, dry_run: true })
       .then((res) => {
         renderA07Preview(res);
         setStatus(
           a07Status,
-          `Forhåndsvisning klar: ${res.employees_created} nye ansatte og ${res.employments_created} nye arbeidsforhold. Kontroller tallene før du importerer.`,
+          res.source === 'pdf'
+            ? `Forhåndsvisning klar fra PDF (${formatA07Period(res.year, res.month_from, res.month_to)}). Kontroller tallene før du importerer.`
+            : `Forhåndsvisning klar: ${res.employees_created} nye ansatte og ${res.employments_created} nye arbeidsforhold. Kontroller tallene før du importerer.`,
           'ok',
         );
       })
@@ -1385,7 +1851,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (!file) {
         btn.disabled = false;
         btn.textContent = 'Importer fra A07';
-        setStatus(a07Status, 'Velg en A07-fil (JSON eller XML) før du forhåndsviser.');
+        setStatus(a07Status, 'Velg en a-melding- eller A07-fil (PDF, JSON eller XML) før du forhåndsviser.');
         return;
       }
       req = importA07FromFile(company.id, file, {
@@ -1404,15 +1870,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           el<HTMLInputElement>('#rec-to').value = String(res.month_to);
         }
         const doneMsg =
-          res.reconciliation_id !== null
-            ? `Import fullført: ${res.employees_created} nye ansatte, ${res.employments_created} nye arbeidsforhold, og A07-avstemmingsgrunnlaget er lagret.`
-            : `Import fullført: ${res.employees_created} nye ansatte, ${res.employments_created} nye arbeidsforhold.`;
+          res.source === 'pdf'
+            ? res.reconciliation_id !== null
+              ? 'Import fullført fra PDF: bekreftede måneder og A07-avstemmingsgrunnlaget er lagret.'
+              : 'Import fullført fra PDF.'
+            : res.reconciliation_id !== null
+              ? `Import fullført: ${res.employees_created} nye ansatte, ${res.employments_created} nye arbeidsforhold, og A07-avstemmingsgrunnlaget er lagret.`
+              : `Import fullført: ${res.employees_created} nye ansatte, ${res.employments_created} nye arbeidsforhold.`;
         el('#a07-done-summary').textContent = doneMsg;
         show(el('#a07-done'), true);
         setStatus(a07Status, doneMsg, 'ok');
-        void Promise.all([loadPreview(), loadReconciliation(), loadSammenstilling()]).catch(
-          () => undefined,
-        );
+        void Promise.all([
+          refreshOverview(),
+          loadPreview(),
+          loadReconciliation(),
+          loadSammenstilling(),
+        ]).catch(() => undefined);
       })
       .catch((err: unknown) => {
         setStatus(
@@ -1427,6 +1900,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   populateDefaults();
+  window.addEventListener('pagehide', stopA03Polling);
+  window.addEventListener('beforeunload', stopA03Polling);
+
+  window.addEventListener('hashchange', () => {
+    const wantedPeriod = periodFromHash(window.location.hash);
+    if (wantedPeriod !== null) {
+      stopA03Polling();
+      el<HTMLInputElement>('#am-year').value = String(wantedPeriod.year);
+      el<HTMLSelectElement>('#am-month').value = String(wantedPeriod.month);
+      if (company !== undefined) {
+        void loadPreview()
+          .then(() => {
+            maybeStartActiveMonthA03Polling();
+          })
+          .catch(() => undefined);
+      }
+    }
+  });
 
   void loadSession().then(async (session) => {
     if (session === null) {
@@ -1446,6 +1937,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       await refreshOverview();
       await Promise.all([loadPreview(), loadReconciliation(), loadSammenstilling()]);
       show(el('#content'), true);
+      maybeStartActiveMonthA03Polling();
+      if (window.location.hash === '#sammenstilling') {
+        el('#sammenstilling').scrollIntoView();
+      }
     } catch (err: unknown) {
       setStatus(
         pageStatus,

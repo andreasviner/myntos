@@ -95,6 +95,8 @@ class SupplierItemInput:
     creditor_account: str | None = None
     creditor_bic: str | None = None
     creditor_country: str | None = None
+    use_message: bool = False
+    remittance_info: str | None = None
 
 
 @dataclass(frozen=True)
@@ -560,8 +562,18 @@ async def create_payment_batch(
             bic_val = _clean_bic(s_in.creditor_bic)
             kid_val: str | None = None
             remit: str | None = None
-            if inv.payment_reference and kid_module.is_valid(inv.payment_reference):
+            explicit_remit = (s_in.remittance_info or "").strip()
+            force_message = s_in.use_message or bool(explicit_remit)
+            if (
+                not force_message
+                and inv.payment_reference
+                and kid_module.is_valid(inv.payment_reference)
+            ):
                 kid_val = inv.payment_reference.strip()
+            elif explicit_remit:
+                remit = _clean_text(explicit_remit, max_len=140)
+            elif force_message:
+                remit = _clean_text(f"Faktura {inv.invoice_number}", max_len=140)
             else:
                 remit = _clean_text(
                     inv.payment_reference or f"Faktura {inv.invoice_number}",
@@ -743,6 +755,7 @@ async def list_payment_batches(
     company: Company,
     status_filter: PaymentBatchStatus | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> list[PaymentBatch]:
     """List payment batches for ``company``, newest first."""
     query = (
@@ -756,7 +769,9 @@ async def list_payment_batches(
     if status_filter is not None:
         query = query.where(PaymentBatch.status == status_filter.value)
     rows = await db.scalars(
-        query.order_by(PaymentBatch.created_at.desc(), PaymentBatch.id.desc()).limit(limit)
+        query.order_by(PaymentBatch.created_at.desc(), PaymentBatch.id.desc())
+        .limit(limit)
+        .offset(max(0, offset))
     )
     return list(rows)
 

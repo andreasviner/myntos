@@ -345,7 +345,16 @@ class StubIdPorten:
             refresh_token=None,
         )
 
-    async def authorization_url(self, *, state: str, nonce: str, code_challenge: str) -> str:
+    async def authorization_url(
+        self,
+        *,
+        state: str,
+        nonce: str,
+        code_challenge: str,
+        ui_locales: str = "nb",
+        scope: str | None = None,
+    ) -> str:
+        del nonce, code_challenge, ui_locales, scope
         return f"https://test.idporten.no/authorize?state={state}"
 
     async def exchange_code(self, *, code: str, code_verifier: str, nonce: str) -> GovernmentLogin:
@@ -388,6 +397,7 @@ class StubAltinn:
 def altinn(monkeypatch: pytest.MonkeyPatch) -> Iterator[StubAltinn]:
     """A configured government login, with ID-porten and Altinn both stubbed."""
     monkeypatch.setenv("GOVERNMENT_TOKEN_KEY", KEY)
+    monkeypatch.setenv("IDPORTEN_SCOPES", "altinn:accessmanagement/authorizedparties")
     get_settings.cache_clear()
     monkeypatch.setattr(skatt_endpoints, "get_client", StubIdPorten)
     monkeypatch.setattr(skatt_endpoints, "is_configured", lambda *a, **k: True)

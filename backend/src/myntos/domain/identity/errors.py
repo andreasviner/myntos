@@ -262,6 +262,16 @@ class EmailAlreadyVerifiedError(EmailTokenError):
     """A confirmation link was asked for on an address that is already confirmed."""
 
 
+class ReleasedEmailMissingError(EmailTokenError):
+    """The account's unconfirmed email address was released and has not been replaced yet.
+
+    A BankID account whose unconfirmed address was released by the address's real
+    owner holds a synthetic ``@released.invalid`` placeholder until its owner
+    sets a real email address under «Din konto». Nothing can be mailed to that
+    placeholder (confirmation links or switch-to-email links).
+    """
+
+
 class AccountMailRateLimitedError(EmailTokenError):
     """Too many links of one kind for one account in the last hour.
 

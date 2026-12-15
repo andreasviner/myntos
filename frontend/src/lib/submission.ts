@@ -14,6 +14,8 @@
  *   rather than «sjekk i Altinn», which a person met without knowing where.
  */
 
+import { t } from './i18n';
+
 export interface FilingOutcome {
   status: string;
   error: string | null;
@@ -26,13 +28,14 @@ export function errorText(filing: FilingOutcome, melding: string): string | null
   // Sendt eller mottatt: meldingen står, og feilen gjelder noe etterpå.
   if (filing.status !== 'feilet') return filing.error;
   if (filing.altinn_instance_id === null) {
-    return (
-      'Ingenting ble sendt: Altinn fikk ikke opprettet innsendingen. ' +
-      `Kontroller på nytt og send igjen. Feilen: ${filing.error}`
+    return t(
+      `Ingenting ble sendt: Altinn fikk ikke opprettet innsendingen. Kontroller på nytt og send igjen. Feilen: ${filing.error}`,
+      `Nothing was sent: Altinn could not create the submission. Validate again and retry. Error: ${filing.error}`,
     );
   }
-  return (
-    `Innsendingen stoppet underveis. Se i innboksen til selskapet på altinn.no om ${melding} ` +
-    `ligger der som sendt, før du prøver igjen. Feilen: ${filing.error}`
+  const enDoc = melding === 'skattemeldingen' ? 'the tax return' : 'the filing';
+  return t(
+    `Innsendingen stoppet underveis. Se i innboksen til selskapet på altinn.no om ${melding} ligger der som sendt, før du prøver igjen. Feilen: ${filing.error}`,
+    `The submission stopped partway through. Check the company inbox on altinn.no to see whether ${enDoc} was already submitted before retrying. Error: ${filing.error}`,
   );
 }

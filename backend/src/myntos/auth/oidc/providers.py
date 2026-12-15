@@ -27,6 +27,7 @@ never read as verified, by any provider.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -450,3 +451,20 @@ def configured_providers() -> list[tuple[IdentityProvider, str]]:
         if config is not None:
             found.append((provider, config.label))
     return found
+
+
+async def warm_configured_providers() -> None:
+    """Best-effort discovery prefetch for every configured OIDC provider.
+
+    Runs in the background at application startup so deploys and restarts do
+    not start with cold metadata caches exposed to transient upstream blips.
+    """
+    clients: list[OidcClient] = []
+    for provider, _ in configured_providers():
+        try:
+            clients.append(get_oidc_client(provider))
+        except ProviderNotConfiguredError:
+            continue
+    if not clients:
+        return
+    await asyncio.gather(*(client.warm_metadata() for client in clients), return_exceptions=True)

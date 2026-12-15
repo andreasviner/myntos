@@ -30,3 +30,23 @@ class AbsenceStateError(FravaerError):
 
 class InvalidAbsenceDataError(FravaerError):
     """Invalid absence dates, vacation carryover, degree percentage, or Inntektsmelding input."""
+
+
+class NavForespoerselNotFoundError(FravaerError):
+    """No synced NAV Inntektsmelding request (forespørsel) with this id belongs to the company."""
+
+
+class NavSykmeldingNotFoundError(FravaerError):
+    """No synced NAV sykmelding with this id belongs to the company."""
+
+
+class NavInntektsmeldingStateError(FravaerError):
+    """The Inntektsmelding draft or NAV request is not in a state that permits this action."""
+
+
+class NavInntektsmeldingNotAvailableError(FravaerError):
+    """NAV LPS integration or required Altinn 3 systembruker right is not configured."""
+
+
+class NavInntektsmeldingRemoteError(FravaerError):
+    """NAV LPS API or Maskinporten refused or could not complete the request."""

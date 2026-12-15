@@ -52,6 +52,7 @@ from myntos.auth.maskinporten.client import MaskinportenError, get_token_provide
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
+from myntos.domain.bilag import text as bilag_text
 from myntos.domain.ledger.chart import SALARY_EXPENSE_ACCOUNT
 from myntos.domain.ledger.errors import InvalidOrgnrError
 from myntos.domain.ledger.models import (
@@ -528,10 +529,17 @@ async def apply_a07_report(
             "fødselsnummer eller D-nummer i A07-rapporten."
         )
     if not report.recipients:
-        warnings.append(
-            "A07-rapporten inneholder ingen inntektsmottakere. Kontroller at rapporten er "
-            "bestilt med inntektsmottakere inkludert."
-        )
+        if source == "pdf":
+            warnings.append(
+                "PDF-importen registrerer bekreftede måneder og sumtall til avstemming. "
+                "For å importere ansatte og arbeidsforhold-ID automatisk, bruk "
+                "«Hent direkte fra Skatteetaten (A07)» eller last opp A07 som JSON eller XML."
+            )
+        else:
+            warnings.append(
+                "A07-rapporten inneholder ingen inntektsmottakere. Kontroller at rapporten er "
+                "bestilt med inntektsmottakere inkludert."
+            )
 
     # 3. Inspect existing salary in ledger for informational context.
     existing_salary = ZERO
@@ -552,6 +560,13 @@ async def apply_a07_report(
             user_id=user_id,
         )
         reconciliation_id = rec_row.id
+        await amelding_service.sync_elsewhere_from_a07_months(
+            db,
+            company=company,
+            months=report.months,
+            a07_reference=report.reference,
+            user_id=user_id,
+        )
 
     return A07ImportResult(
         company_id=company.id,
@@ -678,21 +693,49 @@ async def import_a07_from_file(
     user_id: int | None = None,
     settings: Settings | None = None,
 ) -> A07ImportResult:
-    """Parse an uploaded A07 JSON or XML file from Altinn and preview/import into ``company``."""
+    """Parse an uploaded A-melding / A07 file (PDF, JSON, or XML) for ``company``."""
     _refuse_synthetic_ytd_payroll(import_ytd_payroll)
     require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     _validate_period_args(year, month_from, month_to)
 
-    try:
-        report = ske_amelding.parse_a07_file(raw_bytes)
-    except ske_amelding.SkatteetatenAmeldingError as err:
-        raise InvalidAmeldingDataError(err.message) from err
+    if not raw_bytes or not raw_bytes.strip():
+        raise InvalidAmeldingDataError("A07-filen er tom.")
+    if len(raw_bytes) > ske_amelding.MAX_A07_FILE_BYTES:
+        raise InvalidAmeldingDataError("A07-filen er for stor (maks 25 MB).")
+
+    trimmed = raw_bytes.lstrip()
+    if trimmed.startswith(b"%PDF-"):
+        extracted = await bilag_text.extract_text_isolated(raw_bytes, max_pages=50)
+        if extracted.encrypted:
+            raise InvalidAmeldingDataError("PDF-filen er passordbeskyttet og kan ikke leses.")
+        if extracted.unreadable:
+            raise InvalidAmeldingDataError(
+                "Klarte ikke å lese PDF-filen. Kontroller at den ikke er skadet, eller last opp "
+                "A07 i JSON- eller XML-format fra Altinn."
+            )
+        if extracted.is_empty:
+            raise InvalidAmeldingDataError(
+                "PDF-filen inneholder ingen lesbar tekst (ser ut som et skannet bilde). Last ned "
+                "A07-rapporten som JSON eller XML fra Altinn, eller bruk direkte henting fra "
+                "Skatteetaten."
+            )
+        try:
+            report = ske_amelding.parse_amelding_pdf_text(extracted.text)
+        except ske_amelding.SkatteetatenAmeldingError as err:
+            raise InvalidAmeldingDataError(err.message) from err
+        source = "pdf"
+    else:
+        try:
+            report = ske_amelding.parse_a07_file(raw_bytes)
+        except ske_amelding.SkatteetatenAmeldingError as err:
+            raise InvalidAmeldingDataError(err.message) from err
+        source = "fil"
 
     return await apply_a07_report(
         db,
         company=company,
         report=report,
-        source="fil",
+        source=source,
         year=year,
         month_from=month_from,
         month_to=month_to,

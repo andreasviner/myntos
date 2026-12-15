@@ -8,6 +8,7 @@ import { defineConfig } from 'astro/config';
 import { SJEKKET as BANKPRISER_SJEKKET } from './src/data/bankpriser.ts';
 import { SJEKKET as FLYTTING_SJEKKET } from './src/data/flytting.ts';
 import { SJEKKET as GRATIS_SJEKKET } from './src/data/gratisRegnskap.ts';
+import { SJEKKET as KALKULATOR_SJEKKET } from './src/data/kalkulatorer.ts';
 import { SJEKKET as SAMMENLIGN_SJEKKET } from './src/data/sammenligning.ts';
 import { isIndexable } from './src/lib/indexing.ts';
 
@@ -20,6 +21,7 @@ import { isIndexable } from './src/lib/indexing.ts';
  */
 function verifiedLastmod(pathname) {
   if (pathname === '/gratis-regnskapsprogram/') return GRATIS_SJEKKET;
+  if (pathname.startsWith('/kalkulator/')) return KALKULATOR_SJEKKET;
   if (pathname.startsWith('/sammenlign/')) return SAMMENLIGN_SJEKKET;
   if (pathname.startsWith('/kom-i-gang/')) return FLYTTING_SJEKKET;
   if (pathname === '/bankpriser/') return BANKPRISER_SJEKKET;

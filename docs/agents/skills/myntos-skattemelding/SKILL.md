@@ -167,6 +167,13 @@ January). The answer:
   decimal string: tell the person, who confirms or corrects it on the page.
 - `revisor_unknown`: Enhetsregisteret has deleted the company and no longer
   lists its roles, so the page asks the person whether it had a revisor.
+- `systembruker_approved`: true for an aksjeselskap (AS) that has an approved
+  Altinn 3 systembruker covering `app_skd_formueinntekt-skattemelding-v2` on a
+  deployment with Maskinporten systembruker configured (always false for ENK).
+  When true, validation (`kontroll`, async job polling) and prior-year fetch
+  (`hent-fjoraret`) can run in the browser without requiring an active
+  ID-porten login; final submission (`.../innsendinger/{filing_id}/send`)
+  always requires personal ID-porten.
 
 **Show the person** the year, the `skattemessig_resultat`, (for ENK) the
 `personinntekt` and `skjermingsgrunnlag`, the posts that matter for their
@@ -231,11 +238,15 @@ The answer is **202** `approval_pending` with a `Location`: nothing has been
 sent. The person sees «… vil sende skattemeldingen til kontroll hos
 Skatteetaten» on their «Godkjenning» page, with what you sent, logs in with
 ID-porten if they have not, and presses «Godkjenn». Only then does Myntos
-send the pair to Skatteetaten's check, with their login (on orgnr for AS, on
-the owner's fødselsnummer for ENK). Follow the `Location` (myntos-godkjenning)
-until it is `done`: its `result` is the filing, as in step 4, with `status`
-`validert` or `avvist`, the tax Skatteetaten computed in `beregnet_skatt`,
-and anything it complained about.
+send the pair to Skatteetaten's check (on orgnr for AS, on the owner's
+fødselsnummer for ENK). When a signed-in person runs the check directly in the
+browser for an **AS** with `systembruker_approved: true` and no active
+ID-porten session, Myntos authenticates the fetch and validation via
+Maskinporten systembruker (if they already have an active ID-porten login for
+`skattemelding`, that login is used instead); ENK always requires personal
+ID-porten. Follow the `Location` (myntos-godkjenning) until it is `done`: its
+`result` is the filing, as in step 4, with `status` `validert` or `avvist`, the
+tax Skatteetaten computed in `beregnet_skatt`, and anything it complained about.
 
 Tell the person the result and the tax. When it is `validert` and they want
 it sent, ask to file it:
@@ -297,9 +308,11 @@ in the general ledger:
   `fremfoerbartUnderskuddIInntekt` and closing equity. Needs `write`.
 - `POST /api/v1/companies/{company_id}/skattemelding/hent-fjoraret` with
   `{"aar": 2025}`: fetches `aar - 1` (`fastsatt` or `gjeldende`) from
-  Skatteetaten using the person's ID-porten login (merged with any prior
-  Myntos filing) and carries values into `aar`. Always returns 202
-  `approval_pending` for a key (`key_send`, `id_porten=True`).
+  Skatteetaten (merged with any prior Myntos filing) and carries values into
+  `aar`. Uses an active ID-porten login when present, or falls back to
+  Maskinporten systembruker for an AS with `systembruker_approved: true` (ENK
+  always requires ID-porten). Always returns 202 `approval_pending` for a key
+  (`key_send`, `id_porten=True`).
 
 ### PDF attachments (`skattemelding-vedlegg`)
 
@@ -324,10 +337,11 @@ asynchronous validation job with Skatteetaten and returns HTTP **202** with
 `job_id`, `status`, `payload_bytes`, and `poll_url`:
 
 - `GET /api/v1/companies/{company_id}/skattemelding/{year}/validering-jobb/{job_id}`:
-  poll the asynchronous validation job (runs with the person's ID-porten login;
-  needs `post` and waits for the person's approval like `kontroll`). Once
-  `status` is `"completed"`, `filing` holds the validated or rejected
-  `SkattemeldingFiling` ready for step 4.
+  poll the asynchronous validation job (uses an active ID-porten login or, for
+  an AS with `systembruker_approved: true`, Maskinporten systembruker; needs
+  `post` and waits for the person's approval like `kontroll`). Once `status` is
+  `"completed"`, `filing` holds the validated or rejected `SkattemeldingFiling`
+  ready for step 4.
 
 ### 4. After the check and the filing
 

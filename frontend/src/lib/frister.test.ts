@@ -125,23 +125,44 @@ describe('distance', () => {
 });
 
 describe('placeFor', () => {
-  it('points at the page where Myntos files it, and nowhere else', () => {
-    expect(placeFor(frist())?.href).toBe('/mva/');
-    expect(placeFor(frist({ kind: 'a_melding', files_from_myntos: true }))?.href).toBe('/amelding/');
+  it('points at the exact period or year where Myntos files it, and nowhere else', () => {
+    expect(placeFor(frist())?.href).toBe('/mva/#2026-5');
+    expect(placeFor(frist({ termin: 6, naering: 'alminnelig' }))?.href).toBe(
+      '/mva/#alminnelig-2026-6',
+    );
+    expect(placeFor(frist({ termin: null }))?.href).toBe('/mva/');
+    expect(
+      placeFor(frist({ kind: 'a_melding', year: 2026, termin: 11, files_from_myntos: true }))?.href,
+    ).toBe('/amelding/#2026-11');
+    expect(
+      placeFor(frist({ kind: 'a_melding', termin: null, files_from_myntos: true }))?.href,
+    ).toBe('/amelding/');
     expect(placeFor(frist({ kind: 'a_melding', files_from_myntos: false }))).toBeNull();
     expect(
-      placeFor(frist({ kind: 'sammenstillingsoppgave', files_from_myntos: true }))?.href,
-    ).toBe('/amelding/#sammenstilling');
-    expect(placeFor(frist({ kind: 'skattemelding' }))?.href).toBe('/skattemelding/');
+      placeFor(frist({ kind: 'sammenstillingsoppgave', year: 2026, files_from_myntos: true }))
+        ?.href,
+    ).toBe('/amelding/?aar=2026#sammenstilling');
+    expect(placeFor(frist({ kind: 'skattemelding', year: 2026 }))?.href).toBe(
+      '/skattemelding/#2026',
+    );
     expect(placeFor(frist({ kind: 'skattemelding', files_from_myntos: false }))).toBeNull();
-    expect(placeFor(frist({ kind: 'aksjonaerregisteroppgave', files_from_myntos: true }))?.href).toBe(
-      '/aksjonaer/',
-    );
-    expect(placeFor(frist({ kind: 'aksjonaerregisteroppgave', files_from_myntos: false }))).toBeNull();
-    expect(placeFor(frist({ kind: 'arsregnskap', files_from_myntos: true }))?.href).toBe(
-      '/aarsregnskap/',
-    );
+    expect(
+      placeFor(frist({ kind: 'aksjonaerregisteroppgave', year: 2026, files_from_myntos: true }))
+        ?.href,
+    ).toBe('/aksjonaer/#2026');
+    expect(
+      placeFor(frist({ kind: 'aksjonaerregisteroppgave', files_from_myntos: false })),
+    ).toBeNull();
+    expect(
+      placeFor(frist({ kind: 'arsregnskap', year: 2026, files_from_myntos: true }))?.href,
+    ).toBe('/aarsregnskap/#2026');
     expect(placeFor(frist({ kind: 'arsregnskap', files_from_myntos: false }))).toBeNull();
+    expect(
+      placeFor(frist({ kind: 'forskuddsskatt', files_from_myntos: false })),
+    ).toBeNull();
+    expect(
+      placeFor(frist({ kind: 'annen_skattefrist', files_from_myntos: false })),
+    ).toBeNull();
   });
 });
 

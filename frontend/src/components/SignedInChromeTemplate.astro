@@ -1,0 +1,19 @@
+---
+/**
+ * Keeps signed-in application chrome (navigation menus, company switcher, and
+ * contextual help drawer) inside a `<template>` on indexable public pages.
+ *
+ * Crawlers that do not run JavaScript ignore `<template>`, so public pages no
+ * longer ship ~65 internal links to `noindex` application routes on every URL
+ * in the sitemap. Signed-in visitors unwrap the templates synchronously in the
+ * inline header script before first paint (or inside `applyChrome` on a fresh
+ * session without a cached hint), receiving the exact same DOM.
+ */
+interface Props {
+  deferForCrawlers: boolean;
+}
+
+const { deferForCrawlers } = Astro.props;
+---
+
+{deferForCrawlers ? <template data-auth-inn-template><slot /></template> : <slot />}

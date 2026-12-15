@@ -282,8 +282,8 @@ const EXACT: Record<string, string> = {
     '"API" means bank integration, not an open API',
   'Ingen av bankene selger et åpent utvikler-API til denne prisen. Du betaler for at banken kobler kontoen til regnskapssystemer den allerede har godkjent (som Fiken, Tripletex, PowerOffice Go eller Visma).':
     'None of the banks sell an open developer API at this price. You are paying the bank to connect your account to accounting systems it has already approved (such as Fiken, Tripletex, PowerOffice Go, or Visma).',
-  'For et nytt regnskapsprogram som Myntos gir ikke 150–300 kr/mnd automatisk tilgang: systemet må enten godkjennes av banken eller gå via PSD2 med konsesjon. Prisen i tabellen er derfor et gulv, ikke hele inngangsbilletten.':
-    'For a new accounting program like Myntos, NOK 150–300/mo does not automatically grant access: the system must either be approved by the bank or connect via licensed PSD2. The price in the table is therefore a floor, not the whole ticket in.',
+  'I Myntos kan du enten avstemme gratis med kontoutskrift (camt.053) og betalingsfil (pain.001) uten å betale bankens API-pakke, eller aktivere direkte PSD2-bankkobling via ZTL Payment (inkludert i valgfrie betalte planer, støtter 90 norske banker). Flere banker krever likevel egen bedriftspakke i nettbanken før PSD2-samtykke kan aktiveres, så kontroller vilkårene hos banken din.':
+    'In Myntos you can either reconcile for free with bank statements (camt.053) and payment files (pain.001) without paying for your bank’s API package, or activate live PSD2 bank integration via ZTL Payment (included on optional paid plans, supporting 90 Norwegian banks). Several banks still require a business online-banking package before PSD2 consent can be activated, so check your bank’s terms.',
   Vurderingsskala: 'Rating scale',
   'Hvordan «skjulte gebyrer» er vurdert': 'How "hidden fees" are rated',
   'Nivået viser hvor stor del av den reelle månedskostnaden som ligger':
@@ -1239,8 +1239,10 @@ const EXACT: Record<string, string> = {
     'NOK 1,590/yr, including annual accounts and Shareholder Register Return',
   'Skattemelding for enkeltpersonforetak': 'Tax return for sole proprietorships (ENK)',
   '1 290 kr/år': 'NOK 1,290/yr',
-  'Kontoutskrift (camt.053) og betalingsfil (pain.001), 0 kr':
-    'Bank statement (camt.053) and payment file (pain.001), NOK 0',
+  'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd':
+    'camt.053/pain.001 (NOK 0) or live PSD2 from NOK 49/mo',
+  'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (0 kr per betaling)':
+    'camt.053/pain.001 (NOK 0) or live PSD2 from NOK 49/mo (NOK 0 per payment)',
   'Bankkobling, 69 kr/mnd': 'Bank connection, NOK 69/mo',
   'KID på fakturaen': 'KID on invoices',
   '69 kr/mnd': 'NOK 69/mo',
@@ -1254,11 +1256,11 @@ const EXACT: Record<string, string> = {
   '99 kr/mnd': 'NOK 99/mo',
   'Et aksjeselskap uten ansatte som leverer skattemeldingen fra Fiken, betaler 4 218 kr i året (219 kr × 12 + 1 590 kr), og 5 046 kr med bankkobling. Med en ansatt på lønn kommer 828 kr i året i tillegg. Alle Fikens priser er uten mva.':
     'A limited company (AS) with no employees filing its tax return from Fiken pays NOK 4,218 per year (NOK 219 × 12 + NOK 1,590), and NOK 5,046 with bank sync. With one employee on payroll, another NOK 828 per year is added. All Fiken prices are excl. VAT.',
-  'I Myntos koster det samme 0 kr, inkludert lønn med a-melding, timelister, prosjekter, reiseregninger, HR, skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.':
-    'In Myntos, the same costs NOK 0, including payroll with a-melding, timesheets, projects, travel expenses, HR, tax returns for AS and ENK, the Shareholder Register Return (RF-1086), and annual accounts (RR-0002) to Regnskapsregisteret.',
+  'I Myntos koster kjerneregnskapet 0 kr (med camt.053/pain.001, lønn, a-melding, timelister, prosjekter, reiseregninger, HR, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling.':
+    'In Myntos, core accounting costs NOK 0 (with camt.053/pain.001, payroll, A-melding, timesheets, projects, travel expenses, HR, tax returns for AS and ENK, RF-1086, and annual accounts RR-0002), or NOK 588/yr excl. VAT (AI Start, NOK 49/mo) if you want live PSD2 bank integration.',
   'Det Fiken har som Myntos ikke har ennå': 'What Fiken has that Myntos does not have yet',
-  'Direkte bankkobling som henter transaksjoner og betaler regninger uten filopplasting':
-    'Direct bank sync that fetches transactions and pays bills without file uploads',
+  'Direkte bankavtale per bank uten 180-dagers PSD2-samtykke, samt utsendelse av B2C eFaktura':
+    'Direct per-bank agreements without 180-day PSD2 consent renewal, plus B2C eFaktura delivery',
   'Egen mobilapp for bilag og timeføring (Myntos er en nettapp som virker i mobilnettleseren)':
     'Dedicated mobile app for receipts and time tracking (Myntos is a web app that works in mobile browsers)',
   'Lengre fartstid i markedet og større utvalg ferdige tredjepartsintegrasjoner':
@@ -1277,8 +1279,8 @@ const EXACT: Record<string, string> = {
   'du vil bruke hele API-et eller din egen KI-assistent i regnskapet uten et tillegg i prisen':
     'you want to use the full API or your own AI assistant with your books at no extra charge',
   'Fiken passer bedre hvis': 'Fiken is a better fit if',
-  'du vil ha direkte bankkobling som henter transaksjonene automatisk uten kontoutskrift som fil':
-    'you want direct bank sync that pulls transactions automatically without uploading statement files',
+  'du ønsker ferdige integrasjoner mot nettbutikk/kassasystem eller B2C eFaktura ut av boksen':
+    'you want turnkey webshop/POS integrations or B2C eFaktura out of the box',
   'du foretrekker en egen mobilapp og et etablert økosystem av tredjepartsintegrasjoner':
     'you prefer a native mobile app and an established ecosystem of third-party integrations',
   'Alt Myntos gjør, og det som ikke er bygget ennå, står på':
@@ -1328,8 +1330,8 @@ const EXACT: Record<string, string> = {
   'I Myntos koster det samme 0 kr, inkludert lønn med a-melding, timer, prosjekter, reiseregninger, lager, attestering, skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.':
     'In Myntos, the same costs NOK 0, including payroll with a-melding, time tracking, projects, travel expenses, inventory, purchase approvals, tax returns for AS and ENK, the Shareholder Register Return (RF-1086), and annual accounts (RR-0002) to Regnskapsregisteret.',
   'Det Tripletex har som Myntos ikke har ennå': 'What Tripletex has that Myntos does not have yet',
-  'Direkte bankintegrasjon, med automatisk betaling av regninger rett fra programmet uten betalingsfil':
-    'Direct bank integration with automatic bill payment straight from the program without a payment file',
+  'Utsendelse av B2C eFaktura, AvtaleGiro og brevpost':
+    'Delivery of B2C eFaktura, AvtaleGiro, and postal mail',
   'Egen mobilapp for timeføring, utlegg og godkjenning':
     'Dedicated mobile app for time tracking, expense claims, and approvals',
   'Spesialiserte bransjeløsninger (f.eks. elektro og VVS) og et stort økosystem av ferdige partnerintegrasjoner':
@@ -1345,12 +1347,10 @@ const EXACT: Record<string, string> = {
   'du vil slippe å følge med på bilagsgrenser, pakkenivåer og transaksjonspriser':
     'you want to avoid tracking voucher limits, package tiers, and per-transaction fees',
   'Tripletex passer bedre hvis': 'Tripletex is a better fit if',
-  'du vil betale regningene direkte fra regnskapsprogrammet via automatisk bankintegrasjon uten betalingsfil':
-    'you want to pay bills directly from the accounting program via automatic bank integration without uploading a payment file',
   'du trenger bransjespesifikke moduler for eksempelvis elektro eller VVS':
     'you need industry-specific modules such as electrical or plumbing',
-  'du er avhengig av ferdige partnerintegrasjoner eller en egen mobilapp fra Tripletex':
-    'you rely on off-the-shelf partner integrations or Tripletex\'s native mobile app',
+  'du er avhengig av ferdige partnerintegrasjoner, B2C eFaktura eller en egen mobilapp fra Tripletex':
+    "you rely on off-the-shelf partner integrations, B2C eFaktura, or Tripletex's native mobile app",
   'Tripletex gir deg regnskapet som SAF-T-filer, en per år. Last dem opp i Myntos, så kommer kontoene, kundene og leverandørene, inngående balanse og bilagene med, også for tidligere år.':
     'Tripletex exports your books as SAF-T files, one per year. Upload them to Myntos and your accounts, customers and suppliers, opening balances, and vouchers come along too, including prior years.',
   'Se flytteguiden for Tripletex': 'See the migration guide for Tripletex',
@@ -1426,8 +1426,8 @@ const EXACT: Record<string, string> = {
   'Ukentlig kvote:': 'Weekly quota:',
   'En KI-plan er et månedlig abonnement for ett selskap med en fast ukentlig kvote for «Medium» og «Smart» (og i KI Pro og KI Ekspert også «Ultra»), vist i prosent på':
     'An AI plan is a monthly subscription for one company with a fixed weekly quota for "Medium" and "Smart" (and on AI Pro and AI Expert also "Ultra"), shown as a percentage on',
-  '. Ukekvoten gjenspeiler løpende kostnader Myntos har for selskapet, først og fremst bruk av betalte KI-modeller, men også andre direkte integrasjonskostnader som bankintegrasjoner og EHF over Peppol. Ukekvoten nullstilles hver mandag kl. 00:00 norsk tid.':
-    '. The weekly quota reflects ongoing variable costs Myntos incurs for the company, primarily paid AI model usage, as well as other direct integration costs such as bank integrations and EHF over Peppol. The weekly quota resets every Monday at 00:00 Norwegian time.',
+  '. Ukekvoten gjenspeiler løpende kostnader Myntos har for selskapet, først og fremst bruk av betalte KI-modeller og direkte bankintegrasjon (PSD2). Ukekvoten nullstilles hver mandag kl. 00:00 norsk tid.':
+    '. The weekly quota reflects ongoing variable costs Myntos incurs for the company, primarily paid AI model usage and direct bank integration (PSD2). The weekly quota resets every Monday at 00:00 Norwegian time.',
   'Pris og fakturering:': 'Price and billing:',
   'Prisen er den som står ved planen, med 25 % merverdiavgift, og faktureres månedlig på forskudd med 14 dagers forfall fra':
     'The price is the amount shown alongside the plan, plus 25% VAT, billed monthly in advance with 14-day payment terms by',
@@ -1438,9 +1438,11 @@ const EXACT: Record<string, string> = {
   'Endring og oppsigelse:': 'Changes and cancellation:',
   'Du kan bytte plan eller si opp abonnementet når som helst uten bindingstid. Oppgraderer du til en større plan midt i en måned, gjelder den høyere ukekvoten med en gang og mellomlegget for inneværende periode faktureres umiddelbart. Bytter du til en rimeligere plan, gjelder den nye prisen fra neste fakturaperiode uten ekstra kostnad nå. Ved oppsigelse beholder selskapet planen ut inneværende fakturaperiode, og det utstedes ingen ny faktura. Allerede påbegynt periode og mellomlegg ved oppgradering refunderes ikke.':
     'You can switch plans or cancel your subscription at any time with no lock-in. If you upgrade to a larger plan mid-month, the higher weekly quota applies immediately and the prorated difference for the current period is invoiced immediately. If you downgrade to a cheaper plan, the new price takes effect from the next billing period at no extra cost now. Upon cancellation, the company keeps the plan until the end of the current billing period and no further invoice is issued. Periods already started and upgrade differentials are non-refundable.',
-  'EHF fair-use-grense:': 'EHF fair-use limit:',
-  'For å hindre misbruk gjelder en månedlig fair-use-grense for sending og mottak av EHF over Peppol per kalendermåned: inntil 100 EHF uten betalt plan, og høyere grenser med KI-plan (inntil 500 på KI Start, 1 500 på KI Pluss, 5 000 på KI Pro og 20 000 på KI Ekspert). Innkommende leverandørfakturaer blir aldri avvist selv om grensen nås, og du kan alltid laste ned PDF- og EHF-filene uten grense.':
-    'To prevent abuse, a monthly fair-use limit applies to sending and receiving EHF over Peppol per calendar month: up to 100 EHF without a paid plan, and higher limits with an AI plan (up to 500 on AI Start, 1,500 on AI Plus, 5,000 on AI Pro, and 20,000 on AI Expert). Incoming supplier invoices are never rejected even if the limit is reached, and you can always download PDF and EHF files without limit.',
+  'EHF over Peppol (100 % gratis):': 'EHF over Peppol (100% free):',
+  'Sending og mottak av EHF over Peppol koster 0 kr og har ingen betalt grense eller krav om KI-plan. For å hindre automatisert misbruk starter nye selskaper med en teknisk sikkerhetssperre som fjernes kostnadsfritt ved å sende en e-post til':
+    'Sending and receiving EHF over Peppol costs NOK 0 and has no paid limit or AI plan requirement. To prevent automated abuse, new companies start with a technical anti-abuse safeguard that is removed free of charge by emailing',
+  '. Innkommende leverandørfakturaer blir aldri avvist, og du kan alltid laste ned PDF- og EHF-filene uten grense.':
+    '. Incoming supplier invoices are never rejected, and you can always download PDF and EHF files without limit.',
   'Når kvoten er brukt opp:': 'When the quota is exhausted:',
   'Svarer «Lite» resten av uken uten ekstra kostnad. Ubrukt kvote fra en uke overføres ikke til neste uke.':
     '"Lite" responds for the rest of the week at no extra charge. Unused weekly quota does not roll over to the next week.',
@@ -1782,6 +1784,21 @@ const EXACT: Record<string, string> = {
     'connect a shared company mailbox via Microsoft 365 / Outlook (',
   ') eller kryptert IMAP (port 993 eller STARTTLS på port 143). Myntos synkroniserer eller lagrer ikke e-postmeldinger eller vedlegg i databasen: ved spørsmål i KI-chat søker Myntos direkte i postboksen med ren lesetilgang og sender kun avkortede tekstutdrag fra matchende e-poster til selskapets valgte KI-modell (Løynd / Vertex AI i EØS som standard). Påloggingsdata (OAuth-tokens eller IMAP-passord) lagres Fernet-kryptert hos Myntos og slettes umiddelbart ved frakobling eller sletting av selskapet. E-postleverandøren du selv bruker (for eksempel Microsoft, Google eller domeneforhandler) behandler e-posten din etter sin egen avtale og lagringsregion.':
     ') or encrypted IMAP (port 993 or STARTTLS on port 143). Myntos does not sync or store email messages or attachments in its database: when you ask a question in AI chat, Myntos searches the mailbox directly with read-only access and sends only truncated text excerpts from matching emails to the company\'s chosen AI model (Løynd / Vertex AI in the EEA by default). Credentials (OAuth tokens or IMAP passwords) are stored Fernet-encrypted in Myntos and deleted immediately when disconnected or when the company is deleted. The email provider you use (for example Microsoft, Google, or your domain registrar) processes your email under its own agreement and storage region.',
+  'Sist oppdatert 14. desember 2026.': 'Last updated 14 December 2026.',
+  'Det som kan koste penger i Myntos, er en valgfri': 'What can cost money in Myntos is an optional',
+  '(større KI-nivåer og tilgang til direkte PSD2-bankkobling) samt stykkpris på gjennomførte utgående bankbetalinger via PSD2. Begge deler er helt valgfritt, og ingenting i regnskapsprogrammet krever dem. For betalte planer og PSD2-betalinger gjelder dette:':
+    '(larger AI tiers and access to direct PSD2 bank integration) plus per-transaction pricing for completed outgoing PSD2 bank payments. Both are completely optional, and nothing in the accounting software requires them. The following applies to paid plans and PSD2 payments:',
+  'Direkte bankkobling og bankbetalinger (PSD2):':
+    'Direct bank integration and bank payments (PSD2):',
+  'Direkte PSD2-bankkobling via ZTL Payment krever et aktivt betalt abonnement og er ikke inkludert i gratisplanen eller i en gratis prøveperiode. Kontokobling, sanntidssaldo og automatisk kontoutskriftssynk inngår i det betalte abonnementet. Før selskapet kan opprette eller godkjenne utgående betalinger via PSD2, må selskapets eier eksplisitt godta gebyravtalen for bankbetalinger. Gjennomførte utgående PSD2-betalinger koster':
+    'Direct PSD2 bank integration via ZTL Payment requires an active paid subscription and is not included on the free plan or during a free trial. Account connection, real-time balances, and automatic statement sync are included in the paid subscription. Before the company can initiate or approve outgoing PSD2 payments, a company owner must explicitly accept the bank payment fee agreement. Completed outgoing PSD2 payments cost',
+  'per innenlands betaling,': 'per domestic payment,',
+  'per innenlands lønnstransaksjon og': 'per domestic salary transaction, and',
+  'for utenlandsbetaling (alle priser eks. mva; 25 % mva legges til på faktura). Påløpte gebyrer overføres fra måned til måned og faktureres månedlig med § 5-1-faktura (EHF/PDF) først når samlet ufakturert beløp ved månedsslutt når minst':
+    'for international payments (all prices excl. VAT; 25% VAT is added on the invoice). Accrued fees roll over from month to month and are invoiced monthly via a § 5-1 invoice (EHF/PDF) only once total unbilled fees at month end reach at least',
+  '100,00 kr eks. mva': 'NOK 100.00 excl. VAT',
+  '. Avbrutte, avviste eller ufullførte betalinger koster 0 kr. Filbasert bankavstemming (camt.053, OCR/camt.054 og pain.001) er alltid gratis.':
+    '. Cancelled, rejected, or unexecuted payments cost NOK 0. File-based bank reconciliation (camt.053, OCR/camt.054, and pain.001) is always free.',
 };
 
 const bundle: TranslationBundle = {

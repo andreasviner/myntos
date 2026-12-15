@@ -529,6 +529,7 @@ class ComputedAarsregnskap:
     findings: tuple[Finding, ...]
     content_hash: str
     account_assignments: tuple[AccountMappingAssignment, ...] = ()
+    brreg_last_submitted_year: int | None = None
 
     @property
     def blocked(self) -> bool:
@@ -1305,6 +1306,7 @@ def compute_aarsregnskap(
     par_value: Decimal | None = None,
     fixed_assets: FixedAssetNoteSummary | None = None,
     today: date | None = None,
+    brreg_last_submitted_year: int | None = None,
 ) -> ComputedAarsregnskap:
     """Compute the complete årsregnskap (RR-0002 / RR-0002-U) and compliance checks."""
     form = (company.organisation_form or "").strip().upper() or None
@@ -1893,7 +1895,7 @@ def compute_aarsregnskap(
             feil(
                 "aar_ikke_avsluttet",
                 f"Regnskapsåret {year} er ikke avsluttet ennå. Fullfør årsavslutningen på "
-                "Årsoppgjør-siden før årsregnskapet sendes til Regnskapsregisteret.",
+                "Årsavslutning-siden før årsregnskapet sendes til Regnskapsregisteret.",
             )
         )
     if today is not None and end_date > today:
@@ -2017,8 +2019,9 @@ def compute_aarsregnskap(
             merknad(
                 "mangler_sammenligningstall",
                 f"Det finnes ingen tall for {year - 1} i Myntos. Hvis selskapet eksisterte i "
-                f"{year - 1}, bør du fylle inn sammenligningstall (fjorårstall) manuelt før "
-                "innsending (regnskapsloven § 6-6).",
+                f"{year - 1}, kan du hente fjorårstall fra Brønnøysundregistrene, importere "
+                "XML eller CSV, eller fylle inn sammenligningstall manuelt før innsending "
+                "(regnskapsloven § 6-6).",
             )
         )
 
@@ -2110,4 +2113,5 @@ def compute_aarsregnskap(
         findings=tuple(findings),
         content_hash=content_hash,
         account_assignments=tuple(account_assignments),
+        brreg_last_submitted_year=brreg_last_submitted_year,
     )

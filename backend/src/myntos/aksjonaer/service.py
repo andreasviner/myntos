@@ -52,6 +52,7 @@ from myntos.aksjonaer.models import (
 )
 from myntos.aksjonaer.xmlwriter import ParsedPrefill
 from myntos.core.clock import utc_now
+from myntos.domain.laan.models import DividendDecision, DividendStatus
 from myntos.domain.ledger.models import Account, Company, Journal, Transaction, TransactionLine
 from myntos.storage.base import DocumentStorage
 
@@ -754,6 +755,50 @@ async def list_filings(
     if year is not None:
         stmt = stmt.where(AksjonaerFiling.year == year)
     return list(await db.scalars(stmt))
+
+
+async def latest_filing_contact(
+    db: AsyncSession, company: Company
+) -> tuple[str | None, str | None]:
+    """Return ``(contact_email, contact_name)`` from the company's most recent filing, if any."""
+    row = (
+        await db.execute(
+            select(AksjonaerFiling.contact_email, AksjonaerFiling.contact_name)
+            .where(AksjonaerFiling.company_id == company.id)
+            .order_by(AksjonaerFiling.submitted_at.desc(), AksjonaerFiling.id.desc())
+            .limit(1)
+        )
+    ).first()
+    if row is None:
+        return None, None
+    return row[0], row[1]
+
+
+async def list_booked_dividends_for_year(
+    db: AsyncSession, company: Company, year: int
+) -> list[DividendDecision]:
+    """Resolved AS dividends from ``/laan/`` whose decision date falls in ``year``.
+
+    Skatteetaten requires dividends to be reported on RF-1086 in the income year
+    of the general meeting decision (vedtaksåret), not the fiscal year the profit
+    came from. Draft and reversed decisions are excluded.
+    """
+    active_statuses = (
+        DividendStatus.AVSATT.value,
+        DividendStatus.DELVIS_UTBETALT.value,
+        DividendStatus.UTBETALT.value,
+    )
+    rows = await db.scalars(
+        select(DividendDecision)
+        .where(
+            DividendDecision.company_id == company.id,
+            DividendDecision.decision_date >= date(year, 1, 1),
+            DividendDecision.decision_date <= date(year, 12, 31),
+            DividendDecision.status.in_(active_statuses),
+        )
+        .order_by(DividendDecision.decision_date, DividendDecision.id)
+    )
+    return list(rows)
 
 
 async def get_filing(db: AsyncSession, company: Company, filing_id: int) -> AksjonaerFiling:

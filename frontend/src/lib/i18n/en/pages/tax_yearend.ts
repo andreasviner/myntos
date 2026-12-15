@@ -38,8 +38,11 @@ function translateRegisterFacts(factsStr: string): string {
       if (part.startsWith('Aksjekapital ')) return `Share capital ${part.slice(13)}`;
       const shares = /^(.+?) aksjer$/.exec(part);
       if (shares) return `${shares[1]} shares`;
-      const par = /^Pålydende (.+?)( \(snitt\))?$/.exec(part);
-      if (par) return `Par value ${par[1]}${par[2] ? ' (avg.)' : ''}`;
+      const par = /^([Pp])ålydende (.+?)( \(snitt\))?$/.exec(part);
+      if (par) {
+        const prefix = par[1] === 'P' ? 'Par value' : 'par value';
+        return `${prefix} ${par[2]}${par[3] ? ' (avg.)' : ''}`;
+      }
       if (part.startsWith('Stiftet ')) return `Incorporated ${translateDateSegment(part.slice(8))}`;
       return part;
     })
@@ -258,6 +261,15 @@ const PATTERNS: readonly PatternRule[] = [
     replace: '$1 refundable',
   },
   {
+    pattern: /^Kontroller og send mva-meldingen \((.+?) (å betale|til gode)\)$/,
+    replace: (_m, amt, dir) =>
+      `Validate and submit VAT return (${amt} ${dir === 'å betale' ? 'payable' : 'refundable'})`,
+  },
+  {
+    pattern: /^Kontroller og send mva-meldingen \((.+)\)$/,
+    replace: 'Validate and submit VAT return ($1)',
+  },
+  {
     pattern: /^Send inn mva-meldingen \((.+?) (å betale|til gode)\)$/,
     replace: (_m, amt, dir) =>
       `Submit VAT return (${amt} ${dir === 'å betale' ? 'payable' : 'refundable'})`,
@@ -386,6 +398,12 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
+      /^Innsendingen ble satt på pause fordi Skatteetaten ga merknader \((.+)\)\. Ingenting er sendt inn ennå\. Se over funnene under, legg eventuelt til en merknad og kontroller på nytt, eller bekreft under hvis du likevel vil sende meldingen\.$/,
+    replace:
+      'Submission was paused because Skatteetaten returned remarks ($1). Nothing has been submitted yet. Review the findings below, optionally add a note and validate again, or confirm below if you still want to submit the return.',
+  },
+  {
+    pattern:
       /^Skatteetaten sier «(.+)»\. Meldingen kan sendes, men den kan bli fulgt opp\.$/,
     replace:
       'Skatteetaten reports "$1". The return can be submitted, but may be subject to follow-up.',
@@ -474,6 +492,18 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
+      /^Jeg har gått gjennom tallene og vil kontrollere og sende mva-meldingen for (.+) \(([^)]+)\), (.+): (.+?) (å betale|til gode)\.$/,
+    replace: (_m, name, orgnr, period, amt, dir) =>
+      `I have reviewed the figures and want to validate and submit the VAT return for ${name} (${orgnr}), ${period}: ${amt} ${
+        dir === 'å betale' ? 'payable' : 'refundable'
+      }.`,
+  },
+  {
+    pattern: /^Jeg har gått gjennom tallene og vil kontrollere og sende mva-meldingen for (.+)$/,
+    replace: 'I have reviewed the figures and want to validate and submit the VAT return for $1',
+  },
+  {
+    pattern:
       /^Jeg har gått gjennom meldingen og vil sende den inn for (.+) \(([^)]+)\), (.+): (.+?) (å betale|til gode)\.$/,
     replace: (_m, name, orgnr, period, amt, dir) =>
       `I have reviewed the VAT return and want to submit it for ${name} (${orgnr}), ${period}: ${amt} ${
@@ -557,13 +587,40 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^Forhåndsvisning \((.+)\): (\d+) rader, (\d+) duplikater, (\d+) feil\.$/,
-    replace: 'Preview ($1): $2 rows, $3 duplicates, $4 errors.',
+      /^Forhåndsvisning \((.+)\): (\d+) rader, (\d+) (?:duplikater|hoppet over), (\d+) feil\.$/,
+    replace: 'Preview ($1): $2 rows, $3 skipped, $4 errors.',
   },
   {
     pattern:
       /^Importerte (\d+) tolldeklarasjoner \((\d+) hoppet over, (\d+) feil\)\.$/,
     replace: 'Imported $1 customs declarations ($2 skipped, $3 errors).',
+  },
+  {
+    pattern: /^Tidsrom: (.+?) til (.+?) \((\d+) av (\d+) meldinger kontrollert\)$/,
+    replace: (_m, d1: string, d2: string, checked: string, found: string) =>
+      `Period: ${translateDateSegment(d1)} to ${translateDateSegment(d2)} (${checked} of ${found} messages checked)`,
+  },
+  {
+    pattern:
+      /^Fant (\d+) nye tolldeklarasjoner klare for import fra Altinn\.( Hentingen er begrenset til 24 meldinger per kjøring; snevre inn tidsrommet for å hente resten\.)?$/,
+    replace: (_m, count: string, cap?: string) =>
+      `Found ${count} new customs ${count === '1' ? 'declaration' : 'declarations'} ready to import from Altinn.${
+        cap ? ' Each fetch is limited to 24 messages; narrow the date range to fetch the rest.' : ''
+      }`,
+  },
+  {
+    pattern:
+      /^Importerte (\d+) tolldeklarasjoner fra Tolletaten via Altinn\.( Hentingen er begrenset til 24 meldinger per kjøring; snevre inn tidsrommet for å hente resten\.)?$/,
+    replace: (_m, count: string, cap?: string) =>
+      `Imported ${count} customs ${count === '1' ? 'declaration' : 'declarations'} from Norwegian Customs via Altinn.${
+        cap ? ' Each fetch is limited to 24 messages; narrow the date range to fetch the rest.' : ''
+      }`,
+  },
+  {
+    pattern:
+      /^(.+?) Hentingen er begrenset til 24 meldinger per kjøring; snevre inn tidsrommet for å hente resten\.$/,
+    replace: (_m, head: string) =>
+      `${EXACT[head] ?? head} Each fetch is limited to 24 messages; narrow the date range to fetch the rest.`,
   },
   {
     pattern: /^Fradragsberettiget mva \(kode (.+)\)$/,
@@ -580,6 +637,35 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Rad (\d+): (.+) – (.+)$/,
     replace: 'Row $1: $2 – $3',
+  },
+  {
+    pattern: /^Rad (\d+): (.+)$/,
+    replace: (_m, n: string, rest: string) =>
+      `Row ${n}: ${rest === '(mangler nr)' ? '(missing no.)' : rest}`,
+  },
+  {
+    pattern: /^ugyldig eller manglende dato for (.+)$/,
+    replace: 'Invalid or missing date for $1',
+  },
+  {
+    pattern: /^ugyldig tollverdi for (.+)$/,
+    replace: 'Invalid customs value for $1',
+  },
+  {
+    pattern: /^ugyldig frakt\/toll-beløp for (.+)$/,
+    replace: 'Invalid freight/duty amount for $1',
+  },
+  {
+    pattern: /^ugyldig mva-kode (.+) for (.+)$/,
+    replace: 'Invalid VAT code $1 for $2',
+  },
+  {
+    pattern: /^ZIP-filen inneholder for mange filer \(maks (\d+)\)$/,
+    replace: 'The ZIP archive contains too many files (max $1)',
+  },
+  {
+    pattern: /^kunne ikke lese XML-filen fra Tolletaten: (.+)$/,
+    replace: 'Could not read the XML file from Norwegian Customs: $1',
   },
   {
     pattern: /^Ugyldig beløp på trekk «(.+)»\.$/,
@@ -821,6 +907,119 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Aksjekapital og aksjeklasser for (\d{4})$/,
     replace: 'Share capital and share classes for $1',
+  },
+  {
+    pattern: /^Aksjekapital 31\.12\.(\d{4})$/,
+    replace: 'Share capital 31.12.$1',
+  },
+  {
+    pattern: /^Aksjekapital 01\.01: (.+) · 31\.12: (.+)\.$/,
+    replace: 'Share capital 01.01: $1 · 31.12: $2.',
+  },
+  {
+    pattern: /^Brønnøysund: (.+)\. Legg til eierne under for å registrere stiftelsen\.$/,
+    replace: (_m, facts) =>
+      `Brønnøysund: ${translateRegisterFacts(facts)}. Add the owners below to record the incorporation.`,
+  },
+  {
+    pattern: /^Brønnøysund: (.+)\.$/,
+    replace: (_m, facts) => `Brønnøysund: ${translateRegisterFacts(facts)}.`,
+  },
+  {
+    pattern: /^Brønnøysund: (.+)$/,
+    replace: (_m, facts) => `Brønnøysund: ${translateRegisterFacts(facts)}`,
+  },
+  {
+    pattern: /^Brønnøysundregistrene: (.+)$/,
+    replace: (_m, facts) => `Brønnøysund Register Centre: ${translateRegisterFacts(facts)}`,
+  },
+  {
+    pattern: /^Brønnøysund oppdatert (.+)$/,
+    replace: (_m, d) => `Brønnøysund updated ${translateDateSegment(d)}`,
+  },
+  {
+    pattern: /^(.+) \(fra Brønnøysund\)\. Legg til eierne under for å registrere stiftelsen\.$/,
+    replace: (_m, facts) =>
+      `${translateRegisterFacts(facts)} (from Brønnøysund). Add the owners below to record the incorporation.`,
+  },
+  {
+    pattern: /^(.+) \(fra Brønnøysund\)\. Klar til å registrere stiftelsen\.$/,
+    replace: (_m, facts) =>
+      `${translateRegisterFacts(facts)} (from Brønnøysund). Ready to record the incorporation.`,
+  },
+  {
+    pattern:
+      /^Utbytte på (.+) \(vedtatt (.+)\) er ført i regnskapet, men ikke lagt inn i aksjonærregisteroppgaven ennå\.$/,
+    replace: (_m, amt, d) =>
+      `A dividend of ${amt} (resolved ${translateDateSegment(d)}) is booked in the ledger, but not yet added to the shareholder register return.`,
+  },
+  {
+    pattern: /^Stiftet i (\d{4})\. Legg til eierne under for å registrere stiftelsen\.$/,
+    replace: 'Incorporated in $1. Add the owners below to record the incorporation.',
+  },
+  {
+    pattern:
+      /^Stiftet før (\d{4})\. Koble til Altinn for å hente fjorårets aksjeeierbok automatisk fra Skatteetaten, eller legg til eierne under\.$/,
+    replace:
+      "Incorporated before $1. Connect Altinn to fetch last year's shareholder register automatically from Skatteetaten, or add the owners below.",
+  },
+  {
+    pattern: /^Pålydende (.+)$/,
+    replace: 'Par value $1',
+  },
+  {
+    pattern: /^(\d+) aksjeklasser · (.+)$/,
+    replace: '$1 share classes · $2',
+  },
+  {
+    pattern: /^(\d+) aksjeklasser$/,
+    replace: '$1 share classes',
+  },
+  {
+    pattern: /^(\d{2}) Ordinære aksjer · (.+) aksjer · (.+)$/,
+    replace: '$1 Ordinary shares · $2 shares · $3',
+  },
+  {
+    pattern: /^(\d{2}) (.+) · (.+) aksjer · (.+)$/,
+    replace: '$1 $2 · $3 shares · $4',
+  },
+  {
+    pattern: /^(\d+) underskjemaer$/,
+    replace: '$1 sub-forms',
+  },
+  {
+    pattern: /^1 hendelse · (.+)$/,
+    replace: (_m, ev: string) => `1 event · ${EXACT[ev] ?? ev}`,
+  },
+  {
+    pattern: /^(\d+) hendelser$/,
+    replace: '$1 events',
+  },
+  {
+    pattern: /^Kontakt til Skatteetaten: (.+)$/,
+    replace: 'Contact for Skatteetaten: $1',
+  },
+  {
+    pattern: /^Hovedskjema (\d{2}) \(XML\)$/,
+    replace: 'Main form $1 (XML)',
+  },
+  {
+    pattern: /^Underskjema: (.+)$/,
+    replace: 'Sub-form: $1',
+  },
+  {
+    pattern: /^Tidligere innsendinger \((\d+)\)$/,
+    replace: 'Previous submissions ($1)',
+  },
+  {
+    pattern:
+      /^Hentet (\d+) aksjeklasse\(r\) og (\d+) aksjonær\(er\) fra fjorårets oppgave hos Skatteetaten\.$/,
+    replace:
+      "Fetched $1 share class(es) and $2 shareholder(s) from last year's return at Skatteetaten.",
+  },
+  {
+    pattern: /^Hentet fra Brønnøysund: (.+)$/,
+    replace: 'Fetched from Brønnøysund: $1',
   },
   {
     pattern: /^Aksjeklasse (.+)$/,
@@ -1106,7 +1305,8 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Renter (.+)$/,
-    replace: 'Interest $1',
+    replace: (_m, rest: string) =>
+      `Interest ${rest.replace(/ · Gebyr /g, ' · Fee ')}`,
   },
   {
     pattern: /^Gebyr (.+)$/,
@@ -1118,7 +1318,8 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Periode (.+)$/,
-    replace: 'Period $1',
+    replace: (_m, rest: string) =>
+      `Period ${rest.replace(/ · Renter /g, ' · Interest ').replace(/ · Gebyr /g, ' · Fee ')}`,
   },
 
   // --- /buskap/ & /private-uttak/ ---
@@ -1261,6 +1462,67 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Last ned dump for (\d{4}) \(ZIP\)$/,
     replace: 'Download dump for $1 (ZIP)',
+  },
+  // --- /aksjonaer/, /arsavslutning/, /buskap/, /private-uttak/, /skattemelding/ dynamic patterns ---
+  {
+    pattern: /^(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}) · (.+?) \(klasse (.+)\)$/,
+    replace: (_m, dt: string, ev: string, cls: string) =>
+      `${dt} · ${EXACT[ev] ?? ev} (class ${cls})`,
+  },
+  {
+    pattern:
+      /^Importerte (\d+) aksjeklasse\(r\) og (\d+) aksjonær\(er\) fra RF-1086 XML\.$/,
+    replace:
+      'Imported $1 share class(es) and $2 shareholder(s) from RF-1086 XML.',
+  },
+  {
+    pattern:
+      /^Regnskapsåret (\d{4}) er avsluttet(?: med bilag (.+?))?\. Det var selskapets siste regnskapsår; skattemeldingen sender du under Skattemelding\.$/,
+    replace: (_m, yr: string, vno?: string) =>
+      `Financial year ${yr} has been closed${vno ? ` with voucher ${vno}` : ''}. That was the company's final financial year; submit the tax return under Tax return.`,
+  },
+  {
+    pattern: /^(.+?): (.+?) 1\. januar, (.+?) 31\. desember$/,
+    replace: (_m, kind: string, open: string, close: string) =>
+      `${EXACT[kind] ?? kind}: ${open} on 1 January, ${close} on 31 December`,
+  },
+  {
+    pattern:
+      /^Dette erstatter den førte tellingen\. Bilaget reverseres, og dette føres per (.+)\.$/,
+    replace:
+      'This replaces the posted count. The voucher will be reversed and this will be posted as of $1.',
+  },
+  {
+    pattern: /^Dette føres som ett bilag per (.+) i journalen for telling\.$/,
+    replace: 'This will be posted as one voucher as of $1 in the count journal.',
+  },
+  {
+    pattern: /^(.+?), kode (\S+)$/,
+    replace: (_m, reason: string, code: string) =>
+      `${EXACT[reason] ?? reason}, code ${code}`,
+  },
+  {
+    pattern:
+      /^Dette erstatter de førte uttakene\. Bilaget reverseres, og dette føres (.+?) mot privatkontoen 2060\.$/,
+    replace:
+      'This replaces the posted withdrawals. The voucher will be reversed and this will be posted on $1 against private account 2060.',
+  },
+  {
+    pattern: /^Dette føres som ett bilag (.+?) mot privatkontoen 2060\.$/,
+    replace:
+      'This will be posted as one voucher on $1 against private account 2060.',
+  },
+  {
+    pattern: /^Fjorårsverdier importert\. (.+)$/,
+    replace: 'Prior-year values imported. $1',
+  },
+  {
+    pattern: /^Henter fjorårets skattemelding \((\d{4})\) fra Skatteetaten …$/,
+    replace: "Fetching last year's tax return ($1) from Skatteetaten …",
+  },
+  {
+    pattern: /^Hentet fjorårets verdier fra Skatteetaten\. (.+)$/,
+    replace: "Fetched prior-year values from Skatteetaten. $1",
   },
 ];
 
@@ -1457,15 +1719,94 @@ const EXACT: Record<string, string> = {
     'Altinn system user is approved for preparation. Signing itself requires ID-porten from a board member or managing director.',
   'Du er logget inn med ID-porten og kan både klargjøre og signere årsregnskapet direkte i Altinn.':
     'You are signed in with ID-porten and can both prepare and sign the annual accounts directly in Altinn.',
+  'Du kan sende og signere årsregnskapet direkte med ID-porten (innlogging skjer automatisk underveis), eller koble til Altinn-systembruker under Innstillinger for å klargjøre først.':
+    'You can submit and sign the annual accounts directly with ID-porten (sign-in happens automatically along the way), or connect an Altinn system user under Settings to prepare first.',
   'Logg inn med ID-porten for å sende og signere årsregnskapet, eller koble til Altinn-systembruker under Innstillinger for å klargjøre først.':
     'Sign in with ID-porten to submit and sign the annual accounts, or connect an Altinn system user under Settings to prepare first.',
   'Verken Altinn-systembruker eller ID-porten er tilgjengelig i denne installasjonen.':
     'Neither Altinn system user nor ID-porten is available in this installation.',
+  'Er du ikke logget inn med ID-porten ennå, går knappen innom ID-porten først og fullfører automatisk når du er tilbake.':
+    'If you are not signed in with ID-porten yet, the button takes you through ID-porten first and completes automatically once you return.',
+  'Henter status og kvittering fra Altinn …': 'Fetching status and receipt from Altinn …',
+  'Kvittering fra Altinn er mottatt og lagret.': 'Receipt from Altinn has been received and saved.',
+  'Kvitteringen er ikke klar i Altinn ennå. Bruk «Hent status og kvittering» igjen om litt.':
+    'The receipt is not ready in Altinn yet. Click "Fetch status and receipt" again in a moment.',
+  'Årsregnskapet er signert, sendt inn, og kvitteringen fra Altinn er lagret.':
+    'The annual accounts have been signed and submitted, and the receipt from Altinn has been saved.',
+  'Årsregnskapet er signert og sendt inn til Regnskapsregisteret. Kvitteringen hentes automatisk.':
+    'The annual accounts have been signed and submitted to Regnskapsregisteret. The receipt is being fetched automatically.',
+  'Du er logget inn med ID-porten, men årsregnskapet ble ikke sendt fordi tallene eller utkastet endret seg underveis. Kontroller opplysningene og prøv igjen.':
+    'You are signed in with ID-porten, but the annual accounts were not submitted because the figures or draft changed along the way. Please review the details and try again.',
+  'Du er logget inn med ID-porten, men innsendingen står ikke lenger klar for signering. Se over listen under.':
+    'You are signed in with ID-porten, but the submission is no longer ready for signing. Please review the list below.',
 
   // =========================================================================
   // /aksjonaer/: Shareholder register return (RF-1086)
   // =========================================================================
   'Aksjonærregisteroppgave (RF-1086)': 'Shareholder register return (RF-1086)',
+  'Frist 31. januar': 'Deadline 31 January',
+  'Nøkkeltall for aksjeeierboken': 'Key figures for the shareholder register',
+  Aksjer: 'Shares',
+  Aksjonærer: 'Shareholders',
+  'Ingen ennå': 'None yet',
+  '1 underskjema': '1 sub-form',
+  'Ikke ført ennå': 'Not posted yet',
+  'Stemmer med regnskapet': 'Matches the ledger',
+  'Avviker fra aksjekapital': 'Differs from share capital',
+  'Forslag fra styret i Brønnøysund:': 'Suggestions from the board in Brønnøysund:',
+  'Ingen aksjonærer registrert ennå. Velg et forslag over eller klikk «Legg til aksjonær».':
+    'No shareholders registered yet. Pick a suggestion above or click "Add shareholder".',
+  'Direkte innsending av aksjonærregisteroppgaven er ikke satt opp i denne installasjonen ennå. Du kan likevel laste ned ferdig validert RF-1086 XML under.':
+    'Direct submission of the shareholder register return is not configured in this installation yet. You can still download the validated RF-1086 XML below.',
+  'For å sende aksjonærregisteroppgaven direkte til Skatteetaten må selskapet ha en godkjent Altinn-systembruker.':
+    'To submit the shareholder register return directly to Skatteetaten, the company needs an approved Altinn system user.',
+  'Endre kontaktopplysninger': 'Edit contact details',
+  'Endre kontaktopplysninger til Skatteetaten': 'Edit contact details for Skatteetaten',
+  'Forhåndsvis eller last ned XML (RF-1086)': 'Preview or download XML (RF-1086)',
+  'Tidligere innsendinger': 'Previous submissions',
+  'Ingen hendelser': 'No events',
+  'Forhåndsutfyll utbytte': 'Pre-fill dividend',
+  'Vanlige hendelser': 'Common events',
+  'Utbytte / aksjonærlån': 'Dividend / shareholder loan',
+  'Kapitalendringer og omorganisering': 'Capital changes and restructuring',
+  'Kapitalforhøyelse – økt pålydende': 'Capital increase – increased par value',
+  'Kapitalnedsettelse / tilbakebetaling overkurs':
+    'Capital reduction / share premium repayment',
+  'Tilbakebetaling av innbetalt kapital': 'Repayment of paid-in capital',
+  'Skattefri utfisjonering – redusert pålydende': 'Tax-free demerger – reduced par value',
+  'Skattefri fisjon – overtakende selskap': 'Tax-free demerger – acquiring company',
+  'Skattefri fusjon – overtakende selskap': 'Tax-free merger – acquiring company',
+  'Skattefri fusjon / trekantfusjon – avgang': 'Tax-free merger / triangular merger – disposal',
+  'Sammenslåing, deling eller korrigering av aksjeklasse':
+    'Share class merge, split, or correction',
+  'Likvidasjon / partiell likvidasjon / sletting':
+    'Liquidation / partial liquidation / cancellation',
+  'Valgfrie felter (beskrivelse, overkurs, klokkeslett)':
+    'Optional fields (description, share premium, time of day)',
+  'Oppgi overdragende eller overtakende selskap slik Skatteetaten krever. Ved trekantfusjon eller trekantfisjon fyller du inn både overtakende selskaps org.nr. og overtakende morselskap under, og setter vederlagsaksjene kun på morselskapet.':
+    'Enter the transferring or acquiring company as required by Skatteetaten. For a triangular merger or demerger, enter both the acquiring company org. no. and the acquiring parent company below, and put consideration shares only on the parent company.',
+  'Vis kildeskatt': 'Show withholding tax',
+  'Fordel likt': 'Split evenly',
+  'Fordel etter eierandel': 'Split by ownership',
+  'Aksjeklasser og inngående kapital': 'Share classes and opening capital',
+  'Innbetalt aksjekapital, overkurs og ISIN (valgfritt)':
+    'Paid-in share capital, share premium, and ISIN (optional)',
+  'For et nystiftet selskap lar du inngående verdier stå på 0 og registrerer stiftelsen under Hendelser i året.':
+    'For a newly incorporated company, leave opening values at 0 and record the incorporation under Corporate events during the year.',
+  'Hent eller importer opplysninger': 'Fetch or import details',
+  'Koble til Altinn →': 'Connect Altinn →',
+  'Ingen aksjeklasse': 'No share class',
+  'Brønnøysund · Skatteetaten · XML/ZIP': 'Brønnøysund · Skatteetaten · XML/ZIP',
+  Innsendt: 'Submitted',
+  'Klar til innsending': 'Ready to submit',
+  'Mangler opplysninger': 'Missing details',
+  'Trenger Altinn': 'Needs Altinn',
+  'Henter opplysninger fra Brønnøysund …': 'Fetching details from Brønnøysund …',
+  'Hentet fra Brønnøysund og opprettet 01 Ordinære aksjer.':
+    'Fetched from Brønnøysund and created 01 Ordinary shares.',
+  'Opprettet 01 Ordinære aksjer fra Brønnøysund.':
+    'Created 01 Ordinary shares from Brønnøysund.',
+  'Slår opp i Brønnøysund …': 'Looking up in Brønnøysund …',
   'Aksjeeierbok og aksjonærregisteroppgave (RF-1086) til Skatteetaten. Frist 31. januar.':
     'Shareholder register and return (RF-1086) to Skatteetaten. Deadline 31 January.',
   'Aksjeeierbok PDF': 'Shareholder register PDF',
@@ -1598,8 +1939,8 @@ const EXACT: Record<string, string> = {
     'Fix the errors shown at the top of the page. Once resolved, the shareholder register return can be submitted.',
   'Direkte innsending av aksjonærregisteroppgaven er ikke satt opp i denne installasjonen ennå. Du kan likevel laste ned ferdig validert RF-1086 XML over.':
     'Direct submission of the shareholder register return is not configured in this installation yet. You can still download the validated RF-1086 XML above.',
-  'For å sende aksjonærregisteroppgaven direkte til Skatteetaten må selskapet ha en godkjent Altinn-systembruker.':
-    'To submit the shareholder register return directly to Skatteetaten, the company needs an approved Altinn system user.',
+  'For å sende aksjonærregisteroppgaven direkte til Skatteetaten må selskapet ha en godkjent Altinn-systembruker. Godkjenningen i Altinn bekrefter samtidig selskapet, og under «Avansert» kan du begrense tilgangen til kun RF-1086.':
+    'To submit the shareholder register return directly to Skatteetaten, the company needs an approved Altinn system user. Approving it in Altinn also verifies the company, and under "Advanced" you can limit access to RF-1086 only.',
   'Sett opp Altinn-systembruker →': 'Set up Altinn system user →',
   'Aksjeklasse som skal sendes': 'Share class to submit',
   'Kontakt-e-post til Skatteetaten': 'Contact email for Skatteetaten',
@@ -2009,11 +2350,47 @@ const EXACT: Record<string, string> = {
     'This company submits two VAT returns. Each expense goes in full to the return its account belongs to; Myntos does not split shared expenses automatically.',
   Angre: 'Undo',
   'Sendt fra et annet program?': 'Submitted from another program?',
+  'Har du allerede levert mva-melding utenfor Myntos?':
+    'Already submitted a VAT return outside Myntos?',
+  'Åpne terminen med «Se meldingen» for å merke den som sendt og lukke mva-kontoene, eller hent tidligere meldinger fra Altinn.':
+    'Open the period with "View return" to mark it as filed and close the VAT accounts, or import previous returns from Altinn.',
+  'Åpne terminen med «Se meldingen» for å merke den som sendt og lukke mva-kontoene, merk alle avsluttede terminer i året på en gang, eller hent tidligere meldinger fra Altinn.':
+    'Open a period with "View return" to mark it as filed and close the VAT accounts, mark all ended periods for the year at once, or import previous returns from Altinn.',
+  'Merk alle avsluttede terminer': 'Mark all ended periods',
+  'Merk hele året som sendt fra annet program': 'Mark the entire year as filed from another program',
+  'Om merker for tidligere år og annet program': 'About badges for previous years and other programs',
+  'Påvirker ikke regnskapet:': 'Does not affect your accounts:',
+  'Merker på denne siden for terminer som er sendt fra et annet program er kun til oversikt. De endrer ikke bokførte bilag, avsluttede regnskapsår eller saldoen i inneværende år.':
+    'Badges on this page for periods filed from another program are informational only. They do not change posted vouchers, closed financial years, or balances in the current year.',
+  'Hvorfor bare noen terminer viser «Betalt»:': 'Why only some periods show "Paid":',
+  'Myntos kjenner igjen betalingen automatisk bare når det finnes et enkelt betalingsbilag på konto 2740 etter terminslutt som matcher beløpet på øret. Hvis det forrige programmet delte opp betalingen, slo sammen flere terminer, rundet av annerledes eller førte den på en annen konto, vises ikke merket selv om mva er betalt.':
+    'Myntos automatically recognises a payment only when there is a single payment voucher on account 2740 after the period ends that matches the amount to the exact øre. If your previous program split a payment, combined multiple periods, rounded differently, or posted it to another account, the badge will not appear even though VAT is paid.',
+  'Hvorfor «Historisk avvik» eller «Avvik mot Myntos» kan vises:':
+    'Why "Historical difference" or "Discrepancy vs. Myntos" may appear:',
+  'Merket sammenligner det som ble rapportert fra det forrige programmet mot mva-kodede bilag som er importert for terminen. Det skyldes ikke manglende betaling, men typisk manuelle årsoppgjørsposteringer rett på 2700 eller 2710 uten mva-kode, eller bilag ført etter at meldingen ble levert.':
+    'This badge compares what was reported from the previous program against the VAT-coded vouchers imported for the period. It is not caused by missing payments, but typically by manual year-end adjustments posted directly to 2700 or 2710 without a VAT code, or vouchers dated after the return was filed.',
+  'Historisk avvik': 'Historical difference',
+  'Hent fra Altinn eller XML': 'Import from Altinn or XML',
   'Ble terminen sendt fra programmet du brukte før, merk den her. Da regnes den ikke som forsinket, og Myntos sender ikke en ny melding som ville erstattet den.':
     'If this period was filed from your previous accounting software, mark it here. It will not be flagged as overdue, and Myntos will not submit a new return that would replace it.',
+  'Ble terminen sendt fra et annet program eller direkte hos Skatteetaten, merk den her. Da regnes den ikke som forsinket, og Myntos sender ikke en ny melding som ville erstattet den.':
+    'If this period was filed from another program or directly with Skatteetaten, mark it here. It will not be flagged as overdue, and Myntos will not submit a new return that would replace it.',
   'Sendt dato': 'Submission date',
   'Det det andre programmet sendte: positivt å betale, negativt til gode.':
     'Amount filed by the other program: positive if payable, negative if refundable.',
+  'Det som ble levert: positivt å betale, negativt til gode.':
+    'Amount filed: positive if payable, negative if refundable.',
+  'Bokfør også mva-oppgjøret i regnskapet': 'Also post the VAT settlement to the ledger',
+  'Lukker mva-kontoene for terminen mot oppgjørskontoen, slik at betalingen til Skatteetaten stemmer. La stå avkrysset hvis du har ført bilagene for terminen i Myntos.':
+    'Closes the period VAT accounts against the VAT settlement account so your payment to Skatteetaten matches. Leave checked if you recorded the period vouchers in Myntos.',
+  'Bokfør også mva-oppgjøret i regnskapet for nye terminer (lukker mva-kontoene)':
+    'Also post the VAT settlement to the ledger for newly marked periods (closes VAT accounts)',
+  'Bokfør også mva-oppgjøret i regnskapet (lukker mva-kontoene for terminen)':
+    'Also post the VAT settlement to the ledger (closes the period VAT accounts)',
+  'Mva-oppgjøret for terminen er bokført i regnskapet.':
+    'The VAT settlement for this period has been posted to the ledger.',
+  'Koblet til importert mva-oppgjør fra tidligere program.':
+    'Linked to the imported VAT settlement from your previous program.',
   'Merk som sendt fra et annet program': 'Mark as filed from another program',
   'Regnskapet for terminen er endret etter at meldingen ble sendt. Tallene under er slik de er nå. Send en ny melding for terminen, så erstatter den den forrige.':
     'The books for this period have changed since the return was submitted. The figures below reflect the current ledger. Submit a new return for the period to replace the previous one.',
@@ -2028,11 +2405,36 @@ const EXACT: Record<string, string> = {
   'Merknad til Skatteetaten': 'Note to Skatteetaten',
   'Bare hvis et tall trenger en forklaring. Kontrollen sier fra når den vil ha en.':
     'Only if a figure requires explanation. Validation will let you know when one is expected.',
+  'Kontroller og send mva-meldingen': 'Validate and submit VAT return',
+  'Kun kontroller hos Skatteetaten': 'Validate only with Skatteetaten',
   'Kontroller hos Skatteetaten': 'Validate with Skatteetaten',
+  'Myntos kontrollerer meldingen hos Skatteetaten først. Uten avvik sendes den inn med en gang. Ved merknader eller feil stoppes innsendingen slik at du kan se over svaret først.':
+    'Myntos validates the return with Skatteetaten first. If there are no discrepancies, it is submitted immediately. If there are warnings or errors, submission pauses so you can review the response first.',
   'Kontrollen sender ingenting inn. Du ser svaret før du bestemmer deg.':
     'Validation does not submit anything. You see the response before deciding.',
+  'Du logger inn med ID-porten først, og handlingen fortsetter automatisk når du er tilbake.':
+    'You will sign in with ID-porten first, and the action will continue automatically once you return.',
   'Du logger inn med ID-porten først, og kontrollen fortsetter når du er tilbake.':
     'You will sign in with ID-porten first, and validation will continue once you return.',
+  'Henter kvittering og betalingsinformasjon fra Skatteetaten …':
+    'Fetching receipt and payment details from Skatteetaten …',
+  'Kvittering og betalingsinformasjon fra Skatteetaten er lagret.':
+    'Receipt and payment details from Skatteetaten have been saved.',
+  'Kvitteringen er ikke klar hos Skatteetaten ennå. Bruk «Hent kvittering» igjen om litt.':
+    'The receipt is not ready at Skatteetaten yet. Click "Fetch receipt" again in a moment.',
+  'Kvitteringen er ikke klar hos Skatteetaten ennå. Prøv igjen om litt.':
+    'The receipt is not ready at Skatteetaten yet. Please try again in a moment.',
+  'Kontrollerer og sender mva-meldingen til Skatteetaten …':
+    'Validating and submitting VAT return to Skatteetaten …',
+  'Meldingen er kontrollert uten avvik, sendt inn, og kvitteringen er lagret.':
+    'The return passed validation with no discrepancies, was submitted, and the receipt has been saved.',
+  'Meldingen er sendt. Kvitteringen hentes automatisk.':
+    'The return has been submitted. The receipt is being fetched automatically.',
+  'Kontroll og innsending feilet.': 'Validation and submission failed.',
+  'Kryss av for bekreftelsen over før du kontrollerer og sender mva-meldingen.':
+    'Tick the confirmation box above before validating and submitting the VAT return.',
+  'Du er logget inn, men meldingen ble ikke sendt: tallene eller statusen for terminen har endret seg. Se over terminen.':
+    'You are signed in, but the return was not submitted because the figures or status for the period changed. Please review the period.',
   'Send inn': 'Submit',
   'Meldinger for terminen': 'Submissions for this period',
 
@@ -2489,6 +2891,25 @@ const EXACT: Record<string, string> = {
   'Åpne skattemeldingen på skatteetaten.no':
     'Open the tax return on skatteetaten.no',
   'Skattemeldinger for året': 'Tax returns for the year',
+  'Altinn-systembruker': 'Altinn system user',
+  'Kontroll og henting av fjoråret går automatisk via godkjent systembruker. Selve innsendingen krever fortsatt ID-porten.':
+    'Validation and prior-year lookup run automatically via the approved system user. Final submission still requires ID-porten.',
+  'Du logger inn med ID-porten først, og kontrollen fortsetter automatisk når du er tilbake.':
+    'You will sign in with ID-porten first, and validation will continue automatically once you return.',
+  'Kontrollerer skattemeldingen hos Skatteetaten via systembruker …':
+    'Validating the tax return with Skatteetaten via system user …',
+  'Du logger inn med ID-porten når du trykker «Send inn skattemeldingen», og innsendingen fullføres automatisk når du er tilbake.':
+    'You will sign in with ID-porten when you click "Submit tax return", and submission will complete automatically once you return.',
+  'Henter svar fra Skatteetaten …': 'Fetching response from Skatteetaten …',
+  'Skattemeldingen er sendt. Svaret fra Skatteetaten hentes automatisk.':
+    'The tax return has been submitted. The response from Skatteetaten is being fetched automatically.',
+  'Skattemeldingen venter nå på at revisoren bekrefter den i Skatteetatens løsning.':
+    'The tax return is now waiting for the auditor to confirm it in Skatteetaten’s portal.',
+  'Status for skattemeldingen er oppdatert.': 'Tax return status has been updated.',
+  'Skatteetaten har ikke svart ennå. Bruk «Hent svar fra Skatteetaten» igjen om litt.':
+    'Skatteetaten has not responded yet. Click "Fetch response from Skatteetaten" again in a moment.',
+  'Du er logget inn, men skattemeldingen ble ikke sendt: den står ikke lenger klar. Kontroller året på nytt.':
+    'You are signed in, but the tax return was not submitted because it is no longer ready. Please validate the year again.',
 
   // Dynamic strings for /skattemelding/
   'Ber Skatteetaten gjøre klar skattemeldingen og sender den til kontroll. Det kan ta et halvt minutt …':
@@ -2631,11 +3052,23 @@ const EXACT: Record<string, string> = {
     '84: 15% – Import of foodstuffs, non-deductible',
   '85: 0 % – Innførsel uten mva-beregning':
     '85: 0% – Import without VAT calculation',
-  'Importer fra Tolletaten (XML eller CSV)':
-    'Import from Tolletaten (XML or CSV)',
-  'Last opp deklarasjonsoversikt i XML fra Altinn/Tolletaten eller CSV med semikolon eller komma. Forhåndsvis først for å kontrollere kodene.':
-    'Upload a customs declaration summary in XML from Altinn/Tolletaten or CSV separated by semicolons or commas. Preview first to verify the codes.',
-  'Tolletaten XML- eller CSV-fil': 'Tolletaten XML or CSV file',
+  'Hent deklarasjonsoversikt fra Altinn (Tolletaten)':
+    'Fetch declaration summary from Altinn (Norwegian Customs)',
+  'Hent månedlige deklarasjonsoversikter (TVINN) direkte fra Tolletaten via Altinn. Importerte deklarasjoner lagres som registrerte og bokføres først når du trykker «Bokfør innførselsmva».':
+    'Fetch monthly declaration summaries (TVINN) directly from Norwegian Customs via Altinn. Imported declarations are saved as registered and are only posted when you click "Post import VAT".',
+  'Sett opp Altinn-tilkobling': 'Set up Altinn connection',
+  'Gå til Innstillinger for selskapet': 'Go to Company settings',
+  'Du har lesetilgang. Rollen din kan ikke hente eller importere tolldeklarasjoner.':
+    'You have read-only access. Your role cannot fetch or import customs declarations.',
+  'Overstyr årsvalget med et bestemt tidsrom (maks 366 dager per henting). La feltene stå tomme for å hente hele valgt år.':
+    'Override the year selection with a specific date range (max 366 days per fetch). Leave the fields blank to fetch the entire selected year.',
+  'Forhåndsvis fra Altinn': 'Preview from Altinn',
+  'Hent og importer fra Altinn': 'Fetch and import from Altinn',
+  'Importer fra Tolletaten (XML, CSV eller ZIP)':
+    'Import from Tolletaten (XML, CSV, or ZIP)',
+  'Last opp deklarasjonsoversikt i XML, CSV (semikolon eller komma) eller ZIP fra Altinn og Tolletaten. Utførselsdeklarasjoner hoppes over automatisk. Forhåndsvis først for å kontrollere kodene.':
+    'Upload a declaration summary in XML, CSV (semicolon or comma), or ZIP from Altinn and Norwegian Customs. Export declarations are skipped automatically. Preview first to verify the codes.',
+  'Tolletaten XML-, CSV- eller ZIP-fil': 'Tolletaten XML, CSV, or ZIP file',
   'Standard mva-kode': 'Default VAT code',
   'Forhåndsvis fil': 'Preview file',
   'Importer deklarasjoner': 'Import declarations',
@@ -2775,7 +3208,82 @@ const EXACT: Record<string, string> = {
     'Could not register the customs declaration.',
   'Mengde registrert på bilaget.': 'Quantity recorded on the voucher.',
   'Oppgi et gyldig bruttobeløp i NOK.': 'Enter a valid gross amount in NOK.',
-  'Velg en XML- eller CSV-fil først.': 'Select an XML or CSV file first.',
+  'Velg en XML-, CSV- eller ZIP-fil først.': 'Select an XML, CSV, or ZIP file first.',
+  Klar: 'Ready',
+  'Mangler tilkobling': 'Not connected',
+  'Ikke konfigurert': 'Not configured',
+  Importert: 'Imported',
+  'Klar for import': 'Ready to import',
+  Duplikat: 'Duplicate',
+  'Utførsel (hoppet over)': 'Export (skipped)',
+  Deklarasjonsoversikt: 'Declaration summary',
+  'Kontrollerte meldinger fra Altinn': 'Checked messages from Altinn',
+  'Forhåndsvisning av deklarasjoner': 'Preview of declarations',
+  'Resultat per deklarasjon': 'Result per declaration',
+  'Henter fra Altinn …': 'Fetching from Altinn …',
+  'Importerer fra Altinn …': 'Importing from Altinn …',
+  'Forhåndsviser …': 'Previewing …',
+  'Importerer …': 'Importing …',
+  'Fra-dato kan ikke være etter til-dato.': 'From date cannot be after to date.',
+  'Kunne ikke sjekke Altinn-status for Tolletaten.':
+    'Could not check Altinn status for Norwegian Customs.',
+  'Kunne ikke hente tolldeklarasjoner fra Altinn.':
+    'Could not fetch customs declarations from Altinn.',
+  'Henting fra Altinn og Tolletaten krever et 9-sifret organisasjonsnummer på selskapet.':
+    'Fetching from Altinn and Norwegian Customs requires a 9-digit organisation number on the company.',
+  'Altinn-tilkobling for Tolletaten er ikke satt opp i denne installasjonen.':
+    'Altinn connection for Norwegian Customs is not configured in this installation.',
+  'Klar for henting av deklarasjonsoversikt fra Tolletaten via Altinn.':
+    'Ready to fetch declaration summaries from Norwegian Customs via Altinn.',
+  'Selskapets Altinn-systembruker mangler tilgang til Tolletatens deklarasjonsoversikt (deklarasjonsoversikt-altinn3). Oppdater systembrukeren under Innstillinger for selskapet.':
+    "The company's Altinn system user lacks access to Norwegian Customs' declaration summary (deklarasjonsoversikt-altinn3). Update the system user under Company settings.",
+  'Selskapet må ha en godkjent Altinn-systembruker med tilgang til Tolletaten for å hente tolldeklarasjoner. Sett opp systembrukeren under Innstillinger for selskapet.':
+    'The company needs an approved Altinn system user with access to Norwegian Customs to fetch customs declarations. Set up the system user under Company settings.',
+  'Fant ingen deklarasjonsoversikter fra Tolletaten i Altinn for valgt tidsrom.':
+    'No declaration summaries from Norwegian Customs were found in Altinn for the selected period.',
+  'Alle tolldeklarasjoner fra Altinn i tidsrommet er allerede registrert eller hoppet over.':
+    'All customs declarations from Altinn in this period are already registered or skipped.',
+  'Fant ingen importdeklarasjoner klare for import i de kontrollerte Altinn-meldingene.':
+    'No import declarations ready to import were found in the checked Altinn messages.',
+  'Ingen nye tolldeklarasjoner ble importert. Alle i tidsrommet var allerede registrert eller hoppet over.':
+    'No new customs declarations were imported. All declarations in this period were already registered or skipped.',
+  'Fant ingen importdeklarasjoner å importere i de kontrollerte Altinn-meldingene.':
+    'No import declarations to import were found in the checked Altinn messages.',
+  'Meldingen tilhører en annen ressurs eller et annet organisasjonsnummer og ble hoppet over.':
+    'This message belongs to a different resource or organisation number and was skipped.',
+  'Meldingen har ingen vedlegg.': 'This message has no attachments.',
+  'Vedleggene er kryptert og kan ikke leses automatisk.':
+    'The attachments are encrypted and cannot be read automatically.',
+  'Meldingen inneholder bare PDF-vedlegg uten maskinlesbar XML- eller CSV-fil. Last opp filen manuelt eller åpne den i Altinn.':
+    'This message only contains PDF attachments without a machine-readable XML or CSV file. Upload the file manually or open it in Altinn.',
+  'Meldingen har ingen maskinlesbare XML-, CSV- eller ZIP-vedlegg.':
+    'This message has no machine-readable XML, CSV, or ZIP attachments.',
+  'vedlegget fra Altinn er tomt': 'The attachment from Altinn is empty.',
+  'Vedlegget fra Altinn er for stort (maks 10 MB).':
+    'The attachment from Altinn is too large (max 10 MB).',
+  'utførsel/eksport, ikke innførselsmva': 'Export declaration, not import VAT',
+  'deklarasjonsnummeret finnes allerede': 'Declaration number already exists',
+  'klar for import': 'Ready to import',
+  registrert: 'Registered',
+  'deklarasjonen gjelder et annet organisasjonsnummer':
+    'Declaration belongs to another organisation number',
+  'mangler deklarasjonsnummer': 'Missing declaration number',
+  'tolldeklarasjonsfilen gjelder et annet organisasjonsnummer enn dette selskapet':
+    'The customs declaration file belongs to a different organisation number than this company',
+  'fant ingen <Deklarasjon>- eller <Declaration>-elementer i XML-filen':
+    'No <Deklarasjon> or <Declaration> elements found in the XML file',
+  'CSV-filen er tom eller mangler gyldig overskriftsrad':
+    'The CSV file is empty or missing a valid header row',
+  'ZIP-filen inneholder ugyldig filsti': 'The ZIP archive contains an invalid file path',
+  'ZIP-filen er skadet eller ugyldig': 'The ZIP archive is corrupted or invalid',
+  'Passordbeskyttede ZIP-filer støttes ikke': 'Password-protected ZIP files are not supported',
+  'Nøstede ZIP-arkiver støttes ikke': 'Nested ZIP archives are not supported',
+  'En fil i ZIP-arkivet er for stor (maks 10 MB)':
+    'A file inside the ZIP archive is too large (max 10 MB)',
+  'ZIP-arkivet er for stort utpakket (maks 20 MB)':
+    'The extracted ZIP archive is too large (max 20 MB)',
+  'ZIP-filen inneholder ingen XML- eller CSV-filer':
+    'The ZIP archive does not contain any XML or CSV files',
   '(mangler nr)': '(missing no.)',
   'Beskrivelse av trekk': 'Deduction description',
   'Brutto totalt': 'Gross total',
@@ -2945,8 +3453,6 @@ const EXACT: Record<string, string> = {
   'Antall aksjer (for utbyttet)': 'Number of shares (for the dividend)',
   'Overkurs (kr, valgfri)': 'Share premium (NOK, optional)',
   'Oppdatert fra Brønnøysund.': 'Updated from Brønnøysund.',
-  'Opprettet 01 Ordinære aksjer fra Brønnøysund.':
-    'Created 01 Ordinary shares from Brønnøysund.',
   'Skattefri fusjon (tilgang / overtakende)': 'Tax-free merger (acquisition / acquiring)',
   'Skattefri fisjon (tilgang / overtakende)': 'Tax-free demerger (acquisition / acquiring)',
   'Skattefri fisjon med sletting (avgang)': 'Tax-free demerger with cancellation (disposal)',
@@ -2958,6 +3464,52 @@ const EXACT: Record<string, string> = {
     'Appears to have been filed from another program',
   '(trekkes fra)': '(deducted)',
   'Passert for 1 dag siden': 'Passed 1 day ago',
+  'Betal MVA i banken (PSD2)': 'Pay VAT via bank (PSD2)',
+  'Betal krav i banken (PSD2)': 'Pay claim via bank (PSD2)',
+  'Hent fra tidligere program': 'Import from previous program',
+  'Har du allerede levert skattemeldingen for dette året i et annet program, trenger du ikke å levere den på nytt her.':
+    'If you have already filed the tax return for this year in another program, you do not need to file it again here.',
+  'Når skatteoppgjøret kommer kan du bokføre det under':
+    'When the tax assessment arrives, you can post it under',
+  'eller føre betaling av skatt under': 'or record the tax payment under',
+  'Overtakende selskaps org.nr. (9 siffer)':
+    'Acquiring company org. no. (9 digits)',
+  'Overdragende selskaps org.nr. (9 siffer)':
+    'Transferring company org. no. (9 digits)',
+  'Motparts FNR (kontinuitet)': 'Counterparty national ID (continuity)',
+  '11 siffer (GK/OK/ES)': '11 digits (GK/OK/ES)',
+  'Motparts org.nr. (kontinuitet)': 'Counterparty org. no. (continuity)',
+  '9 siffer (GK/OK)': '9 digits (GK/OK)',
+  'Kildeskatt (%)': 'Withholding tax (%)',
+  'Kildeskatt land (ISO-2)': 'Withholding tax country (ISO-2)',
+  'Klarte ikke å lagre aksjeklassen.': 'Could not save the share class.',
+  'Velg minst en RF-1086 XML- eller ZIP-fil først.':
+    'Choose at least one RF-1086 XML or ZIP file first.',
+  'Importerer RF-1086 fra XML …': 'Importing RF-1086 from XML …',
+  'Klarte ikke å importere RF-1086 XML.': 'Could not import RF-1086 XML.',
+  Telling: 'Count',
+  Ulest: 'Unread',
+  'Velg minst en XML- eller ZIP-fil først.':
+    'Choose at least one XML or ZIP file first.',
+  'Importerer fjorårets skattemelding og næringsspesifikasjon …':
+    "Importing last year's tax return and business statement …",
+  'Fjorårsverdier importert.': 'Prior-year values imported.',
+  'Klarte ikke å importere fjorårets skattemelding.':
+    "Could not import last year's tax return.",
+  'Hentet fjorårets verdier fra Skatteetaten.':
+    'Fetched prior-year values from Skatteetaten.',
+  'Klarte ikke å hente fjorårets skattemelding fra Skatteetaten.':
+    "Could not fetch last year's tax return from Skatteetaten.",
+  'Ugyldig beløp for fremførbart underskudd (bruk f.eks. 42500,00).':
+    'Invalid amount for tax loss carryforward (e.g. 42500.00).',
+  'Ugyldig beløp for inngående egenkapital.':
+    'Invalid amount for opening equity.',
+  'Ugyldig beløp i en midlertidig forskjell. Bruk tall med inntil 2 desimaler.':
+    'Invalid amount in a temporary difference. Use numbers with up to 2 decimals.',
+  'Lagrer fjorårsverdier …': 'Saving prior-year values …',
+  'Fjorårsverdier og midlertidige forskjeller er lagret.':
+    'Prior-year values and temporary differences have been saved.',
+  'Klarte ikke å lagre fjorårsverdier.': 'Could not save prior-year values.',
 };
 
 const bundle: TranslationBundle = {

@@ -50,7 +50,8 @@ to the customer yourself.
 
 ## Steps
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`) and switch to
+   the «Fakturaer» tab.
 2. In the list «Utstedte fakturaer og utkast», find the overdue invoice and
    press **«Purring»** on its row (or click the invoice to open its detail card
    and press **«Purring / inkassovarsel»**). On a paid or written-off invoice,

@@ -136,7 +136,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         <div><span class="muted-sm">Navn</span><div><strong data-no-translate>${escapeHtml(profile.full_name)}</strong></div></div>
         <div><span class="muted-sm">Fødselsnummer (maskert)</span><div class="num">${escapeHtml(profile.fnr_masked)}</div></div>
         <div><span class="muted-sm">Kontonummer</span><div class="num">${escapeHtml(profile.bank_account ?? 'Ikke registrert')}</div></div>
-        <div><span class="muted-sm">Skattekort (${profile.skattekort_year ?? '–'})</span><div><strong>${escapeHtml(skattLabel)}</strong>${extraTaxNote}</div></div>
+        <div><span class="muted-sm">Skattekort (${escapeHtml(String(profile.skattekort_year ?? '–'))})</span><div><strong>${escapeHtml(skattLabel)}</strong>${extraTaxNote}</div></div>
       `;
 
       const sBtns = $('sammenstilling-btns');

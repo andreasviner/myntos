@@ -223,6 +223,20 @@ for (const page of pages) {
       fail(where, `links to ${href}, but ${path} has no id="${fragment}"`);
     }
   }
+
+  // Signed-in app menus live inside `<template data-auth-inn-template>` on
+  // public pages so search crawlers never burn crawl budget on ~65 noindex
+  // login-redirecting app routes from every page in the sitemap.
+  const visibleHeader = visible.match(/<header\b[\s\S]*?<\/header>/)?.[0] ?? '';
+  for (const match of visibleHeader.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)) {
+    const href = decode(match[1]);
+    if (!href.startsWith('/') || href.startsWith('//')) continue;
+    const path = href.split('#')[0].split('?')[0];
+    const target = byPath.get(path);
+    if (target !== undefined && !target.indexable) {
+      fail(where, `public <header> links to noindex app page ${href} outside <template>`);
+    }
+  }
 }
 
 // --- The front page ---------------------------------------------------------
@@ -283,6 +297,25 @@ for (const llmsFile of ['llms.txt', 'llms-full.txt']) {
     fail(llmsFile, 'missing from build output');
   } else if (readFileSync(fullPath, 'utf8').trim().length < 500) {
     fail(llmsFile, 'unexpectedly short in build output');
+  }
+}
+
+// --- Built CSS --------------------------------------------------------------
+
+// Astro only rewrites `:global(...)` inside scoped `<style>` blocks; inside
+// `<style is:global>` it passes through verbatim into `_astro/*.css`, where
+// browsers drop the rule and LightningCSS emits a warning.
+const cssFiles = files.filter((file) => {
+  const rel = relative(DIST, file).split(sep).join('/');
+  return rel.startsWith('_astro/') && rel.endsWith('.css');
+});
+if (cssFiles.length === 0) {
+  fail('_astro', 'no built CSS bundles found in dist/client/_astro/');
+}
+for (const file of cssFiles) {
+  const rel = relative(DIST, file).split(sep).join('/');
+  if (readFileSync(file, 'utf8').includes(':global(')) {
+    fail(rel, 'contains literal ":global(" selector (invalid inside <style is:global>)');
   }
 }
 

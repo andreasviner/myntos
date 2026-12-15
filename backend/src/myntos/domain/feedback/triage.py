@@ -72,6 +72,11 @@ def _show(item: Feedback) -> str:
         f"Page:     {page or '-'}",
         f"Contact:  {contact_email or '-'}",
         f"Received: {as_utc(item.created_at).isoformat(timespec='minutes')}",
+        *(
+            [f"Resolved: {as_utc(item.resolved_at).isoformat(timespec='minutes')}"]
+            if item.resolved_at
+            else []
+        ),
         f"Status:   {item.status.value}",
         "",
         # Shown as data. Somebody wrote this to be read by whoever reads it,

@@ -2,6 +2,7 @@
  * Pure formatting and reconciliation display helpers for A-melding (`/amelding/`).
  */
 
+import type { AmeldingSubmission } from './api';
 import {
   BANK_KID_WARNING,
   FORSKUDDSTREKK_2026_INFO,
@@ -32,10 +33,19 @@ export function formatA07Period(
 
 export type AmeldingTone = 'neutral' | 'positive' | 'warning' | 'negative';
 
-export function ameldingStatusMeta(status: string): { label: string; tone: AmeldingTone } {
+export function ameldingStatusMeta(
+  status: string,
+  filedElsewhereSource?: string | null,
+): { label: string; tone: AmeldingTone } {
   switch (status) {
     case 'godkjent':
       return { label: 'Godkjent (A03)', tone: 'positive' };
+    case 'annet_program':
+      return filedElsewhereSource === 'a07'
+        ? { label: 'Bekreftet i A07', tone: 'positive' }
+        : { label: 'Sendt fra et annet program', tone: 'positive' };
+    case 'opphevet':
+      return { label: 'Merking angret', tone: 'neutral' };
     case 'sendt':
       return { label: 'Sendt (venter på A03)', tone: 'warning' };
     case 'avvist':
@@ -46,6 +56,22 @@ export function ameldingStatusMeta(status: string): { label: string; tone: Ameld
     default:
       return { label: 'Utkast', tone: 'neutral' };
   }
+}
+
+/**
+ * Default ISO submission date for a past A-melding marked as filed elsewhere:
+ * the 5th of the following month, clamped to ``todayIso`` so the field never
+ * pre-fills a future date.
+ */
+export function defaultElsewhereFiledDate(
+  year: number,
+  month: number,
+  todayIso: string,
+): string {
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const candidate = `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}-05`;
+  return candidate > todayIso ? todayIso : candidate;
 }
 
 export function reconciliationSourceLabel(source: string): string {
@@ -92,4 +118,62 @@ export function incomeDescriptionLabel(code: string): string {
 export function incomeFordelLabel(fordel: string | undefined): string {
   if (fordel === 'utgiftsgodtgjoerelse') return 'Utgiftsgodtgjørelse';
   return 'Kontantytelse';
+}
+
+/** Parse `#2026-11` into a year and month for preselecting the A-melding period. */
+export function periodFromHash(hash: string): { year: number; month: number } | null {
+  const match = /^#(\d{4})-(\d{1,2})$/.exec(hash.trim());
+  if (match === null) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (year < 2020 || year > 2100 || month < 1 || month > 12) return null;
+  return { year, month };
+}
+
+/** Parse `?aar=2026` alongside `#sammenstilling` for the annual employee summary section. */
+export function sammenstillingYearFromLocation(search: string, hash: string): number | null {
+  if (hash.trim() !== '#sammenstilling') return null;
+  const raw = new URLSearchParams(search).get('aar');
+  if (raw === null || !/^\d{4}$/.test(raw)) return null;
+  const year = Number(raw);
+  return year >= 2020 && year <= 2100 ? year : null;
+}
+
+/**
+ * True once an A-melding A03 feedback poll has resolved (accepted, rejected,
+ * failed, or payment KID has arrived).
+ */
+export function isAmeldingA03Resolved(
+  sub: Pick<AmeldingSubmission, 'status' | 'forskuddstrekk_kid' | 'aga_kid'>,
+): boolean {
+  return (
+    sub.status === 'godkjent' ||
+    sub.status === 'avvist' ||
+    sub.status === 'feilet' ||
+    sub.forskuddstrekk_kid !== null ||
+    sub.aga_kid !== null
+  );
+}
+
+/**
+ * Returns the latest pending A-melding submission for the active period to
+ * auto-poll for A03 feedback, or null when polling should not start.
+ */
+export function ameldingA03ToAutoPoll<
+  T extends Pick<
+    AmeldingSubmission,
+    'id' | 'year' | 'month' | 'status' | 'forsendelses_id' | 'forskuddstrekk_kid' | 'aga_kid'
+  >,
+>(
+  submissions: readonly T[],
+  activeYear: number,
+  activeMonth: number,
+  systembrukerReady: boolean,
+  mayWrite: boolean,
+): T | null {
+  if (!mayWrite || !systembrukerReady) return null;
+  const latest = submissions.find((item) => item.year === activeYear && item.month === activeMonth);
+  if (latest === undefined || latest.status !== 'sendt' || !latest.forsendelses_id) return null;
+  if (isAmeldingA03Resolved(latest)) return null;
+  return latest;
 }

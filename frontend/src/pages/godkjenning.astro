@@ -67,10 +67,69 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     {/* Kortene bygges i skriptet; stilene står under :global(), forankret i
         listen som er i markupen (docs/frontend-conventions.md). */}
     <div class="liste" id="venter"></div>
+    <div class="list-pager" id="venter-pager" hidden>
+      <span class="muted" id="venter-pager-info"></span>
+      <button type="button" class="btn btn-ghost btn-small" id="venter-more-btn">Vis flere</button>
+    </div>
 
     <h2 id="avgjort-tittel" hidden>Avgjort</h2>
     <div class="liste" id="avgjort"></div>
+    <div class="list-pager" id="avgjort-pager" hidden>
+      <span class="muted" id="avgjort-pager-info"></span>
+      <button type="button" class="btn btn-ghost btn-small" id="avgjort-more-btn">Vis flere</button>
+    </div>
   </section>
+
+  {/* PSD2-bankdata viser alltid personvernadvarselen ved godkjenning, uavhengig
+      av «ikke vis igjen» når man inviterer en KI. Velger personen å tillate
+      fremover, vises i tillegg et eget bekreftelsessteg. */}
+  <dialog class="godkjenn-dialog" id="psd2-advarsel-dialog" aria-labelledby="psd2-dialog-tittel">
+    <div class="godkjenn-dialog-head">
+      <h3 id="psd2-dialog-tittel">Viktig om personvern for eksterne KI-modeller</h3>
+      <button type="button" class="godkjenn-dialog-lukk" id="psd2-dialog-lukk" aria-label="Lukk">
+        ×
+      </button>
+    </div>
+
+    <div id="psd2-steg-personvern">
+      <div class="psd2-advarsel-boks">
+        <p>
+          De fleste KI-selskaper lagrer og trener på data du deler med dem, noe som kan gjøre
+          opplysningene til offentlig kunnskap.
+        </p>
+        <p>
+          Våre egne innebygde KI-modeller lagrer eller trener aldri på dataene dine, men vi kan
+          ikke love det samme for eksterne modeller du inviterer selv. Bruk skjer på eget ansvar.
+        </p>
+      </div>
+      <div class="godkjenn-dialog-knapper">
+        <button type="button" class="btn btn-primary" data-psd2-avbryt>Greit, avbryt</button>
+        <button type="button" class="btn btn-soft" id="psd2-personvern-fortsett">Fortsett</button>
+      </div>
+    </div>
+
+    <div id="psd2-steg-fremover" hidden>
+      <div class="psd2-advarsel-boks">
+        <p class="psd2-nokkel-linje">
+          <span>Nøkkel:</span> <strong id="psd2-fremover-nokkel" data-no-translate></strong>
+        </p>
+        <p>
+          Dette vil gi KI-agenten direkte tilgang til bankhistorikken og PSD2-bankopplysningene
+          dine inntil du slår det av selv. Agenten kan da hente bankdetaljer automatisk uten ny
+          godkjenning.
+        </p>
+      </div>
+      <p class="card-hint">
+        Du kan når som helst slå av banktilgangen igjen under Innstillinger → Tilgang.
+      </p>
+      <div class="godkjenn-dialog-knapper">
+        <button type="button" class="btn btn-primary" data-psd2-avbryt>Greit, avbryt</button>
+        <button type="button" class="btn btn-soft" id="psd2-fremover-bekreft">
+          Ja, gi direkte banktilgang
+        </button>
+      </div>
+    </div>
+  </dialog>
 </BaseLayout>
 
 <script>
@@ -83,14 +142,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     governmentLoginStartUrl,
     listApprovals,
     type Approval,
+    type ApprovalState,
     type Company,
     type GovernmentLoginStatus,
   } from '../lib/api';
   import {
     approvalHeading,
     approvalStateLabel,
+    canAllowPsd2Future,
     consequence,
     filingPage,
+    isFinal,
     isWaiting,
     needsLogin,
     outcomeBanner,
@@ -101,7 +163,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies, showWaitingCount } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, fileSize, isoDate } from '../lib/format';
+  import { isEnglish, t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const PENDING_PAGE_LIMIT = 200;
+  const HISTORY_PAGE_LIMIT = 100;
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const outcomeBox = el<HTMLDivElement>('#utfall');
@@ -110,12 +176,140 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const outcomeLink = el<HTMLParagraphElement>('#utfall-lenke');
   const outcomeLinkAnchor = el<HTMLAnchorElement>('#utfall-side');
   const outcomeClose = el<HTMLButtonElement>('#utfall-lukk');
+  const venterPager = el<HTMLDivElement>('#venter-pager');
+  const venterPagerInfo = el<HTMLSpanElement>('#venter-pager-info');
+  const venterMoreBtn = el<HTMLButtonElement>('#venter-more-btn');
+  const avgjortPager = el<HTMLDivElement>('#avgjort-pager');
+  const avgjortPagerInfo = el<HTMLSpanElement>('#avgjort-pager-info');
+  const avgjortMoreBtn = el<HTMLButtonElement>('#avgjort-more-btn');
+  const psd2Dialog = el<HTMLDialogElement>('#psd2-advarsel-dialog');
+  const psd2DialogTitle = el<HTMLHeadingElement>('#psd2-dialog-tittel');
+  const psd2StepPrivacy = el<HTMLDivElement>('#psd2-steg-personvern');
+  const psd2StepFuture = el<HTMLDivElement>('#psd2-steg-fremover');
+  const psd2FutureKeyName = el<HTMLElement>('#psd2-fremover-nokkel');
+  const psd2PrivacyContinue = el<HTMLButtonElement>('#psd2-personvern-fortsett');
+  const psd2FutureConfirm = el<HTMLButtonElement>('#psd2-fremover-bekreft');
   let company: Company;
+  let waitingItems: Approval[] = [];
+  let waitingRawOffset = 0;
+  let waitingHasMore = false;
+  let decidedItems: Approval[] = [];
+  let historyRawOffset = 0;
+  let historyHasMore = false;
+  let pendingPsd2Action: {
+    approval: Approval;
+    allowFuture: boolean;
+    run: (allowPsd2Future: boolean) => void;
+  } | null = null;
   // Hentes bare når noe som venter går med ID-porten-innloggingen.
-  let government: Pick<GovernmentLoginStatus, 'available' | 'logged_in'> = {
+  let government: Pick<GovernmentLoginStatus, 'available' | 'logged_in' | 'purposes'> = {
     available: false,
     logged_in: false,
+    purposes: [],
   };
+
+  const PAGE_LABELS_EN: Readonly<Record<string, string>> = {
+    'Mva-justeringer': 'VAT adjustments',
+    Skattemelding: 'Tax return',
+    Aksjonærregisteroppgave: 'Shareholder register return',
+    Årsregnskap: 'Annual accounts',
+    'Inngående balanse': 'Opening balance',
+    'Manuelt bilag': 'Manual voucher',
+    Periodisering: 'Accruals',
+    'Lån og utbytte': 'Loans and dividends',
+    'Anlegg og avskrivning': 'Fixed assets and depreciation',
+    'Tidligere regnskapsprogram': 'Previous accounting program',
+    Årsavslutning: 'Year-end closing',
+    'Buskap og lager': 'Livestock and inventory',
+    'Private uttak': 'Private withdrawals',
+    Kontoplanen: 'Chart of accounts',
+    Avdelinger: 'Departments',
+    Betaling: 'Payment',
+    Faktura: 'Invoice',
+    'Kunder og leverandører': 'Customers and suppliers',
+    Bankintegrasjon: 'Bank integration',
+    Betalinger: 'Payments',
+    Likviditetsprognose: 'Cash flow forecast',
+    Bankavstemming: 'Bank reconciliation',
+    MVA: 'VAT',
+    Selskapet: 'Company settings',
+  };
+
+  function localizedPageLabel(nbLabel: string): string {
+    return isEnglish() ? (PAGE_LABELS_EN[nbLabel] ?? nbLabel) : nbLabel;
+  }
+
+  function localizedHeading(approval: Approval): string {
+    if (!isEnglish()) return approvalHeading(approval);
+    if (approval.kind === 'filing') {
+      return `"${approval.key_name}" asks you to ${approval.label}`;
+    }
+    return `"${approval.key_name}" wants to ${approval.label}`;
+  }
+
+  function localizedStateLabel(state: ApprovalState): string {
+    if (!isEnglish()) return approvalStateLabel(state);
+    switch (state) {
+      case 'pending':
+        return 'Awaiting approval';
+      case 'running':
+        return 'Running now';
+      case 'done':
+        return 'Completed';
+      case 'failed':
+        return 'Rejected by Myntos';
+      case 'declined':
+        return 'Declined';
+      case 'withdrawn':
+        return 'Withdrawn by agent';
+      case 'expired':
+        return 'Expired without response';
+      case 'key_stopped':
+        return 'Key stopped';
+    }
+  }
+
+  function localizedConsequence(approval: Approval): string | null {
+    if (!isEnglish()) return consequence(approval);
+    if (approval.kind !== 'request') return null;
+    if (approval.sends_out && approval.needs_id_porten) {
+      return 'When you approve, this is sent to the Norwegian Tax Administration using your own ID-porten login, just as if you pressed the button yourself.';
+    }
+    if (approval.sends_out) {
+      return 'When you approve, this is sent out of Myntos and cannot be recalled.';
+    }
+    if (approval.is_psd2) {
+      return 'When you approve, the key receives access to bank details from PSD2 (Open Banking) for this request.';
+    }
+    if (isFinal(approval)) {
+      return 'This cannot be undone once posted, only corrected with a new entry.';
+    }
+    return null;
+  }
+
+  function localizedOutcomeText(approval: Approval): string {
+    if (!isEnglish()) return outcomeText(approval);
+    if (approval.status === 'done') {
+      const failed = approval.attachments.filter((item) => item.status >= 300);
+      if (failed.length === 0) return 'Completed.';
+      const names = failed.map((item) => `"${item.filename}"`).join(', ');
+      return `Completed, but ${names} did not reach the voucher archive. Attach manually under Payment.`;
+    }
+    if (approval.status === 'failed') {
+      const result = approval.result;
+      const detail =
+        typeof result === 'object' &&
+        result !== null &&
+        typeof (result as { detail?: unknown }).detail === 'string'
+          ? (result as { detail: string }).detail
+          : null;
+      return detail === null ? 'Myntos rejected it.' : `Myntos rejected it: ${detail}`;
+    }
+    if (approval.status === 'running') {
+      return 'It was started, but we do not know whether it finished. Check the books before asking again.';
+    }
+    return localizedStateLabel(approval.status);
+  }
 
   function clearOutcome(): void {
     show(outcomeBox, false);
@@ -129,14 +323,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * Viser utfallet av en godkjenning over ventelisten slik at boksen blir
    * stående også etter at refresh() flytter kortet ned til Avgjort.
    */
-  function showOutcome(done: Approval): void {
-    const banner = outcomeBanner(done);
+  function showOutcome(done: Approval, options: { enabledPsd2Future?: boolean } = {}): void {
+    const banner = outcomeBanner(done, options);
     outcomeBox.dataset.tone = banner.tone;
-    outcomeTitle.textContent = banner.heading;
-    outcomeMessage.textContent = banner.message;
+    outcomeTitle.textContent = localizedHeading(done);
+    const baseMessage = localizedOutcomeText(done);
+    outcomeMessage.textContent =
+      options.enabledPsd2Future === true && done.status === 'done'
+        ? t(
+            banner.message,
+            `${baseMessage} Direct PSD2 bank access is now enabled for this key until you turn it off under Settings → Access.`,
+          )
+        : baseMessage;
     if (banner.link !== null) {
       outcomeLinkAnchor.href = banner.link.href;
-      outcomeLinkAnchor.textContent = banner.link.label;
+      if (options.enabledPsd2Future === true && done.status === 'done') {
+        outcomeLinkAnchor.textContent = t('Administrer tilgang', 'Manage access');
+      } else {
+        const page = pageFor(done.path);
+        outcomeLinkAnchor.textContent =
+          page !== null
+            ? t(`Se ${page.label}`, `View ${localizedPageLabel(page.label)}`)
+            : banner.link.label;
+      }
       show(outcomeLink, true);
     } else {
       outcomeLinkAnchor.textContent = '';
@@ -148,6 +357,57 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   outcomeClose.addEventListener('click', clearOutcome);
+
+  function openPsd2WarningDialog(
+    approval: Approval,
+    allowFuture: boolean,
+    run: (allowPsd2Future: boolean) => void,
+  ): void {
+    pendingPsd2Action = { approval, allowFuture, run };
+    psd2DialogTitle.textContent = t(
+      'Viktig om personvern for eksterne KI-modeller',
+      'Important about privacy for external AI models',
+    );
+    psd2FutureKeyName.textContent = approval.key_name;
+    show(psd2StepPrivacy, true);
+    show(psd2StepFuture, false);
+    psd2Dialog.showModal();
+  }
+
+  el<HTMLButtonElement>('#psd2-dialog-lukk').addEventListener('click', () => psd2Dialog.close());
+  for (const btn of psd2Dialog.querySelectorAll<HTMLButtonElement>('[data-psd2-avbryt]')) {
+    btn.addEventListener('click', () => psd2Dialog.close());
+  }
+  psd2Dialog.addEventListener('close', () => {
+    pendingPsd2Action = null;
+    show(psd2StepPrivacy, true);
+    show(psd2StepFuture, false);
+  });
+  psd2PrivacyContinue.addEventListener('click', () => {
+    const action = pendingPsd2Action;
+    if (action === null) {
+      psd2Dialog.close();
+      return;
+    }
+    if (action.allowFuture) {
+      psd2DialogTitle.textContent = t(
+        'Er du sikker på at du vil gi direkte banktilgang?',
+        'Are you sure you want to grant direct bank access?',
+      );
+      show(psd2StepPrivacy, false);
+      show(psd2StepFuture, true);
+      return;
+    }
+    pendingPsd2Action = null;
+    psd2Dialog.close();
+    action.run(false);
+  });
+  psd2FutureConfirm.addEventListener('click', () => {
+    const action = pendingPsd2Action;
+    pendingPsd2Action = null;
+    psd2Dialog.close();
+    if (action !== null) action.run(true);
+  });
 
   function node<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -169,7 +429,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const rows = requestFields(approval.body ?? approval.form, approval.query);
     if (rows.length === 0) return null;
     const box = node('details', 'detaljer');
-    box.append(node('summary', '', 'Det som blir sendt'));
+    box.append(node('summary', '', t('Det som blir sendt', 'What will be sent')));
     const list = node('dl', 'felt');
     for (const [name, value] of rows) {
       list.append(node('dt', '', name), node('dd', value.includes('\n') ? 'blokk' : '', value));
@@ -191,7 +451,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         open.addEventListener('click', () => {
           void fetchApprovalFile(company.id, approval.id, file.id).then((blob) => {
             if (blob === null) {
-              setStatus(pageStatus, 'Filen er ikke lagret her lenger.');
+              setStatus(
+                pageStatus,
+                t('Filen er ikke lagret her lenger.', 'This file is no longer stored here.'),
+              );
               return;
             }
             const blobUrl = URL.createObjectURL(blob);
@@ -211,24 +474,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function waitingCard(approval: Approval): HTMLElement {
     const card = node('article', 'card foresporsel');
     card.id = `godkjenning-${approval.id}`;
-    card.append(node('h3', '', approvalHeading(approval)));
+    card.append(node('h3', '', localizedHeading(approval)));
 
     const meta = node(
       'p',
       'meta',
-      `${approval.key_name} er ${approval.is_own ? 'din nøkkel' : `${approval.person_name} sin nøkkel`}` +
-        ` · bedt om ${dato(approval.created_at)} · går ut ${dato(approval.expires_at)}`,
+      t(
+        `${approval.key_name} er ${approval.is_own ? 'din nøkkel' : `${approval.person_name} sin nøkkel`} · bedt om ${dato(approval.created_at)} · går ut ${dato(approval.expires_at)}`,
+        `${approval.key_name} is ${approval.is_own ? 'your key' : `${approval.person_name}'s key`} · requested ${dato(approval.created_at)} · expires ${dato(approval.expires_at)}`,
+      ),
     );
     card.append(meta);
 
-    const line = consequence(approval);
+    if (approval.is_psd2) {
+      const badgeRow = node('p', 'psd2-merke-rad');
+      badgeRow.append(node('span', 'psd2-merke', t('PSD2-bankopplysninger', 'PSD2 bank data')));
+      card.append(badgeRow);
+    }
+
+    const line = localizedConsequence(approval);
     if (line !== null) card.append(node('p', 'endelig', line));
     if (approval.target.length > 0) {
       // Hva forespørselen gjelder, slik Myntos leser det i regnskapet. Foran
       // agentens forklaring, fordi en tilbakeføring ikke har noen kropp: uten
       // dette sto bilaget den gjelder bare i agentens egne ord.
       const what = node('div', 'gjelder');
-      what.append(node('p', 'gjelder-hva', 'Gjelder'));
+      what.append(node('p', 'gjelder-hva', t('Gjelder', 'Applies to')));
       for (const text of approval.target) what.append(node('p', '', text));
       card.append(what);
     }
@@ -237,12 +508,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       // skrevet av fremmede (regel 7), og forklaringen er dens påstand, ikke
       // Myntos sin. Det som faktisk blir sendt står under.
       const note = node('blockquote', 'notat');
-      note.append(node('span', 'notat-hvem', 'Agentens forklaring: '), document.createTextNode(approval.note));
+      note.append(
+        node('span', 'notat-hvem', t('Agentens forklaring: ', "Agent's explanation: ")),
+        document.createTextNode(approval.note),
+      );
       card.append(note);
     }
     const page = pageFor(approval.path);
     if (page !== null) {
-      const link = node('a', 'side', `Se ${page.label}`);
+      const link = node('a', 'side', t(`Se ${page.label}`, `View ${localizedPageLabel(page.label)}`));
       link.href = page.href;
       const line = node('p', '');
       line.append(link);
@@ -261,28 +535,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       // Rett til terminen eller året, og til riktig melding når selskapet
       // leverer to mva-meldinger.
       const page = filingPage(approval.filing);
-      const go = node('a', 'btn btn-primary', page.label);
+      const goLabel =
+        approval.filing?.type === 'skattemelding'
+          ? t('Gå til skattemeldingen', 'Go to Tax return')
+          : t('Gå til MVA-siden', 'Go to VAT page');
+      const go = node('a', 'btn btn-primary', goLabel);
       go.href = page.href;
       actions.append(go);
     } else if (needsLogin(approval, government)) {
       // Innloggingen kommer tilbake til dette kortet, og da er «Godkjenn» der.
-      const login = node('a', 'btn btn-primary', 'Logg inn med ID-porten');
-      login.href = governmentLoginStartUrl(`/godkjenning/#godkjenning-${approval.id}`);
+      const login = node('a', 'btn btn-primary', t('Logg inn med ID-porten', 'Sign in with ID-porten'));
+      login.href = governmentLoginStartUrl(
+        `/godkjenning/#godkjenning-${approval.id}`,
+        approval.id_porten_purpose ?? undefined,
+      );
       actions.append(login);
     } else if (approval.is_own) {
-      const approve = node('button', 'btn btn-primary', 'Godkjenn');
+      const approve = node('button', 'btn btn-primary', t('Godkjenn', 'Approve'));
       approve.type = 'button';
-      approve.addEventListener('click', () => {
+      const allowFutureBtn = canAllowPsd2Future(approval)
+        ? node('button', 'btn btn-soft', t('Godkjenn og tillat fremover', 'Approve and allow going forward'))
+        : null;
+      if (allowFutureBtn !== null) allowFutureBtn.type = 'button';
+
+      const executeApprove = (allowPsd2Future: boolean): void => {
         approve.disabled = true;
-        approve.textContent = 'Utfører …';
+        if (allowFutureBtn !== null) allowFutureBtn.disabled = true;
+        approve.textContent = t('Utfører …', 'Executing …');
         clearOutcome();
         // Filene kortet viste. Agenten kan legge til en mens kortet står åpent,
         // og ja-et gjelder det som sto på skjermen.
         const shownFiles = approval.files.map((file) => file.id);
-        void approveRequest(company.id, approval.id, shownFiles)
+        void approveRequest(company.id, approval.id, shownFiles, { allowPsd2Future })
           .then(async (done) => {
-            approve.textContent = approvalStateLabel(done.status);
-            showOutcome(done);
+            approve.textContent = localizedStateLabel(done.status);
+            showOutcome(done, { enabledPsd2Future: allowPsd2Future });
             // Oppdatering av listen skjer etter at forespørselen alt er kjørt,
             // så en feil her må ikke melde at godkjenningen mislyktes.
             try {
@@ -290,14 +577,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             } catch (error: unknown) {
               setStatus(
                 pageStatus,
-                error instanceof ApiError ? error.message : 'Vi fikk ikke hentet forespørslene.',
+                error instanceof ApiError
+                  ? error.message
+                  : t('Vi fikk ikke hentet forespørslene.', 'Could not load the requests.'),
               );
             }
           })
           .catch(async (error: unknown) => {
             approve.disabled = false;
-            approve.textContent = 'Godkjenn';
-            const message = error instanceof ApiError ? error.message : 'Det ble ikke utført.';
+            if (allowFutureBtn !== null) allowFutureBtn.disabled = false;
+            approve.textContent = t('Godkjenn', 'Approve');
+            const message =
+              error instanceof ApiError
+                ? error.message
+                : t('Det ble ikke utført.', 'It was not executed.');
             setStatus(status, message);
             // Innloggingen gikk ut, eller en fil kom til mens kortet sto åpent:
             // kortet tegnes på nytt, og grunnen må bli stående på det nye kortet.
@@ -306,7 +599,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               (error.code === 'id_porten_login_required' || error.code === 'approval_changed')
             ) {
               if (error.code === 'id_porten_login_required') {
-                government = { ...government, logged_in: false };
+                government = { ...government, logged_in: false, purposes: [] };
               }
               try {
                 await refresh();
@@ -319,24 +612,43 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               }
             }
           });
+      };
+
+      approve.addEventListener('click', () => {
+        if (approval.is_psd2) {
+          openPsd2WarningDialog(approval, false, executeApprove);
+        } else {
+          executeApprove(false);
+        }
       });
       actions.append(approve);
+      if (allowFutureBtn !== null) {
+        allowFutureBtn.addEventListener('click', () => {
+          openPsd2WarningDialog(approval, true, executeApprove);
+        });
+        actions.append(allowFutureBtn);
+      }
     } else {
-      actions.append(node('span', 'muted', `Venter på ${approval.person_name}.`));
+      actions.append(
+        node('span', 'muted', t(`Venter på ${approval.person_name}.`, `Waiting for ${approval.person_name}.`)),
+      );
     }
 
     // Avvise kan nøkkelens person, og den som styrer tilgangen, slik de kan
     // stoppe en kollegas nøkkel.
     if (approval.is_own || canInCompany(company, 'member:manage')) {
-      const decline = node('button', 'btn btn-ghost', 'Avvis');
+      const decline = node('button', 'btn btn-ghost', t('Avvis', 'Decline'));
       decline.type = 'button';
       const why = node('div', 'avvis');
       why.hidden = true;
       const reason = node('textarea', '');
       reason.rows = 2;
       reason.maxLength = 1000;
-      reason.placeholder = 'Hvorfor? (valgfritt, agenten får lese det)';
-      const confirm = node('button', 'btn btn-primary', 'Avvis forespørselen');
+      reason.placeholder = t(
+        'Hvorfor? (valgfritt, agenten får lese det)',
+        'Why? (optional, the agent can read it)',
+      );
+      const confirm = node('button', 'btn btn-primary', t('Avvis forespørselen', 'Decline request'));
       confirm.type = 'button';
       why.append(reason, confirm);
       decline.addEventListener('click', () => {
@@ -354,13 +666,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             } catch (error: unknown) {
               setStatus(
                 pageStatus,
-                error instanceof ApiError ? error.message : 'Vi fikk ikke hentet forespørslene.',
+                error instanceof ApiError
+                  ? error.message
+                  : t('Vi fikk ikke hentet forespørslene.', 'Could not load the requests.'),
               );
             }
           })
           .catch((error: unknown) => {
             confirm.disabled = false;
-            setStatus(status, error instanceof ApiError ? error.message : 'Den ble ikke avvist.');
+            setStatus(
+              status,
+              error instanceof ApiError
+                ? error.message
+                : t('Den ble ikke avvist.', 'It was not declined.'),
+            );
           });
       });
       actions.append(decline);
@@ -374,34 +693,142 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function decidedRow(approval: Approval): HTMLElement {
     const row = node('div', 'avgjort');
     row.id = `godkjenning-${approval.id}`;
-    row.append(node('span', 'avgjort-hva', approvalHeading(approval)));
+    row.append(node('span', 'avgjort-hva', localizedHeading(approval)));
     const when = approval.decided_at ?? approval.expires_at;
     const outcome =
       approval.status === 'done' || approval.status === 'failed' || approval.status === 'running'
-        ? outcomeText(approval)
-        : approvalStateLabel(approval.status);
-    const reason = approval.decision_note === null ? '' : ` («${approval.decision_note}»)`;
+        ? localizedOutcomeText(approval)
+        : localizedStateLabel(approval.status);
+    const reason =
+      approval.decision_note === null
+        ? ''
+        : t(` («${approval.decision_note}»)`, ` ("${approval.decision_note}")`);
     row.append(node('span', `avgjort-utfall utfall-${approval.status}`, `${outcome}${reason}`));
     row.append(node('span', 'avgjort-dato', dato(when)));
     return row;
   }
 
-  async function refresh(): Promise<void> {
-    const all = await listApprovals(company.id);
-    const waiting = all.filter(isWaiting);
-    if (waiting.some((item) => item.needs_id_porten && item.is_own)) {
-      government = await getGovernmentLoginStatus().catch(() => government);
-    }
-    const decided = all.filter((item) => !isWaiting(item));
+  function renderLists(): void {
     // Tallet ved «Godkjenning» i menyen leses bare når siden lastes, så det
     // følger lista her, ellers sto (1) igjen etter at den siste var godkjent.
-    showWaitingCount(waiting.length);
-    el('#venter').replaceChildren(...waiting.map(waitingCard));
-    show(el('#ingen-venter'), waiting.length === 0);
-    el('#avgjort').replaceChildren(...decided.slice(0, 50).map(decidedRow));
-    show(el('#avgjort-tittel'), decided.length > 0);
+    showWaitingCount(waitingItems.length);
+    el('#venter').replaceChildren(...waitingItems.map(waitingCard));
+    show(el('#ingen-venter'), waitingItems.length === 0);
+    show(venterPager, waitingHasMore && waitingItems.length > 0);
+    if (waitingHasMore && waitingItems.length > 0) {
+      venterPagerInfo.textContent = t(
+        `Viser ${waitingItems.length} ventende forespørsler. Flere kan lastes inn.`,
+        `Showing ${waitingItems.length} pending requests. More can be loaded.`,
+      );
+    }
+
+    el('#avgjort').replaceChildren(...decidedItems.map(decidedRow));
+    show(el('#avgjort-tittel'), decidedItems.length > 0 || historyHasMore);
+    show(avgjortPager, historyHasMore);
+    if (historyHasMore) {
+      avgjortPagerInfo.textContent =
+        decidedItems.length > 0
+          ? t(
+              `Viser ${decidedItems.length} avgjorte forespørsler. Flere kan lastes inn.`,
+              `Showing ${decidedItems.length} decided requests. More can be loaded.`,
+            )
+          : t(
+              'Flere historiske forespørsler kan lastes inn.',
+              'More historical requests can be loaded.',
+            );
+    }
+  }
+
+  async function refresh(): Promise<void> {
+    const [pendingBatch, allBatch] = await Promise.all([
+      listApprovals(company.id, 'pending', { limit: PENDING_PAGE_LIMIT, offset: 0 }),
+      listApprovals(company.id, 'all', { limit: HISTORY_PAGE_LIMIT, offset: 0 }),
+    ]);
+    waitingItems = pendingBatch.filter(isWaiting);
+    waitingRawOffset = pendingBatch.length;
+    waitingHasMore = pendingBatch.length >= PENDING_PAGE_LIMIT;
+
+    decidedItems = allBatch.filter((item) => !isWaiting(item));
+    historyRawOffset = allBatch.length;
+    historyHasMore = allBatch.length >= HISTORY_PAGE_LIMIT;
+
+    if (waitingItems.some((item) => item.needs_id_porten && item.is_own)) {
+      government = await getGovernmentLoginStatus().catch(() => government);
+    }
+    renderLists();
     show(el('#content'), true);
   }
+
+  venterMoreBtn.addEventListener('click', () => {
+    venterMoreBtn.disabled = true;
+    venterMoreBtn.textContent = t('Laster flere …', 'Loading more …');
+    clearStatus(pageStatus);
+    void listApprovals(company.id, 'pending', {
+      limit: PENDING_PAGE_LIMIT,
+      offset: waitingRawOffset,
+    })
+      .then(async (batch) => {
+        waitingRawOffset += batch.length;
+        waitingHasMore = batch.length >= PENDING_PAGE_LIMIT;
+        const seen = new Set(waitingItems.map((item) => item.id));
+        for (const item of batch) {
+          if (isWaiting(item) && !seen.has(item.id)) {
+            waitingItems.push(item);
+            seen.add(item.id);
+          }
+        }
+        if (waitingItems.some((item) => item.needs_id_porten && item.is_own) && !government.available) {
+          government = await getGovernmentLoginStatus().catch(() => government);
+        }
+        renderLists();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          pageStatus,
+          error instanceof ApiError
+            ? error.message
+            : t('Vi fikk ikke hentet flere forespørsler.', 'Could not load more requests.'),
+        );
+      })
+      .finally(() => {
+        venterMoreBtn.disabled = false;
+        venterMoreBtn.textContent = t('Vis flere', 'Show more');
+      });
+  });
+
+  avgjortMoreBtn.addEventListener('click', () => {
+    avgjortMoreBtn.disabled = true;
+    avgjortMoreBtn.textContent = t('Laster flere …', 'Loading more …');
+    clearStatus(pageStatus);
+    void listApprovals(company.id, 'all', {
+      limit: HISTORY_PAGE_LIMIT,
+      offset: historyRawOffset,
+    })
+      .then((batch) => {
+        historyRawOffset += batch.length;
+        historyHasMore = batch.length >= HISTORY_PAGE_LIMIT;
+        const seen = new Set(decidedItems.map((item) => item.id));
+        for (const item of batch) {
+          if (!isWaiting(item) && !seen.has(item.id)) {
+            decidedItems.push(item);
+            seen.add(item.id);
+          }
+        }
+        renderLists();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          pageStatus,
+          error instanceof ApiError
+            ? error.message
+            : t('Vi fikk ikke hentet mer historikk.', 'Could not load more history.'),
+        );
+      })
+      .finally(() => {
+        avgjortMoreBtn.disabled = false;
+        avgjortMoreBtn.textContent = t('Vis flere', 'Show more');
+      });
+  });
 
   void loadSession().then(async (session) => {
     if (session === null) {
@@ -419,7 +846,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       company = current;
       el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       await refresh();
-      // Lenkene fra API-et og e-postene peker på én forespørsel.
+      // Lenkene fra API-et og e-postene peker på en bestemt forespørsel.
       const target = window.location.hash.slice(1);
       if (target.startsWith('godkjenning-')) {
         document.getElementById(target)?.scrollIntoView({ block: 'start' });
@@ -427,7 +854,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     } catch (error: unknown) {
       setStatus(
         pageStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet forespørslene.',
+        error instanceof ApiError
+          ? error.message
+          : t('Vi fikk ikke hentet forespørslene.', 'Could not load the requests.'),
       );
     } finally {
       el('#loading').hidden = true;
@@ -506,6 +935,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     display: grid;
     gap: 1rem;
     margin-bottom: 2rem;
+  }
+  .list-pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin: -1.15rem 0 2rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.88rem;
   }
   .liste :global(.foresporsel h3) {
     margin: 0 0 0.3rem;
@@ -602,6 +1042,76 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .liste :global(.utfall-running) {
     font-weight: 600;
     color: var(--danger);
+  }
+  .liste :global(.psd2-merke-rad) {
+    margin: 0 0 0.6rem;
+  }
+  .liste :global(.psd2-merke) {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.65rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  .godkjenn-dialog {
+    width: min(36rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.4rem 1.5rem 1.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: inherit;
+    overflow-y: auto;
+  }
+  .godkjenn-dialog::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+  .godkjenn-dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.9rem;
+  }
+  .godkjenn-dialog-head h3 {
+    margin: 0;
+  }
+  .godkjenn-dialog-lukk {
+    flex: none;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 1.5rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .psd2-advarsel-boks {
+    padding: 0.95rem 1.05rem;
+    margin-bottom: 1rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--fg-strong);
+  }
+  .psd2-advarsel-boks p {
+    margin: 0;
+  }
+  .psd2-advarsel-boks p + p {
+    margin-top: 0.6rem;
+  }
+  .psd2-nokkel-linje {
+    font-size: 0.92rem;
+    color: var(--gold-ink);
+  }
+  .godkjenn-dialog-knapper {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 1rem;
   }
   @media (max-width: 40rem) {
     .liste :global(.avgjort) {

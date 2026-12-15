@@ -67,7 +67,7 @@ _VAT_ACCOUNT_PREFIXES = ("270", "271", "272", "273", "274")
 def is_gbat10(raw: bytes) -> bool:
     """Whether ``raw`` is a Norwegian GBAT10 voucher batch file."""
     head = raw[:4096]
-    if head.startswith((b"%PDF", b"PK\x03\x04", b"<")):
+    if b"\x00" in head or head.startswith((b"%PDF", b"PK\x03\x04", b"<")):
         return False
     text = decode_text_bytes(head)
     first_non_empty = next((line.strip() for line in text.splitlines() if line.strip()), "")
@@ -87,9 +87,17 @@ def parse_gbat10(
     software: str | None = None,
 ) -> list[SaftEntries]:
     """Parse a GBAT10 file into one :class:`~myntos.saft.reader.SaftEntries` per year."""
+    if b"\x00" in raw:
+        raise InvalidSaftFileError(
+            "GBAT10-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
     if not is_gbat10(raw):
         raise InvalidSaftFileError("filen er ikke en gyldig GBAT10-fil (må begynne med GBAT10;)")
     text = decode_text_bytes(raw)
+    if "\x00" in text:
+        raise InvalidSaftFileError(
+            "GBAT10-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
     first_line = next((line for line in text.splitlines() if line.strip()), "")
     delimiter = "\t" if first_line.upper().startswith("GBAT10\t") else ";"
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
@@ -328,19 +336,27 @@ def parse_gbat10(
 
 def sniff_gbat10_years(raw: bytes) -> list[int]:
     """Quick scan of distinct years in a GBAT10 file (for auto-detection)."""
-    text = decode_text_bytes(raw[:65536])
+    sample = raw[:65536]
+    if b"\x00" in sample:
+        return []
+    text = decode_text_bytes(sample)
+    if "\x00" in text:
+        return []
     years: set[int] = set()
     delimiter = "\t" if text.lstrip().upper().startswith("GBAT10\t") else ";"
-    for row in csv.reader(io.StringIO(text), delimiter=delimiter):
-        if not row or _cell(row, 0).upper() != "GBAT10":
-            continue
-        raw_year = _cell(row, 5)
-        if raw_year.isdigit() and len(raw_year) == 4:
-            years.add(int(raw_year))
-        else:
-            d = parse_date(_cell(row, 2))
-            if d is not None:
-                years.add(d.year)
+    try:
+        for row in csv.reader(io.StringIO(text), delimiter=delimiter):
+            if not row or _cell(row, 0).upper() != "GBAT10":
+                continue
+            raw_year = _cell(row, 5)
+            if raw_year.isdigit() and len(raw_year) == 4:
+                years.add(int(raw_year))
+            else:
+                d = parse_date(_cell(row, 2))
+                if d is not None:
+                    years.add(d.year)
+    except csv.Error:
+        return []
     return sorted(years)
 
 

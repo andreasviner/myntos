@@ -21,7 +21,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -46,6 +46,7 @@ from myntos.domain.attestering.service import (
     RuleView,
 )
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.notifications import service as notifications_service
 
 router = APIRouter(tags=["attestering"])
 
@@ -430,6 +431,8 @@ async def list_approval_requests(
     status_filter: Annotated[RequestStatus | None, Query(alias="status")] = None,
     document_kind: Annotated[DocumentKind | None, Query()] = None,
     mine_only: Annotated[bool, Query()] = False,
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> list[AttesteringRequestResponse]:
     """List purchase and expense approval requests (attesteringskø) for this company.
 
@@ -438,7 +441,8 @@ async def list_approval_requests(
     ``can_approve`` / ``can_reject`` / ``can_withdraw`` flags for the caller.
     Filter by ``status`` (``venter``, ``delvis_godkjent``, ``godkjent``,
     ``avvist``, ``trukket``), ``document_kind`` (``leverandorfaktura`` or
-    ``reise``), and ``mine_only=true``.
+    ``reise``), and ``mine_only=true``. Paginate with ``limit`` (1-500, default
+    200) and ``offset`` (default 0).
 
     Amounts are decimal strings. Needs ``ledger:read``.
     """
@@ -452,6 +456,8 @@ async def list_approval_requests(
         document_kind=document_kind,
         mine_only=mine_only,
         is_agent_key=context.agent_key is not None,
+        limit=limit,
+        offset=offset,
     )
     return [_request_response(item) for item in items]
 
@@ -464,6 +470,8 @@ async def list_approval_requests(
 )
 async def submit_approval_request(
     payload: SubmitApprovalRequest,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -489,6 +497,14 @@ async def submit_approval_request(
         note=payload.note,
         role=context.membership.role,
         is_agent_key=context.agent_key is not None,
+    )
+    await notifications_service.schedule_attestering_push(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        request_id=created.id,
+        exclude_user_id=user.id,
     )
     return _request_response(created)
 

@@ -34,9 +34,10 @@ from myntos.domain.faktura.pdf import (
     _build_pdf,
     _exemption_reasons,
     _kroner,
-    _logo_box,
     _Page,
     _subtotal_label,
+    masthead,
+    right_column_left,
 )
 from myntos.domain.faktura.pdf import (
     text_width as text_width,
@@ -186,34 +187,7 @@ def _header(
     )
     page.right(right, top - 4, title, size=15, bold=True)
 
-    seller_top = float(top - 4)
-    if logo is not None:
-        draw_w, draw_h = _logo_box(logo)
-        page.image(MARGIN, top - draw_h, draw_w, draw_h)
-        seller_top = top - draw_h - 14
-
-    page.text(MARGIN, seller_top, company.name, size=15, bold=True)
-    y: float = seller_top - 18
-    for value in (
-        company.address_line,
-        " ".join(filter(None, (company.postal_code, company.city))),
-    ):
-        if value:
-            page.text(MARGIN, y, value, size=8.5)
-            y -= 11
-
-    if company.orgnr:
-        suffix = " MVA" if company.vat_registered else ""
-        page.text(MARGIN, y, f"Org.nr. {company.orgnr}{suffix}", size=8.5)
-        y -= 11
-    if company.in_foretaksregisteret:
-        page.text(MARGIN, y, "Foretaksregisteret", size=8.5, bold=True)
-        y -= 11
-    contact = "  |  ".join(filter(None, (company.email, company.phone, company.website)))
-    if contact:
-        page.text(MARGIN, y, truncate(contact, 8.0, 290), size=8.0)
-        y -= 11
-
+    # Built before the seller block: the name beside a logo must stop short of it.
     number_label = (
         labels["order_no"] if quote.kind is QuoteKind.ORDREBEKREFTELSE else labels["quote_no"]
     )
@@ -235,6 +209,35 @@ def _header(
         meta.append((labels["status"], status_label))
     if page_count > 1:
         meta.append((labels["page"], f"{page_no} {labels['page_sep']} {page_count}"))
+
+    y: float = masthead(
+        page,
+        company.name,
+        logo=logo,
+        size=15,
+        clear_of=right_column_left(
+            title=title, title_size=15, label_right=right - 90, labels=(m[0] for m in meta)
+        ),
+    )
+    for value in (
+        company.address_line,
+        " ".join(filter(None, (company.postal_code, company.city))),
+    ):
+        if value:
+            page.text(MARGIN, y, value, size=8.5)
+            y -= 11
+
+    if company.orgnr:
+        suffix = " MVA" if company.vat_registered else ""
+        page.text(MARGIN, y, f"Org.nr. {company.orgnr}{suffix}", size=8.5)
+        y -= 11
+    if company.in_foretaksregisteret:
+        page.text(MARGIN, y, "Foretaksregisteret", size=8.5, bold=True)
+        y -= 11
+    contact = "  |  ".join(filter(None, (company.email, company.phone, company.website)))
+    if contact:
+        page.text(MARGIN, y, truncate(contact, 8.0, 290), size=8.0)
+        y -= 11
 
     meta_y: float = top - 24
     for label, value in meta:

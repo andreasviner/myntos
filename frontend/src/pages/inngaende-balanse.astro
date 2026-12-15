@@ -80,6 +80,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         og kundene og leverandørene med åpne poster, og fyller inn skjemaet under. Ingenting føres
         før du har kontrollert det.
       </span>
+      <span class="field-hint">
+        Bytter du midt i året? Inngående balanse gjelder kun balansekontoer per 1. januar (ikke
+        inntekter og kostnader i 3000–8999). Importer regnskapet hittil i år under{' '}
+        <a href="/tidligere-program/">Tidligere program</a>.
+      </span>
     </label>
 
     {/* Det SAF-T-filen nevner som Myntos ikke har ennå. Legges til gjennom de
@@ -112,6 +117,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </table>
       </div>
       <p class="card-hint">
+        Eiendeler (1000–1999, f.eks. bank 1920) føres i debet, mens egenkapital (f.eks. 2000/2050) og
+        gjeld (2000–2999) føres i kredit, slik at sum debet og sum kredit blir like.
+      </p>
+      <p class="card-hint">
         Kunder og leverandører med åpne poster føres som en linje per faktura på 1500 og 2400, med
         parten valgt. Mva som ikke var gjort opp ved årsskiftet føres på 2740.
       </p>
@@ -139,6 +148,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </table>
     </div>
     <ul class="findings" id="errors" hidden></ul>
+    <div class="saft-missing" id="review-missing-accounts" hidden>
+      <h3>Manglende balansekontoer i kontoplanen</h3>
+      <p class="card-hint" id="review-missing-intro">Kontoene under finnes ikke i kontoplanen ennå. Du kan legge dem til her med foreslått gruppering, eller åpne Kontoplan i ny fane uten å miste linjene du har fylt inn.</p>
+      <ul class="missing" id="review-missing-list"></ul>
+      <div class="actions">
+        <button type="button" class="btn btn-soft btn-small" id="review-add-accounts">Legg til manglende balansekontoer</button>
+        <a class="btn btn-ghost btn-small" href="/kontoplan/" target="_blank" rel="noopener noreferrer">Åpne Kontoplan i ny fane</a>
+      </div>
+      <p class="card-hint" id="review-add-accounts-hint" hidden>Bare en administrator eller eier kan legge til kontoer i kontoplanen.</p>
+    </div>
     <ul class="findings notes" id="notes" hidden></ul>
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="back">Tilbake til skjemaet</button>
@@ -260,10 +279,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     readSaldobalanse,
     reverseOpening,
     reviewOpening,
+    suggestAccount,
     type Company,
     type OpeningArchiveSource,
     type OpeningLine,
     type OpeningLineInput,
+    type OpeningReview,
     type OpeningState,
     type Party,
     type SaftOpening,
@@ -390,7 +411,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const debit = normaliseAmount(value('.debit'));
       const credit = normaliseAmount(value('.credit'));
       if (account === '' && debit === '0' && credit === '0') continue;
-      if (debit === null || credit === null) return `Beløpet på linje ${index + 1} kan ikke leses.`;
+      if (debit === null || credit === null) {
+        return t(
+          `Beløpet på linje ${index + 1} kan ikke leses.`,
+          `The amount on line ${index + 1} cannot be read.`,
+        );
+      }
       const party = el<HTMLSelectElement>('.party', tr).value;
       lines.push({
         account_number: account,
@@ -457,6 +483,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#form-card'), !visible);
   }
 
+  let missingBalanceAccounts: { number: string; description: string }[] = [];
+  let reviewYear: number | null = null;
+
+  function renderReview(review: OpeningReview): void {
+    reviewYear = review.year ?? state.year ?? null;
+    el('#review-intro').textContent = correcting
+      ? `Dette erstatter den førte balansen. Den gamle reverseres, og denne føres per 1. januar ${review.year ?? ''}.`
+      : `Dette føres som ett bilag per 1. januar ${review.year ?? ''} i journalen for inngående balanse.`;
+    el('#review-lines').replaceChildren(...review.lines.map(lineRow));
+    el('#sum-debit').textContent = kroner(review.total_debit);
+    el('#sum-credit').textContent = kroner(review.total_credit);
+    list(el('#errors'), review.findings.filter((f) => f.severity === 'feil').map((f) => f.message));
+    list(el('#notes'), review.findings.filter((f) => f.severity === 'merknad').map((f) => f.message));
+
+    const seen = new Set<string>();
+    missingBalanceAccounts = [];
+    for (const line of review.lines) {
+      const num = line.account_number.trim();
+      if (line.account_description === null && /^[12]\d{3}$/.test(num) && !seen.has(num)) {
+        seen.add(num);
+        missingBalanceAccounts.push({
+          number: num,
+          description: (line.description ?? '').trim() || `Konto ${num}`,
+        });
+      }
+    }
+    show(el('#review-missing-accounts'), missingBalanceAccounts.length > 0);
+    if (missingBalanceAccounts.length > 0) {
+      list(
+        el('#review-missing-list'),
+        missingBalanceAccounts.map((acc) => `${acc.number} ${acc.description}`),
+      );
+      const mayChart = canInCompany(company, 'ledger:chart');
+      el<HTMLButtonElement>('#review-add-accounts').disabled = !mayChart;
+      show(el('#review-add-accounts-hint'), !mayChart);
+    }
+    postButton.disabled = !review.postable;
+  }
+
   el<HTMLFormElement>('#opening-form').addEventListener('submit', (event) => {
     event.preventDefault();
     setStatus(formStatus, '');
@@ -470,15 +535,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     reviewOpening(company.id, lines)
       .then((review) => {
         reviewed = lines;
-        el('#review-intro').textContent = correcting
-          ? `Dette erstatter den førte balansen. Den gamle reverseres, og denne føres per 1. januar ${review.year ?? ''}.`
-          : `Dette føres som ett bilag per 1. januar ${review.year ?? ''} i journalen for inngående balanse.`;
-        el('#review-lines').replaceChildren(...review.lines.map(lineRow));
-        el('#sum-debit').textContent = kroner(review.total_debit);
-        el('#sum-credit').textContent = kroner(review.total_credit);
-        list(el('#errors'), review.findings.filter((f) => f.severity === 'feil').map((f) => f.message));
-        list(el('#notes'), review.findings.filter((f) => f.severity === 'merknad').map((f) => f.message));
-        postButton.disabled = !review.postable;
+        renderReview(review);
         setStatus(reviewStatus, '');
         showReview(true);
       })
@@ -487,6 +544,64 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       })
       .finally(() => {
         button.disabled = false;
+      });
+  });
+
+  el<HTMLButtonElement>('#review-add-accounts').addEventListener('click', () => {
+    if (missingBalanceAccounts.length === 0) return;
+    const button = el<HTMLButtonElement>('#review-add-accounts');
+    const originalLabel = button.textContent;
+    button.disabled = true;
+    setStatus(reviewStatus, '');
+    const year = reviewYear ?? state.year ?? new Date().getFullYear();
+    const toAdd = [...missingBalanceAccounts];
+    let done = 0;
+    const steps = async (): Promise<void> => {
+      for (const acc of toAdd) {
+        done += 1;
+        button.textContent = t(
+          `Legger til konto ${acc.number} … ${done} av ${toAdd.length}`,
+          `Adding account ${acc.number} … ${done} of ${toAdd.length}`,
+        );
+        const suggested = await suggestAccount(company.id, acc.number, year);
+        await createAccount(company.id, year, {
+          number: acc.number,
+          description: acc.description,
+          account_type: suggested.account_type,
+          grouping_category: suggested.grouping_category,
+          grouping_code: suggested.grouping_code,
+        });
+      }
+      const nextReview = await reviewOpening(company.id, reviewed);
+      renderReview(nextReview);
+      setStatus(
+        reviewStatus,
+        t(
+          `La til ${toAdd.length} balansekontoer og kontrollerte balansen på nytt.`,
+          `Added ${toAdd.length} balance-sheet accounts and re-validated the balance.`,
+        ),
+        'ok',
+      );
+    };
+    steps()
+      .catch((error: unknown) => {
+        const msg = error instanceof ApiError ? error.message : 'Vi fikk ikke lagt til alt.';
+        const added = Math.max(0, done - 1);
+        setStatus(
+          reviewStatus,
+          added > 0
+            ? t(
+                `${msg} ${added} av ${toAdd.length} ble lagt til før dette.`,
+                `${msg} ${added} of ${toAdd.length} were added before this.`,
+              )
+            : msg,
+        );
+      })
+      .finally(() => {
+        button.textContent = originalLabel;
+        if (missingBalanceAccounts.length > 0) {
+          button.disabled = !canInCompany(company, 'ledger:chart');
+        }
       });
   });
 
@@ -546,10 +661,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const accounts = read?.accounts_to_add ?? [];
     const partiesToAdd = read?.parties_to_add ?? [];
     show(el('#saft-missing'), accounts.length + partiesToAdd.length > 0);
-    el('#saft-missing-intro').textContent =
-      `Filen har saldoer på ${accounts.length} kontoer som ikke er i kontoplanen, og åpne poster på ` +
-      `${partiesToAdd.length} kunder og leverandører som ikke er registrert. De legges til med navnet, ` +
-      'nummeret og grupperingen fra filen.';
+    el('#saft-missing-intro').textContent = t(
+      `Filen har saldoer på ${accounts.length} kontoer som ikke er i kontoplanen, og åpne poster på ${partiesToAdd.length} kunder og leverandører som ikke er registrert. De legges til med navnet, nummeret og grupperingen fra filen.`,
+      `The file contains balances on ${accounts.length} accounts not yet in your chart of accounts, and open items for ${partiesToAdd.length} unregistered customers and suppliers. They will be added with the name, number, and grouping from the file.`,
+    );
     list(
       el('#saft-accounts'),
       accounts.map(
@@ -587,11 +702,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     fill(read.lines);
     renderSaft(read);
     const which = read.source.balances === 'inngaende' ? 'inngående' : 'utgående';
+    const whichEn = read.source.balances === 'inngaende' ? 'opening' : 'closing';
     const year = read.source.start_date.slice(0, 4);
     setStatus(
       formStatus,
-      `Leste ${read.lines.length} linjer fra SAF-T-filen${read.source.software ? ` fra ${read.source.software}` : ''} ` +
-        `(${which} saldoer for ${year}). Saldobalansen arkiveres automatisk som PDF-bilag ved føring.`,
+      t(
+        `Leste ${read.lines.length} linjer fra SAF-T-filen${read.source.software ? ` fra ${read.source.software}` : ''} (${which} saldoer for ${year}). Saldobalansen arkiveres automatisk som PDF-bilag ved føring.`,
+        `Read ${read.lines.length} lines from the SAF-T file${read.source.software ? ` from ${read.source.software}` : ''} (${whichEn} balances for ${year}). The trial balance is automatically archived as a PDF voucher on posting.`,
+      ),
       'ok',
     );
   }
@@ -614,11 +732,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             archive_saldobalanse: true,
           };
           fill(review.lines);
-          setStatus(
-            formStatus,
-            `Leste ${review.lines.length} kontoer fra filen. Saldobalansen arkiveres automatisk som PDF-bilag ved føring.`,
-            'ok',
-          );
+          const errorCount = review.findings.filter((f) => f.severity === 'feil').length;
+          if (errorCount > 0) {
+            setStatus(
+              formStatus,
+              t(
+                `Leste ${review.lines.length} kontoer fra filen (${errorCount} funn å rette før føring). Trykk «Kontroller» for å se detaljer.`,
+                `Read ${review.lines.length} accounts from the file (${errorCount} issues to fix before posting). Press "Validate" to see details.`,
+              ),
+            );
+          } else {
+            setStatus(
+              formStatus,
+              `Leste ${review.lines.length} kontoer fra filen. Saldobalansen arkiveres automatisk som PDF-bilag ved føring.`,
+              'ok',
+            );
+          }
         });
     reading.catch((error: unknown) => {
       setStatus(formStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke lest filen.');

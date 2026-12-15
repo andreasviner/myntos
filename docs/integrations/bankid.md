@@ -10,12 +10,13 @@ Code: `backend/src/myntos/auth/oidc/providers.py` (`bankid_profile`, the
 `IdentityProvider.BANKID` branch of `_build`), `auth/oidc/client.py` (the
 `private_key_jwt` assertion), `domain/identity/provider_signup.py` (signup),
 `domain/identity/service.py` (`is_bankid_account`, `link_provider`,
-`unlink_provider`, `confirm_identity`), `domain/identity/email_tokens.py` (the
-reset refusal and the switch to e-mail), the callback and `POST
-/auth/bankid/link` in `api/v1/auth.py`, `/account/identities` and `POST
-/account/switch-to-email` in `api/v1/account.py`. Frontend: `/logg-inn/`,
-`/registrer/`, `/fullfor-registrering/`, `/konto/`, `/bytt-til-epost/`. Built
-2026-10-10, not yet switched on. The rules it follows are in
+`unlink_provider`, `confirm_identity`), `domain/identity/email_tokens.py` (the reset refusal, the switch to e-mail,
+and releasing an unconfirmed address), the callback, `POST /auth/bankid/link`
+and `POST /auth/email/release` in `api/v1/auth.py`, `/account/identities`,
+`POST /account/switch-to-email` and `PUT /account/email` in
+`api/v1/account.py`. Frontend: `/logg-inn/`, `/registrer/`,
+`/fullfor-registrering/`, `/konto/`, `/bytt-til-epost/`, `/frigjor-epost/`.
+Built 2026-10-10, not yet switched on. The rules it follows are in
 [ARCHITECTURE.md § Federated providers](../ARCHITECTURE.md#federated-providers).
 
 ## BankID is the only way into a BankID account
@@ -84,7 +85,7 @@ linked on the day BankID sign-in was built, before the rule existed.
 
 | Path | On a BankID account |
 | --- | --- |
-| "Glemt passord" (`POST /auth/password/forgot`) | Same 202, same empty body, mail sent after the response, as for every address. The mail says the account signs in with BankID and links to `/logg-inn/`; it has no reset link. A `bankid_notice` row is written in place of the reset token, so the hourly cap counts these mails too and the database does the same one insert |
+| "Glemt passord" (`POST /auth/password/forgot`) | Same 202, same empty body, mail (`bankid_sign_in_mail`) sent after the response, as for every address. For a **verified** BankID account, the mail says the account signs in with BankID and links to `/logg-inn/`; it has no reset link and never includes a release link (a `bankid_notice` row is written so the hourly cap counts these mails too and the database does the same one insert). For an **unconfirmed** BankID account, the mail also includes a single-use 30-minute link to `/frigjor-epost/#token=...` (`release_unconfirmed_email`) so the real owner of the address can free it (below) |
 | A reset link (`POST /auth/password/reset`) | 409 `bankid_account`, even for a valid link. None should exist: the request never makes one, and the switch to BankID retires any already in the inbox |
 | Change password (`POST /auth/password`) | 409 `bankid_account` |
 | Password login, if a password survives from before the rule | 409 `bankid_account`, asked only after the password is known to be right, so a stranger learns nothing |
@@ -141,6 +142,37 @@ for both would make "refuse a reset for a BankID account" and "accept this link
 for a BankID account" the same lookup. It lives as long as a reset link (30
 minutes) and shares the per-purpose hourly cap.
 
+### Releasing an unconfirmed BankID email address
+
+A BankID signup asks the user to type an email address and stores it
+unconfirmed. Because "Glemt passord" never sends a password reset link for a
+BankID account, the real owner of an address someone else typed during a BankID
+signup needs a way to free their address without ever touching the BankID
+account or its books.
+
+- **Request (`POST /api/v1/auth/password/forgot`):** returns the same empty HTTP
+  202 response for every address. When the address belongs to an **unconfirmed**
+  BankID account, `bankid_sign_in_mail` includes a single-use 30-minute token
+  (`EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL`, stored as
+  `release_unconfirmed_email` in the existing email token table; no DB
+  migration) linking to `/frigjor-epost/#token=...`. Verified BankID accounts
+  never receive a release link.
+- **Explicit confirmation (`/frigjor-epost/` and `POST /api/v1/auth/email/release`):**
+  opening `/frigjor-epost/` does not mutate state on page load, protecting
+  against email link scanners and prefetchers. The recipient must click
+  «Frigjør e-postadressen», which submits the token to
+  `POST /api/v1/auth/email/release`. In one transaction, the backend replaces
+  the BankID account's unconfirmed email with a unique RFC 2606 non-routable
+  placeholder (`released-<id>-<hex>@released.invalid`) and retires all live
+  email tokens for that account. The BankID identity, company memberships, and
+  books are left untouched: there is zero ID-veksling and zero cross-account
+  access, and the real owner can now sign up with their freed address.
+- **Setting a new address afterwards (`PUT /api/v1/account/email`):** when the
+  BankID user signs in with BankID, they can enter their real email address
+  under `/konto/`. `PUT /api/v1/account/email` is human-only (closed to API
+  keys), restricted to unconfirmed BankID accounts, and sends a fresh address
+  confirmation link.
+
 ### Nothing is "BankID-verified"
 
 No badge, no stronger identity, no `bekreftet` in the register match comes from
@@ -183,12 +215,6 @@ wallets and accounts.
 
 ### Gaps
 
-- **An address squatted by a BankID signup is not freed by a reset.** A BankID
-  signup takes whatever address is typed, unconfirmed. Before this rule, the
-  real owner of that address could ask for a reset and get in; now they get the
-  "signs in with BankID" mail and nothing else, and cannot sign up with their own
-  address. It needs a way for the owner of an unconfirmed address to release it
-  from an account they do not hold, which does not exist yet.
 - **No mail, no way out of BankID.** A deployment that sends no mail cannot
   offer the switch to e-mail (`/konto/` says so), and the account stays a BankID
   account.

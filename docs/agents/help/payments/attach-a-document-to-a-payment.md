@@ -47,6 +47,7 @@ Check that it is the right file first.
 | «filen er større enn 25 MB» | The file is too large | Use a smaller copy, or a PDF |
 | «vi tar imot .pdf, .png, .jpg, …» | Not a PDF or a supported picture | Save it as PDF or take a screenshot |
 | «filen er tom» | The file has no content | Choose the file again |
+| Confirmation dialog «Denne filen er kanskje allerede lastet opp: … Vil du legge ved filen likevel?» | The exact same file is already attached to an active voucher in this company | Cancel if they picked the wrong file, or confirm if the same PDF legitimately documents this payment as well |
 
 ## Good to know
 

@@ -136,10 +136,59 @@ _MONTH_NAMES: dict[str, int] = {
     "desember": 12,
 }
 
-_YEAR_RE = re.compile(r"\b(20\d{2})\b")
+_YEAR_RE = re.compile(r"(?<!\d[./-])\b(20\d{2})\b(?!-\d{2}-\d{2}\b)")
 _DIALOG_TERMIN_RE = re.compile(
     r"(?:\b([1-9]|1[0-2])\.\s*termin\b|\btermin\s*([1-9]|1[0-2])\b|\bt([1-6])\b)",
     re.IGNORECASE,
+)
+_ALL_MONTHS_PATTERN = "|".join(sorted(_MONTH_NAMES, key=len, reverse=True))
+_TWO_MONTH_PATTERN = "|".join(
+    sorted(
+        (re.escape(name).replace(r"\-", r"\s*[-\u2013]\s*") for name in _TWO_MONTH_NAMES),
+        key=len,
+        reverse=True,
+    )
+)
+_MONTH_TOKEN_RE = re.compile(rf"\b({_ALL_MONTHS_PATTERN})\b", re.IGNORECASE)
+_DAY_OF_MONTH_PREFIX_RE = re.compile(r"\b\d{1,2}\.?\s*$")
+_SUBMISSION_CLAUSE_RE = re.compile(
+    rf"\b(?:levert|innsendt|sendt(?:\s+inn)?|mottatt|fastsatt|opprettet|frist|forfall(?:sdato)?)\b"
+    rf"[^0-9\n.,;]{{0,20}}(?:"
+    rf"\b\d{{1,2}}[./-]\d{{1,2}}[./-]20\d{{2}}\b"
+    rf"|\b20\d{{2}}-\d{{2}}-\d{{2}}\b"
+    rf"|\b\d{{1,2}}\.?\s+(?:{_ALL_MONTHS_PATTERN})\s+20\d{{2}}\b"
+    rf")",
+    re.IGNORECASE,
+)
+_FULL_DATE_RE = re.compile(
+    rf"\b\d{{1,2}}[./-]\d{{1,2}}[./-]20\d{{2}}\b"
+    rf"|\b20\d{{2}}-\d{{2}}-\d{{2}}\b"
+    rf"|\b\d{{1,2}}\.?\s+(?:{_ALL_MONTHS_PATTERN})\s+20\d{{2}}\b",
+    re.IGNORECASE,
+)
+_PERIOD_BOUND_YEAR_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?:\b(?:[1-9]|1[0-2])\.\s*termin|\btermin\s*(?:[1-9]|1[0-2])\b|\bt[1-6]\b)"
+        r"\D{0,10}(?<!\d[./-])(20\d{2})\b(?!-\d{2}-\d{2}\b)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"(?:{_TWO_MONTH_PATTERN}|\b[1-4]\.\s*kvartal\b|\bkvartal\s*[1-4]\b|\bq[1-4]\b|"
+        rf"(?<!\d\.\s)(?<!\d\s)\b(?:{_ALL_MONTHS_PATTERN})\b)"
+        r"\D{0,10}(?<!\d[./-])(20\d{2})\b(?!-\d{2}-\d{2}\b)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?<!\d[./-])\b(20\d{2})\b(?!-\d{2}-\d{2}\b)"
+        r"\D{0,10}(?:\b(?:[1-9]|1[0-2])\.\s*termin|\btermin\s*(?:[1-9]|1[0-2])\b"
+        r"|\bt[1-6]\b|\bq[1-4]\b)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:mva-melding|mvamelding|merverdiavgift|årlig|aarlig)\b"
+        r"\D{0,15}(?<!\d[./-])(20\d{2})\b(?!-\d{2}-\d{2}\b)",
+        re.IGNORECASE,
+    ),
 )
 
 
@@ -281,16 +330,23 @@ def _text(element: ET.Element | None, name: str) -> str | None:
 def _parse_decimal(raw: str | None, *, quantize_money: bool = True) -> Decimal | None:
     if raw is None:
         return None
-    cleaned = raw.strip().replace("\u00a0", "").replace(" ", "").replace(",", ".")
+    cleaned = (
+        raw.strip().replace("\u00a0", "").replace(" ", "").replace("\u2212", "-").replace(",", ".")
+    )
     if not cleaned:
         return None
     try:
         dec = Decimal(cleaned)
     except InvalidOperation:
         return None
-    if not dec.is_finite():
+    if not dec.is_finite() or abs(dec.adjusted()) > 15:
         return None
-    return dec.quantize(_ORE) if quantize_money else dec
+    if not quantize_money:
+        return dec
+    try:
+        return dec.quantize(_ORE)
+    except InvalidOperation:
+        return None
 
 
 def _parse_iso_date_or_datetime(raw: str | None) -> date | None:
@@ -479,7 +535,12 @@ def parse_mva_melding_xml(
             raise MeldingNotBuildableError(
                 "Mva-meldingen mangler både fastsattMerverdiavgift og spesifikasjonslinjer."
             )
-        fastsatt = sum((line.merverdiavgift for line in lines), start=ZERO).quantize(_ORE)
+        try:
+            fastsatt = sum((line.merverdiavgift for line in lines), start=ZERO).quantize(_ORE)
+        except InvalidOperation as err:
+            raise MeldingNotBuildableError(
+                "Mva-meldingen har ugyldig sum av merverdiavgift."
+            ) from err
 
     innsending = _child(dto, "innsending")
     reference = (
@@ -657,18 +718,20 @@ def _extract_mva_receipts_from_dialogs(
         if not is_submitted:
             continue
 
-        # Year check: if text explicitly names a year, require it to match ``year``.
-        text_for_period = f"{title_text} {summary_text}".lower()
-        found_years = {int(match) for match in _YEAR_RE.findall(text_for_period)}
-        if found_years:
-            if year not in found_years:
+        # Year check: strip submission-date clauses (e.g. «levert 10.02.2026»)
+        # before matching the tax period's year so a prior-year receipt filed in
+        # the new year never falsely matches the new year.
+        text_for_period = _strip_submission_date_clauses(f"{title_text} {summary_text}".lower())
+        period_year = _extract_dialog_period_year(text_for_period)
+        if period_year is not None:
+            if period_year != year:
                 continue
         else:
             ref_dt = item.updated_at or item.created_at
             if ref_dt is None or ref_dt.year != year:
                 continue
 
-        termin_idx = _extract_dialog_termin_index(text_for_period, period_type)
+        termin_idx = _extract_dialog_termin_index(text_for_period, period_type, year=year)
         if termin_idx is None or not 1 <= termin_idx <= period_type.per_year:
             continue
 
@@ -686,28 +749,74 @@ def _extract_mva_receipts_from_dialogs(
     return receipts
 
 
-def _extract_dialog_termin_index(text: str, period_type: PeriodType) -> int | None:
+def _strip_submission_date_clauses(text: str) -> str:
+    """Remove filing/receipt date clauses like «levert 10.02.2026» or «innsendt 10. januar 2026»."""
+    return _SUBMISSION_CLAUSE_RE.sub(" ", text)
+
+
+def _extract_dialog_period_year(period_text: str) -> int | None:
+    """Extract the VAT period's year, binding tightly to period phrases first."""
+    for pattern in _PERIOD_BOUND_YEAR_PATTERNS:
+        match = pattern.search(period_text)
+        if match is not None:
+            return int(match.group(1))
+    # Fallback: standalone year outside any full calendar date (DD.MM.YYYY / YYYY-MM-DD).
+    without_dates = _FULL_DATE_RE.sub(" ", period_text)
+    standalone = _YEAR_RE.search(without_dates)
+    return int(standalone.group(1)) if standalone is not None else None
+
+
+def _extract_dialog_termin_index(
+    text: str, period_type: PeriodType, *, year: int | None = None
+) -> int | None:
+    period_text = _strip_submission_date_clauses(text.lower())
     if period_type is PeriodType.AAR:
         return 1
 
     if period_type is PeriodType.TO_MAANEDER:
+        best_pos: int | None = None
+        best_idx: int | None = None
         for name, idx in _TWO_MONTH_NAMES.items():
-            if (
-                name in text
-                or name.replace("-", " - ") in text
-                or name.replace("-", "\u2013") in text
-            ):
-                return idx
+            for variant in (name, name.replace("-", " - "), name.replace("-", "\u2013")):
+                pos = period_text.find(variant)
+                if pos != -1 and (best_pos is None or pos < best_pos):
+                    best_pos = pos
+                    best_idx = idx
+        if best_idx is not None:
+            return best_idx
     elif period_type is PeriodType.TRE_MAANEDER:
+        best_pos = None
+        best_idx = None
         for name, idx in _QUARTER_NAMES.items():
-            if name in text or name.replace("-", "\u2013") in text:
-                return idx
+            for variant in (name, name.replace("-", "\u2013")):
+                pos = period_text.find(variant)
+                if pos != -1 and (best_pos is None or pos < best_pos):
+                    best_pos = pos
+                    best_idx = idx
+        if best_idx is not None:
+            return best_idx
     elif period_type is PeriodType.MAANED:
-        for name, idx in _MONTH_NAMES.items():
-            if re.search(rf"\b{re.escape(name)}\b", text):
-                return idx
+        if year is not None:
+            paired = re.search(
+                rf"(?<!\d\.\s)(?<!\d\s)\b({_ALL_MONTHS_PATTERN})\s+{year}\b",
+                period_text,
+                re.IGNORECASE,
+            )
+            if paired is not None:
+                return _MONTH_NAMES[paired.group(1).lower()]
+        # Match earliest month occurrence in the stripped period phrase (not Jan..Dec dict order),
+        # preferring months not preceded by a day-of-month like «10. januar».
+        first_any: int | None = None
+        for m in _MONTH_TOKEN_RE.finditer(period_text):
+            month_idx = _MONTH_NAMES[m.group(1).lower()]
+            if first_any is None:
+                first_any = month_idx
+            if not _DAY_OF_MONTH_PREFIX_RE.search(period_text[: m.start()]):
+                return month_idx
+        if first_any is not None:
+            return first_any
 
-    match = _DIALOG_TERMIN_RE.search(text)
+    match = _DIALOG_TERMIN_RE.search(period_text)
     if match is not None:
         raw_num = match.group(1) or match.group(2) or match.group(3)
         if raw_num is not None:
@@ -768,6 +877,7 @@ async def sync_mva_from_altinn(
     company: Company,
     year: int,
     dry_run: bool = True,
+    book_settlement: bool = False,
     naering: str | None = None,
     user_id: int | None = None,
     key_id: int | None = None,
@@ -797,6 +907,9 @@ async def sync_mva_from_altinn(
     chosen = setup.get(naering)
     orgnr = _require_vat_applicable_for_year(company, year, category=chosen.category)
     summaries = await service.year_overview(db, company, year, chosen, setup)
+    imported_proposals = (
+        await elsewhere.proposals(db, company, summaries, setup) if not dry_run else {}
+    )
 
     sources_used: list[str] = []
     warnings: list[str] = []
@@ -976,6 +1089,7 @@ async def sync_mva_from_altinn(
                 deadline=summary.deadline,
                 today=as_of,
             )
+            imported_voucher = imported_proposals.get(summary.termin.index)
             created = await elsewhere.record(
                 db,
                 company=company,
@@ -984,9 +1098,10 @@ async def sync_mva_from_altinn(
                 termin=summary.termin,
                 filed_on=effective_filed_on,
                 amount=altinn_amount,
-                voucher_id=None,
+                voucher_id=imported_voucher.voucher_pk if imported_voucher is not None else None,
                 user_id=user_id,
                 key_id=key_id,
+                book_settlement=book_settlement and imported_voucher is None,
             )
             marked = True
             filing_id = created.id
@@ -1089,6 +1204,7 @@ async def import_mva_xml(
     raw_bytes: bytes,
     filed_on: date | None = None,
     dry_run: bool = True,
+    book_settlement: bool = False,
     user_id: int | None = None,
     key_id: int | None = None,
     today: date | None = None,
@@ -1185,6 +1301,18 @@ async def import_mva_xml(
                 f"{termin.label} kan bare være sendt mellom "
                 f"{termin.end.strftime('%d.%m.%Y')} og i dag"
             )
+        imported_voucher = None
+        if melding is not None:
+            term_summary = service.PeriodSummary(
+                termin=termin,
+                deadline=deadline,
+                melding=melding,
+                latest=None,
+                filed=None,
+            )
+            imported_voucher = (await elsewhere.proposals(db, company, [term_summary], setup)).get(
+                termin.index
+            )
         created = await elsewhere.record(
             db,
             company=company,
@@ -1193,9 +1321,10 @@ async def import_mva_xml(
             termin=termin,
             filed_on=effective_filed_on,
             amount=parsed.fastsatt_merverdiavgift,
-            voucher_id=None,
+            voucher_id=imported_voucher.voucher_pk if imported_voucher is not None else None,
             user_id=user_id,
             key_id=key_id,
+            book_settlement=book_settlement and imported_voucher is None,
         )
         marked = True
         already_closed = True

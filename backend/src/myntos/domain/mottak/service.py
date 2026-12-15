@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import enum
+import hashlib
 import json
 import logging
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
+from myntos.core.i18n import current_language
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.identity.models import CompanyMembership, User
 from myntos.domain.ledger import service as ledger_service
@@ -24,6 +27,7 @@ from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.service import SupplierInvoiceLineInput
 from myntos.domain.mottak import address as address_rules
+from myntos.domain.mottak import hints as mottak_hints
 from myntos.domain.mottak import parser as email_parser
 from myntos.domain.mottak.allocation import ensure_inbox_address as ensure_inbox_address
 from myntos.domain.mottak.errors import (
@@ -37,6 +41,7 @@ from myntos.domain.mottak.errors import (
 from myntos.domain.mottak.models import (
     CompanyInboxAddress,
     IncomingMailDocument,
+    MailDocumentSource,
     MailDocumentStatus,
     SenderPolicy,
 )
@@ -46,11 +51,14 @@ from myntos.storage.base import DocumentStorage
 logger = logging.getLogger(__name__)
 
 MAX_ALLOWED_SENDERS = 200
+MAX_DIRECT_UPLOAD_FILES = 10
 
 
 class SenderTrust(enum.StrEnum):
-    """Security classification displayed alongside every received email invoice."""
+    """Security classification displayed alongside every received email or uploaded item."""
 
+    # Uploaded directly inside Myntos by an authenticated company member (or key).
+    EGEN_OPPLASTING = "egen_opplasting"
     # Sender is a verified member of this company and passed auth checks.
     EGEN_BRUKER = "egen_bruker"
     # Sender matches the company's approved-sender allowlist and passed auth checks.
@@ -176,8 +184,14 @@ def evaluate_sender_trust(
     member_emails: frozenset[str],
     allowed_senders: Sequence[str],
     dkim_aligned: bool = False,
+    source_kind: str = MailDocumentSource.EPOST.value,
 ) -> SenderAssessment:
-    """Classify sender trustworthiness and list concrete Norwegian security warnings."""
+    """Classify sender trustworthiness and list concrete security warnings."""
+    if source_kind == MailDocumentSource.OPPLASTING.value:
+        # Directly uploaded by an authenticated member of this company inside Myntos:
+        # SMTP SPF/DKIM/DMARC checks do not apply and must never emit fake warnings.
+        return SenderAssessment(trust=SenderTrust.EGEN_OPPLASTING, warnings=())
+    is_en = current_language() == "en"
     normalised_from = sender_email.strip().lower()
     normalised_env = envelope_from.strip().lower()
     normalised_reply = reply_to.strip().lower() if reply_to else None
@@ -188,17 +202,27 @@ def evaluate_sender_trust(
     if dmarc_result == "fail":
         auth_failed = True
         warnings.append(
-            "DMARC feilet: e-posten kan være sendt av noen som utgir seg for å være avsenderen"
+            "DMARC failed: the email may have been sent by someone impersonating the sender"
+            if is_en
+            else "DMARC feilet: e-posten kan være sendt av noen som utgir seg for å være avsenderen"
         )
     if spf_result in ("fail", "softfail"):
         if spf_result == "fail":
             auth_failed = True
         warnings.append(
-            f"SPF-sjekk ga «{spf_result}»: avsenderserveren er ikke godkjent for avsenderdomenet"
+            f'SPF check returned "{spf_result}": the sending server is not authorised for the '
+            "sender domain"
+            if is_en
+            else f"SPF-sjekk ga «{spf_result}»: avsenderserveren er ikke godkjent for "
+            "avsenderdomenet"
         )
     if dkim_result == "fail":
         auth_failed = True
-        warnings.append("DKIM-signatur feilet: innholdet eller avsenderen kan være endret")
+        warnings.append(
+            "DKIM signature failed: the content or sender may have been altered"
+            if is_en
+            else "DKIM-signatur feilet: innholdet eller avsenderen kan være endret"
+        )
 
     from_domain = address_rules.email_domain(normalised_from)
     env_domain = address_rules.email_domain(normalised_env)
@@ -209,12 +233,18 @@ def evaluate_sender_trust(
     # not pass.
     if env_domain and from_domain and env_domain != from_domain and dmarc_result != "pass":
         warnings.append(
-            f"Teknisk avsender ({normalised_env}) tilhører et annet domene enn From-adressen"
+            f"Technical sender ({normalised_env}) belongs to a different domain than the From "
+            "address"
+            if is_en
+            else f"Teknisk avsender ({normalised_env}) tilhører et annet domene enn From-adressen"
         )
 
     if reply_domain and from_domain and reply_domain != from_domain:
         warnings.append(
-            f"Svaradresse (Reply-To: {normalised_reply}) går til et annet domene enn avsenderen"
+            f"Reply-To address ({normalised_reply}) points to a different domain than the sender"
+            if is_en
+            else f"Svaradresse (Reply-To: {normalised_reply}) går til et annet domene enn "
+            "avsenderen"
         )
 
     positive_auth = has_positive_sender_auth(
@@ -229,11 +259,20 @@ def evaluate_sender_trust(
     is_member = normalised_from in member_emails
     is_allowed = address_rules.sender_matches_allowlist(normalised_from, allowed_senders)
 
+    unknown_sender_warning = (
+        "Unknown sender: check the invoice and bank account number carefully before paying"
+        if is_en
+        else "Ukjent avsender: kontroller faktura og kontonummer nøye før du betaler"
+    )
+
     if auth_failed or warnings:
         return SenderAssessment(trust=SenderTrust.ADVARSEL, warnings=tuple(warnings))
     if not positive_auth:
         missing_auth_warning = (
-            "Avsenderen kunne ikke bekreftes med SPF eller DMARC. "
+            "The sender could not be verified with SPF or DMARC. "
+            "Check the invoice and bank account number carefully before paying."
+            if is_en
+            else "Avsenderen kunne ikke bekreftes med SPF eller DMARC. "
             "Kontroller faktura og kontonummer nøye før du betaler."
         )
         if is_member or is_allowed:
@@ -244,7 +283,7 @@ def evaluate_sender_trust(
         return SenderAssessment(
             trust=SenderTrust.UKJENT,
             warnings=(
-                "Ukjent avsender: kontroller faktura og kontonummer nøye før du betaler",
+                unknown_sender_warning,
                 missing_auth_warning,
             ),
         )
@@ -254,7 +293,7 @@ def evaluate_sender_trust(
         return SenderAssessment(trust=SenderTrust.GODKJENT, warnings=())
     return SenderAssessment(
         trust=SenderTrust.UKJENT,
-        warnings=("Ukjent avsender: kontroller faktura og kontonummer nøye før du betaler",),
+        warnings=(unknown_sender_warning,),
     )
 
 
@@ -351,6 +390,16 @@ async def ingest_inbound_email(
     for attachment in parsed.attachments:
         if attachment.index in existing_indices:
             continue
+        extracted = await mottak_hints.extract_hints_for_document(
+            content=attachment.content,
+            content_type=attachment.content_type,
+            filename=attachment.filename,
+            subject=parsed.subject,
+            body_excerpt=parsed.body_excerpt,
+            sender_name=parsed.sender_name,
+            own_orgnr=company.orgnr,
+            today=now.date(),
+        )
         key = await storage.save(
             content=attachment.content,
             filename=attachment.filename,
@@ -358,6 +407,7 @@ async def ingest_inbound_email(
         )
         doc = IncomingMailDocument(
             company_id=company.id,
+            source_kind=MailDocumentSource.EPOST.value,
             message_id=parsed.message_id,
             attachment_index=attachment.index,
             sender_email=parsed.sender_email,
@@ -375,6 +425,12 @@ async def ingest_inbound_email(
             byte_size=len(attachment.content),
             sha256=attachment.sha256,
             storage_key=key,
+            hint_gross_amount=extracted.gross_amount,
+            hint_date=extracted.doc_date,
+            hint_vendor=extracted.vendor,
+            hint_invoice_number=extracted.invoice_number,
+            hint_kid=extracted.kid,
+            hint_is_credit_note=extracted.is_credit_note,
             status=MailDocumentStatus.NY,
             received_at=now,
         )
@@ -399,11 +455,120 @@ async def ingest_inbound_email(
     )
 
 
+async def upload_mail_documents(
+    db: AsyncSession,
+    storage: DocumentStorage,
+    *,
+    company: Company,
+    files: Sequence[tuple[str | None, bytes]],
+    uploader_email: str | None,
+    uploader_name: str | None,
+    domain: str,
+    note: str | None = None,
+) -> list[IncomingMailDocument]:
+    """Validate, extract local hints, and store 1-10 directly uploaded receipts in Mottatt.
+
+    Every file is magic-byte validated via :func:`bilag_service.validate_document`
+    BEFORE any blob is written to storage or any row is inserted, so a batch with
+    one invalid file stores nothing. Uploaded items carry ``source_kind="opplasting"``
+    and participate identically in ``Mottatt`` and ``Bankavstemming`` matching.
+    """
+    if not files:
+        raise MailDocumentInvalidError("velg minst en fil å laste opp til Mottatt")
+    if len(files) > MAX_DIRECT_UPLOAD_FILES:
+        raise MailDocumentInvalidError(
+            f"du kan laste opp høyst {MAX_DIRECT_UPLOAD_FILES} filer samtidig til Mottatt"
+        )
+
+    cleaned_note = (note or "").strip()[:255]
+    prepared: list[tuple[str, str, bytes, str]] = []
+    for raw_name, content in files:
+        content_type = bilag_service.validate_document(content)
+        display_name = bilag_service.sanitise_filename(
+            (raw_name or "").strip(), content_type=content_type
+        )
+        digest = hashlib.sha256(content).hexdigest()
+        prepared.append((display_name, content_type, content, digest))
+
+    inbox = await ensure_inbox_address(db, company=company)
+    canonical_recipient = address_rules.format_inbox_address(inbox.local_part, domain)
+    now = utc_now()
+    batch_message_id = f"upload:{uuid.uuid4().hex}"
+    sender_addr = (uploader_email or "opplasting@myntos.local").strip().lower()[:320]
+    sender_display = (uploader_name or "").strip()[:255] or None
+
+    saved_keys: list[str] = []
+    created: list[IncomingMailDocument] = []
+    try:
+        for index, (display_name, content_type, content, digest) in enumerate(prepared):
+            extracted = await mottak_hints.extract_hints_for_document(
+                content=content,
+                content_type=content_type,
+                filename=display_name,
+                subject=cleaned_note,
+                body_excerpt=None,
+                sender_name=None,
+                own_orgnr=company.orgnr,
+                today=now.date(),
+            )
+            key = await storage.save(
+                content=content,
+                filename=display_name,
+                content_type=content_type,
+            )
+            saved_keys.append(key)
+            subject = cleaned_note or extracted.vendor or display_name
+            doc = IncomingMailDocument(
+                company_id=company.id,
+                source_kind=MailDocumentSource.OPPLASTING.value,
+                message_id=batch_message_id,
+                attachment_index=index,
+                sender_email=sender_addr,
+                sender_name=sender_display,
+                envelope_from=sender_addr,
+                reply_to=None,
+                recipient_address=canonical_recipient,
+                subject=subject[:500],
+                body_excerpt=None,
+                spf_result=None,
+                dkim_result=None,
+                dmarc_result=None,
+                filename=display_name,
+                content_type=content_type,
+                byte_size=len(content),
+                sha256=digest,
+                storage_key=key,
+                hint_gross_amount=extracted.gross_amount,
+                hint_date=extracted.doc_date,
+                hint_vendor=extracted.vendor,
+                hint_invoice_number=extracted.invoice_number,
+                hint_kid=extracted.kid,
+                hint_is_credit_note=extracted.is_credit_note,
+                status=MailDocumentStatus.NY,
+                received_at=now,
+            )
+            db.add(doc)
+            created.append(doc)
+        await db.flush()
+    except Exception:
+        for key in saved_keys:
+            try:
+                await storage.delete(key)
+            except Exception:
+                logger.warning("Could not clean up orphaned Mottatt blob %s", key, exc_info=True)
+        raise
+
+    return created
+
+
 async def list_mail_documents(
     db: AsyncSession,
     *,
     company: Company,
     status: MailDocumentStatus | None = None,
+    sok: str | None = None,
+    fra: date | None = None,
+    til: date | None = None,
     limit: int = 100,
     offset: int = 0,
 ) -> list[IncomingMailDocument]:
@@ -411,6 +576,27 @@ async def list_mail_documents(
     stmt = select(IncomingMailDocument).where(IncomingMailDocument.company_id == company.id)
     if status is not None:
         stmt = stmt.where(IncomingMailDocument.status == status)
+    if fra is not None:
+        stmt = stmt.where(
+            IncomingMailDocument.received_at >= datetime(fra.year, fra.month, fra.day, tzinfo=UTC)
+        )
+    if til is not None:
+        next_day = til + timedelta(days=1)
+        stmt = stmt.where(
+            IncomingMailDocument.received_at
+            < datetime(next_day.year, next_day.month, next_day.day, tzinfo=UTC)
+        )
+    if sok is not None and sok.strip():
+        escaped = sok.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        stmt = stmt.where(
+            or_(
+                IncomingMailDocument.sender_email.ilike(pattern, escape="\\"),
+                IncomingMailDocument.sender_name.ilike(pattern, escape="\\"),
+                IncomingMailDocument.subject.ilike(pattern, escape="\\"),
+                IncomingMailDocument.filename.ilike(pattern, escape="\\"),
+            )
+        )
     stmt = (
         stmt.order_by(IncomingMailDocument.received_at.desc(), IncomingMailDocument.id.desc())
         .limit(limit)

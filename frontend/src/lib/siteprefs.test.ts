@@ -213,6 +213,7 @@ describe('page eligibility and URL privacy guards', () => {
       '/drift/',
       '/invitasjon/',
       '/bekreft-epost/',
+      '/frigjor-epost/',
       '/nytt-passord/',
       '/fullfor-registrering/',
       '/nytt-selskap/',

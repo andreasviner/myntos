@@ -65,8 +65,9 @@ Debit/Credit preview before posting.
 2. Click «Last ned avstemmingspakke (ZIP)».
 3. The ZIP archive contains `avstemming-sammendrag-<aar>.pdf`, five Norwegian
    Excel CSV files (`avstemming-oversikt.csv`, `bank-avvik.csv`,
-   `kunder-apne.csv`, `leverandorer-apne.csv`, `skatt-og-mva.csv`), and
-   `manifest.json` with SHA-256 checksums for every file.
+   `kunder-apne.csv`, `leverandorer-apne.csv`, `skatt-og-mva.csv`), an
+   additional `psd2-bankstatus.csv` when live PSD2 bank accounts are connected,
+   and `manifest.json` with SHA-256 checksums for every file.
 
 ### 3. Book advance tax (forskuddsskatt)
 

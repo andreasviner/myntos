@@ -36,6 +36,7 @@ from myntos.auth import agent_keys
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.mail import Mail, Mailer
+from myntos.core.security import is_portal_origin
 from myntos.domain.identity.access import (
     Permission,
     has_permission,
@@ -50,9 +51,12 @@ from myntos.domain.identity.agent_key_mail import (
 from myntos.domain.identity.errors import (
     AgentKeyNotFoundError,
     AgentKeyRequiredError,
+    AgentKeyStoppedError,
     InvalidGrantError,
+    NotYourAgentError,
+    PermissionDeniedError,
 )
-from myntos.domain.identity.models import AgentKey, AgentKeyKind, AgentKeyStop
+from myntos.domain.identity.models import AgentKey, AgentKeyKind, AgentKeyStop, OrganizationRole
 from myntos.domain.ledger import service as ledger_service
 
 router = APIRouter(tags=["agent"])
@@ -251,6 +255,9 @@ class AgentSelfResponse(BaseModel):
     # What it may only ask to do: a call needing one of these answers 202
     # approval_pending and waits for its person (myntos-godkjenning).
     approval_scopes: list[str]
+    # Whether this key may fetch Open Banking / PSD2 bank details directly
+    # without waiting for per-request approval on /godkjenning/.
+    psd2_read_allowed: bool = False
     company_id: int
     company_name: str
     orgnr: str | None
@@ -310,6 +317,7 @@ async def who_am_i(caller: CurrentCaller, db: DbSession) -> AgentSelfResponse:
         key_kind="integration" if key.is_integration else "agent",
         scopes=sorted(scope.value for scope in key.scope_set),
         approval_scopes=sorted(scope.value for scope in key.approval_scope_set),
+        psd2_read_allowed=bool(key.psd2_read_allowed),
         company_id=company.id,
         company_name=company.name,
         orgnr=company.orgnr,
@@ -337,6 +345,9 @@ class AgentKeyResponse(BaseModel):
     scopes: list[str]
     # What the key may only ask to do, each request waiting for its person.
     approval_scopes: list[str]
+    # Whether this key has ongoing permission to fetch Open Banking / PSD2
+    # bank details without per-request approval on /godkjenning/.
+    psd2_read_allowed: bool = False
     # waiting: made, not yet taken into use. active: in use. stopped: revoked,
     # by a person or by Myntos (revoked_reason says which). expired: past a
     # deadline nobody had to act on.
@@ -366,6 +377,7 @@ def _key_response(key: AgentKey, *, user_id: int) -> AgentKeyResponse:
         name=key.name,
         scopes=sorted(scope.value for scope in key.scope_set),
         approval_scopes=sorted(scope.value for scope in key.approval_scope_set),
+        psd2_read_allowed=bool(key.psd2_read_allowed),
         state=agent_keys.key_state(key, now=utc_now()),
         person_name=key.user.full_name,
         is_own=key.user_id == user_id,
@@ -430,6 +442,7 @@ class IssuedAgentKeyResponse(BaseModel):
 @router.post("/companies/{company_id}/agent-keys", status_code=status.HTTP_201_CREATED)
 async def create_agent_key(
     payload: CreateAgentKeyRequest,
+    request: Request,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -453,6 +466,11 @@ async def create_agent_key(
     ``revisor``, whose access is read-only audit inspection without agent keys).
     """
     require_permission(context.membership.role, Permission.AGENT_KEY_CREATE)
+    if is_portal_origin(request) and context.membership.role is not OrganizationRole.EMPLOYEE:
+        raise PermissionDeniedError(
+            "agentnøkler for roller med regnskapstilgang må opprettes under "
+            "Innstillinger og Tilgang i Myntos, ikke fra ansatt- eller timelisteportalen."
+        )
     scopes = agent_keys.parse_scopes(payload.scopes)
     issued = await agent_keys.issue_key(
         db,
@@ -504,6 +522,56 @@ async def stop_agent_key(
     ):
         raise AgentKeyNotFoundError("fant ingen slik nøkkel")
     agent_keys.stop_key(key, AgentKeyStop.PERSON)
+
+
+class AgentKeyPsd2Request(BaseModel):
+    """Enable or disable ongoing direct Open Banking / PSD2 bank access for one agent key."""
+
+    allowed: bool
+
+
+@router.put("/companies/{company_id}/agent-keys/{key_id}/psd2")
+async def set_agent_key_psd2_access(
+    key_id: int,
+    payload: AgentKeyPsd2Request,
+    request: Request,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> AgentKeyResponse:
+    """Turn ongoing direct PSD2 bank access on or off for one agent key.
+
+    Off by default on every newly created key so PSD2 bank details wait on
+    /godkjenning/. Turning it **off** (``allowed=false``) is allowed for the
+    key's owner or anyone with ``member:manage`` and immediately causes future
+    PSD2 requests from this key to wait on /godkjenning/ again. Turning it
+    **on** (``allowed=true``) is restricted to the key's own owner on a live
+    key with ``ledger:read`` (403 ``not_your_agent`` for colleagues; 400
+    ``agent_key_stopped`` for a stopped or expired key).
+
+    Closed to API keys (403 ``not_for_agent_keys``, rule 5).
+    """
+    if is_portal_origin(request):
+        raise PermissionDeniedError(
+            "direkte PSD2-banktilgang for agentnøkler må administreres i Myntos, "
+            "ikke fra ansatt- eller timelisteportalen."
+        )
+    key = await agent_keys.get_key(db, company_id=context.company.id, key_id=key_id)
+    if key.user_id != user.id and not has_permission(
+        context.membership.role, Permission.MEMBER_MANAGE
+    ):
+        raise AgentKeyNotFoundError("fant ingen slik nøkkel")
+    if payload.allowed:
+        if key.user_id != user.id:
+            raise NotYourAgentError("bare den som laget nøkkelen kan gi direkte PSD2-banktilgang")
+        require_permission(context.membership.role, Permission.LEDGER_READ)
+        if agent_keys.key_state(key, now=utc_now()) not in {"waiting", "active"}:
+            raise AgentKeyStoppedError(
+                "nøkkelen er stoppet eller utløpt, så direkte banktilgang kan ikke slås på"
+            )
+    key.psd2_read_allowed = payload.allowed
+    await db.flush()
+    return _key_response(key, user_id=user.id)
 
 
 class AgentAccessRequest(BaseModel):

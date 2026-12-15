@@ -289,7 +289,8 @@ async function buildChartCard(chart: Chart): Promise<HTMLElement> {
 
 export function initHelpDrawer(): void {
   const dialog = document.getElementById('hjelp-skuff') as HTMLDialogElement | null;
-  if (dialog === null) return;
+  if (dialog === null || dialog.dataset.helpBound === 'true') return;
+  dialog.dataset.helpBound = 'true';
 
   const route = normalizeRoutePath(window.location.pathname);
   const fallback = fallbackRouteHelp(route);

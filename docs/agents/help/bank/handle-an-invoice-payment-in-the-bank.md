@@ -8,13 +8,18 @@ skill: myntos-bank
 # Handle an invoice payment in the bank
 
 When a customer pays an invoice with its KID (the payment reference printed
-on the invoice), the bank line on «Bankavstemming» names the invoice. The
-sale itself was already entered in the books when the invoice was issued, so
-the payment is not new income: it settles what the customer owed (account
-1500). «Før som innbetaling på faktura …» on the line posts exactly that,
-with the date and amount from the bank, and reconciles the line in the same
-press. The thing to avoid is entering the payment as a sale, which would count
-the same income twice.
+on the invoice), the bank line on «Bankavstemming» names the invoice. If the
+company uses Open Banking (PSD2) bank sync and an incoming NOK line uniquely
+matches one open NOK invoice on both KID and exact remaining amount (with no
+competing unmatched bank voucher or prior reversal), Myntos settles it
+automatically as «Betalt» during sync. Otherwise, such as with manual
+`camt.053` uploads, partial payments, or overpayments, the line stays under
+«Ikke avstemt» for confirmation. The sale itself was already entered in the
+books when the invoice was issued, so the payment is not new income: it settles
+what the customer owed (account 1500). «Før som innbetaling på faktura …» on
+the line posts exactly that, with the date and amount from the bank, and
+reconciles the line in the same press. The thing to avoid is entering the
+payment as a sale, which would count the same income twice.
 
 ## They might ask
 

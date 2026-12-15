@@ -33,6 +33,7 @@ from fastapi.routing import APIRoute
 from myntos.api.deps import (
     INTEGRATION_EXTENSION,
     KEY_PREVIEW_EXTENSION,
+    KEY_PSD2_EXTENSION,
     KEY_SCOPE_EXTENSION,
 )
 
@@ -627,10 +628,25 @@ OPENAPI_TAGS: list[dict[str, str]] = [
         ),
     },
     {
+        "name": "dokumentarkiv",
+        "description": (
+            "Company document archive (`dokumentarkiv`): loan agreements, signed contracts, "
+            "leases, and other reference papers kept beside the books and optionally filed "
+            "under a customer or supplier, a loan, or a contract."
+        ),
+    },
+    {
         "name": "klima",
         "description": (
             "Climate accounting (`klimaregnskap` / ESG): spend-based Scope 1/2/3 CO2e emissions "
             "from NS 4102 accounts, activity overrides, and PDF/CSV reports."
+        ),
+    },
+    {
+        "name": "notifications",
+        "description": (
+            "Push notification preferences, per-company mutes, iOS/Android device token "
+            "registration, and test push delivery. Signed-in user session only."
         ),
     },
     {
@@ -655,6 +671,7 @@ OPENAPI_TAG_GROUPS: list[dict[str, Any]] = [
             "webhooks",
             "auth",
             "account",
+            "notifications",
         ],
     },
     {
@@ -671,6 +688,7 @@ OPENAPI_TAG_GROUPS: list[dict[str, Any]] = [
             "parter",
             "produkter",
             "avtaler",
+            "dokumentarkiv",
         ],
     },
     {
@@ -928,6 +946,7 @@ _PUBLIC_AUTH_PATHS = frozenset(
         "/api/v1/auth/providers",
         "/api/v1/auth/password/forgot",
         "/api/v1/auth/password/reset",
+        "/api/v1/auth/email/release",
         "/api/v1/auth/email/verify",
         "/api/v1/auth/invitations/lookup",
         "/api/v1/auth/invitations/accept",
@@ -949,7 +968,13 @@ _PUBLIC_AUTH_PATHS = frozenset(
         "/api/v1/vis-dokument/{token}/svar",
         "/api/v1/auth/passkeys/login/begin",
         "/api/v1/auth/passkeys/login/finish",
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/api/v1/mcp",
+        "/.well-known/oauth-authorization-server",
+        "/.well-known/oauth-authorization-server/api/v1/mcp",
+        "/authorize",
         "/api/v1/oauth/metadata",
+        "/api/v1/oauth/register",
         "/api/v1/oauth/token",
         "/api/v1/klientfeil",
     }
@@ -1071,13 +1096,17 @@ def install_custom_openapi(app: FastAPI) -> None:
                 scope = operation.get(KEY_SCOPE_EXTENSION)
                 is_public = scope == "none" or path in _PUBLIC_AUTH_PATHS
                 is_preview = operation.get(KEY_PREVIEW_EXTENSION) is True
+                is_psd2 = operation.get(KEY_PSD2_EXTENSION) is True
 
-                if scope in {"write", "post"} and not is_preview and "202" not in responses:
+                if (
+                    (scope in {"write", "post"} and not is_preview) or is_psd2
+                ) and "202" not in responses:
                     responses["202"] = {
                         "description": (
                             "Held for human approval on `/godkjenning/` (`approval_pending`). "
-                            "Returned when an agent key may only ask for this scope, or always "
-                            "for `x-myntos-key-send` routes. Poll the URL in `Location`."
+                            "Returned when an agent key may only ask for this scope, on PSD2 "
+                            "bank-data routes until direct PSD2 access is enabled on the key, "
+                            "or always for `x-myntos-key-send` routes. Poll the URL in `Location`."
                         ),
                         "headers": {
                             "Location": {
@@ -1140,18 +1169,18 @@ def install_custom_openapi(app: FastAPI) -> None:
                     )
 
                 # Advertise optional Idempotency-Key & Myntos-Note headers where supported.
-                if _supports_idempotency(method, path, operation):
+                supports_idemp = _supports_idempotency(method, path, operation)
+                supports_note = (
+                    (scope in {"write", "post"} and not is_preview) or is_psd2
+                ) and not is_public
+                if supports_idemp or supports_note:
                     params = operation.setdefault("parameters", [])
                     existing_names = {
                         p.get("name") for p in params if isinstance(p, dict) and "name" in p
                     }
-                    if "Idempotency-Key" not in existing_names:
+                    if supports_idemp and "Idempotency-Key" not in existing_names:
                         params.append({"$ref": "#/components/parameters/IdempotencyKey"})
-                    if (
-                        scope in {"write", "post"}
-                        and not is_preview
-                        and "Myntos-Note" not in existing_names
-                    ):
+                    if supports_note and "Myntos-Note" not in existing_names:
                         params.append({"$ref": "#/components/parameters/MyntosNote"})
 
         app.openapi_schema = schema

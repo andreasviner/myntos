@@ -26,10 +26,13 @@ Norwegian legal rules encoded here:
 
 from __future__ import annotations
 
+import json
 import logging
+import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,6 +59,7 @@ from myntos.domain.fravaer.models import (
     InntektsmeldingDraft,
     InntektsmeldingStatus,
     InntektsmeldingYtelse,
+    NavApiFamily,
     VacationEntitlement,
 )
 from myntos.domain.ledger.models import Company
@@ -91,6 +95,68 @@ _INACTIVE_ABSENCE_STATUSES = frozenset(
 _SICK_KINDS = frozenset({AbsenceKind.EGENMELDING.value, AbsenceKind.SYKEMELDING.value})
 _VALID_YTELSER = frozenset(y.value for y in InntektsmeldingYtelse)
 _VALID_IM_STATUSES = frozenset(s.value for s in InntektsmeldingStatus)
+_MANUAL_IM_STATUSES = frozenset(
+    {
+        InntektsmeldingStatus.UTKAST.value,
+        InntektsmeldingStatus.KLAR.value,
+        InntektsmeldingStatus.SENDT_MANUELT.value,
+    }
+)
+_VALID_AARSAK = frozenset({"Ny", "Endring"})
+_VALID_NAV_APIS = frozenset(f.value for f in NavApiFamily)
+
+
+def ytelse_to_nav_api_family(ytelse: str) -> str:
+    """Resolve which NAV LPS API owns a Myntos ``InntektsmeldingYtelse`` value."""
+    if ytelse == InntektsmeldingYtelse.SYKEPENGER.value:
+        return NavApiFamily.SYKEPENGER.value
+    if ytelse in (
+        InntektsmeldingYtelse.FORELDREPENGER.value,
+        InntektsmeldingYtelse.SVANGERSKAPSPENGER.value,
+    ):
+        return NavApiFamily.FORELDREPENGER.value
+    return NavApiFamily.SIF.value
+
+
+def _validate_optional_uuid(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    try:
+        return str(uuid.UUID(cleaned))
+    except ValueError as err:
+        raise InvalidAbsenceDataError("ugyldig UUID for NAV-forespørsels-ID") from err
+
+
+def _json_default(obj: object) -> str:
+    if isinstance(obj, Decimal):
+        return f"{quantize_money(obj):.2f}"
+    if isinstance(obj, date):
+        return obj.isoformat()
+    return str(obj)
+
+
+def encode_json_list(items: list[dict[str, Any]] | None) -> str | None:
+    """Serialize an optional structured list to compact UTF-8 JSON for encrypted storage."""
+    if items is None:
+        return None
+    return json.dumps(items, ensure_ascii=False, default=_json_default)
+
+
+def decode_json_list(raw: str | None) -> list[dict[str, Any]]:
+    """Decode an encrypted JSON list column defensively (returning ``[]`` when empty)."""
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [item for item in parsed if isinstance(item, dict)]
+
 
 _KIND_LABELS_NB: dict[str, str] = {
     AbsenceKind.FERIE.value: "ferie",
@@ -1196,11 +1262,24 @@ async def create_inntektsmelding_draft(
     employer_requests_refund: bool = True,
     refund_amount_monthly: Decimal | None = None,
     naturalytelser_dropped_monthly: Decimal = ZERO,
+    nav_forespoersel_id: str | None = None,
+    nav_ytelse_api: str | None = None,
+    contact_name: str | None = None,
+    contact_phone: str | None = None,
+    aarsak_innsending: str = "Ny",
+    endring_aarsaker: list[dict[str, Any]] | None = None,
+    naturalytelser: list[dict[str, Any]] | None = None,
+    refusjon_endringer: list[dict[str, Any]] | None = None,
     user_id: int | None = None,
 ) -> InntektsmeldingDraft:
     """Create a NAV Inntektsmelding draft with automatic 3-month § 8-28 salary calculation."""
     if ytelse not in _VALID_YTELSER:
         raise InvalidAbsenceDataError(f"ugyldig ytelsestype «{ytelse}»")
+    if aarsak_innsending not in _VALID_AARSAK:
+        raise InvalidAbsenceDataError("aarsak_innsending må være «Ny» eller «Endring»")
+    if nav_ytelse_api is not None and nav_ytelse_api not in _VALID_NAV_APIS:
+        raise InvalidAbsenceDataError("ugyldig NAV-tjeneste for inntektsmelding")
+    clean_nav_ref = _validate_optional_uuid(nav_forespoersel_id)
 
     emp = await _load_employee(db, company, employee_id)
 
@@ -1256,6 +1335,10 @@ async def create_inntektsmelding_draft(
         raise InvalidAbsenceDataError("bortfalte naturalytelser kan ikke være negative")
     clean_nat = quantize_money(naturalytelser_dropped_monthly)
 
+    resolved_api = nav_ytelse_api or ytelse_to_nav_api_family(ytelse)
+    clean_contact_name = (contact_name or "").strip()[:120] or None
+    clean_contact_phone = (contact_phone or "").strip()[:32] or None
+
     draft = InntektsmeldingDraft(
         company_id=company.id,
         employee_id=emp.id,
@@ -1271,6 +1354,14 @@ async def create_inntektsmelding_draft(
         refund_amount_monthly=clean_refund,
         naturalytelser_dropped_monthly=clean_nat,
         status=InntektsmeldingStatus.UTKAST.value,
+        nav_forespoersel_id=clean_nav_ref,
+        nav_ytelse_api=resolved_api,
+        contact_name=clean_contact_name,
+        contact_phone=clean_contact_phone,
+        aarsak_innsending=aarsak_innsending,
+        endring_aarsaker_json=encode_json_list(endring_aarsaker),
+        naturalytelser_json=encode_json_list(naturalytelser),
+        refusjon_endringer_json=encode_json_list(refusjon_endringer),
         created_by_user_id=user_id,
         created_at=utc_now(),
     )
@@ -1293,14 +1384,44 @@ async def update_inntektsmelding_draft(
     refund_amount_monthly: Decimal | None = None,
     naturalytelser_dropped_monthly: Decimal | None = None,
     status: str | None = None,
+    nav_forespoersel_id: str | None = None,
+    clear_nav_forespoersel_id: bool = False,
+    contact_name: str | None = None,
+    contact_phone: str | None = None,
+    aarsak_innsending: str | None = None,
+    endring_aarsaker: list[dict[str, Any]] | None = None,
+    naturalytelser: list[dict[str, Any]] | None = None,
+    refusjon_endringer: list[dict[str, Any]] | None = None,
 ) -> InntektsmeldingDraft:
     """Update fields or status on a NAV Inntektsmelding draft."""
     draft = await get_inntektsmelding_draft(db, company, draft_id)
 
     if status is not None:
-        if status not in _VALID_IM_STATUSES:
-            raise InvalidAbsenceDataError(f"ugyldig status «{status}» for inntektsmelding")
+        if status not in _MANUAL_IM_STATUSES:
+            raise InvalidAbsenceDataError(
+                f"ugyldig status «{status}» for manuell oppdatering av inntektsmelding"
+            )
         draft.status = status
+
+    if clear_nav_forespoersel_id:
+        draft.nav_forespoersel_id = None
+    elif nav_forespoersel_id is not None:
+        draft.nav_forespoersel_id = _validate_optional_uuid(nav_forespoersel_id)
+
+    if contact_name is not None:
+        draft.contact_name = contact_name.strip()[:120] or None
+    if contact_phone is not None:
+        draft.contact_phone = contact_phone.strip()[:32] or None
+    if aarsak_innsending is not None:
+        if aarsak_innsending not in _VALID_AARSAK:
+            raise InvalidAbsenceDataError("aarsak_innsending må være «Ny» eller «Endring»")
+        draft.aarsak_innsending = aarsak_innsending
+    if endring_aarsaker is not None:
+        draft.endring_aarsaker_json = encode_json_list(endring_aarsaker)
+    if naturalytelser is not None:
+        draft.naturalytelser_json = encode_json_list(naturalytelser)
+    if refusjon_endringer is not None:
+        draft.refusjon_endringer_json = encode_json_list(refusjon_endringer)
 
     if clear_employer_period:
         draft.employer_period_start = None
@@ -1387,6 +1508,10 @@ async def _build_render_data(
         employer_requests_refund=draft.employer_requests_refund,
         refund_amount_monthly=draft.refund_amount_monthly,
         naturalytelser_dropped_monthly=draft.naturalytelser_dropped_monthly,
+        contact_name=draft.contact_name,
+        contact_phone=draft.contact_phone,
+        aarsak_innsending=draft.aarsak_innsending,
+        nav_innsending_id=draft.nav_innsending_id,
     )
 
 

@@ -17,6 +17,7 @@ import sys
 import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,13 +46,35 @@ _SOF_MARKERS: Final = frozenset(
 )
 
 
+class LogoLayout(StrEnum):
+    """How a company's uploaded logo is arranged with its name on outgoing PDFs.
+
+    Every option keeps the seller's full legal name on the document as required
+    by bokføringsforskriften § 5-1-1 nr. 2:
+
+    - ``side_by_side``: logo, thin vertical rule, and smaller bold name beside it.
+    - ``stacked``: classic layout with logo on top and full-size name underneath.
+    - ``compact_name``: only the larger logo stands at the top of the page,
+      with the legal seller name placed quietly in the page footer (best for
+      wordmarks that already include the company name).
+    - ``none``: no logo on PDFs (clean text-only letterhead with the seller's
+      name only); the uploaded logo still appears in the web company selector.
+    """
+
+    SIDE_BY_SIDE = "side_by_side"
+    STACKED = "stacked"
+    COMPACT_NAME = "compact_name"
+    NONE = "none"
+
+
 @dataclass(frozen=True)
 class LogoImage:
-    """Normalised baseline RGB JPEG bytes with pixel dimensions for PDF embedding."""
+    """Normalised baseline RGB JPEG bytes with pixel dimensions and layout for PDF embedding."""
 
     jpeg_bytes: bytes
     width_px: int
     height_px: int
+    layout: LogoLayout = LogoLayout.SIDE_BY_SIDE
 
 
 @dataclass(frozen=True)
@@ -74,6 +97,33 @@ def logo_version(company: Company) -> str | None:
     if not company.logo_storage_key:
         return None
     return hashlib.sha256(company.logo_storage_key.encode("utf-8")).hexdigest()[:12]
+
+
+def logo_layout_of(company: Company) -> LogoLayout:
+    """Return ``company``'s configured PDF logo layout, defaulting to ``side_by_side``."""
+    raw = getattr(company, "logo_layout", None)
+    if isinstance(raw, LogoLayout):
+        return raw
+    if isinstance(raw, str):
+        if raw == "switcher_only":
+            return LogoLayout.NONE
+        try:
+            return LogoLayout(raw)
+        except ValueError:
+            return LogoLayout.SIDE_BY_SIDE
+    return LogoLayout.SIDE_BY_SIDE
+
+
+async def update_logo_layout(
+    db: AsyncSession,
+    *,
+    company: Company,
+    layout: LogoLayout,
+) -> LogoLayout:
+    """Persist ``company``'s preferred PDF header arrangement for its logo."""
+    company.logo_layout = layout.value
+    await db.flush()
+    return layout
 
 
 def sniff_logo_content_type(content: bytes) -> str:
@@ -206,12 +256,25 @@ async def upload_logo(
         except Exception:  # pragma: no cover - best-effort cleanup of superseded logo
             logger.exception("Could not delete superseded logo %s", old_key)
 
-    return LogoImage(jpeg_bytes=jpeg_bytes, width_px=width_px, height_px=height_px)
+    return LogoImage(
+        jpeg_bytes=jpeg_bytes,
+        width_px=width_px,
+        height_px=height_px,
+        layout=logo_layout_of(company),
+    )
 
 
-async def load_logo(storage: DocumentStorage, *, company: Company) -> LogoImage | None:
-    """Load the company's logo from storage, or ``None`` if unset or unavailable."""
+async def load_logo(
+    storage: DocumentStorage,
+    *,
+    company: Company,
+    layout_override: LogoLayout | None = None,
+) -> LogoImage | None:
+    """Load the company's logo for PDF rendering, or ``None`` if unset, hidden, or unavailable."""
     if not company.logo_storage_key:
+        return None
+    layout = layout_override if layout_override is not None else logo_layout_of(company)
+    if layout is LogoLayout.NONE:
         return None
     try:
         raw = await storage.load(company.logo_storage_key)
@@ -223,7 +286,7 @@ async def load_logo(storage: DocumentStorage, *, company: Company) -> LogoImage 
     except InvalidLogoError:
         logger.exception("Stored logo blob for company %s is unreadable", company.id)
         return None
-    return LogoImage(jpeg_bytes=raw, width_px=width_px, height_px=height_px)
+    return LogoImage(jpeg_bytes=raw, width_px=width_px, height_px=height_px, layout=layout)
 
 
 async def get_logo_bytes(storage: DocumentStorage, *, company: Company) -> tuple[bytes, str]:

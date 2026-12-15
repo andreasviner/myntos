@@ -17,11 +17,12 @@ pages: /organisasjon/
 
 1. Signed in with the right company chosen at the top right, open company
    settings via the gear icon («Innstillinger») or the company menu →
-   **Innstillinger for selskapet** (`https://myntos.no/organisasjon/#ki`).
+   **Innstillinger for selskapet** → **Tilpasning** (`https://myntos.no/organisasjon/#ki`).
 2. Scroll to **KI i Myntos**.
-3. Tick **Slå av KI for <selskapsnavn>** to turn KI off. The box is unticked
-   while KI is on; ticking it turns all built-in KI off for this company.
-4. Untick the box to turn KI back on.
+3. Untick **Bruk KI i Myntos for <selskapsnavn>** to turn KI off. The box is
+   ticked while KI is on; unticking it turns all built-in KI off for this
+   company.
+4. Tick the box again to turn KI back on.
 
 ## What changes when it is off
 

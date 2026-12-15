@@ -25,7 +25,11 @@ any one of them breaks it:
    no `company_id`, no IP address, no user agent and no foreign key at all.
    `contact_email` (RFC 5321 max 254 chars) is nullable and populated **only**
    when the sender explicitly types an e-mail address in the optional field,
-   and never read from a session or account.
+   and never read from a session or account. `resolved_at` (migration
+   `d8f9a0b1c218`) is a plain UTC timestamp set when an item is marked `done`,
+   preserved across later replies or duplicate `done` saves, and cleared if
+   reopened or declined, so resolution times stay measurable without
+   `changed_at` drift.
    `test_the_table_has_no_column_that_could_name_the_sender` lists the columns
    exactly, so adding one fails a test that sends you here.
 2. **The routes do not ask who is calling.** No `CurrentUser`,
@@ -112,12 +116,44 @@ QuickNav. The `page` field is prefilled automatically from the current pathname
 sending. Zero network requests happen until the sender presses «Send
 tilbakemelding».
 
-## The operator reads on a page and acts in the shell
+## The operator reads and thanks on a page, and deletes in the shell
 
-Reading and the status are on `/drift/` (docs/operator.md), opened by the
-deployment's operator key and nothing else: every item with the sender's text,
-newest first, and a status to set. Everything that reaches somebody or cannot
-be undone stays in the shell:
+Reading, the status and a thank-you are on `/drift/` (docs/operator.md),
+opened by the deployment's operator key and nothing else: every item with the
+sender's text, newest first, and a status to set.
+
+**Thanking a sender from the page (2026-12-11).** The owner asked to write a
+short message on an item with a `contact_email` and have «Ferdig» send it.
+`POST /api/v1/drift/tilbakemeldinger/{number}/epost` (`{message, mark_done}`)
+mails `feedback_reply` to that item's own address and to nothing else, from
+`kontakt@myntos.no`, with the same subject every time («Takk for
+tilbakemeldingen din til Myntos (#12)»). The owner's choices, and why each holds:
+
+- **Sent, never stored.** The message is not written to `reply` or anywhere
+  else; the sender's reference shows the status, not this text. A stored copy
+  would be one more place a stranger's correspondence lives.
+- **No text, no mail.** «Ferdig» in the status list sends only when the box
+  has something in it; empty, it changes the status alone. «Fyll inn
+  takkemelding» puts in a default thank-you for the kind (`lib/drift.ts`),
+  always in Bokmål because the mail is, and never over text already written.
+- **The status follows the mail, not the other way.** `mark_done` closes the
+  item only once the transport took the message. Unconfigured mail or a
+  refusal (the mail guard's 60-second cooldown per recipient and subject means
+  a second send to the same item right after the first is refused) answers 200
+  with `email_sent: false` and a Bokmål `error`, and leaves the status as it
+  was.
+- **From the contact mailbox, on the sending domain only.** `Mail.from_address`
+  asks for `kontakt@`; `resolve_sender` in `core/mail.py` grants it only on
+  the domain of `MAIL_FROM`, so a self-hosted deployment that sends as its own
+  domain keeps SPF and DKIM aligned and falls back to `MAIL_FROM`. The answer's
+  `sender` says which address was used.
+- **Neutral Trustpilot link, brand-controlled.** When
+  `BrandConfig.trustpilot_url` is set (default
+  `https://no.trustpilot.com/review/myntos.no` on Myntos, `None` on sibling or
+  custom brand plugins unless opted in), `feedback_reply` appends a single
+  neutral Trustpilot review invitation to both the plain-text and HTML parts.
+
+Deleting cannot be undone, so it stays in the shell, with the stored reply:
 
 ```
 cd backend
@@ -133,9 +169,10 @@ uv run python -m myntos.domain.feedback.triage delete 12            # spam, or a
 When the sender provided a voluntary `contact_email`, `triage reply` commits
 the reply to the database first and then automatically sends **only the
 operator's reply** via the configured mailer (`feedback_reply` in
-`domain/feedback/mail.py`, `Reply-To: kontakt@myntos.no`), never quoting the
-sender's raw submission text so no accounting data travels over outbound mail.
-Pass `--no-mail` to update the stored reply without sending an e-mail.
+`domain/feedback/mail.py`, from and `Reply-To: kontakt@myntos.no`, the same
+mail the page sends), never quoting the sender's raw submission text so no
+accounting data travels over outbound mail. Pass `--no-mail` to update the
+stored reply without sending an e-mail.
 
 Until 2026-10-28 there was no page at all, and this section said why: a route
 that reads every stranger's words would be the most attractive one in Myntos,
@@ -145,11 +182,14 @@ journal over ssh, and the objection is met rather than dropped. It is not a
 role: there is no operator account, membership or session, only one 256-bit
 key per deployment, stored as its digest, that no company's key or login can
 stand in for. Unset, the routes answer 404. And it is not the whole of the
-shell's power: a reply reaches the sender and a deletion is for good, so a key
-that leaks can mark items read and nothing worse
-(`test_a_leaked_key_can_change_a_status_and_nothing_else`). On the production
-box the command reads `<repo>/.env`, so it is production's feedback, as the
-page is.
+shell's power: a deletion is for good, so it stays there. Since 2026-12-11 a
+leaked key can do one thing that reaches somebody: mail a sender who left an
+address, from `kontakt@myntos.no`, with words the key's holder wrote. Only
+that address, never the sender's own text, at most what the mail guard lets
+through per recipient. That was accepted for being able to thank people from
+the page (`test_a_leaked_key_reaches_these_routes_and_nothing_else` in
+`myntos-ki` lists every route the key opens). On the production box the
+command reads `<repo>/.env`, so it is production's feedback, as the page is.
 
 Wherever the text is shown, it was written by a stranger to be read by
 whoever reads it. `show` prints it between markers labelled untrusted, because

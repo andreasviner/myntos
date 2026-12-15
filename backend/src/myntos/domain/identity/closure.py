@@ -57,11 +57,14 @@ from myntos.domain.bank.models import BankStatementFile
 from myntos.domain.bank.payment_models import (
     BankConsent,
     BankConsentStatus,
+    BankOnboarding,
     OcrImportFile,
+    OpenBankingProviderCode,
     PaymentBatch,
 )
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
+from myntos.domain.dokumentarkiv.models import CompanyDocument
 from myntos.domain.faktura.models import InvoiceReminder, RecurringInvoice, SalesDocument
 from myntos.domain.faktura.portal_models import (
     AutoPurringPlan,
@@ -99,6 +102,7 @@ from myntos.domain.leverandor.models import (
 from myntos.domain.lonn.models import (
     Employee,
     Employment,
+    FeriepengerAdjustment,
     NavRefundClaim,
     PayrollRun,
     PayrollRunBenefitLine,
@@ -249,6 +253,47 @@ async def plan_closure(
     )
 
 
+async def _cancel_ztl_subscription_best_effort(db: AsyncSession, company_id: int) -> None:
+    """Stop per-company ZTL billing when closing a company, without ever blocking closure.
+
+    Only runs when ZTL credentials are configured and the company has an
+    ``Accepted`` ZTL onboarding. Any remote or transport failure is logged
+    without PII, organisation numbers, or secrets so company closure always
+    succeeds cleanly.
+    """
+    from myntos.integrations import ztl
+
+    if ztl.resolve_credentials() is None:
+        return
+    accepted = list(
+        await db.scalars(
+            select(BankOnboarding).where(
+                BankOnboarding.company_id == company_id,
+                BankOnboarding.provider == OpenBankingProviderCode.ZTL.value,
+                BankOnboarding.status == "Accepted",
+            )
+        )
+    )
+    if not accepted:
+        return
+    seen_targets: set[tuple[str, str]] = set()
+    for onboarding in accepted:
+        cc = (onboarding.country_code or "NO").strip().upper()
+        orgnr = (onboarding.organization_number or "").strip()
+        if not orgnr or (cc, orgnr) in seen_targets:
+            continue
+        seen_targets.add((cc, orgnr))
+        try:
+            await ztl.ZTL_CLIENT.cancel_company_subscription(
+                country_code=cc, organization_number=orgnr
+            )
+        except Exception:
+            logger.warning(
+                "Could not cancel ZTL subscription while closing company_id=%s",
+                company_id,
+            )
+
+
 async def close_company(
     db: AsyncSession,
     company: Company,
@@ -277,18 +322,28 @@ async def close_company(
     # Anything this request already changed is written while the rows exist,
     # as in the erasure: the commit at the end must not chase deleted rows.
     await db.flush()
+    await _cancel_ztl_subscription_best_effort(db, company.id)
 
     if plan.outcome is ClosureOutcome.DELETED:
         from myntos.auth import idempotency
 
         await idempotency.purge_for_company(db, company.id)
         logo_key = company.logo_storage_key
+        # Papers in the document archive do not make books (erasure.has_books),
+        # so a company holding only those is deleted here, and their files with
+        # it: the cascade takes the rows, and nothing would name the files after.
+        archive_keys = list(
+            await db.scalars(
+                select(CompanyDocument.storage_key).where(CompanyDocument.company_id == company.id)
+            )
+        )
         # The database cascades take the seeded chart, VAT codes, bank
         # accounts, register snapshot, products, memberships, keys and invitations.
         await db.execute(delete(Company).where(Company.id == company.id))
         db.expunge(company)
-        if logo_key and storage is not None:
-            await storage.delete(logo_key)
+        if storage is not None:
+            for key in [*([logo_key] if logo_key else []), *archive_keys]:
+                await storage.delete(key)
         return plan
 
     from myntos.auth import idempotency
@@ -357,6 +412,7 @@ async def close_company(
         .values(enabled=False)
         .execution_options(synchronize_session="fetch")
     )
+    now_closed = utc_now()
     await db.execute(
         update(BankConsent)
         .where(
@@ -369,7 +425,21 @@ async def close_company(
                 )
             ),
         )
-        .values(status=BankConsentStatus.TILBAKEKALT.value)
+        .values(
+            status=BankConsentStatus.TILBAKEKALT.value,
+            revoked_at=now_closed,
+            auto_sync_enabled=False,
+        )
+        .execution_options(synchronize_session="fetch")
+    )
+    await db.execute(
+        update(BankOnboarding)
+        .where(
+            BankOnboarding.company_id == company.id,
+            BankOnboarding.provider == OpenBankingProviderCode.ZTL.value,
+            BankOnboarding.status == "Accepted",
+        )
+        .values(status="Cancelled", updated_at=now_closed)
         .execution_options(synchronize_session="fetch")
     )
     # Closed books stop emitting outbound webhooks; reopening does not re-arm them.
@@ -634,6 +704,10 @@ async def _stored_keys(db: AsyncSession, company_id: int) -> list[str]:
     keys += await db.scalars(
         select(OcrImportFile.storage_key).where(OcrImportFile.company_id == company_id)
     )
+    # The document archive (dokumentarkiv): loan agreements, contracts and other papers.
+    keys += await db.scalars(
+        select(CompanyDocument.storage_key).where(CompanyDocument.company_id == company_id)
+    )
     logo_key = await db.scalar(
         select(Company.logo_storage_key).where(
             Company.id == company_id, Company.logo_storage_key.is_not(None)
@@ -708,6 +782,9 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
     )
     await db.execute(delete(AmeldingSubmission).where(AmeldingSubmission.company_id == company_id))
     await db.execute(delete(NavRefundClaim).where(NavRefundClaim.company_id == company_id))
+    await db.execute(
+        delete(FeriepengerAdjustment).where(FeriepengerAdjustment.company_id == company_id)
+    )
     await db.execute(
         delete(PayrollVariableLine).where(PayrollVariableLine.company_id == company_id)
     )

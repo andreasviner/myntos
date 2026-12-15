@@ -40,7 +40,13 @@ describe('isIndexable', () => {
   });
 
   it('keeps out the pages a mailed link lands on', () => {
-    for (const path of ['/bekreft-epost/', '/nytt-passord/', '/invitasjon/', '/fullfor-registrering/']) {
+    for (const path of [
+      '/bekreft-epost/',
+      '/frigjor-epost/',
+      '/nytt-passord/',
+      '/invitasjon/',
+      '/fullfor-registrering/',
+    ]) {
       expect(isIndexable(path)).toBe(false);
     }
   });
@@ -69,5 +75,6 @@ describe('isIndexable', () => {
     expect(isIndexable('/ordbok/')).toBe(true);
     expect(isIndexable('/ordbok/mva-melding/')).toBe(true);
     expect(isIndexable('/databehandleravtale/')).toBe(true);
+    expect(isIndexable('/kid-og-ocr/')).toBe(true);
   });
 });

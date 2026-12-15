@@ -1,6 +1,6 @@
 ---
 title: Book foreign software subscriptions and reverse-charge VAT
-description: How a person books foreign SaaS, cloud, AI, and digital services (e.g. Figma, AWS, OpenAI, Adobe, Microsoft) with reverse-charge VAT (omvendt avgiftsplikt, SAF-T code 14/86) on /kontantstrom/ or /leverandorfaktura/, both for VAT-registered and non-VAT-registered companies. Use when someone asks how to book foreign software or SaaS in Myntos.
+description: How a person books foreign SaaS, cloud, AI, and digital services (e.g. Figma, AWS, OpenAI, Adobe, Microsoft) with reverse-charge VAT (omvendt avgiftsplikt, SAF-T code 86/87) on /kontantstrom/ or /leverandorfaktura/, both for VAT-registered and non-VAT-registered companies. Use when someone asks how to book foreign software or SaaS in Myntos.
 pages: /kontantstrom/ /leverandorfaktura/ /mva/
 skill: myntos-kontantstrom
 ---
@@ -43,16 +43,18 @@ avgiftsplikt`).
    subscriptions) or **`6553` Programvare** (purchased software licences).
 4. Pick the reverse-charge VAT code for foreign services:
    - **VAT-registered company with full deduction right:** Use reverse-charge
-     service purchase with deduction (**SAF-T code `14` / `86`**). Output 25 %
-     VAT and input 25 % VAT offset each other to `0 kr` net payable, while both
-     lines appear correctly on the MVA-melding.
+     service purchase with deduction (**SAF-T code `86`**). Output 25 %
+     VAT and input 25 % VAT are calculated automatically on top of the invoice
+     amount and offset each other to `0 kr` net payable, while both lines appear
+     correctly on the MVA-melding. Leave «Faktisk mva-beløp» blank (or `0` in
+     Excel import).
    - **VAT-registered company without deduction right (exempt activity):** Use
      reverse-charge without deduction (**SAF-T code `87`**): 25 % VAT is added
      to your cost and paid on the MVA-melding.
    - **Non-VAT-registered company:** If your total purchases of foreign
-     remotely delivered services exceed **2 000 kr ex. VAT in a quarter**, you
-     must file a quarterly «Omvendt avgiftsplikt» VAT return on `/mva/` and pay
-     25 % VAT (mval. § 3-30).
+     remotely delivered services exceed **2 000 kr ex. VAT in a quarter**, use
+     **SAF-T code `87`** (or `89` for low-rate services), file a quarterly
+     «Omvendt avgiftsplikt» VAT return on `/mva/`, and pay 25 % VAT (mval. § 3-30).
 5. Verify the suggested Debit/Credit lines and save the voucher.
 
 ### Unpaid foreign invoice («Leverandørfakturaer» on `/leverandorfaktura/`)
@@ -61,7 +63,7 @@ avgiftsplikt`).
    leverandørfaktura».
 2. Select the foreign supplier, enter the NOK amount (ex. VAT, same as invoice
    total when 0 % foreign VAT), pick account `6420` or `6553`, and choose the
-   reverse-charge VAT code (`14`/`86` or `87`).
+   reverse-charge VAT code (`86` or `87`).
 3. Press «Registrer leverandørfaktura» and record the bank payment when paid.
 
 ## If something stops them

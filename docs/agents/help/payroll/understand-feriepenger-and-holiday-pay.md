@@ -57,16 +57,14 @@ person is unsure, the accountant is the right one to ask.
    a rate.
 
 Runs already posted keep what they accrued: a posted voucher is never changed.
-To take this year's accrual back out, post one manual voucher
-([Post a manual voucher](https://myntos.no/llms/help/opening-balance-and-year-end/post-a-manual-voucher.md))
-that debits `2940` and credits `5020` with the accrued holiday pay, and debits
-`2780` and credits `5401` with the accrued AGA on it (the year's totals on
-`5020` and `5401` are the amounts). Then, in June next year, **leave
-«Feriepengeoppgjør» unticked**: the settlement pays out what the posted runs
-accrued, not the balance on `2940`, so ticking it would pay the holiday pay the
-voucher took back. This is for a company where the owner is the only one on
-payroll; with others on it, their holiday pay stays, and the accountant should
-work out the voucher.
+To adjust this year's holiday-pay accrual across all already-posted runs (for
+example from 10,2 % down to 0 %, or up to 12,0 %), open «Lønnsinnstillinger» on
+«Lønn» and use «Etterberegn feriepenger for året»
+([Adjust feriepenger accruals for the year](https://myntos.no/llms/help/payroll/adjust-feriepenger-for-the-year.md)).
+Myntos computes the exact year-to-date difference per employee, posts one
+balanced adjustment voucher on `5020`/`2940` and `5401`/`2780`, and
+automatically keeps account `2940` reconciliation, Sammenstillingsoppgave, and
+next year's June settlement in sync.
 
 ## Good to know
 

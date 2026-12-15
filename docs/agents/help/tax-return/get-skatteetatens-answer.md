@@ -25,11 +25,14 @@ otherwise on request.
    «Skattemeldinger for året».
 2. «Sendt og mottatt»: the line «Svar fra Skatteetaten: …» is Skatteetaten's
    own words, and «Svaret fra Skatteetaten» downloads the answer.
-3. «Sendt, venter på svar» or «Sendt, venter på revisor»: press «Hent svar fra
-   Skatteetaten» (after «Logg inn med ID-porten for å hente svaret» if the
-   login has run out). The page says whether it arrived, «Skatteetaten har
-   ikke svart ennå. Prøv igjen senere.», or that it still waits for the
-   revisor.
+3. «Sendt, venter på svar»: Myntos automatically polls Skatteetaten right after
+   sending (and when opening the year while logged in with ID-porten), showing
+   «Henter svar fra Skatteetaten …». For «Sendt, venter på revisor» (or if the
+   answer was not ready during auto-polling), press «Hent svar fra
+   Skatteetaten». Without an active ID-porten login, pressing the button goes
+   through ID-porten first and fetches the answer automatically when they
+   return. The page says whether it arrived, «Skatteetaten har ikke svart ennå.
+   Prøv igjen senere.», or that it still waits for the revisor.
 4. Every filing has «Næringsspesifikasjonen (XML)», «Skattemeldingen (XML)»
    and «Kontrollresultatet»: exactly what was checked and sent.
 

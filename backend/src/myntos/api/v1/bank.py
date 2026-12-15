@@ -13,41 +13,52 @@ from one through the invoice's own
 history, and the bank agreeing with it is not a reason to touch it.
 """
 
+import json
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
+from pydantic import BaseModel, Field, ValidationError
 
 from myntos.api.deps import (
+    KEY_PREVIEW,
     KEY_READ,
     CurrentCompany,
     CurrentUser,
     DbSession,
     Storage,
+    can_see_psd2,
     key_post,
     key_write,
 )
 from myntos.api.files import file_response
-from myntos.domain.bank import matching
+from myntos.core.error_messages_en import localize_text
+from myntos.domain.bank import csv_import, matching
 from myntos.domain.bank import multi_match as bank_multi_match
 from myntos.domain.bank import rules as bank_rules
 from myntos.domain.bank import service as bank_service
+from myntos.domain.bank.errors import InvalidBankStatementError
 from myntos.domain.bank.models import BankRule, BankStatement, BankStatementLine
 from myntos.domain.bank.multi_match import (
     MAX_ALLOCATIONS,
     CustomerInvoiceAllocation,
     SupplierInvoiceAllocation,
 )
+from myntos.domain.bank.payment_models import BankConnectedAccount, BankPaymentInstruction
 from myntos.domain.bank.rules import MAX_BATCH_APPLY, MAX_PRIORITY, RuleDirection, RuleSuggestion
 from myntos.domain.bank.service import MAX_MULTI_VOUCHER_MATCHES
+from myntos.domain.bilag.errors import UnsupportedDocumentError
+from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES, CashFlowDirection
+from myntos.domain.ledger.dimensions import InvalidDimensionError
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.service import MAX_COMPOSITE_PARTS, CompositePart
 from myntos.domain.leverandor.service import SupplierPaymentState
+from myntos.domain.mottak import service as mottak_service
+from myntos.domain.mottak.service import SenderTrust
 
 router = APIRouter(tags=["bank"])
 
@@ -65,6 +76,7 @@ class StatementResponse(BaseModel):
     to_date: date
     opening_balance: Decimal
     closing_balance: Decimal
+    has_verified_balance: bool = True
     lines_new: int
     lines_known: int
     filename: str
@@ -79,6 +91,68 @@ class ImportResponse(BaseModel):
     # the statements are the ones the first import made.
     already_imported: bool
     skipped_unbooked: int
+
+
+class CsvColumnMappingPayload(BaseModel):
+    """Optional column-name overrides for a bank CSV statement import."""
+
+    date_column: str | None = Field(default=None, max_length=120)
+    value_date_column: str | None = Field(default=None, max_length=120)
+    amount_column: str | None = Field(default=None, max_length=120)
+    in_column: str | None = Field(default=None, max_length=120)
+    out_column: str | None = Field(default=None, max_length=120)
+    description_column: str | None = Field(default=None, max_length=120)
+    counterparty_column: str | None = Field(default=None, max_length=120)
+    kid_column: str | None = Field(default=None, max_length=120)
+    reference_column: str | None = Field(default=None, max_length=120)
+    balance_column: str | None = Field(default=None, max_length=120)
+    currency_column: str | None = Field(default=None, max_length=120)
+    type_column: str | None = Field(default=None, max_length=120)
+    status_column: str | None = Field(default=None, max_length=120)
+    delimiter: str | None = Field(default=None, max_length=4)
+    invert_amount_sign: bool = False
+    skip_rows: int | None = Field(default=None, ge=0, le=100)
+
+
+class CsvPreviewLineResponse(BaseModel):
+    booking_date: date
+    value_date: date | None
+    direction: CashFlowDirection
+    amount: Decimal
+    currency: str
+    counterparty_name: str | None
+    remittance: str | None
+    kid: str | None
+    bank_reference: str | None
+    additional_info: str | None
+    status: Literal["ny", "finnes", "overlapp"]
+
+
+class CsvPreviewResponse(BaseModel):
+    company_id: int
+    filename: str
+    detected_bank: str
+    delimiter: str
+    encoding: str
+    headers: list[str]
+    mapping: CsvColumnMappingPayload
+    detected_account_number: str | None
+    suggested_bank_account_id: int | None
+    from_date: date
+    to_date: date
+    currency: str
+    total_rows: int
+    new_rows: int
+    known_rows: int
+    overlap_skipped_rows: int
+    existing_in_period_rows: int
+    skipped_unbooked: int
+    opening_balance: Decimal | None
+    closing_balance: Decimal | None
+    has_verified_balance: bool
+    already_imported: bool
+    warnings: list[str]
+    sample_lines: list[CsvPreviewLineResponse]
 
 
 class SuggestionResponse(BaseModel):
@@ -115,6 +189,49 @@ class SupplierInvoiceSuggestionResponse(BaseModel):
     outstanding: Decimal
     payment_reference: str | None
     payment_state: SupplierPaymentState
+    score: int
+    confidence: Literal["sterk", "mulig"]
+    reasons: list[str]
+
+
+class IncomingEhfSuggestionResponse(BaseModel):
+    """Ranked unhandled incoming EHF (status=ny) candidate for a bank line."""
+
+    incoming_id: int
+    document_type: Literal["faktura", "kreditnota"]
+    invoice_number: str
+    seller_name: str
+    seller_orgnr: str | None
+    issue_date: date | None
+    due_date: date | None
+    currency: str
+    gross_amount: Decimal
+    payment_reference: str | None
+    suggested_tax_code: str
+    suggested_party_id: int | None
+    score: int
+    confidence: Literal["sterk", "mulig"]
+    reasons: list[str]
+
+
+class IncomingMailSuggestionResponse(BaseModel):
+    """Ranked unhandled Mottatt email or uploaded receipt (status=ny) for a bank line."""
+
+    mail_id: int
+    source_kind: Literal["epost", "opplasting"]
+    filename: str
+    content_type: str
+    subject: str
+    sender_name: str | None
+    sender_email: str
+    sender_trust: SenderTrust
+    security_warnings: list[str]
+    received_at: datetime
+    hint_gross_amount: Decimal | None
+    hint_date: date | None
+    hint_vendor: str | None
+    hint_invoice_number: str | None
+    hint_kid: str | None
     score: int
     confidence: Literal["sterk", "mulig"]
     reasons: list[str]
@@ -159,6 +276,26 @@ class UnmatchedBankVoucherResponse(BaseModel):
     party_name: str | None
 
 
+class LinePsd2PaymentResponse(BaseModel):
+    """Provenance of a bank line originating from a PSD2 payment initiated in Myntos."""
+
+    instruction_id: int
+    kind: str
+    status: str
+    creditor_name: str
+    amount: Decimal
+    currency: str
+    cost_amount: Decimal | None = None
+    cost_currency: str | None = None
+    exchange_rate: str | None = None
+    supplier_invoice_id: int | None = None
+    payroll_run_id: int | None = None
+    mva_filing_id: int | None = None
+    payment_batch_id: int | None = None
+    settled_transaction_pk: int | None = None
+    can_book: bool = False
+
+
 class LineResponse(BaseModel):
     id: int
     company_id: int
@@ -187,7 +324,11 @@ class LineResponse(BaseModel):
     suggestions: list[SuggestionResponse]
     invoice: InvoiceHintResponse | None
     supplier_invoice_suggestions: list[SupplierInvoiceSuggestionResponse] = []
+    incoming_ehf_suggestions: list[IncomingEhfSuggestionResponse] = []
+    incoming_mail_suggestions: list[IncomingMailSuggestionResponse] = []
     rule_suggestion: RuleSuggestionResponse | None = None
+    psd2_payment: LinePsd2PaymentResponse | None = None
+    connected_account_id: int | None = None
 
 
 class BankRuleResponse(BaseModel):
@@ -337,6 +478,30 @@ class CreateFromLineRequest(BaseModel):
     description: str = Field(min_length=1, max_length=255)
     tax_code: str | None = Field(default=None, max_length=32)
     party_id: int | None = None
+    account_number: str | None = Field(default=None, max_length=32)
+    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+
+
+class BookIncomingEhfFromLineRequest(BaseModel):
+    """Book an unhandled EHF directly from a bank line and reconcile atomically."""
+
+    type_code: str = Field(min_length=1, max_length=64)
+    description: str | None = Field(default=None, min_length=1, max_length=255)
+    tax_code: str | None = Field(default=None, max_length=32)
+    party_id: int | None = None
+    create_supplier: bool = True
+    account_number: str | None = Field(default=None, max_length=32)
+    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+
+
+class BookIncomingMailFromLineRequest(BaseModel):
+    """Book an unhandled Mottatt e-mail/uploaded document directly from a bank line."""
+
+    type_code: str = Field(min_length=1, max_length=64)
+    description: str | None = Field(default=None, min_length=1, max_length=255)
+    tax_code: str | None = Field(default=None, max_length=32)
+    party_id: int | None = None
+    account_number: str | None = Field(default=None, max_length=32)
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
 
 
@@ -352,6 +517,7 @@ def _statement_response(statement: BankStatement) -> StatementResponse:
         to_date=statement.to_date,
         opening_balance=statement.opening_balance,
         closing_balance=statement.closing_balance,
+        has_verified_balance=statement.has_verified_balance,
         lines_new=statement.lines_new,
         lines_known=statement.lines_known,
         filename=statement.file.filename,
@@ -390,6 +556,61 @@ def _supplier_suggestion_response(
         outstanding=c.outstanding,
         payment_reference=c.payment_reference,
         payment_state=SupplierPaymentState(c.payment_state),
+        score=suggestion.score,
+        confidence="sterk" if suggestion.strong else "mulig",
+        reasons=list(suggestion.reasons),
+    )
+
+
+def _ehf_suggestion_response(
+    suggestion: matching.IncomingEhfSuggestion,
+) -> IncomingEhfSuggestionResponse:
+    c = suggestion.candidate
+    doc_type: Literal["faktura", "kreditnota"] = (
+        "kreditnota" if c.document_type == "kreditnota" else "faktura"
+    )
+    return IncomingEhfSuggestionResponse(
+        incoming_id=c.incoming_id,
+        document_type=doc_type,
+        invoice_number=c.invoice_number,
+        seller_name=c.seller_name,
+        seller_orgnr=c.seller_orgnr,
+        issue_date=c.issue_date,
+        due_date=c.due_date,
+        currency=c.currency,
+        gross_amount=c.gross_amount,
+        payment_reference=c.payment_reference,
+        suggested_tax_code=c.suggested_tax_code,
+        suggested_party_id=c.suggested_party_id,
+        score=suggestion.score,
+        confidence="sterk" if suggestion.strong else "mulig",
+        reasons=list(suggestion.reasons),
+    )
+
+
+def _mail_suggestion_response(
+    suggestion: matching.IncomingMailSuggestion,
+) -> IncomingMailSuggestionResponse:
+    c = suggestion.candidate
+    source_kind: Literal["epost", "opplasting"] = (
+        "opplasting" if c.source_kind == "opplasting" else "epost"
+    )
+    return IncomingMailSuggestionResponse(
+        mail_id=c.mail_id,
+        source_kind=source_kind,
+        filename=c.filename,
+        content_type=c.content_type,
+        subject=c.subject,
+        sender_name=c.sender_name,
+        sender_email=c.sender_email,
+        sender_trust=SenderTrust(c.sender_trust),
+        security_warnings=list(c.security_warnings),
+        received_at=c.received_at,
+        hint_gross_amount=c.hint_gross_amount,
+        hint_date=c.hint_date,
+        hint_vendor=c.hint_vendor,
+        hint_invoice_number=c.hint_invoice_number,
+        hint_kid=c.hint_kid,
         score=suggestion.score,
         confidence="sterk" if suggestion.strong else "mulig",
         reasons=list(suggestion.reasons),
@@ -435,6 +656,29 @@ def _rule_response(rule: BankRule) -> BankRuleResponse:
     )
 
 
+def _psd2_payment_response(instr: BankPaymentInstruction) -> LinePsd2PaymentResponse:
+    supplier_invoice_id, payroll_run_id, mva_filing_id, _ = (
+        bank_service.resolve_psd2_instruction_links(instr)
+    )
+    return LinePsd2PaymentResponse(
+        instruction_id=instr.id,
+        kind=instr.kind,
+        status=instr.status,
+        creditor_name=instr.creditor_name,
+        amount=instr.amount,
+        currency=instr.currency,
+        cost_amount=instr.cost_amount,
+        cost_currency=instr.cost_currency,
+        exchange_rate=instr.exchange_rate,
+        supplier_invoice_id=supplier_invoice_id,
+        payroll_run_id=payroll_run_id,
+        mva_filing_id=mva_filing_id,
+        payment_batch_id=instr.payment_batch_id,
+        settled_transaction_pk=instr.settled_transaction_pk,
+        can_book=bank_service.psd2_instruction_can_book(instr),
+    )
+
+
 def _line_response(
     line: BankStatementLine,
     *,
@@ -442,7 +686,11 @@ def _line_response(
     reversed_vouchers: set[int] | None = None,
     invoices: dict[str, bank_service.InvoiceHint] | None = None,
     supplier_suggestions: list[matching.SupplierInvoiceSuggestion] | None = None,
+    ehf_suggestions: list[matching.IncomingEhfSuggestion] | None = None,
+    mail_suggestions: list[matching.IncomingMailSuggestion] | None = None,
     rule_suggestion: RuleSuggestion | None = None,
+    psd2_instructions: dict[str, BankPaymentInstruction] | None = None,
+    connected_accounts: dict[int, BankConnectedAccount] | None = None,
 ) -> LineResponse:
     hint = (invoices or {}).get(line.kid) if line.kid else None
     rev_set = reversed_vouchers or set()
@@ -477,6 +725,15 @@ def _line_response(
             )
     any_reversed = (line.transaction_pk is not None and line.transaction_pk in rev_set) or any(
         link.transaction_pk in rev_set for link in line.voucher_matches
+    )
+    e2e = bank_service.normalize_end_to_end_id(line.end_to_end_id)
+    psd2_instr = (
+        psd2_instructions.get(e2e) if (psd2_instructions is not None and e2e is not None) else None
+    )
+    conn_acct = (
+        connected_accounts.get(line.bank_account_id)
+        if (connected_accounts is not None and (line.bank_reference or "").strip())
+        else None
     )
     return LineResponse(
         id=line.id,
@@ -513,9 +770,13 @@ def _line_response(
         supplier_invoice_suggestions=[
             _supplier_suggestion_response(s) for s in supplier_suggestions or []
         ],
+        incoming_ehf_suggestions=[_ehf_suggestion_response(s) for s in ehf_suggestions or []],
+        incoming_mail_suggestions=[_mail_suggestion_response(s) for s in mail_suggestions or []],
         rule_suggestion=(
             _rule_suggestion_response(rule_suggestion) if rule_suggestion is not None else None
         ),
+        psd2_payment=_psd2_payment_response(psd2_instr) if psd2_instr is not None else None,
+        connected_account_id=conn_acct.id if conn_acct is not None else None,
     )
 
 
@@ -554,11 +815,219 @@ async def import_statement(
     )
 
 
+def _parse_csv_mapping_json(raw: str | None) -> csv_import.CsvColumnMapping | None:
+    """Decode optional ``mapping_json`` form field into a validated column mapping."""
+    if raw is None or not raw.strip():
+        return None
+    try:
+        loaded = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise InvalidBankStatementError("ugyldig JSON i kolonneoppsettet (mapping_json)") from error
+    if not isinstance(loaded, dict):
+        raise InvalidBankStatementError("kolonneoppsettet (mapping_json) må være et JSON-objekt")
+    try:
+        parsed = CsvColumnMappingPayload.model_validate(loaded)
+    except ValidationError as error:
+        raise InvalidBankStatementError(
+            "ugyldige felt i kolonneoppsettet (mapping_json)"
+        ) from error
+    return csv_import.CsvColumnMapping(
+        date_column=parsed.date_column,
+        value_date_column=parsed.value_date_column,
+        amount_column=parsed.amount_column,
+        in_column=parsed.in_column,
+        out_column=parsed.out_column,
+        description_column=parsed.description_column,
+        counterparty_column=parsed.counterparty_column,
+        kid_column=parsed.kid_column,
+        reference_column=parsed.reference_column,
+        balance_column=parsed.balance_column,
+        currency_column=parsed.currency_column,
+        type_column=parsed.type_column,
+        status_column=parsed.status_column,
+        delimiter=parsed.delimiter,
+        invert_amount_sign=parsed.invert_amount_sign,
+        skip_rows=parsed.skip_rows,
+    )
+
+
+def _mapping_response(mapping: csv_import.CsvColumnMapping) -> CsvColumnMappingPayload:
+    return CsvColumnMappingPayload(
+        date_column=mapping.date_column,
+        value_date_column=mapping.value_date_column,
+        amount_column=mapping.amount_column,
+        in_column=mapping.in_column,
+        out_column=mapping.out_column,
+        description_column=mapping.description_column,
+        counterparty_column=mapping.counterparty_column,
+        kid_column=mapping.kid_column,
+        reference_column=mapping.reference_column,
+        balance_column=mapping.balance_column,
+        currency_column=mapping.currency_column,
+        type_column=mapping.type_column,
+        status_column=mapping.status_column,
+        delimiter=mapping.delimiter,
+        invert_amount_sign=mapping.invert_amount_sign,
+        skip_rows=mapping.skip_rows,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/bank/kontoutskrifter/forhandsvis-csv",
+    openapi_extra=KEY_PREVIEW,
+)
+async def preview_csv_statement(
+    context: CurrentCompany,
+    db: DbSession,
+    file: Annotated[UploadFile, File()],
+    filename: Annotated[str | None, Form()] = None,
+    bank_account_id: Annotated[int | None, Form()] = None,
+    mapping_json: Annotated[str | None, Form()] = None,
+    skip_existing_matches: Annotated[bool, Form()] = True,
+    exchange_rate: Annotated[Decimal | None, Form()] = None,
+) -> CsvPreviewResponse:
+    """Preview a bank CSV export (kontoutskrift i CSV-format) before importing it.
+
+    Stores nothing and writes nothing to the database or archive. Auto-detects
+    Norwegian and international bank CSV dialects (DNB, SpareBank 1, Nordea,
+    Sbanken, Handelsbanken, Folio, Danske Bank, Bulder, Revolut, Wise, and
+    generic CSV), checks for duplicate or overlapping lines already imported
+    (including from ``camt.053`` or PSD2 sync), and verifies running balances
+    when a ``Saldo`` column is present.
+
+    Pass optional ``bank_account_id`` (a registered account on this company),
+    ``mapping_json`` (JSON object overriding detected columns, delimiter, sign
+    inversion, or header row offset), ``skip_existing_matches`` (default
+    ``true`` to skip lines matching an existing line's date, direction, and
+    amount across different import sources), or ``exchange_rate`` for foreign
+    currencies.
+
+    Refusals: 422 ``invalid_bank_statement`` (unreadable CSV, binary/PDF/Excel/XML
+    file, invalid date or amount, missing required columns); 422
+    ``unsupported_statement_currency``; 422 ``unknown_statement_account``; 409
+    ``bank_statement_conflict``; 413 ``document_too_large``. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    content = await file.read()
+    mapping = _parse_csv_mapping_json(mapping_json)
+    preview = await bank_service.preview_statement_csv(
+        db,
+        company=context.company,
+        content=content,
+        filename=filename or file.filename,
+        bank_account_id=bank_account_id,
+        mapping=mapping,
+        skip_existing_matches=skip_existing_matches,
+        exchange_rate=exchange_rate,
+    )
+    return CsvPreviewResponse(
+        company_id=context.company.id,
+        filename=preview.filename,
+        detected_bank=preview.detected_bank,
+        delimiter=preview.delimiter,
+        encoding=preview.encoding,
+        headers=list(preview.headers),
+        mapping=_mapping_response(preview.mapping),
+        detected_account_number=preview.detected_account_number,
+        suggested_bank_account_id=preview.suggested_bank_account_id,
+        from_date=preview.from_date,
+        to_date=preview.to_date,
+        currency=preview.currency,
+        total_rows=preview.total_rows,
+        new_rows=preview.new_rows,
+        known_rows=preview.known_rows,
+        overlap_skipped_rows=preview.overlap_skipped_rows,
+        existing_in_period_rows=preview.existing_in_period_rows,
+        skipped_unbooked=preview.skipped_unbooked,
+        opening_balance=preview.opening_balance,
+        closing_balance=preview.closing_balance,
+        has_verified_balance=preview.has_verified_balance,
+        already_imported=preview.already_imported,
+        warnings=[localize_text(w) for w in preview.warnings],
+        sample_lines=[
+            CsvPreviewLineResponse(
+                booking_date=line.booking_date,
+                value_date=line.value_date,
+                direction=line.direction,
+                amount=line.amount,
+                currency=line.currency,
+                counterparty_name=line.counterparty_name,
+                remittance=line.remittance,
+                kid=line.kid,
+                bank_reference=line.bank_reference,
+                additional_info=line.additional_info,
+                status=line.status,
+            )
+            for line in preview.sample_lines
+        ],
+    )
+
+
+@router.post(
+    "/companies/{company_id}/bank/kontoutskrifter/csv",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("importere en kontoutskrift fra CSV"),
+)
+async def import_csv_statement(
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+    file: Annotated[UploadFile, File()],
+    bank_account_id: Annotated[int, Form()],
+    filename: Annotated[str | None, Form()] = None,
+    mapping_json: Annotated[str | None, Form()] = None,
+    skip_existing_matches: Annotated[bool, Form()] = True,
+    exchange_rate: Annotated[Decimal | None, Form()] = None,
+) -> ImportResponse:
+    """Import a bank CSV export (kontoutskrift i CSV-format) for one registered bank account.
+
+    Always preview first with ``POST …/bank/kontoutskrifter/forhandsvis-csv`` and
+    confirm the target ``bank_account_id`` with the user: CSV files rarely carry
+    an account number, and archiving a statement is permanent under
+    bokføringsloven (no delete path). Idempotent on file SHA-256 and
+    deduplicated against existing bank lines (including cross-source overlap
+    matching when ``skip_existing_matches`` is ``true``).
+
+    When the CSV contains a verified running ``Saldo`` column,
+    ``has_verified_balance`` is ``true`` and ``opening_balance`` /
+    ``closing_balance`` participate in ``/avstemming/``. Without a verified
+    balance column, ``has_verified_balance`` is ``false`` so ``/avstemming/``
+    never compares ledger ``1920`` against a placeholder zero balance.
+
+    Refusals: 422 ``invalid_bank_statement``; 422 ``unknown_statement_account``
+    (``bank_account_id`` not registered on this company); 422
+    ``unsupported_statement_currency``; 409 ``bank_statement_conflict``; 413
+    ``document_too_large``. Needs ``ledger:write`` and ``post`` key scope.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    content = await file.read()
+    mapping = _parse_csv_mapping_json(mapping_json)
+    result = await bank_service.import_statement_csv(
+        db,
+        storage,
+        company=context.company,
+        content=content,
+        filename=filename or file.filename,
+        bank_account_id=bank_account_id,
+        uploaded_by_user_id=user.id,
+        mapping=mapping,
+        skip_existing_matches=skip_existing_matches,
+        exchange_rate=exchange_rate,
+    )
+    return ImportResponse(
+        statements=[_statement_response(s) for s in result.statements],
+        already_imported=result.already_imported,
+        skipped_unbooked=result.skipped_unbooked,
+    )
+
+
 @router.get("/companies/{company_id}/bank/kontoutskrifter", openapi_extra=KEY_READ)
 async def list_statements(
     context: CurrentCompany,
     db: DbSession,
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> list[StatementResponse]:
     """The bank statements (kontoutskrifter) imported into these books, latest period first.
 
@@ -578,12 +1047,15 @@ async def list_statements(
     to spot a gap between two statements. The movements themselves, and
     whether each is explained by a voucher, are ``GET …/bank/linjer``.
 
-    ``limit`` caps the list (1 to 500, default 100). Needs ``ledger:read``,
-    which every role has. Nothing here can be deleted: a statement is primary
-    documentation under bokføringsloven, kept like a receipt.
+    ``limit`` (1 to 500, default 100) and ``offset`` (default 0) paginate the
+    list. Needs ``ledger:read``, which every role has. Nothing here can be
+    deleted: a statement is primary documentation under bokføringsloven, kept
+    like a receipt.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    statements = await bank_service.list_statements(db, company=context.company, limit=limit)
+    statements = await bank_service.list_statements(
+        db, company=context.company, limit=limit, offset=offset
+    )
     return [_statement_response(s) for s in statements]
 
 
@@ -591,7 +1063,11 @@ async def list_statements(
     "/companies/{company_id}/bank/kontoutskrifter/{statement_id}/fil", openapi_extra=KEY_READ
 )
 async def download_statement(
-    statement_id: int, context: CurrentCompany, db: DbSession, storage: Storage
+    statement_id: int,
+    request: Request,
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
 ) -> Response:
     """The file as it was uploaded, byte for byte.
 
@@ -603,41 +1079,82 @@ async def download_statement(
     statement = await bank_service.get_statement(
         db, company=context.company, statement_pk=statement_id
     )
+    if statement.file.camt_version == "ztl-v2" and not can_see_psd2(request, context):
+        from myntos.domain.identity.errors import PermissionDeniedError
+
+        raise PermissionDeniedError("Nøkkelen har ikke tilgang til kontoutskrifter fra PSD2.")
     content = await storage.load(statement.file.storage_key)
     return file_response(
         content,
         media_type=statement.file.content_type,
         filename=statement.file.filename,
         disposition="attachment",
-        fallback="kontoutskrift.xml",
+        fallback=(
+            "kontoutskrift.csv"
+            if statement.file.camt_version == bank_service.CSV_CAMT_VERSION
+            else "kontoutskrift.xml"
+        ),
     )
 
 
 @router.get("/companies/{company_id}/bank/linjer", openapi_extra=KEY_READ)
 async def list_lines(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     status_filter: Annotated[
         Literal["alle", "uavstemt", "avstemt"], Query(alias="status")
     ] = "alle",
+    fra: Annotated[date | None, Query()] = None,
+    til: Annotated[date | None, Query()] = None,
+    bank_account_id: Annotated[int | None, Query()] = None,
+    sok: Annotated[str | None, Query(max_length=200)] = None,
     limit: int = Query(default=200, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> list[LineResponse]:
     """List imported bank statement lines (banklinjer), newest first, with matching suggestions.
 
     Filter with ``status`` (``alle``, ``uavstemt`` for unmatched lines, or
-    ``avstemt`` for reconciled lines) and paginate via ``limit`` (1-500, default
-    200) and ``offset``. Each unmatched line includes deterministic matching
-    suggestions against posted vouchers, open sales invoices (by KID/amount),
-    open supplier invoices, and configured bank rules (``bankregler``). Needs
-    ``ledger:read``.
+    ``avstemt`` for reconciled lines), optional booking date range
+    ``fra``..``til`` (inclusive, ``YYYY-MM-DD``), ``bank_account_id``, and
+    case-insensitive substring ``sok`` (counterparty, remittance, KID,
+    end-to-end ID, bank reference, or additional info). Paginate via ``limit``
+    (1-500, default 200) and ``offset``. Each unmatched line includes
+    deterministic matching suggestions against posted vouchers, open sales
+    invoices (by KID/amount), open supplier invoices, unhandled incoming EHF
+    invoices (``incoming_ehf_suggestions``), unhandled Mottatt receipts/e-mails
+    (``incoming_mail_suggestions``), and configured bank rules
+    (``bankregler``). Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     matched = {"alle": None, "uavstemt": False, "avstemt": True}[status_filter]
     lines = await bank_service.list_lines(
-        db, company=context.company, matched=matched, limit=limit, offset=offset
+        db,
+        company=context.company,
+        matched=matched,
+        bank_account_id=bank_account_id,
+        fra=fra,
+        til=til,
+        sok=sok,
+        limit=limit,
+        offset=offset,
     )
-    suggestions = await bank_service.suggest(db, company=context.company, lines=lines)
+    show_psd2 = can_see_psd2(request, context)
+    psd2_instructions = (
+        await bank_service.psd2_instructions_for_lines(db, company=context.company, lines=lines)
+        if show_psd2
+        else None
+    )
+    connected_accounts = (
+        await bank_service.connected_accounts_by_bank_account(
+            db, company=context.company, active_only=True
+        )
+        if show_psd2
+        else None
+    )
+    suggestions = await bank_service.suggest(
+        db, company=context.company, lines=lines, psd2_instructions=psd2_instructions
+    )
     matched_pks = [line.transaction_pk for line in lines if line.transaction_pk is not None]
     matched_pks.extend(link.transaction_pk for line in lines for link in line.voucher_matches)
     reversed_ = await bank_service.reversed_vouchers(db, matched_pks)
@@ -645,6 +1162,12 @@ async def list_lines(
         db, company=context.company, kids=[line.kid for line in lines if line.kid]
     )
     supplier_suggestions = await bank_service.suggest_supplier_invoices(
+        db, company=context.company, lines=lines, psd2_instructions=psd2_instructions
+    )
+    ehf_suggestions = await bank_service.suggest_incoming_ehf(
+        db, company=context.company, lines=lines
+    )
+    mail_suggestions = await bank_service.suggest_incoming_mails(
         db, company=context.company, lines=lines
     )
     rule_suggestions = await bank_rules.suggest_rules(
@@ -654,6 +1177,8 @@ async def list_lines(
         voucher_suggestions=suggestions,
         invoices=invoices,
         supplier_suggestions=supplier_suggestions,
+        ehf_suggestions=ehf_suggestions,
+        mail_suggestions=mail_suggestions,
     )
     return [
         _line_response(
@@ -662,7 +1187,11 @@ async def list_lines(
             reversed_vouchers=reversed_,
             invoices=invoices,
             supplier_suggestions=supplier_suggestions.get(line.id),
+            ehf_suggestions=ehf_suggestions.get(line.id),
+            mail_suggestions=mail_suggestions.get(line.id),
             rule_suggestion=rule_suggestions.get(line.id),
+            psd2_instructions=psd2_instructions,
+            connected_accounts=connected_accounts,
         )
         for line in lines
     ]
@@ -785,7 +1314,9 @@ async def match_multiple_vouchers(
     "/companies/{company_id}/bank/linjer/{line_id}/avstemming",
     openapi_extra=key_write("fjerne koblingen mellom en banklinje og et bilag"),
 )
-async def remove_match(line_id: int, context: CurrentCompany, db: DbSession) -> LineResponse:
+async def remove_match(
+    line_id: int, request: Request, context: CurrentCompany, db: DbSession
+) -> LineResponse:
     """Remove the reconciliation link from a bank statement line, returning it to unmatched status.
 
     The linked voucher(s) remain untouched in the ledger (undoable). Returns the
@@ -795,11 +1326,32 @@ async def remove_match(line_id: int, context: CurrentCompany, db: DbSession) -> 
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     line = await bank_service.remove_match(db, company=context.company, line_pk=line_id)
-    suggestions = await bank_service.suggest(db, company=context.company, lines=[line])
+    show_psd2 = can_see_psd2(request, context)
+    psd2_instructions = (
+        await bank_service.psd2_instructions_for_lines(db, company=context.company, lines=[line])
+        if show_psd2
+        else None
+    )
+    connected_accounts = (
+        await bank_service.connected_accounts_by_bank_account(
+            db, company=context.company, active_only=True
+        )
+        if show_psd2
+        else None
+    )
+    suggestions = await bank_service.suggest(
+        db, company=context.company, lines=[line], psd2_instructions=psd2_instructions
+    )
     invoices = await bank_service.invoices_by_kid(
         db, company=context.company, kids=[line.kid] if line.kid else []
     )
     supplier_suggestions = await bank_service.suggest_supplier_invoices(
+        db, company=context.company, lines=[line], psd2_instructions=psd2_instructions
+    )
+    ehf_suggestions = await bank_service.suggest_incoming_ehf(
+        db, company=context.company, lines=[line]
+    )
+    mail_suggestions = await bank_service.suggest_incoming_mails(
         db, company=context.company, lines=[line]
     )
     rule_suggestions = await bank_rules.suggest_rules(
@@ -809,14 +1361,50 @@ async def remove_match(line_id: int, context: CurrentCompany, db: DbSession) -> 
         voucher_suggestions=suggestions,
         invoices=invoices,
         supplier_suggestions=supplier_suggestions,
+        ehf_suggestions=ehf_suggestions,
+        mail_suggestions=mail_suggestions,
     )
     return _line_response(
         line,
         suggestions=suggestions.get(line.id),
         invoices=invoices,
         supplier_suggestions=supplier_suggestions.get(line.id),
+        ehf_suggestions=ehf_suggestions.get(line.id),
+        mail_suggestions=mail_suggestions.get(line.id),
         rule_suggestion=rule_suggestions.get(line.id),
+        psd2_instructions=psd2_instructions,
+        connected_accounts=connected_accounts,
     )
+
+
+def _parse_dimension_ids_form(raw: str | None) -> list[int]:
+    if raw is None or not raw.strip():
+        return []
+    stripped = raw.strip()
+    if stripped.startswith("["):
+        try:
+            loaded = json.loads(stripped)
+        except json.JSONDecodeError as error:
+            raise InvalidDimensionError("ugyldig JSON i dimension_value_ids") from error
+        if not isinstance(loaded, list):
+            raise InvalidDimensionError("dimension_value_ids må være en liste med heltall")
+        parsed: list[int] = []
+        for item in loaded:
+            if isinstance(item, bool) or not isinstance(item, int):
+                raise InvalidDimensionError("dimension_value_ids må inneholde heltall")
+            parsed.append(item)
+        if len(parsed) > 9:
+            raise InvalidDimensionError("du kan velge høyst ni dimensjonsverdier")
+        return parsed
+    parts = [part.strip() for part in stripped.split(",") if part.strip()]
+    if len(parts) > 9:
+        raise InvalidDimensionError("du kan velge høyst ni dimensjonsverdier")
+    out: list[int] = []
+    for part in parts:
+        if not part.isdigit():
+            raise InvalidDimensionError("dimension_value_ids må inneholde heltall")
+        out.append(int(part))
+    return out
 
 
 @router.post(
@@ -835,10 +1423,12 @@ async def create_from_line(
 
     Books the exact bank line date, direction, and amount using the chosen
     cashflow ``type_code`` (from ``GET …/cashflow/types``), optional ``tax_code``,
-    ``party_id``, and dimensions, and marks the bank line matched. Irreversible
-    (``post`` scope). Refusals: 404 ``bank_line_not_found``; 409
-    ``bank_line_already_matched``, ``period_locked``, or ``closed_financial_year``;
-    422 ``unknown_cash_flow_type`` or ``unknown_tax_code``. Needs ``ledger:write``.
+    ``party_id``, ``account_number``, and ``dimension_value_ids``, and marks the
+    bank line matched. Irreversible (``post`` scope). Refusals: 404
+    ``bank_line_not_found``; 409 ``bank_line_already_matched``,
+    ``period_locked``, or ``closed_financial_year``; 422
+    ``unknown_cash_flow_type``, ``unknown_tax_code``, or ``bank_match_mismatch``.
+    Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     line, _ = await bank_service.create_entry_from_line(
@@ -849,9 +1439,183 @@ async def create_from_line(
         description=payload.description,
         tax_code=payload.tax_code,
         party_pk=payload.party_id,
+        account_number=payload.account_number,
         dimension_value_ids=payload.dimension_value_ids,
         # From the session, never the payload, for the reason record_entry gives.
         created_by_user_id=user.id,
+    )
+    return _line_response(line)
+
+
+@router.post(
+    "/companies/{company_id}/bank/linjer/{line_id}/bilag-med-vedlegg",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("føre et bilag med vedlegg for en banklinje"),
+)
+async def create_from_line_with_attachments(
+    line_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+    storage: Storage,
+    type_code: Annotated[str, Form(min_length=1, max_length=64)],
+    description: Annotated[str, Form(min_length=1, max_length=255)],
+    files: Annotated[list[UploadFile], File()],
+    tax_code: Annotated[str | None, Form(max_length=32)] = None,
+    party_id: Annotated[int | None, Form()] = None,
+    account_number: Annotated[str | None, Form(max_length=32)] = None,
+    dimension_value_ids: Annotated[str | None, Form()] = None,
+) -> LineResponse:
+    """Post a new voucher from a bank line, archive 1-10 receipt files, and reconcile atomically.
+
+    Accepts ``multipart/form-data`` so a user or agent can attach receipts or
+    PDFs (PDF, PNG, JPEG, WebP, GIF, HEIC; max 25 MB each, up to 10 files) and
+    post + reconcile the bank line in one single transaction. Every file is
+    validated by magic bytes before anything is posted, so an invalid file never
+    leaves an undocumented voucher behind.
+
+    Uses the bank line's exact ``booking_date``, ``amount``, and ``direction``.
+    Pass ``dimension_value_ids`` as a JSON array (``"[1, 2]"``) or
+    comma-separated integers when tagging departments or projects. Irreversible
+    (``post`` scope; may answer 202 ``approval_pending``).
+
+    Refusals: 404 ``bank_line_not_found``, ``party_not_found``,
+    ``dimension_not_found``; 409 ``bank_line_already_matched``,
+    ``period_locked``, ``closed_financial_year``, ``inactive_account``; 413
+    ``document_too_large``; 415 ``unsupported_document``; 422
+    ``bank_match_mismatch``, ``unknown_cash_flow_type``, ``unknown_tax_code``,
+    ``tax_code_not_allowed``, ``invalid_dimension``. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if len(files) > mottak_service.MAX_DIRECT_UPLOAD_FILES:
+        raise UnsupportedDocumentError(
+            f"du kan legge ved høyst {mottak_service.MAX_DIRECT_UPLOAD_FILES} filer samtidig"
+        )
+    dim_ids = _parse_dimension_ids_form(dimension_value_ids)
+    uploads: list[tuple[str | None, bytes]] = []
+    for upload in files:
+        raw = await upload.read(MAX_ATTACHMENT_BYTES + 1)
+        uploads.append((upload.filename, raw))
+    cleaned_tax = (tax_code or "").strip() or None
+    cleaned_account = (account_number or "").strip() or None
+    line, _ = await bank_service.create_entry_from_line_with_attachments(
+        db,
+        storage,
+        company=context.company,
+        line_pk=line_id,
+        type_code=type_code,
+        description=description.strip(),
+        tax_code=cleaned_tax,
+        party_pk=party_id,
+        files=uploads,
+        account_number=cleaned_account,
+        dimension_value_ids=dim_ids,
+        created_by_user_id=user.id,
+    )
+    return _line_response(line)
+
+
+@router.post(
+    "/companies/{company_id}/bank/linjer/{line_id}/ehf/{incoming_id}",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("bokføre mottatt EHF fra en banklinje"),
+)
+async def book_incoming_ehf_from_line(
+    line_id: int,
+    incoming_id: int,
+    payload: BookIncomingEhfFromLineRequest,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+    storage: Storage,
+) -> LineResponse:
+    """Book an unhandled incoming EHF directly from a bank line, archive its PDF, and reconcile.
+
+    Locks both the bank line and the ``PeppolIncomingDocument`` (``status=ny``)
+    ``FOR UPDATE`` inside this company, posts one immutable cash-flow voucher
+    dated on ``line.booking_date`` for the exact bank ``amount`` and
+    ``direction`` (respecting ``faktura`` -> ``ut`` and ``kreditnota`` ->
+    ``inn``), matches or creates the supplier party when ``create_supplier`` is
+    true, archives the EHF PDF (and any embedded attachments) in the append-only
+    bilag archive, marks the EHF ``bokfort``, and links the bank line as
+    ``opprettet`` in one atomic transaction.
+
+    Irreversible (``post`` scope; may answer 202 ``approval_pending``, showing
+    both the bank line and the EHF in ``target``). Refusals: 404
+    ``bank_line_not_found`` or ``incoming_invoice_not_found``; 409
+    ``bank_line_already_matched``, ``incoming_invoice_already_booked``,
+    ``incoming_invoice_dismissed``, ``period_locked``, or
+    ``closed_financial_year``; 422 ``bank_match_mismatch``,
+    ``unknown_cash_flow_type``, ``unknown_tax_code``, or
+    ``tax_code_not_allowed``. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    line, _, _ = await bank_service.book_incoming_ehf_from_line(
+        db,
+        storage,
+        company=context.company,
+        line_pk=line_id,
+        incoming_id=incoming_id,
+        type_code=payload.type_code,
+        description=payload.description,
+        tax_code=payload.tax_code,
+        party_pk=payload.party_id,
+        create_supplier=payload.create_supplier,
+        account_number=payload.account_number,
+        dimension_value_ids=payload.dimension_value_ids,
+        created_by_user_id=user.id,
+        created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
+    )
+    return _line_response(line)
+
+
+@router.post(
+    "/companies/{company_id}/bank/linjer/{line_id}/mottak/{mail_id}",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("bokføre mottatt bilag fra en banklinje"),
+)
+async def book_incoming_mail_from_line(
+    line_id: int,
+    mail_id: int,
+    payload: BookIncomingMailFromLineRequest,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+    storage: Storage,
+) -> LineResponse:
+    """Book an unhandled Mottatt e-mail or uploaded document from a bank line and reconcile.
+
+    Locks both the bank line and the ``IncomingMailDocument`` (``status=ny``)
+    ``FOR UPDATE`` inside this company, posts one immutable cash-flow voucher
+    dated on ``line.booking_date`` for the exact bank ``amount`` and
+    ``direction``, copies the original PDF/image into the append-only bilag
+    archive on that voucher, marks the Mottatt row ``bokfort``, and links the
+    bank line as ``opprettet`` in one atomic transaction.
+
+    Irreversible (``post`` scope; may answer 202 ``approval_pending``, showing
+    both the bank line and the Mottatt item in ``target``). Refusals: 404
+    ``bank_line_not_found`` or ``mail_document_not_found``; 409
+    ``bank_line_already_matched``, ``mail_document_already_booked``,
+    ``mail_document_dismissed``, ``period_locked``, or
+    ``closed_financial_year``; 422 ``bank_match_mismatch``,
+    ``unknown_cash_flow_type``, ``unknown_tax_code``, or
+    ``tax_code_not_allowed``. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    line, _, _ = await bank_service.book_incoming_mail_from_line(
+        db,
+        storage,
+        company=context.company,
+        line_pk=line_id,
+        mail_id=mail_id,
+        type_code=payload.type_code,
+        description=payload.description,
+        tax_code=payload.tax_code,
+        party_pk=payload.party_id,
+        account_number=payload.account_number,
+        dimension_value_ids=payload.dimension_value_ids,
+        created_by_user_id=user.id,
+        created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
     )
     return _line_response(line)
 
@@ -918,6 +1682,7 @@ async def settle_invoice_from_line(
 async def settle_supplier_invoice_from_line(
     line_id: int,
     supplier_invoice_id: int,
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     user: CurrentUser,
@@ -952,7 +1717,24 @@ async def settle_supplier_invoice_from_line(
         supplier_invoice_pk=supplier_invoice_id,
         created_by_user_id=user.id,
     )
-    return _line_response(line)
+    show_psd2 = can_see_psd2(request, context)
+    psd2_instructions = (
+        await bank_service.psd2_instructions_for_lines(db, company=context.company, lines=[line])
+        if show_psd2
+        else None
+    )
+    connected_accounts = (
+        await bank_service.connected_accounts_by_bank_account(
+            db, company=context.company, active_only=True
+        )
+        if show_psd2
+        else None
+    )
+    return _line_response(
+        line,
+        psd2_instructions=psd2_instructions,
+        connected_accounts=connected_accounts,
+    )
 
 
 # --- Bank rules (bankregler) ---------------------------------------------------------
@@ -1096,6 +1878,12 @@ async def list_rule_proposals(
     supplier_suggestions = await bank_service.suggest_supplier_invoices(
         db, company=context.company, lines=lines
     )
+    ehf_suggestions = await bank_service.suggest_incoming_ehf(
+        db, company=context.company, lines=lines
+    )
+    mail_suggestions = await bank_service.suggest_incoming_mails(
+        db, company=context.company, lines=lines
+    )
     rule_suggestions = await bank_rules.suggest_rules(
         db,
         company=context.company,
@@ -1103,6 +1891,8 @@ async def list_rule_proposals(
         voucher_suggestions=suggestions,
         invoices=invoices,
         supplier_suggestions=supplier_suggestions,
+        ehf_suggestions=ehf_suggestions,
+        mail_suggestions=mail_suggestions,
     )
     return [
         BankRuleLineProposalResponse(

@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -121,6 +121,33 @@ WEBHOOK_EVENT_CATALOG: tuple[WebhookEventSpec, ...] = (
         resource_type="period_lock",
         description="Monthly accounting period (YYYY-MM) locked or unlocked.",
         fetch_path="/api/v1/companies/{company_id}/periodelas",
+    ),
+    WebhookEventSpec(
+        event_type="bank.transaksjoner_synkronisert",
+        resource_type="bank_connected_account",
+        description=(
+            "New booked bank transactions synced from a connected PSD2 bank account "
+            "into Bankavstemming."
+        ),
+        fetch_path="/api/v1/companies/{company_id}/betalinger/bankkobling/kontoer",
+    ),
+    WebhookEventSpec(
+        event_type="bank.betaling_oppdatert",
+        resource_type="bank_payment_instruction",
+        description=(
+            "Live PSD2 payment or payroll instruction changed status "
+            "(for example PartlySigned, InProgress, Completed, Rejected, or Cancelled)."
+        ),
+        fetch_path="/api/v1/companies/{company_id}/betalinger/bankkobling/betalinger/{resource_id}",
+    ),
+    WebhookEventSpec(
+        event_type="bank.samtykke_utloper",
+        resource_type="bank_consent",
+        description=(
+            "PSD2 bank account consent entered expiring-soon (utlop_snart) or expired "
+            "(utlopt) status and needs BankID renewal."
+        ),
+        fetch_path="/api/v1/companies/{company_id}/betalinger/bankkobling/samtykke/{resource_id}",
     ),
 )
 WEBHOOK_EVENTS: tuple[str, ...] = tuple(spec.event_type for spec in WEBHOOK_EVENT_CATALOG)
@@ -274,11 +301,12 @@ def build_event_payload(
     resource_id: int | str,
     event_id: str | None = None,
     occurred_at: datetime | None = None,
+    data: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Build ``(event_id, canonical_json)`` containing strictly non-PII event metadata."""
     resolved_id = event_id or str(uuid.uuid4())
     timestamp = as_utc(occurred_at or utc_now()).isoformat()
-    payload = {
+    payload: dict[str, Any] = {
         "company_id": company_id,
         "event_id": resolved_id,
         "event_type": event_type,
@@ -286,6 +314,8 @@ def build_event_payload(
         "resource_id": str(resource_id),
         "resource_type": resource_type,
     }
+    if data is not None:
+        payload["data"] = data
     body = json.dumps(payload, separators=(",", ":"), sort_keys=True)
     return resolved_id, body
 
@@ -458,18 +488,24 @@ async def list_deliveries(
     company: Company,
     webhook_id: int,
     limit: int = DEFAULT_DELIVERY_LIMIT,
+    offset: int = 0,
+    status: str | None = None,
+    event_type: str | None = None,
 ) -> list[WebhookDelivery]:
     """List recent deliveries for one company-owned endpoint, newest first."""
     endpoint = await get_endpoint(db, company=company, webhook_id=webhook_id)
     bounded = max(1, min(limit, MAX_DELIVERY_LIMIT))
+    safe_offset = max(0, offset)
+    query = select(WebhookDelivery).where(
+        WebhookDelivery.company_id == company.id,
+        WebhookDelivery.endpoint_id == endpoint.id,
+    )
+    if status is not None and status.strip():
+        query = query.where(WebhookDelivery.status == status.strip())
+    if event_type is not None and event_type.strip():
+        query = query.where(WebhookDelivery.event_type == event_type.strip())
     rows = await db.scalars(
-        select(WebhookDelivery)
-        .where(
-            WebhookDelivery.company_id == company.id,
-            WebhookDelivery.endpoint_id == endpoint.id,
-        )
-        .order_by(WebhookDelivery.id.desc())
-        .limit(bounded)
+        query.order_by(WebhookDelivery.id.desc()).offset(safe_offset).limit(bounded)
     )
     return list(rows)
 
@@ -665,6 +701,7 @@ async def dispatch_event(
     event_type: str,
     resource_type: str,
     resource_id: int | str,
+    data: dict[str, Any] | None = None,
     deliver_now: bool = False,
     transport: httpx.AsyncBaseTransport | None = None,
     resolver: HostResolver | None = None,
@@ -702,6 +739,7 @@ async def dispatch_event(
             resource_type=resource_type,
             resource_id=resource_id,
             occurred_at=instant,
+            data=data,
         )
         delivery = WebhookDelivery(
             company_id=company_id,
@@ -875,6 +913,7 @@ async def schedule_event(
     event_type: str,
     resource_type: str,
     resource_id: int | str,
+    data: dict[str, Any] | None = None,
 ) -> list[int]:
     """Queue a business event inside the current transaction and dispatch after commit.
 
@@ -888,6 +927,7 @@ async def schedule_event(
         event_type=event_type,
         resource_type=resource_type,
         resource_id=resource_id,
+        data=data,
         deliver_now=False,
     )
     if not deliveries:

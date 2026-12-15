@@ -38,9 +38,14 @@ year after.
    company, its organisation number, the income year and the skattemessig
    resultat. Check all four.
 3. Press «Send inn skattemeldingen». This is the step that cannot be undone.
+   Final submission always requires personal ID-porten (even when validation
+   ran via Altinn systembruker): if not logged in with ID-porten yet, pressing
+   the button goes through ID-porten first and completes submission
+   automatically when they return.
 4. The page says one of:
    - «Skattemeldingen er sendt, og svaret fra Skatteetaten er lagret.»
-   - «Skattemeldingen er sendt. Svaret fra Skatteetaten kommer litt senere.»
+   - «Skattemeldingen er sendt. Svaret fra Skatteetaten hentes automatisk.»
+     (Myntos automatically polls Skatteetaten for the response.)
    - «Skattemeldingen er sendt. Nå må revisoren bekrefte den i Skatteetatens
      løsning.»
 5. **For an ENK sent as «Send inn næringsdelen og fullfør på skatteetaten.no
@@ -60,7 +65,8 @@ year after.
 | No box «Send inn», and «Regnskapet for året er endret etter kontrollen. …» | Something was entered in the year after the check | Check again, read the new figures, then send |
 | «bekreft det skattemessige resultatet i skattemeldingen du kontrollerte før den sendes» | The confirmation did not match the checked figure | Reload, check again, tick and send |
 | «Innsendingen stoppet underveis. Ingenting er bekreftet sendt. …» | Altinn stopped partway | Look in Altinn's inbox before trying again; then check again and send |
-| «logg inn med ID-porten for å kontrollere og sende skattemeldingen» | The ID-porten login ran out | Reload and log in again |
+| «Du er logget inn, men skattemeldingen ble ikke sendt: den står ikke lenger klar. Kontroller året på nytt.» | While they were at ID-porten, the books changed or the return was already filed | Validate the year again and confirm the new figures |
+| «logg inn med ID-porten for å kontrollere og sende skattemeldingen» | The ID-porten login did not take or expired | Reload and press «Send inn skattemeldingen» again |
 
 ## Good to know
 

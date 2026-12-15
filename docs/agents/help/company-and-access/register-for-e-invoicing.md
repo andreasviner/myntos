@@ -1,6 +1,6 @@
 ---
 title: Register for e-invoicing
-description: How an administrator registers a company in Myntos for sending and optionally receiving invoices as EHF over Peppol, under «E-faktura» on the company page. Use when someone asks how to start sending or receiving e-faktura or EHF in Myntos, what «Registrer for e-faktura», «Slå på mottak av e-faktura» or «Slå av mottak av e-faktura» does, or why invoices are not sent as EHF.
+description: How an administrator registers a company in Myntos for sending and optionally receiving invoices as EHF over Peppol, under «Tilkoblinger» → «E-faktura» on the company page. Use when someone asks how to start sending or receiving e-faktura or EHF in Myntos, what «Registrer for e-faktura», «Slå på mottak av e-faktura» or «Slå av mottak av e-faktura» does, or why invoices are not sent as EHF.
 pages: /organisasjon/
 skill: myntos-faktura
 ---
@@ -15,7 +15,7 @@ out). Existing companies without receiving can also activate sending and
 receiving in one click from the overview banner on `/`, on «Faktura»
 (`/faktura/`), or directly inside «Mottatt» (`/innkommende/`).
 
-On the company page under «E-faktura» (`/organisasjon/#efaktura`), an
+On the company page under «Tilkoblinger» -> «E-faktura» (`/organisasjon/#efaktura`), an
 «Administrator» or «Eier» can also register sending separately or switch
 **receiving** on or off at any time.
 
@@ -47,7 +47,7 @@ On the company page under «E-faktura» (`/organisasjon/#efaktura`), an
    choose «Innstillinger for selskapet» (`https://myntos.no/organisasjon/`).
    The link «Sett opp e-faktura under Selskap» in the yellow notice at the top
    of the «Faktura» page leads straight to the card.
-2. Find the card «E-faktura», below «Tilgang».
+2. Open the «Tilkoblinger» tab and find the card «E-faktura».
 3. If it says «For å sende eller motta EHF må selskapet først bekreftes med
    ID-porten …», press «Bekreft eierskapet» and confirm the company first, then
    come back.

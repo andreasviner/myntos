@@ -819,6 +819,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import {
     accountTypeLabel,
     defaultDateRange,
@@ -1549,8 +1550,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         itemLabel.colSpan = 4;
         const overdueText =
           item.days_overdue > 0
-            ? `${item.days_overdue} dager over forfall (${isoDate(item.due_date)})`
-            : `Forfall ${isoDate(item.due_date)}`;
+            ? t(
+                `${item.days_overdue} dager over forfall (${isoDate(item.due_date)})`,
+                `${item.days_overdue} days overdue (${isoDate(item.due_date)})`,
+              )
+            : t(`Forfall ${isoDate(item.due_date)}`, `Due ${isoDate(item.due_date)}`);
         itemLabel.textContent = `${item.reference} - ${item.description} (${overdueText})`;
 
         const itemAmt = moneyCell(item.amount);

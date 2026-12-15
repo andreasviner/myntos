@@ -39,6 +39,16 @@ jobs:
         run: uv run mypy src tests
       - name: Tests (pytest)
         run: uv run pytest
+      - name: Migration immutability check (PR)
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+          tmp_base="$(mktemp -d)"
+          trap 'rm -rf "$tmp_base"' EXIT
+          git archive "origin/${{ github.base_ref }}" -- migrations/versions \
+            | tar -C "$tmp_base" -xf -
+          uv run python -m myntos.db.verify_schema --fingerprint-migrations "$tmp_base/migrations/versions" \
+            | uv run python -m myntos.db.verify_schema --check-immutable - migrations/versions
       - name: Dependency audit (prod)
         run: |
           uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/reqs-prod.txt

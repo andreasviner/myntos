@@ -12,7 +12,8 @@ much the AI or program may do without them:
 
 | Right | Covers | Can it be undone? |
 | --- | --- | --- |
-| «Lese» | Seeing the whole books | Always on, for every key |
+| «Lese» | Seeing the books (excluding PSD2 bank details until approved) | Always on, for every key |
+| «Bankdata fra PSD2» | Reading or syncing Open Banking (PSD2) balances, accounts, synced transactions, and payment statuses | Held on «Godkjenning» first («Godkjenning»); you can approve once or choose «Godkjenn og tillat fremover» and later disable with «Slå av banktilgang» |
 | «Forberede» | Draft invoices, customers and suppliers, matching bank lines, the chart of accounts | Yes: changed or deleted again |
 | «Bokføre» | Posting payments, issuing invoices and credit notes, importing bank statements, closing a year | No: only corrected with a new entry |
 | «Sende til Skatteetaten» | Checking and sending the MVA-melding and the skattemelding | Never by a key on its own («Aldri selv»): a key that may post («Selv» or «Spør meg først» for «Bokføre») can ask, and each one waits for the person on «Godkjenning», with their ID-porten login |

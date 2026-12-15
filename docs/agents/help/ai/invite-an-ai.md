@@ -57,18 +57,28 @@ they want you to work in their books: then this article is how they make one.
    Under the list, «Les mer om KI i Myntos» leads to the KI page, about
    Myntos's own KI, which is a different thing from the key.
    Tick «Jeg har lest dette og vil slå på nøkler for …» and press «Slå på
-   nøkler». The window goes straight on to the form.
-5. Under «Navn på nøkkelen», give it a name they will recognise, such as
+   nøkler».
+5. Read the external-AI privacy notice («Viktig om personvern for eksterne
+   KI-modeller»), which explains that most AI companies save and train on data
+   shared with them (potentially making it public knowledge), while Myntos's own
+   built-in AI models never save or train on your data. Choose «Greit, avbryt»
+   to cancel, «Fortsett» to continue, or «Fortsett og ikke vis igjen» to
+   continue and skip this invite notice in the future. (Skipping this notice
+   does **not** skip the separate privacy warning when approving PSD2 bank data
+   on «Godkjenning».)
+6. Under «Navn på nøkkelen», give it a name they will recognise, such as
    «Claude på jobb-PC». The name is shown next to every entry the key posts.
-6. Under «Hva skal den få gjøre?», choose for «Forberede» and «Bokføre»:
+7. Under «Hva skal den få gjøre?», choose for «Forberede» and «Bokføre»:
    «Selv», «Spør meg først» or «Nei». Both start on «Spør meg først», which is
-   the safe choice: nothing is done until the person approves it. See
+   the safe choice: nothing is done until the person approves it. Requests for
+   PSD2 bank details («Bankdata fra PSD2») always go to «Godkjenning» first by
+   default. See
    https://myntos.no/llms/help/ai/choose-what-an-ai-may-do.md.
-7. Press «Lag nøkkelen».
-8. The window shows a short text with the key in it. Press «Kopier» and paste
+8. Press «Lag nøkkelen».
+9. The window shows a short text with the key in it. Press «Kopier» and paste
    it into the conversation with the assistant. The text tells the assistant
    where its instructions are (`https://myntos.no/llms.txt`).
-9. Press «Ferdig». The key is not shown again.
+10. Press «Ferdig». The key is not shown again.
 
 The assistant exchanges the key at once, and from then on the copy in the
 conversation is worthless. The key must be used within a day.

@@ -205,23 +205,29 @@ class MachineTokenSource:
 
     def __init__(self, token_provider: TokenProvider | None = None) -> None:
         self._token_provider = token_provider or get_token_provider()
-        self._cached: dict[tuple[str | None, str | None, str | None], AltinnToken] = {}
+        self._cached: dict[
+            tuple[tuple[str, ...], str | None, str | None, str | None], AltinnToken
+        ] = {}
         self._lock = asyncio.Lock()
 
     async def get_token(
         self,
         *,
+        scopes: tuple[str, ...] = INSTANCE_SCOPES,
         consumer_org: str | None = None,
         systemuser_org: str | None = None,
         external_ref: str | None = None,
     ) -> str:
         """A usable Altinn token, exchanging a fresh Maskinporten one if needed.
 
-        Pass ``systemuser_org`` and ``external_ref`` to obtain a company's
-        approved Altinn 3 systembruker token for apps that allow machine
-        preparation (such as Brønnøysundregistrene's RR-0002).
+        Defaults to :data:`INSTANCE_SCOPES` (Altinn 3 apps); pass ``scopes`` for
+        other Altinn 3 platform APIs such as Correspondence
+        (``("altinn:correspondence.read",)``). Pass ``systemuser_org`` and
+        ``external_ref`` to obtain a company's approved Altinn 3 systembruker
+        token.
         """
-        key = (consumer_org, systemuser_org, external_ref)
+        normalized_scopes = tuple(sorted(scopes))
+        key = (normalized_scopes, consumer_org, systemuser_org, external_ref)
         cached = self._cached.get(key)
         if cached is not None and cached.is_usable():
             return cached.value
@@ -230,7 +236,7 @@ class MachineTokenSource:
             if cached is not None and cached.is_usable():
                 return cached.value
             machine_token = await self._token_provider.get_access_token(
-                INSTANCE_SCOPES,
+                normalized_scopes,
                 consumer_org=consumer_org,
                 systemuser_org=systemuser_org,
                 external_ref=external_ref,

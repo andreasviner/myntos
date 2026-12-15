@@ -130,7 +130,11 @@ async def get(db: AsyncSession, number: int) -> ServerError:
 
 
 def set_status(row: ServerError, status: ServerErrorStatus, *, now: datetime | None = None) -> None:
-    row.resolved_at = (now or utc_now()) if status is ServerErrorStatus.RESOLVED else None
+    if status is ServerErrorStatus.RESOLVED:
+        if row.resolved_at is None:
+            row.resolved_at = now or utc_now()
+    else:
+        row.resolved_at = None
 
 
 async def purge(db: AsyncSession, *, retention_days: int, now: datetime | None = None) -> int:

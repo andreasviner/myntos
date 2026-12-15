@@ -34,18 +34,23 @@ Skatteetaten pre-fills each shareholder's personal tax return through RF-1086.
 
 1. Open `https://myntos.no/aksjonaer/` and select the income year in which the
    dividend was **resolved** (vedtaksåret) using `‹` and `›`.
-2. Scroll to «Hendelser i året» and click «Registrer hendelse».
-3. Choose «Aksjeklasse», set «Hendelsestype» to «Utbytte», and choose the
-   matching «Undertype» (for example ordinary, additional, or extraordinary
-   dividend).
-4. Enter the resolution «Dato», an optional «Beskrivelse (valgfritt)», «Samlet
-   beløp / aksjekapital (kr)» (the total dividend resolved for the class), and
-   «Beløp per aksje (kr, valgfritt)».
+2. If you already booked the dividend decision on «Lån og utbytte» (`/laan/`),
+   click «Forhåndsutfyll utbytte» right above «Aksjeeierbok» (or inside
+   «Hendelser i året»). Myntos pre-fills the decision date, total dividend, and
+   proportional amount per shareholder automatically.
+3. To enter a dividend manually, expand «Hendelser i året» and click «Registrer
+   hendelse». Choose «Hendelsestype» = «Utbytte / aksjonærlån» and the matching
+   «Undertype» (for example ordinary, additional, or extraordinary dividend).
+4. Enter the resolution «Dato» and «Samlet beløp / aksjekapital (kr)» (the total
+   dividend resolved for the class). Expand «Valgfrie felter (beskrivelse,
+   overkurs, klokkeslett)» if you also want to add a description or per-share
+   amount.
 5. Under «Fordeling på aksjonærer», add one line per shareholder receiving
-   dividends with their exact dividend amount. Check that the sum across
-   shareholders matches the total dividend.
-6. Click «Lagre hendelse». The «Utbytte» column in the «Aksjeeierbok» table
-   updates immediately for each shareholder.
+   dividends or click «Fordel etter eierandel» to split the total proportionally
+   by share count. Tick «Vis kildeskatt» if withholding tax applies to a foreign
+   shareholder.
+6. Click «Lagre hendelse». The «Utbytte» column appears in «Aksjeeierbok»
+   automatically for each shareholder.
 7. Verify that no red validation errors appear at the top of `/aksjonaer/` before
    filing RF-1086 under «Kontroll og innsending til Skatteetaten».
 

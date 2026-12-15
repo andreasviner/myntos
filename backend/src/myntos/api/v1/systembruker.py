@@ -15,6 +15,7 @@ is the company administrator's own act.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from datetime import datetime
 
@@ -22,21 +23,25 @@ from fastapi import APIRouter, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
+from myntos.api.v1.companies import _refresh as refresh_company_register
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
+from myntos.auth.rate_limit import check_system_user_rate_limit
 from myntos.core.config import Settings, get_settings
 from myntos.core.urls import safe_https_url
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import (
     InvalidSystemUserResourceError,
     SystemUserNotAvailableError,
+    SystemUserOrgnrMismatchError,
     SystemUserRemoteError,
     SystemUserRequestNotFoundError,
 )
 from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.orgnr import require_company_orgnr
-from myntos.domain.peppol.errors import CompanyNotConfirmedError
 from myntos.integrations.altinn import systemregister, systemuser
+from myntos.integrations.brreg import BrregError
 
 router = APIRouter(tags=["altinn"])
 logger = logging.getLogger(__name__)
@@ -68,6 +73,17 @@ RESOURCE_LABELS: dict[str, str] = {
     systemregister.AMELDING_AVSTEMMING_RESOURCE: "A-melding avstemmingsinformasjon (A07)",
     systemregister.SKATTEKORT_RESOURCE: "Skattekort til arbeidsgiver",
     systemregister.RF1321_RESOURCE: "Betalinger til selvstendig næringsdrivende (RF-1321)",
+    systemregister.TOLL_DEKLARASJONSOVERSIKT_RESOURCE: (
+        "Deklarasjonsoversikt fra Tolletaten (TVINN)"
+    ),
+    systemregister.NAV_SYKEPENGER_INNTEKTSMELDING_RESOURCE: "Inntektsmelding for sykepenger (NAV)",
+    systemregister.NAV_SYKEPENGER_SYKMELDING_RESOURCE: "Sykmelding til arbeidsgiver (NAV)",
+    systemregister.NAV_FORELDREPENGER_INNTEKTSMELDING_RESOURCE: (
+        "Inntektsmelding for foreldrepenger og svangerskapspenger (NAV)"
+    ),
+    systemregister.NAV_SIF_INNTEKTSMELDING_RESOURCE: (
+        "Inntektsmelding for pleie-, opplærings- og omsorgspenger (NAV)"
+    ),
 }
 
 
@@ -103,14 +119,25 @@ class SystemUserStatusResponse(BaseModel):
     company_id: int
     available: bool
     approved: bool
+    company_verified: bool
     system_id: str | None
     system_user: SystemUserItemResponse | None
+    default_resources: list[str]
     resource_labels: dict[str, str]
 
 
 class CreateSystemUserBody(BaseModel):
-    # Optional subset of systemregister.SYSTEM_RESOURCES; defaults to RF-1086.
-    resources: list[str] | None = Field(default=None, min_length=1, max_length=16)
+    # Optional subset of systemregister.SYSTEM_RESOURCES; defaults to DEFAULT_RESOURCES.
+    resources: list[str] | None = Field(default=None, min_length=1, max_length=24)
+    # True once the person has acknowledged that another Myntos account already
+    # confirmed this orgnr and wants to create a system user here anyway.
+    even_if_claimed: bool = False
+
+
+class RefreshSystemUserBody(BaseModel):
+    # True once the person has acknowledged that another Myntos account already
+    # confirmed this orgnr before polling approval that will also verify these books.
+    even_if_claimed: bool = False
 
 
 def _to_item(row: CompanySystemUser) -> SystemUserItemResponse:
@@ -134,6 +161,7 @@ def _status_response(
     settings: Settings,
     *,
     has_orgnr: bool = True,
+    company_verified: bool = False,
 ) -> SystemUserStatusResponse:
     available = has_orgnr and is_systemuser_available(settings)
     sys_id: str | None = None
@@ -146,8 +174,10 @@ def _status_response(
         company_id=company_id,
         available=available,
         approved=row.is_approved if row is not None else False,
+        company_verified=company_verified,
         system_id=sys_id,
         system_user=_to_item(row) if row is not None else None,
+        default_resources=list(DEFAULT_RESOURCES),
         resource_labels=dict(RESOURCE_LABELS),
     )
 
@@ -163,8 +193,10 @@ async def get_system_user_status(
     """Read the company's Altinn 3 systembruker connection status.
 
     Returns whether this deployment supports Altinn 3 systembruker
-    (``available``) and whether the company has an approved system user
-    (``approved``), along with the pending confirmation URL if a request is
+    (``available``), whether the company has an approved system user
+    (``approved``), whether the company's ownership is verified
+    (``company_verified``), the default resources requested on creation
+    (``default_resources``), and the pending confirmation URL if a request is
     waiting for approval in Altinn.
 
     In Norwegian accounting, a systembruker (Altinn 3 system user) authorizes
@@ -181,6 +213,7 @@ async def get_system_user_status(
         row,
         get_settings(),
         has_orgnr=context.company.has_orgnr,
+        company_verified=context.company.is_verified,
     )
 
 
@@ -199,11 +232,20 @@ async def create_system_user_request(
     Contacts Altinn's system-user vendor API with a Maskinporten token and
     returns a ``confirm_url`` where a representative with access-management
     rights in Altinn approves Myntos for the requested resources (defaulting to
-    ``ske-innrapportering-aksjonaerregisteroppgave`` for RF-1086).
+    ``DEFAULT_RESOURCES``, or an explicit subset in ``resources``).
+
+    Unverified companies may create a system-user request directly without a
+    prior ID-porten login; once Altinn records the approval, polling
+    ``/oppdater`` verifies the company's ownership automatically. While
+    unverified, another account's existing verified claim on the same orgnr is
+    refused with 409 ``company_already_claimed`` unless ``even_if_claimed`` is
+    true.
 
     Requires ``organization:manage`` (owner or admin). Refuses with 503
     ``system_user_not_available`` when Maskinporten or Altinn vendor settings
-    are not configured, 422 ``invalid_system_user_resource`` if an unknown
+    are not configured, 429 ``system_user_rate_limited`` when hourly request
+    caps are exceeded, 409 ``company_already_claimed`` on an unacknowledged
+    duplicate claim, 422 ``invalid_system_user_resource`` if an unknown
     resource is requested, and 502 ``system_user_remote`` if Altinn or
     Maskinporten rejects the request. Closed to API keys.
     """
@@ -214,9 +256,12 @@ async def create_system_user_request(
         raise SystemUserNotAvailableError(
             "Altinn-systembruker er ikke satt opp i denne installasjonen"
         )
+    check_system_user_rate_limit(user_id=user.id, company_id=context.company.id)
     if not context.company.is_verified:
-        raise CompanyNotConfirmedError(
-            "Bekreft selskapet med Altinn før du oppretter en Altinn-systembruker."
+        await ledger_service.assert_orgnr_unclaimed_or_acknowledged(
+            db,
+            company=context.company,
+            even_if_claimed=bool(body and body.even_if_claimed),
         )
 
     allowed = set(systemregister.SYSTEM_RESOURCES)
@@ -260,36 +305,47 @@ async def create_system_user_request(
         confirm_url=created.confirm_url,
         requested_by_user_id=user.id,
     )
-    return _status_response(context.company.id, row, settings)
+    return _status_response(
+        context.company.id,
+        row,
+        settings,
+        company_verified=context.company.is_verified,
+    )
 
 
 @router.post("/companies/{company_id}/altinn/systembruker/oppdater")
 async def refresh_system_user_status(
     context: CurrentCompany,
+    user: CurrentUser,
     db: DbSession,
+    body: RefreshSystemUserBody | None = None,
 ) -> SystemUserStatusResponse:
     """Poll Altinn for the current approval status of the company's systembruker request.
 
     Call this after the company's representative has approved the request on
-    Altinn's ``confirm_url`` page. Updates the stored status to ``accepted``
-    (or Altinn's latest status) so RF-1086 submission can proceed.
+    Altinn's ``confirm_url`` page. Verifies that Altinn's ``partyOrgNo`` matches
+    the company's current ``orgnr`` (refusing with 409
+    ``system_user_orgnr_mismatch`` if the number changed after the request was
+    created). When Altinn reports ``Accepted`` and the company is not yet
+    verified, confirms company ownership automatically (subject to 409
+    ``company_already_claimed`` unless ``even_if_claimed`` is true) and
+    performs a best-effort Enhetsregisteret refresh before recording the
+    approved status.
 
     Requires ``organization:manage`` (owner or admin). Refuses with 404
-    ``system_user_request_not_found`` if no request has been created yet, 503
-    ``system_user_not_available`` if unconfigured, and 502
+    ``system_user_request_not_found`` if no request has been created yet, 409
+    ``system_user_orgnr_mismatch`` if Altinn's orgnr disagrees, 409
+    ``company_already_claimed`` if another account claimed the orgnr in the
+    meantime, 503 ``system_user_not_available`` if unconfigured, and 502
     ``system_user_remote`` if Altinn or Maskinporten cannot be reached. Closed
     to API keys.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    require_company_orgnr(context.company, feature="Altinn 3 systembruker")
+    orgnr = require_company_orgnr(context.company, feature="Altinn 3 systembruker")
     settings = get_settings()
     if not is_systemuser_available(settings):
         raise SystemUserNotAvailableError(
             "Altinn-systembruker er ikke satt opp i denne installasjonen"
-        )
-    if not context.company.is_verified:
-        raise CompanyNotConfirmedError(
-            "Bekreft selskapet med Altinn før du oppretter en Altinn-systembruker."
         )
 
     row = await systemuser_service.latest_for_company(db, context.company)
@@ -309,7 +365,33 @@ async def refresh_system_user_status(
             "klarte ikke å hente status for systembruker fra Altinn"
         ) from err
 
+    remote_orgnr = remote.customer_orgnr.strip()
+    if remote_orgnr and remote_orgnr != orgnr:
+        raise SystemUserOrgnrMismatchError(
+            "Forespørselen om systembruker i Altinn gjelder et annet organisasjonsnummer "
+            "enn selskapet har nå. Opprett en ny forespørsel."
+        )
+
+    if remote.is_approved and not context.company.is_verified:
+        await ledger_service.confirm_company_via_system_user(
+            db,
+            company=context.company,
+            user_id=user.id,
+            confirmed_orgnr=remote_orgnr or orgnr,
+            even_if_claimed=bool(body and body.even_if_claimed),
+        )
+        # Best effort: mirror ``POST /companies/{id}/bekreft`` so a company
+        # confirmed via systembruker also gets fresh address/register metadata
+        # without ever failing approval if Brønnøysund is slow or unreachable.
+        with contextlib.suppress(BrregError):
+            await refresh_company_register(db, context.company, context.membership)
+
     await systemuser_service.update_status(
         db, row, status=remote.status, confirm_url=remote.confirm_url
     )
-    return _status_response(context.company.id, row, settings)
+    return _status_response(
+        context.company.id,
+        row,
+        settings,
+        company_verified=context.company.is_verified,
+    )

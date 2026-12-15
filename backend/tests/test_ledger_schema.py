@@ -22,64 +22,12 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 
-from myntos.aarsregnskap import models as aarsregnskap_models  # noqa: F401
-from myntos.aksjonaer import models as aksjonaer_models  # noqa: F401
-from myntos.amelding import models as amelding_models  # noqa: F401
-from myntos.auth import (
-    oauth_models,  # noqa: F401
-    passkey_models,  # noqa: F401
-)
 from myntos.db.base import Base
+from myntos.db.models import CORE_MODEL_MODULES, load_all_core_models
 
-# Both imported for the side effect of registering their tables on
-# Base.metadata. The migration/model comparison below covers whatever is
-# registered, so a new model module that is not imported here would silently
-# drop out of the check.
-from myntos.domain.altinn import models as altinn_models  # noqa: F401
-from myntos.domain.anlegg import models as anlegg_models  # noqa: F401
-from myntos.domain.arsoppgjor import landbruk_models  # noqa: F401
-from myntos.domain.arsoppgjor import models as arsoppgjor_models  # noqa: F401
-from myntos.domain.attestering import models as attestering_models  # noqa: F401
-from myntos.domain.avtaler import models as avtaler_models  # noqa: F401
-from myntos.domain.bank import models as bank_models  # noqa: F401
-from myntos.domain.bank import payment_models as bank_payment_models  # noqa: F401
-from myntos.domain.bilag import models as bilag_models  # noqa: F401
-from myntos.domain.budsjett import models as budsjett_models  # noqa: F401
-from myntos.domain.byraa import models as byraa_models  # noqa: F401
-from myntos.domain.crm import models as crm_models  # noqa: F401
-from myntos.domain.data_sharing import models as data_sharing_models  # noqa: F401
-from myntos.domain.faktura import models as faktura_models  # noqa: F401
-from myntos.domain.faktura import portal_models as faktura_portal_models  # noqa: F401
-from myntos.domain.feedback import models as feedback_models  # noqa: F401
-from myntos.domain.firmakort import models as firmakort_models  # noqa: F401
-from myntos.domain.forening import models as forening_models  # noqa: F401
-from myntos.domain.fravaer import models as fravaer_models  # noqa: F401
-from myntos.domain.frister import models as frister_models  # noqa: F401
-from myntos.domain.hr import models as hr_models  # noqa: F401
-from myntos.domain.identity import models as identity_models  # noqa: F401
-from myntos.domain.klima import models as klima_models  # noqa: F401
-from myntos.domain.konsern import models as konsern_models  # noqa: F401
-from myntos.domain.laan import models as laan_models  # noqa: F401
-from myntos.domain.lager import models as lager_models  # noqa: F401
-from myntos.domain.ledger import models  # noqa: F401
-from myntos.domain.leverandor import models as leverandor_models  # noqa: F401
-from myntos.domain.lonn import models as lonn_models  # noqa: F401
-from myntos.domain.mottak import autopost_models  # noqa: F401
-from myntos.domain.mottak import models as mottak_models  # noqa: F401
-from myntos.domain.mva import models as mva_models  # noqa: F401
-from myntos.domain.peppol import models as peppol_models  # noqa: F401
-from myntos.domain.periodisering import models as periodisering_models  # noqa: F401
-from myntos.domain.produkter import models as produkter_models  # noqa: F401
-from myntos.domain.reise import models as reise_models  # noqa: F401
-from myntos.domain.server_errors import models as server_error_models  # noqa: F401
-from myntos.domain.skatt_ekstra import models as skatt_ekstra_models  # noqa: F401
-from myntos.domain.tilbud import models as tilbud_models  # noqa: F401
-from myntos.domain.timer import models as timer_models  # noqa: F401
-from myntos.domain.vaktplan import models as vaktplan_models  # noqa: F401
-from myntos.domain.verdipapirer import models as verdipapirer_models  # noqa: F401
-from myntos.domain.webhooks import models as webhooks_models  # noqa: F401
-from myntos.saft import models as saft_models  # noqa: F401
-from myntos.skattemelding import models as skattemelding_models  # noqa: F401
+# Registers every core ORM table on Base.metadata via the single shared list
+# also used by migrations/env.py and myntos.db.verify_schema.
+load_all_core_models()
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -154,6 +102,36 @@ def test_models_produce_valid_ddl() -> None:
     shape = _shape_from_models()
     assert "gl_transaction_line" in shape
     assert "account_grouping" in shape
+
+
+def test_all_core_model_modules_are_registered() -> None:
+    """Every ``*models.py`` module under ``src/myntos`` must be in ``CORE_MODEL_MODULES``.
+
+    Without this check, adding a new domain model file without importing it in
+    ``myntos.db.models`` silently drops its tables from Alembic autogenerate,
+    ``test_ledger_schema``, and deploy-time schema verification.
+    """
+    src_root = BACKEND_ROOT / "src"
+    pkg_root = src_root / "myntos"
+    discovered = {
+        ".".join(path.relative_to(src_root).with_suffix("").parts)
+        for path in pkg_root.rglob("*models.py")
+        if path.name != "models.py" or path.parent != pkg_root / "db"
+    }
+    registered = set(CORE_MODEL_MODULES)
+    assert discovered == registered, (
+        f"unregistered model modules: {sorted(discovered - registered)}; "
+        f"stale entries in CORE_MODEL_MODULES: {sorted(registered - discovered)}"
+    )
+
+
+def test_alembic_has_a_single_head() -> None:
+    """Core migrations must form a single linear chain with exactly one head."""
+    config = Config(str(BACKEND_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
+    script = ScriptDirectory.from_config(config)
+    heads = list(script.get_heads())
+    assert len(heads) == 1, f"Expected 1 Alembic head, found {heads}"
 
 
 def test_migration_creates_the_same_tables_and_columns_as_the_models() -> None:

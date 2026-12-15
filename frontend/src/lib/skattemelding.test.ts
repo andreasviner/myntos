@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { SkattemeldingFiling, SkattemeldingPost } from './api';
 import {
+  autoPreValidateAnswer,
+  canValidateWithoutIdPorten,
   checkableFrom,
   fixLink,
   isFiled,
@@ -21,6 +23,7 @@ import {
   payoutSuggestion,
   postGroups,
   sendable,
+  skattemeldingAnswerToAutoPoll,
   splitAvvik,
   yearFromHash,
 } from './skattemelding';
@@ -61,11 +64,23 @@ function post(category: string, code: string): SkattemeldingPost {
 }
 
 describe('nextStep', () => {
-  const ready = { is_over: true, blocked: false, submission_available: true };
+  const ready = {
+    is_over: true,
+    blocked: false,
+    submission_available: true,
+    er_enk: false,
+    systembruker_approved: false,
+  };
   const loggedIn = { available: true, logged_in: true };
 
-  it('offers the check only when everything is in place', () => {
+  it('offers the check whenever the year is ready and submission is configured', () => {
     expect(nextStep(ready, loggedIn, true)).toBe('check');
+    // Not logged in yet still offers check: pressing the button goes through ID-porten and resumes.
+    expect(nextStep(ready, { available: true, logged_in: false }, true)).toBe('check');
+    // Approved AS systembruker allows validation even if ID-porten is unavailable.
+    expect(
+      nextStep({ ...ready, systembruker_approved: true }, { available: false, logged_in: false }, true),
+    ).toBe('check');
   });
 
   it('says why when it is not', () => {
@@ -74,13 +89,110 @@ describe('nextStep', () => {
     expect(nextStep(ready, loggedIn, false)).toBe('read_only');
     expect(nextStep({ ...ready, submission_available: false }, loggedIn, true)).toBe('not_configured');
     expect(nextStep(ready, { available: false, logged_in: false }, true)).toBe('not_configured');
-    expect(nextStep(ready, { available: true, logged_in: false }, true)).toBe('login');
+    // ENK cannot use systembruker even if the flag is set.
+    expect(
+      nextStep(
+        { ...ready, er_enk: true, systembruker_approved: true },
+        { available: false, logged_in: false },
+        true,
+      ),
+    ).toBe('not_configured');
   });
 
   it('puts a running year before everything else', () => {
     expect(nextStep({ is_over: false, blocked: true, submission_available: false }, loggedIn, false)).toBe(
       'not_over',
     );
+  });
+});
+
+describe('canValidateWithoutIdPorten and autoPreValidateAnswer', () => {
+  const baseYear = {
+    er_enk: false,
+    systembruker_approved: true,
+    submission_available: true,
+    is_over: true,
+    blocked: false,
+    forhaandsfastsetting: false,
+    revisor_unknown: false,
+    filings: [] as SkattemeldingFiling[],
+  };
+
+  it('enables passwordless validation only for AS with approved systembruker', () => {
+    expect(canValidateWithoutIdPorten({ er_enk: false, systembruker_approved: true })).toBe(true);
+    expect(canValidateWithoutIdPorten({ er_enk: false, systembruker_approved: false })).toBe(false);
+    expect(canValidateWithoutIdPorten({ er_enk: true, systembruker_approved: true })).toBe(false);
+  });
+
+  it('never guesses ytelser_til_aksjonaerer when unknown', () => {
+    expect(autoPreValidateAnswer(baseYear, true, null)).toBeNull();
+  });
+
+  it('returns the chosen ytelser answer or reuses a prior filing answer for stale books', () => {
+    expect(autoPreValidateAnswer(baseYear, true, false)).toBe(false);
+    expect(autoPreValidateAnswer(baseYear, true, true)).toBe(true);
+    expect(
+      autoPreValidateAnswer(
+        { ...baseYear, filings: [filing({ matches_books: false, ytelser_til_aksjonaerer: true })] },
+        true,
+        null,
+      ),
+    ).toBe(true);
+  });
+
+  it('skips when already filed, up-to-date, blocked, read-only, ENK, or dissolved', () => {
+    expect(autoPreValidateAnswer(baseYear, false, false)).toBeNull();
+    expect(autoPreValidateAnswer({ ...baseYear, er_enk: true }, true, false)).toBeNull();
+    expect(autoPreValidateAnswer({ ...baseYear, systembruker_approved: false }, true, false)).toBeNull();
+    expect(autoPreValidateAnswer({ ...baseYear, blocked: true }, true, false)).toBeNull();
+    expect(autoPreValidateAnswer({ ...baseYear, is_over: false }, true, false)).toBeNull();
+    expect(autoPreValidateAnswer({ ...baseYear, forhaandsfastsetting: true }, true, false)).toBeNull();
+    expect(autoPreValidateAnswer({ ...baseYear, revisor_unknown: true }, true, false)).toBeNull();
+    expect(
+      autoPreValidateAnswer({ ...baseYear, filings: [filing({ status: 'sendt' })] }, true, false),
+    ).toBeNull();
+    expect(
+      autoPreValidateAnswer({ ...baseYear, filings: [filing({ status: 'hos_revisor' })] }, true, false),
+    ).toBeNull();
+    expect(
+      autoPreValidateAnswer({ ...baseYear, filings: [filing({ status: 'mottatt' })] }, true, false),
+    ).toBeNull();
+    // Up-to-date validert or avvist for the same ytelser answer does not re-trigger.
+    expect(
+      autoPreValidateAnswer(
+        { ...baseYear, filings: [filing({ status: 'validert', matches_books: true, ytelser_til_aksjonaerer: false })] },
+        true,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      autoPreValidateAnswer(
+        { ...baseYear, filings: [filing({ status: 'avvist', matches_books: true, ytelser_til_aksjonaerer: false })] },
+        true,
+        false,
+      ),
+    ).toBeNull();
+    // Switching ytelser to a different answer DOES trigger pre-validation.
+    expect(
+      autoPreValidateAnswer(
+        { ...baseYear, filings: [filing({ status: 'validert', matches_books: true, ytelser_til_aksjonaerer: false })] },
+        true,
+        true,
+      ),
+    ).toBe(true);
+  });
+});
+
+describe('skattemeldingAnswerToAutoPoll', () => {
+  it('polls only when latest filing is sendt and user is logged in with write access', () => {
+    const sent = filing({ id: 5, status: 'sendt' });
+    const revisor = filing({ id: 6, status: 'hos_revisor' });
+    const done = filing({ id: 7, status: 'mottatt' });
+    expect(skattemeldingAnswerToAutoPoll([sent], true, true)).toEqual(sent);
+    expect(skattemeldingAnswerToAutoPoll([sent], false, true)).toBeNull();
+    expect(skattemeldingAnswerToAutoPoll([sent], true, false)).toBeNull();
+    expect(skattemeldingAnswerToAutoPoll([revisor], true, true)).toBeNull();
+    expect(skattemeldingAnswerToAutoPoll([done, sent], true, true)).toBeNull();
   });
 });
 

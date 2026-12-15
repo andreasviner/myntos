@@ -215,6 +215,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-left: 0.35rem;
     font-variant-numeric: tabular-nums;
   }
+  #vouchers :global(.voucher-actions) {
+    margin: 0.55rem 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    font-size: 0.86rem;
+  }
 </style>
 
 <script>
@@ -230,6 +237,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, fileSize, isoDate, kroner } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   /** Kortere navn på journalene enn de lagrede, til merkelappen på raden. */
@@ -320,7 +328,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     table.className = 'lines';
     for (const line of voucher.lines) {
       const tr = document.createElement('tr');
-      const extra = [line.party_name, line.tax_code ? `mva-kode ${line.tax_code}` : null, ...line.dimensions]
+      const extra = [
+        line.party_name,
+        line.tax_code ? t(`mva-kode ${line.tax_code}`, `VAT code ${line.tax_code}`) : null,
+        ...line.dimensions,
+      ]
         .filter((part): part is string => part !== null)
         .join(' · ');
       tr.append(
@@ -357,6 +369,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       who.className = 'source';
       who.textContent = `Ført av ${voucher.created_by_name}`;
       td.append(who);
+    }
+    if (
+      canInCompany(company, 'ledger:write') &&
+      voucher.reversed_by_id === null &&
+      voucher.reverses_id === null
+    ) {
+      if (voucher.journal === 'KONTANT') {
+        const actions = document.createElement('p');
+        actions.className = 'voucher-actions';
+        const link = document.createElement('a');
+        link.className = 'btn-link';
+        const yearParam = year.value ? `&aar=${encodeURIComponent(year.value)}` : '';
+        link.href = `/kontantstrom/?rediger=${voucher.id}${yearParam}`;
+        link.textContent = 'Rediger betaling →';
+        actions.append(link);
+        td.append(actions);
+      } else if (voucher.journal === 'MANUELT') {
+        const actions = document.createElement('p');
+        actions.className = 'voucher-actions';
+        const link = document.createElement('a');
+        link.className = 'btn-link';
+        link.href = '/manuelt-bilag/';
+        link.textContent = 'Åpne under Manuelt bilag →';
+        actions.append(link);
+        td.append(actions);
+      }
     }
     row.append(td);
     return row;

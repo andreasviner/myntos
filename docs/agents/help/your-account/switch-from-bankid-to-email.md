@@ -72,6 +72,11 @@ works as before.
 - **Did not ask for it?** If such an e-mail arrives unasked, they should not
   open the link, and should sign the other devices out:
   [Sign out other devices](https://myntos.no/llms/help/your-account/sign-out-other-devices.md).
+- **Unconfirmed or released e-mail address?** If a BankID account still has an
+  unconfirmed e-mail address (or its unconfirmed address was released by the
+  real inbox owner), save your real address under «Din konto»
+  (`https://myntos.no/konto/#epost-kort`) first so Myntos has an address to
+  send the confirmation and switch links to.
 - The name on the account stays as it was.
 
 ## Related

@@ -114,11 +114,14 @@ def _dec_d(d: dict[str, Any], key: str) -> Decimal | None:
     if val is None or val == "" or isinstance(val, bool):
         return None
     if isinstance(val, Decimal):
-        return val
+        return val if (val.is_finite() and abs(val.adjusted()) <= 15) else None
     try:
-        return Decimal(str(val).strip().replace(",", "."))
+        parsed = Decimal(str(val).strip().replace(",", "."))
     except InvalidOperation:
         return None
+    if not parsed.is_finite() or abs(parsed.adjusted()) > 15:
+        return None
+    return parsed
 
 
 def _int_d(d: dict[str, Any], key: str) -> int | None:
@@ -1710,14 +1713,41 @@ def _find_decimal(root: ET.Element, target_local: str) -> Decimal:
     raw = _find_text(root, target_local)
     if raw is None:
         return _ZERO
-    return Decimal(raw.replace(",", "."))
+    cleaned = raw.replace("\u00a0", "").replace(" ", "").replace("\u2212", "-").replace(",", ".")
+    try:
+        value = Decimal(cleaned)
+    except InvalidOperation as err:
+        raise InvalidAksjonaerDataError(
+            f"Ugyldig tallverdi i RF-1086-feltet «{target_local}»: {raw!r}."
+        ) from err
+    if not value.is_finite() or abs(value.adjusted()) > 15:
+        raise InvalidAksjonaerDataError(
+            f"Ugyldig tallverdi i RF-1086-feltet «{target_local}»: {raw!r}."
+        )
+    return value
 
 
 def _find_int(root: ET.Element, target_local: str) -> int:
     raw = _find_text(root, target_local)
     if raw is None:
         return 0
-    return int(Decimal(raw.replace(",", ".")))
+    cleaned = raw.replace("\u00a0", "").replace(" ", "").replace("\u2212", "-").replace(",", ".")
+    try:
+        value = Decimal(cleaned)
+    except InvalidOperation as err:
+        raise InvalidAksjonaerDataError(
+            f"Ugyldig heltall i RF-1086-feltet «{target_local}»: {raw!r}."
+        ) from err
+    if not value.is_finite() or abs(value.adjusted()) > 15:
+        raise InvalidAksjonaerDataError(
+            f"Ugyldig heltall i RF-1086-feltet «{target_local}»: {raw!r}."
+        )
+    try:
+        return int(value)
+    except (ValueError, OverflowError) as err:
+        raise InvalidAksjonaerDataError(
+            f"Ugyldig heltall i RF-1086-feltet «{target_local}»: {raw!r}."
+        ) from err
 
 
 def _normalise_class_code(raw: str | None) -> str:
@@ -1728,33 +1758,85 @@ _MAX_UPLOAD_XML_DOCS = 500
 _MAX_UPLOAD_UNPACKED_BYTES = 25 * 1024 * 1024
 _ZIP_CHUNK_BYTES = 64 * 1024
 _ORGNR_DIGITS_RE = re.compile(r"\D+")
+_XML_ENCODING_RE = re.compile(
+    rb'<\?xml[^>]*encoding\s*=\s*["\']([A-Za-z0-9._-]+)["\']',
+    re.IGNORECASE,
+)
 
 
-def _split_skjema_roots(xml_text: str) -> list[ET.Element]:
-    """Parse one XML document or concatenated ``<Skjema>...</Skjema>`` fragments safely."""
-    cleaned = xml_text.lstrip("\ufeff").strip()
-    if not cleaned:
-        return []
-    try:
-        return [xml_safe.parse_xml_bytes(cleaned.encode("utf-8"))]
-    except xml_safe.DeclarationRefusedError as err:
-        raise InvalidAksjonaerDataError(
-            "Ugyldig XML-fil: DTD- og ENTITY-deklarasjoner er ikke tillatt."
-        ) from err
-    except (expat.ExpatError, ET.ParseError):
-        # Some systems export concatenated RF-1086-U <Skjema> elements in one file.
-        body = re.sub(r"<\?xml[^>]*\?>", "", cleaned, flags=re.IGNORECASE).strip()
-        if not body:
+def _decode_xml_fallback(raw: bytes) -> str:
+    """Decode raw XML bytes honoring any declared encoding (e.g. ISO-8859-1)."""
+    match = _XML_ENCODING_RE.search(raw[:256])
+    if match is not None:
+        declared = match.group(1).decode("ascii", errors="ignore")
+        try:
+            return raw.decode(declared)
+        except (LookupError, UnicodeDecodeError):
+            pass
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _split_skjema_roots(xml_source: str | bytes) -> list[ET.Element]:
+    """Parse one XML document or concatenated ``<Skjema>...</Skjema>`` fragments safely.
+
+    Accepts raw ``bytes`` directly so Expat honors XML encoding declarations such as
+    ``ISO-8859-1`` (common in Altinn/Skatteetaten RF-1086 files) without corrupting
+    Norwegian characters (æ, ø, å).
+    """
+    if isinstance(xml_source, bytes):
+        raw_bytes = xml_source
+        if raw_bytes.startswith(b"\xef\xbb\xbf"):
+            raw_bytes = raw_bytes[3:]
+        if not raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+            raw_bytes = raw_bytes.strip(b" \t\r\n")
+        if not raw_bytes:
             return []
         try:
-            wrapper = xml_safe.parse_xml_bytes(f"<Root>{body}</Root>".encode())
+            return [xml_safe.parse_xml_bytes(raw_bytes)]
         except xml_safe.DeclarationRefusedError as err:
             raise InvalidAksjonaerDataError(
                 "Ugyldig XML-fil: DTD- og ENTITY-deklarasjoner er ikke tillatt."
             ) from err
-        except (expat.ExpatError, ET.ParseError) as err:
-            raise InvalidAksjonaerDataError("Kunne ikke lese RF-1086 XML-filen.") from err
-        return list(wrapper)
+        except (expat.ExpatError, ET.ParseError):
+            # Some systems export concatenated RF-1086-U <Skjema> elements in one file.
+            cleaned = _decode_xml_fallback(raw_bytes).lstrip("\ufeff").strip()
+    else:
+        cleaned = xml_source.lstrip("\ufeff").strip()
+        if not cleaned:
+            return []
+        encoded_xml = re.sub(
+            r'(<\?xml[^>]*encoding\s*=\s*["\'])([^"\']+)(["\'])',
+            r"\g<1>UTF-8\g<3>",
+            cleaned,
+            count=1,
+            flags=re.IGNORECASE,
+        ).encode("utf-8")
+        try:
+            return [xml_safe.parse_xml_bytes(encoded_xml)]
+        except xml_safe.DeclarationRefusedError as err:
+            raise InvalidAksjonaerDataError(
+                "Ugyldig XML-fil: DTD- og ENTITY-deklarasjoner er ikke tillatt."
+            ) from err
+        except (expat.ExpatError, ET.ParseError):
+            pass
+
+    body = re.sub(r"<\?xml[^>]*\?>", "", cleaned, flags=re.IGNORECASE).strip()
+    if not body:
+        return []
+    try:
+        wrapper = xml_safe.parse_xml_bytes(f"<Root>{body}</Root>".encode())
+    except xml_safe.DeclarationRefusedError as err:
+        raise InvalidAksjonaerDataError(
+            "Ugyldig XML-fil: DTD- og ENTITY-deklarasjoner er ikke tillatt."
+        ) from err
+    except (expat.ExpatError, ET.ParseError) as err:
+        raise InvalidAksjonaerDataError("Kunne ikke lese RF-1086 XML-filen.") from err
+    return list(wrapper)
 
 
 def _read_zip_member_bounded(
@@ -1791,12 +1873,12 @@ def _read_zip_member_bounded(
 
 def extract_xml_documents_from_uploads(
     uploads: Sequence[tuple[str, bytes]],
-) -> list[tuple[str | None, str]]:
-    """Unpack uploaded RF-1086 ``.xml`` and ``.zip`` files into ``(None, xml_text)`` pairs."""
+) -> list[tuple[str | None, bytes]]:
+    """Unpack uploaded RF-1086 ``.xml`` and ``.zip`` files into ``(None, xml_bytes)`` pairs."""
     if not uploads:
         raise InvalidAksjonaerDataError("Velg minst én RF-1086 XML- eller ZIP-fil å importere.")
 
-    docs: list[tuple[str | None, str]] = []
+    docs: list[tuple[str | None, bytes]] = []
     total_bytes = 0
 
     for filename, raw in uploads:
@@ -1828,7 +1910,7 @@ def extract_xml_documents_from_uploads(
                             archive_name=filename or "arkiv.zip",
                         )
                         total_bytes += len(member_bytes)
-                        docs.append((None, member_bytes.decode("utf-8", errors="replace")))
+                        docs.append((None, member_bytes))
             except zipfile.BadZipFile as err:
                 raise InvalidAksjonaerDataError(
                     f"Filen «{filename}» er ikke et gyldig ZIP-arkiv."
@@ -1841,7 +1923,7 @@ def extract_xml_documents_from_uploads(
             total_bytes += len(raw)
             if total_bytes > _MAX_UPLOAD_UNPACKED_BYTES:
                 raise InvalidAksjonaerDataError("De opplastede filene er for store (maks 25 MB).")
-            docs.append((None, raw.decode("utf-8", errors="replace")))
+            docs.append((None, raw))
 
     if not docs:
         raise InvalidAksjonaerDataError(
@@ -1852,7 +1934,7 @@ def extract_xml_documents_from_uploads(
 
 
 def parse_prefill_documents(
-    documents: Sequence[tuple[str | None, str]],
+    documents: Sequence[tuple[str | None, str | bytes]],
     *,
     for_year: int,
     expected_orgnr: str | None = None,

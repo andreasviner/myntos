@@ -144,6 +144,10 @@ class InvalidOpenBankingRequestError(InvalidBankStatementError):
     """The Open Banking provider, redirect URL, bank, or payment input is invalid."""
 
 
+class OpenBankingOcrNotSupportedError(InvalidOpenBankingRequestError):
+    """The recipient bank rejected KID/OCR (missing OCR agreement or invalid KID)."""
+
+
 class OpenBankingNotConfiguredError(BankStatementError):
     """The selected Open Banking / PSD2 provider does not have credentials configured in .env."""
 
@@ -160,6 +164,10 @@ class OpenBankingPlanRequiredError(BankStatementError):
     """Live PSD2 Open Banking requires a paid subscription tier in production."""
 
 
+class OpenBankingFeeAgreementRequiredError(BankStatementError):
+    """Outgoing live PSD2 payments require an explicit accepted fee billing agreement."""
+
+
 class OpenBankingOnboardingRequiredError(BankStatementConflictError):
     """The company must complete ZTL onboarding (status Accepted) before this bank action."""
 
@@ -170,3 +178,7 @@ class OpenBankingConsentRequiredError(BankStatementConflictError):
 
 class OpenBankingConflictError(BankStatementConflictError):
     """The Open Banking resource is in a state that conflicts with the requested operation."""
+
+
+class OpenBankingRateLimitedError(BankStatementError):
+    """The bank refused an unattended PSD2 request after reaching its daily access limit."""

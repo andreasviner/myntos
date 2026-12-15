@@ -22,9 +22,19 @@ import hmac
 import time
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Query, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    File,
+    Form,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -38,6 +48,7 @@ from myntos.api.deps import (
 )
 from myntos.api.files import file_response
 from myntos.core.config import get_settings
+from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger.service import PaymentMethod
@@ -49,6 +60,7 @@ from myntos.domain.mottak.errors import (
     InboxNotAvailableError,
     InvalidInboundEmailError,
     InvalidWebhookSignatureError,
+    MailDocumentInvalidError,
 )
 from myntos.domain.mottak.models import (
     CompanyInboxAddress,
@@ -57,6 +69,7 @@ from myntos.domain.mottak.models import (
     SenderPolicy,
 )
 from myntos.domain.mottak.service import SenderTrust
+from myntos.domain.notifications import service as notifications_service
 from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["mottak"])
@@ -110,6 +123,8 @@ class UpdateInboundEmailSettingsRequest(BaseModel):
 
 class IncomingMailSummaryResponse(BaseModel):
     id: int
+    # "epost" for attachments received via @myntos.no, "opplasting" for direct uploads.
+    source_kind: Literal["epost", "opplasting"] = "epost"
     sender_email: str
     sender_name: str | None
     envelope_from: str
@@ -124,6 +139,13 @@ class IncomingMailSummaryResponse(BaseModel):
     filename: str
     content_type: str
     byte_size: int
+    # Local deterministic hints extracted on ingest (zero AI, zero network).
+    hint_gross_amount: Decimal | None = None
+    hint_date: date | None = None
+    hint_vendor: str | None = None
+    hint_invoice_number: str | None = None
+    hint_kid: str | None = None
+    hint_is_credit_note: bool = False
     status: MailDocumentStatus
     voucher_id: int | None
     supplier_invoice_id: int | None = None
@@ -190,6 +212,9 @@ def _mail_summary(
     allowed_senders: list[str],
     supplier_invoice_by_voucher: dict[int, int] | None = None,
 ) -> IncomingMailSummaryResponse:
+    resolved_source: Literal["epost", "opplasting"] = (
+        "opplasting" if doc.source_kind == "opplasting" else "epost"
+    )
     assessment = mottak_service.evaluate_sender_trust(
         sender_email=doc.sender_email,
         envelope_from=doc.envelope_from,
@@ -199,9 +224,11 @@ def _mail_summary(
         dmarc_result=doc.dmarc_result,
         member_emails=member_emails,
         allowed_senders=allowed_senders,
+        source_kind=resolved_source,
     )
     return IncomingMailSummaryResponse(
         id=doc.id,
+        source_kind=resolved_source,
         sender_email=doc.sender_email,
         sender_name=doc.sender_name,
         envelope_from=doc.envelope_from,
@@ -216,6 +243,12 @@ def _mail_summary(
         filename=doc.filename,
         content_type=doc.content_type,
         byte_size=doc.byte_size,
+        hint_gross_amount=doc.hint_gross_amount,
+        hint_date=doc.hint_date,
+        hint_vendor=doc.hint_vendor,
+        hint_invoice_number=doc.hint_invoice_number,
+        hint_kid=doc.hint_kid,
+        hint_is_credit_note=bool(doc.hint_is_credit_note),
         status=doc.status,
         voucher_id=doc.voucher_id,
         supplier_invoice_id=(
@@ -321,7 +354,7 @@ async def _read_bounded_body(request: Request, *, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
-@router.post("/webhooks/inbound-email")
+@router.post("/webhooks/inbound-email", include_in_schema=False)
 async def inbound_email_webhook(
     request: Request, background: BackgroundTasks, db: DbSession, storage: Storage
 ) -> InboundEmailWebhookResponse:
@@ -380,6 +413,16 @@ async def inbound_email_webhook(
                 event_type="innkommende.mottatt",
                 resource_type="incoming_document",
                 resource_id=doc_id,
+            )
+        if result.document_ids:
+            await notifications_service.schedule_incoming_invoice_push(
+                db,
+                request,
+                background,
+                company_id=result.company_id,
+                channel="email",
+                document_id=result.document_ids[0],
+                count=len(result.document_ids),
             )
     return InboundEmailWebhookResponse(
         status=result.outcome,
@@ -448,11 +491,87 @@ async def update_email_inbox_settings(
     return _settings_response(inbox, member_emails=members)
 
 
+@router.post(
+    "/companies/{company_id}/mottak/last-opp",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_write("laste opp bilag til Mottatt"),
+)
+async def upload_mottak_files(
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+    files: Annotated[list[UploadFile], File()],
+    note: Annotated[str | None, Form(max_length=255)] = None,
+) -> list[IncomingMailSummaryResponse]:
+    """Upload 1 to 10 receipts or PDF invoices directly into the company's Mottatt inbox.
+
+    Lets a company member (or an agent key with ``write`` scope) drop receipt
+    photos or supplier PDFs straight into ``Mottatt`` (``status=ny``) without
+    booking immediately or emailing themselves. Uploaded documents are stored
+    in EU storage, validated strictly by magic bytes (PDF, PNG, JPEG, WebP,
+    GIF, HEIC; max 25 MB each), marked with ``source_kind="opplasting"`` and
+    ``sender_trust="egen_opplasting"`` (zero SPF/DKIM warnings), and scanned
+    locally (without AI or network calls) for deterministic matching hints
+    (amount, date, vendor, invoice number, KID) so they appear immediately as
+    matching candidates on ``/bank/`` and can be booked from either ``/bank/``
+    or ``/innkommende/``.
+
+    Nothing is posted to the ledger here; uploaded items can be dismissed with
+    ``POST …/mottak/epost/{mail_id}/avvis`` (append-only retention under
+    bokføringsloven § 13). Refusals: 422 ``mail_document_invalid`` (0 or >10
+    files), 415 ``unsupported_document`` (empty or unsupported magic bytes),
+    413 ``document_too_large`` (>25 MB). Needs ``ledger:write`` (Medlem or
+    above) and ``write`` key scope.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if len(files) > mottak_service.MAX_DIRECT_UPLOAD_FILES:
+        raise MailDocumentInvalidError(
+            f"du kan laste opp høyst {mottak_service.MAX_DIRECT_UPLOAD_FILES} filer samtidig til "
+            "Mottatt"
+        )
+    uploads: list[tuple[str | None, bytes]] = []
+    for upload in files:
+        raw = await upload.read(MAX_ATTACHMENT_BYTES + 1)
+        uploads.append((upload.filename, raw))
+
+    settings = get_settings()
+    docs = await mottak_service.upload_mail_documents(
+        db,
+        storage,
+        company=context.company,
+        files=uploads,
+        uploader_email=user.email,
+        uploader_name=user.full_name,
+        domain=settings.inbound_email_domain,
+        note=note,
+    )
+    for doc in docs:
+        await webhook_service.schedule_event(
+            db,
+            request,
+            background,
+            company_id=context.company.id,
+            event_type="innkommende.mottatt",
+            resource_type="incoming_document",
+            resource_id=doc.id,
+        )
+    inbox = await mottak_service.ensure_inbox_address(db, company=context.company)
+    allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
+    members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
+    return [_mail_summary(doc, member_emails=members, allowed_senders=allowed) for doc in docs]
+
+
 @router.get("/companies/{company_id}/mottak/epost", openapi_extra=KEY_READ)
 async def list_incoming_mail(
     context: CurrentCompany,
     db: DbSession,
     status_filter: Annotated[MailDocumentStatus | None, Query(alias="status")] = None,
+    sok: Annotated[str | None, Query(max_length=200)] = None,
+    fra: Annotated[date | None, Query()] = None,
+    til: Annotated[date | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[IncomingMailSummaryResponse]:
@@ -460,10 +579,13 @@ async def list_incoming_mail(
 
     Ordered newest first. Pass ``status=ny`` for unbooked email invoices,
     ``status=bokfort`` for booked ones, or ``status=avvist`` for dismissed ones.
+    Optionally filter by case-insensitive substring ``sok`` (sender email,
+    sender name, subject, or attachment filename) and received date range
+    ``fra``..``til`` (inclusive, ``YYYY-MM-DD``).
     Every item includes full sender transparency: ``sender_email``,
     ``sender_name``, ``envelope_from``, ``reply_to``, ``spf_result``,
     ``dkim_result``, ``dmarc_result``, ``sender_trust`` (``egen_bruker``,
-    ``godkjent``, ``ukjent``, or ``advarsel``), and concrete Norwegian
+    ``godkjent``, ``ukjent``, or ``advarsel``), and concrete
     ``security_warnings`` when anything looks suspicious or unrecognised.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
@@ -471,7 +593,14 @@ async def list_incoming_mail(
     allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
     members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
     items = await mottak_service.list_mail_documents(
-        db, company=context.company, status=status_filter, limit=limit, offset=offset
+        db,
+        company=context.company,
+        status=status_filter,
+        sok=sok,
+        fra=fra,
+        til=til,
+        limit=limit,
+        offset=offset,
     )
     ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
         db,

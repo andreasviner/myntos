@@ -200,6 +200,88 @@ def test_the_review_refuses_what_is_not_an_opening_balance(
     assert RECORDER.take() == []
 
 
+def test_review_gives_actionable_messages_for_class_9_and_unknown_pnl_accounts(
+    client: TestClient,
+) -> None:
+    """Class 9 (9999) must not tell users to add it to kontoplan; unknown 3-8xx is resultatkonto."""
+    company = _books(client)
+    lines = [
+        _line("1920", debit="200.00"),
+        _line("9999", credit="100.00"),
+        _line("3999", credit="100.00"),
+    ]
+    res_nb = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/inngaende-balanse/kontroll",
+        json={"lines": lines},
+    )
+    assert res_nb.status_code == 200, res_nb.text
+    findings_nb = {f["code"]: f["message"] for f in res_nb.json()["findings"]}
+    assert "klasse 9 (9000-9999)" in findings_nb["ukjent_konto"]
+    assert "kan ikke legges til i kontoplanen" in findings_nb["ukjent_konto"]
+    assert "resultatkonto (klasse 3-8)" in findings_nb["resultatkonto"]
+
+    res_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/inngaende-balanse/kontroll",
+        json={"lines": lines},
+        headers={"Accept-Language": "en"},
+    )
+    assert res_en.status_code == 200, res_en.text
+    findings_en = {f["code"]: f["message"] for f in res_en.json()["findings"]}
+    assert "class 9 (9000-9999)" in findings_en["ukjent_konto"]
+    assert "cannot be added to the chart of accounts" in findings_en["ukjent_konto"]
+    assert "income or expense account (classes 3-8)" in findings_en["resultatkonto"]
+
+
+def test_review_ubalanse_zero_side_and_english_localization(client: TestClient) -> None:
+    """Opening-balance ubalanse explains sides when one side is 0.00 and localizes cleanly to EN."""
+    company = _books(client)
+
+    one_sided = [_line("1920", debit="1000.00")]
+    res_nb = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/inngaende-balanse/kontroll",
+        json={"lines": one_sided},
+    )
+    assert res_nb.status_code == 200, res_nb.text
+    msg_nb = next(f["message"] for f in res_nb.json()["findings"] if f["code"] == "ubalanse")
+    assert "Inngående balanse må balansere" in msg_nb
+    assert "1000-1999" in msg_nb
+    assert "2000-2999" in msg_nb
+
+    res_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/inngaende-balanse/kontroll",
+        json={"lines": one_sided},
+        headers={"Accept-Language": "en"},
+    )
+    assert res_en.status_code == 200, res_en.text
+    msg_en = next(f["message"] for f in res_en.json()["findings"] if f["code"] == "ubalanse")
+    assert "Debit 1000.00 and credit 0.00 do not balance" in msg_en
+    assert "assets (1000-1999" in msg_en
+    assert "liabilities (2000-2999)" in msg_en
+
+    two_sided = [_line("1920", debit="100.00"), _line("2050", credit="99.00")]
+    res_two_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/inngaende-balanse/kontroll",
+        json={"lines": two_sided},
+        headers={"Accept-Language": "en"},
+    )
+    assert res_two_en.status_code == 200, res_two_en.text
+    msg_two_en = next(
+        f["message"] for f in res_two_en.json()["findings"] if f["code"] == "ubalanse"
+    )
+    assert "Debit 100.00 and credit 99.00 do not balance" in msg_two_en
+    assert "opening balance" in msg_two_en.lower()
+
+
 def test_blank_opening_lines_do_not_trigger_reskontro_finding(client: TestClient) -> None:
     company = _books(client)
     customer = _party(client, company["id"], "kunde", "Kunde AS")

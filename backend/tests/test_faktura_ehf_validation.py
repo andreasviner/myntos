@@ -339,7 +339,7 @@ def test_a_kreditnota_referencing_its_invoice_validates(client: TestClient) -> N
 
 def test_payment_means_with_a_norwegian_account_and_kid_validates(client: TestClient) -> None:
     company = signed_in_company(client)
-    _, xml = issued_ehf(client, company)
+    _, xml = issued_ehf(client, company, payment_reference_auto=True)
 
     assert "<cbc:PaymentID>" in xml
     assert "<cac:PayeeFinancialAccount>" in xml

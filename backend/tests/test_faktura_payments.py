@@ -266,6 +266,178 @@ def test_reversing_the_payment_makes_the_invoice_unpaid_again(client: TestClient
     assert _pay(client, company["id"], invoice["id"], GROSS).status_code == 201
 
 
+def test_invoice_scoped_single_payment_reversal_returns_updated_invoice(client: TestClient) -> None:
+    """Single-payment reversal posts a mirror voucher and returns FakturaResponse."""
+    company = signed_in_company(client)
+    cid = company["id"]
+    invoice = _issued(client, cid)
+
+    first = _pay(client, cid, invoice["id"], "5000.00").json()
+    second = _pay(client, cid, invoice["id"], first["outstanding"]).json()
+    assert second["payment_state"] == "betalt"
+    assert len(second["payments"]) == 2
+    first_voucher_id = second["payments"][0]["voucher_id"]
+    second_voucher_id = second["payments"][1]["voucher_id"]
+
+    # Reverse only the second payment -> invoice drops back to partially paid.
+    rev_second = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{invoice['id']}/innbetalinger/{second_voucher_id}/reverser",
+    )
+    assert rev_second.status_code == 201, rev_second.text
+    after_second = rev_second.json()
+    assert after_second["payment_state"] == "delvis_betalt"
+    assert Decimal(after_second["paid_amount"]) == Decimal("5000.00")
+    assert Decimal(after_second["outstanding"]) == GROSS - Decimal("5000.00")
+    assert [p["voucher_id"] for p in after_second["payments"]] == [first_voucher_id]
+
+    # Reversing the same voucher twice is refused with 409 already_reversed.
+    again = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{invoice['id']}/innbetalinger/{second_voucher_id}/reverser",
+    )
+    assert again.status_code == 409
+    assert again.json()["code"] == "already_reversed"
+
+    # Reverse the first payment too -> invoice is completely unpaid again.
+    rev_first = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{invoice['id']}/innbetalinger/{first_voucher_id}/reverser",
+    )
+    assert rev_first.status_code == 201, rev_first.text
+    unpaid = rev_first.json()
+    assert unpaid["payment_state"] == "ubetalt"
+    assert Decimal(unpaid["paid_amount"]) == Decimal("0")
+    assert Decimal(unpaid["outstanding"]) == GROSS
+    assert unpaid["payments"] == []
+
+
+def test_mark_invoice_unpaid_reverses_all_standing_payments_atomically(client: TestClient) -> None:
+    """POST .../faktura/{id}/innbetalinger/reverser marks a single- or multi-paid invoice unpaid."""
+    company = signed_in_company(client)
+    cid = company["id"]
+    invoice = _issued(client, cid)
+
+    first = _pay(client, cid, invoice["id"], "6000.00").json()
+    paid = _pay(client, cid, invoice["id"], first["outstanding"]).json()
+    assert paid["payment_state"] == "betalt"
+    assert len(paid["payments"]) == 2
+
+    res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{invoice['id']}/innbetalinger/reverser",
+    )
+    assert res.status_code == 201, res.text
+    unpaid = res.json()
+    assert unpaid["payment_state"] == "ubetalt"
+    assert Decimal(unpaid["paid_amount"]) == Decimal("0")
+    assert Decimal(unpaid["outstanding"]) == GROSS
+    assert unpaid["payments"] == []
+
+    # GL 1920 nets cleanly back to 0.00 and 1500 holds the full receivable again.
+    gl_1920 = client.get(f"/api/v1/companies/{cid}/regnskap/hovedbok?konto=1920").json()
+    assert Decimal(gl_1920["accounts"][0]["closing_balance"]) == Decimal("0.00")
+    gl_1500 = client.get(f"/api/v1/companies/{cid}/regnskap/hovedbok?konto=1500").json()
+    assert Decimal(gl_1500["accounts"][0]["closing_balance"]) == GROSS
+
+    # Calling it again when no payments stand returns 409 not_payable (localized in EN too).
+    empty = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{invoice['id']}/innbetalinger/reverser",
+        headers={"Accept-Language": "en"},
+    )
+    assert empty.status_code == 409
+    assert empty.json()["code"] == "not_payable"
+    assert "no recorded payments to reverse" in empty.json()["detail"].lower()
+
+    # Invoice can be marked paid again afterwards.
+    assert _pay(client, cid, invoice["id"], GROSS).status_code == 201
+
+
+def test_invoice_payment_reversal_refuses_wrong_invoice_draft_reallocation_and_viewer(
+    client: TestClient,
+) -> None:
+    owner = register(client)
+    company = make_company(client, owner["memberships"][0]["organization_id"])
+    cid = company["id"]
+
+    inv_a = _issued(client, cid)
+    inv_b = _issued(client, cid)
+    paid_a = _pay(client, cid, inv_a["id"], GROSS).json()
+    voucher_a = paid_a["payments"][0]["voucher_id"]
+
+    # Voucher from invoice A cannot be reversed through invoice B's URL (404 payment_not_found).
+    wrong_inv = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{inv_b['id']}/innbetalinger/{voucher_a}/reverser",
+        headers={"Accept-Language": "en"},
+    )
+    assert wrong_inv.status_code == 404
+    assert wrong_inv.json()["code"] == "payment_not_found"
+    assert "not found" in wrong_inv.json()["detail"].lower()
+    assert _invoice(client, cid, inv_a["id"])["payment_state"] == "betalt"
+
+    # Draft cannot be unmarked paid.
+    draft = create_draft(client, cid)
+    draft_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{draft['id']}/innbetalinger/reverser",
+    )
+    assert draft_res.status_code == 409
+    assert draft_res.json()["code"] == "not_payable"
+
+    # Reallocated payment from endre-dato cannot be reversed directly via the replacement invoice.
+    target_date = date(THIS_YEAR, 3, 10)
+    if target_date == TODAY:
+        target_date = date(THIS_YEAR, 2, 10)
+    redated = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{inv_a['id']}/endre-dato",
+        json={"issue_date": target_date.isoformat()},
+    )
+    assert redated.status_code == 201, redated.text
+    repl = redated.json()["replacement"]
+    realloc_voucher = repl["payments"][0]["voucher_id"]
+
+    for url in (
+        f"/api/v1/companies/{cid}/faktura/{repl['id']}/innbetalinger/reverser",
+        f"/api/v1/companies/{cid}/faktura/{repl['id']}/innbetalinger/{realloc_voucher}/reverser",
+    ):
+        refused = write(client, "POST", url, headers={"Accept-Language": "en"})
+        assert refused.status_code == 409, url
+        assert refused.json()["code"] == "cannot_reverse_here"
+        assert "reallocated" in refused.json()["detail"].lower()
+
+    # Viewer cannot reverse payments on an invoice.
+    paid_b = _pay(client, cid, inv_b["id"], GROSS).json()
+    voucher_b = paid_b["payments"][0]["voucher_id"]
+    join_company(client, cid, email="leser-unpay@example.no", role="viewer")
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/faktura/{inv_b['id']}/innbetalinger/reverser",
+        ).status_code
+        == 403
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/faktura/{inv_b['id']}/innbetalinger/{voucher_b}/reverser",
+        ).status_code
+        == 403
+    )
+
+
 def test_a_payment_is_not_corrected_in_the_register(client: TestClient) -> None:
     """A correction there would post a new voucher that no longer names the invoice."""
     company = signed_in_company(client)
@@ -332,6 +504,7 @@ def _bank_invoice(client: TestClient, company_id: int, unit_price: str) -> dict[
         company_id,
         delivery_date=f"{BANK_YEAR}-02-20",
         due_date=f"{BANK_YEAR}-03-06",
+        payment_reference_auto=True,
         lines=[
             {
                 "description": "Rådgivning februar",
@@ -375,9 +548,9 @@ def test_a_bank_line_with_the_invoices_kid_pays_it(client: TestClient) -> None:
     company = _bank_company(client)
     # Ten hours at 1 000 kr and 25 % VAT: the 12 500 kr the statement brings in.
     invoice = _bank_invoice(client, company["id"], "1000.00")
-    assert invoice["payment_reference"] == kid.for_document_number(
-        invoice["document_number"], issue_date=date.fromisoformat(invoice["issue_date"])
-    )
+    assert invoice["payment_reference"] is not None
+    assert len(invoice["payment_reference"]) == 10
+    assert kid.is_valid_for_modulus(invoice["payment_reference"], "mod10")
     _import_paying(client, company["id"], invoice["payment_reference"])
 
     line = _bank_line(client, company["id"], "12500.00")

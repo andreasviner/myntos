@@ -73,8 +73,10 @@ integers.
      small-company notes.
    - `findings` and `blocked`: every `feil` blocks filing; `merknad` is
      advisory.
-   - `submission_available`, `systembruker_approved`, `id_porten_logged_in`:
-     which Altinn 3 submission paths are ready right now.
+   - `submission_available`, `systembruker_approved`, `id_porten_logged_in`,
+     `brreg_last_submitted_year`: which Altinn 3 submission paths are ready
+     right now, and the latest accounting year already registered in
+     Regnskapsregisteret (if any).
    - `filings`: previous submission attempts, their Altinn instance ids,
      validation issues, and archived documents.
 

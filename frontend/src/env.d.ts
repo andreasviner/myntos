@@ -33,6 +33,15 @@ interface ImportMetaEnv {
    * addition to the `company_created` event.
    */
   readonly PUBLIC_GOOGLE_ADS_COMPANY_LABEL?: string;
+  /**
+   * Optional Trustpilot review URL (e.g. `https://no.trustpilot.com/review/myntos.no`).
+   *
+   * Rendered strictly as a plain external link (zero third-party scripts or
+   * cookies) in the signed-in slim footer on working pages, and included in
+   * `Organization.sameAs` JSON-LD for search engines. Left unset by default so
+   * self-hosted builds never point at Myntos's own review page.
+   */
+  readonly PUBLIC_TRUSTPILOT_URL?: string;
 }
 
 interface ImportMeta {

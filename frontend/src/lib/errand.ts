@@ -30,7 +30,7 @@ export interface Errand {
   /** What was pressed, in the page's own words: `kvittering`, `kontroll`, `send`. */
   action: string;
   /** What it was pressed on, read back only by the page that wrote it. */
-  data: Record<string, string | number | null>;
+  data: Record<string, string | number | boolean | null>;
   /** When the note was left, in milliseconds since the epoch. */
   at: number;
 }

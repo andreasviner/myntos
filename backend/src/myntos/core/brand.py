@@ -66,6 +66,10 @@ def contact_email() -> str:
     return active_brand().contact_email
 
 
+def trustpilot_url() -> str | None:
+    return active_brand().trustpilot_url
+
+
 def logo_png() -> bytes:
     """Active brand mark as PNG bytes for inline email MIME parts."""
     loader = active_brand().logo_png_loader

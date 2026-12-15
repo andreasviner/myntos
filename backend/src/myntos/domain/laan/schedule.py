@@ -99,7 +99,7 @@ def _check_money(value: Decimal, *, label: str, allow_zero: bool = False) -> Dec
     return value.quantize(ORE)
 
 
-def _check_rate(rate: Decimal) -> Decimal:
+def check_rate(rate: Decimal) -> Decimal:
     if not isinstance(rate, Decimal) or not rate.is_finite():
         raise InvalidLoanDataError("årsrenten må være et gyldig desimaltall")
     exp = rate.as_tuple().exponent
@@ -148,8 +148,10 @@ def build_schedule(
     monthly_fee: Decimal = ZERO,
 ) -> LoanSchedule:
     """Build a complete øre-exact amortization schedule for a loan."""
+    if repayment_type is RepaymentType.FLEKSIBELT:
+        raise InvalidLoanDataError("fleksible lån har ingen fast nedbetalingsplan")
     principal = _check_money(principal_amount, label="hovedstol", allow_zero=False)
-    rate = _check_rate(annual_interest_rate)
+    rate = check_rate(annual_interest_rate)
     fee = _check_money(monthly_fee, label="termingebyr", allow_zero=True)
     if not MIN_TERM_MONTHS <= term_months <= MAX_TERM_MONTHS:
         raise InvalidLoanDataError(

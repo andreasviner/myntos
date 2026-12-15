@@ -1745,6 +1745,18 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     const terms = node('div', undefined, 'vat-terms');
     importBody.append(terms);
     void renderVatTerms(terms, result.years.map((year) => year.year));
+
+    const ameldingHint = node('div', undefined, 'vat-terms');
+    ameldingHint.append(
+      node('h3', 'Har du hatt lønn i det gamle programmet?'),
+      node(
+        'p',
+        'For å unngå falske varsler på Frister og dobbeltrapportering kan du hente A07 fra Skatteetaten, laste opp a-melding PDF eller merke leverte måneder under A-melding.',
+        'card-hint',
+      ),
+      link('/amelding/', 'Gå til A-melding og avstemming →', 'btn btn-ghost btn-small'),
+    );
+    importBody.append(ameldingHint);
   }
 
   // --- Mva-terminene det gamle programmet leverte -------------------------------
@@ -2732,12 +2744,28 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
               });
             }
             notes.push(`«${file.name}» ble gjenkjent som ${det.export_type_label.toLowerCase()} (se under).`);
-          } else if (route === 'bank') {
-            refused = true;
-            notes.push(`«${file.name}»: ${det.summary}`);
-          } else if (route === 'ehf') {
-            refused = true;
-            notes.push(`«${file.name}»: ${det.summary}`);
+          } else if (route === 'bank' || route === 'ehf' || route === 'mva' || route === 'amelding') {
+            const routeTarget: Record<string, { href: string; label: string }> = {
+              bank: { href: '/bank/', label: 'Åpne Bankavstemming →' },
+              ehf: { href: '/innkommende/', label: 'Åpne Mottatt →' },
+              mva: { href: '/mva/', label: 'Åpne Mva-melding →' },
+              amelding: { href: '/amelding/', label: 'Åpne A-melding →' },
+            };
+            const target = routeTarget[route]!;
+            if (!extraQueue.some((e) => fileKey(e.file) === fileKey(file))) {
+              extraQueue.push({
+                file,
+                detected: det,
+                partyDefault: 'kunde',
+                invoiceMode: 'utkast',
+                expenseStatus: 'betalt',
+                statusText: det.summary,
+                statusTone: 'ok',
+                doneLinks: [target],
+                busy: false,
+              });
+            }
+            notes.push(`«${file.name}» hører hjemme på en annen side (lenke under).`);
           } else {
             refused = true;
             notes.push(`«${file.name}»: ${det.summary}`);

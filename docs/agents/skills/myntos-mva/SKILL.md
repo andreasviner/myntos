@@ -52,10 +52,12 @@ and a negative one is a refund to the company («til gode»).
 ### 1. Find the termin
 
 `GET /api/v1/companies/{company_id}/mva?aar=2026` (`aar` is optional; it
-defaults to this year). The answer has `vat_registered`, the `settings`
-(`period_type`: `toMaaneder`, `treMaaneder`, `maaned` or `aar`; `category`:
-`alminnelig`, `primaernaering` or `omvendtAvgiftsplikt`), and `periods`, one
-row per termin: `termin` (its number in
+defaults to this year). The answer has `vat_registered`, `year_closed`,
+`year_closed_at`, `settlement_account_balance` (live cumulative balance on
+`2740 Oppgjørskonto mva`, positive owed, negative refund, `"0.00"` settled),
+the `settings` (`period_type`: `toMaaneder`, `treMaaneder`, `maaned` or `aar`;
+`category`: `alminnelig`, `primaernaering` or `omvendtAvgiftsplikt`), and
+`periods`, one row per termin: `termin` (its number in
 the year, which every other call takes), `label` («5. termin 2026
 (september-oktober)», say this to the person), `start`, `end`, `deadline`,
 `is_over`, `is_overdue`, `fastsatt_merverdiavgift`, `status`,
@@ -174,24 +176,57 @@ on its own.
 
 ### 3. Checking and filing: each waits for the person
 
-When the review is clean and the person has said yes to the figures, ask for
-the check:
+When the review is clean and the person has said yes to the figures, you have
+two ways to run the check and submission:
 
-`POST /api/v1/companies/{company_id}/mva/termin/kontroll` with
-`{"aar": 2026, "termin": 5}`, plus `"naering": "alminnelig"` (or
-`"primaernaering"`) for the second melding of a company that files two, and
-`"merknad"` only with text the person wrote for Skatteetaten. Say why in the
-`Myntos-Note` header. It needs `post`, on the key's own or by asking.
+- **One-step conditional check and send (recommended when the person wants to
+  file now):** `POST /api/v1/companies/{company_id}/mva/termin/send` with
+  `{"aar": 2026, "termin": 5, "bekreftet": true, "fastsatt_merverdiavgift":
+  "12500.00"}`, plus `"naering": "alminnelig"` (or `"primaernaering"`) for the
+  second melding of a company that files two, and `"merknad"` only with text
+  the person wrote for Skatteetaten. Say why in the `Myntos-Note` header. It
+  needs `post`, on the key's own or by asking.
 
-The answer is **202** `approval_pending` with a `Location`: nothing has been
-sent. The person sees «… vil sende mva-meldingen til kontroll hos
-Skatteetaten» on their «Godkjenning» page, logs in with ID-porten if they
-have not, and presses «Godkjenn». Only then does Myntos send the melding to
-Skatteetaten's check, with their login. Follow the `Location`
-(myntos-godkjenning) until it is `done`: its `result` is the filing, with
-`status` `validert` or `avvist` and Skatteetaten's `findings`.
+  The answer is **202** `approval_pending` with a `Location`: nothing has been
+  sent. The person sees «… vil kontrollere og sende mva-meldingen til
+  Skatteetaten» on their «Godkjenning» page, logs in with ID-porten if they
+  have not, and presses «Godkjenn». When it runs, Myntos validates with
+  Skatteetaten, commits the filing row, and branches strictly on the verdict:
 
-When it is `validert` and the person wants it sent, ask to file it:
+  - **Clean (`ingen avvik`, zero `findings`):** submits immediately through
+    Altinn 3, posts the VAT settlement onto 2740, and returns `status` `sendt`
+    or `mottatt`.
+  - **Warnings (`avvikende skattemelding` or any non-blocking `findings`):**
+    pauses without submitting (`status: "validert"`), so the person can inspect
+    `findings`, add a `merknad`, or confirm submission explicitly via
+    `POST /api/v1/companies/{company_id}/mva/innsendinger/{filing_id}/send`.
+  - **Blocking error (`ugyldig` / `mangelfull`):** stops without submitting
+    (`status: "avvist"`).
+
+  `bekreftet` must be `true` (422 `confirmation_required` otherwise). Pass
+  `fastsatt_merverdiavgift` from step 2 so any concurrent posting stops the
+  call with 409 `melding_changed` before validation runs. If Altinn 3 fails
+  after validation succeeded, the validated filing stays saved for retry via
+  `POST /api/v1/companies/{company_id}/mva/innsendinger/{filing_id}/send`.
+
+- **Two-step dry-run check first, then submit:**
+  `POST /api/v1/companies/{company_id}/mva/termin/kontroll` with
+  `{"aar": 2026, "termin": 5}`, plus `"naering": "alminnelig"` (or
+  `"primaernaering"`) for the second melding of a company that files two, and
+  `"merknad"` only with text the person wrote for Skatteetaten. Say why in the
+  `Myntos-Note` header. It needs `post`, on the key's own or by asking.
+
+  The answer is **202** `approval_pending` with a `Location`: nothing has been
+  sent. The person sees «… vil sende mva-meldingen til kontroll hos
+  Skatteetaten» on their «Godkjenning» page, logs in with ID-porten if they
+  have not, and presses «Godkjenn». Only then does Myntos send the melding to
+  Skatteetaten's check, with their login. Follow the `Location`
+  (myntos-godkjenning) until it is `done`: its `result` is the filing, with
+  `status` `validert` or `avvist` and Skatteetaten's `findings`.
+
+When a filing is `validert` (either from `kontroll` or paused from `termin/send`
+because Skatteetaten returned warnings) and the person wants it sent, ask to
+file it:
 
 `POST /api/v1/companies/{company_id}/mva/innsendinger/{filing_id}/send` with
 `{"fastsatt_merverdiavgift": "12500.00", "bekreftet": true}`, the filing's
@@ -343,21 +378,50 @@ let one of these be filed again from Myntos by accident.
 - When the person confirms the termin was filed elsewhere:
   `POST /api/v1/companies/{company_id}/mva/termin/annet-program` with
   `{"aar": 2026, "termin": 2, "filed_on": "2026-06-10", "amount": "4312.00",
-  "voucher_id": 812}`. `naering` names the melding when there are two;
-  `amount` (a decimal string) and `voucher_id` are optional. It sends nothing
-  to Skatteetaten. Needs `write` and may answer 202 `approval_pending`. Only
-  on the person's word: the statement takes the termin off the overdue list,
-  so a wrong one hides a deadline.
+  "voucher_id": 812, "book_settlement": false}`. `naering` names the melding when
+  there are two; `amount` (a decimal string), `voucher_id`, and
+  `book_settlement` (boolean, default `false`) are optional. Set
+  `"book_settlement": true` when the period's vouchers are in Myntos and no
+  imported settlement voucher exists (`voucher_id` must be omitted or null;
+  combining both is refused with 422 `invalid_period`): Myntos then posts the
+  settlement voucher closing 2700/2710 onto 2740 in the same transaction so the
+  balance on 2740 matches the payment to Skatteetaten. It sends nothing to
+  Skatteetaten. Needs `write` and may answer 202 `approval_pending`. Only on
+  the person's word: the statement takes the termin off the overdue list, so a
+  wrong one hides a deadline.
 - The termin then has `status` `annet_program`, `is_overdue` false, and
   `elsewhere_difference`: Myntos's figure minus the amount recorded. Under one
   krone counts as agreeing (some programs round to whole kroner); anything
   more means the two programs' books disagree on that termin. Tell the person.
+  When an amount was recorded or a settlement voucher was posted, `unpaid`,
+  `paid_by`, and `filed_id` track whether the payment on 2740 has been booked,
+  just like a Myntos-submitted melding.
 - Taking it back:
   `POST /api/v1/companies/{company_id}/mva/innsendinger/{filing_id}/angre`,
   with the id from the termin's `filed_elsewhere.id`. The record stays as `opphevet`.
   Do this only when the person says the statement was wrong, or when they
   want to file a correction for that termin from Myntos (take it back, then
   ask them to file, step 3).
+- **Closing off an entire prior year at once:**
+  `POST /api/v1/companies/{company_id}/mva/aar/annet-program` with
+  `{"aar": 2025, "book_settlement": false}` (optional `"naering"` for companies
+  with two meldinger). Marks every applicable ended period in `aar` that is not
+  already filed or marked as `annet_program` in one step (linking any matched
+  `elsewhere_proposal` settlement voucher automatically, and leaving `amount`
+  empty on periods without a proposal so no bogus unpaid prompt is created).
+  Already-closed periods are skipped idempotently (`skipped_count`). Nothing is
+  sent to Skatteetaten, and every created row is undoable via `…/angre`. Needs
+  `write` and may answer 202 `approval_pending`. Refused with 409
+  `period_not_over` if no period in `aar` has ended yet, 409
+  `closed_financial_year` if `book_settlement: true` is passed for a closed
+  year, or 409 `not_vat_registered` if the company was not VAT-applicable that
+  year.
+- **Closed historical years:** when `year_closed` is true, filing, payment, and
+  `elsewhere_difference` indicators on that year are informational only and do
+  not alter posted ledger accounts, closing balances, or the current year. The
+  page shows «Historisk avvik» instead of «Avvik mot Myntos» and hides «Før
+  betalingen» for `annet_program` periods once the year is closed or
+  `settlement_account_balance` is `"0.00"`.
 
 ### Syncing from Altinn / Skatteetaten or importing an Altinn XML return
 
@@ -366,8 +430,11 @@ and record ended past periods as `annet_program` without manual re-entry:
 
 - **Live sync from Altinn and Skatteetaten:**
   `POST /api/v1/companies/{company_id}/mva/hent-fra-altinn` with
-  `{"year": 2026, "dry_run": true}` (optional `"naering"` for companies with
-  two meldinger). Combines whichever remote sources are enabled for this
+  `{"year": 2026, "dry_run": true, "book_settlement": false}` (optional
+  `"naering"` for companies with two meldinger; pass `"book_settlement": true`
+  with `"dry_run": false` to also post settlement vouchers closing 2700/2710
+  onto 2740 for newly marked periods that have no imported SAF-T settlement).
+  Combines whichever remote sources are enabled for this
   installation and company: Skatteetaten `mvameldinginnsendingstatus`,
   `skatteetaten:mvamelding` (exact filed totals when granted), and Altinn
   Dialogporten (`digdir:dialogporten`) MVA receipts via an approved systembruker.
@@ -380,7 +447,7 @@ and record ended past periods as `annet_program` without manual re-entry:
   the XML import route below.
 - **Upload a downloaded Altinn MVA-melding XML file:**
   `POST /api/v1/companies/{company_id}/mva/importer-xml?dry_run=true`
-  (optional `filed_on=YYYY-MM-DD`) with multipart form field `file` containing
+  (optional `filed_on=YYYY-MM-DD` and `book_settlement=true`) with multipart form field `file` containing
   a standard Skatteetaten `mvaMeldingDto` XML file downloaded from Altinn or
   Skatteetaten. Works even without Maskinporten or an Altinn systembruker.
   Strictly verifies `organisasjonsnummer` against the company's `orgnr`, rejects
@@ -388,9 +455,11 @@ and record ended past periods as `annet_program` without manual re-entry:
   SAF-T VAT code (`mva_kode`, `imported_grunnlag`, `ledger_grunnlag`,
   `imported_mva`, `ledger_mva`, `difference`, `matches`) plus overall
   `imported_fastsatt` vs. `ledger_fastsatt`. Preview with `dry_run=true`, then
-  call with `dry_run=false` to mark the termin as `annet_program` with the exact
-  `fastsattMerverdiavgift` from the XML. Needs `ledger:write` and `write` key
-  scope; may answer 202 `approval_pending`. Nothing is sent to Skatteetaten.
+  call with `dry_run=false` (and `book_settlement=true` if the termin's vouchers
+  are in Myntos without an imported SAF-T settlement) to mark the termin as
+  `annet_program` with the exact `fastsattMerverdiavgift` from the XML. Needs
+  `ledger:write` and `write` key scope; may answer 202 `approval_pending`.
+  Nothing is sent to Skatteetaten.
 
 ### The melding as a file
 
@@ -455,7 +524,8 @@ it will do.
 | 409 `already_filed` | Marking a termin Myntos filed itself, or asking to file one already filed | Read `filings`; for a correction, tell the person |
 | 409 `nothing_new_to_file` | Checking or filing a termin already filed, whose books still say what was filed | Nothing to do. A correction needs a change in the books first |
 | 409 `not_filed_elsewhere` | Taking back something that is not a standing statement | Only `annet_program` filings can be taken back |
-| 409 `not_vat_registered`, `period_not_over` | Marking a termin of a company that files no melding, or one not over | As the blockers in step 2 |
+| 409 `not_vat_registered`, `period_not_over` | Marking a termin of a company that files no melding, or one not over (or a year with no ended terms yet) | As the blockers in step 2 |
+| 409 `closed_financial_year` | Requesting `book_settlement: true` on a closed financial year | Set `book_settlement: false` (closed years cannot accept new settlement vouchers) |
 | 422 `invalid_filing_date` | `filed_on` before the termin ended or in the future | Ask the person for the day it was filed |
 | 404 `voucher_not_found` | `voucher_id` is not an imported VAT settlement of this company | Use `elsewhere_proposal.voucher_id`, or leave it out |
 | 422 `melding_not_buildable` | From the XML download: a VAT code the melding cannot report; from XML import: wrong `orgnr`, XXE/DTD, empty, oversized (> 10 MB), or invalid `mvaMeldingDto` XML | Verify the file belongs to this company and is an unmodified Skatteetaten MVA XML, or fix the unreportable VAT code |

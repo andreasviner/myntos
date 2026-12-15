@@ -1,6 +1,6 @@
 ---
 title: Check the tax return with Skatteetaten
-description: How a person has Skatteetaten check an aksjeselskap's (AS) or enkeltpersonforetak's (ENK) tax return (skattemelding) from the Skattemelding page in Myntos - ID-porten login, the AS shareholder question or ENK business details and hand-off choice, «Kontroller hos Skatteetaten», and what the answer means. Nothing is filed by the check. Use when someone asks how to check, validate or test their AS or ENK skattemelding before sending it.
+description: How a person has Skatteetaten check an aksjeselskap's (AS) or enkeltpersonforetak's (ENK) tax return (skattemelding) from the Skattemelding page in Myntos - AS systembruker automatic validation or ID-porten auto-resume, the AS shareholder question or ENK business details and hand-off choice, «Kontroller hos Skatteetaten», and what the answer means. Nothing is filed by the check. Use when someone asks how to check, validate or test their AS or ENK skattemelding before sending it.
 pages: /skattemelding/
 skill: myntos-skattemelding
 ---
@@ -30,25 +30,32 @@ together with the ENK næringsspesifikasjon.
 
 - The role «Medlem», «Administrator» or «Eier». A «Leser» sees «Det er den som
   kan føre i regnskapet, som kontrollerer og sender skattemeldingen.»
-- BankID, Buypass or Commfides for ID-porten. For an AS, the person needs the
-  right to file for the company in Altinn (daglig leder, or someone given the
-  right). For an ENK, the owner logs in with their own ID-porten (their own
-  fødselsnummer).
+- For an AS with an approved Altinn system user covering Skattemelding,
+  checking runs automatically via Maskinporten systembruker without an
+  ID-porten login (indicated by the «Altinn-systembruker» note on the page).
+  For an AS without a system user, or for an ENK, BankID, Buypass or Commfides
+  for ID-porten is used: pressing «Kontroller hos Skatteetaten» routes through
+  ID-porten automatically and resumes the check when they return. For an AS,
+  the person needs the right to file for the company in Altinn (daglig leder,
+  or someone given the right). For an ENK, the owner logs in with their own
+  ID-porten (their own fødselsnummer).
 - Nothing in red on the page:
   [Fix a tax return that cannot be checked](https://myntos.no/llms/help/tax-return/fix-a-tax-return-that-cannot-be-checked.md).
 
 ## Steps
 
 1. Open `https://myntos.no/skattemelding/` and choose the year with «‹» and «›».
-2. Under «Kontroll og innsending», press «Logg inn med ID-porten» and log in.
-   They come back to the same year.
-3. Fill in the form for the organisation form:
+2. Under «Kontroll og innsending», fill in the form for the organisation form:
    - **For an AS:** answer «Skal selskapet rapportere opplysninger om ytelser
      mellom selskap og personlig aksjonær, deltaker eller nærstående til
      denne?» with «Nei» or «Ja». It is Skatteetaten's own question in the
      skattemelding; benefits are loans, pay, rent or gifts between the company
      and a shareholder who is a person, or someone close to them. Myntos
-     cannot see it in the books, so it does not guess.
+     cannot see it in the books, so it does not guess. If the company has an
+     approved Altinn system user («Altinn-systembruker»), Myntos automatically
+     runs the validation in the background as soon as this question is answered
+     (or when opening a year where a prior check already recorded the answer
+     and the books have changed).
    - **For an ENK:** review the prefilled fields and adjust if needed:
      - «Næringstype» (industry type from Skatteetaten's list, suggested from
        Enhetsregisteret's næringskode)
@@ -64,15 +71,17 @@ together with the ENK næringsspesifikasjon.
        personal items and submits on skatteetaten.no) or «Send inn komplett
        personlig skattemelding direkte» (submits the complete personal return
        immediately with Skatteetaten's prefilled personal items).
-4. Press «Kontroller hos Skatteetaten». The page says «Henter skattemeldingen
-   fra Skatteetaten og sender den til kontroll …».
-5. The box «Send inn» appears with the answer:
+3. Press «Kontroller hos Skatteetaten» (unless an AS system user check already
+   started automatically). Without an approved AS system user and without an
+   active ID-porten login, pressing the button takes them through ID-porten
+   first and runs the check automatically when they return.
+4. The box «Send inn» appears with the answer:
    - «Skatteetaten fant ingenting som stopper skattemeldingen.» and «Skatteetaten
      har regnet ut skatten til …»: it can be sent:
      [Send the tax return](https://myntos.no/llms/help/tax-return/send-the-tax-return.md).
    - «Skatteetaten ville avvist skattemeldingen …»: the list under it says why.
      Correct the books and check again.
-6. The check is also listed under «Skattemeldinger for året» as «Kontrollert,
+5. The check is also listed under «Skattemeldinger for året» as «Kontrollert,
    ikke sendt» or «Avvist i kontrollen», with links to the documents that were
    checked.
 

@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  elsewhereDiscrepancyBadge,
+  isMvaPausedWithFindings,
+  isZeroAmount,
   isZeroOverduePeriod,
+  mvaReceiptToAutoPoll,
   reconciliationActionLink,
   reconciliationMeta,
   reconciliationSeverityLabel,
   reconciliationSummary,
+  shouldOfferMvaPaymentLink,
+  shouldShowElsewhereUnmatchedPaymentNote,
   visibleMvaPeriods,
 } from './mva';
 
@@ -197,5 +203,224 @@ describe('MVA overview period visibility', () => {
       elsewhere_proposal: null,
     };
     expect(isZeroOverduePeriod(row)).toBe(false);
+  });
+});
+
+describe('MVA conditional 1-click and receipt polling helpers', () => {
+  it('flags validated filings with warnings or findings as paused', () => {
+    expect(
+      isMvaPausedWithFindings({
+        status: 'validert',
+        validation_status: 'ingen avvik',
+        findings: [],
+      }),
+    ).toBe(false);
+    expect(
+      isMvaPausedWithFindings({
+        status: 'validert',
+        validation_status: 'avvikende skattemelding',
+        findings: [],
+      }),
+    ).toBe(true);
+    expect(
+      isMvaPausedWithFindings({
+        status: 'validert',
+        validation_status: 'ingen avvik',
+        findings: [
+          {
+            sti: '/linje/1',
+            alvorlighet: 'advarsel',
+            kode: null,
+            mva_kode: '3',
+            melding: 'Sjekk',
+            detaljer: null,
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      isMvaPausedWithFindings({
+        status: 'avvist',
+        validation_status: 'ugyldig skattemelding',
+        findings: [
+          {
+            sti: '/linje/1',
+            alvorlighet: 'feil',
+            kode: null,
+            mva_kode: '3',
+            melding: 'Feil',
+            detaljer: null,
+          },
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it('auto-polls only when latest filing is sendt, user is logged in to ID-porten, and mayWrite', () => {
+    const sent = { id: 10, status: 'sendt' as const };
+    const received = { id: 11, status: 'mottatt' as const };
+    expect(mvaReceiptToAutoPoll([sent], true, true)).toEqual(sent);
+    expect(mvaReceiptToAutoPoll([sent], false, true)).toBeNull();
+    expect(mvaReceiptToAutoPoll([sent], true, false)).toBeNull();
+    expect(mvaReceiptToAutoPoll([received, sent], true, true)).toBeNull();
+    expect(mvaReceiptToAutoPoll([], true, true)).toBeNull();
+  });
+});
+
+describe('MVA closed-year and elsewhere presentation helpers', () => {
+  it('detects zero decimal strings accurately', () => {
+    expect(isZeroAmount('0')).toBe(true);
+    expect(isZeroAmount('0.00')).toBe(true);
+    expect(isZeroAmount('-0.00')).toBe(true);
+    expect(isZeroAmount('0.01')).toBe(false);
+    expect(isZeroAmount('-1.00')).toBe(false);
+    expect(isZeroAmount(null)).toBe(false);
+    expect(isZeroAmount(undefined)).toBe(false);
+  });
+
+  it('softens elsewhere discrepancy badge on closed years while keeping red error on open years', () => {
+    expect(
+      elsewhereDiscrepancyBadge(
+        { filed_elsewhere: false, elsewhere_difference: '500.00' },
+        { yearClosed: false },
+      ),
+    ).toBeNull();
+    expect(
+      elsewhereDiscrepancyBadge(
+        { filed_elsewhere: true, elsewhere_difference: '0.99' },
+        { yearClosed: false },
+      ),
+    ).toBeNull();
+    expect(
+      elsewhereDiscrepancyBadge(
+        { filed_elsewhere: true, elsewhere_difference: '-0.50' },
+        { yearClosed: true },
+      ),
+    ).toBeNull();
+
+    const openBadge = elsewhereDiscrepancyBadge(
+      { filed_elsewhere: true, elsewhere_difference: '250.00' },
+      { yearClosed: false },
+    );
+    expect(openBadge?.label).toBe('Avvik mot Myntos');
+    expect(openBadge?.tone).toBe('error');
+
+    const closedBadge = elsewhereDiscrepancyBadge(
+      { filed_elsewhere: true, elsewhere_difference: '-120.00' },
+      { yearClosed: true },
+    );
+    expect(closedBadge?.label).toBe('Historisk avvik');
+    expect(closedBadge?.tone).toBe('warn');
+  });
+
+  it('suppresses Record payment for closed-year or settled-2740 elsewhere terms but keeps it for Myntos filings', () => {
+    // Closed year, filed from another program -> suppress.
+    expect(
+      shouldOfferMvaPaymentLink({
+        filedId: 42,
+        unpaid: '4500.00',
+        filedElsewhere: true,
+        mayWrite: true,
+        yearClosed: true,
+        settlementAccountBalance: '4500.00',
+      }),
+    ).toBe(false);
+
+    // Open year, filed from another program, but 2740 is already 0.00 -> suppress.
+    expect(
+      shouldOfferMvaPaymentLink({
+        filedId: 42,
+        unpaid: '4500.00',
+        filedElsewhere: true,
+        mayWrite: true,
+        yearClosed: false,
+        settlementAccountBalance: '0.00',
+      }),
+    ).toBe(false);
+
+    // Open year, filed from another program, and 2740 genuinely has an open balance -> offer.
+    expect(
+      shouldOfferMvaPaymentLink({
+        filedId: 42,
+        unpaid: '4500.00',
+        filedElsewhere: true,
+        mayWrite: true,
+        yearClosed: false,
+        settlementAccountBalance: '4500.00',
+      }),
+    ).toBe(true);
+
+    // Closed year, filed directly from Myntos (e.g. T6 due in February) -> still offer.
+    expect(
+      shouldOfferMvaPaymentLink({
+        filedId: 42,
+        unpaid: '4500.00',
+        filedElsewhere: false,
+        mayWrite: true,
+        yearClosed: true,
+        settlementAccountBalance: '4500.00',
+      }),
+    ).toBe(true);
+
+    // Read-only user or zero unpaid -> never offer.
+    expect(
+      shouldOfferMvaPaymentLink({
+        filedId: 42,
+        unpaid: '0.00',
+        filedElsewhere: false,
+        mayWrite: true,
+        yearClosed: false,
+        settlementAccountBalance: '4500.00',
+      }),
+    ).toBe(false);
+    expect(
+      shouldOfferMvaPaymentLink({
+        filedId: 42,
+        unpaid: '4500.00',
+        filedElsewhere: false,
+        mayWrite: false,
+        yearClosed: false,
+        settlementAccountBalance: '4500.00',
+      }),
+    ).toBe(false);
+  });
+
+  it('shows the calm unmatched payment explanation on closed years or settled 2740', () => {
+    expect(
+      shouldShowElsewhereUnmatchedPaymentNote({
+        filedElsewhere: true,
+        paidBy: null,
+        unpaid: '4500.00',
+        yearClosed: true,
+        settlementAccountBalance: '4500.00',
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowElsewhereUnmatchedPaymentNote({
+        filedElsewhere: true,
+        paidBy: null,
+        unpaid: '4500.00',
+        yearClosed: false,
+        settlementAccountBalance: '0.00',
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowElsewhereUnmatchedPaymentNote({
+        filedElsewhere: true,
+        paidBy: null,
+        unpaid: '4500.00',
+        yearClosed: false,
+        settlementAccountBalance: '4500.00',
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowElsewhereUnmatchedPaymentNote({
+        filedElsewhere: true,
+        paidBy: { voucher_id: 1, voucher_no: '2025-0010', date: '2025-04-08' },
+        unpaid: '0.00',
+        yearClosed: true,
+        settlementAccountBalance: '0.00',
+      }),
+    ).toBe(false);
   });
 });

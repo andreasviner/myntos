@@ -37,16 +37,16 @@ yellow warnings let you file after verifying the reason.
      selskap (AS mv.)»), or «Landkode (ISO-2)» and optional «Utenlandsk ID» (for
      «Utenlandsk aksjonær»).
    - **Share count mismatch (01.01 or 31.12):** Compare the sum of shares held
-     by all shareholders in «Aksjeeierbok» against «Aksjer 01.01 → 31.12» on the
-     share class row. Correct opening holdings or the event lines under
-     «Hendelser i året» so both totals match exactly.
+     by all shareholders in «Aksjeeierbok» against «Aksjer 01.01 → 31.12» under
+     «Aksjeklasser og inngående kapital». Correct opening holdings or the event
+     lines under «Hendelser i året» so both totals match exactly.
    - **Share capital arithmetic mismatch:** Verify that `antall aksjer ×
      pålydende` equals «Aksjekapital 31.12» for every share class.
    - **Missing contact details:** Under «Kontroll og innsending til
-     Skatteetaten», fill in «Kontakt-e-post til Skatteetaten» and
-     «Kontaktperson (navn)».
+     Skatteetaten», expand «Endre kontaktopplysninger» and fill in
+     «Kontakt-e-post til Skatteetaten» and «Kontaktperson (navn)».
 2. Review any yellow warning (most commonly a difference between «Aksjekapital
-   31.12 (hele selskapet)» and account `2000` in your books):
+   31.12» and «Konto 2000 (31.12)» in the top summary bar):
    - If the ledger is missing the founding capital or a capital increase, book
      it on account `2000` (via «Inngående balanse» or «Manuelt bilag»).
    - If the ledger is right and the share class was typed wrong, edit the share
@@ -66,9 +66,10 @@ yellow warnings let you file after verifying the reason.
 
 ## Good to know
 
-- You can always click «Last ned hovedskjema (RF-1086 XML)» or «XML» on any
-  shareholder row to inspect the exact values that will be sent to Skatteetaten
-  before clicking «Send inn aksjonærregisteroppgaven».
+- You can always expand «Forhåndsvis eller last ned XML (RF-1086)» under
+  «Kontroll og innsending til Skatteetaten» to download «Last ned hovedskjema
+  (RF-1086 XML)» or any shareholder's underskjema XML before clicking «Send inn
+  aksjonærregisteroppgaven».
 - If you discover an error after a filing is already marked «Bekreftet mottatt
   av Skatteetaten», correct the register and send a new complete RF-1086 for the
   same year; Skatteetaten replaces the earlier submission.

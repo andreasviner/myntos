@@ -9,9 +9,9 @@ skill: myntos-faktura
 
 An invoice is saved as a draft the moment the person presses «Se over
 fakturaen». A draft has no number and is not in the books, so it can be
-changed as often as needed. It stays in the list «Fakturaer» below the form,
-marked «Utkast», until it is issued or deleted. Once issued, it can no longer be
-changed.
+changed as often as needed. It stays under the «Fakturaer» tab in «Utstedte
+fakturaer og utkast», marked «Utkast», until it is issued or deleted. Once
+issued, it can no longer be changed.
 
 ## They might ask
 
@@ -26,11 +26,13 @@ changed.
 
 ## Steps
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
-2. In the list «Fakturaer» below the form, find the row with «utkast» under «Nr.» and
-   «Utkast» under «Status», and press «Endre». The form opens as «Endre
-   utkast» with everything filled in. (Straight after the review, «Tilbake og
-   endre» does the same.)
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`) and switch to
+   the «Fakturaer» tab.
+2. In «Utstedte fakturaer og utkast», find the row with «utkast» under «Nr.»
+   and «Utkast» under «Status», and press «Endre». The «Ny faktura» tab opens
+   as «Endre utkast» with everything filled in. (Straight after the review,
+   «Tilbake og endre» does the same; press «Avbryt redigering» to switch back
+   to a blank «Ny faktura» form.)
 3. Change what is needed.
 4. Press «Se over fakturaen» to save the changes and see the review again.
    Then issue it, or leave it as a draft for later.

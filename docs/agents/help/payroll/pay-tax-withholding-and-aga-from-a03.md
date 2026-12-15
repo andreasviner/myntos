@@ -26,7 +26,7 @@ After submitting each monthly A-melding (A02), Skatteetaten returns an **A03 til
 2. Open the A03 row for the period to read the KID number, Skatteetaten's bank account (`7694 05 24802`), and the exact payable forskuddstrekk and AGA.
 3. Pay **forskuddstrekk** in your online bank at latest on the **first Norwegian business day after payday**. **Important:** never mark the transfer as «Lønn» or «SALARY» in nettbanken, as banks strip the KID on salary batches.
 4. Pay **arbeidsgiveravgift (AGA)** every two months by the **15th of the month following the termin** (15 March, 15 May, 15 July, 15 September, 15 November, 15 January).
-5. Book the bank payment either by matching the bank line under «Bankavstemming» (`/bank/`) or recording an outgoing payment under «Betaling» (`/kontantstrom/`) against `2600 Skattetrekk` (for forskuddstrekk) or `2770 Skyldig arbeidsgiveravgift` (for AGA).
+5. Book the bank payment either by clicking **«Før forskuddstrekk»** (`2600 Skattetrekk`) or **«Før arbeidsgiveravgift»** (`2770 Skyldig arbeidsgiveravgift`) directly on the A-melding card on `/amelding/` (or on the posted payroll run under «Lønn», `/lonn/`), by matching the bank line under «Bankavstemming» (`/bank/`), or manually under «Betaling» (`/kontantstrom/`) using «Innbetalt forskuddstrekk» or «Innbetalt skyldig arbeidsgiveravgift».
 
 ## Good to know
 

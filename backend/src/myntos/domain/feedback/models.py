@@ -137,3 +137,7 @@ class Feedback(Base):
     # When the status or reply last changed: what the sender polling their
     # reference is waiting for, and where the retention period starts.
     changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the item was marked ``done`` (solved): preserved across later replies
+    # or duplicate ``done`` saves, and cleared if reopened or declined, so
+    # resolution times (such as average bug fix time) stay accurate.
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

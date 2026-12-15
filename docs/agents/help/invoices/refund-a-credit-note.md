@@ -31,8 +31,9 @@ sub-ledger balance back to zero.
 
 ## Steps
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
-2. In the list «Fakturaer», find the issued credit note (status «Kreditnota» or
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`) and switch to
+   the «Fakturaer» tab.
+2. In «Utstedte fakturaer og utkast», find the issued credit note (status «Kreditnota» or
    «Kreditnota (delvis utbetalt)»).
 3. Press «Registrer utbetaling / refusjon» on its row. A card opens titled
    «Utbetaling / refusjon på kreditnota … til …», showing «Kreditnota totalt»,
@@ -57,9 +58,8 @@ sub-ledger balance back to zero.
 
 A posted refund voucher cannot be edited or deleted; reverse it instead.
 
-1. Click the credit note row to open its detail card and press «Utbetalinger»
-   (or press «Registrer utbetaling / refusjon» on a partially refunded credit
-   note).
+1. Click the credit note row to open its detail card (or press «Utbetalinger» /
+   «Registrer utbetaling / refusjon» on a partially refunded credit note).
 2. Under «Registrerte utbetalinger», press «Reverser» beside the wrong entry
    and confirm.
 3. Myntos posts a reversing voucher that restores the credit note's refundable

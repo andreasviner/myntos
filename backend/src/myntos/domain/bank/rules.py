@@ -587,11 +587,17 @@ def _has_stronger_match(
     voucher_suggestions: Mapping[int, Sequence[matching.Suggestion]],
     invoices: Mapping[str, bank_service.InvoiceHint],
     supplier_suggestions: Mapping[int, Sequence[matching.SupplierInvoiceSuggestion]],
+    ehf_suggestions: Mapping[int, Sequence[matching.IncomingEhfSuggestion]] | None = None,
+    mail_suggestions: Mapping[int, Sequence[matching.IncomingMailSuggestion]] | None = None,
 ) -> bool:
-    """True when an existing voucher or open invoice match outranks bank rules."""
+    """True when an existing voucher, open invoice, or strong Mottatt match outranks bank rules."""
     if voucher_suggestions.get(line.id):
         return True
     if supplier_suggestions.get(line.id):
+        return True
+    if ehf_suggestions and ehf_suggestions.get(line.id):
+        return True
+    if mail_suggestions and any(s.strong for s in mail_suggestions.get(line.id, ())):
         return True
     if line.direction is CashFlowDirection.INN and line.kid:
         hint = invoices.get(line.kid)
@@ -608,8 +614,10 @@ async def suggest_rules(
     voucher_suggestions: Mapping[int, Sequence[matching.Suggestion]],
     invoices: Mapping[str, bank_service.InvoiceHint],
     supplier_suggestions: Mapping[int, Sequence[matching.SupplierInvoiceSuggestion]],
+    ehf_suggestions: Mapping[int, Sequence[matching.IncomingEhfSuggestion]] | None = None,
+    mail_suggestions: Mapping[int, Sequence[matching.IncomingMailSuggestion]] | None = None,
 ) -> dict[int, RuleSuggestion]:
-    """Evaluate active rules for unmatched lines with no existing voucher/invoice match."""
+    """Evaluate active rules for unmatched lines with no existing voucher/invoice/Mottatt match."""
     eligible = [
         line
         for line in lines
@@ -619,6 +627,8 @@ async def suggest_rules(
             voucher_suggestions=voucher_suggestions,
             invoices=invoices,
             supplier_suggestions=supplier_suggestions,
+            ehf_suggestions=ehf_suggestions,
+            mail_suggestions=mail_suggestions,
         )
     ]
     if not eligible:

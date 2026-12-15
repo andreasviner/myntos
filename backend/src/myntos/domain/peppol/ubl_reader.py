@@ -658,35 +658,50 @@ def parse_ehf(raw_xml: bytes, *, fallback_sender: str = "") -> ParsedEhf:
     )
 
 
-def suggest_input_tax_code(tax_subtotals_json: str, *, vat_registered: bool) -> str:
+def suggest_input_tax_code(
+    tax_subtotals_json: str, *, vat_registered: bool, has_orgnr: bool = False
+) -> str:
     """Propose a Norwegian SAF-T input VAT code from an incoming EHF's tax breakdown.
 
-    Non-VAT-registered companies always get ``"0"`` (no deduction). For a VAT
-    registered buyer, standard Norwegian rates map directly: 25 % → ``"1"``,
-    15 % → ``"11"``, 12 % → ``"13"``, 0 % → ``"0"``. When an invoice carries
-    multiple VAT groups, the group with the largest taxable basis wins; the
-    user always confirms or overrides before booking.
+    For a VAT-registered buyer, standard Norwegian rates map directly:
+    25 % -> ``"1"``, 15 % -> ``"11"``, 12 % -> ``"13"``, 0 % -> ``"0"``. When
+    the largest taxable subtotal carries UNCL5305 category ``"AE"`` (VAT
+    reverse charge) at 0 %, proposes ``"86"`` for a VAT-registered buyer and
+    ``"87"`` (non-deductible reverse charge) for an unregistered Norwegian
+    business with an organisation number (``has_orgnr=True``). Non-registered
+    buyers without reverse charge get ``"0"``. The user always confirms or
+    overrides before booking.
     """
-    if not vat_registered:
-        return "0"
     try:
         items = json.loads(tax_subtotals_json)
     except ValueError:
         logger.exception("Corrupted tax_subtotals_json when suggesting input VAT code")
-        return "1"
+        return "1" if vat_registered else "0"
     if not isinstance(items, list) or not items:
-        return "1"
+        return "1" if vat_registered else "0"
 
     best_basis = Decimal("-1")
     best_rate: Decimal | None = None
+    best_category: str | None = None
     for item in items:
         if not isinstance(item, dict):
             continue
         basis = abs(_decimal(item.get("taxable_amount")) or ZERO)
         rate = _decimal(item.get("percent"))
+        raw_cat = item.get("category")
+        category = str(raw_cat).strip().upper() if raw_cat is not None else None
         if basis >= best_basis:
             best_basis = basis
             best_rate = rate
+            best_category = category
+
+    if best_category == "AE" and (best_rate is None or best_rate == ZERO):
+        if vat_registered:
+            return "86"
+        return "87" if has_orgnr else "0"
+
+    if not vat_registered:
+        return "0"
 
     if best_rate is None or best_rate == ZERO:
         return "0"

@@ -145,6 +145,7 @@ export function parseOAuthQueryParams(
   search: string,
 ): { ok: true; value: ParsedOAuthQuery } | { ok: false; error: string } {
   const params = new URLSearchParams(search);
+  const responseType = (params.get('response_type') ?? '').trim();
   const clientId = (params.get('client_id') ?? '').trim();
   const redirectUri = (params.get('redirect_uri') ?? '').trim();
   const codeChallenge = (params.get('code_challenge') ?? '').trim();
@@ -152,6 +153,9 @@ export function parseOAuthQueryParams(
   const state = params.get('state');
   const rawScope = (params.get('scope') ?? 'read').trim();
 
+  if (responseType !== '' && responseType !== 'code') {
+    return { ok: false, error: 'Myntos støtter bare response_type=code (OAuth 2.1).' };
+  }
   if (!clientId) {
     return { ok: false, error: 'Forespørselen mangler client_id.' };
   }

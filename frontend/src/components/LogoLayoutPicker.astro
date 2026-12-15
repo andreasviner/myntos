@@ -1,0 +1,469 @@
+---
+interface Props {
+  idPrefix: string;
+  /** Render the layout grid directly inside a parent disclosure without a nested `<details>`. */
+  embedded?: boolean;
+  /** Optional heading rendered above the layout cards when embedded inside another settings panel. */
+  heading?: string;
+  /** Optional hash link (e.g. `#selskap-logo`) to jump to the logo upload section. */
+  editLogoHref?: string;
+  /** Render a dedicated «Vis eksempel» button that opens the 4-layout logo preview modal. */
+  showPreview?: boolean;
+}
+
+const {
+  idPrefix,
+  embedded = false,
+  heading,
+  editLogoHref,
+  showPreview = true,
+} = Astro.props;
+const groupName = `${idPrefix}-layout`;
+const Wrapper = embedded ? 'div' : 'details';
+---
+
+<Wrapper
+  class={embedded ? 'logo-layout-embedded' : 'logo-layout-disclosure'}
+  id={`${idPrefix}-layout-picker`}
+  hidden
+>
+  {
+    !embedded && (
+      <summary class="logo-layout-summary">
+        <span class="logo-layout-summary-main">
+          <span class="logo-layout-summary-title">Utforming på PDF-toppen</span>
+          <span class="logo-layout-current" data-logo-layout-current>
+            Ved siden av navn
+          </span>
+        </span>
+        <span class="logo-layout-chevron" aria-hidden="true">
+          <svg
+            viewBox="0 0 24 24"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </span>
+      </summary>
+    )
+  }
+
+  <div class={embedded ? 'logo-layout-embedded-body' : 'logo-layout-panel'}>
+    <fieldset class="logo-layout-fieldset">
+      <legend class="visually-hidden">{heading ?? 'Utforming på PDF-toppen'}</legend>
+      <div class="logo-layout-head">
+        {heading && <span class="logo-layout-heading">{heading}</span>}
+        <span class="logo-layout-hint">
+          Plassering av firmalogo og selskapsnavn på nye fakturaer, tilbud, pakksedler og purringer.
+        </span>
+      </div>
+
+      <div class="logo-layout-grid">
+        <label class="logo-layout-option">
+          <div class="logo-layout-paper" aria-hidden="true">
+            <div class="paper-masthead-row">
+              <span class="paper-logo" data-logo-preview-slot></span>
+              <span class="paper-rule"></span>
+              <strong class="paper-name-beside" data-logo-preview-name data-no-translate></strong>
+            </div>
+            <span class="paper-meta" data-logo-preview-meta data-no-translate></span>
+          </div>
+          <div class="logo-layout-choice">
+            <input
+              type="radio"
+              name={groupName}
+              value="side_by_side"
+              id={`${idPrefix}-layout-side-by-side`}
+              data-logo-layout
+            />
+            <span class="logo-layout-copy">
+              <strong>Ved siden av navn</strong>
+              <span>Logo og navn på samme linje.</span>
+            </span>
+          </div>
+        </label>
+
+        <label class="logo-layout-option">
+          <div class="logo-layout-paper" aria-hidden="true">
+            <div class="paper-stack-col">
+              <span class="paper-logo" data-logo-preview-slot></span>
+              <strong class="paper-name-large" data-logo-preview-name data-no-translate></strong>
+            </div>
+            <span class="paper-meta" data-logo-preview-meta data-no-translate></span>
+          </div>
+          <div class="logo-layout-choice">
+            <input
+              type="radio"
+              name={groupName}
+              value="stacked"
+              id={`${idPrefix}-layout-stacked`}
+              data-logo-layout
+            />
+            <span class="logo-layout-copy">
+              <strong>Over navn</strong>
+              <span>Logo øverst med navnet under.</span>
+            </span>
+          </div>
+        </label>
+
+        <label class="logo-layout-option">
+          <div class="logo-layout-paper" aria-hidden="true">
+            <span class="paper-logo paper-logo-only" data-logo-preview-slot></span>
+            <span class="paper-meta" data-logo-preview-meta data-no-translate></span>
+          </div>
+          <div class="logo-layout-choice">
+            <input
+              type="radio"
+              name={groupName}
+              value="compact_name"
+              id={`${idPrefix}-layout-compact-name`}
+              data-logo-layout
+            />
+            <span class="logo-layout-copy">
+              <strong>Kun logo øverst</strong>
+              <span>Bare logo øverst, navn i bunntekst.</span>
+            </span>
+          </div>
+        </label>
+
+        <label class="logo-layout-option">
+          <div class="logo-layout-paper" aria-hidden="true">
+            <strong class="paper-name-large" data-logo-preview-name data-no-translate></strong>
+            <span class="paper-meta" data-logo-preview-meta data-no-translate></span>
+          </div>
+          <div class="logo-layout-choice">
+            <input
+              type="radio"
+              name={groupName}
+              value="none"
+              id={`${idPrefix}-layout-none`}
+              data-logo-layout
+            />
+            <span class="logo-layout-copy">
+              <strong>Ingen logo</strong>
+              <span>Kun selskapsnavnet på PDF-ene.</span>
+            </span>
+          </div>
+        </label>
+      </div>
+    </fieldset>
+
+    {
+      (editLogoHref || showPreview) && (
+        <div class="logo-layout-footer">
+          {editLogoHref && (
+            <a class="btn btn-ghost btn-small" href={editLogoHref} data-org-jump={editLogoHref}>
+              Endre logo
+            </a>
+          )}
+          {showPreview && (
+            <button
+              type="button"
+              class="btn btn-ghost btn-small"
+              id={`${idPrefix}-preview`}
+              data-logo-layout-preview
+              hidden
+            >
+              Vis eksempel
+            </button>
+          )}
+        </div>
+      )
+    }
+
+    <p class="status logo-layout-status" data-logo-layout-status role="status" hidden></p>
+  </div>
+</Wrapper>
+
+<style>
+  .logo-layout-disclosure {
+    margin: 0.65rem 0 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    min-width: 0;
+    transition: border-color 140ms ease-out;
+  }
+  .logo-layout-disclosure[hidden],
+  .logo-layout-embedded[hidden] {
+    display: none;
+  }
+  .logo-layout-embedded {
+    min-width: 0;
+  }
+  .logo-layout-embedded-body {
+    padding-top: 0.75rem;
+    margin-top: 0.75rem;
+    border-top: 1px solid var(--border);
+    container-type: inline-size;
+  }
+  .logo-layout-disclosure:hover {
+    border-color: var(--border-strong);
+  }
+  .logo-layout-disclosure[open] {
+    border-color: var(--border-strong);
+  }
+  .logo-layout-summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 2.75rem;
+    padding: 0.55rem 0.9rem;
+    cursor: pointer;
+    user-select: none;
+    border-radius: var(--radius-small);
+  }
+  .logo-layout-summary::-webkit-details-marker {
+    display: none;
+  }
+  .logo-layout-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .logo-layout-summary-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.6rem;
+    min-width: 0;
+  }
+  .logo-layout-summary-title {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .logo-layout-current {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.6rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--accent);
+  }
+  .logo-layout-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    flex: 0 0 auto;
+    transition: transform 160ms ease-out;
+  }
+  .logo-layout-disclosure[open] .logo-layout-chevron {
+    transform: rotate(180deg);
+  }
+  .logo-layout-panel {
+    padding: 0.75rem 0.9rem 0.9rem;
+    border-top: 1px solid var(--border);
+    background: var(--surface-2);
+    border-radius: 0 0 var(--radius-small) var(--radius-small);
+    container-type: inline-size;
+  }
+  .logo-layout-fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+  }
+  .logo-layout-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.6rem;
+    margin-bottom: 0.6rem;
+  }
+  .logo-layout-heading {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .logo-layout-hint {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .logo-layout-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.45rem;
+    padding-top: 0.55rem;
+  }
+  .logo-layout-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.55rem;
+  }
+  .logo-layout-option {
+    display: flex;
+    flex-direction: column;
+    gap: 0.42rem;
+    padding: 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    cursor: pointer;
+    min-width: 0;
+    transition:
+      border-color 120ms ease-out,
+      background-color 120ms ease-out;
+  }
+  .logo-layout-option:hover {
+    border-color: var(--border-strong);
+  }
+  .logo-layout-option:has(input:checked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .logo-layout-option:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .logo-layout-option:has(input:disabled) {
+    cursor: default;
+    opacity: 0.85;
+  }
+  /* Faktura-PDF-en har alltid hvitt papir, så forhåndsvisningen viser hvit bakgrunn og mørk skrift også i mørk modus. */
+  .logo-layout-paper {
+    background: #ffffff;
+    color: #10201c;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 0.45rem 0.52rem 0.4rem;
+    min-height: 3.35rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.25rem;
+    overflow: hidden;
+  }
+  .paper-masthead-row {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+  }
+  .paper-stack-col {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.2rem;
+    min-width: 0;
+  }
+  .paper-logo {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    max-width: 2.6rem;
+    height: 1.15rem;
+  }
+  .paper-logo-only {
+    max-width: 4.2rem;
+    height: 1.55rem;
+  }
+  .paper-logo :global(img) {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    display: block;
+  }
+  .paper-rule {
+    width: 1px;
+    height: 1.15rem;
+    background: #9eb0aa;
+    flex: 0 0 auto;
+  }
+  .paper-name-beside,
+  .paper-name-large {
+    color: #10201c;
+    font-weight: 700;
+    line-height: 1.15;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+  }
+  .paper-name-beside {
+    font-size: 0.65rem;
+  }
+  .paper-name-large {
+    font-size: 0.7rem;
+  }
+  .paper-meta {
+    font-size: 0.54rem;
+    line-height: 1.15;
+    color: #4f625d;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .logo-layout-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.42rem;
+    min-width: 0;
+  }
+  .logo-layout-choice input[type='radio'] {
+    margin-top: 0.14rem;
+    accent-color: var(--accent);
+    flex-shrink: 0;
+  }
+  .logo-layout-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+    flex: 1;
+  }
+  .logo-layout-copy strong {
+    font-size: 0.83rem;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--fg-strong);
+  }
+  .logo-layout-copy span {
+    font-size: 0.74rem;
+    line-height: 1.3;
+    color: var(--muted);
+  }
+  .logo-layout-status {
+    margin: 0.5rem 0 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .logo-layout-chevron,
+    .logo-layout-disclosure,
+    .logo-layout-option {
+      transition: none;
+    }
+  }
+  @container (max-width: 42rem) {
+    .logo-layout-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container (max-width: 22rem) {
+    .logo-layout-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 640px) {
+    .logo-layout-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>

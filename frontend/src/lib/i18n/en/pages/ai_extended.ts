@@ -590,6 +590,20 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Rad (\d+): (.+)$/,
     replace: 'Row $1: $2',
   },
+  // --- /lager/ stocktake result summary ---
+  {
+    pattern:
+      /^Bokført verdi: (.+?) \| Talt verdi: (.+?) \| Avvik: (.+?)\.(?: (Bokført i regnskapet som bilag (\S+) #(\S+)\.|Ingen regnskapsføring opprettet\.))?$/,
+    replace: (_m, book: string, counted: string, variance: string, note?: string, jid?: string, vno?: string) => {
+      const enNote =
+        note === 'Ingen regnskapsføring opprettet.'
+          ? ' No accounting entry created.'
+          : jid !== undefined
+            ? ` Posted to the ledger as voucher ${jid} #${vno ?? ''}.`
+            : '';
+      return `Book value: ${book} | Counted value: ${counted} | Variance: ${variance}.${enNote}`;
+    },
+  },
 ];
 
 const EXACT: Record<string, string> = {
@@ -635,7 +649,6 @@ const EXACT: Record<string, string> = {
   'Slett KI-analysene': 'Delete AI analyses',
   'Er du sikker på at du vil slette alle lagrede KI-analyser for dette selskapet? Dette kan ikke angres, men selve regnskapet endres ikke.':
     'Are you sure you want to delete all saved AI analyses for this company? This cannot be undone, but your actual accounts will not be changed.',
-  'Bekreft sletting': 'Confirm deletion',
   // Dynamic /analyse/ strings
   'Alle lagrede KI-analyser er slettet. Regnskapet er uendret. Så lenge KI er på, leses bilagene på nytt neste gang du åpner Analyse.':
     'All saved AI analyses have been deleted. Your accounts are unchanged. While AI is turned on, vouchers will be read again the next time you open Analysis.',

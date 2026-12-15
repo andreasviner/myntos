@@ -371,19 +371,30 @@ async def list_webhook_deliveries(
     context: CurrentCompany,
     db: DbSession,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    status_filter: Annotated[str | None, Query(alias="status", max_length=32)] = None,
+    event_type: Annotated[str | None, Query(max_length=64)] = None,
 ) -> list[WebhookDeliveryResponse]:
     """List recent outbound delivery records for one webhook endpoint, newest first.
 
     Shows event type, UUID ``event_id``, non-PII ``payload_json``, status
     (``queued``, ``delivered``, or ``failed``), HTTP status code, attempt count,
-    error code, and timestamps.
+    error code, and timestamps. Filter optionally by ``status`` and
+    ``event_type``, and paginate with ``limit`` (1-200, default 50) and
+    ``offset`` (default 0).
 
     Refusals: 403 ``permission_denied``; 404 ``webhook_not_found``. Requires
     ``organization:manage``; closed to all agent and integration keys.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     deliveries = await webhook_service.list_deliveries(
-        db, company=context.company, webhook_id=webhook_id, limit=limit
+        db,
+        company=context.company,
+        webhook_id=webhook_id,
+        limit=limit,
+        offset=offset,
+        status=status_filter,
+        event_type=event_type,
     )
     return [_delivery_response(item) for item in deliveries]
 

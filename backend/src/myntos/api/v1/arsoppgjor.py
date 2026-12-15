@@ -57,8 +57,10 @@ from myntos.api.deps import (
     Storage,
     key_post,
 )
+from myntos.api.errors import localized_error_detail
 from myntos.core.clock import oslo_today as _today
 from myntos.core.clock import utc_now
+from myntos.core.error_messages_en import localize_text
 from myntos.domain.arsoppgjor import closing, opening, saldobalanse_pdf, winding_up
 from myntos.domain.arsoppgjor.errors import (
     InvalidOpeningBalanceError,
@@ -86,7 +88,8 @@ class FindingResponse(BaseModel):
 
 def _findings(findings: list[Finding]) -> list[FindingResponse]:
     return [
-        FindingResponse(severity=f.severity.value, code=f.code, message=f.message) for f in findings
+        FindingResponse(severity=f.severity.value, code=f.code, message=localize_text(f.message))
+        for f in findings
     ]
 
 
@@ -96,7 +99,7 @@ def _refused(detail: str, code: str, findings: list[Finding]) -> JSONResponse:
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
-            "detail": detail,
+            "detail": localized_error_detail(code, detail),
             "code": code,
             "findings": [f.model_dump() for f in _findings(findings)],
         },

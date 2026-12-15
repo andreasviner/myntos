@@ -124,13 +124,16 @@ export function initFeedbackWidget(): void {
     pageInput.dataset.touched = '1';
   });
 
-  for (const trigger of document.querySelectorAll<HTMLElement>('[data-feedback-trigger]')) {
-    trigger.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      openFeedbackDialog();
-    });
-  }
+  // Delegated so triggers hydrated late from `<template data-auth-inn-template>`
+  // (such as «Gi tilbakemelding» inside the contextual help drawer) work too.
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest('[data-feedback-trigger]') === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openFeedbackDialog();
+  });
 
   for (const closeBtn of dialog.querySelectorAll<HTMLButtonElement>('[data-fb-close]')) {
     closeBtn.addEventListener('click', () => dialog.close());
@@ -154,6 +157,7 @@ export function initFeedbackWidget(): void {
     if (message.length < 10) {
       setStatus(statusEl, 'Skriv litt mer, minst 10 tegn, så vi forstår hva det gjelder.');
       textArea.focus();
+      statusEl.scrollIntoView?.({ block: 'nearest' });
       return;
     }
     const contactEmail = emailInput.value.trim() || null;
@@ -183,6 +187,10 @@ export function initFeedbackWidget(): void {
             ? error.message
             : 'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.',
         );
+        if (error instanceof ApiError && /e-?post|email/i.test(error.message)) {
+          emailInput.focus();
+        }
+        statusEl.scrollIntoView?.({ block: 'nearest' });
       })
       .finally(() => {
         sendBtn.disabled = false;

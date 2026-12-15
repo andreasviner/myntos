@@ -137,6 +137,9 @@ class FakeZtlServer:
     approval_counter: int = 0
     payroll_counter: int = 0
     fail_payment_for_account: str | None = None
+    # Optional (creditor_account, failure_code, message) simulating ZTL/bank rejecting OCR/KID
+    # on a domestic payment while accepting a plain message payment to the same account.
+    reject_ocr_for_account: tuple[str, str, str] | None = None
     payment_statuses: dict[str, dict[str, Any]] = field(default_factory=dict)
     payroll_statuses: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     cancel_mode: str = "ACCEPTED"  # or "AUTHORIZATION_REQUIRED"
@@ -399,6 +402,20 @@ class FakeZtlServer:
         if method == "POST" and path == "/api/v2/payments":
             to_acct = ((body or {}).get("to") or {}).get("account") or {}
             cred_acct = str(to_acct.get("bban") or to_acct.get("iban") or "")
+            remit_info = (body or {}).get("remittanceInformation") or {}
+            if (
+                self.reject_ocr_for_account is not None
+                and cred_acct == self.reject_ocr_for_account[0]
+                and str(remit_info.get("type") or "").lower() == "ocr"
+            ):
+                return httpx.Response(
+                    400,
+                    json={
+                        "failure": self.reject_ocr_for_account[1],
+                        "reason": self.reject_ocr_for_account[2],
+                    },
+                    headers=req_headers,
+                )
             if self.fail_payment_for_account and cred_acct == self.fail_payment_for_account:
                 return httpx.Response(
                     422,
@@ -736,6 +753,82 @@ def test_paid_plan_gate_production_vs_sandbox(
         json={"redirect_url": "https://myntos.no/betalinger/"},
     )
     assert allowed.status_code == 201, allowed.text
+
+
+@pytest.mark.asyncio
+async def test_open_banking_plan_policy_highest_priority_plugin_wins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Higher-priority plugins override lower-priority defaults for Open Banking policy."""
+
+    class _BasePlanPlugin(ext.BaseMyntosPlugin):
+        name = "test-base-plan"
+        priority = 10
+
+        async def open_banking_plan_policy(
+            self, db: Any, company_id: int, *, now: datetime
+        ) -> ext.OpenBankingPlanPolicy | None:
+            del db, company_id, now
+            return ext.OpenBankingPlanPolicy(
+                allowed=False,
+                plan_code="free",
+                reason="Blocked by lower-priority plugin.",
+            )
+
+    class _OverridePlanPlugin(ext.BaseMyntosPlugin):
+        name = "test-override-plan"
+        priority = 50
+
+        async def open_banking_plan_policy(
+            self, db: Any, company_id: int, *, now: datetime
+        ) -> ext.OpenBankingPlanPolicy | None:
+            del db, company_id, now
+            return ext.OpenBankingPlanPolicy(
+                allowed=False,
+                plan_code="trial",
+                reason="Overridden by higher-priority plugin.",
+            )
+
+    class _PassthroughPlugin(ext.BaseMyntosPlugin):
+        name = "test-passthrough-plan"
+        priority = 90
+
+        async def open_banking_plan_policy(
+            self, db: Any, company_id: int, *, now: datetime
+        ) -> ext.OpenBankingPlanPolicy | None:
+            del db, company_id, now
+            return None
+
+    now = datetime.now(UTC)
+    fake_db: Any = object()
+
+    # Plugins are stored sorted ascending by (priority, name); highest priority wins,
+    # skipping plugins that return None.
+    monkeypatch.setattr(
+        ext,
+        "loaded_plugins",
+        lambda: (_BasePlanPlugin(), _OverridePlanPlugin(), _PassthroughPlugin()),
+    )
+    policy = await ext.open_banking_plan_policy(fake_db, 1, now=now)
+    assert policy.allowed is False
+    assert policy.plan_code == "trial"
+    assert policy.reason == "Overridden by higher-priority plugin."
+
+    # Without the override, the lower-priority plugin still applies.
+    monkeypatch.setattr(
+        ext,
+        "loaded_plugins",
+        lambda: (_BasePlanPlugin(), _PassthroughPlugin()),
+    )
+    fallback = await ext.open_banking_plan_policy(fake_db, 1, now=now)
+    assert fallback.plan_code == "free"
+    assert fallback.reason == "Blocked by lower-priority plugin."
+
+    # Standalone core (no plugin returning a policy) defaults to allowed=True.
+    monkeypatch.setattr(ext, "loaded_plugins", lambda: (_PassthroughPlugin(),))
+    standalone = await ext.open_banking_plan_policy(fake_db, 1, now=now)
+    assert standalone.allowed is True
+    assert standalone.reason is None
 
 
 # --- 2. Onboarding (#1-#3) ------------------------------------------------------
@@ -1736,9 +1829,9 @@ def test_agent_keys_refused_on_human_only_psd2_mutations_and_isolated_cross_comp
     cid_a = company_a["id"]
     consent_a, acct_a = _setup_ready_account(client, fake_ztl, company_id=cid_a)
 
-    # Create full-scope agent key on company A.
+    # Create full-scope agent key on company A with direct PSD2 access enabled.
     agent_hdr = {
-        **agent_header(client, cid_a, scopes=("read", "write", "post")),
+        **agent_header(client, cid_a, scopes=("read", "write", "post"), psd2_read_allowed=True),
         "User-Agent": BROWSER_UA,
     }
 
@@ -1811,3 +1904,125 @@ def test_agent_keys_refused_on_human_only_psd2_mutations_and_isolated_cross_comp
         ).status_code
         == 404
     )
+
+
+def test_ztl_cross_tenant_orgnr_isolation_and_cancel_protection(
+    client: TestClient, fake_ztl: FakeZtlServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C-1: A second tenant entering the same org.nr. cannot cancel, onboard, or hijack ZTL."""
+    from myntos.core import config as cfg_mod
+
+    # Victim company A starts ZTL onboarding cleanly.
+    company_a, _ = _create_company(client, orgnr=ORGNR_A, name="Offer Selskap AS")
+    cid_a = company_a["id"]
+    started = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid_a}/betalinger/bankkobling/onboarding",
+        json={"redirect_url": "https://myntos.no/betalinger/"},
+    )
+    assert started.status_code == 201, started.text
+    calls_before_attack = len(fake_ztl.recorded_requests)
+
+    # Attacker registers a separate user/org and creates a company with the same org.nr.
+    write(client, "POST", "/api/v1/auth/logout")
+    attacker_sess = register(client, email="attacker-ztl@example.no", full_name="Attacker")
+    company_b, _ = _create_company(
+        client,
+        orgnr=ORGNR_A,
+        name="Attacker Clone AS",
+        bank_account=CREDITOR_NO_2,
+        session=attacker_sess,
+    )
+    cid_b = company_b["id"]
+
+    # 1. Attacker cannot start onboarding for an orgnr already claimed by Victim A.
+    hijack_ob = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid_b}/betalinger/bankkobling/onboarding",
+        json={"redirect_url": "https://myntos.no/betalinger/"},
+    )
+    assert hijack_ob.status_code == 409, hijack_ob.text
+    assert hijack_ob.json()["code"] == "open_banking_conflict"
+
+    # 2. Attacker cannot create a ZTL consent for an orgnr claimed by Victim A.
+    hijack_consent = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid_b}/betalinger/bankkobling/samtykke",
+        json={
+            "provider": "ztl",
+            "bic": "DNBANOKK",
+            "bank_user_id": "TX99999",
+            "redirect_uri": "https://myntos.no/betalinger/",
+        },
+        headers={"User-Agent": BROWSER_UA},
+    )
+    assert hijack_consent.status_code == 409, hijack_consent.text
+    assert hijack_consent.json()["code"] == "open_banking_conflict"
+
+    # 3. Attacker cannot cancel Victim A's ZTL subscription via abonnement/avslutt
+    #    (no own onboarding -> local no-op with remote_cancelled=False, zero ZTL call, no oracle).
+    hijack_cancel = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid_b}/betalinger/bankkobling/abonnement/avslutt",
+        json={},
+    )
+    assert hijack_cancel.status_code == 200, hijack_cancel.text
+    assert hijack_cancel.json()["remote_cancelled"] is False
+    assert hijack_cancel.json()["onboardings_updated"] == 0
+    # No mutating or tenant-scoped ZTL call was made by any of the three attacks.
+    assert not any(
+        m in ("POST", "PUT", "DELETE")
+        for m, _, _ in fake_ztl.recorded_requests[calls_before_attack:]
+    )
+
+    # 4. Even on an unclaimed orgnr, calling abonnement/avslutt with zero onboardings
+    #    must NEVER call ZTL cancel upstream.
+    company_c, _ = _create_company(
+        client,
+        orgnr=ORGNR_B,
+        name="No Onboarding AS",
+        bank_account=CREDITOR_NO_2,
+        session=attacker_sess,
+    )
+    cid_c = company_c["id"]
+    empty_cancel = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid_c}/betalinger/bankkobling/abonnement/avslutt",
+        json={},
+    )
+    assert empty_cancel.status_code == 200, empty_cancel.text
+    assert empty_cancel.json()["remote_cancelled"] is False
+    assert not any(
+        m == "DELETE" and "/subscriptions" in p
+        for m, p, _ in fake_ztl.recorded_requests[calls_before_attack:]
+    )
+
+    # 5. In production mode, an unverified company hitting 409 COMPANY_ALREADY_EXISTS
+    #    for an unknown pre-existing ZTL onboarding must be refused (never adopt or leak signers).
+    monkeypatch.setenv("ZTL_ENVIRONMENT", "production")
+    monkeypatch.setenv("ZTL_CLIENT_ID", "prod-client")
+    monkeypatch.setenv("ZTL_SECRET", "prod-secret")
+    cfg_mod.get_settings.cache_clear()
+    try:
+        fake_ztl.onboarding_already_exists = True
+        fake_ztl.onboarding_status = "WaitingForSigners"
+        unverified_adopt = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid_c}/betalinger/bankkobling/onboarding",
+            json={"redirect_url": "https://myntos.no/betalinger/"},
+        )
+        assert unverified_adopt.status_code == 409, unverified_adopt.text
+        assert unverified_adopt.json()["code"] == "open_banking_conflict"
+        assert "Altinn" in unverified_adopt.text
+        assert "Kari Daglig Leder" not in unverified_adopt.text
+    finally:
+        monkeypatch.delenv("ZTL_ENVIRONMENT", raising=False)
+        monkeypatch.delenv("ZTL_CLIENT_ID", raising=False)
+        monkeypatch.delenv("ZTL_SECRET", raising=False)
+        cfg_mod.get_settings.cache_clear()

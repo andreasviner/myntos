@@ -170,3 +170,32 @@ export function stateLabel(key: AgentKey): string {
 export function isLive(key: AgentKey): boolean {
   return key.state === 'waiting' || key.state === 'active';
 }
+
+const INVITE_WARNING_STORAGE_PREFIX = 'myntos_hide_agent_invite_warning:';
+
+/**
+ * Whether the external-AI invite warning should be skipped for this user.
+ *
+ * Scoped exclusively to inviting an external AI agent (never to PSD2 bank-data
+ * approvals on /godkjenning/, which always show the privacy warning).
+ */
+export function isAgentInviteWarningHidden(
+  user: { id: number; hide_agent_invite_warning?: boolean } | null | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.hide_agent_invite_warning === true) return true;
+  try {
+    return window.localStorage.getItem(`${INVITE_WARNING_STORAGE_PREFIX}${user.id}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Remember locally that this user chose «Fortsett og ikke vis igjen» on Invite AI. */
+export function rememberAgentInviteWarningHidden(userId: number): void {
+  try {
+    window.localStorage.setItem(`${INVITE_WARNING_STORAGE_PREFIX}${userId}`, '1');
+  } catch {
+    // Ignore restricted storage environments; server preference still persists.
+  }
+}

@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from myntos.api.v1.faktura import _oslo_today
 from myntos.core.clock import utc_now
 from myntos.domain.faktura import kid
 from myntos.domain.server_errors.recorder import RECORDER
@@ -860,9 +861,135 @@ def patch(client: TestClient, company_id: int, document_id: int, **fields: Any) 
     )
 
 
+def enable_ocr(client: TestClient, company: dict[str, Any]) -> dict[str, Any]:
+    """Enable Nets OCR/KID agreement on ``company``'s primary bank account."""
+    bank_id = company["bank_accounts"][0]["id"]
+    response = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{bank_id}",
+        json={"ocr_enabled": True},
+    )
+    assert response.status_code == 200, response.text
+    updated: dict[str, Any] = response.json()
+    return updated
+
+
+def test_bank_account_ocr_enabled_defaults_false_and_gates_auto_kid(client: TestClient) -> None:
+    """Norwegian banks reject KID payments to accounts without a Nets OCR agreement.
+
+    So ``ocr_enabled`` defaults to False on bank accounts, drafts created with
+    ``payment_reference_auto`` omitted follow that flag, and explicitly forcing
+    KID on a non-OCR account produces a non-blocking compliance warning in both
+    Norwegian and English.
+    """
+    company = signed_in_company(client)
+    assert company["bank_accounts"][0]["ocr_enabled"] is False
+
+    # Default: no OCR agreement -> no auto-KID and no <cbc:PaymentID> in EHF.
+    draft = create_draft(client, company["id"])
+    assert draft["payment_reference_auto"] is False
+    assert draft["payment_reference"] is None
+    assert [v for v in draft["violations"] if v["field"] == "payment_reference"] == []
+
+    issued_no_kid = issue(client, company["id"], draft["id"]).json()
+    assert issued_no_kid["payment_reference"] is None
+    xml_no_kid = client.get(
+        f"/api/v1/companies/{company['id']}/faktura/{issued_no_kid['id']}/ehf"
+    ).text
+    assert "<cbc:PaymentID>" not in xml_no_kid
+
+    # Explicitly forcing KID on a non-OCR account warns (advarsel, non-blocking) in nb and en.
+    forced_draft = create_draft(client, company["id"], payment_reference_auto=True)
+    assert forced_draft["payment_reference_auto"] is True
+    nb_warns = [v for v in forced_draft["violations"] if v["field"] == "payment_reference"]
+    assert len(nb_warns) == 1
+    assert nb_warns[0]["severity"] == "advarsel"
+    assert "OCR-avtale" in nb_warns[0]["message"]
+
+    en_check = client.get(
+        f"/api/v1/companies/{company['id']}/faktura/{forced_draft['id']}/kontroll",
+        headers={"Accept-Language": "en"},
+    )
+    assert en_check.status_code == 200
+    en_warns = [v for v in en_check.json() if v["field"] == "payment_reference"]
+    assert len(en_warns) == 1
+    assert "OCR agreement" in en_warns[0]["message"]
+
+    # Enabling ocr_enabled=True on the bank account flips the default on with zero warnings.
+    updated_company = enable_ocr(client, company)
+    assert updated_company["bank_accounts"][0]["ocr_enabled"] is True
+    ocr_draft = create_draft(client, company["id"])
+    assert ocr_draft["payment_reference_auto"] is True
+    assert [v for v in ocr_draft["violations"] if v["field"] == "payment_reference"] == []
+
+    issued_with_kid = issue(client, company["id"], ocr_draft["id"]).json()
+    assert issued_with_kid["payment_reference"] is not None
+    assert kid.is_valid(issued_with_kid["payment_reference"])
+
+
+def test_per_account_kid_format_length_and_modulus_drive_preview_issue_and_warnings(
+    client: TestClient,
+) -> None:
+    """Previews, issued KIDs, and compliance warnings follow the chosen account's OCR rules."""
+    company = signed_in_company(client)
+    account_id = company["bank_accounts"][0]["id"]
+    patched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{account_id}",
+        json={
+            "ocr_enabled": True,
+            "ocr_kid_format": "faktura",
+            "ocr_kid_length": 10,
+            "ocr_kid_modulus": "mod11",
+        },
+    )
+    assert patched.status_code == 200, patched.text
+
+    preview = client.get(
+        f"/api/v1/companies/{company['id']}/faktura/neste-nummer",
+        params={"bank_account_id": account_id},
+    )
+    assert preview.status_code == 200, preview.text
+    preview_kid = preview.json()["payment_reference"]
+    assert len(preview_kid) == 10
+    assert kid.is_valid_for_modulus(preview_kid, "mod11")
+
+    # Manual KID with wrong length (7 instead of 10) and wrong modulus (MOD10-only) warns clearly.
+    wrong_manual = kid.build(
+        "5",
+        issue_date=date(2026, 12, 13),
+        kid_format="faktura",
+        kid_length=7,
+        modulus="mod10",
+    )
+    assert not kid.is_valid_for_modulus(wrong_manual, "mod11")
+    manual_draft = create_draft(
+        client,
+        company["id"],
+        payment_reference_auto=False,
+        payment_reference=wrong_manual,
+    )
+    kid_warns = [v for v in manual_draft["violations"] if v["field"] == "payment_reference"]
+    assert len(kid_warns) == 2
+    assert any("10 siffer" in v["message"] for v in kid_warns)
+    assert any("MOD11" in v["message"] for v in kid_warns)
+
+    # Automatic KID draft issues with the exact previewed 10-digit MOD11 KID.
+    auto_draft = create_draft(client, company["id"])
+    assert auto_draft["payment_reference_auto"] is True
+    assert [v for v in auto_draft["violations"] if v["field"] == "payment_reference"] == []
+    issued = issue(client, company["id"], auto_draft["id"]).json()
+    assert issued["payment_reference"] == preview_kid
+    assert len(issued["payment_reference"]) == 10
+    assert kid.is_valid_for_modulus(issued["payment_reference"], "mod11")
+
+
 def test_a_draft_has_no_kid_because_it_has_no_number_yet(client: TestClient) -> None:
     """The KID carries the invoice number, and numbering waits for issue."""
     company = signed_in_company(client)
+    enable_ocr(client, company)
     draft = create_draft(client, company["id"])
 
     assert draft["payment_reference"] is None
@@ -871,21 +998,23 @@ def test_a_draft_has_no_kid_because_it_has_no_number_yet(client: TestClient) -> 
 
 def test_issuing_assigns_the_kid_from_the_invoice_number(client: TestClient) -> None:
     company = signed_in_company(client)
+    enable_ocr(client, company)
     draft = create_draft(client, company["id"])
 
     issued = issue(client, company["id"], draft["id"]).json()
 
     assert issued["document_number"] == f"{THIS_YEAR}-0001"
-    expected = kid.for_document_number(
-        f"{THIS_YEAR}-0001", issue_date=date.fromisoformat(issued["issue_date"])
-    )
-    assert issued["payment_reference"] == expected
-    assert kid.is_valid(issued["payment_reference"])
+    ref = issued["payment_reference"]
+    assert ref is not None
+    assert len(ref) == kid.DEFAULT_OPAQUE_LENGTH == 10
+    assert not ref.startswith("0")
+    assert kid.is_valid_for_modulus(ref, "mod10")
 
 
 def test_the_kid_is_on_the_printed_invoice_and_in_the_e_invoice(client: TestClient) -> None:
     """A payment reference the documents do not show is one nobody can pay by."""
     company = signed_in_company(client)
+    enable_ocr(client, company)
     issued = issue(client, company["id"], create_draft(client, company["id"])["id"]).json()
     reference = issued["payment_reference"]
 
@@ -898,22 +1027,27 @@ def test_the_kid_is_on_the_printed_invoice_and_in_the_e_invoice(client: TestClie
 
 def test_the_preview_says_what_the_next_invoice_would_get(client: TestClient) -> None:
     company = signed_in_company(client)
+    enable_ocr(client, company)
 
     upcoming = client.get(f"/api/v1/companies/{company['id']}/faktura/neste-nummer").json()
     first_number = f"{THIS_YEAR}-0001"
     assert upcoming == {
         "document_number": first_number,
-        "payment_reference": kid.preview_for_next(first_number, issue_date=utc_now().date()),
+        "payment_reference": kid.preview_for_next(first_number, issue_date=_oslo_today()),
     }
+    assert len(upcoming["payment_reference"]) == 10
+    assert kid.is_valid_for_modulus(upcoming["payment_reference"], "mod10")
 
     # And it is a preview, not a reservation: nothing was consumed.
     issued = issue(client, company["id"], create_draft(client, company["id"])["id"]).json()
     assert issued["document_number"] == first_number
-    assert issued["payment_reference"] == upcoming["payment_reference"]
+    assert len(issued["payment_reference"]) == 10
+    assert kid.is_valid_for_modulus(issued["payment_reference"], "mod10")
 
     # It moves with the series.
     after = client.get(f"/api/v1/companies/{company['id']}/faktura/neste-nummer").json()
     assert after["document_number"] == f"{THIS_YEAR}-0002"
+    assert after["payment_reference"] != upcoming["payment_reference"]
 
 
 def make_customer(client: TestClient, company_id: int, **overrides: Any) -> dict[str, Any]:
@@ -933,33 +1067,34 @@ def make_customer(client: TestClient, company_id: int, **overrides: Any) -> dict
 
 
 def test_a_registered_customer_gets_the_same_kid(client: TestClient) -> None:
-    """Date and invoice number, whoever it is to: the invoice number already names the buyer."""
+    """Registered customers get a valid fixed 10-digit MOD10 KID without leading zeros."""
     company = signed_in_company(client)
+    enable_ocr(client, company)
     customer = make_customer(client, company["id"])
 
     draft = create_draft(client, company["id"], party_id=customer["id"], buyer_name=None)
     issued = issue(client, company["id"], draft["id"]).json()
 
-    expected = kid.for_document_number(
-        issued["document_number"], issue_date=date.fromisoformat(issued["issue_date"])
-    )
-    assert issued["payment_reference"] == expected
-    assert not issued["payment_reference"].startswith("0")
+    ref = issued["payment_reference"]
+    assert ref is not None
+    assert len(ref) == 10
+    assert not ref.startswith("0")
+    assert kid.is_valid_for_modulus(ref, "mod10")
 
 
 def test_a_buyer_typed_onto_the_document_gets_the_same_kid_without_leading_zeros(
     client: TestClient,
 ) -> None:
-    """At least ten digits, starting with the issue date rather than a string of zeros."""
+    """At least ten digits, never starting with a string of leading zeros."""
     company = signed_in_company(client)
+    enable_ocr(client, company)
     issued = issue(client, company["id"], create_draft(client, company["id"])["id"]).json()
 
-    expected = kid.for_document_number(
-        issued["document_number"], issue_date=date.fromisoformat(issued["issue_date"])
-    )
-    assert issued["payment_reference"] == expected
-    assert len(issued["payment_reference"]) >= kid.MIN_LENGTH
-    assert not issued["payment_reference"].startswith("0")
+    ref = issued["payment_reference"]
+    assert ref is not None
+    assert len(ref) == kid.DEFAULT_OPAQUE_LENGTH == 10
+    assert not ref.startswith("0")
+    assert kid.is_valid_for_modulus(ref, "mod10")
 
 
 def test_the_preview_ignores_a_customer_it_is_asked_about(client: TestClient) -> None:
@@ -1039,6 +1174,7 @@ def test_a_hand_typed_kid_with_a_bad_check_digit_is_a_warning_not_a_refusal(
 
 def test_an_automatic_kid_never_warns(client: TestClient) -> None:
     company = signed_in_company(client)
+    enable_ocr(client, company)
     draft = create_draft(client, company["id"])
 
     found = client.get(f"/api/v1/companies/{company['id']}/faktura/{draft['id']}/kontroll").json()
@@ -1048,6 +1184,7 @@ def test_an_automatic_kid_never_warns(client: TestClient) -> None:
 def test_a_kreditnota_carries_no_kid(client: TestClient) -> None:
     """It reverses a payment rather than asking for one."""
     company = signed_in_company(client)
+    enable_ocr(client, company)
     issued = issue(client, company["id"], create_draft(client, company["id"])["id"]).json()
     assert issued["payment_reference"] is not None
 
@@ -1336,6 +1473,7 @@ def test_copy_invoice_creates_clean_draft_and_enforces_company_isolation(
 ) -> None:
     """POST .../faktura/{id}/kopier copies template data into a fresh unnumbered draft."""
     company = signed_in_company(client)
+    enable_ocr(client, company)
     cid = company["id"]
     today = date.today()
     original_draft = create_draft(

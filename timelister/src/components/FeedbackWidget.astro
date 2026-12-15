@@ -270,6 +270,7 @@ const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
         if (message.length < 10) {
           setNotice('Skriv litt mer, minst 10 tegn, så vi forstår hva det gjelder.');
           textArea.focus();
+          statusEl.scrollIntoView?.({ block: 'nearest' });
           return;
         }
         const contactEmail = emailInput.value.trim() || null;
@@ -298,6 +299,10 @@ const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
                 ? error.message
                 : 'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.',
             );
+            if (error instanceof ApiError && /e-?post|email/i.test(error.message)) {
+              emailInput.focus();
+            }
+            statusEl.scrollIntoView?.({ block: 'nearest' });
           })
           .finally(() => {
             sendBtn.disabled = false;

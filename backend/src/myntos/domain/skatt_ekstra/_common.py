@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.ledger import kontoplan
 from myntos.domain.ledger.models import Account, Company, Journal
+from myntos.domain.skatt_ekstra.errors import InvalidMigrationDataError
 from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.xlsx_reader import is_xlsx, read_xlsx
 
@@ -132,11 +133,29 @@ def _matrix_to_dict_rows(
     return [h for h in headers if h], rows
 
 
+def _read_csv_matrix(raw: bytes) -> list[list[str]]:
+    """Decode raw CSV bytes and parse rows, rejecting NUL bytes and malformed quoting."""
+    if b"\x00" in raw:
+        raise InvalidMigrationDataError(
+            "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
+    text = decode_csv_bytes(raw)
+    if "\x00" in text:
+        raise InvalidMigrationDataError(
+            "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
+        )
+    delimiter = detect_csv_delimiter(text)
+    try:
+        return list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    except csv.Error as error:
+        raise InvalidMigrationDataError(
+            "CSV-filen er skadet eller har ugyldige anførselstegn"
+        ) from error
+
+
 def parse_csv_rows(raw: bytes) -> tuple[list[str], list[dict[str, str]]]:
     """Parse raw CSV bytes into normalized lowercase header keys and row dicts."""
-    text = decode_csv_bytes(raw)
-    delimiter = detect_csv_delimiter(text)
-    matrix = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    matrix = _read_csv_matrix(raw)
     return _matrix_to_dict_rows(matrix)
 
 
@@ -171,9 +190,7 @@ def parse_tabular_rows(
             [list(r) for r in ordered[0].rows], expected_headers=expected_headers
         )
 
-    text = decode_csv_bytes(raw)
-    delimiter = detect_csv_delimiter(text)
-    matrix = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    matrix = _read_csv_matrix(raw)
     return _matrix_to_dict_rows(matrix, expected_headers=expected_headers)
 
 
@@ -210,7 +227,7 @@ def parse_decimal_text(raw: str, *, max_decimals: int = 2) -> Decimal | None:
         value = Decimal(cleaned)
     except InvalidOperation:
         return None
-    if not value.is_finite():
+    if not value.is_finite() or abs(value.adjusted()) > 15:
         return None
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -max_decimals:
@@ -220,7 +237,7 @@ def parse_decimal_text(raw: str, *, max_decimals: int = 2) -> Decimal | None:
 
 def check_money(value: Decimal, *, field_name: str, allow_zero: bool = False) -> Decimal:
     """Validate that a Decimal money value is finite, whole øre, and >= 0 (or > 0)."""
-    if not value.is_finite():
+    if not value.is_finite() or abs(value.adjusted()) > 15:
         raise ValueError(f"{field_name} må være et gyldig tall")
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int) or exponent < -2:
@@ -230,4 +247,7 @@ def check_money(value: Decimal, *, field_name: str, allow_zero: bool = False) ->
             raise ValueError(f"{field_name} kan ikke være negativ")
     elif value <= ZERO:
         raise ValueError(f"{field_name} må være større enn null")
-    return value.quantize(ORE)
+    try:
+        return value.quantize(ORE)
+    except InvalidOperation as error:
+        raise ValueError(f"{field_name} må være et gyldig tall") from error

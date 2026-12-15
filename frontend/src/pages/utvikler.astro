@@ -87,7 +87,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <p>
           KI er slått av for dette selskapet. Du kan fortsatt lagre og teste oppsettet her, men
           modellene brukes ikke før KI slås på under
-          <a href="/organisasjon/#ki">Innstillinger for selskapet → KI i Myntos</a>.
+          <a href="/organisasjon/#ki">Innstillinger for selskapet → Tilpasning → KI i Myntos</a>.
         </p>
       </div>
 
@@ -519,9 +519,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <span class="badge" data-tone="on">PKCE S256</span>
           </div>
           <p class="card-hint">
-            Registrer offentlige OAuth 2.1-klienter (for eksempel Claude Desktop, Cursor eller din
-            egen app). Klienten får en selskapsbundet Myntos-tilgangsnøkkel som følger alle
-            godkjenningsporter og sikkerhetsregler.
+            Claude, Claude Code, Cursor og andre MCP-klienter kobler seg vanligvis til automatisk
+            med OAuth 2.1 når du legger inn <code>/api/v1/mcp</code>. Her kan du også registrere
+            egne offentlige OAuth 2.1-klienter manuelt. Hver tilkobling får en selskapsbundet
+            Myntos-tilgangsnøkkel som følger alle godkjenningsporter og sikkerhetsregler.
           </p>
         </div>
         <div class="section-actions">
@@ -532,7 +533,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
 
       <p class="field-hint">
-        RFC 8414 metadata: <code id="oauth-metadata-url">/api/v1/oauth/metadata</code> ·
+        RFC 8414 metadata: <code id="oauth-metadata-url">/.well-known/oauth-authorization-server</code> ·
         Godkjenningsside: <code>/oauth-godkjenn/</code> · Token-endepunkt:
         <code>/api/v1/oauth/token</code>
       </p>
@@ -586,9 +587,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <span class="badge" data-tone="on">JSON-RPC 2.0</span>
           </div>
           <p class="card-hint">
-            Koble MCP-kompatible KI-assistenter direkte mot Myntos over Streamable HTTP med en
-            <code>Bearer myntos_at_…</code>-nøkkel fra OAuth 2.1 eller <code>/api/v1/agent/token</code>.
-            Hvert kall er strengt låst til nøkkelens ene selskap og omgår aldri godkjenningskøen.
+            Legg inn endepunktet under direkte i Claude, Claude Code eller Cursor for automatisk
+            OAuth 2.1-innlogging, eller bruk en <code>Bearer myntos_at_…</code>-nøkkel fra
+            <code>/api/v1/agent/token</code>. Hvert kall er strengt låst til nøkkelens ene selskap
+            og omgår aldri godkjenningskøen.
           </p>
         </div>
         <div class="section-actions">
@@ -1818,7 +1820,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const sandboxList = el<HTMLUListElement>('#sandbox-list');
 
   const effectiveApiBase = API_BASE_URL || window.location.origin;
-  let oauthMetadataFullUrl = `${effectiveApiBase}/api/v1/oauth/metadata`;
+  let oauthMetadataFullUrl = `${effectiveApiBase}/.well-known/oauth-authorization-server`;
   let mcpEndpointFullUrl = `${effectiveApiBase}/api/v1/mcp`;
 
   function paintOAuthClients(clients: OAuthClient[]): void {
@@ -2081,7 +2083,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         listSandboxes().catch(() => []),
       ]);
       if (meta !== null) {
-        oauthMetadataFullUrl = `${meta.issuer.replace(/\/+$/, '')}/api/v1/oauth/metadata`;
+        oauthMetadataFullUrl = `${meta.issuer.replace(/\/+$/, '')}/.well-known/oauth-authorization-server`;
         mcpEndpointFullUrl = meta.mcp_endpoint;
       }
       oauthMetadataUrlEl.textContent = oauthMetadataFullUrl;

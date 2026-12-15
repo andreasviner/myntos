@@ -74,6 +74,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -300,6 +301,19 @@ class User(Base):
     # UI, email, and AI response language preference ('nb' Norwegian Bokmål or
     # 'en' English). Defaults to 'nb' for all existing accounts.
     preferred_language: Mapped[str] = mapped_column(String(8), default="nb", server_default="nb")
+    # Whether the user chose "Ikke vis igjen" on the external-AI data-training
+    # warning when inviting an agent. Strictly independent of PSD2 approval
+    # warnings on /godkjenning/, which always show before single PSD2 reads.
+    hide_agent_invite_warning: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    # Whether the user chose "Ikke vis denne igjen" on the per-payment PSD2
+    # transaction fee confirmation popup once the company's fee agreement is
+    # accepted. Never bypasses the mandatory company fee agreement gate or
+    # BankID SCA approval.
+    hide_psd2_payment_fee_confirm: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     # NULL for accounts that only ever sign in through a provider. A NULL hash
     # must never authenticate (see myntos.auth.passwords.verify_password).
     password_hash: Mapped[str | None] = mapped_column(String(255))
@@ -601,7 +615,7 @@ class EmailTokenPurpose(enum.StrEnum):
     One table holds every kind, and the purpose is part of every lookup, so a
     confirmation link can never be replayed as a password reset. Like the role
     and provider columns, a VARCHAR with no CHECK (``native_enum=False`` makes
-    none), which is why the two added for BankID needed no migration.
+    none), which is why the values added for BankID needed no migration.
 
     - ``switch_to_password`` is the link a BankID account asks for to move to
       e-mail and password. Not ``reset_password``, though it also sets one:
@@ -610,16 +624,23 @@ class EmailTokenPurpose(enum.StrEnum):
       the BankID. One purpose for both would make "refuse a reset for a BankID
       account" and "accept this link for a BankID account" the same lookup.
     - ``bankid_notice`` is not a link at all. It records that a reset request
-      for a BankID account was answered with "you sign in with BankID", so the
-      hourly cap counts those messages like any other. The token is minted
-      only because the column requires one; it is never sent, and nothing
-      redeems this purpose.
+      for a BankID account with a confirmed address was answered with "you sign
+      in with BankID", so the hourly cap counts those messages like any other.
+      The token is minted only because the column requires one; it is never
+      sent, and nothing redeems this purpose.
+    - ``release_unconfirmed_email`` is the single-use link mailed when an
+      anonymous password-reset request hits a BankID account whose email
+      address has never been confirmed. Redeeming it moves that BankID account
+      onto a synthetic ``@released.invalid`` placeholder so the real owner of
+      the inbox can register their own account, without signing the caller in,
+      setting a password, or exposing or deleting the BankID account.
     """
 
     VERIFY_EMAIL = "verify_email"
     RESET_PASSWORD = "reset_password"  # noqa: S105 - a purpose name, not a password
     SWITCH_TO_PASSWORD = "switch_to_password"  # noqa: S105 - a purpose name, not a password
     BANKID_NOTICE = "bankid_notice"
+    RELEASE_UNCONFIRMED_EMAIL = "release_unconfirmed_email"
 
 
 def _purpose_type() -> Enum:
@@ -962,6 +983,11 @@ class AgentKey(Base):
         nullable=True,
         index=True,
     )
+    # Whether the key's person explicitly enabled ongoing automatic access to
+    # PSD2 Open Banking bank details (balances, connected accounts, synced bank
+    # history, and payment statuses) until disabled. False by default so every
+    # PSD2 read routes through /godkjenning/ first.
+    psd2_read_allowed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     user: Mapped[User] = relationship()
 
@@ -1122,8 +1148,13 @@ class AgentApproval(Base):
     status: Mapped[AgentApprovalStatus] = mapped_column(
         _approval_status_type(), default=AgentApprovalStatus.PENDING
     )
-    # The scope the request needed: "write" or "post". Empty for a filing.
+    # The scope the request needed: "read" (for PSD2 bank-detail gates),
+    # "write", or "post". Empty for a filing.
     scope: Mapped[str] = mapped_column(String(16), default="")
+    # True when this waiting request accesses PSD2 Open Banking bank details,
+    # triggering the mandatory external-AI warning and optional "allow for the
+    # future" confirmation on /godkjenning/.
+    is_psd2: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     label: Mapped[str] = mapped_column(String(255))
     note: Mapped[str | None] = mapped_column(Text)
 
@@ -1327,6 +1358,9 @@ class GovernmentLoginAttempt(Base):
     # Site-relative, validated before storing, for the same open-redirect
     # reason as the sign-in flow.
     redirect_to: Mapped[str | None] = mapped_column(String(512))
+    # Space-separated ID-porten scopes requested when this attempt was started.
+    # NULL on rows written before purpose-scoped logins existed.
+    requested_scope: Mapped[str | None] = mapped_column(String(512))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     # When the *attempt* stops being completable. Minutes.
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -1346,6 +1380,11 @@ class GovernmentLoginAttempt(Base):
     # Level of assurance actually reached. Recorded rather than assumed: it is
     # what evidences that the submission met Skatteetaten's requirement.
     acr: Mapped[str | None] = mapped_column(String(64))
+    # Space-separated scopes ID-porten actually granted (or ``requested_scope``
+    # if the token response omitted ``scope``). Checked against each endpoint's
+    # required purpose scopes so a narrow login cannot satisfy filing routes.
+    # NULL on legacy rows written before purpose scoping (treated as full-scope).
+    granted_scope: Mapped[str | None] = mapped_column(String(512))
     # Stamped when the token has been used for a submission, so a second one
     # cannot ride on the same authorization.
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

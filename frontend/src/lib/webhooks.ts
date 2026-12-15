@@ -61,6 +61,21 @@ export const WEBHOOK_EVENT_OPTIONS: readonly WebhookEventOption[] = [
     label: 'Periodelås endret',
     description: 'Når en regnskapsmåned låses eller låses opp.',
   },
+  {
+    value: 'bank.transaksjoner_synkronisert',
+    label: 'Banktransaksjoner synkronisert',
+    description: 'Når nye bokførte transaksjoner hentes fra tilkoblet bankkonto (PSD2).',
+  },
+  {
+    value: 'bank.betaling_oppdatert',
+    label: 'Bankbetaling oppdatert',
+    description: 'Når en PSD2-betaling eller lønnsutbetaling endrer status i banken.',
+  },
+  {
+    value: 'bank.samtykke_utloper',
+    label: 'Banksamtykke utløper',
+    description: 'Når et PSD2-banksamtykke nærmer seg utløp eller er utløpt.',
+  },
 ];
 
 const EVENT_LABELS: Readonly<Record<string, string>> = {

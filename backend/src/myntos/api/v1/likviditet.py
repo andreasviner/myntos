@@ -11,14 +11,14 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel
 
-from myntos.api.deps import KEY_READ, CurrentCompany, DbSession
+from myntos.api.deps import KEY_READ, CurrentCompany, DbSession, can_see_psd2
 from myntos.api.files import file_response
 from myntos.core.formatting import filename_orgnr
 from myntos.domain.identity.access import Permission, require_permission
@@ -62,6 +62,16 @@ IncludeMvaQuery = Annotated[
         ),
     ),
 ]
+UseLiveBankBalanceQuery = Annotated[
+    bool,
+    Query(
+        description=(
+            "Start the forecast from the live PSD2 bank balance (available NOK balance, or "
+            "booked NOK balance if available is unavailable) instead of the GL bank balance. "
+            "Falls back cleanly to GL with a warning when no live PSD2 NOK balance is available."
+        ),
+    ),
+]
 
 
 # --- Schemas ------------------------------------------------------------------------
@@ -71,6 +81,18 @@ class CashAccountBalanceResponse(BaseModel):
     account_number: str
     description: str
     balance: Decimal
+
+
+class LiveBankAccountSnapshotResponse(BaseModel):
+    connected_account_id: int
+    name: str | None
+    account: str | None
+    currency: str
+    booked_balance: Decimal | None
+    available_balance: Decimal | None
+    balance_fetched_at: datetime | None
+    last_synced_at: datetime | None
+    consent_status: str
 
 
 class CashForecastEventResponse(BaseModel):
@@ -125,6 +147,14 @@ class CashForecastResponse(BaseModel):
     events: list[CashForecastEventResponse]
     overdue_items: list[CashForecastEventResponse]
     warnings: list[str]
+    opening_balance_source: Literal["gl", "live_bank"] = "gl"
+    gl_opening_balance: Decimal
+    live_bank_accounts: list[LiveBankAccountSnapshotResponse] = []
+    live_booked_total: Decimal | None = None
+    live_available_total: Decimal | None = None
+    gl_vs_live_bank_diff: Decimal | None = None
+    pending_psd2_payments_count: int = 0
+    pending_psd2_payments_total: Decimal = Decimal("0.00")
 
 
 def _event_resp(ev: likviditet_service.CashForecastEvent) -> CashForecastEventResponse:
@@ -191,6 +221,27 @@ def _forecast_resp(forecast: likviditet_service.CashForecast) -> CashForecastRes
         events=[_event_resp(ev) for ev in forecast.events],
         overdue_items=[_event_resp(ev) for ev in forecast.overdue_items],
         warnings=list(forecast.warnings),
+        opening_balance_source=forecast.opening_balance_source,
+        gl_opening_balance=forecast.gl_opening_balance,
+        live_bank_accounts=[
+            LiveBankAccountSnapshotResponse(
+                connected_account_id=acc.connected_account_id,
+                name=acc.name,
+                account=acc.account,
+                currency=acc.currency,
+                booked_balance=acc.booked_balance,
+                available_balance=acc.available_balance,
+                balance_fetched_at=acc.balance_fetched_at,
+                last_synced_at=acc.last_synced_at,
+                consent_status=acc.consent_status,
+            )
+            for acc in forecast.live_bank_accounts
+        ],
+        live_booked_total=forecast.live_booked_total,
+        live_available_total=forecast.live_available_total,
+        gl_vs_live_bank_diff=forecast.gl_vs_live_bank_diff,
+        pending_psd2_payments_count=forecast.pending_psd2_payments_count,
+        pending_psd2_payments_total=forecast.pending_psd2_payments_total,
     )
 
 
@@ -203,12 +254,14 @@ def _forecast_resp(forecast: likviditet_service.CashForecast) -> CashForecastRes
     openapi_extra=KEY_READ,
 )
 async def get_cash_forecast(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     dager: HorizonDaysQuery = likviditet_service.DEFAULT_HORIZON_DAYS,
     inkluder_faste: IncludeRecurringQuery = True,
     inkluder_lonn: IncludePayrollQuery = True,
     inkluder_mva: IncludeMvaQuery = True,
+    bruk_banksaldo: UseLiveBankBalanceQuery = False,
 ) -> CashForecastResponse:
     """Compute a live, deterministic Cash Flow Forecast («likviditetsprognose»).
 
@@ -218,7 +271,16 @@ async def get_cash_forecast(
 
     - **Opening cash balance** (``opening_balance``): sum of posted ledger lines
       up to ``as_of`` across 1920 Bankinnskudd, 1900 Kontanter, any other 19xx
-      asset cash accounts, and any account marked ``is_bank_account``.
+      asset cash accounts, and any account marked ``is_bank_account``
+      (always preserved in ``gl_opening_balance``). When ``bruk_banksaldo=true``
+      and a live PSD2 NOK balance is cached on connected accounts, starts from
+      ``live_available_total`` (or ``live_booked_total``) and sets
+      ``opening_balance_source="live_bank"``.
+    - **Live PSD2 bank context** (when bank connections exist): returns cached
+      per-account balances (``live_bank_accounts``), NOK totals
+      (``live_booked_total``, ``live_available_total``), GL-vs-bank difference
+      (``gl_vs_live_bank_diff``), and non-final outgoing PSD2 payments
+      (``pending_psd2_payments_count``, ``pending_psd2_payments_total``).
     - **Open customer invoices** (``kundefordring``, 1500): remaining unpaid NOK
       receivable (including foreign-currency invoices restated at their locked
       NOK value) placed on ``due_date``.
@@ -252,6 +314,7 @@ async def get_cash_forecast(
     ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    show_psd2 = can_see_psd2(request, context)
     forecast = await likviditet_service.build_cash_forecast(
         db,
         context.company,
@@ -259,6 +322,8 @@ async def get_cash_forecast(
         include_recurring=inkluder_faste,
         include_payroll=inkluder_lonn,
         include_mva=inkluder_mva,
+        use_live_bank_balance=bruk_banksaldo and show_psd2,
+        include_psd2=show_psd2,
     )
     return _forecast_resp(forecast)
 
@@ -269,24 +334,28 @@ async def get_cash_forecast(
     openapi_extra=KEY_READ,
 )
 async def get_cash_forecast_csv(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     dager: HorizonDaysQuery = likviditet_service.DEFAULT_HORIZON_DAYS,
     inkluder_faste: IncludeRecurringQuery = True,
     inkluder_lonn: IncludePayrollQuery = True,
     inkluder_mva: IncludeMvaQuery = True,
+    bruk_banksaldo: UseLiveBankBalanceQuery = False,
 ) -> Response:
     """Download the Cash Flow Forecast («likviditetsprognose») as Norwegian Excel CSV.
 
     UTF-8 with BOM, semicolon delimiter, Norwegian comma decimals, CRLF endings,
     and spreadsheet formula-injection protection on untrusted free-text columns.
-    Contains summary KPIs, bank account breakdown, weekly and monthly timelines,
-    chronological cash events with running balance, and any overdue open items.
+    Contains summary KPIs, bank account breakdown, optional live PSD2 bank
+    balances, weekly and monthly timelines, chronological cash events with
+    running balance, and any overdue open items.
 
     Needs ``ledger:read`` (readable by ``revisor`` and ``viewer``); a key needs
     ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    show_psd2 = can_see_psd2(request, context)
     forecast = await likviditet_service.build_cash_forecast(
         db,
         context.company,
@@ -294,6 +363,8 @@ async def get_cash_forecast_csv(
         include_recurring=inkluder_faste,
         include_payroll=inkluder_lonn,
         include_mva=inkluder_mva,
+        use_live_bank_balance=bruk_banksaldo and show_psd2,
+        include_psd2=show_psd2,
     )
     content = likviditet_export.render_cash_forecast_csv(context.company, forecast)
     slug = filename_orgnr(context.company.orgnr, company_id=context.company.id)

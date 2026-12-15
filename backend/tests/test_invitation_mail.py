@@ -13,6 +13,7 @@ import email.utils
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -30,6 +31,7 @@ from myntos.core.mail import (
     SmtpMailer,
     build_mailer,
     build_message,
+    resolve_sender,
 )
 from myntos.domain.identity.access import Permission, permissions_for
 from myntos.domain.identity.invitation_mail import ROLE_WORDS, invitation_mail
@@ -195,6 +197,32 @@ def test_the_message_is_addressed_from_the_configured_sender() -> None:
     assert message["From"] == "Myntos <ingen-svar@myntos.no>"
     assert message["To"] == "ola@example.no"
     assert message["Reply-To"] is None
+
+
+def test_a_mailbox_on_the_sending_domain_can_be_the_sender() -> None:
+    """A feedback reply goes from kontakt@, where an answer reaches a person."""
+    mail = replace(_sample(), from_address="kontakt@myntos.no")
+
+    assert resolve_sender(mail, _settings()) == "kontakt@myntos.no"
+    assert build_message(mail, _settings())["From"] == "Myntos <kontakt@myntos.no>"
+
+
+def test_a_mailbox_on_another_domain_falls_back_to_the_configured_sender() -> None:
+    """A self-hosted MAIL_FROM on its own domain keeps SPF and DKIM aligned.
+
+    The brand's contact address is Myntos's own, and a deployment that sends as
+    regnskap.example cannot send as myntos.no: the message would fail the very
+    checks the provider and the recipient's filter run first.
+    """
+    mail = replace(_sample(), from_address="kontakt@myntos.no")
+    settings = _settings(mail_from="no-reply@regnskap.example")
+
+    assert resolve_sender(mail, settings) == "no-reply@regnskap.example"
+    assert build_message(mail, settings)["From"] == "Myntos <no-reply@regnskap.example>"
+
+
+def test_an_unrequested_mailbox_keeps_the_configured_sender() -> None:
+    assert resolve_sender(_sample(), _settings()) == "ingen-svar@myntos.no"
 
 
 def test_the_message_carries_a_date_and_a_message_id() -> None:
@@ -546,6 +574,27 @@ async def test_an_unreachable_api_does_not_raise(monkeypatch: pytest.MonkeyPatch
     assert delivery.sent is False
     assert delivery.error is not None
     assert "connection refused" in delivery.error
+
+
+async def test_the_envelope_carries_the_mailbox_the_message_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Envelope and header agree, so a bounce and a reply go to the same place."""
+    seen: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return _accepted(request)
+
+    mail = replace(_sample(), from_address="kontakt@myntos.no")
+    delivery = await _cloudflare(monkeypatch, record).send(mail)
+
+    assert delivery.sent is True
+    (request,) = seen
+    body = json.loads(request.content)
+    assert body["from"] == "kontakt@myntos.no"
+    headers, _plain, _html = _readable(body["mime_message"])
+    assert headers["From"] == "Myntos <kontakt@myntos.no>"
 
 
 def test_cloudflare_alone_is_a_configured_deployment() -> None:

@@ -323,6 +323,7 @@ def _incoming_summary(
     doc: PeppolIncomingDocument,
     *,
     vat_registered: bool,
+    has_orgnr: bool = False,
     supplier_by_orgnr: dict[str, int],
     supplier_invoice_by_voucher: dict[int, int] | None = None,
     attachment_count: int | None = None,
@@ -360,7 +361,7 @@ def _incoming_summary(
         booked_at=doc.booked_at,
         dismissed_at=doc.dismissed_at,
         suggested_tax_code=ubl_reader.suggest_input_tax_code(
-            doc.tax_subtotals_json, vat_registered=vat_registered
+            doc.tax_subtotals_json, vat_registered=vat_registered, has_orgnr=has_orgnr
         ),
         suggested_party_id=(supplier_by_orgnr.get(doc.seller_orgnr) if doc.seller_orgnr else None),
     )
@@ -370,6 +371,7 @@ def _incoming_detail(
     doc: PeppolIncomingDocument,
     *,
     vat_registered: bool,
+    has_orgnr: bool = False,
     supplier_by_orgnr: dict[str, int],
     supplier_invoice_by_voucher: dict[int, int] | None = None,
 ) -> IncomingInvoiceDetailResponse:
@@ -378,6 +380,7 @@ def _incoming_detail(
     summary = _incoming_summary(
         doc,
         vat_registered=vat_registered,
+        has_orgnr=has_orgnr,
         supplier_by_orgnr=supplier_by_orgnr,
         supplier_invoice_by_voucher=supplier_invoice_by_voucher,
         attachment_count=len(embedded_attachments),
@@ -876,7 +879,7 @@ def _is_ademico(authorization: str | None, secret: str) -> bool:
     return user_ok and password_ok
 
 
-@router.post("/webhooks/ademico")
+@router.post("/webhooks/ademico", include_in_schema=False)
 async def ademico_webhook(request: Request, sessions: SyncSessions) -> Response:
     """Ademico saying a Peppol event happened. Read back; never believed.
 
@@ -981,6 +984,9 @@ async def list_incoming_ehf(
     context: CurrentCompany,
     db: DbSession,
     status_filter: Annotated[IncomingStatus | None, Query(alias="status")] = None,
+    sok: Annotated[str | None, Query(max_length=200)] = None,
+    fra: Annotated[date | None, Query()] = None,
+    til: Annotated[date | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[IncomingInvoiceSummaryResponse]:
@@ -988,13 +994,23 @@ async def list_incoming_ehf(
 
     Ordered newest first. Pass ``status=ny`` for unbooked invoices waiting in
     the inbox, ``status=bokfort`` for booked ones, or ``status=avvist`` for
-    dismissed ones. Each row includes ``suggested_tax_code`` (read from the
-    EHF's VAT breakdown) and ``suggested_party_id`` (matching an existing
-    supplier by orgnr). Amounts are decimal strings, never floats.
+    dismissed ones. Optionally filter by case-insensitive substring ``sok``
+    (supplier name, orgnr, invoice number, KID/payment reference, or note) and
+    date range ``fra``..``til`` (inclusive, ``YYYY-MM-DD``, matched on
+    ``issue_date`` or ``received_at``). Each row includes ``suggested_tax_code``
+    (read from the EHF's VAT breakdown) and ``suggested_party_id`` (matching an
+    existing supplier by orgnr). Amounts are decimal strings, never floats.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     items = await peppol_service.list_incoming(
-        db, company=context.company, status=status_filter, limit=limit, offset=offset
+        db,
+        company=context.company,
+        status=status_filter,
+        sok=sok,
+        fra=fra,
+        til=til,
+        limit=limit,
+        offset=offset,
     )
     suppliers = await peppol_service.match_supplier_parties(
         db,
@@ -1007,10 +1023,12 @@ async def list_incoming_ehf(
         voucher_pks=[doc.voucher_id for doc in items if doc.voucher_id is not None],
     )
     today = utc_now().date()
+    has_orgnr = context.company.orgnr is not None
     return [
         _incoming_summary(
             doc,
             vat_registered=vatstatus.registered_on(context.company, doc.issue_date or today),
+            has_orgnr=has_orgnr,
             supplier_by_orgnr=suppliers,
             supplier_invoice_by_voucher=ap_links,
         )
@@ -1044,6 +1062,7 @@ async def get_incoming_ehf(
     return _incoming_detail(
         doc,
         vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
+        has_orgnr=context.company.orgnr is not None,
         supplier_by_orgnr=suppliers,
         supplier_invoice_by_voucher=ap_links,
     )
@@ -1197,6 +1216,7 @@ async def book_incoming_ehf(
     return _incoming_detail(
         doc,
         vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
+        has_orgnr=context.company.orgnr is not None,
         supplier_by_orgnr=suppliers,
         supplier_invoice_by_voucher=ap_links,
     )
@@ -1228,6 +1248,7 @@ async def dismiss_incoming_ehf(
     return _incoming_detail(
         doc,
         vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
+        has_orgnr=context.company.orgnr is not None,
         supplier_by_orgnr=suppliers,
     )
 
@@ -1254,5 +1275,6 @@ async def reopen_incoming_ehf(
     return _incoming_detail(
         doc,
         vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
+        has_orgnr=context.company.orgnr is not None,
         supplier_by_orgnr=suppliers,
     )

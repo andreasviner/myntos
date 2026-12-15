@@ -665,7 +665,20 @@ def _detect_pdf(
         )
     try:
         stream.seek(0)
-        pdf = PdfReader(stream)
+        pdf = PdfReader(stream, strict=False)
+        if pdf.is_encrypted and pdf.decrypt("") == 0:
+            return DetectedFile(
+                filename=filename,
+                size=size,
+                export_type="unsupported",
+                export_type_label=_EXPORT_LABELS["unsupported"],
+                target_route="unsupported",
+                confidence="low",
+                summary=(
+                    "PDF-filen er passordbeskyttet og kan ikke leses. "
+                    "Fjern passordbeskyttelsen og prøv igjen."
+                ),
+            )
         page_count = len(pdf.pages)
         sample_text = ""
         for page in pdf.pages[:3]:

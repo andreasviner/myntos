@@ -17,6 +17,9 @@ time in its own systems when key accounting events happen:
 - `leverandorfaktura.betalt`: payment registered on a supplier invoice
 - `innkommende.mottatt`: incoming EHF invoice or e-mailed PDF/image landed in Mottatt
 - `periodelas.endret`: monthly period lock locked or unlocked
+- `bank.transaksjoner_synkronisert`: new booked transactions synced from a connected PSD2 bank account
+- `bank.betaling_oppdatert`: PSD2 bank payment or payroll instruction changed status
+- `bank.samtykke_utloper`: PSD2 bank consent is expiring soon or has expired
 
 The complete machine-readable event catalogue is also available without a key
 at `GET /api/v1/webhooks/events` and displayed on

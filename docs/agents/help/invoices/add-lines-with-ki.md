@@ -7,14 +7,13 @@ skill: myntos-faktura
 
 # Let KI write the lines
 
-Above the invoice lines there is a box where the person writes what they sold
-in a sentence, and Myntos's own KI sets the lines up: description, quantity,
-unit, price and VAT rate. It is the second of the two KI boxes on the page:
-the one at the top of the form fills in the buyer and the rest from the
-customer's e-mail, which rarely says what was sold, and this one does the
-lines alone. It only fills in the form. Nothing is saved or issued until the
-person has checked the lines and issued the invoice themselves, as with lines
-they typed.
+At the top of the «Ny faktura» form there is a **«Fyll ut med KI»** box (open
+by default and collapsible) where the person writes what they sold in plain
+words (or pastes a customer e-mail or note), and Myntos's own KI sets up the
+invoice lines: description, quantity, unit, price and VAT rate (as well as
+buyer, dates and reference if mentioned). It only fills in the form. Nothing is
+saved or issued until the person has checked the lines and issued the invoice
+themselves, as with lines they typed.
 
 ## They might ask
 
@@ -26,22 +25,25 @@ they typed.
 ## Before they start
 
 - The role «Medlem», «Administrator» or «Eier».
-- KI switched on for the company. It is on unless someone ticked «Slå av KI
-  for …» under «Innstillinger» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`).
+- KI switched on for the company. It is on unless someone unticked «Bruk KI i
+  Myntos for …» under «Innstillinger for selskapet» → «Tilpasning» → «KI i
+  Myntos» (`https://myntos.no/organisasjon/#ki`).
 
 ## Steps
 
 1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
-2. Under «Linjer», find «Beskriv salget, så setter vi opp linjene» and write
+2. In **«Fyll ut med KI»** at the top of «Ny faktura» (open by default), write
    what was sold, how much and at what price, for example «10 timer rådgivning
-   i mars til 1 500 kroner timen, og to kursmapper à 450». A screenshot or
-   photo of a note about the sale can be pasted straight into the box
-   (Ctrl+V / Cmd+V), or added with «Legg ved bilde» under the box: its text is
-   added to the box to check first.
+   i mars til 1 500 kroner timen, og to kursmapper à 450». A screenshot or photo
+   of a note about the sale can be pasted straight into the box (Ctrl+V /
+   Cmd+V), or added with «Legg ved bilde» under the box: its text is added to
+   the box to check first.
 3. Optional: under the box, at «KI-nivå», choose «Medium» or «Smart» if the
    company has a KI plan and the sale is long or muddled. «Lite» is chosen
    otherwise ([Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md)).
-4. Press «Foreslå linjer». The page says «Setter opp linjene …».
+4. Press **«Fyll ut fakturaen»** (or Ctrl+Enter / Cmd+Enter). The page says
+   «Fyller ut fakturaen …». When KI finishes, the full invoice form and
+   «Linjer» appear underneath.
 5. The lines appear tinted and marked «KI» under the line number («Foreslått
    av KI» on a phone, and when hovered), and a message says how many were
    added. If the form already had lines, the new ones are added below them.
@@ -53,7 +55,7 @@ they typed.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No box at all | KI is switched off for the company, Myntos has no model available, or their role is «Leser» | Write the lines by hand, or have KI switched on again under «Innstillinger» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) |
+| No box at all | KI is switched off for the company, Myntos has no model available, or their role is «Leser» | Write the lines by hand, or have KI switched on again under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) |
 | «Vi fikk ikke svar fra Løynd nå. Skriv linjene selv, eller prøv igjen.» | The model did not answer | Try again in a moment, or type the lines |
 | «Vi fikk ikke laget fakturalinjer av beskrivelsen. …» | The description could not be turned into lines | Say what was sold, how much and the price, or type the lines |
 | «Beskrivelsen nevner priser inkludert mva. …» | Lines are priced without VAT | Check every «Pris»: it must be the price before VAT |

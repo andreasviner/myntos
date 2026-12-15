@@ -30,11 +30,11 @@ import hashlib
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
@@ -477,27 +477,29 @@ def _format_nb_int(value: int) -> str:
 async def require_ehf_monthly_quota(
     db: AsyncSession, company_id: int, *, now: datetime | None = None
 ) -> EhfMonthlyQuota:
-    """Raise :class:`EhfMonthlyLimitError` if the company has reached its monthly EHF cap."""
+    """Raise :class:`EhfMonthlyLimitError` if the company has reached its monthly EHF safeguard."""
     moment = as_utc(now or utc_now())
     quota = await monthly_ehf_quota(db, company_id, now=moment)
     if quota.exceeded and quota.limit is not None:
         reset_day = _format_norwegian_day(quota.resets_at.astimezone(_OSLO).date())
         used_txt = _format_nb_int(quota.used)
         limit_txt = _format_nb_int(quota.limit)
+        brand = ext.brand()
         if quota.plan_code is None:
             raise EhfMonthlyLimitError(
-                f"selskapet har nådd månedsgrensen for EHF på gratisnivået ({used_txt} av "
-                f"{limit_txt} sendte og mottatte EHF denne måneden). Grensen nullstilles "
-                f"{reset_day}, eller du kan oppgradere på KI-planer for høyere grense. "
-                "Du kan fortsatt laste ned PDF- og EHF-filen og sende den selv"
+                f"selskapet har nådd standard sikkerhetssperre mot misbruk for EHF ({used_txt} av "
+                f"{limit_txt} sendte og mottatte EHF denne måneden). EHF over Peppol er 100 % "
+                f"gratis i {brand.name} uten EHF-grense: send en e-post til {brand.contact_email}, "
+                f"så fjerner vi sperren kostnadsfritt. Sperren nullstilles også automatisk "
+                f"{reset_day}, og du kan alltid laste ned PDF- og EHF-filen selv"
             )
         policy = await ext.ehf_plan_policy(db, company_id, now=moment)
         plan_label = policy.plan_label or quota.plan_code
         raise EhfMonthlyLimitError(
-            f"selskapet har nådd månedsgrensen for EHF på {plan_label} ({used_txt} av "
-            f"{limit_txt} sendte og mottatte EHF denne måneden). Grensen nullstilles "
-            f"{reset_day}, eller du kan bytte til en større plan på KI-planer. "
-            "Du kan fortsatt laste ned PDF- og EHF-filen og sende den selv"
+            f"selskapet har nådd en sikkerhetssperre for EHF på {plan_label} ({used_txt} av "
+            f"{limit_txt} sendte og mottatte EHF denne måneden). Sperren nullstilles "
+            f"{reset_day}. Send en e-post til {brand.contact_email} dersom du trenger å fjerne "
+            "sperren, eller last ned PDF- og EHF-filen selv"
         )
     return quota
 
@@ -700,6 +702,9 @@ async def list_incoming(
     *,
     company: Company,
     status: IncomingStatus | None = None,
+    sok: str | None = None,
+    fra: date | None = None,
+    til: date | None = None,
     limit: int = 100,
     offset: int = 0,
 ) -> list[PeppolIncomingDocument]:
@@ -707,6 +712,47 @@ async def list_incoming(
     query = select(PeppolIncomingDocument).where(PeppolIncomingDocument.company_id == company.id)
     if status is not None:
         query = query.where(PeppolIncomingDocument.status == status)
+    if fra is not None:
+        fra_dt = datetime(fra.year, fra.month, fra.day, tzinfo=UTC)
+        query = query.where(
+            or_(
+                and_(
+                    PeppolIncomingDocument.issue_date.is_not(None),
+                    PeppolIncomingDocument.issue_date >= fra,
+                ),
+                and_(
+                    PeppolIncomingDocument.issue_date.is_(None),
+                    PeppolIncomingDocument.received_at >= fra_dt,
+                ),
+            )
+        )
+    if til is not None:
+        next_day = til + timedelta(days=1)
+        til_dt = datetime(next_day.year, next_day.month, next_day.day, tzinfo=UTC)
+        query = query.where(
+            or_(
+                and_(
+                    PeppolIncomingDocument.issue_date.is_not(None),
+                    PeppolIncomingDocument.issue_date <= til,
+                ),
+                and_(
+                    PeppolIncomingDocument.issue_date.is_(None),
+                    PeppolIncomingDocument.received_at < til_dt,
+                ),
+            )
+        )
+    if sok is not None and sok.strip():
+        escaped = sok.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        query = query.where(
+            or_(
+                PeppolIncomingDocument.seller_name.ilike(pattern, escape="\\"),
+                PeppolIncomingDocument.seller_orgnr.ilike(pattern, escape="\\"),
+                PeppolIncomingDocument.invoice_number.ilike(pattern, escape="\\"),
+                PeppolIncomingDocument.payment_reference.ilike(pattern, escape="\\"),
+                PeppolIncomingDocument.note.ilike(pattern, escape="\\"),
+            )
+        )
     rows = await db.scalars(
         query.order_by(PeppolIncomingDocument.received_at.desc(), PeppolIncomingDocument.id.desc())
         .limit(limit)

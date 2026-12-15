@@ -13,8 +13,8 @@ correction to be visible as a correction, so that an auditor can see both
 the mistake and what was done about it. The bilag archive is the same: a file
 attached to a payment must be kept for five years after the financial year
 ends. What the person can do instead depends on what is wrong. The page
-explains this itself under «Hvorfor kan ingenting slettes?» in the «Oversikt»
-card.
+explains this itself under «Kan jeg endre eller slette en betaling?» in the
+«Oversikt» card.
 
 ## They might ask
 

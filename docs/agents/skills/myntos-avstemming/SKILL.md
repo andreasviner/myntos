@@ -76,7 +76,14 @@ The response returns:
 - `checks`: six entries (`bank`, `kundereskontro`, `leverandorreskontro`, `mva`,
   `lonn`, `skatt`), each with `status` (`avstemt`, `avvik`, `mangler_grunnlag`,
   or `ikke_relevant`), `accounts`, `gl_balance`, `reference_balance`,
-  `difference`, `summary`, `metrics`, `issues`, and `drilldown_href`.
+  `difference`, `summary`, `metrics`, `issues`, and `drilldown_href`. When
+  active PSD2 bank connections exist, `bank` also includes live PSD2 metrics
+  (`Sanntidssaldo i bank (PSD2)`, `Disponibel saldo (PSD2)`, `Sist synkronisert
+  (PSD2)`) plus advisory issues for live GL differences (as of today) and
+  expiring bank consents.
+- `bank`: live PSD2 bank summary (`psd2_connected_count`, `psd2_booked_total`,
+  `psd2_available_total`, `psd2_last_synced_at`, `psd2_expiring_consents`, and
+  per-account snapshots in `psd2_accounts`).
 - `tax_balances`: cumulative closing balances as of `as_of` for
   `account_2500_provision`, `account_2540_advance_tax`, and `net_payable`.
 
@@ -94,7 +101,9 @@ Returns `application/zip` containing:
 - `leverandorer-apne.csv` (open supplier payables reconciling to `2400`)
 - `skatt-og-mva.csv` (VAT clearing accounts, MVA terms, payroll/feriepenger, and
   tax accounts `2500`/`2540`)
-- `manifest.json` (metadata and SHA-256 checksums for all six files)
+- `psd2-bankstatus.csv` (included automatically when `bank.psd2_connected_count > 0`,
+  listing each connected PSD2 account's balances, timestamps, and consent status)
+- `manifest.json` (metadata and SHA-256 checksums for every included file)
 
 ### 3. Preview and book forskuddsskatt
 

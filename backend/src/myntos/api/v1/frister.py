@@ -150,13 +150,16 @@ async def frister(
       says what to know.
     - ``done``: ``true`` when Myntos knows it is met, and ``done_by`` says who
       says so: ``myntos`` (filed from Myntos), ``annet_program`` (the person
-      recorded that another program filed the VAT period),
+      recorded that another program filed the VAT period or A-melding month),
       ``regnskapsregisteret`` (Brønnøysund lists the accounts as received), or
-      ``skatteetaten`` (Skatteetaten's Frister API reported it delivered).
-      ``false`` when Myntos knows it is not: a VAT period or A-melding month
-      inside the books with nothing filed (and, for past-deadline VAT periods,
-      no later VAT return already delivered for the same melding), or accounts
-      Brønnøysund had not received when it was last asked after the deadline.
+      ``skatteetaten`` (Skatteetaten's Frister API or fetched A07 report
+      confirmed it delivered).
+      ``false`` when Myntos knows it is not: a VAT period inside the books with
+      nothing filed (and, for past-deadline VAT periods, no later VAT return
+      already delivered for the same melding), an upcoming A-melding month
+      inside the books or a past-deadline A-melding month with a posted Myntos
+      payroll run and no later delivered month, or accounts Brønnøysund had not
+      received when it was last asked after the deadline.
       ``null`` when Myntos cannot know, which is most of them: a payment, or
       something filed from another program. Never treat ``null`` as missed.
     - ``is_overdue``: ``done`` is false and the deadline has passed.

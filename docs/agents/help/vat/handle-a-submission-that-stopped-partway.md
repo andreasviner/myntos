@@ -36,7 +36,8 @@ The role «Medlem» or above, and an ID-porten login, to check and send again.
    Look for the MVA-melding for that termin.
 4. If it is there and sent, it was filed. Do not send again.
 5. If it is not there, or it is there unfinished, go back to the MVA page,
-   press «Kontroller hos Skatteetaten» again, and send the new check:
+   tick the confirmation box and press «Kontroller og send mva-meldingen (…)»
+   (or press «Kun kontroller hos Skatteetaten» first and then send):
    [Send the MVA-melding](https://myntos.no/llms/help/vat/send-the-vat-return.md).
    The pressed button on the page said the same right away: «Ingenting ble
    sendt: …» or «Innsendingen stoppet underveis. Ingenting er bekreftet

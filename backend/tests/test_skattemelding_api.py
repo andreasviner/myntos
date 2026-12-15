@@ -28,6 +28,7 @@ from typing import Any
 import httpx
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from lxml import etree
 
@@ -35,15 +36,23 @@ from myntos.api.v1 import approvals as approvals_api
 from myntos.api.v1 import arsoppgjor as arsoppgjor_api
 from myntos.api.v1 import skattemelding as skattemelding_api
 from myntos.core.clock import utc_now
+from myntos.core.config import get_settings
 from myntos.domain.server_errors.recorder import RECORDER
 from myntos.integrations.altinn import instances as instances_module
+from myntos.integrations.altinn import systemregister
 from myntos.integrations.altinn.instances import AppInstanceClient
 from myntos.integrations.altinn.tokens import AltinnToken
 from myntos.integrations.skatteetaten import client as client_module
 from myntos.integrations.skatteetaten.client import SkattemeldingClient
 from myntos.skattemelding import codes, forhaandsfastsetting, schema, service
 from tests import test_winding_up as winding_up_tests
-from tests.conftest import agent_header, register, write
+from tests.conftest import (
+    agent_header,
+    insert_skattemelding_validation_job,
+    insert_system_user,
+    register,
+    write,
+)
 from tests.test_arsoppgjor_api import _company, _line, _post_opening
 from tests.test_cashflow_api import THIS_YEAR, record
 
@@ -279,7 +288,10 @@ def skatteetaten(monkeypatch: pytest.MonkeyPatch) -> Skatteetaten:
         ),
     )
 
-    async def logged_in(db: Any, user: Any, *, missing: str) -> tuple[Any, str]:
+    async def logged_in(
+        db: Any, user: Any, *, missing: str, purpose: Any = None
+    ) -> tuple[Any, str]:
+        del db, user, missing, purpose
         return SimpleNamespace(pid=stub.pid), "person-token"
 
     async def exchanged(token: str) -> AltinnToken:
@@ -681,7 +693,8 @@ def test_enk_agent_key_approval_flow_and_sibling_isolation(
     assert held.status_code == 202, held.text
     assert skatteetaten.validated == []
 
-    async def has_login(db: Any, user: Any) -> bool:
+    async def has_login(db: Any, user: Any, *, purpose: Any = None) -> bool:
+        del db, user, purpose
         return True
 
     monkeypatch.setattr(approvals_api, "has_usable_login", has_login)
@@ -995,7 +1008,8 @@ def test_a_key_checks_and_files_only_when_its_person_says_yes(
     assert waiting["label"] == "sende skattemeldingen til kontroll hos Skatteetaten"
     assert (waiting["sends_out"], waiting["needs_id_porten"]) == (True, True)
 
-    async def logged_in(db: Any, user: Any) -> bool:
+    async def logged_in(db: Any, user: Any, *, purpose: Any = None) -> bool:
+        del db, user, purpose
         return True
 
     monkeypatch.setattr(approvals_api, "has_usable_login", logged_in)
@@ -1531,3 +1545,370 @@ def test_a_deleted_company_is_asked_about_its_revisor(
     listed = overview(client, company["id"])
     assert listed["revisor_unknown"] is True
     assert [f["matches_books"] for f in listed["filings"]] == [True]
+
+
+# --- AS Maskinporten systembruker validation ----------------------------------------
+
+
+def _enable_systemuser_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALTINN_VENDOR_ORGNR", "938193045")
+    monkeypatch.setenv("ALTINN_SYSTEM_NAME", "myntos")
+    monkeypatch.setenv("ALTINN_SYSTEM_REDIRECT_URL", "https://myntos.no/organisasjon/")
+    monkeypatch.setenv("MASKINPORTEN_CLIENT_ID", "f8293b48-86b5-466c-9823-526b1b619434")
+    monkeypatch.setenv("MASKINPORTEN_JWK", '{"kty":"RSA"}')
+    get_settings.cache_clear()
+
+
+class _RecordingTokenProvider:
+    def __init__(self, issued: str = "sysuser-mp-token") -> None:
+        self.issued = issued
+        self.calls: list[dict[str, Any]] = []
+
+    async def get_access_token(
+        self,
+        scopes: Any,
+        *,
+        consumer_org: str | None = None,
+        systemuser_org: str | None = None,
+        external_ref: str | None = None,
+    ) -> str:
+        self.calls.append(
+            {
+                "scopes": tuple(scopes),
+                "consumer_org": consumer_org,
+                "systemuser_org": systemuser_org,
+                "external_ref": external_ref,
+            }
+        )
+        return self.issued
+
+
+def test_year_overview_reports_systembruker_approved_for_as_only(
+    client: TestClient, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    as_company = books(client, database_url, form="AS")
+    _enable_systemuser_env(monkeypatch)
+
+    # No systembruker row yet -> False.
+    assert overview(client, as_company["id"])["systembruker_approved"] is False
+
+    # Approved row WITHOUT SKATTEMELDING_RESOURCE -> False.
+    insert_system_user(
+        client,
+        as_company["id"],
+        status="accepted",
+        resources=(systemregister.AKSJONAERREGISTER_RESOURCE,),
+        external_ref="as-no-sm",
+    )
+    assert overview(client, as_company["id"])["systembruker_approved"] is False
+
+    # Pending (non-accepted) row WITH SKATTEMELDING_RESOURCE -> False.
+    insert_system_user(
+        client,
+        as_company["id"],
+        status="new",
+        resources=(systemregister.SKATTEMELDING_RESOURCE,),
+        external_ref="as-pending-sm",
+    )
+    assert overview(client, as_company["id"])["systembruker_approved"] is False
+
+    # Approved row WITH SKATTEMELDING_RESOURCE -> True.
+    insert_system_user(
+        client,
+        as_company["id"],
+        status="accepted",
+        resources=(systemregister.SKATTEMELDING_RESOURCE,),
+        external_ref="as-approved-sm",
+    )
+    assert overview(client, as_company["id"])["systembruker_approved"] is True
+
+    # If deployment Maskinporten systembruker config is missing -> False.
+    monkeypatch.delenv("MASKINPORTEN_CLIENT_ID")
+    get_settings.cache_clear()
+    assert overview(client, as_company["id"])["systembruker_approved"] is False
+    _enable_systemuser_env(monkeypatch)
+
+    # ENK ALWAYS reports systembruker_approved=False even with an accepted row.
+    enk = _company(
+        client,
+        as_company["organization_id"],
+        orgnr="910000012",
+        name="Nordmann ENK",
+        form="ENK",
+    )
+    insert_system_user(
+        client,
+        enk["id"],
+        status="accepted",
+        resources=(systemregister.SKATTEMELDING_RESOURCE,),
+        external_ref="enk-approved-sm",
+    )
+    assert overview(client, enk["id"])["systembruker_approved"] is False
+
+
+def test_as_kontroll_async_poll_and_hent_fjoraret_use_systembruker_without_id_porten(
+    client: TestClient,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AS with approved systembruker validates, polls async jobs, and fetches prior year
+    via Maskinporten without ID-porten, while /send strictly requires personal ID-porten."""
+    _enable_systemuser_env(monkeypatch)
+    company = books(client, database_url, form="AS")
+    ext_ref = "myntos-as-sysuser-ref"
+    insert_system_user(
+        client,
+        company["id"],
+        status="accepted",
+        resources=(systemregister.SKATTEMELDING_RESOURCE,),
+        external_ref=ext_ref,
+    )
+
+    provider = _RecordingTokenProvider()
+    seen_requests: list[tuple[str, str, str, str | None]] = []
+    async_poll_state = {"calls": 0}
+    async_job_id = "sysuser-async-job-1"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        seen_requests.append(
+            (request.method, request.url.host, path, request.headers.get("authorization"))
+        )
+        if request.method == "POST" and "/valider/asynkron/" in path:
+            return httpx.Response(202, json={"jobbId": async_job_id})
+        if request.method == "GET" and path.endswith(f"/valider/asynkron/{async_job_id}"):
+            async_poll_state["calls"] += 1
+            if async_poll_state["calls"] == 1:
+                return httpx.Response(202, json={"status": "running"})
+            return httpx.Response(
+                200,
+                content=ACCEPTED,
+                headers={"content-type": "application/xml"},
+            )
+        if request.method == "POST" and "/valider/" in path:
+            return httpx.Response(200, content=ACCEPTED)
+        if request.method == "GET" and path.startswith("/api/skattemelding/v2/"):
+            year = int(path.rstrip("/").split("/")[-2])
+            return httpx.Response(200, content=_utkast(year))
+        raise AssertionError(f"unexpected {request.method} {request.url}")
+
+    monkeypatch.setattr(
+        client_module,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    monkeypatch.setattr(
+        client_module,
+        "build_client",
+        lambda settings=None: SkattemeldingClient(
+            token_provider=provider,
+            base_url=API_URL,
+            idporten_base_url=IDPORTEN_URL,
+            app=AppInstanceClient(APP_URL),
+        ),
+    )
+
+    async def no_idporten(
+        db: Any, user: Any, *, missing: str, purpose: Any = None
+    ) -> tuple[Any, str]:
+        del db, user, purpose
+        raise HTTPException(status_code=409, detail=missing)
+
+    monkeypatch.setattr(skattemelding_api, "government_login_for", no_idporten)
+
+    # 1. Synchronous AS validation succeeds via Maskinporten systembruker (api-test.sits.no).
+    checked = check(client, company["id"], ytelser=False)
+    assert checked.status_code == 200, checked.text
+    filing = checked.json()
+    assert filing["status"] == "validert"
+    assert len(provider.calls) == 2  # fetch + validate
+    for call in provider.calls:
+        assert call["scopes"] == (client_module.SCOPE,)
+        assert call["systemuser_org"] == ORGNR
+        assert call["external_ref"] == ext_ref
+    assert [req[1] for req in seen_requests] == ["api-test.sits.no", "api-test.sits.no"]
+    assert all(req[3] == "Bearer sysuser-mp-token" for req in seen_requests)
+
+    # 2. Final submission MUST STILL require personal ID-porten (409), never systembruker.
+    refused_send = send(client, company["id"], filing)
+    assert refused_send.status_code == 409
+
+    # 3. Asynchronous validation start + polling succeed via systembruker without ID-porten.
+    monkeypatch.setenv("SKATTEMELDING_ASYNC_THRESHOLD_BYTES", "10")
+    get_settings.cache_clear()
+    provider.calls.clear()
+    seen_requests.clear()
+
+    started = check(client, company["id"], ytelser=False)
+    assert started.status_code == 202, started.text
+    assert started.json()["job_id"] == async_job_id
+
+    poll_one = client.get(
+        f"/api/v1/companies/{company['id']}/skattemelding/{LAST_YEAR}/validering-jobb/{async_job_id}"
+    )
+    assert poll_one.status_code == 200, poll_one.text
+    assert poll_one.json()["status"] == "running"
+
+    poll_two = client.get(
+        f"/api/v1/companies/{company['id']}/skattemelding/{LAST_YEAR}/validering-jobb/{async_job_id}"
+    )
+    assert poll_two.status_code == 200, poll_two.text
+    assert poll_two.json()["status"] == "completed"
+    assert poll_two.json()["filing"]["status"] == "validert"
+    assert len(provider.calls) == 4  # fetch + async_start + poll1 + poll2
+    assert all(
+        c["systemuser_org"] == ORGNR and c["external_ref"] == ext_ref for c in provider.calls
+    )
+    assert all(req[1] == "api-test.sits.no" for req in seen_requests)
+
+    # 4. Prior-year fetch (hent-fjoraret) succeeds via systembruker without ID-porten.
+    provider.calls.clear()
+    seen_requests.clear()
+    prior_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/skattemelding/hent-fjoraret",
+        json={"aar": LAST_YEAR},
+    )
+    assert prior_resp.status_code == 200, prior_resp.text
+    assert prior_resp.json()["source"] == "skatteetaten_api"
+    assert provider.calls == [
+        {
+            "scopes": (client_module.SCOPE,),
+            "consumer_org": None,
+            "systemuser_org": ORGNR,
+            "external_ref": ext_ref,
+        }
+    ]
+    assert seen_requests == [
+        (
+            "GET",
+            "api-test.sits.no",
+            f"/api/skattemelding/v2/fastsatt/{LAST_YEAR - 1}/{ORGNR}",
+            "Bearer sysuser-mp-token",
+        )
+    ]
+
+    # 5. If an active ID-porten login IS present, it takes precedence over systembruker.
+    monkeypatch.delenv("SKATTEMELDING_ASYNC_THRESHOLD_BYTES")
+    get_settings.cache_clear()
+    provider.calls.clear()
+    seen_requests.clear()
+
+    async def has_idporten(
+        db: Any, user: Any, *, missing: str, purpose: Any = None
+    ) -> tuple[Any, str]:
+        del db, user, missing, purpose
+        return SimpleNamespace(pid=OWNER_PID), "person-token"
+
+    monkeypatch.setattr(skattemelding_api, "government_login_for", has_idporten)
+    with_idp = check(client, company["id"], ytelser=False)
+    assert with_idp.status_code == 200, with_idp.text
+    assert provider.calls == []
+    assert all(req[1] == "idporten-api-test.sits.no" for req in seen_requests)
+    assert all(req[3] == "Bearer person-token" for req in seen_requests)
+
+
+def test_as_without_systembruker_and_enk_with_systembruker_still_require_id_porten(
+    client: TestClient,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AS without approved systembruker and ENK (even with systembruker) both return 409."""
+    _enable_systemuser_env(monkeypatch)
+    as_company = books(client, database_url, form="AS")
+    enk = _company(
+        client,
+        as_company["organization_id"],
+        orgnr="910000012",
+        name="ENK Uten Systembrukerbruk",
+        form="ENK",
+    )
+    _post_opening(
+        client,
+        enk["id"],
+        [_line("1920", debit="30000.00"), _line("2050", credit="30000.00")],
+    )
+    closed_enk = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{enk['id']}/arsavslutning",
+        json={"aar": LAST_YEAR, "bekreftet": True},
+    )
+    assert closed_enk.status_code == 201, closed_enk.text
+    _register_snapshot(database_url, enk["id"], auditor=None, orgnr="910000012")
+    # Even if an ENK somehow holds an approved systembruker for skattemelding, it must not be used.
+    insert_system_user(
+        client,
+        enk["id"],
+        status="accepted",
+        resources=(systemregister.SKATTEMELDING_RESOURCE,),
+        external_ref="enk-should-not-use",
+    )
+
+    provider = _RecordingTokenProvider()
+    monkeypatch.setattr(
+        client_module,
+        "build_client",
+        lambda settings=None: SkattemeldingClient(
+            token_provider=provider,
+            base_url=API_URL,
+            idporten_base_url=IDPORTEN_URL,
+            app=AppInstanceClient(APP_URL),
+        ),
+    )
+
+    async def no_idporten(
+        db: Any, user: Any, *, missing: str, purpose: Any = None
+    ) -> tuple[Any, str]:
+        del db, user, purpose
+        raise HTTPException(status_code=409, detail=missing)
+
+    monkeypatch.setattr(skattemelding_api, "government_login_for", no_idporten)
+
+    # AS without systembruker: all three endpoints require ID-porten (409).
+    as_job = insert_skattemelding_validation_job(client, as_company["id"], year=LAST_YEAR)
+    assert check(client, as_company["id"]).status_code == 409
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{as_company['id']}/skattemelding/hent-fjoraret",
+            json={"aar": LAST_YEAR},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.get(
+            f"/api/v1/companies/{as_company['id']}/skattemelding/{LAST_YEAR}/validering-jobb/{as_job}"
+        ).status_code
+        == 409
+    )
+
+    # ENK even WITH approved systembruker: all three endpoints require ID-porten (409).
+    enk_job = insert_skattemelding_validation_job(client, enk["id"], year=LAST_YEAR)
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{enk['id']}/skattemelding/kontroll",
+            json={"aar": LAST_YEAR, "naeringstype": "annenNaering"},
+        ).status_code
+        == 409
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{enk['id']}/skattemelding/hent-fjoraret",
+            json={"aar": LAST_YEAR},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.get(
+            f"/api/v1/companies/{enk['id']}/skattemelding/{LAST_YEAR}/validering-jobb/{enk_job}"
+        ).status_code
+        == 409
+    )
+    assert provider.calls == []

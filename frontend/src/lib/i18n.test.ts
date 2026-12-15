@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  applyDomLanguage,
   applyLanguageHeader,
   currentLanguage,
   currentLocale,
@@ -82,11 +83,22 @@ describe('frontend i18n runtime', () => {
     expect(applyLanguageHeader({ 'Accept-Language': 'nb' })).toEqual({ 'Accept-Language': 'nb' });
   });
 
-  it('leaves headers completely untouched in default Norwegian mode', () => {
+  it('sends explicit Accept-Language: nb in default Norwegian mode', () => {
     mockStorage({ [LANG_STORAGE_KEY]: 'nb' });
-    const orig = { 'Content-Type': 'application/json' };
-    expect(applyLanguageHeader(undefined)).toBeUndefined();
-    expect(applyLanguageHeader(orig)).toBe(orig);
+    expect(applyLanguageHeader(undefined)).toEqual({ 'Accept-Language': 'nb' });
+    expect(applyLanguageHeader({ 'Content-Type': 'application/json' })).toEqual({
+      'Content-Type': 'application/json',
+      'Accept-Language': 'nb',
+    });
+    // Preserves an explicit caller header.
+    expect(applyLanguageHeader({ 'accept-language': 'en' })).toEqual({ 'accept-language': 'en' });
+    const hdrs = applyLanguageHeader(new Headers({ 'X-Test': '1' })) as Headers;
+    expect(hdrs.get('Accept-Language')).toBe('nb');
+    expect(hdrs.get('X-Test')).toBe('1');
+    expect(applyLanguageHeader([['X-Test', '1']])).toEqual([
+      ['X-Test', '1'],
+      ['Accept-Language', 'nb'],
+    ]);
   });
 
   it('translates exact strings, whitespace padding, trailing punctuation, and regex patterns', () => {
@@ -321,5 +333,371 @@ describe('frontend i18n runtime', () => {
       delete g.document;
     }
     expect(attrs.get('label')).toBe('Import and reverse charge');
+  });
+
+  it('translates Altinn systembruker advanced picker and unverified copy on /organisasjon/', async () => {
+    const adminBundle = await loadRouteBundle('/organisasjon/');
+    expect(adminBundle).not.toBeNull();
+    const merged: TranslationBundle = {
+      exact: { ...EN_COMMON.exact, ...adminBundle!.exact },
+      patterns: [...(adminBundle!.patterns ?? []), ...(EN_COMMON.patterns ?? [])],
+    };
+    expect(translateText('Avansert: velg hvilke tjenester som skal inkluderes', merged)).toBe(
+      'Advanced: choose which services to include',
+    );
+    expect(translateText('Avansert: endre tilganger for systembruker', merged)).toBe(
+      'Advanced: change system user permissions',
+    );
+    expect(translateText('Kun aksjonærregisteroppgaven (RF-1086)', merged)).toBe(
+      'Only the shareholder register return (RF-1086)',
+    );
+    expect(translateText('Alle anbefalte', merged)).toBe('All recommended');
+    expect(translateText('Velg minst en tjeneste før du oppretter forespørsel.', merged)).toBe(
+      'Select at least one service before creating a request.',
+    );
+    expect(translateText('Opprett ny forespørsel med valgte tjenester', merged)).toBe(
+      'Create new request with selected services',
+    );
+    expect(translateText('Bekreft via Altinn-systembruker →', merged)).toBe(
+      'Verify via Altinn system user →',
+    );
+    expect(
+      translateText(
+        'For å sende aksjonærregisteroppgaven (RF-1086) og andre oppgaver direkte fra Myntos trenger selskapet en godkjent systembruker i Altinn. Godkjenningen i Altinn bekrefter samtidig selskapet i Myntos, uten separat ID-porten-samtykke.',
+        merged,
+      ),
+    ).toBe(
+      'To submit the shareholder register return (RF-1086) and other filings directly from Myntos, the company needs an approved system user in Altinn. Approving it in Altinn also verifies the company in Myntos, without a separate ID-porten consent.',
+    );
+    expect(
+      translateText(
+        'Tilkoblingen til Altinn er godkjent. Myntos kan sende på vegne av selskapet for: Aksjonærregisteroppgaven (RF-1086), Frister hos Skatteetaten.',
+        merged,
+      ),
+    ).toBe(
+      'The Altinn connection is approved. Myntos can submit on behalf of the company for: Shareholder register return (RF-1086), Deadlines at Skatteetaten.',
+    );
+  });
+
+  it('translates PSD2 fee gate, dynamic cost confirmation, and /innkommende/ pay-now copy', async () => {
+    const invBundle = await loadRouteBundle('/innkommende/');
+    expect(invBundle).not.toBeNull();
+    const merged: TranslationBundle = {
+      exact: { ...EN_COMMON.exact, ...invBundle!.exact },
+      patterns: [...(invBundle!.patterns ?? []), ...(EN_COMMON.patterns ?? [])],
+    };
+    expect(translateText('Godkjenn og betal nå', merged)).toBe('Approve and pay now');
+    expect(translateText('Betaling via Myntos krever gebyravtale', merged)).toBe(
+      'Paying via Myntos requires a fee agreement',
+    );
+    expect(translateText('Gå til gebyravtale', merged)).toBe('Go to fee agreement');
+    expect(translateText('Bekreft betaling via Myntos', merged)).toBe('Confirm payment via Myntos');
+    expect(translateText('Ikke vis denne igjen', merged)).toBe("Don't show this again");
+    expect(
+      translateText(
+        'Er du sikker? Dette vil koste 61,25 kr + 2,50 kr i transaksjonsgebyr (eks. mva).',
+        merged,
+      ),
+    ).toBe('Are you sure? This will cost 61,25 kr + 2,50 kr in transaction fee (excl. VAT).');
+    expect(
+      translateText('Er du sikker? Dette vil koste 500,00 € + 0 kr i transaksjonsgebyr.', merged),
+    ).toBe('Are you sure? This will cost 500,00 € + NOK 0 in transaction fee.');
+    expect(
+      translateText(
+        'Priser (eks. mva): 3,75 kr per innenlands betaling, 6,50 kr per innenlands lønnstransaksjon og 1,25 kr for utenlandsbetaling. Påløpte gebyrer samles opp og faktureres månedlig først når totalen når 150,00 kr (påløpt nå: 12,50 kr).',
+        merged,
+      ),
+    ).toBe(
+      'Pricing (excl. VAT): 3,75 kr per domestic payment, 6,50 kr per domestic salary transaction, and 1,25 kr for international payments. Accrued fees roll over and are invoiced monthly only once the total reaches 150,00 kr (accrued so far: 12,50 kr).',
+    );
+
+    const orgBundle = await loadRouteBundle('/organisasjon/');
+    expect(orgBundle).not.toBeNull();
+    const orgMerged: TranslationBundle = {
+      exact: { ...EN_COMMON.exact, ...orgBundle!.exact },
+      patterns: [...(orgBundle!.patterns ?? []), ...(EN_COMMON.patterns ?? [])],
+    };
+    expect(translateText('Priser per gjennomført betaling', orgMerged)).toBe(
+      'Prices per completed payment',
+    );
+    expect(translateText('Fakturering og påløpt beløp', orgMerged)).toBe(
+      'Invoicing and accrued amount',
+    );
+    expect(translateText('Godkjenn gebyravtale', orgMerged)).toBe('Accept fee agreement');
+    expect(translateText('Aktiv gebyravtale', orgMerged)).toBe('Active fee agreement');
+    expect(translateText('Påløpt 37,50 kr av 100,00 kr eks. mva.', orgMerged)).toBe(
+      'Accrued 37,50 kr of 100,00 kr excl. VAT.',
+    );
+    expect(translateText('2 til godkjenning', orgMerged)).toBe('2 awaiting approval');
+    expect(
+      translateText(
+        'Gebyrer samles opp fra måned til måned og faktureres først når ufakturert beløp når 150,00 kr (eks. mva).',
+        orgMerged,
+      ),
+    ).toBe(
+      'Fees roll over from month to month and are invoiced only once the unbilled total reaches 150,00 kr (excl. VAT).',
+    );
+  });
+
+  it('translates new external filing, bulk VAT, register filter, and overview strings', async () => {
+    const [mvaBundle, ameldingBundle, bookkeepingBundle, overviewBundle] = await Promise.all([
+      loadRouteBundle('/mva/'),
+      loadRouteBundle('/amelding/'),
+      loadRouteBundle('/kontantstrom/'),
+      loadRouteBundle('/'),
+    ]);
+    const merge = (b: TranslationBundle | null): TranslationBundle => ({
+      exact: { ...EN_COMMON.exact, ...(b?.exact ?? {}) },
+      patterns: [...(b?.patterns ?? []), ...(EN_COMMON.patterns ?? [])],
+    });
+
+    const mvaMerged = merge(mvaBundle);
+    expect(translateText('Bokfør også mva-oppgjøret i regnskapet', mvaMerged)).toBe(
+      'Also post the VAT settlement to the ledger',
+    );
+    expect(translateText('Sjekk betalinger hos Skatteetaten', mvaMerged)).toBe(
+      'Check payments with Skatteetaten',
+    );
+
+    const amMerged = merge(ameldingBundle);
+    expect(
+      translateText(
+        'Forhåndsvisning klar fra PDF (Januar 2026). Kontroller tallene før du importerer.',
+        amMerged,
+      ),
+    ).toBe('Preview ready from PDF (January 2026). Review the figures before importing.');
+    expect(translateText('Før lønnsutbetaling', amMerged)).toBe('Record salary payout');
+
+    const bkMerged = merge(bookkeepingBundle);
+    expect(translateText('Endre mva-kode på flere', bkMerged)).toBe('Change VAT code on multiple');
+    expect(translateText('Endret mva-kode til 86 på 3 betalinger.', bkMerged)).toBe(
+      'Updated VAT code to 86 on 3 payments.',
+    );
+    expect(translateText('Viser 12 betalinger (flere finnes)', bkMerged)).toBe(
+      'Showing 12 payments (more available)',
+    );
+    expect(translateText('1. termin (jan–feb)', bkMerged)).toBe('Period 1 (Jan–Feb)');
+    expect(translateText('Utbetalt skyldig nettolønn', bkMerged)).toBe(
+      'Net salary liability payment',
+    );
+    expect(translateText('Innbetalt skyldig arbeidsgiveravgift', bkMerged)).toBe(
+      "Employer's NIC (AGA) liability payment",
+    );
+
+    const ovMerged = merge(overviewBundle);
+    expect(translateText('Resultat →', ovMerged)).toBe('Profit & loss →');
+    expect(
+      translateText(
+        'Fra bank/kasse · ikke betalt ut ennå: 45 000,00 kr skyldig lønn/trekk, 2 500,00 kr kredittkort',
+        ovMerged,
+      ),
+    ).toBe(
+      'Bank/cash · not paid out yet: 45 000,00 kr payroll/tax payable, 2 500,00 kr credit card',
+    );
+    expect(translateText('E-postadressen din mangler.', ovMerged)).toBe(
+      'Your email address is missing.',
+    );
+    expect(translateText('Legg inn e-postadresse', ovMerged)).toBe('Add email address');
+
+    const releaseBundle = await loadRouteBundle('/frigjor-epost/');
+    expect(releaseBundle).not.toBeNull();
+    const authMerged = merge(releaseBundle);
+    expect(translateText('Frigjør e-postadresse | Myntos', authMerged)).toBe(
+      'Release email address | Myntos',
+    );
+    expect(translateText('Frigjør e-postadressen', authMerged)).toBe('Release email address');
+    expect(translateText('E-postadressen er frigjort', authMerged)).toBe('Email address released');
+    expect(translateText('Ingen bekreftet e-postadresse', authMerged)).toBe(
+      'No confirmed email address',
+    );
+    expect(
+      translateText(
+        'E-postadressen er lagret. Vi har sendt en bekreftelseslenke til kari@example.no.',
+        authMerged,
+      ),
+    ).toBe('Email address saved. We have sent a confirmation link to kari@example.no.');
+  });
+
+  it('syncs lang query parameters on rendered OAuth, ID-porten, payslip PDF, and cross-portal links without reloading', async () => {
+    const makeAnchor = (initialHref: string) => {
+      let currentHref = initialHref;
+      return {
+        get href() {
+          return currentHref;
+        },
+        set href(next: string) {
+          currentHref = next;
+        },
+        getAttribute(name: string) {
+          return name === 'href' ? currentHref : null;
+        },
+      };
+    };
+
+    const crossPortalLink = makeAnchor('https://timelister.myntos.no/timer/');
+    const bankidLink = makeAnchor(
+      'https://api.myntos.no/api/v1/auth/bankid/start?redirect_to=%2F&lang=nb',
+    );
+    const googleLink = makeAnchor(
+      'https://api.myntos.no/api/v1/auth/google/start?redirect_to=%2Fkonto%2F&intent=link',
+    );
+    const idportenLink = makeAnchor(
+      'https://api.myntos.no/api/v1/skatt/idporten/start?redirect_to=%2Fmva%2F&purpose=mva&lang=nb',
+    );
+    const payslipLink = makeAnchor(
+      'https://api.myntos.no/api/v1/companies/12/lonn/kjoringer/5/lonnsslipp/99/pdf?lang=nb',
+    );
+    const relativePayslipLink = makeAnchor('/api/v1/companies/12/lonn/kjoring/5/pdf');
+    const unrelatedAuthLink = makeAnchor('https://api.myntos.no/api/v1/auth/providers');
+
+    const allLinks = [
+      crossPortalLink,
+      bankidLink,
+      googleLink,
+      idportenLink,
+      payslipLink,
+      relativePayslipLink,
+      unrelatedAuthLink,
+    ];
+
+    const g = globalThis as unknown as {
+      window?: { localStorage: Storage; location?: { origin: string; pathname: string } };
+      document?: unknown;
+    };
+    mockStorage({ [LANG_STORAGE_KEY]: 'nb' });
+    g.window!.location = { origin: 'https://myntos.no', pathname: '/' };
+    setActiveBundleForTest(EN_COMMON);
+
+    g.document = {
+      title: 'Myntos',
+      body: null,
+      documentElement: { lang: 'nb', dataset: { lang: 'nb' } },
+      querySelectorAll(selector: string) {
+        if (selector.includes('timelister.myntos.no')) {
+          return allLinks.filter(
+            (a) =>
+              a.href.includes('timelister.myntos.no') || a.href.includes('ansatt.myntos.no'),
+          );
+        }
+        if (selector.includes('/api/v1/auth/')) {
+          return allLinks.filter(
+            (a) =>
+              a.href.includes('/api/v1/auth/') ||
+              a.href.includes('/api/v1/skatt/idporten/start') ||
+              a.href.includes('/lonn/kjoring'),
+          );
+        }
+        return [];
+      },
+    };
+
+    try {
+      await applyDomLanguage('en');
+      expect(new URL(crossPortalLink.href).searchParams.get('lang')).toBe('en');
+      expect(new URL(bankidLink.href).searchParams.get('lang')).toBe('en');
+      expect(new URL(bankidLink.href).searchParams.get('redirect_to')).toBe('/');
+      expect(new URL(googleLink.href).searchParams.get('lang')).toBe('en');
+      expect(new URL(googleLink.href).searchParams.get('intent')).toBe('link');
+      expect(new URL(idportenLink.href).searchParams.get('lang')).toBe('en');
+      expect(new URL(idportenLink.href).searchParams.get('purpose')).toBe('mva');
+      expect(new URL(payslipLink.href).searchParams.get('lang')).toBe('en');
+      expect(relativePayslipLink.href).toBe('/api/v1/companies/12/lonn/kjoring/5/pdf?lang=en');
+      expect(unrelatedAuthLink.href).toBe('https://api.myntos.no/api/v1/auth/providers');
+
+      await applyDomLanguage('nb');
+      expect(translateText('Lagre')).toBe('Lagre');
+      expect(new URL(crossPortalLink.href).searchParams.has('lang')).toBe(false);
+      expect(new URL(bankidLink.href).searchParams.get('lang')).toBe('nb');
+      expect(new URL(googleLink.href).searchParams.get('lang')).toBe('nb');
+      expect(new URL(idportenLink.href).searchParams.get('lang')).toBe('nb');
+      expect(new URL(payslipLink.href).searchParams.get('lang')).toBe('nb');
+      expect(relativePayslipLink.href).toBe('/api/v1/companies/12/lonn/kjoring/5/pdf?lang=nb');
+      expect(unrelatedAuthLink.href).toBe('https://api.myntos.no/api/v1/auth/providers');
+    } finally {
+      delete g.document;
+    }
+  });
+
+  it('translates shared helper and dynamic <script> strings across route bundles', async () => {
+    // Shared src/lib helpers in EN_COMMON (available on every route)
+    expect(translateText('Laster hjelpeartikkel …', EN_COMMON)).toBe('Loading help article …');
+    expect(translateText('Kopiert 1920', EN_COMMON)).toBe('Copied 1920');
+    expect(translateText('Kopier 1920', EN_COMMON)).toBe('Copy 1920');
+    expect(translateText('Leser bilde 1 av 3 (kvittering.jpg) …', EN_COMMON)).toBe(
+      'Reading image 1 of 3 (kvittering.jpg) …',
+    );
+    expect(
+      translateText(
+        'Teksten fra bildene er lagt inn, men ett bilde hadde ingen lesbar tekst. Se over før du sender.',
+        EN_COMMON,
+      ),
+    ).toBe(
+      'Text from the images has been inserted, but one image had no readable text. Review before sending.',
+    );
+    expect(translateText('7,5 t', EN_COMMON)).toBe('7.5 h');
+    expect(translateText('40 t', EN_COMMON)).toBe('40 h');
+    expect(translateText('3 ubehandlede fakturaer i Mottatt', EN_COMMON)).toBe(
+      '3 unprocessed invoices in Received',
+    );
+    expect(translateText('Bokførte betalingen som bilag 2026-0014.', EN_COMMON)).toBe(
+      'Posted payment as voucher 2026-0014.',
+    );
+    expect(translateText('Skatteetaten · MVA 1. termin 2026', EN_COMMON)).toBe(
+      'Skatteetaten · VAT 1. termin 2026',
+    );
+    expect(translateText('Før betaling', EN_COMMON)).toBe('Record payment');
+
+    const merge = (b: TranslationBundle | null): TranslationBundle => ({
+      exact: { ...EN_COMMON.exact, ...(b?.exact ?? {}) },
+      patterns: [...(b?.patterns ?? []), ...(EN_COMMON.patterns ?? [])],
+    });
+
+    const [pub, auth, admin, books, inv, bank, tax, ai] = await Promise.all([
+      loadRouteBundle('/planer/'),
+      loadRouteBundle('/konto/'),
+      loadRouteBundle('/organisasjon/'),
+      loadRouteBundle('/regnskap/'),
+      loadRouteBundle('/tilbud/'),
+      loadRouteBundle('/oppgjor/'),
+      loadRouteBundle('/aksjonaer/'),
+      loadRouteBundle('/lager/'),
+    ]);
+
+    expect(translateText('Kjøp AI Start', merge(pub))).toBe('Buy AI Start');
+    expect(
+      translateText('Bekreft identiteten din for å koble Google til Myntos-kontoen.', merge(auth)),
+    ).toBe('Verify your identity to link Google to your Myntos account.');
+    expect(
+      translateText('Tidligere meldinger i samtalen (4)', merge(admin)),
+    ).toBe('Previous messages in the conversation (4)');
+    expect(
+      translateText('1 betaling(er) fra bunten sendt til banken og klare for BankID-godkjenning.', merge(admin)),
+    ).toBe('1 payment from the batch sent to the bank and ready for BankID approval.');
+    expect(
+      translateText('Bankkobling (PSD2): 1 tilkoblet konto · Ikke synkronisert ennå', merge(books)),
+    ).toBe('Bank connection (PSD2): 1 connected account · Not synced yet');
+    expect(translateText('IB: 12 500,00 kr', merge(books))).toBe('OB: 12 500,00 kr');
+    expect(translateText('UB: 18 000,00 kr', merge(books))).toBe('CB: 18 000,00 kr');
+    expect(translateText('Lag ordrebekreftelse', merge(inv))).toBe('Create order confirmation');
+    expect(translateText('1 tilkoblet bankkonto · Oppdatert 2026-04-10', merge(bank))).toBe(
+      '1 connected bank account · Updated 2026-04-10',
+    );
+    expect(
+      translateText('Dagsoppgjøret er bokført som bilag 2026-0099', merge(bank)),
+    ).toBe('The daily settlement has been posted as voucher 2026-0099');
+    expect(
+      translateText('2026-01-15 · Stiftelse (klasse 01)', merge(tax)),
+    ).toBe('2026-01-15 · Incorporation (class 01)');
+    expect(
+      translateText('Periode 2026-T1 · Renter 120,00 kr · Gebyr 50,00 kr', merge(tax)),
+    ).toBe('Period 2026-T1 · Interest 120,00 kr · Fee 50,00 kr');
+    expect(
+      translateText(
+        'Bokført verdi: 10 000,00 kr | Talt verdi: 9 500,00 kr | Avvik: -500,00 kr. Ingen regnskapsføring opprettet.',
+        merge(ai),
+      ),
+    ).toBe(
+      'Book value: 10 000,00 kr | Counted value: 9 500,00 kr | Variance: -500,00 kr. No accounting entry created.',
+    );
   });
 });

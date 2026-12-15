@@ -139,7 +139,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
             <td class="num">${fmtHours(s.planned_hours)} t</td>
             <td><span class="badge ${s.status === 'bytte_onsket' ? 'badge-warn' : 'badge-ok'}">${escapeHtml(Object.hasOwn(SHIFT_STATUS_LABELS, s.status) ? SHIFT_STATUS_LABELS[s.status] : s.status)}</span></td>
             <td class="actions-col">
-              ${s.status === 'publisert' ? `<button class="btn btn-ghost btn-sm" type="button" data-swap="${s.id}" data-label="${escapeHtml(`${fmtDateNo(s.shift_date)} ${s.start_time}–${s.end_time}`)}">Be om bytte</button>` : ''}
+              ${s.status === 'publisert' ? `<button class="btn btn-ghost btn-sm" type="button" data-swap="${s.id}" data-label="${fmtDateNo(s.shift_date)} ${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}">Be om bytte</button>` : ''}
             </td>
           </tr>`,
         )

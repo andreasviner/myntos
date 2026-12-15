@@ -12,7 +12,7 @@
  * lesere og hos søkemotorer og KI-assistenter.
  */
 
-export const SJEKKET = '2026-12-03';
+export const SJEKKET = '2026-12-14';
 
 export interface GratisAlternativ {
   navn: string;
@@ -49,9 +49,9 @@ export const gratisAlternativer: GratisAlternativ[] = [
   {
     navn: 'Myntos',
     kategori: 'Permanent gratis regnskapsprogram',
-    prismodell: '0 kr for alltid for hele regnskapsprogrammet. Valgfrie KI-planer fra 49 kr/mnd eks. mva for større KI-modeller (grunnivået «Lite» er 0 kr).',
-    dekker: 'Dobbel bokføring, bilagsarkiv, faktura og EHF (inntil 100/mnd gratis), lønn med a-melding, timelister, reiseregning, mva-melding, skattemelding (AS og ENK), RF-1086, årsregnskap (RR-0002), SAF-T og offentlig kildekode.',
-    begrensninger: 'Ingen direkte bankkobling ennå: bankavstemming skjer via opplastet camt.053-fil og betalinger via pain.001-fil. Ingen B2C eFaktura eller brevpost ennå.',
+    prismodell: '0 kr for alltid for hele kjerneregnskapet (inkludert Peppol EHF, camt.053/OCR/pain.001 og KI «Lite»). Valgfrie planer fra 49 kr/mnd eks. mva gir større KI-modeller og direkte PSD2-bankkobling.',
+    dekker: 'Dobbel bokføring, bilagsarkiv, faktura og EHF over Peppol (0 kr), lønn med a-melding, timelister, reiseregning, mva-melding, skattemelding (AS og ENK), RF-1086, årsregnskap (RR-0002), direkte PSD2-bankkobling (betalte planer), SAF-T og offentlig kildekode.',
+    begrensninger: 'Direkte PSD2-bankkobling (ZTL Payment) krever en valgfri betalt plan fra 49 kr/mnd eks. mva (filbasert camt.053/OCR/pain.001 er alltid 0 kr). Ingen B2C eFaktura, AvtaleGiro eller brevpost ennå.',
     passerFor: 'AS, ENK, holdingselskaper og regnskapsførere som vil ha fullt regnskap, lønn og årsoppgjør til 0 kr, med innebygd KI i EØS og åpent API.',
     internLenke: { tekst: 'Se prisene i Myntos', href: '/priser/' },
   },
@@ -75,11 +75,16 @@ export const gratisAlternativer: GratisAlternativ[] = [
   },
   {
     navn: 'Regnio',
-    kategori: 'Gratis i betaperiode',
-    prismodell: 'Gratis kjerneregnskap i betaperioden uten kredittkort. Enkelte utvidede KI-funksjoner bruker kreditter.',
-    dekker: 'Norsk kontoplan (NS 4102), KI-støttet bilagsføring, faktura, bankavstemming, mva-rapportering og SAF-T for AS og ENK, samt egen helsemodul.',
-    begrensninger: 'Gratisvilkårene gjelder betaperioden; langsiktig prismodell etter beta er ikke låst til 0 kr. Lukket kildekode.',
-    passerFor: 'AS og ENK som vil teste et nyere KI-program i beta og er åpne for at prismodellen kan endre seg senere.',
+    kategori: 'Gratis kjerne + betaling per bruk',
+    prismodell:
+      '0 kr/mnd for manuelt kjerneregnskap (inntil 2 selskaper) pluss 30 kr i startkreditt. Betal per bruk for KI-bilag (2,50 kr/bilag), KI-bankavstemming (5 kr), faktura på e-post (2 kr), SAF-T-eksport (10 kr/fil) og selskap nr. 3+ (10 kr engangs).',
+    dekker:
+      'Norsk kontoplan (NS 4102), manuell bokføring, PDF-faktura, bankavstemming, mva-oppstilling, lønn og årsoppgjør for AS og ENK, pluss egen klinikkmodul (Regnio Helse).',
+    begrensninger:
+      'KI-bilagstolkning, e-postutsendelse av faktura, SAF-T-eksport og flere enn 2 selskaper koster kreditter per bruk. Lukket kildekode.',
+    passerFor:
+      'Klinikker og helseaktører som ønsker Regnio Helse (timebestilling og Helfo), eller små foretak som fører alt manuelt uten KI og uten SAF-T-eksport.',
+    internLenke: { tekst: 'Sammenlign Myntos og Regnio', href: '/sammenlign/regnio/' },
   },
   {
     navn: 'Debet Faktura / INV24',
@@ -95,7 +100,7 @@ export const gratisAlternativer: GratisAlternativ[] = [
     prismodell: 'Typisk 14–30 dagers gratis prøveperiode (Visma eAccounting har gratis ren fakturapakke første 12 mnd). Deretter ca. 159–279 kr/mnd eks. mva pluss tillegg for bank, lønn og årsoppgjør (990–1 590 kr/år).',
     dekker: 'Komplett regnskap med direkte bankintegrasjon, egne mobilapper, etablert partnerøkosystem og betalt årsoppgjør for AS og ENK.',
     begrensninger: 'Ikke gratis etter prøveperioden. Totalkostnaden for et lite AS med bank og årsoppgjør havner typisk på 4 000–6 500 kr i året eks. mva.',
-    passerFor: 'Bedrifter som prioriterer direkte bankkobling, ferdige nettbutikkintegrasjoner eller bransjemoduler over 0 kr i pris.',
+    passerFor: 'Bedrifter som prioriterer ferdige nettbutikkintegrasjoner, B2C eFaktura eller bransjemoduler over 0 kr i pris.',
     internLenke: { tekst: 'Sammenlign prisene side om side', href: '/sammenlign/' },
   },
   {
@@ -143,8 +148,12 @@ export const sjekkpunkter: GratisSjekkpunkt[] = [
  */
 export const sporsmal: GratisSporsmal[] = [
   {
+    q: 'Hvilket gratis regnskapsprogram er best i Norge i 2026?',
+    a: 'Det beste gratis regnskapsprogrammet avhenger av hva selskapet trenger. For de fleste AS, ENK og holdingselskaper gir Myntos mest inkludert til 0 kr for alltid: ubegrenset antall selskaper, bilag og brukere, lønn og a-melding, 100 % gratis Peppol EHF (sending og mottak), gratis KI «Lite» i Norge/EØS, gratis SAF-T-eksport, offentlig kildekode og direkte innlevering til Altinn (mva, skattemelding for AS og ENK, RF-1086 og årsregnskap). Vil du føre 100 % manuelt uten KI, er søsterprogrammet Kronel også 0 kr for alltid. Trenger et lite AS uten ansatte telefonsupport eller B2C eFaktura/brevpost, er Gratisregnskap.no et godt alternativ, mens klinikker med Helfo-behov kan vurdere Regnio (0 kr i manuell kjerne, 2–10 kr per bruk for KI, e-postfaktura og SAF-T).',
+  },
+  {
     q: 'Hvilke gratis regnskapsprogrammer finnes i Norge i 2026?',
-    a: 'De viktigste alternativene i Norge i 2026 er Myntos (permanent 0 kr for AS og ENK med bokføring, faktura/EHF, lønn, mva, skattemelding, RF-1086, årsregnskap og offentlig kildekode), søsterprogrammet Kronel (permanent 0 kr, 100 % manuelt uten KI), Gratisregnskap.no (0 kr i grunnpakke for mindre foretak, uten lønn og ENK-skattemelding) og Regnio (gratis i betaperioden). I tillegg finnes rene gratis fakturaprogrammer som Debet Faktura og INV24, samt manuell føring i Excel eller LibreOffice for små foretak med under 600 bilag i året.',
+    a: 'De viktigste alternativene i Norge i 2026 er Myntos (permanent 0 kr for AS og ENK med bokføring, faktura/EHF, lønn, mva, skattemelding, RF-1086, årsregnskap, gratis KI «Lite», gratis SAF-T og offentlig kildekode), søsterprogrammet Kronel (permanent 0 kr, 100 % manuelt uten KI), Gratisregnskap.no (0 kr i grunnpakke for mindre foretak, uten lønn og ENK-skattemelding) og Regnio (0 kr i manuell kjerne for inntil 2 selskaper, med 2–10 kr per bruk for KI-bilag, e-postfaktura og SAF-T). I tillegg finnes rene gratis fakturaprogrammer som Debet Faktura og INV24, samt manuell føring i Excel eller LibreOffice for små foretak med under 600 bilag i året.',
   },
   {
     q: 'Er det lov å bruke et gratis regnskapsprogram eller Excel i Norge?',
@@ -160,7 +169,7 @@ export const sporsmal: GratisSporsmal[] = [
   },
   {
     q: 'Hva pleier å koste ekstra i «gratis» regnskapsprogrammer?',
-    a: 'Vanlige tilleggskostnader i markedet er årsoppgjør og skattemelding (ofte 990–1 590 kr/år hos betalte leverandører), stykkpris på EHF, B2C eFaktura eller brevpost, lønnsmodul per ansatt, samt betalte KI-kreditter eller abonnement etter en betaperiode. I Myntos er hele regnskapsprogrammet, lønn, inntil 100 Peppol EHF per måned og alle offentlige innleveringer 0 kr for alltid; det eneste valgfrie tillegget er betalte KI-planer (fra 49 kr/mnd eks. mva) for større KI-modeller og høyere EHF-kvote.',
+    a: 'Vanlige tilleggskostnader i markedet er årsoppgjør og skattemelding (ofte 990–1 590 kr/år hos betalte leverandører), stykkpris på EHF, B2C eFaktura eller brevpost, lønnsmodul per ansatt, samt betalte KI-kreditter eller abonnement etter en betaperiode. I Myntos er hele kjerneregnskapet, lønn, filbasert bankavstemming (camt.053/OCR/pain.001), sending og mottak av EHF over Peppol og alle offentlige innleveringer 0 kr for alltid; valgfrie planer (fra 49 kr/mnd eks. mva) gir større KI-modeller og direkte PSD2-bankkobling.',
   },
   {
     q: 'Hvordan kan Myntos være 0 kr for alltid uten å selge data?',
@@ -168,7 +177,7 @@ export const sporsmal: GratisSporsmal[] = [
   },
   {
     q: 'Hva mangler Myntos sammenlignet med betalte programmer som Fiken og Tripletex?',
-    a: 'Den viktigste forskjellen i dag er direkte bankkobling (PSD2): i Myntos laster du opp kontoutskrift som camt.053-fil og eksporterer betalingsfiler som pain.001 i stedet for automatisk banksynkronisering. Fiken og Tripletex har også lengre fartstid og et større utvalg ferdige tredjepartsintegrasjoner mot nettbutikker og kassasystemer.',
+    a: 'Myntos dekker i dag både filbasert bankavstemming (camt.053/pain.001 til 0 kr) og direkte PSD2-bankkobling mot 90 norske banker på betalte planer (fra 49 kr/mnd eks. mva). Det Fiken og Tripletex fortsatt har som Myntos ikke har ennå, er B2C eFaktura, AvtaleGiro, fysisk brevpost, egen mobilapp i appbutikkene og et større utvalg ferdige tredjepartsintegrasjoner mot nettbutikker og kassasystemer.',
   },
 ];
 
@@ -190,8 +199,8 @@ export const kilder: GratisKilde[] = [
     href: 'https://gratisregnskap.no/',
   },
   {
-    tekst: 'Regnio: regnskapsprogram og betavilkår',
-    href: 'https://regnio.no/',
+    tekst: 'Regnio: priser og forbruksbaserte kreditter',
+    href: 'https://regnio.no/priser',
   },
   {
     tekst: 'Fiken: priser',

@@ -29,7 +29,7 @@ const schema = [
 
 <BaseLayout
   title="Sikkerhet og kryptering i Myntos"
-  description="Slik beskytter Myntos regnskapsdata, bilag, fødselsnumre og skattemeldinger med AES-256-GCM-kryptering i hvile, TLS i transport og lagring i Norge og EØS."
+  description="Slik beskytter Myntos regnskapsdata, bilag og lønn med AES-256-GCM i hvile, TLS 1.3 med PQC (X25519MLKEM768) i transport og lagring i Norge og EØS."
   width="wide"
   schema={schema}
 >
@@ -64,7 +64,7 @@ const schema = [
     </div>
     <div class="posture-grid" id="posture-grid" role="list">
       <div class="posture-item" role="listitem" data-posture-key="transport_tls">
-        <span class="posture-label">Kryptert overføring (TLS)</span>
+        <span class="posture-label">Kryptert overføring (TLS 1.3 + PQC)</span>
         <span class="posture-state" data-state="active">Aktiv</span>
       </div>
       <div class="posture-item" role="listitem" data-posture-key="documents_at_rest">
@@ -148,8 +148,8 @@ const schema = [
           </tr>
           <tr>
             <td><strong>Trafikk i nettverket</strong></td>
-            <td>TLS 1.3 (HTTPS) med HSTS og strenge sikkerhetsheadere på både frontend og API</td>
-            <td>Avlytting og manipulering under overføring</td>
+            <td>TLS 1.3 (HTTPS) med hybrid kvantesikker nøkkelutveksling (PQC, X25519MLKEM768), HSTS og strenge sikkerhetsheadere på både frontend og API</td>
+            <td>Avlytting, manipulering og «lagre nå, dekrypter senere»-angrep under overføring</td>
           </tr>
         </tbody>
       </table>
@@ -198,7 +198,7 @@ const schema = [
           <tr>
             <td><strong>Myntos API-server</strong></td>
             <td>Sandefjord, Norge (Gigahost AS)</td>
-            <td>Norskeid infrastruktur, direkte TLS uten mellomproxy for API-trafikk</td>
+            <td>Norskeid infrastruktur, direkte TLS 1.3 med PQC (X25519MLKEM768) uten mellomproxy for API-trafikk</td>
           </tr>
           <tr>
             <td><strong>Database (PostgreSQL)</strong></td>

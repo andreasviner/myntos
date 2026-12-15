@@ -29,3 +29,11 @@ class AmeldingNotAvailableError(AmeldingError):
 
 class AmeldingRemoteError(AmeldingError):
     """Skatteetaten rejected or failed an A-melding submission, A03, or A07 call."""
+
+
+class AmeldingAlreadyClosedError(AmeldingError):
+    """The month already has an accepted or filed-elsewhere A-melding."""
+
+
+class AmeldingNotFiledElsewhereError(AmeldingError):
+    """Only an A-melding marked as filed from another program can be withdrawn."""

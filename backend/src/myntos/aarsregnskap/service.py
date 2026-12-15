@@ -471,6 +471,17 @@ def _board_members_from_snapshot(unit: dict[str, Any] | None) -> tuple[dict[str,
     return tuple(members[:20])
 
 
+def _register_year(raw: object) -> int | None:
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw if 1900 <= raw <= 2100 else None
+    if isinstance(raw, str):
+        text = raw.strip()
+        if len(text) >= 4 and text[:4].isdigit():
+            parsed = int(text[:4])
+            return parsed if 1900 <= parsed <= 2100 else None
+    return None
+
+
 async def build_computed(
     db: AsyncSession,
     company: Company,
@@ -557,6 +568,7 @@ async def build_computed(
 
     shareholders, share_count, par_value = await _load_shareholder_summary(db, company, year)
     fixed_assets = await _load_fixed_asset_summary(db, company, year)
+    brreg_last_submitted_year = _register_year(unit.get("last_submitted_annual_accounts"))
 
     return compute_aarsregnskap(
         company=company,
@@ -574,6 +586,7 @@ async def build_computed(
         par_value=par_value,
         fixed_assets=fixed_assets,
         today=today,
+        brreg_last_submitted_year=brreg_last_submitted_year,
     )
 
 

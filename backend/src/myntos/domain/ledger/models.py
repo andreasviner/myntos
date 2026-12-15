@@ -47,6 +47,7 @@ from sqlalchemy import (
     Numeric,
     String,
     UniqueConstraint,
+    false,
     func,
     text,
 )
@@ -392,6 +393,16 @@ class Company(Base):
     # and company retention purge.
     logo_storage_key: Mapped[str | None] = mapped_column(String(255))
     logo_content_type: Mapped[str | None] = mapped_column(String(64))
+    # How the uploaded logo is arranged with the seller's name on outgoing PDFs
+    # (``side_by_side``, ``stacked``, ``compact_name``, or ``none``).
+    # Python-side default only (backfilled and dropped in migration y3a4b5c6d713)
+    # so autogenerate sees no phantom server default.
+    logo_layout: Mapped[str] = mapped_column(String(32), default="side_by_side")
+    # Default visual PDF style for newly created sales invoices (``standard``,
+    # ``moderne``, ``klassisk``, ``minimalistisk``, or ``kontrast``).
+    # Python-side default only (backfilled and dropped in migration g7c8d9e0f127)
+    # so autogenerate sees no phantom server default.
+    invoice_pdf_style: Mapped[str] = mapped_column(String(32), default="standard")
 
     # When these books were set up in Myntos. Kept on the company row itself
     # rather than derived from ``company_membership``: GDPR erasure deletes a
@@ -530,6 +541,27 @@ class CompanyBankAccount(Base):
     # default only, like the booleans on Company: the migration carries the
     # server default that backfills the existing rows and then drops it.
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Whether this Norwegian bank account has an active Nets OCR/KID agreement
+    # with the bank. Off by default because Norwegian banks reject KID payments
+    # to any account without an OCR agreement (INVALID_OCR / No valid OCR
+    # agreement was found). Outgoing invoices default to automatic KID only when
+    # the chosen seller account has this flag enabled.
+    ocr_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    # Per-account OCR/KID generation format, optional fixed total length (4-25
+    # digits including check digit; NULL means variable length, or 10 for "unik"),
+    # and check-digit scheme ("mod10" or "mod11"). Defaults to fixed 10-digit
+    # unique non-pattern KID with MOD10, matching Norway's standard OCR length.
+    ocr_kid_format: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="unik", server_default="unik"
+    )
+    ocr_kid_length: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, default=10, server_default="10"
+    )
+    ocr_kid_modulus: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="mod10", server_default="mod10"
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     company: Mapped[Company] = relationship(back_populates="bank_accounts")
@@ -827,6 +859,21 @@ class Party(Base):
     # Default language for invoices addressed to this customer ("nb" or "en").
     # NULL means follow the document default ("nb").
     invoice_language: Mapped[str | None] = mapped_column(String(8))
+    # The customer's standing «Deres referanse» (EN 16931 BT-10): a framework
+    # agreement number, a cost centre, a fixed contact. Copied onto a new draft
+    # that has no reference of its own, never onto an issued document: once an
+    # invoice is out, its references are what the buyer's system matched on.
+    default_buyer_reference: Mapped[str | None] = mapped_column(String(128))
+    # The customer's standing purchase order number (BT-13): a framework
+    # agreement PO that every call-off is invoiced against. Copied with the one
+    # above, under the same rule.
+    default_order_reference: Mapped[str | None] = mapped_column(String(128))
+    # The buyer's accounts payable rejects invoices without a reference or PO
+    # number. Not law (§ 5-1-1 does not ask for one); the customer's own rule,
+    # held here so issue can refuse before a number is spent on an invoice that
+    # comes straight back and can then only be credited. See
+    # myntos.domain.faktura.compliance._check_customer_reference.
+    reference_required: Mapped[bool] = mapped_column(Boolean, default=False)
     balance_account_id: Mapped[int] = mapped_column(ForeignKey("account.id", ondelete="RESTRICT"))
 
     balance_account: Mapped[Account] = relationship()

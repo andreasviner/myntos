@@ -725,6 +725,7 @@ def stop_key(key: AgentKey, reason: AgentKeyStop, *, now: datetime | None = None
     if key.revoked_at is None:
         key.revoked_at = now or utc_now()
         key.revoked_reason = reason
+    key.psd2_read_allowed = False
 
 
 async def stop_keys(
@@ -748,7 +749,7 @@ async def stop_keys(
     statement = (
         update(AgentKey)
         .where(AgentKey.revoked_at.is_(None))
-        .values(revoked_at=utc_now(), revoked_reason=reason)
+        .values(revoked_at=utc_now(), revoked_reason=reason, psd2_read_allowed=False)
         .execution_options(synchronize_session="fetch")
     )
     if user_id is not None:
@@ -815,11 +816,13 @@ async def list_keys(
 async def get_key(db: AsyncSession, *, company_id: int, key_id: int) -> AgentKey:
     """One agent key, looked up with its company like every other sub-resource."""
     key = await db.scalar(
-        select(AgentKey).where(
+        select(AgentKey)
+        .where(
             AgentKey.id == key_id,
             AgentKey.company_id == company_id,
             AgentKey.kind == AgentKeyKind.AGENT,
         )
+        .options(selectinload(AgentKey.user))
     )
     if key is None:
         raise AgentKeyNotFoundError("fant ingen slik nøkkel")

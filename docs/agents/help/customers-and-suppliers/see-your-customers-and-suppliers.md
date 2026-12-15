@@ -39,6 +39,9 @@ The number never changes, because entries in the books refer to it.
    also press «Sjekk i Brreg» next to «Organisasjonsnummer». The check is free
    and non-blocking: if Brønnøysundregistrene is temporarily unreachable, the
    page shows «Brreg utilgjengelig» without stopping your work.
+4. Press «Dokumenter» (or «Dokumenter (n)») on any customer or supplier row to
+   view or attach agreements and other supporting documents filed under that
+   party in «Dokumentarkiv» (`/dokumentarkiv/`).
 
 ## If something stops them
 
@@ -56,6 +59,7 @@ The number never changes, because entries in the books refer to it.
 
 ## Related
 
+- [Keep agreements and other documents in the document archive](https://myntos.no/llms/help/overview/keep-documents-in-the-archive.md)
 - [Rename a customer or supplier](https://myntos.no/llms/help/customers-and-suppliers/rename-a-customer-or-supplier.md)
 - An agent with a key can read the list through the API:
   [myntos-parter](https://myntos.no/llms/skills/myntos-parter.md)

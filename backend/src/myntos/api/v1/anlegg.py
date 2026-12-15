@@ -72,8 +72,11 @@ class FindingResponse(BaseModel):
 
 
 def _findings(findings: list[Finding]) -> list[FindingResponse]:
+    from myntos.core.error_messages_en import localize_text
+
     return [
-        FindingResponse(severity=f.severity.value, code=f.code, message=f.message) for f in findings
+        FindingResponse(severity=f.severity.value, code=f.code, message=localize_text(f.message))
+        for f in findings
     ]
 
 
@@ -884,10 +887,12 @@ async def post_depreciation(
     except DepreciationNotPostableError as error:
         # Answered here rather than raised, as the opening balance does: what
         # the person needs is the list, not the first item of it.
+        from myntos.api.errors import localized_error_detail
+
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={
-                "detail": str(error),
+                "detail": localized_error_detail("depreciation_not_postable", str(error)),
                 "code": "depreciation_not_postable",
                 "findings": [f.model_dump() for f in _findings(error.findings)],
             },

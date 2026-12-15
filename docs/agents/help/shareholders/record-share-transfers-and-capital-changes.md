@@ -24,39 +24,44 @@ Aksjonærregisteroppgaven (RF-1086) are accurate.
 
 - Creating or deleting shareholder events requires the role «Medlem»,
   «Administrator», or «Eier».
-- The relevant share class must already exist under «Aksjekapital og
-  aksjeklasser», and every shareholder involved (both seller and buyer for a
+- The relevant share class must already exist under «Aksjeklasser og inngående
+  kapital», and every shareholder involved (both seller and buyer for a
   transfer) must already be added under «Aksjeeierbok» via «Legg til aksjonær».
 
 ## Steps
 
 1. Open `https://myntos.no/aksjonaer/` and choose the income year with `‹` and
    `›`.
-2. Scroll to «Hendelser i året» and click «Registrer hendelse».
-3. Choose «Aksjeklasse» and select «Hendelsestype»:
+2. Expand «Hendelser i året» and click «Registrer hendelse» (or click
+   «Forhåndsutfyll stiftelse» if shown for a newly founded AS).
+3. Choose «Hendelsestype» (and «Aksjeklasse» if the company has more than one
+   class):
    - «Overdragelse (kjøp/salg/arv/gave)» for transfers between existing or new
      shareholders.
    - «Stiftelse» for the founding share subscription in a new AS.
    - «Nyemisjon» for newly issued shares with paid-in capital and optional share
      premium (`overkurs`).
-   - «Aksjesplitt», «Fondsemisjon», «Kapitalforhøyelse (økt pålydende)», or
-     «Kapitalnedsettelse» for structural capital events.
+   - «Aksjesplitt», «Fondsemisjon», «Kapitalforhøyelse – økt pålydende», or
+     «Kapitalnedsettelse / tilbakebetaling overkurs» under «Kapitalendringer og
+     omorganisering» for structural capital events.
 4. Pick the matching Skatteetaten «Undertype» (for example kjøp/salg, arv, or
-   gave on an «Overdragelse») and enter the event «Dato» and optional
-   «Beskrivelse (valgfritt)».
+   gave on an «Overdragelse») and enter the event «Dato». Expand «Valgfrie
+   felter (beskrivelse, overkurs, klokkeslett)» if you need to add a description,
+   share premium, per-share amount, or time of day.
 5. Fill in the capital fields shown for the event type («Antall aksjer
-   (samlet)», «Pålydende etter hendelsen (kr)», «Samlet beløp / aksjekapital
-   (kr)», «Samlet overkurs (kr, valgfritt)», or «Beløp per aksje (kr,
-   valgfritt)»).
+   (samlet)», «Pålydende etter hendelsen (kr)», or «Samlet beløp / aksjekapital
+   (kr)»).
 6. Under «Fordeling på aksjonærer», click «Legg til linje» for each shareholder
-   affected:
-   - On an «Overdragelse», record the seller's reduction (negative or outgoing
-     shares) and the buyer's addition so the total shares across the class stays
-     balanced.
+   affected (or click «Fordel likt» on a «Stiftelse» or «Nyemisjon» to split
+   shares and amounts evenly):
+   - On an «Overdragelse», record the seller's reduction («Selger / avgiver»)
+     and the buyer's addition («Kjøper / mottaker») so the total shares across
+     the class stays balanced.
    - On a «Nyemisjon» or «Stiftelse», list each subscribing shareholder and
-     their share count and subscription amount.
-7. Click «Lagre hendelse». Myntos recalculates the 31.12 columns in
-   «Aksjekapital og aksjeklasser» and «Aksjeeierbok» immediately.
+     their share count (each line's amount calculates automatically from shares
+     multiplied by par value).
+7. Click «Lagre hendelse». Myntos recalculates the top summary figures and
+   «Aksjeeierbok» immediately.
 
 ## If something stops them
 

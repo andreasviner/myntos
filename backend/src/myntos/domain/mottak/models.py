@@ -9,15 +9,18 @@ incoming email invoice is recorded on the resulting posted voucher's
 from __future__ import annotations
 
 import enum
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -85,13 +88,24 @@ class CompanyInboxAddress(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+class MailDocumentSource(enum.StrEnum):
+    """How a Mottatt document arrived in the company's inbox."""
+
+    # Forwarded or sent to the company's @myntos.no inbox address.
+    EPOST = "epost"
+    # Uploaded directly in Myntos by an authenticated company member (or key).
+    OPPLASTING = "opplasting"
+
+
 class IncomingMailDocument(Base):
-    """One validated invoice or receipt attachment received by email.
+    """One validated invoice or receipt attachment in Mottatt (email or direct upload).
 
     An email carrying two PDFs produces two rows sharing ``message_id`` with
     distinct ``attachment_index`` values, so each invoice can be booked or
-    dismissed independently. The raw file bytes live in ``DocumentStorage``
-    (EU R2 in production) under ``storage_key``.
+    dismissed independently. Direct uploads from ``POST .../mottak/last-opp``
+    use ``source_kind = "opplasting"`` so they carry no fake SPF/DKIM warnings.
+    The raw file bytes live in ``DocumentStorage`` (EU R2 in production) under
+    ``storage_key``.
     """
 
     __tablename__ = "incoming_mail_document"
@@ -108,6 +122,10 @@ class IncomingMailDocument(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    # "epost" for inbound email attachments, "opplasting" for direct uploads.
+    source_kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=MailDocumentSource.EPOST.value, server_default="epost"
+    )
     message_id: Mapped[str] = mapped_column(String(255))
     attachment_index: Mapped[int] = mapped_column(Integer)
     sender_email: Mapped[str] = mapped_column(String(320))
@@ -127,6 +145,17 @@ class IncomingMailDocument(Base):
     byte_size: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64))
     storage_key: Mapped[str] = mapped_column(String(512), unique=True)
+    # Deterministic local metadata hints extracted on ingest (zero AI, zero network)
+    # to rank unhandled Mottatt receipts against bank statement lines. Always nullable:
+    # scanned photos or foreign-currency bills leave uncertain fields as NULL.
+    hint_gross_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    hint_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    hint_vendor: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    hint_invoice_number: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    hint_kid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    hint_is_credit_note: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     status: Mapped[MailDocumentStatus] = mapped_column(
         Enum(
             MailDocumentStatus,

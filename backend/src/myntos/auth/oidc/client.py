@@ -35,6 +35,7 @@ rejected.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -57,11 +58,19 @@ logger = logging.getLogger(__name__)
 
 # Discovery documents and key sets are stable for hours and every provider asks
 # that they be cached. An hour keeps key rotation cheap without hammering them
-# on every login.
+# on every login. When a refresh hits a brief provider or CDN edge outage, a
+# previously fetched document may be reused for up to 24 hours rather than
+# locking users out; forced JWKS refreshes on an unknown key id never reuse
+# stale data.
 _METADATA_TTL = timedelta(hours=1)
 _JWKS_TTL = timedelta(hours=1)
+_STALE_FALLBACK_TTL = timedelta(hours=24)
 
-_HTTP_TIMEOUT = httpx.Timeout(10.0)
+# Split connect vs read timeout so two attempts (initial + one transient retry)
+# still complete within ~10 seconds instead of stalling a sign-in redirect.
+_HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+_TRANSIENT_MAX_ATTEMPTS = 2
+_RETRY_BACKOFF_SECONDS = 0.25
 
 _CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
@@ -226,69 +235,155 @@ class OidcClient:
     def asserts_email(self) -> bool:
         return self._config.asserts_email
 
-    async def _get(self, url: str, what: str) -> dict[str, Any]:
+    async def _get(self, url: str, what: str, *, log_error: bool = True) -> dict[str, Any]:
         """GET a JSON document from the provider, or raise :class:`OidcError`.
 
         An unreachable provider is an ``OidcError`` like any other failure, so
         the browser lands back on our page with a marker instead of on a 500.
+        Retries once on a fresh HTTP client when a transient transport failure
+        (such as a single CDN edge connect timeout) occurs before failing.
         """
-        try:
-            async with _http() as http:
-                response = await http.get(url)
-        except httpx.HTTPError as error:
-            logger.error(
-                "OIDC provider %s fetch failed for %s: %s",
-                self._config.code,
-                what,
-                type(error).__name__,
-                exc_info=error,
-            )
-            raise OidcError(f"could not reach {self._config.code} for its {what}") from error
+        last_error: httpx.HTTPError | None = None
+        response: httpx.Response | None = None
+        for attempt in range(1, _TRANSIENT_MAX_ATTEMPTS + 1):
+            try:
+                async with _http() as http:
+                    response = await http.get(url)
+                break
+            except httpx.TransportError as error:
+                last_error = error
+                if attempt < _TRANSIENT_MAX_ATTEMPTS:
+                    logger.warning(
+                        "OIDC provider %s fetch failed for %s (%s); retrying once",
+                        self._config.code,
+                        what,
+                        type(error).__name__,
+                    )
+                    if _RETRY_BACKOFF_SECONDS > 0:
+                        await asyncio.sleep(_RETRY_BACKOFF_SECONDS)
+                    continue
+                if log_error:
+                    logger.error(
+                        "OIDC provider %s fetch failed for %s: %s",
+                        self._config.code,
+                        what,
+                        type(error).__name__,
+                        exc_info=error,
+                    )
+                raise OidcError(f"could not reach {self._config.code} for its {what}") from error
+            except httpx.HTTPError as error:
+                if log_error:
+                    logger.error(
+                        "OIDC provider %s fetch failed for %s: %s",
+                        self._config.code,
+                        what,
+                        type(error).__name__,
+                        exc_info=error,
+                    )
+                raise OidcError(f"could not reach {self._config.code} for its {what}") from error
+        if response is None:  # pragma: no cover - loop always sets response or raises
+            raise OidcError(f"could not reach {self._config.code} for its {what}") from last_error
         if response.status_code != httpx.codes.OK:
-            logger.error(
-                "OIDC provider %s answered HTTP %d for %s",
-                self._config.code,
-                response.status_code,
-                what,
-            )
+            if log_error:
+                logger.error(
+                    "OIDC provider %s answered HTTP %d for %s",
+                    self._config.code,
+                    response.status_code,
+                    what,
+                )
             raise OidcError(
                 f"could not read the {what} for {self._config.code} ({response.status_code})"
             )
         try:
             document: Any = response.json()
         except ValueError as error:
-            logger.error(
-                "OIDC provider %s returned unreadable JSON for %s",
-                self._config.code,
-                what,
-                exc_info=error,
-            )
+            if log_error:
+                logger.error(
+                    "OIDC provider %s returned unreadable JSON for %s",
+                    self._config.code,
+                    what,
+                    exc_info=error,
+                )
             raise OidcError(f"the {what} for {self._config.code} was not JSON") from error
         if not isinstance(document, dict):
-            logger.error(
-                "OIDC provider %s returned non-object JSON for %s", self._config.code, what
-            )
+            if log_error:
+                logger.error(
+                    "OIDC provider %s returned non-object JSON for %s", self._config.code, what
+                )
             raise OidcError(f"the {what} for {self._config.code} was not a JSON object")
         return document
 
-    async def _get_metadata(self) -> dict[str, Any]:
-        if self._metadata is not None and utc_now() - self._metadata_fetched_at < _METADATA_TTL:
+    async def _get_metadata(self, *, log_error: bool = True) -> dict[str, Any]:
+        now = utc_now()
+        if self._metadata is not None and now - self._metadata_fetched_at < _METADATA_TTL:
             return self._metadata
-        metadata = await self._get(self._config.well_known_url, "discovery document")
+        can_reuse_stale = (
+            self._metadata is not None and now - self._metadata_fetched_at < _STALE_FALLBACK_TTL
+        )
+        try:
+            metadata = await self._get(
+                self._config.well_known_url,
+                "discovery document",
+                log_error=log_error and not can_reuse_stale,
+            )
+        except OidcError:
+            if can_reuse_stale and self._metadata is not None:
+                logger.warning(
+                    "OIDC provider %s discovery refresh failed; reusing cached metadata",
+                    self._config.code,
+                )
+                return self._metadata
+            raise
         for required in ("authorization_endpoint", "token_endpoint", "jwks_uri", "issuer"):
             if required not in metadata:
                 raise OidcError(f"discovery document is missing '{required}'")
         self._metadata = metadata
-        self._metadata_fetched_at = utc_now()
+        self._metadata_fetched_at = now
         return metadata
 
+    async def warm_metadata(self) -> bool:
+        """Best-effort discovery prefetch used at startup.
+
+        Avoids cold-cache stalls for the first user after a deploy and lets
+        the stale-fallback path absorb brief provider edge blips right after
+        a restart. Failures log at WARNING only so startup never spams /drift/.
+        """
+        try:
+            await self._get_metadata(log_error=False)
+            return True
+        except OidcError:
+            logger.warning(
+                "Could not prefetch OIDC discovery metadata for %s at startup",
+                self._config.code,
+            )
+            return False
+
     async def _get_jwks(self, *, refresh: bool = False) -> dict[str, Any]:
-        if self._jwks is not None and not refresh and utc_now() - self._jwks_fetched_at < _JWKS_TTL:
+        now = utc_now()
+        if self._jwks is not None and not refresh and now - self._jwks_fetched_at < _JWKS_TTL:
             return self._jwks
         metadata = await self._get_metadata()
-        jwks = await self._get(str(metadata["jwks_uri"]), "key set")
+        can_reuse_stale = (
+            not refresh
+            and self._jwks is not None
+            and now - self._jwks_fetched_at < _STALE_FALLBACK_TTL
+        )
+        try:
+            jwks = await self._get(
+                str(metadata["jwks_uri"]),
+                "key set",
+                log_error=not can_reuse_stale,
+            )
+        except OidcError:
+            if can_reuse_stale and self._jwks is not None:
+                logger.warning(
+                    "OIDC provider %s key set refresh failed; reusing cached JWKS",
+                    self._config.code,
+                )
+                return self._jwks
+            raise
         self._jwks = jwks
-        self._jwks_fetched_at = utc_now()
+        self._jwks_fetched_at = now
         return jwks
 
     async def authorization_url(
@@ -363,21 +458,53 @@ class OidcClient:
         }
         if self._config.send_pkce:
             form["code_verifier"] = code_verifier
-        try:
-            async with _http() as http:
-                response = await http.post(
-                    str(metadata["token_endpoint"]),
-                    data=form,
-                    headers={"Accept": "application/json"},
+        last_error: httpx.HTTPError | None = None
+        response: httpx.Response | None = None
+        for attempt in range(1, _TRANSIENT_MAX_ATTEMPTS + 1):
+            try:
+                async with _http() as http:
+                    response = await http.post(
+                        str(metadata["token_endpoint"]),
+                        data=form,
+                        headers={"Accept": "application/json"},
+                    )
+                break
+            except (httpx.ConnectTimeout, httpx.ConnectError) as error:
+                # TCP never connected, so the single-use authorization code has
+                # not reached the provider and one retry on a fresh socket is safe.
+                last_error = error
+                if attempt < _TRANSIENT_MAX_ATTEMPTS:
+                    logger.warning(
+                        "OIDC provider %s token endpoint connect failed (%s); retrying once",
+                        self._config.code,
+                        type(error).__name__,
+                    )
+                    if _RETRY_BACKOFF_SECONDS > 0:
+                        await asyncio.sleep(_RETRY_BACKOFF_SECONDS)
+                    continue
+                logger.error(
+                    "OIDC provider %s token exchange failed: %s",
+                    self._config.code,
+                    type(error).__name__,
+                    exc_info=error,
                 )
-        except httpx.HTTPError as error:
-            logger.error(
-                "OIDC provider %s token exchange failed: %s",
-                self._config.code,
-                type(error).__name__,
-                exc_info=error,
-            )
-            raise OidcError(f"could not reach {self._config.code} to redeem the code") from error
+                raise OidcError(
+                    f"could not reach {self._config.code} to redeem the code"
+                ) from error
+            except httpx.HTTPError as error:
+                logger.error(
+                    "OIDC provider %s token exchange failed: %s",
+                    self._config.code,
+                    type(error).__name__,
+                    exc_info=error,
+                )
+                raise OidcError(
+                    f"could not reach {self._config.code} to redeem the code"
+                ) from error
+        if response is None:  # pragma: no cover - loop always sets response or raises
+            raise OidcError(
+                f"could not reach {self._config.code} to redeem the code"
+            ) from last_error
         if response.status_code != httpx.codes.OK:
             # The body carries a machine-readable reason but can echo request
             # parameters; report nothing but the status.

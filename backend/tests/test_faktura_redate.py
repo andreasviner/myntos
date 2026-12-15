@@ -87,6 +87,15 @@ def test_is_within_15_business_days_rule_checks_delivery_and_date() -> None:
 def test_draft_issue_date_is_editable_checked_and_honored_at_issue(client: TestClient) -> None:
     company = signed_in_company(client)
     cid = company["id"]
+    bank_id = company["bank_accounts"][0]["id"]
+    # Use dato_faktura here so /neste-nummer?on= and issue also check chosen_date in the prefix.
+    patched_kid = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/bankkontoer/{bank_id}",
+        json={"ocr_kid_format": "dato_faktura", "ocr_kid_length": None},
+    )
+    assert patched_kid.status_code == 200, patched_kid.text
     chosen_date = date(THIS_YEAR, 4, 15)
     due = chosen_date + timedelta(days=14)
 
@@ -96,6 +105,7 @@ def test_draft_issue_date_is_editable_checked_and_honored_at_issue(client: TestC
         issue_date=chosen_date.isoformat(),
         delivery_date=chosen_date.isoformat(),
         due_date=due.isoformat(),
+        payment_reference_auto=True,
     )
     assert draft["status"] == "utkast"
     assert draft["issue_date"] == chosen_date.isoformat()
@@ -114,7 +124,9 @@ def test_draft_issue_date_is_editable_checked_and_honored_at_issue(client: TestC
     issued = res.json()
     assert issued["issue_date"] == chosen_date.isoformat()
     assert issued["payment_reference"] == kid.for_document_number(
-        issued["document_number"], issue_date=chosen_date
+        issued["document_number"],
+        issue_date=chosen_date,
+        config=kid.KidConfig(kid_format="dato_faktura", kid_length=None, modulus="mod10"),
     )
 
     # GL voucher lands on chosen_date, not today.
@@ -217,6 +229,7 @@ def test_change_invoice_date_unpaid_creates_gbs1_credit_note_and_replacement(
         cid,
         delivery_date=target_date.isoformat(),
         due_date=(TODAY + timedelta(days=20)).isoformat(),
+        payment_reference_auto=True,
     )
     issued = issue(client, cid, draft["id"]).json()
     assert issued["issue_date"] == TODAY.isoformat()
@@ -272,9 +285,10 @@ def test_change_invoice_date_unpaid_creates_gbs1_credit_note_and_replacement(
     assert repl["gross_total"] == orig["gross_total"]
     assert repl["payment_state"] == "ubetalt"
     assert repl["outstanding"] == orig["gross_total"]
-    assert repl["payment_reference"] == kid.for_document_number(
-        repl["document_number"], issue_date=target_date
-    )
+    assert repl["payment_reference"] is not None
+    assert len(repl["payment_reference"]) == 10
+    assert repl["payment_reference"] != orig["payment_reference"]
+    assert kid.is_valid_for_modulus(repl["payment_reference"], "mod10")
     assert body["payment_transfer_voucher_id"] is None
 
     # Verify replacement voucher sits on target_date and EHF + PDF exist.

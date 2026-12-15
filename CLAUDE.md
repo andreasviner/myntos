@@ -4,11 +4,7 @@ Myntos is a Norwegian accounting program: FastAPI + SQLAlchemy (async) behind a
 prerendered Astro site, filing to Skatteetaten through Altinn. Norwegian
 bokkeeping law is a hard constraint, not a feature area.
 
-**Read the doc for the area you are about to touch before you touch it, and
-update it in the same change.** The docs are small and split by subject on
-purpose: a rule that has moved out of the file that states it is worse than no
-file. Every one of them exists because something went wrong once, and the
-paragraph explaining why is the part worth keeping.
+**Mandatory before you start coding:** Always read this file and every relevant `.md` doc in the table below (plus `PRODUCT.md` and `DESIGN.md` for UI changes) *before* editing any code, and update the affected docs in the same change. The docs are small and split by subject on purpose: a rule that has moved out of the file that states it is worse than no file. Every one of them exists because something went wrong once, and the paragraph explaining why is the part worth keeping.
 
 ## Where the rules live
 
@@ -75,21 +71,27 @@ paragraph explaining why is the part worth keeping.
    `Accept-Language: en`). **Every UI or API change that adds or renames
    user-facing Norwegian text must ship its English translation in the same
    change**:
-   - Put shared strings reused across 2+ route bundles (e.g. `Innstillinger`,
-     `Ansatte`, `Lagre`, `Avbryt`) in `frontend/src/lib/i18n/en/common.ts`,
-     never only inside one page bundle.
+   - Put shared strings reused across 2+ route bundles or shared `src/lib/*.ts`
+     UI helpers / layouts / components (e.g. `Innstillinger`, `Ansatte`,
+     `helpdrawer.ts`, `kiinput.ts`, `mottak.ts`, `bank_payments.ts`) in
+     `frontend/src/lib/i18n/en/common.ts`, never only inside one page bundle.
    - Put route-specific static markup, attributes (`placeholder`, `aria-label`,
-     `title`, `alt`), and dynamic `<script>` strings/patterns in the matching
-     bundle under `frontend/src/lib/i18n/en/pages/*.ts` (or use `t(nb, en)`),
-     and register any new route in both `frontend/src/lib/i18n/en/routes.ts`
-     and `frontend/scripts/check-i18n.mjs`.
+     `title`, `alt`), and dynamic `<script>` DOM strings/patterns in the
+     matching bundle under `frontend/src/lib/i18n/en/pages/*.ts` (or wrap them
+     directly in `t(nb, en)`), never mutate already-translated DOM text via
+     async `textContent +=`, and register any new route in both
+     `frontend/src/lib/i18n/en/routes.ts` and `frontend/scripts/check-i18n.mjs`.
    - Update `ansatt/src/lib/i18n.ts` and `timelister/src/lib/i18n.ts` for any
      change in those portals, and run `pnpm build && pnpm check:i18n --strict`
      (`frontend/`) plus `pnpm build && pnpm check:i18n` (`ansatt/`,
-     `timelister/`); 100% coverage is required before finishing.
+     `timelister/`); all three scripts scan both built HTML and `<script>` /
+     `src/lib/*.ts` DOM sinks via TypeScript AST, and 100% coverage is required
+     before finishing.
    - Update `backend/src/myntos/core/error_messages_en.py` for new/edited
      Norwegian API error details and honor `current_language()` in emails,
-     PDFs, and OIDC flows.
+     PDFs, OIDC flows, and every LLM prompt (including future prompts: render
+     full English system, user, context, and follow-up prompts whenever
+     `current_language() == "en"`).
    `lib/*.ts` and the whole backend are English. Never "åpen kildekode" or
    "open source": Myntos is source-available ("offentlig kildekode" / "public
    source code").
@@ -150,6 +152,20 @@ paragraph explaining why is the part worth keeping.
     Astro scoped CSS, Norwegian Bokmål copy without em dashes or stress accents
     on «en»/«ett», and `docs/agents/help/` label sync).
 
+11. **Keep files modular; do not grow monoliths.** Target **200–500 lines** per
+    source file and split before crossing hard ceilings: **~800–1,000** lines
+    for Python domain services and integrations (convert to a package with
+    public symbols re-exported in `__init__.py`), **~600–800** for FastAPI
+    routers (keep Pydantic schemas in `schemas.py` and business logic in
+    `domain/`), **~600–800** for `.astro` pages and `src/lib/*.ts` modules
+    (extract page `<script>` logic into `src/lib/<feature>/`, shared CSS into
+    `src/styles/`, and domain API functions into sub-modules re-exported by a
+    thin barrel), **~1,200** for CSS, and **~1,500** for test files. Never edit
+    or split applied Alembic migrations, and leave pure data/i18n lookup tables
+    alone unless they hurt maintainability. When adding major features to an
+    already-oversized file, peel the new slice into its own module rather than
+    appending to the monolith.
+
 ## Checks before you call something done
 
 ```
@@ -170,4 +186,12 @@ cd timelister && pnpm test && pnpm check && pnpm build && pnpm check:i18n
 ```
 
 A schema change needs an Alembic migration in the same commit, with a docstring
-that says what it infers and what it refuses to guess.
+that says what it infers and what it refuses to guess, and any new `*models.py`
+module must be registered in `backend/src/myntos/db/models.py`
+(`test_all_core_model_modules_are_registered` enforces this). **Never edit an
+already-deployed migration's `upgrade()` logic or reuse its revision ID** (even
+if the file is still uncommitted locally): `alembic upgrade head` skips any
+revision already recorded in `alembic_version`, silently leaving production
+databases without the new columns. Always create a new migration revision
+instead; `python -m myntos.db.verify_schema` checks both live DB schema parity
+and applied-migration immutability.

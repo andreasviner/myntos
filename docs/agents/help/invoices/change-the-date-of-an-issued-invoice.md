@@ -34,7 +34,8 @@ without touching bank reconciliation (account 1920).
 
 ## Steps
 
-1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
+1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`) and switch to
+   the «Fakturaer» tab.
 2. Click the issued invoice in the list to open its detail view.
 3. Click «Endre dato» next to «Fakturadato» under «Dokument og betaling» (or
    click «Endre fakturadato» in the action bar at the top of the detail card).
@@ -80,6 +81,7 @@ without touching bank reconciliation (account 1920).
 
 ## Related
 
+- [Change the due date of an unpaid invoice](https://myntos.no/llms/help/invoices/change-the-due-date-of-an-unpaid-invoice.md)
 - [Correct an issued invoice](https://myntos.no/llms/help/invoices/correct-an-issued-invoice.md)
 - [Credit an invoice](https://myntos.no/llms/help/invoices/credit-an-invoice.md)
 - [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md)

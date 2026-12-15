@@ -81,6 +81,28 @@ DEFAULT_PAYMENT_TERM_DAYS = 14
 SUPPORTED_LANGUAGES: frozenset[str] = frozenset({"nb", "en"})
 DEFAULT_LANGUAGE = "nb"
 
+
+class PdfStyle(enum.StrEnum):
+    """Visual layout preset for rendered invoice and credit note PDFs.
+
+    Every preset preserves all bokføringsforskriften § 5-1 disclosures verbatim:
+    ``standard`` is the classic monochrome Myntos layout, ``moderne`` adds a
+    Nordic green accent header and structured payment card, ``klassisk`` uses
+    Times serif typography with traditional double ledger rules,
+    ``minimalistisk`` uses airy spacing and muted labels, and ``kontrast`` uses
+    a deep navy table header bar with tinted zebra rows and a bold total bar.
+    """
+
+    STANDARD = "standard"
+    MODERNE = "moderne"
+    KLASSISK = "klassisk"
+    MINIMALISTISK = "minimalistisk"
+    KONTRAST = "kontrast"
+
+
+DEFAULT_PDF_STYLE = PdfStyle.STANDARD.value
+SUPPORTED_PDF_STYLES: frozenset[str] = frozenset(style.value for style in PdfStyle)
+
 # Upper bound for free-text invoice notes (supports multi-line monthly work logs
 # and specifications that automatically flow onto page 2+ of the PDF when needed).
 MAX_INVOICE_NOTE_LENGTH = 20_000
@@ -300,16 +322,28 @@ class SalesDocument(Base):
     # NULL on a draft even when one is coming: a KID carries the invoice number
     # (myntos.domain.faktura.kid), and a draft has none. Issue fills it in.
     payment_reference: Mapped[str | None] = mapped_column(String(32))
-    # Whether issue should assign that KID itself. Default on: almost nobody
-    # wants to invent a payment reference by hand, and one derived from the
-    # invoice number is what makes an incoming payment reconcilable at all.
-    # Turning it off is how a seller says either "no KID" or "this one, mine".
-    payment_reference_auto: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Whether issue should assign a KID itself. Defaults to false on the model
+    # and resolves from the chosen seller bank account's ``ocr_enabled`` flag
+    # when omitted on draft creation: Norwegian banks reject KID payments to
+    # accounts without an active Nets OCR agreement.
+    payment_reference_auto: Mapped[bool] = mapped_column(Boolean, default=False)
     # "Deres referanse" (EN 16931 BT-10). Norwegian public-sector buyers reject an
     # EHF invoice without it, which is the main reason it is a column and not a
     # line in the free-text note.
     buyer_reference: Mapped[str | None] = mapped_column(String(128))
+    # The *buyer's* purchase order number (BT-13, «Bestillingsnummer»), and
+    # nothing else. A buyer whose accounts payable matches invoices to orders
+    # reads it as one of their own POs, so our quote number or project code in
+    # here is an invoice that matches nothing and comes back. Those have their
+    # own columns below.
     order_reference: Mapped[str | None] = mapped_column(String(128))
+    # Our own quote or order number (BT-14, ``SalesOrderID``), set when the
+    # invoice was made from a tilbud or ordrebekreftelse.
+    sales_order_reference: Mapped[str | None] = mapped_column(String(128))
+    # The project the invoice is for (BT-11, ``ProjectReference``), set when it
+    # was made from hours on a project. Invoice only: UBL's CreditNote has no
+    # such element, so a credit note carries it on the PDF and not in the EHF.
+    project_reference: Mapped[str | None] = mapped_column(String(128))
     note: Mapped[str | None] = mapped_column(Text)
 
     # § 5-1-1 nr. 7. Document-level rather than per line: the marking applies to
@@ -324,6 +358,9 @@ class SalesDocument(Base):
     document_discount_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
     # Presentation language for PDF rendering ("nb" Bokmal or "en" English).
     language: Mapped[str] = mapped_column(String(8), default=DEFAULT_LANGUAGE)
+    # Visual style preset snapshotted on the document so previously issued PDFs
+    # keep the look they were issued with even if the company default changes.
+    pdf_style: Mapped[str] = mapped_column(String(32), default=DEFAULT_PDF_STYLE)
 
     # --- Links out --------------------------------------------------------------
     # The posted voucher. Set at issue: an invoice is revenue and a receivable at

@@ -29,7 +29,7 @@ it says now. It changes what every future invoice says about the company.
 
 1. Open the company page: click the company's name at the top right and
    choose «Innstillinger for selskapet» (`https://myntos.no/organisasjon/`).
-2. Scroll to the section «Fra Enhetsregisteret». Next to the heading it says
+2. On the «Selskapet» tab, scroll to the section «Fra Enhetsregisteret». Next to the heading it says
    when it was last fetched («Hentet …»).
 3. Press «Hent på nytt». The section says «Henter fra Enhetsregisteret …».
 4. Read the answer:
