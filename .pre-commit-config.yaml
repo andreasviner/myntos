@@ -32,3 +32,14 @@ repos:
         files: ^backend/
       - id: ruff-format
         files: ^backend/
+
+  # Supply-chain & CI config guardrails (dependabot.yml grouping/ignores,
+  # Dockerfile/Actions SHA pins, and .gitleaks.toml v8.24 structure)
+  - repo: local
+    hooks:
+      - id: ci-supply-chain
+        name: Validate dependabot.yml, workflow/Dockerfile pins, and .gitleaks.toml
+        entry: uv run --directory backend pytest -q -n 0 tests/test_ci_supply_chain.py
+        language: system
+        pass_filenames: false
+        files: ^(\.github/dependabot\.yml|\.github/workflows/.*\.ya?ml|\.gitleaks\.toml|(backend|frontend)/Dockerfile|backend/tests/test_ci_supply_chain\.py)$
