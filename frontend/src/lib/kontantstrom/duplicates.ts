@@ -225,6 +225,7 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
       }),
     );
     syncFileDuplicateBadges();
+    ctx.actions.refreshCompactCard();
   }
 
   function clearFile(): void {

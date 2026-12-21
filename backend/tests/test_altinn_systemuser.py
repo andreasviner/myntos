@@ -257,3 +257,52 @@ async def test_an_unreachable_altinn_names_the_host(
     monkeypatch.setattr(systemuser, "_client", _transport(handler))
     with pytest.raises(SystemUserError, match=re.escape("platform.tt02.altinn.no")):
         await get_request("token", REQUEST_ID, _settings())
+
+
+async def test_refused_request_exposes_altinn_code_and_respects_suppress_error_codes(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Structured AUTH-00001 refusals expose status/code and can log WARNING before retry."""
+    import logging
+
+    auth_err = {
+        "type": "urn:altinn:error:AUTH-00001",
+        "title": "One or more Right not found or not delegable.",
+        "status": 400,
+        "code": "AUTH-00001",
+    }
+    monkeypatch.setattr(
+        systemuser, "_client", _transport(lambda request: httpx.Response(400, json=auth_err))
+    )
+
+    with (
+        caplog.at_level(logging.WARNING, logger="myntos.integrations.altinn.systemuser"),
+        pytest.raises(SystemUserError) as exc_info,
+    ):
+        await request_system_user(
+            "token",
+            customer_orgnr=CUSTOMER,
+            external_ref=REF,
+            resources=(RESOURCE,),
+            settings=_settings(),
+            suppress_error_codes=frozenset({"AUTH-00001"}),
+        )
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.error_code == "AUTH-00001"
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
+    assert "code=AUTH-00001" in caplog.records[0].getMessage()
+
+    caplog.clear()
+    with (
+        caplog.at_level(logging.WARNING, logger="myntos.integrations.altinn.systemuser"),
+        pytest.raises(SystemUserError),
+    ):
+        await request_system_user(
+            "token",
+            customer_orgnr=CUSTOMER,
+            external_ref=REF,
+            resources=(RESOURCE,),
+            settings=_settings(),
+        )
+    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+    assert "code=AUTH-00001" in caplog.records[0].getMessage()

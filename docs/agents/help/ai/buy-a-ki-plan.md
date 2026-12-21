@@ -15,13 +15,17 @@ and with no limit, «Medium» and «Smart» (available on every KI plan), and
 Monday at 00:00 Norwegian time, billed monthly by invoice with no lock-in
 period.
 
-| Plan | A month, excl. VAT | With 25 % VAT | Weekly quota | Includes «Ultra» |
-| --- | --- | --- | --- | --- |
-| *(No plan / Free)* | 0 kr | 0 kr | «Lite» unlimited | No |
-| «KI Start» | 49 kr | 61,25 kr | Standard ukekvote | No |
-| «KI Pluss» | 149 kr | 186,25 kr | 5× ukekvote | No |
-| «KI Pro» | 399 kr | 498,75 kr | 15× ukekvote | Yes |
-| «KI Ekspert» | 1 999 kr | 2 498,75 kr | 80× ukekvote | Yes |
+| Plan | A month, excl. VAT | With 25 % VAT | A year (1 month free), excl. VAT | Yearly with 25 % VAT | Weekly quota | Includes «Ultra» |
+| --- | --- | --- | --- | --- | --- | --- |
+| *(No plan / Free)* | 0 kr | 0 kr | 0 kr | 0 kr | «Lite» unlimited | No |
+| «KI Start» | 49 kr | 61,25 kr | 539 kr | 673,75 kr | Standard ukekvote | No |
+| «KI Pluss» | 149 kr | 186,25 kr | 1 639 kr | 2 048,75 kr | 5× ukekvote | No |
+| «KI Pro» | 399 kr | 498,75 kr | 4 389 kr | 5 486,25 kr | 15× ukekvote | Yes |
+| «KI Ekspert» | 1 999 kr | 2 498,75 kr | 21 989 kr | 27 486,25 kr | 80× ukekvote | Yes |
+
+Yearly billing charges 11 monthly prices for 12 calendar months (1 month free),
+saving 11 incoming KID bank fees (2.50 kr per payment) and reflecting average
+AI quota usage over a full year rather than 100 % every single week.
 
 The accounting program itself stays free with full functionality and
 compatibility whether or not the company has a plan, and so do «Lite» and

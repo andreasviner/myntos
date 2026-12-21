@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   approvalHeading,
+  canAllowMottakMailFuture,
   canAllowPsd2Future,
   consequence,
   filingPage,
@@ -86,6 +87,28 @@ describe('consequence', () => {
     // Outbound PSD2 sends (e.g. consent initiation) keep the outbound warning.
     expect(consequence({ ...request, sends_out: true, is_psd2: true })).toMatch(
       /ut av Myntos.*hentes tilbake/,
+    );
+  });
+
+  it('explains always-approve sender and bulk-import changes clearly', () => {
+    expect(
+      consequence({
+        ...request,
+        scope: 'write',
+        always_approve: true,
+        path: '/api/v1/companies/7/mottak/godkjente-avsendere',
+      }),
+    ).toMatch(/godkjennes avsenderen.*Ingen innloggingstilgang/);
+    expect(
+      consequence({
+        ...request,
+        scope: 'write',
+        always_approve: true,
+        path: '/api/v1/companies/7/mottak/masseimport',
+      }),
+    ).toMatch(/timegrensen.*72 timer/);
+    expect(consequence({ ...request, scope: 'write', always_approve: true, path: '/api/v1/companies/7/other' })).toMatch(
+      /krever alltid din godkjenning/,
     );
   });
 
@@ -168,6 +191,10 @@ describe('pageFor', () => {
     expect(pageFor('/api/v1/companies/7/betalinger/bankkobling/oversikt')).toEqual({
       href: '/organisasjon/#bankintegrasjon',
       label: 'Bankintegrasjon',
+    });
+    expect(pageFor('/api/v1/companies/7/mottak/godkjente-avsendere')).toEqual({
+      href: '/innkommende/',
+      label: 'Innboks',
     });
     expect(pageFor('/api/v1/companies/7/likviditet')).toEqual({
       href: '/likviditet/',
@@ -284,6 +311,69 @@ describe('outcomeBanner', () => {
         'Utført. Direkte PSD2-banktilgang er nå slått på for nøkkelen inntil du slår den av under Innstillinger → Tilgang.',
       link: { href: '/organisasjon/#tilgang', label: 'Administrer tilgang' },
     });
+  });
+
+  it('mentions ongoing Innboks email reading and links to Tilgang when allow-for-future succeeded', () => {
+    expect(
+      outcomeBanner(
+        {
+          ...base,
+          label: 'lese e-postbilag og søppelpost i Innboks',
+          path: '/api/v1/companies/7/mottak/epost',
+          status: 'done',
+          result: [],
+        },
+        { enabledMottakMailFuture: true },
+      ),
+    ).toEqual({
+      tone: 'ok',
+      heading: '«Claude» vil lese e-postbilag og søppelpost i Innboks',
+      message:
+        'Utført. Direkte lesetilgang til e-post i Innboks er nå slått på for nøkkelen inntil du slår den av under Innstillinger → Tilgang.',
+      link: { href: '/organisasjon/#tilgang', label: 'Administrer tilgang' },
+    });
+  });
+
+  it('offers allow-future and untrusted-email consequence for Mottatt mail approvals', () => {
+    expect(
+      consequence({
+        kind: 'request',
+        scope: 'read',
+        sends_out: false,
+        always_approve: false,
+        needs_id_porten: false,
+        is_psd2: false,
+        is_mottak_mail: true,
+        path: '/api/v1/companies/7/mottak/epost',
+      }),
+    ).toContain('upålitelig tekst');
+    expect(
+      canAllowMottakMailFuture({
+        kind: 'request',
+        is_own: true,
+        is_mottak_mail: true,
+        sends_out: false,
+        key_mottak_mail_read_allowed: false,
+      }),
+    ).toBe(true);
+    expect(
+      canAllowMottakMailFuture({
+        kind: 'request',
+        is_own: true,
+        is_mottak_mail: true,
+        sends_out: false,
+        key_mottak_mail_read_allowed: true,
+      }),
+    ).toBe(false);
+    expect(
+      canAllowMottakMailFuture({
+        kind: 'request',
+        is_own: false,
+        is_mottak_mail: true,
+        sends_out: false,
+        key_mottak_mail_read_allowed: false,
+      }),
+    ).toBe(false);
   });
 
   it('keeps the page link when a run stopped in an uncertain state so the person can check', () => {

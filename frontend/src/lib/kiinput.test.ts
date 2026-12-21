@@ -494,6 +494,19 @@ describe('pasting images from the clipboard', () => {
     expect(forwardFilesToInput(disabledInput, [one], () => fakeTransfer)).toBe(false);
     expect(forwardFilesToInput(multiInput, [], () => fakeTransfer)).toBe(false);
   });
+
+  it('rejects active image/svg+xml clipboard pastes', () => {
+    const svg = new File(['<svg xmlns="http://www.w3.org/2000/svg"></svg>'], 'icon.svg', {
+      type: 'image/svg+xml',
+    });
+    const item: ClipboardItemLike = {
+      kind: 'file',
+      type: 'image/svg+xml',
+      getAsFile: () => svg,
+    };
+    const data: ClipboardDataLike = { items: [item] };
+    expect(pastedFiles(data)).toEqual([]);
+  });
 });
 
 describe('custom AI backend hints and level selection', () => {

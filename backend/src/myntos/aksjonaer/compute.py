@@ -16,26 +16,22 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Any
+from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.aksjonaer.codes import (
-    CONTINUITY_ANY_ID_REQUIRED,
-    CONTINUITY_FNR_REQUIRED,
-    OVERDRAGELSE_SUBTYPES,
     EventLineRole,
     EventType,
-    ShareholderKind,
-    validate_country_code,
     validate_event_time,
-    validate_foreign_id,
-    validate_national_id,
-    validate_no_isin,
-    validate_share_class_code,
-    validate_shareholder_orgnr,
 )
 from myntos.aksjonaer.errors import InvalidAksjonaerDataError
 from myntos.aksjonaer.models import ShareClass, ShareEvent, ShareEventLine, Shareholder
+from myntos.aksjonaer.validation import (
+    _dec_detail,
+    _str_detail,
+    _validate_event,
+    _validate_shareholder,
+)
+from myntos.aksjonaer.validation import event_details as event_details
 from myntos.domain.arsoppgjor.findings import Finding, Severity
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import quantize_money as _q2
@@ -129,45 +125,15 @@ def _q6(val: Decimal) -> Decimal:
     return val.quantize(SIX_DEC, rounding=ROUND_HALF_UP)
 
 
-def event_details(event: Any) -> dict[str, Any]:
-    raw = getattr(event, "details", None)
-    return raw if isinstance(raw, dict) else {}
-
-
-def _dec_detail(details: dict[str, Any], *keys: str) -> Decimal | None:
-    for key in keys:
-        val = details.get(key)
-        if val is None or val == "":
-            continue
-        if isinstance(val, Decimal):
-            return val
-        if isinstance(val, bool):
-            continue
-        try:
-            return Decimal(str(val).strip().replace(",", "."))
-        except InvalidOperation:
-            return None
-    return None
-
-
-def _int_detail(details: dict[str, Any], *keys: str) -> int | None:
-    for key in keys:
-        val = details.get(key)
-        if val is None or val == "" or isinstance(val, bool):
-            continue
-        try:
-            return int(val)
-        except (TypeError, ValueError):
-            return None
-    return None
-
-
-def _str_detail(details: dict[str, Any], *keys: str) -> str | None:
-    for key in keys:
-        val = details.get(key)
-        if isinstance(val, str) and val.strip():
-            return val.strip()
-    return None
+def has_opening_balance(sc: ShareClass) -> bool:
+    """Whether ``sc`` carries any non-zero opening capital figure or shareholder opening holding."""
+    return bool(
+        sc.opening_shares
+        or sc.opening_share_capital
+        or sc.opening_paid_in_capital
+        or sc.opening_paid_in_premium
+        or any(oh.shares for oh in sc.opening_holdings)
+    )
 
 
 def _assign_event_timestamps(events: Sequence[ShareEvent]) -> dict[int, str]:
@@ -509,662 +475,6 @@ def _apply_holder_delta(holdings: dict[int, int], event: ShareEvent) -> None:
                 holdings[hid] = current + qty
 
 
-def _validate_shareholder(holder: Shareholder) -> list[Finding]:
-    """Validate one shareholder's identification against Skatteetaten rules."""
-    findings: list[Finding] = []
-    kind = holder.kind
-    if kind == ShareholderKind.PERSON.value:
-        if not holder.national_id:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="aksjonaer_mangler_fodselsnummer",
-                    message=(
-                        f"Aksjonæren «{holder.name}» mangler fødselsnummer eller D-nummer. "
-                        "Skatteetaten krever 11 siffer for norske personlige aksjonærer."
-                    ),
-                )
-            )
-        else:
-            try:
-                validate_national_id(holder.national_id)
-            except InvalidAksjonaerDataError:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="aksjonaer_ugyldig_fodselsnummer",
-                        message=(
-                            f"Aksjonæren «{holder.name}» har et ugyldig fødselsnummer eller "
-                            "D-nummer."
-                        ),
-                    )
-                )
-    elif kind == ShareholderKind.SELSKAP.value:
-        if not holder.orgnr:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="aksjonaer_mangler_orgnr",
-                    message=(
-                        f"Aksjonæren «{holder.name}» mangler organisasjonsnummer. "
-                        "Skatteetaten krever 9 siffer for norske selskaper."
-                    ),
-                )
-            )
-        else:
-            try:
-                validate_shareholder_orgnr(holder.orgnr)
-            except InvalidAksjonaerDataError:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="aksjonaer_ugyldig_orgnr",
-                        message=f"Aksjonæren «{holder.name}» har et ugyldig organisasjonsnummer.",
-                    )
-                )
-    # Foreign shareholder: either valid UTL id, or both name and ISO-2 country code.
-    elif holder.foreign_id:
-        try:
-            validate_foreign_id(holder.foreign_id)
-        except InvalidAksjonaerDataError:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="aksjonaer_ugyldig_utenlandsk_id",
-                    message=(
-                        f"Aksjonæren «{holder.name}» har en ugyldig utenlandsk ID "
-                        "(må være UTL etterfulgt av 9 siffer)."
-                    ),
-                )
-            )
-    else:
-        if not holder.name.strip():
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="aksjonaer_mangler_navn",
-                    message="En utenlandsk aksjonær uten UTL-ID må ha navn og landkode.",
-                )
-            )
-        try:
-            validate_country_code(holder.country_code or "")
-        except InvalidAksjonaerDataError:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="aksjonaer_mangler_landkode",
-                    message=(
-                        f"Utenlandsk aksjonær «{holder.name}» mangler gyldig landkode "
-                        "(to bokstaver, for eksempel SE eller US)."
-                    ),
-                )
-            )
-    return findings
-
-
-def _validate_orgnr_field(
-    val: str | None, *, code: str, label: str, event_date: date, required: bool = False
-) -> list[Finding]:
-    if not val:
-        if required:
-            return [
-                Finding(
-                    severity=Severity.FEIL,
-                    code=code,
-                    message=f"Hendelsen {event_date.isoformat()} mangler {label}.",
-                )
-            ]
-        return []
-    try:
-        validate_shareholder_orgnr(val)
-    except InvalidAksjonaerDataError:
-        return [
-            Finding(
-                severity=Severity.FEIL,
-                code=f"{code}_ugyldig",
-                message=f"Hendelsen {event_date.isoformat()} har ugyldig {label} ({val}).",
-            )
-        ]
-    return []
-
-
-def _validate_class_or_isin(
-    share_class: str | None,
-    isin: str | None,
-    *,
-    code: str,
-    label: str,
-    event_date: date,
-    required: bool,
-) -> list[Finding]:
-    out: list[Finding] = []
-    if share_class:
-        try:
-            validate_share_class_code(share_class)
-        except InvalidAksjonaerDataError:
-            out.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code=f"{code}_ugyldig_klasse",
-                    message=(
-                        f"Hendelsen {event_date.isoformat()} har ugyldig aksjeklassekode "
-                        f"({share_class}) for {label}."
-                    ),
-                )
-            )
-    if isin:
-        try:
-            validate_no_isin(isin)
-        except InvalidAksjonaerDataError:
-            out.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code=f"{code}_ugyldig_isin",
-                    message=(
-                        f"Hendelsen {event_date.isoformat()} har ugyldig ISIN ({isin}) "
-                        f"for {label}. Skatteetaten krever formatet NO etterfulgt av 10 siffer."
-                    ),
-                )
-            )
-    if required and not share_class and not isin:
-        out.append(
-            Finding(
-                severity=Severity.FEIL,
-                code=code,
-                message=(
-                    f"Hendelsen {event_date.isoformat()} mangler aksjeklasse (01 til 13) eller "
-                    f"ISIN for {label}."
-                ),
-            )
-        )
-    return out
-
-
-def _validate_event(event: ShareEvent) -> list[Finding]:
-    """Check one event against Skatteetaten's RF-1086 business rules."""
-    findings: list[Finding] = []
-    etype = EventType(event.event_type)
-    details = event_details(event)
-    cp_orgnr = _str_detail(details, "counterparty_orgnr")
-    cp_isin = _str_detail(details, "counterparty_isin")
-    cp_class = _str_detail(details, "counterparty_share_class")
-    cp_shares = _int_detail(details, "counterparty_shares")
-    cp_par = _dec_detail(details, "counterparty_par_value")
-    parent_orgnr = _str_detail(details, "parent_orgnr")
-    parent_isin = _str_detail(details, "parent_isin")
-    parent_class = _str_detail(details, "parent_share_class")
-    parent_shares = _int_detail(details, "parent_shares")
-    parent_par = _dec_detail(details, "parent_par_value")
-
-    if etype is EventType.OVERDRAGELSE:
-        bought = sum(
-            int(line.shares or 0)
-            for line in event.lines
-            if line.role == EventLineRole.MOTTAKER.value
-        )
-        sold = sum(
-            int(line.shares or 0)
-            for line in event.lines
-            if line.role == EventLineRole.AVGIVER.value
-        )
-        if bought <= 0 or sold <= 0 or bought != sold:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="overdragelse_ubalansert",
-                    message=(
-                        f"Overdragelsen {event.event_date.isoformat()} har {bought} aksjer inn "
-                        f"og {sold} aksjer ut. Kjøpt og solgt antall må være likt."
-                    ),
-                )
-            )
-        sub = event.subtype or "salg"
-        in_code, out_code, _ = OVERDRAGELSE_SUBTYPES.get(sub, ("K", "R", "Overdragelse"))
-        for line in event.lines:
-            code = out_code if line.role == EventLineRole.AVGIVER.value else in_code
-            has_fnr = bool(line.counterparty_national_id)
-            has_org = bool(line.counterparty_orgnr)
-            if has_fnr and has_org:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="kontinuitet_begge_id",
-                        message=(
-                            f"Overdragelsen {event.event_date.isoformat()} har både fødselsnummer "
-                            "og org.nr. på motparten. Fyll bare ut ett av feltene."
-                        ),
-                    )
-                )
-            if code in CONTINUITY_FNR_REQUIRED and not has_fnr:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="kontinuitet_mangler_fnr",
-                        message=(
-                            f"Overdragelsen {event.event_date.isoformat()} ({code}) krever "
-                            "fødselsnummer på avgiver/mottaker."
-                        ),
-                    )
-                )
-            elif code in CONTINUITY_ANY_ID_REQUIRED and not (has_fnr or has_org):
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="kontinuitet_mangler_id",
-                        message=(
-                            f"Overdragelsen {event.event_date.isoformat()} ({code}) krever "
-                            "enten fødselsnummer eller org.nr. på avgiver/mottaker."
-                        ),
-                    )
-                )
-
-    elif etype is EventType.UTBYTTE:
-        total = _q2(event.total_amount or ZERO)
-        line_sum = _q2(sum((line.amount or ZERO for line in event.lines), ZERO))
-        if total <= ZERO:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="utbytte_null",
-                    message=f"Utbyttet {event.event_date.isoformat()} må ha et beløp større enn 0.",
-                )
-            )
-        elif line_sum != total:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="utbytte_sum_ulik",
-                    message=(
-                        f"Utbyttet {event.event_date.isoformat()} har samlet beløp {total} kr, "
-                        f"men summen fordelt på aksjonærene er {line_sum} kr."
-                    ),
-                )
-            )
-        for line in event.lines:
-            if (line.amount or ZERO) > ZERO and int(line.shares or 0) <= 0:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="utbytte_mangler_aksjer",
-                        message=(
-                            f"Utbyttet {event.event_date.isoformat()} har utbetalt beløp uten "
-                            "antall aksjer på aksjonærlinjen. Skatteetaten krever antall aksjer "
-                            "som utbyttet gjelder."
-                        ),
-                    )
-                )
-            has_wt_amt = line.withholding_tax is not None
-            has_wt_rate = line.withholding_tax_rate is not None
-            has_wt_country = bool(line.withholding_tax_country)
-            if any((has_wt_amt, has_wt_rate, has_wt_country)) and not all(
-                (has_wt_amt, has_wt_rate, has_wt_country)
-            ):
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="kildeskatt_ufullstendig",
-                        message=(
-                            f"Utbyttet {event.event_date.isoformat()} mangler kildeskatt i kroner, "
-                            "prosent eller landkode. Enten fylles alle tre ut, eller ingen."
-                        ),
-                    )
-                )
-
-    elif etype in (EventType.STIFTELSE, EventType.NYEMISJON):
-        total_new = int(event.total_shares or 0)
-        alloc = sum(int(line.shares or 0) for line in event.lines)
-        if total_new <= 0 or alloc != total_new:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="emisjon_aksjer_ulik",
-                    message=(
-                        f"Hendelsen {event.event_date.isoformat()} har {total_new} nye aksjer, "
-                        f"men {alloc} fordelt på aksjonærene."
-                    ),
-                )
-            )
-
-    elif etype in (EventType.FUSJON_TILGANG, EventType.FISJON_TILGANG):
-        sub = (event.subtype or ("U" if etype is EventType.FUSJON_TILGANG else "I")).upper()
-        total_new = int(event.total_shares or 0)
-        alloc = sum(int(line.shares or 0) for line in event.lines)
-        if total_new <= 0 or alloc != total_new:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="omorganisering_aksjer_ulik",
-                    message=(
-                        f"Hendelsen {event.event_date.isoformat()} har {total_new} nyutstedte "
-                        f"aksjer, men {alloc} fordelt på aksjonærene."
-                    ),
-                )
-            )
-        findings.extend(
-            _validate_orgnr_field(
-                cp_orgnr,
-                code="omorganisering_mangler_overdragende_orgnr",
-                label="overdragende selskaps org.nr.",
-                event_date=event.event_date,
-                required=sub in ("I", "U"),
-            )
-        )
-        findings.extend(
-            _validate_orgnr_field(
-                parent_orgnr,
-                code="omorganisering_ugyldig_morselskap_orgnr",
-                label="overtakende selskaps org.nr. (konsernfusjon/-fisjon)",
-                event_date=event.event_date,
-                required=False,
-            )
-        )
-        findings.extend(
-            _validate_class_or_isin(
-                cp_class,
-                cp_isin,
-                code="omorganisering_mangler_overdragende_klasse",
-                label="overdragende selskap",
-                event_date=event.event_date,
-                required=bool(cp_orgnr),
-            )
-        )
-        if cp_orgnr and cp_par is None:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="omorganisering_mangler_overdragende_palydende",
-                    message=(
-                        f"Hendelsen {event.event_date.isoformat()} mangler overdragende selskaps "
-                        "pålydende per aksje (påkrevd i post 24 når org.nr. er oppgitt)."
-                    ),
-                )
-            )
-
-    elif etype in (EventType.FUSJON_AVGANG, EventType.FISJON_AVGANG):
-        sub = (event.subtype or ("U" if etype is EventType.FUSJON_AVGANG else "I")).upper()
-        total_del = int(event.total_shares or 0)
-        alloc = sum(int(line.shares or 0) for line in event.lines)
-        if total_del <= 0 or alloc != total_del:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="omorganisering_slettede_aksjer_ulik",
-                    message=(
-                        f"Hendelsen {event.event_date.isoformat()} har {total_del} slettede "
-                        f"aksjer, men {alloc} fordelt på aksjonærene."
-                    ),
-                )
-            )
-        findings.extend(
-            _validate_orgnr_field(
-                cp_orgnr,
-                code="omorganisering_mangler_overtakende_orgnr",
-                label="overtakende selskaps org.nr.",
-                event_date=event.event_date,
-                required=sub in ("I", "U") or bool(parent_orgnr),
-            )
-        )
-        findings.extend(
-            _validate_orgnr_field(
-                parent_orgnr,
-                code="omorganisering_ugyldig_morselskap_orgnr",
-                label="overtakende morselskaps org.nr.",
-                event_date=event.event_date,
-                required=False,
-            )
-        )
-        if parent_orgnr:
-            # Trekantfusjon / trekantfisjon: Skatteetaten forbids filling both subsidiary
-            # and parent vederlagsaksjer fields in Post 12 simultaneously.
-            if any((cp_isin, cp_class, cp_shares is not None, cp_par is not None)):
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="trekant_doble_vederlagsfelt",
-                        message=(
-                            f"Ved trekantfusjon/-fisjon ({event.event_date.isoformat()}) skal "
-                            "aksjeklasse, ISIN, antall og pålydende på vederlagsaksjer bare "
-                            "fylles ut for overtakende morselskap, ikke begge selskaper."
-                        ),
-                    )
-                )
-            findings.extend(
-                _validate_class_or_isin(
-                    parent_class,
-                    parent_isin,
-                    code="trekant_mangler_morselskap_klasse",
-                    label="overtakende morselskap",
-                    event_date=event.event_date,
-                    required=True,
-                )
-            )
-            if parent_par is None:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="trekant_mangler_vederlag_palydende",
-                        message=(
-                            f"Hendelsen {event.event_date.isoformat()} mangler pålydende per "
-                            "vederlagsaksje i overtakende morselskap."
-                        ),
-                    )
-                )
-        elif cp_orgnr:
-            findings.extend(
-                _validate_class_or_isin(
-                    cp_class,
-                    cp_isin,
-                    code="omorganisering_mangler_overtakende_klasse",
-                    label="overtakende selskap",
-                    event_date=event.event_date,
-                    required=True,
-                )
-            )
-            if cp_par is None:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="omorganisering_mangler_vederlag_palydende",
-                        message=(
-                            f"Hendelsen {event.event_date.isoformat()} mangler pålydende per "
-                            "vederlagsaksje i overtakende selskap."
-                        ),
-                    )
-                )
-
-    elif etype is EventType.UTFISJONERING_PALYDENDE:
-        sub = (event.subtype or "IR").strip().upper()
-        amt = _q2(event.total_amount or ZERO)
-        if amt <= ZERO:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="utfisjonering_belop_null",
-                    message=(
-                        f"Utfisjoneringen {event.event_date.isoformat()} må ha en nedsettelse "
-                        "av aksjekapital større enn 0."
-                    ),
-                )
-            )
-        findings.extend(
-            _validate_orgnr_field(
-                cp_orgnr,
-                code="utfisjonering_mangler_overtakende_orgnr",
-                label="overtakende selskaps org.nr.",
-                event_date=event.event_date,
-                required=(sub != "IRO") or bool(parent_orgnr),
-            )
-        )
-        findings.extend(
-            _validate_orgnr_field(
-                parent_orgnr,
-                code="utfisjonering_ugyldig_morselskap_orgnr",
-                label="overtakende morselskaps org.nr.",
-                event_date=event.event_date,
-                required=False,
-            )
-        )
-        if parent_orgnr:
-            if any((cp_isin, cp_class, cp_shares is not None, cp_par is not None)):
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="trekantfisjon_doble_vederlagsfelt",
-                        message=(
-                            f"Ved trekantfisjon ({event.event_date.isoformat()}) kan ISIN, "
-                            "aksjeklasse, vederlagsaksjer og pålydende bare fylles ut for "
-                            "overtakende morselskap."
-                        ),
-                    )
-                )
-            findings.extend(
-                _validate_class_or_isin(
-                    parent_class,
-                    parent_isin,
-                    code="trekantfisjon_mangler_morselskap_klasse",
-                    label="overtakende morselskap",
-                    event_date=event.event_date,
-                    required=True,
-                )
-            )
-            if parent_shares and parent_shares > 0 and parent_par is None:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="trekantfisjon_mangler_vederlag_palydende",
-                        message=(
-                            f"Hendelsen {event.event_date.isoformat()} har vederlagsaksjer i "
-                            "morselskapet uten pålydende per vederlagsaksje."
-                        ),
-                    )
-                )
-        elif cp_orgnr:
-            findings.extend(
-                _validate_class_or_isin(
-                    cp_class,
-                    cp_isin,
-                    code="utfisjonering_mangler_overtakende_klasse",
-                    label="overtakende selskap",
-                    event_date=event.event_date,
-                    required=True,
-                )
-            )
-            if cp_shares and cp_shares > 0 and cp_par is None:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="utfisjonering_mangler_vederlag_palydende",
-                        message=(
-                            f"Hendelsen {event.event_date.isoformat()} har vederlagsaksjer uten "
-                            "pålydende per vederlagsaksje."
-                        ),
-                    )
-                )
-        if event.lines:
-            line_sum = _q2(sum((line.amount or ZERO for line in event.lines), ZERO))
-            if line_sum != amt:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="utfisjonering_sum_ulik",
-                        message=(
-                            f"Utfisjoneringen {event.event_date.isoformat()} har nedsettelse "
-                            f"{amt} kr, men summen på aksjonærlinjene er {line_sum} kr."
-                        ),
-                    )
-                )
-            p30_org = parent_orgnr or cp_orgnr
-            if not p30_org:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="utfisjonering_post30_mangler_orgnr",
-                        message=(
-                            f"Post 30 på aksjonærnivå ({event.event_date.isoformat()}) krever "
-                            "overtakende selskaps (eller morselskaps) org.nr."
-                        ),
-                    )
-                )
-
-    elif etype is EventType.KAPITALFORHOYELSE_PALYDENDE:
-        sub = (event.subtype or "6").strip()
-        if sub in ("8", "9", "11"):
-            findings.extend(
-                _validate_orgnr_field(
-                    cp_orgnr,
-                    code="palydende_okning_mangler_overdragende_orgnr",
-                    label="overdragende selskaps org.nr.",
-                    event_date=event.event_date,
-                    required=True,
-                )
-            )
-            findings.extend(
-                _validate_class_or_isin(
-                    cp_class,
-                    cp_isin,
-                    code="palydende_okning_mangler_overdragende_klasse",
-                    label="overdragende selskap",
-                    event_date=event.event_date,
-                    required=True,
-                )
-            )
-
-    elif etype is EventType.KLASSEENDRING:
-        sub = (event.subtype or "SD_INN").strip().upper()
-        findings.extend(
-            _validate_class_or_isin(
-                cp_class,
-                cp_isin,
-                code="klasseendring_mangler_klasse_eller_isin",
-                label="sammenslåing/deling eller korrigering av aksjeklasse",
-                event_date=event.event_date,
-                required=True,
-            )
-        )
-        if sub in ("SD_INN", "SD_UT"):
-            total_qty = int(event.total_shares or 0)
-            alloc = sum(int(line.shares or 0) for line in event.lines)
-            if total_qty <= 0 or alloc != total_qty:
-                findings.append(
-                    Finding(
-                        severity=Severity.FEIL,
-                        code="klasseendring_aksjer_ulik",
-                        message=(
-                            f"Aksjeklasseendringen {event.event_date.isoformat()} har {total_qty} "
-                            f"aksjer, men {alloc} fordelt på aksjonærene."
-                        ),
-                    )
-                )
-
-    elif etype is EventType.TILBAKEBETALING_KAPITAL:
-        total = _q2(event.total_amount or ZERO)
-        line_sum = _q2(sum((line.amount or ZERO for line in event.lines), ZERO))
-        if total <= ZERO:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="tilbakebetaling_null",
-                    message=(
-                        f"Tilbakebetalingen av innbetalt kapital {event.event_date.isoformat()} "
-                        "må ha et beløp større enn 0."
-                    ),
-                )
-            )
-        elif line_sum != total:
-            findings.append(
-                Finding(
-                    severity=Severity.FEIL,
-                    code="tilbakebetaling_sum_ulik",
-                    message=(
-                        f"Tilbakebetalingen {event.event_date.isoformat()} har samlet beløp "
-                        f"{total} kr, men summen på aksjonærene er {line_sum} kr."
-                    ),
-                )
-            )
-
-    return findings
-
-
 def compute_year(
     *,
     company: Company,
@@ -1233,6 +543,14 @@ def compute_year(
     year_start = date(year, 1, 1)
     year_end = date(year, 12, 31)
 
+    zero_state = ClassSnapshot(
+        shares=0,
+        par_value=ZERO_PAR,
+        share_capital=ZERO,
+        paid_in_capital=ZERO,
+        paid_in_premium=ZERO,
+    )
+
     for sc in share_classes:
         base_state = ClassSnapshot(
             shares=int(sc.opening_shares),
@@ -1245,13 +563,63 @@ def compute_year(
         base_holdings: dict[int, int] = {
             oh.shareholder_id: int(oh.shares) for oh in sc.opening_holdings if oh.shares
         }
-
         ordered_events = sorted(sc.events, key=lambda e: (e.event_date, e.id))
-        # Events strictly after opening_year (when set) and before year_start advance opening.
-        after_opening_date = date(sc.opening_year, 12, 31) if sc.opening_year is not None else None
+        has_opening = has_opening_balance(sc)
 
-        opening_state = base_state
-        opening_holdings = dict(base_holdings)
+        # Decide whether the stored opening snapshot (31.12 of ``opening_year``,
+        # i.e. 01.01 of ``opening_year + 1``) anchors ``year``:
+        # - ``opening_year is None``: opening figures precede all events.
+        # - ``not has_opening``: an all-zero opening snapshot anchors nothing,
+        #   so a stale ``opening_year`` must never hide earlier events.
+        # - ``year > opening_year``: normal forward calculation from the
+        #   31.12.{opening_year} snapshot (skipping events <= 31.12.{opening_year}
+        #   so they are not double-counted) — except when no shareholder opening
+        #   holdings were ever entered and the class has a ``stiftelse`` event on
+        #   or before 31.12.{opening_year} (e.g. class auto-created from Brreg
+        #   for a later year, then recorded from founding instead).
+        # - ``year < opening_year``: the 31.12.{opening_year} snapshot lies in
+        #   the future relative to ``year``; compute from zero using events.
+        # - ``year == opening_year``: replay from zero when earlier events or a
+        #   ``stiftelse`` in ``year`` exist; otherwise keep the opening figures
+        #   and still include events dated in ``year`` so nothing saved is hidden.
+        if sc.opening_year is None:
+            opening_state = base_state
+            opening_holdings = dict(base_holdings)
+            after_opening_date: date | None = None
+        elif not has_opening:
+            opening_state = zero_state
+            opening_holdings = {}
+            after_opening_date = None
+        elif year > sc.opening_year:
+            opening_cutoff = date(sc.opening_year, 12, 31)
+            has_stiftelse_up_to_opening = any(
+                ev.event_type == EventType.STIFTELSE.value and ev.event_date <= opening_cutoff
+                for ev in ordered_events
+            )
+            if not base_holdings and has_stiftelse_up_to_opening:
+                opening_state = zero_state
+                opening_holdings = {}
+                after_opening_date = None
+            else:
+                opening_state = base_state
+                opening_holdings = dict(base_holdings)
+                after_opening_date = opening_cutoff
+        else:
+            has_events_before_year = any(ev.event_date < year_start for ev in ordered_events)
+            has_stiftelse_in_year = any(
+                year_start <= ev.event_date <= year_end
+                and ev.event_type == EventType.STIFTELSE.value
+                for ev in ordered_events
+            )
+            if year < sc.opening_year or has_events_before_year or has_stiftelse_in_year:
+                opening_state = zero_state
+                opening_holdings = {}
+                after_opening_date = None
+            else:
+                opening_state = base_state
+                opening_holdings = dict(base_holdings)
+                after_opening_date = date(year - 1, 12, 31)
+
         for ev in ordered_events:
             if after_opening_date is not None and ev.event_date <= after_opening_date:
                 continue
@@ -1381,14 +749,22 @@ def compute_year(
             )
 
         if not holder_states:
+            if shareholders:
+                no_holders_msg = (
+                    f"Ingen aksjonærer har aksjer i aksjeklasse {sc.code} ({sc.name}) i {year}. "
+                    "Registrer stiftelse under «Hendelser i året» eller fyll inn inngående "
+                    "aksjer på aksjonærene før innsending."
+                )
+            else:
+                no_holders_msg = (
+                    f"Aksjeklasse {sc.code} ({sc.name}) har ingen aksjonærer i {year}. "
+                    "Legg til minst en aksjonær under «Aksjeeierbok» før innsending."
+                )
             class_findings.append(
                 Finding(
                     severity=Severity.FEIL,
                     code="ingen_aksjonaerer",
-                    message=(
-                        f"Aksjeklasse {sc.code} ({sc.name}) har ingen aksjonærer i {year}. "
-                        "Skatteetaten krever minst ett underskjema ved innsending."
-                    ),
+                    message=no_holders_msg,
                 )
             )
 

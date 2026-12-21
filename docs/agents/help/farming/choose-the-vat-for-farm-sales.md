@@ -28,7 +28,7 @@ something else.
 
 ## Steps
 
-1. Open «Betaling» (`https://myntos.no/kontantstrom/`) and choose the type
+1. Open «Bokfør» (`https://myntos.no/kontantstrom/`) and choose the type
    under «Hva gjaldt det?». «Mva-kode» fills in with the type's code.
 2. Compare it with the table below and with the bilag. Change «Mva-kode» only
    if the bilag says otherwise.

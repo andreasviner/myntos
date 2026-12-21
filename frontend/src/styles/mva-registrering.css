@@ -315,13 +315,23 @@
 .mva-reg-page .preview-summary-highlight dd {
   color: var(--accent);
 }
+.mva-reg-page .preview-lines-wrap {
+  margin: 0 0 1rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.mva-reg-page .preview-lines-wrap select {
+  min-width: 11.5rem;
+}
 .mva-reg-page .preview-findings {
   margin: 0.75rem 0 0;
   padding-left: 1.25rem;
   font-size: 0.88rem;
 }
 .mva-reg-page .preview-findings li[data-severity='blokkerende'] {
-  color: var(--error);
+  color: var(--danger);
   font-weight: 600;
 }
 .mva-reg-page .data .inline-pill {

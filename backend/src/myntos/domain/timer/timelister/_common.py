@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.lonn.models import Employee
 from myntos.domain.timer import service as timer_service
+from myntos.domain.timer.duration import seconds_to_hours_2dp
 from myntos.domain.timer.errors import InvalidTimerDataError
 from myntos.domain.timer.models import TimeEntry, TimeEntryKind, TimesheetPeriod
 
@@ -21,7 +22,6 @@ ZERO = Decimal("0.00")
 _TWO_DECIMALS = Decimal("0.01")
 _DEFAULT_WEEKLY_HOURS = Decimal("37.50")
 _WORKDAYS_PER_WEEK = Decimal("5")
-_SECONDS_PER_HOUR = Decimal("3600")
 _WEEKS_PER_YEAR = Decimal("52")
 _MONTHS_PER_YEAR = Decimal("12")
 _OVERTIME_50_MULT = Decimal("1.50")
@@ -59,6 +59,12 @@ class TimesheetHoursBreakdown:
     evening_weekend_hours: Decimal
     avspasering_hours: Decimal
     entry_count: int
+    total_worked_duration_seconds: int = 0
+    normal_duration_seconds: int = 0
+    overtime_50_duration_seconds: int = 0
+    overtime_100_duration_seconds: int = 0
+    evening_weekend_duration_seconds: int = 0
+    avspasering_duration_seconds: int = 0
 
 
 @dataclass(frozen=True)
@@ -87,6 +93,7 @@ class WeeklyDaySummary:
     total_worked_hours: Decimal
     flex_delta_hours: Decimal
     entries: tuple[TimeEntry, ...]
+    total_worked_duration_seconds: int = 0
 
 
 @dataclass(frozen=True)
@@ -113,6 +120,7 @@ class WeeklyTimesheetView:
     flexitime_balance_hours: Decimal
     period: TimesheetPeriodOverview | None
     days: tuple[WeeklyDaySummary, ...]
+    total_worked_duration_seconds: int = 0
 
 
 @dataclass(frozen=True)
@@ -185,30 +193,56 @@ def _day_flex_delta(
     return ZERO
 
 
+def _day_flex_delta_seconds(
+    *,
+    normal_seconds: int,
+    avspasering_seconds: int,
+    expected_seconds: int,
+) -> int:
+    """Exact integer-second equivalent of :func:`_day_flex_delta`."""
+    if normal_seconds > 0:
+        base_delta = normal_seconds - expected_seconds
+        if avspasering_seconds > 0:
+            if base_delta < 0:
+                return min(base_delta, -avspasering_seconds)
+            return base_delta - avspasering_seconds
+        return base_delta
+    if avspasering_seconds > 0:
+        return -avspasering_seconds
+    return 0
+
+
 def _summarize_entries(entries: Sequence[TimeEntry]) -> TimesheetHoursBreakdown:
-    normal = ZERO
-    ot50 = ZERO
-    ot100 = ZERO
-    kveld = ZERO
-    avsp = ZERO
+    normal_s = 0
+    ot50_s = 0
+    ot100_s = 0
+    kveld_s = 0
+    avsp_s = 0
     for entry in entries:
+        secs = entry.duration_seconds
         if entry.entry_kind == TimeEntryKind.NORMAL.value:
-            normal += entry.hours
+            normal_s += secs
         elif entry.entry_kind == TimeEntryKind.OVERTID_50.value:
-            ot50 += entry.hours
+            ot50_s += secs
         elif entry.entry_kind == TimeEntryKind.OVERTID_100.value:
-            ot100 += entry.hours
+            ot100_s += secs
         elif entry.entry_kind == TimeEntryKind.KVELD_HELG.value:
-            kveld += entry.hours
+            kveld_s += secs
         elif entry.entry_kind == TimeEntryKind.AVSPASERING.value:
-            avsp += entry.hours
-    worked = normal + ot50 + ot100 + kveld
+            avsp_s += secs
+    worked_s = normal_s + ot50_s + ot100_s + kveld_s
     return TimesheetHoursBreakdown(
-        total_worked_hours=_q2(worked),
-        normal_hours=_q2(normal),
-        overtime_50_hours=_q2(ot50),
-        overtime_100_hours=_q2(ot100),
-        evening_weekend_hours=_q2(kveld),
-        avspasering_hours=_q2(avsp),
+        total_worked_hours=seconds_to_hours_2dp(worked_s),
+        normal_hours=seconds_to_hours_2dp(normal_s),
+        overtime_50_hours=seconds_to_hours_2dp(ot50_s),
+        overtime_100_hours=seconds_to_hours_2dp(ot100_s),
+        evening_weekend_hours=seconds_to_hours_2dp(kveld_s),
+        avspasering_hours=seconds_to_hours_2dp(avsp_s),
         entry_count=len(entries),
+        total_worked_duration_seconds=worked_s,
+        normal_duration_seconds=normal_s,
+        overtime_50_duration_seconds=ot50_s,
+        overtime_100_duration_seconds=ot100_s,
+        evening_weekend_duration_seconds=kveld_s,
+        avspasering_duration_seconds=avsp_s,
     )

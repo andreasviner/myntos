@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -58,6 +59,7 @@ def _to_payslip_variable_lines(
             rate=vl.rate,
             amount=vl.amount,
             is_net_deduction=vl.is_net_deduction,
+            taxable=vl.taxable,
         )
         for vl in line.variable_lines
     )
@@ -237,6 +239,62 @@ async def post_payroll_run(
     travel_voucher_lines = await _build_travel_voucher_lines(
         db, company=company, claims=linked_claims, payday=run.payday
     )
+    snapshotted_travel_total = sum(
+        (ln.travel_tax_free + ln.travel_taxable for ln in run.lines), ZERO
+    )
+    live_travel_total = sum((vl.debit - vl.credit for vl in travel_voucher_lines), ZERO)
+    if quantize_money(live_travel_total) != quantize_money(snapshotted_travel_total):
+        raise PayrollRunConflictError(
+            "en tilknyttet reiseregning har blitt endret etter at lønnsutkastet ble opprettet. "
+            "Oppdater utkastet før bokføring."
+        )
+
+    # Lock linked EmployeeDeduction rows BEFORE posting the voucher and guard against
+    # stale drafts over-deducting beyond total_debt_amount or posting inactive deductions.
+    ded_ids = sorted(
+        {
+            dl.deduction_id
+            for ln in run.lines
+            for dl in ln.deduction_lines
+            if dl.deduction_id is not None and dl.amount > ZERO
+        }
+    )
+    ded_by_id: dict[int, EmployeeDeduction] = {}
+    if ded_ids:
+        ded_rows = list(
+            await db.scalars(
+                select(EmployeeDeduction)
+                .where(
+                    EmployeeDeduction.company_id == company.id,
+                    EmployeeDeduction.id.in_(ded_ids),
+                )
+                .order_by(EmployeeDeduction.id.asc())
+                .with_for_update()
+            )
+        )
+        ded_by_id = {d.id: d for d in ded_rows}
+        planned_by_ded: dict[int, Decimal] = {}
+        for ln in run.lines:
+            for dl in ln.deduction_lines:
+                if dl.deduction_id is None or dl.amount <= ZERO:
+                    continue
+                planned_by_ded[dl.deduction_id] = (
+                    planned_by_ded.get(dl.deduction_id, ZERO) + dl.amount
+                )
+        for ded_id, planned_amt in planned_by_ded.items():
+            ded_obj = ded_by_id.get(ded_id)
+            if ded_obj is None:
+                continue
+            if not ded_obj.active or (
+                ded_obj.total_debt_amount is not None
+                and quantize_money(ded_obj.deducted_so_far + planned_amt)
+                > ded_obj.total_debt_amount
+            ):
+                raise PayrollRunConflictError(
+                    "utleggstrekk eller fast trekk for en ansatt har endret seg siden utkastet "
+                    "ble opprettet. Oppdater utkastet før bokføring."
+                )
+
     plan = _build_voucher_plan(
         period=run.period,
         lines=computed_for_voucher,
@@ -309,28 +367,8 @@ async def post_payroll_run(
     for claim in linked_claims:
         claim.status = ClaimStatus.UTBETALT.value
 
-    # Track cumulative deducted amount on active EmployeeDeduction rows (and auto-close paid debts).
-    ded_ids = sorted(
-        {
-            dl.deduction_id
-            for ln in run.lines
-            for dl in ln.deduction_lines
-            if dl.deduction_id is not None and dl.amount > ZERO
-        }
-    )
-    if ded_ids:
-        ded_rows = list(
-            await db.scalars(
-                select(EmployeeDeduction)
-                .where(
-                    EmployeeDeduction.company_id == company.id,
-                    EmployeeDeduction.id.in_(ded_ids),
-                )
-                .order_by(EmployeeDeduction.id.asc())
-                .with_for_update()
-            )
-        )
-        ded_by_id = {d.id: d for d in ded_rows}
+    # Track cumulative deducted amount on locked EmployeeDeduction rows (and auto-close paid debts).
+    if ded_by_id:
         for ln in run.lines:
             for dl in ln.deduction_lines:
                 if dl.deduction_id is None or dl.amount <= ZERO:
@@ -348,8 +386,8 @@ async def post_payroll_run(
 
     await db.flush()
 
-    # Generate and archive payslip PDFs per employee (including YTD figures including this run).
-    ytd_after, _ = await _ytd_totals_for_year(db, company, run.year)
+    # Generate and archive payslip PDFs per employee (YTD through this run's month).
+    ytd_after, _ = await _ytd_totals_for_year(db, company, run.year, max_month=run.month)
     address = _company_address(company)
     for ln in run.lines:
         emp_ytd = ytd_after.get(ln.employee_id, {})
@@ -561,8 +599,8 @@ async def get_payslip_pdf(
                 line.id,
             )
 
-    # Fallback: regenerate deterministically without ever printing fnr.
-    ytd_map, _ = await _ytd_totals_for_year(db, company, run.year)
+    # Fallback: regenerate deterministically with YTD through run.month (never prints fnr).
+    ytd_map, _ = await _ytd_totals_for_year(db, company, run.year, max_month=run.month)
     emp_ytd = ytd_map.get(line.employee_id, {})
     voucher_no: str | None = None
     if run.transaction_pk is not None:

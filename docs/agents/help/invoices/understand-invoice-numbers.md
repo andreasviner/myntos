@@ -50,7 +50,7 @@ leaves no gap.
 
 1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
 2. Click the tab «Innstillinger» at the top of the page.
-3. In the card «Fakturanummerering», choose «Nummerformat»:
+3. Under «Vanlige fakturaer», expand «Fakturanummerering» (`/faktura/#nummerserie`) and choose «Nummerformat»:
    - **«Årstall og løpenummer»** (default `2026-0001`): resets each calendar
      year with the four-digit year first while keeping every number globally
      unique across years.

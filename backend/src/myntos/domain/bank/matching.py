@@ -23,9 +23,10 @@ interface can say *why* rather than show a number nobody can check.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from myntos.core.i18n import is_english
 from myntos.domain.ledger.cashflow import CashFlowDirection
@@ -77,6 +78,89 @@ _NOISE = frozenset(
     }
 )
 _WORD = re.compile(r"[0-9a-zæøå]+")
+_COMPACT_STRIP_RE = re.compile(r"[^0-9a-zæøå]+")
+_FOREIGN_IN_BANK_TEXT_RE = re.compile(
+    r"\b(EUR|USD|GBP|SEK|DKK|CHF|CAD|AUD|PLN|JPY)\s+"
+    r"(\d{1,3}(?:[\s\u00a0.]\d{3})+,\d{2}|\d{1,3}(?:,\d{3})+\.\d{2}|\d+[.,]\d{2})\b",
+    re.IGNORECASE,
+)
+_FX_CARD_MIN_RATIO = Decimal("0.93")
+_FX_CARD_MAX_RATIO = Decimal("1.12")
+_MIN_COMPACT_WORD_LEN = 4
+
+
+def _compact_alnum(text: str | None) -> str:
+    if not text:
+        return ""
+    return _COMPACT_STRIP_RE.sub("", text.casefold())
+
+
+def _words_match_bank(
+    candidate_words: set[str],
+    bank_words: set[str],
+    compact_bank: str,
+) -> bool:
+    """True when candidate words match bank words or appear inside concatenated card names.
+
+    Norwegian card feeds routinely concatenate merchant domains without spaces
+    (for example ``ALIEXPRESSCOM`` instead of ``AliExpress`` or ``BAMBULAB``
+    instead of ``Bambu Lab``). Matching tokens of length >= 4 against the
+    punctuation-stripped bank string catches those without causing false hits
+    on short acronyms.
+    """
+    if not candidate_words:
+        return False
+    if candidate_words & bank_words:
+        return True
+    if not compact_bank:
+        return False
+    return any(
+        len(tok) >= _MIN_COMPACT_WORD_LEN and not tok.isdigit() and tok in compact_bank
+        for tok in candidate_words
+    )
+
+
+def _parse_decimal_amount(raw: str) -> Decimal | None:
+    cleaned = raw.strip().replace("\u00a0", "").replace(" ", "")
+    if "," in cleaned and "." in cleaned:
+        if cleaned.rfind(",") > cleaned.rfind("."):
+            cleaned = cleaned.replace(".", "").replace(",", ".")
+        else:
+            cleaned = cleaned.replace(",", "")
+    elif "," in cleaned:
+        cleaned = cleaned.replace(",", ".")
+    try:
+        parsed = Decimal(cleaned)
+    except InvalidOperation:
+        return None
+    return parsed.quantize(Decimal("0.01")) if parsed.is_finite() and parsed > 0 else None
+
+
+def extract_foreign_amounts(text: str | None) -> list[tuple[str, Decimal]]:
+    """Extract ``(CURRENCY, amount)`` pairs printed in card remittances (e.g. ``EUR 158.78``)."""
+    if not text:
+        return []
+    found: list[tuple[str, Decimal]] = []
+    for match in _FOREIGN_IN_BANK_TEXT_RE.finditer(text):
+        amount = _parse_decimal_amount(match.group(2))
+        if amount is not None:
+            found.append((match.group(1).upper(), amount))
+    return found
+
+
+def _foreign_amount_matches(
+    bank_foreigns: Sequence[tuple[str, Decimal]],
+    *,
+    amount: Decimal,
+    currency: str | None = None,
+) -> tuple[str, Decimal] | None:
+    target_ccy = currency.upper() if currency else None
+    for ccy, bank_amt in bank_foreigns:
+        if target_ccy is not None and ccy != target_ccy:
+            continue
+        if abs(bank_amt - amount) <= Decimal("0.02"):
+            return (ccy, bank_amt)
+    return None
 
 
 @dataclass(frozen=True)
@@ -175,7 +259,8 @@ def score(
 
     entered = words(candidate.description) | words(candidate.party_name)
     bank_name = words(line.counterparty_name)
-    if bank_name and bank_name & entered:
+    compact_bank_name = _compact_alnum(line.counterparty_name)
+    if bank_name and _words_match_bank(entered, bank_name, compact_bank_name):
         points += 30
         reasons.append(
             "Bank counterparty name matches the voucher"
@@ -187,7 +272,10 @@ def score(
         # payer's message is where a customer names the invoice. Weaker than a
         # name the bank put in the counterparty field, because both are prose.
         said = words(line.remittance) | words(line.additional_info)
-        if said & entered:
+        compact_said = _compact_alnum(
+            " ".join(part for part in (line.remittance, line.additional_info) if part)
+        )
+        if _words_match_bank(entered, said, compact_said):
             points += 15
             reasons.append(
                 "Bank text matches the voucher description"
@@ -334,7 +422,12 @@ def score_supplier_invoice(
     bank_words = (
         words(line.counterparty_name) | words(line.remittance) | words(line.additional_info)
     )
-    name_matched = bool(supplier_words and (supplier_words & bank_words))
+    compact_bank = _compact_alnum(
+        " ".join(
+            part for part in (line.counterparty_name, line.remittance, line.additional_info) if part
+        )
+    )
+    name_matched = _words_match_bank(supplier_words, bank_words, compact_bank)
     if name_matched:
         points += 30
         reasons.append(
@@ -467,6 +560,26 @@ def score_incoming_ehf(
     if exact_amount:
         points += 40
         reasons.append("Same amount as the received EHF" if en else "Samme beløp som mottatt EHF")
+    else:
+        bank_foreigns = extract_foreign_amounts(bank_text)
+        fx_hit = (
+            _foreign_amount_matches(
+                bank_foreigns,
+                amount=abs(candidate.gross_amount),
+                currency=candidate.currency,
+            )
+            if not is_nok and bank_foreigns
+            else None
+        )
+        if fx_hit is not None:
+            exact_amount = True
+            ccy, amt = fx_hit
+            points += 45
+            reasons.append(
+                f"Same foreign currency amount ({ccy} {amt}) as in the bank text"
+                if en
+                else f"Samme valutabeløp ({ccy} {amt}) som i bankteksten"
+            )
 
     inv_no = candidate.invoice_number.strip().lower()
     inv_no_matched = bool(len(inv_no) >= 3 and inv_no in bank_text_lower)
@@ -482,7 +595,12 @@ def score_incoming_ehf(
     bank_words = (
         words(line.counterparty_name) | words(line.remittance) | words(line.additional_info)
     )
-    name_matched = bool(seller_words and (seller_words & bank_words))
+    compact_bank = _compact_alnum(
+        " ".join(
+            part for part in (line.counterparty_name, line.remittance, line.additional_info) if part
+        )
+    )
+    name_matched = _words_match_bank(seller_words, bank_words, compact_bank)
     if name_matched:
         points += 30
         reasons.append(
@@ -556,6 +674,11 @@ class IncomingMailCandidate:
     hint_invoice_number: str | None
     hint_kid: str | None
     hint_is_credit_note: bool
+    hint_currency: str | None = None
+    hint_foreign_amount: Decimal | None = None
+    hint_type_code: str | None = None
+    hint_tax_code: str | None = None
+    hint_description: str | None = None
 
     @property
     def received_on(self) -> date:
@@ -599,11 +722,52 @@ def score_incoming_mail(
         cand_kid and ((line_kid and line_kid == cand_kid) or _text_has_kid(bank_text, cand_kid))
     )
 
+    bank_foreigns = extract_foreign_amounts(bank_text)
+    cand_ccy = (candidate.hint_currency or "").strip().upper() or None
+    fx_exact_hit: tuple[str, Decimal] | None = None
+    if bank_foreigns:
+        if candidate.hint_foreign_amount is not None:
+            fx_exact_hit = _foreign_amount_matches(
+                bank_foreigns,
+                amount=abs(candidate.hint_foreign_amount),
+                currency=cand_ccy if cand_ccy and cand_ccy != "NOK" else None,
+            )
+        elif candidate.hint_gross_amount is not None and cand_ccy and cand_ccy != "NOK":
+            fx_exact_hit = _foreign_amount_matches(
+                bank_foreigns,
+                amount=abs(candidate.hint_gross_amount),
+                currency=cand_ccy,
+            )
+
+    exact_nok_amount = (
+        candidate.hint_gross_amount is not None
+        and candidate.hint_gross_amount == line.amount
+        and (cand_ccy is None or cand_ccy == "NOK")
+    )
+    # Foreign-currency receipts analyzed via Norges Bank mid-rate store an
+    # estimated NOK gross_amount that naturally differs from the actual card
+    # debit by ~1.5-5 % FX spread/fees. Allow those through when the bank text
+    # itself prints a foreign currency (e.g. "EUR 158.78 ... Kurs: 10.7079").
+    fx_estimated_nok_hit = False
+    if (
+        not exact_nok_amount
+        and fx_exact_hit is None
+        and bank_foreigns
+        and candidate.hint_gross_amount is not None
+        and candidate.hint_gross_amount > 0
+    ):
+        ratio = line.amount / candidate.hint_gross_amount
+        if _FX_CARD_MIN_RATIO <= ratio <= _FX_CARD_MAX_RATIO:
+            fx_estimated_nok_hit = True
+
     # When a deterministic NOK total was extracted and disagrees with the bank
-    # line (without a matching KID), refuse rather than suggesting the wrong bill.
+    # line (without a matching KID or foreign-currency conversion), refuse
+    # rather than suggesting the wrong bill.
     if (
         candidate.hint_gross_amount is not None
-        and candidate.hint_gross_amount != line.amount
+        and not exact_nok_amount
+        and fx_exact_hit is None
+        and not fx_estimated_nok_hit
         and not kid_matched
     ):
         return None
@@ -619,13 +783,26 @@ def score_incoming_mail(
             else "KID-en stemmer med dokumentet i Mottatt"
         )
 
-    exact_amount = (
-        candidate.hint_gross_amount is not None and candidate.hint_gross_amount == line.amount
-    )
-    if exact_amount:
+    exact_amount = exact_nok_amount or fx_exact_hit is not None
+    if exact_nok_amount:
         points += 45
         reasons.append(
             "Same amount as read from the document" if en else "Samme beløp som lest fra dokumentet"
+        )
+    elif fx_exact_hit is not None:
+        ccy, amt = fx_exact_hit
+        points += 55
+        reasons.append(
+            f"Same foreign currency amount ({ccy} {amt}) as in the bank text"
+            if en
+            else f"Samme valutabeløp ({ccy} {amt}) som i bankteksten"
+        )
+    elif fx_estimated_nok_hit:
+        points += 35
+        reasons.append(
+            "Amount matches the bank's currency conversion"
+            if en
+            else "Beløpet stemmer med valutakursen fra banken"
         )
 
     inv_no = (candidate.hint_invoice_number or "").strip().lower()
@@ -641,17 +818,22 @@ def score_incoming_mail(
     bank_words = (
         words(line.counterparty_name) | words(line.remittance) | words(line.additional_info)
     )
+    compact_bank = _compact_alnum(
+        " ".join(
+            part for part in (line.counterparty_name, line.remittance, line.additional_info) if part
+        )
+    )
     vendor_words = words(candidate.hint_vendor) | words(candidate.sender_name)
     meta_words = words(candidate.subject) | words(candidate.filename)
 
     name_matched = False
-    if vendor_words and (vendor_words & bank_words):
+    if _words_match_bank(vendor_words, bank_words, compact_bank):
         name_matched = True
         points += 30
         reasons.append(
             "Name matches the received document" if en else "Navnet stemmer med mottatt bilag"
         )
-    elif meta_words and (meta_words & bank_words):
+    elif _words_match_bank(meta_words, bank_words, compact_bank):
         name_matched = True
         points += 20
         reasons.append(
@@ -664,6 +846,7 @@ def score_incoming_mail(
     eligible = (
         kid_matched
         or (exact_amount and (name_matched or inv_no_matched or days <= 45))
+        or (fx_estimated_nok_hit and (name_matched or inv_no_matched or days <= 14))
         or (inv_no_matched and days <= 45)
         or (name_matched and days <= 30)
     )

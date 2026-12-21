@@ -43,7 +43,6 @@ VALID_AGA_RULES: tuple[str, ...] = ("generelleNaeringer", "landbruk")
 
 # Skatteetaten's unified payment account for forskuddstrekk and AGA from 2026.
 SKATTEETATEN_PAYMENT_ACCOUNT = "76940524802"
-SKATTEETATEN_PAYMENT_ACCOUNT_DISPLAY = "7694 05 24802"
 
 # Annual tax-advantage cap (fribeløp) for zone 1a under generelleNaeringer.
 ZONE_1A_FRIBELOP_KR = Decimal("850000.00")
@@ -91,16 +90,6 @@ _RATES_BY_YEAR: dict[int, dict[str, dict[str, Decimal]]] = {
 }
 
 SUPPORTED_AGA_YEARS: tuple[int, ...] = tuple(sorted(_RATES_BY_YEAR))
-
-AGA_ZONE_LABELS: dict[str, str] = {
-    "1": "Sone 1 (14,1 %)",
-    "1a": "Sone 1a (10,6 % opp til fribeløp, deretter 14,1 %)",
-    "2": "Sone 2 (10,6 %)",
-    "3": "Sone 3 (6,4 %)",
-    "4": "Sone 4 (5,1 %)",
-    "4a": "Sone 4a (7,9 % / 5,1 % landbruk)",
-    "5": "Sone 5 (0,0 % - tiltakssonen)",
-}
 
 
 @dataclass(frozen=True)

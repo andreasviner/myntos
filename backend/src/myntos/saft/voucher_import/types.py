@@ -28,9 +28,13 @@ _RECORD_ID_LENGTH = 18
 #: Tripletex's own codes for a standard code used with a spesifikasjon.
 _SPESIFIKASJON_PREFIXES: tuple[tuple[str, Spesifikasjon], ...] = (
     ("UTTAK-", Spesifikasjon.UTTAK),
+    ("UTTAK_", Spesifikasjon.UTTAK),
     ("TAP-", Spesifikasjon.TAP_PAA_KRAV),
+    ("TAP_", Spesifikasjon.TAP_PAA_KRAV),
     ("JUST-", Spesifikasjon.JUSTERING),
+    ("JUST_", Spesifikasjon.JUSTERING),
     ("TILB-", Spesifikasjon.TILBAKEFOERING),
+    ("TILB_", Spesifikasjon.TILBAKEFOERING),
 )
 
 #: Standard codes that never reach a melding. On a line with no VAT they are
@@ -140,6 +144,8 @@ class VoucherImport:
     parties_to_add: list[PartyToAdd]
     findings: list[Finding]
     dimensions_to_add: list[DimensionToAdd] = field(default_factory=list)
+    #: Number of voucher lines referencing each raw source ``AccountID`` in this file.
+    source_line_counts: dict[str, int] = field(default_factory=dict)
 
     @property
     def postable(self) -> bool:

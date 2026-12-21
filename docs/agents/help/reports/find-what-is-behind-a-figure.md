@@ -41,7 +41,7 @@ them and have no accounts of their own.
 
 - An amount shown as 0 in a year has no link: there is nothing behind it.
 - A voucher cannot be changed or deleted. A mistake is corrected where the
-  voucher was made: a payment under «Betaling», a manual voucher under «Manuelt
+  voucher was made: a payment under «Bokfør», a manual voucher under «Manuelt
   bilag», and a voucher from the previous program in that program.
 
 ## Related

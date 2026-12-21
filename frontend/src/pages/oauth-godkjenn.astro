@@ -50,11 +50,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       <div class="notice-box" id="oauth-api-off-notice" hidden>
         <p>
-          <strong>API- og KI-tilgang er slått av for dette selskapet.</strong> En eier eller
-          administrator må slå på tilgangen under
-          <a href="/organisasjon/#tilgang">Innstillinger for selskapet → Tilgang</a> før OAuth-koden
-          kan utstedes.
+          <strong>API- og KI-tilgang er slått av for dette selskapet.</strong>
+          <span id="oauth-api-off-nonadmin">
+            En eier eller administrator må slå på tilgangen under
+            <a href="/organisasjon/#tilgang">Innstillinger for selskapet → Tilgang</a> før
+            OAuth-koden kan utstedes.
+          </span>
+          <span id="oauth-api-off-admin" hidden>
+            Som eier eller administrator kan du slå på tilgangen direkte her før du godkjenner
+            klienten (valg og personvernansvar for eksterne KI-modeller som ChatGPT, Claude og
+            Gemini ligger hos selskapet).
+          </span>
         </p>
+        <div class="oauth-inline-enable" id="oauth-inline-enable" hidden>
+          <label class="check-row">
+            <input type="checkbox" id="oauth-enable-confirm" />
+            <span>Jeg har forstått at ekstern KI selv bestemmer hvor data sendes, og vil slå på KI-tilgang.</span>
+          </label>
+          <button type="button" class="btn btn-soft btn-small" id="oauth-enable-btn" disabled>
+            Slå på KI-tilgang for selskapet
+          </button>
+        </div>
       </div>
 
       <fieldset class="scope-box">
@@ -177,6 +193,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0;
   }
 
+  .oauth-inline-enable {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.6rem;
+  }
+
   .scope-box {
     border: 1px solid var(--border);
     border-radius: var(--radius-small);
@@ -274,7 +300,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import { ApiError, updateAccountPreferences, type Company, type User } from '../lib/api';
+  import {
+    ApiError,
+    setAgentAccess,
+    updateAccountPreferences,
+    type Company,
+    type User,
+  } from '../lib/api';
   import {
     isAgentInviteWarningHidden,
     rememberAgentInviteWarningHidden,
@@ -288,7 +320,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { orgnummer } from '../lib/format';
-  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import { canInCompany, loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
   import { activeCompanyId } from '../lib/tenant';
 
   const statusBox = el<HTMLParagraphElement>('#oauth-status');
@@ -298,6 +330,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const form = el<HTMLFormElement>('#oauth-form');
   const companySelect = el<HTMLSelectElement>('#oauth-company');
   const apiOffNotice = el<HTMLDivElement>('#oauth-api-off-notice');
+  const apiOffNonAdmin = el<HTMLSpanElement>('#oauth-api-off-nonadmin');
+  const apiOffAdmin = el<HTMLSpanElement>('#oauth-api-off-admin');
+  const inlineEnableWrap = el<HTMLDivElement>('#oauth-inline-enable');
+  const enableConfirm = el<HTMLInputElement>('#oauth-enable-confirm');
+  const enableBtn = el<HTMLButtonElement>('#oauth-enable-btn');
   const scopeWrite = el<HTMLInputElement>('#oauth-scope-write');
   const approvalWriteRow = el<HTMLLabelElement>('#oauth-approval-write-row');
   const approvalWrite = el<HTMLInputElement>('#oauth-approval-write');
@@ -313,6 +350,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let currentUser: User | null = null;
   let parsedQuery: ParsedOAuthQuery | null = null;
   let verifiedRedirectUri: string | null = null;
+  let verifiedIssuer: string | null = null;
   let allCompanies: Company[] = [];
 
   function selectedCompany(): Company | undefined {
@@ -324,13 +362,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const company = selectedCompany();
     const apiEnabled = company?.agent_access_enabled === true;
     const mayCreate = canInCompany(company, 'agent_key:create');
+    const mayManage = canInCompany(company, 'organization:manage');
     const mayWrite =
       canInCompany(company, 'ledger:write') ||
       canInCompany(company, 'time:self:write') ||
       canInCompany(company, 'employee:self:write');
     const mayPost = canInCompany(company, 'ledger:write');
 
-    show(apiOffNotice, company !== undefined && !apiEnabled);
+    const showOff = company !== undefined && !apiEnabled;
+    show(apiOffNotice, showOff);
+    show(apiOffNonAdmin, showOff && !mayManage);
+    show(apiOffAdmin, showOff && mayManage);
+    show(inlineEnableWrap, showOff && mayManage);
+    if (!showOff) {
+      enableConfirm.checked = false;
+      enableBtn.disabled = true;
+    } else {
+      enableBtn.disabled = !enableConfirm.checked;
+    }
     scopeWrite.disabled = !mayWrite;
     if (!mayWrite) scopeWrite.checked = false;
     scopePost.disabled = !mayPost || !scopeWrite.checked;
@@ -342,9 +391,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       verifiedRedirectUri === null || company === undefined || !apiEnabled || !mayCreate;
   }
 
-  companySelect.addEventListener('change', syncScopeControls);
+  companySelect.addEventListener('change', () => {
+    const chosen = selectedCompany();
+    if (chosen !== undefined) setActiveCompany(chosen);
+    syncScopeControls();
+  });
   scopeWrite.addEventListener('change', syncScopeControls);
   scopePost.addEventListener('change', syncScopeControls);
+  enableConfirm.addEventListener('change', () => {
+    enableBtn.disabled = !enableConfirm.checked;
+  });
+  enableBtn.addEventListener('click', () => {
+    const company = selectedCompany();
+    if (company === undefined || !enableConfirm.checked) return;
+    clearStatus(statusBox);
+    setActiveCompany(company);
+    enableBtn.disabled = true;
+    enableBtn.textContent = 'Slår på …';
+    void setAgentAccess(company.id, true)
+      .then((saved) => {
+        allCompanies = allCompanies.map((c) => (c.id === saved.id ? saved : c));
+        setActiveCompany(saved);
+        const opt = companySelect.querySelector<HTMLOptionElement>(`option[value="${saved.id}"]`);
+        if (opt !== null) {
+          const orgLabel = saved.orgnr ? orgnummer(saved.orgnr) : 'Privatperson';
+          opt.textContent = `${saved.name} (${orgLabel})`;
+        }
+        enableBtn.textContent = 'Slå på KI-tilgang for selskapet';
+        setStatus(statusBox, 'KI-tilgang er slått på. Du kan nå godkjenne klienten.', 'ok');
+        syncScopeControls();
+      })
+      .catch((error: unknown) => {
+        enableBtn.textContent = 'Slå på KI-tilgang for selskapet';
+        enableBtn.disabled = !enableConfirm.checked;
+        setStatus(
+          statusBox,
+          error instanceof ApiError ? error.message : 'Kunne ikke slå på KI-tilgang.',
+        );
+      });
+  });
 
   cancelBtn.addEventListener('click', () => {
     if (parsedQuery === null || verifiedRedirectUri === null) return;
@@ -352,6 +437,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       buildOAuthCallbackUrl(verifiedRedirectUri, {
         error: 'access_denied',
         state: parsedQuery.state,
+        iss: verifiedIssuer,
       }),
     );
   });
@@ -385,12 +471,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       code_challenge: parsedQuery.codeChallenge,
       code_challenge_method: parsedQuery.codeChallengeMethod,
       state: parsedQuery.state,
+      resource: parsedQuery.resource,
     })
       .then((res) => {
         window.location.assign(
           buildOAuthCallbackUrl(res.redirect_uri, {
             code: res.code,
             state: res.state,
+            iss: res.issuer || verifiedIssuer,
           }),
         );
       })
@@ -474,6 +562,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return;
       }
       verifiedRedirectUri = clientInfo.redirect_uri;
+      verifiedIssuer = clientInfo.issuer;
 
       allCompanies = await loadCompanies();
       if (allCompanies.length === 0) {
@@ -504,6 +593,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         allCompanies[0];
       if (defaultCompany !== undefined) {
         companySelect.value = String(defaultCompany.id);
+        setActiveCompany(defaultCompany);
       }
 
       scopeWrite.checked = parsedQuery.requestedScopes.includes('write');

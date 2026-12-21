@@ -13,7 +13,8 @@ import type {
   ChatActionType,
   SupplierCodingRule,
 } from './api_autopost';
-import { isoDate, kroner, orgnummer } from './format';
+import { formatDecimalDisplay, isoDate, kroner, orgnummer } from './format';
+import { t } from './i18n';
 
 export interface PurchaseVatOption {
   code: string;
@@ -171,49 +172,58 @@ export function filterAuditEntries(
 export function actionTypeLabel(actionType: ChatActionType): string {
   switch (actionType) {
     case 'utkast_faktura':
-      return 'Fakturautkast';
+      return t('Fakturautkast', 'Invoice draft');
     case 'utkast_tilbud':
-      return 'Tilbudsutkast';
+      return t('Tilbudsutkast', 'Quote draft');
     case 'utkast_manuelt_bilag':
-      return 'Manuelt bilag';
+      return t('Manuelt bilag', 'Manual voucher');
     case 'utkast_kontantstrom':
-      return 'Kontantstrøm-bilag';
+      return t('Kontantstrøm-bilag', 'Cash-flow voucher');
     case 'reverser_bilag':
-      return 'Reversering av bilag';
+      return t('Reversering av bilag', 'Voucher reversal');
+    case 'forhandsfyll_fast_faktura':
+      return t('Fast faktura', 'Recurring invoice');
     case 'api_utfor':
-      return 'Handling';
+      return t('Handling', 'Action');
   }
 }
 
 export function actionConfirmButtonLabel(actionType: ChatActionType): string {
   if (actionType === 'utkast_faktura' || actionType === 'utkast_tilbud') {
-    return 'Bekreft og opprett utkast';
+    return t('Bekreft og opprett utkast', 'Confirm and create draft');
   }
   if (actionType === 'reverser_bilag') {
-    return 'Bekreft og reverser';
+    return t('Bekreft og reverser', 'Confirm and reverse');
+  }
+  if (actionType === 'forhandsfyll_fast_faktura') {
+    return t('Åpne utfylt i Faste fakturaer →', 'Open prefilled in Recurring invoices →');
   }
   if (actionType === 'api_utfor') {
-    return 'Godkjenn og utfør';
+    return t('Godkjenn og utfør', 'Approve and execute');
   }
-  return 'Bekreft og bokfør';
+  return t('Bekreft og bokfør', 'Confirm and post');
 }
 
 export function actionOpenLinkLabel(resultKind: string | null): string {
   switch (resultKind) {
     case 'faktura_utkast':
-      return 'Åpne fakturautkast';
+      return t('Åpne fakturautkast', 'Open invoice draft');
+    case 'kreditnota':
+      return t('Åpne kreditnota', 'Open credit note');
     case 'tilbud_utkast':
-      return 'Åpne tilbudsutkast';
+      return t('Åpne tilbudsutkast', 'Open quote draft');
     case 'manuelt_bilag':
-      return 'Åpne manuelt bilag';
+      return t('Åpne manuelt bilag', 'Open manual voucher');
     case 'kontantstrom':
-      return 'Åpne bilag i kontantstrøm';
+      return t('Åpne bilag i kontantstrøm', 'Open payment voucher');
     case 'reversering':
-      return 'Åpne reverseringsbilag';
+      return t('Åpne reverseringsbilag', 'Open reversal voucher');
+    case 'fast_faktura_forslag':
+      return t('Åpne Faste fakturaer', 'Open Recurring invoices');
     case 'api_handling':
-      return 'Åpne side';
+      return t('Åpne side', 'Open page');
     default:
-      return 'Åpne opprettet dokument';
+      return t('Åpne opprettet dokument', 'Open created document');
   }
 }
 
@@ -236,28 +246,115 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
 
   if (proposal.action_type === 'utkast_faktura' || proposal.action_type === 'utkast_tilbud') {
     const buyer = asString(payload.buyer_name);
+    const buyerOrgnr = asString(payload.buyer_orgnr);
+    const addressParts = [
+      asString(payload.buyer_address_line),
+      [asString(payload.buyer_postal_code), asString(payload.buyer_city)].filter(Boolean).join(' '),
+    ].filter(Boolean);
+    const dueDate = asString(payload.due_date);
+    const issueDate = asString(payload.issue_date);
     if (buyer !== '') {
+      const buyerDetails: string[] = [];
+      if (buyerOrgnr !== '') {
+        buyerDetails.push(t(`Org.nr. ${orgnummer(buyerOrgnr)}`, `Org. no. ${orgnummer(buyerOrgnr)}`));
+      }
+      if (addressParts.length > 0) {
+        buyerDetails.push(addressParts.join(', '));
+      }
+      if (proposal.action_type === 'utkast_faktura') {
+        if (dueDate === '' && issueDate === '') {
+          const days = asString(payload.due_days || 14);
+          buyerDetails.push(t(`Forfall om ${days} dager`, `Due in ${days} days`));
+        }
+      } else {
+        const validDays = asString(payload.valid_days || 30);
+        buyerDetails.push(t(`Gyldig i ${validDays} dager`, `Valid for ${validDays} days`));
+      }
       rows.push({
-        label: 'Kunde',
-        detail:
-          proposal.action_type === 'utkast_faktura'
-            ? `Forfall om ${asString(payload.due_days || 14)} dager`
-            : `Gyldig i ${asString(payload.valid_days || 30)} dager`,
+        label: t('Kunde', 'Customer'),
+        detail: buyerDetails.join(' · '),
         amount: buyer,
       });
+    }
+    if (proposal.action_type === 'utkast_faktura') {
+      if (issueDate !== '' || dueDate !== '') {
+        const dateLabel =
+          issueDate !== '' && dueDate !== ''
+            ? t(`Fakturadato ${isoDate(issueDate)}`, `Invoice date ${isoDate(issueDate)}`)
+            : issueDate !== ''
+              ? t('Fakturadato', 'Invoice date')
+              : t('Forfallsdato', 'Due date');
+        rows.push({
+          label: issueDate !== '' && dueDate !== '' ? t('Faktura og forfall', 'Dates') : dateLabel,
+          detail: issueDate !== '' && dueDate !== '' ? dateLabel : '',
+          amount:
+            dueDate !== ''
+              ? issueDate !== ''
+                ? t(`Forfall ${isoDate(dueDate)}`, `Due ${isoDate(dueDate)}`)
+                : isoDate(dueDate)
+              : isoDate(issueDate),
+        });
+      }
+      const deliveryDate = asString(payload.delivery_date);
+      const deliveryPlace = asString(payload.delivery_place);
+      if (deliveryDate !== '' || deliveryPlace !== '') {
+        rows.push({
+          label: t('Levering', 'Delivery'),
+          detail: deliveryPlace,
+          amount: deliveryDate !== '' ? isoDate(deliveryDate) : deliveryPlace,
+        });
+      }
+      const buyerRef = asString(payload.buyer_reference);
+      const orderRef = asString(payload.order_reference);
+      if (buyerRef !== '' || orderRef !== '') {
+        rows.push({
+          label: t('Referanse', 'Reference'),
+          detail: [
+            buyerRef !== '' ? t(`Deres ref.: ${buyerRef}`, `Your ref.: ${buyerRef}`) : '',
+            orderRef !== '' ? t(`PO: ${orderRef}`, `PO: ${orderRef}`) : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          amount: '',
+        });
+      }
+      const bankAccount = asString(payload.bank_account);
+      if (bankAccount !== '') {
+        rows.push({
+          label: t('Betales til', 'Pay to'),
+          detail: '',
+          amount: bankAccount,
+        });
+      }
+      const note = asString(payload.note);
+      if (note !== '') {
+        rows.push({
+          label: t('Merknad', 'Note'),
+          detail: note,
+          amount: '',
+        });
+      }
     }
     const lines = Array.isArray(payload.lines) ? payload.lines : [];
     for (const raw of lines) {
       if (typeof raw !== 'object' || raw === null) continue;
       const line = raw as Record<string, unknown>;
-      const desc = asString(line.description) || 'Linje';
+      const desc = asString(line.description) || t('Linje', 'Line');
       const qty = asString(line.quantity) || '1';
       const price = asString(line.unit_price) || '0.00';
       const tax = asString(line.tax_code) || '3';
+      const discount = Number(asString(line.discount_percent) || '0');
+      const netVal =
+        Number(qty) * Number(price) * (Number.isFinite(discount) && discount > 0 ? 1 - discount / 100 : 1);
+      const detailParts = [
+        `${formatDecimalDisplay(qty)} × ${kroner(price)}`,
+        Number.isFinite(discount) && discount > 0 ? t(`${discount} % rabatt`, `${discount}% discount`) : '',
+        t(`mva-kode ${tax}`, `VAT code ${tax}`),
+      ].filter(Boolean);
       rows.push({
         label: desc,
-        detail: `${qty} × ${kroner(price)} · mva-kode ${tax}`,
-        amount: kroner(String(Number(qty) * Number(price))),
+        detail: detailParts.join(' · '),
+        amount: kroner(String(netVal)),
       });
     }
     return rows;
@@ -267,7 +364,7 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
     const occurred = asString(payload.occurred_on);
     if (occurred !== '') {
       rows.push({
-        label: 'Dato',
+        label: t('Dato', 'Date'),
         detail: asString(payload.description),
         amount: isoDate(occurred),
       });
@@ -282,8 +379,8 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
       const isDebit = Number(debit) > 0;
       const tax = asString(line.tax_code);
       rows.push({
-        label: `Konto ${acc}`,
-        detail: [asString(line.description), tax !== '' ? `mva ${tax}` : '']
+        label: t(`Konto ${acc}`, `Account ${acc}`),
+        detail: [asString(line.description), tax !== '' ? t(`mva ${tax}`, `VAT ${tax}`) : '']
           .filter(Boolean)
           .join(' · '),
         amount: isDebit ? `D ${kroner(debit)}` : `K ${kroner(credit)}`,
@@ -298,7 +395,7 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
     const desc = asString(payload.description);
     if (voucherNo !== '' || desc !== '') {
       rows.push({
-        label: 'Originalbilag',
+        label: t('Originalbilag', 'Original voucher'),
         detail: [occurred !== '' ? isoDate(occurred) : '', desc].filter(Boolean).join(' · '),
         amount: voucherNo,
       });
@@ -306,7 +403,7 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
     const explanation = asString(payload.explanation);
     if (explanation !== '') {
       rows.push({
-        label: 'Begrunnelse',
+        label: t('Begrunnelse', 'Reason'),
         detail: explanation,
         amount: '',
       });
@@ -322,9 +419,69 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
       const isDebit = Number(debit) > 0;
       const tax = asString(line.tax_code);
       rows.push({
-        label: `Konto ${acc}`,
-        detail: [accDesc, tax !== '' ? `mva ${tax}` : ''].filter(Boolean).join(' · '),
+        label: t(`Konto ${acc}`, `Account ${acc}`),
+        detail: [accDesc, tax !== '' ? t(`mva ${tax}`, `VAT ${tax}`) : ''].filter(Boolean).join(' · '),
         amount: isDebit ? `D ${kroner(debit)}` : `K ${kroner(credit)}`,
+      });
+    }
+    return rows;
+  }
+
+  if (proposal.action_type === 'forhandsfyll_fast_faktura') {
+    const intervalMap: Record<string, string> = {
+      maanedlig: t('Månedlig', 'Monthly'),
+      kvartalsvis: t('Kvartalsvis', 'Quarterly'),
+      halvaarlig: t('Halvårlig', 'Semi-annually'),
+      aarlig: t('Årlig', 'Annually'),
+    };
+    const intervalVal = asString(payload.interval);
+    const nextDate = asString(payload.next_issue_date);
+    const mode = asString(payload.automation_mode);
+    const modeText =
+      mode === 'auto_send'
+        ? t('Send automatisk', 'Send automatically')
+        : mode === 'auto_utkast'
+          ? t('Godkjenn først', 'Approve first')
+          : t('Ikke oppgitt', 'Not specified');
+    rows.push({
+      label: t('Plan', 'Schedule'),
+      detail: [
+        intervalVal ? (intervalMap[intervalVal] ?? intervalVal) : t('Mangler intervall', 'Missing interval'),
+        nextDate
+          ? t(`Neste ${isoDate(nextDate)}`, `Next ${isoDate(nextDate)}`)
+          : t('Mangler startdato', 'Missing start date'),
+      ].join(' · '),
+      amount: modeText,
+    });
+    const customers = Array.isArray(payload.customers) ? payload.customers : [];
+    const custNames = customers
+      .map((item) => (typeof item === 'object' && item !== null ? asString((item as Record<string, unknown>).name) : ''))
+      .filter(Boolean);
+    rows.push({
+      label: t('Kunder', 'Customers'),
+      detail: custNames.length > 0 ? custNames.join(', ') : t('Mangler kunde', 'Missing customer'),
+      amount:
+        custNames.length > 0
+          ? t(`${custNames.length} stk`, `${custNames.length} selected`)
+          : t('Mangler', 'Missing'),
+    });
+    const lines = Array.isArray(payload.lines) ? payload.lines : [];
+    for (const raw of lines) {
+      if (typeof raw !== 'object' || raw === null) continue;
+      const line = raw as Record<string, unknown>;
+      const desc = asString(line.description) || t('Mangler beskrivelse', 'Missing description');
+      const qty = asString(line.quantity) || '1';
+      const price = asString(line.unit_price);
+      rows.push({
+        label: desc,
+        detail:
+          price !== ''
+            ? `${formatDecimalDisplay(qty)} × ${kroner(price)}`
+            : t('Mangler pris eks. mva', 'Missing price excl. VAT'),
+        amount:
+          price !== ''
+            ? kroner(String(Number(qty) * Number(price)))
+            : t('Mangler pris', 'Missing price'),
       });
     }
     return rows;
@@ -351,7 +508,10 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
   // utkast_kontantstrom
   const occurred = asString(payload.occurred_on);
   const typeCode = asString(payload.type_code);
-  const direction = asString(payload.direction) === 'inn' ? 'Innbetaling' : 'Utbetaling';
+  const direction =
+    asString(payload.direction) === 'inn'
+      ? t('Innbetaling', 'Incoming payment')
+      : t('Utbetaling', 'Outgoing payment');
   const gross = asString(payload.gross_amount) || '0.00';
   rows.push({
     label: `${direction} (${typeCode})`,

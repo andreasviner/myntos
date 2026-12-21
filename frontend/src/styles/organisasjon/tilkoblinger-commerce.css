@@ -1,0 +1,441 @@
+/* Globale stiler for kompakt Tilkoblinger-fane og 3.-parts tilkoblingsliste
+   under /organisasjon/#tilkoblinger (alt henger under .org). */
+
+.org-tilkoblinger {
+  display: flex;
+  flex-direction: column;
+  gap: 1.65rem;
+}
+
+.org-tilkoblinger-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.org-tilkoblinger-lead {
+  margin: 0 0 0.25rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--muted);
+  max-width: 66ch;
+}
+
+/* Statuspiller i sammendraget til Altinn / E-faktura / Bank / KI-epost:
+   beholder eksisterende .org-merke og .org-epost-antall ID-er, men kompakte. */
+.org-tilkoblinger .org-acc-end .org-merke {
+  margin: 0;
+  font-size: 0.75rem;
+  padding: 0.16rem 0.6rem;
+}
+.org-tilkoblinger .org-acc-end .org-epost-antall {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.6rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 620;
+  white-space: nowrap;
+}
+
+/* Fjern overflødig ytre marg når Bankintegrasjon bor inne i en sammenfoldet rad. */
+.org-tilkoblinger .org-bank {
+  margin-top: 0;
+}
+.org-tilkoblinger .org-bank-card {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* --- Aktive 3.-partstilkoblinger ----------------------------------------- */
+
+.org-conn-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-top: 0.35rem;
+}
+.org-conn-subhead h3 {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 660;
+  color: var(--fg-strong);
+}
+
+.org-conn-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.org-conn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  min-height: 3.6rem;
+  padding: 0.72rem 1.15rem;
+  transition: background-color 140ms ease;
+}
+.org-conn-row + .org-conn-row {
+  border-top: 1px solid var(--border);
+}
+.org-conn-row:hover {
+  background: var(--surface-2);
+}
+
+.org-conn-left {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.org-conn-mono {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--fg-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.org-conn-mono svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  display: block;
+}
+.org-conn-mono[data-cat='nettbutikk'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.org-conn-mono[data-cat='kassasystem'] {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+  color: var(--gold-ink);
+}
+.org-conn-mono[data-cat='webhook'] {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--muted);
+}
+
+.org-conn-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  min-width: 0;
+}
+.org-conn-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.org-conn-name {
+  font-size: 0.94rem;
+  font-weight: 640;
+  color: var(--fg-strong);
+  line-height: 1.3;
+}
+.org-conn-cat-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.48rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.org-conn-desc {
+  font-size: 0.81rem;
+  line-height: 1.38;
+  color: var(--muted);
+}
+.org-conn-error-line {
+  font-size: 0.8rem;
+  color: var(--danger);
+}
+
+.org-conn-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem 0.65rem;
+  flex: 0 0 auto;
+}
+
+.org-conn-auth-hint {
+  font-size: 0.77rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.org-conn-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.6rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 620;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.org-conn-pill[data-tone='ok'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.org-conn-pill[data-tone='warn'] {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+.org-conn-pill[data-tone='err'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+/* --- Katalogfilter & søk ------------------------------------------------- */
+
+.org-conn-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 0.7rem 1.15rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.org-conn-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.org-conn-chip {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  padding: 0.3rem 0.75rem;
+  font: inherit;
+  font-size: 0.81rem;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 2.15rem;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.org-conn-chip:hover {
+  border-color: var(--accent);
+  color: var(--fg-strong);
+}
+.org-conn-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.org-conn-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.org-conn-search {
+  flex: 0 1 15rem;
+  min-width: 11rem;
+  padding: 0.42rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.85rem;
+}
+.org-conn-search:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.org-conn-empty {
+  margin: 0;
+  padding: 1rem 1.15rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+/* --- Dynamisk oppsett-/redigeringsdialog --------------------------------- */
+
+.org-conn-dialog {
+  width: min(42rem, calc(100vw - 2rem));
+}
+
+.org-conn-dialog-head-left {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.org-conn-steps {
+  margin: 0 0 0.9rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.org-conn-steps > summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 620;
+  color: var(--fg-strong);
+}
+.org-conn-steps ol {
+  margin: 0.55rem 0 0;
+  padding-left: 1.25rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--fg);
+}
+.org-conn-steps li + li {
+  margin-top: 0.3rem;
+}
+
+.org-conn-oauth-box {
+  margin-bottom: 1rem;
+  padding: 0.8rem 0.95rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+.org-conn-oauth-box p {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--fg);
+}
+
+.org-conn-form-section {
+  margin-top: 1rem;
+  padding-top: 0.95rem;
+  border-top: 1px solid var(--border);
+}
+.org-conn-form-section h4 {
+  margin: 0 0 0.65rem;
+  font-size: 0.92rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+}
+
+.org-conn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 1rem;
+}
+.org-conn-grid .field {
+  margin: 0;
+}
+.org-conn-grid .field-wide {
+  grid-column: 1 / -1;
+}
+.org-conn-space-sm {
+  margin-top: 0.75rem;
+}
+.org-conn-space-md {
+  margin-top: 0.95rem;
+}
+
+.org-conn-code-sample {
+  margin: 0.5rem 0 0;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  font-family: var(--font-numeric);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  overflow-x: auto;
+  color: var(--fg);
+}
+
+.org-conn-danger-box {
+  margin-top: 1rem;
+  padding: 0.8rem 0.95rem;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-small);
+  background: var(--danger-bg);
+}
+.org-conn-danger-box p {
+  margin: 0 0 0.65rem;
+  font-size: 0.86rem;
+  color: var(--fg);
+}
+
+.org-conn-dialog-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin-top: 1.15rem;
+  padding-top: 0.95rem;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 44rem) {
+  .org-conn-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: 0.78rem 0.95rem;
+  }
+  .org-conn-right {
+    width: 100%;
+    justify-content: flex-start;
+    padding-left: 3.1rem;
+  }
+  .org-conn-grid {
+    grid-template-columns: 1fr;
+  }
+  .org-conn-toolbar {
+    padding: 0.7rem 0.95rem;
+  }
+  .org-conn-search {
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .org-conn-row,
+  .org-conn-chip {
+    transition: none;
+  }
+}

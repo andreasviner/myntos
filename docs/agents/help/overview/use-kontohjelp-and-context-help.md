@@ -34,7 +34,7 @@ can look up an account without leaving the form you are filling in.
 
 ### Open the contextual help drawer on any working page
 
-1. While signed in on any working page (for example «Betaling», «Faktura» or
+1. While signed in on any working page (for example «Bokfør», «Faktura» or
    «Leverandørfakturaer»), click «? Hjelp» in the top bar next to the company
    menu, or press the `?` key on your keyboard while not typing in a text
    field.
@@ -87,7 +87,7 @@ can look up an account without leaving the form you are filling in.
      bottom of the page, with a topic selector («Alle temaer») and a
      «Filtrer artikler …» filter; click any article link to read it inline.
 4. Click any 4-digit account badge to copy the account number, or follow the
-   link on a card (such as «Før under Betaling →» or «Registrer under Anlegg →»)
+   link on a card (such as «Før under Bokfør →» or «Registrer under Anlegg →»)
    to go straight to the right page in Myntos.
 
 ## Good to know

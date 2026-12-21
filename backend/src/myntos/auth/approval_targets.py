@@ -38,23 +38,37 @@ from myntos.domain.attestering import service as attestering_service
 from myntos.domain.attestering.models import DocumentKind as AttesteringDocumentKind
 from myntos.domain.bank.rules import get_rule as get_bank_rule
 from myntos.domain.bank.service import get_line, get_statement
+from myntos.domain.bilag import service as bilag_service
 from myntos.domain.faktura import recurring as recurring_service
-from myntos.domain.faktura.errors import ReminderNotFoundError
-from myntos.domain.faktura.models import DocumentType, InvoiceReminder, InvoiceStatus, ReminderKind
+from myntos.domain.faktura import totals as faktura_totals
+from myntos.domain.faktura.errors import InvalidRecurringInvoiceError, ReminderNotFoundError
+from myntos.domain.faktura.models import (
+    DocumentType,
+    InvoiceReminder,
+    InvoiceStatus,
+    RecurringInterval,
+    ReminderKind,
+    SalesDocument,
+    SalesDocumentLine,
+)
 from myntos.domain.faktura.service import get_document
 from myntos.domain.fravaer import nav_sync as fravaer_nav_sync
 from myntos.domain.fravaer import service as fravaer_service
+from myntos.domain.identity.access import Permission, has_permission
+from myntos.domain.identity.models import OrganizationRole
 from myntos.domain.laan import service as laan_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
+from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.domain.ledger.dimensions import get_dimension, get_value
 from myntos.domain.ledger.kontoplan import get_account
-from myntos.domain.ledger.models import Company, PartyType
+from myntos.domain.ledger.models import Company, Journal, PartyType, Transaction
 from myntos.domain.ledger.parties import get_party
 from myntos.domain.ledger.service import get_voucher
 from myntos.domain.leverandor import prepayments as leverandor_prepayments
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.lonn import nav_refund as nav_refund_service
 from myntos.domain.lonn import service as lonn_service
+from myntos.domain.lonn.models import Employee
 from myntos.domain.mottak import service as mottak_service
 from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.codes import Meldingskategori
@@ -64,10 +78,16 @@ from myntos.domain.peppol.models import IncomingDocumentType
 from myntos.domain.periodisering import service as periodisering_service
 from myntos.domain.produkter import service as produkt_service
 from myntos.domain.reise import service as reise_service
-from myntos.domain.reise.models import ClaimType
+from myntos.domain.reise.errors import TravelClaimNotFoundError
+from myntos.domain.reise.models import ClaimType, TravelClaim
 from myntos.domain.tilbud import service as tilbud_service
 from myntos.domain.tilbud.models import QuoteKind
 from myntos.domain.timer import service as timer_service
+from myntos.domain.timer.errors import TimeEntryNotFoundError
+from myntos.domain.timer.models import TimeEntry
+from myntos.domain.verdipapirer import service as verdipapirer_service
+from myntos.domain.verdipapirer.errors import SecurityTransactionNotFoundError
+from myntos.domain.verdipapirer.models import SecurityEventType, SecurityTransaction
 from myntos.integrations import ztl_service
 from myntos.saft.jobs import ImportNotFoundError
 from myntos.saft.models import ImportPurpose, SaftImport
@@ -87,6 +107,19 @@ async def _voucher(db: AsyncSession, company: Company, path: str, pk: int) -> st
         f"Bilag {voucher.transaction_id}, {_dato(voucher.transaction_date)}: "
         f"{voucher.description}, {_kroner(amount)} kr"
     )
+
+
+async def _attachment(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    if "/dokument/" in path:
+        attachment = await bilag_service.get_attachment(db, company=company, attachment_id=pk)
+        tx = await db.scalar(
+            select(Transaction)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(Transaction.id == attachment.transaction_pk, Journal.company_id == company.id)
+        )
+        voucher = f" på bilag {tx.transaction_id}" if tx is not None else ""
+        return f"Vedlegget «{attachment.filename}»{voucher}"
+    return f"Vedlegget med nummer {pk}"
 
 
 async def _document(db: AsyncSession, company: Company, path: str, pk: int) -> str:
@@ -236,8 +269,66 @@ async def _share_event(db: AsyncSession, company: Company, path: str, pk: int) -
             f"{kind} på «{anlegg_ev.asset.description}» "
             f"({_dato(anlegg_ev.event_date)}, {_kroner(anlegg_ev.amount)} kr)"
         )
+    if "/koblinger/" in path:
+        from myntos.domain.koblinger import service as koblinger_service
+
+        cev, _conn = await koblinger_service.get_event(db, company=company, event_id=pk)
+        return (
+            f"Synkronisert oppgjør fra {cev.provider} ({cev.reference}, "
+            f"{_dato(cev.event_date)}, {_kroner(cev.net_amount)} {cev.currency})"
+        )
+    if "/verdipapirer/" in path:
+        return await _security_event(db, company, pk)
     ev = await aksjonaer_service.get_event(db, company, pk)
     return f"Aksjehendelsen ({ev.event_type}) {_dato(ev.event_date)}"
+
+
+_SECURITY_EVENT_LABELS: dict[str, str] = {
+    SecurityEventType.KJOP.value: "kjøp",
+    SecurityEventType.SALG.value: "salg",
+    SecurityEventType.UTBYTTE.value: "utbytte",
+    SecurityEventType.VERDIENDRING.value: "verdiendring",
+}
+
+
+async def _security_event(db: AsyncSession, company: Company, pk: int) -> str:
+    from sqlalchemy.orm import selectinload
+
+    event = await db.scalar(
+        select(SecurityTransaction)
+        .options(selectinload(SecurityTransaction.security))
+        .where(SecurityTransaction.id == pk, SecurityTransaction.company_id == company.id)
+    )
+    if event is None:
+        raise SecurityTransactionNotFoundError("finner ikke verdipapirhendelsen")
+    kind = _SECURITY_EVENT_LABELS.get(event.event_type, event.event_type)
+    sec_name = (
+        event.security.name if event.security is not None else f"verdipapir #{event.security_id}"
+    )
+    return (
+        f"Verdipapirhendelsen ({kind}) for «{sec_name}» "
+        f"({_dato(event.event_date)}, {_kroner(event.gross_amount)} kr)"
+    )
+
+
+async def _security(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    sec = await verdipapirer_service.get_security(db, company=company, security_id=pk)
+    return (
+        f"Verdipapiret «{sec.name}» (konto {sec.account_code}, "
+        f"bokført {_kroner(sec.book_value)} kr)"
+    )
+
+
+async def _formue_valuation(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    val = await verdipapirer_service.get_formue_valuation(db, company=company, valuation_id=pk)
+    return f"Formuesverdien «{val.label}» for {val.tax_year} ({_kroner(val.formue_value)} kr)"
+
+
+async def _commerce_connection(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    from myntos.domain.koblinger import service as koblinger_service
+
+    conn = await koblinger_service.get_connection(db, company, pk)
+    return f"Tilkoblingen «{conn.display_name}» ({conn.provider})"
 
 
 async def _aksjonaer_filing(db: AsyncSession, company: Company, path: str, pk: int) -> str:
@@ -297,11 +388,64 @@ async def _quote(db: AsyncSession, company: Company, path: str, pk: int) -> str:
     return f"{label} {quote.quote_number} til {quote.buyer_name}"
 
 
+_RECURRING_INTERVAL_LABELS: dict[RecurringInterval, str] = {
+    RecurringInterval.MAANEDLIG: "månedlig",
+    RecurringInterval.KVARTALSVIS: "kvartalsvis",
+    RecurringInterval.HALVAARLIG: "halvårlig",
+    RecurringInterval.AARLIG: "årlig",
+}
+
+
 async def _recurring_invoice(db: AsyncSession, company: Company, path: str, pk: int) -> str:
     template = await recurring_service.get_recurring(db, company=company, recurring_id=pk)
+    interval_label = _RECURRING_INTERVAL_LABELS.get(template.interval, str(template.interval))
+    currency = (template.currency_code or "NOK").upper()
+    summary_parts = [interval_label]
+    try:
+        parsed_lines = recurring_service.parse_lines(template.lines_json)
+        unsaved_lines = [
+            SalesDocumentLine(
+                tax_code=item.tax_code,
+                tax_rate=TAX_CODES_BY_CODE[item.tax_code].rate
+                if item.tax_code in TAX_CODES_BY_CODE
+                else Decimal("0"),
+                net_amount=faktura_totals.line_net(
+                    quantity=item.quantity,
+                    unit_price=item.unit_price,
+                    discount_rate=item.discount_rate,
+                ),
+            )
+            for item in parsed_lines
+        ]
+        unsaved_doc = SalesDocument(
+            reverse_charge=bool(template.reverse_charge),
+            document_discount_rate=template.document_discount_rate,
+            document_discount_amount=template.document_discount_amount,
+            lines=unsaved_lines,
+        )
+        computed = faktura_totals.totals(unsaved_doc)
+        line_word = "linje" if len(parsed_lines) == 1 else "linjer"
+        summary_parts.append(f"{len(parsed_lines)} {line_word}")
+        summary_parts.append(f"{_kroner(computed.payable)} {currency}")
+    except InvalidRecurringInvoiceError:
+        pass
+    summary_parts.append(f"neste {_dato(template.next_issue_date)}")
     return (
         f"Den faste fakturaen «{template.title}» til {template.party.name} "
-        f"(neste {_dato(template.next_issue_date)})"
+        f"({', '.join(summary_parts)})"
+    )
+
+
+def _format_claim(claim: TravelClaim) -> str:
+    labels = {
+        ClaimType.REISEREGNING.value: "Reiseregningen",
+        ClaimType.UTLEGG.value: "Utleggsrapporten",
+        ClaimType.KJOREBOK.value: "Kjøreboken",
+    }
+    label = labels.get(claim.claim_type, "Reisekravet")
+    return (
+        f"{label} nr. {claim.claim_number} «{claim.title}» "
+        f"({claim.claimant_name}, {_kroner(claim.total_amount)} kr)"
     )
 
 
@@ -316,16 +460,28 @@ async def _claim(db: AsyncSession, company: Company, path: str, pk: int) -> str:
             f"{_dato(nav.period_from)} til {_dato(nav.period_to)} ({_kroner(total)} kr)"
         )
     claim = await reise_service.get_claim_row(db, company=company, claim_id=pk)
-    labels = {
-        ClaimType.REISEREGNING.value: "Reiseregningen",
-        ClaimType.UTLEGG.value: "Utleggsrapporten",
-        ClaimType.KJOREBOK.value: "Kjøreboken",
-    }
-    label = labels.get(claim.claim_type, "Reisekravet")
-    return (
-        f"{label} nr. {claim.claim_number} «{claim.title}» "
-        f"({claim.claimant_name}, {_kroner(claim.total_amount)} kr)"
+    return _format_claim(claim)
+
+
+async def _own_claim(
+    db: AsyncSession, company: Company, path: str, pk: int, *, user_id: int | None
+) -> str:
+    """Describe a claim only when it belongs to ``user_id`` (matches ansattportal ownership)."""
+    if user_id is None or "/ansatt/utlegg/" not in path:
+        raise TravelClaimNotFoundError("finner ikke utlegget eller reiseregningen")
+    own_emp_id = await db.scalar(
+        select(Employee.id).where(
+            Employee.company_id == company.id,
+            Employee.user_id == user_id,
+        )
     )
+    claim = await reise_service.get_claim_row(db, company=company, claim_id=pk)
+    is_own = (own_emp_id is not None and claim.employee_id == own_emp_id) or (
+        claim.employee_id is None and claim.created_by_user_id == user_id
+    )
+    if not is_own:
+        raise TravelClaimNotFoundError("finner ikke utlegget eller reiseregningen")
+    return _format_claim(claim)
 
 
 async def _project(db: AsyncSession, company: Company, path: str, pk: int) -> str:
@@ -333,12 +489,28 @@ async def _project(db: AsyncSession, company: Company, path: str, pk: int) -> st
     return f"Prosjektet {project.code} «{project.name}»"
 
 
-async def _time_entry(db: AsyncSession, company: Company, path: str, pk: int) -> str:
-    entry = await timer_service.get_time_entry(db, company=company, entry_id=pk)
+def _format_time_entry(entry: TimeEntry) -> str:
     return (
         f"Timeregistreringen {_dato(entry.worked_on)} på {entry.project.code} "
         f"({entry.hours} timer, {entry.activity})"
     )
+
+
+async def _time_entry(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    entry = await timer_service.get_time_entry(db, company=company, entry_id=pk)
+    return _format_time_entry(entry)
+
+
+async def _own_time_entry(
+    db: AsyncSession, company: Company, path: str, pk: int, *, user_id: int | None
+) -> str:
+    """Describe a time entry only when ``entry.user_id == user_id``."""
+    if user_id is None or "/timelister/meg/registreringer/" not in path:
+        raise TimeEntryNotFoundError("finner ikke timeregistreringen")
+    entry = await timer_service.get_time_entry(db, company=company, entry_id=pk)
+    if entry.user_id != user_id:
+        raise TimeEntryNotFoundError("finner ikke timeregistreringen")
+    return _format_time_entry(entry)
 
 
 async def _rebill_expense(db: AsyncSession, company: Company, path: str, pk: int) -> str:
@@ -485,6 +657,7 @@ async def _nav_forespoersel(db: AsyncSession, company: Company, path: str, pk: i
 
 _DESCRIBE: dict[str, Describe] = {
     "voucher_id": _voucher,
+    "attachment_id": _attachment,
     "document_id": _document,
     "reminder_id": _reminder,
     "product_id": _product,
@@ -507,6 +680,9 @@ _DESCRIBE: dict[str, Describe] = {
     "share_class_id": _share_class,
     "shareholder_id": _shareholder,
     "event_id": _share_event,
+    "security_id": _security,
+    "valuation_id": _formue_valuation,
+    "connection_id": _commerce_connection,
     "aksjonaer_filing_id": _aksjonaer_filing,
     "aarsregnskap_filing_id": _aarsregnskap_filing,
     "schedule_id": _accrual_schedule,
@@ -544,6 +720,7 @@ _NAMED: dict[str, str] = {
 
 _GONE: dict[str, str] = {
     "voucher_id": "Bilaget",
+    "attachment_id": "Vedlegget",
     "document_id": "Fakturaen",
     "reminder_id": "Purringen",
     "product_id": "Produktet",
@@ -566,6 +743,8 @@ _GONE: dict[str, str] = {
     "share_class_id": "Aksjeklassen",
     "shareholder_id": "Aksjonæren",
     "event_id": "Aksjehendelsen",
+    "security_id": "Verdipapiret",
+    "valuation_id": "Formuesverdien",
     "aksjonaer_filing_id": "Aksjonærregisteroppgaven",
     "aarsregnskap_filing_id": "Årsregnskapet",
     "schedule_id": "Periodiseringsplanen",
@@ -615,10 +794,35 @@ def path_parameters(app: Any, method: str, path: str) -> dict[str, str]:
     return {}
 
 
+def _is_allowed_employee_target_path(company: Company, path: str) -> bool:
+    company_prefix = f"/api/v1/companies/{company.id}"
+    normalized = path.rstrip("/")
+    if not normalized.startswith(company_prefix):
+        return False
+    subpath = normalized.removeprefix(company_prefix)
+    return subpath.startswith(("/ansatt/", "/timelister/meg/"))
+
+
 async def describe(
-    db: AsyncSession, app: Any, company: Company, method: str, path: str
+    db: AsyncSession,
+    app: Any,
+    company: Company,
+    method: str,
+    path: str,
+    *,
+    role: OrganizationRole | None = None,
+    user_id: int | None = None,
 ) -> list[str]:
-    """One line for each record the request's path names, the company aside."""
+    """One line for each record the request's path names, the company aside.
+
+    When ``role`` lacks ``ledger:read`` (``ansatt``), only allowed employee
+    self-service paths (``/ansatt/`` and ``/timelister/meg/``) are described,
+    and lookups verify caller ownership so neither books nor colleagues' data
+    can leak through ``/godkjenning/``.
+    """
+    can_read_books = role is None or has_permission(role, Permission.LEDGER_READ)
+    if not can_read_books and not _is_allowed_employee_target_path(company, path):
+        return []
     lines: list[str] = []
     resolvers = {**_DESCRIBE, **ext.approval_target_resolvers()}
     fallbacks = {**_GONE, **ext.approval_fallback_labels()}
@@ -628,6 +832,20 @@ async def describe(
         if name == "company_id" or not (cleaned.isascii() and cleaned.isdigit()):
             continue
         pk = int(cleaned)
+        if not can_read_books:
+            try:
+                if name == "claim_id":
+                    lines.append(await _own_claim(db, company, path, pk, user_id=user_id))
+                elif name == "entry_id":
+                    lines.append(await _own_time_entry(db, company, path, pk, user_id=user_id))
+                else:
+                    continue
+            except Exception as exc:
+                if not is_handled_error(exc):
+                    raise
+                gone = fallbacks.get(name, _NAMED.get(name, name))
+                lines.append(f"{gone} finnes ikke i regnskapet")
+            continue
         describe_one = resolvers.get(name)
         if describe_one is None:
             lines.append(f"{_NAMED.get(name, name)} med nummer {pk}")
@@ -640,7 +858,19 @@ async def describe(
             gone = (
                 "Anleggshendelsen"
                 if name == "event_id" and "/anlegg/" in path
-                else fallbacks.get(name, _NAMED.get(name, name))
+                else (
+                    "Det synkroniserte oppgjøret"
+                    if name == "event_id" and "/koblinger/" in path
+                    else (
+                        "Verdipapirhendelsen"
+                        if name == "event_id" and "/verdipapirer/" in path
+                        else (
+                            "Tilkoblingen"
+                            if name == "connection_id"
+                            else fallbacks.get(name, _NAMED.get(name, name))
+                        )
+                    )
+                )
             )
             lines.append(f"{gone} finnes ikke i regnskapet")
     return lines

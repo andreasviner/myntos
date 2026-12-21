@@ -26,7 +26,8 @@ ARG PUBLIC_ANSATT_BASE_URL=""
 ENV PUBLIC_API_BASE_URL="${PUBLIC_API_BASE_URL}" \
     PUBLIC_SITE_URL="${PUBLIC_SITE_URL}" \
     PUBLIC_TIMELISTER_BASE_URL="${PUBLIC_TIMELISTER_BASE_URL}" \
-    PUBLIC_ANSATT_BASE_URL="${PUBLIC_ANSATT_BASE_URL}"
+    PUBLIC_ANSATT_BASE_URL="${PUBLIC_ANSATT_BASE_URL}" \
+    PUBLIC_TRUSTPILOT_URL=""
 
 RUN pnpm build
 
@@ -36,3 +37,6 @@ COPY --from=builder /app/frontend/dist/client /srv
 COPY infra/docker/Caddyfile /etc/caddy/Caddyfile
 
 EXPOSE 80 443
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1

@@ -81,6 +81,45 @@ _COUNTRY_NAMES_EN: dict[str, str] = {
 }
 
 
+# Reverse lookup for country names returned by external registers (for example
+# Brønnøysundregistrene's ``land`` field when ``landkode`` is absent in fixtures
+# or older payloads).
+_COUNTRY_CODE_BY_NAME: dict[str, str] = {
+    **{name.casefold(): code for code, name in _COUNTRY_NAMES_NB.items()},
+    **{name.casefold(): code for code, name in _COUNTRY_NAMES_EN.items()},
+    "noreg": "NO",
+    "uk": "GB",
+    "great britain": "GB",
+    "united states of america": "US",
+}
+
+
+def resolve_country_code(
+    code: str | None = None,
+    *,
+    name: str | None = None,
+) -> str | None:
+    """Resolve an ISO 3166-1 alpha-2 code from a code or display name, or ``None``.
+
+    External registers like Enhetsregisteret provide both ``landkode`` (``"NO"``)
+    and ``land`` (``"Norge"``). Preferring the validated two-letter code and
+    falling back to known country names ensures callers never receive a display
+    name where a two-letter ISO code is required.
+    """
+    if isinstance(code, str):
+        cleaned = code.strip().upper()
+        if _COUNTRY_CODE.match(cleaned):
+            return cleaned
+    if isinstance(name, str):
+        cleaned_name = " ".join(name.strip().split())
+        if cleaned_name:
+            upper_name = cleaned_name.upper()
+            if _COUNTRY_CODE.match(upper_name):
+                return upper_name
+            return _COUNTRY_CODE_BY_NAME.get(cleaned_name.casefold())
+    return None
+
+
 def validate_country_code(value: str) -> str:
     """Normalise and check a two-letter ISO 3166-1 alpha-2 country code, or raise."""
     cleaned = value.strip().upper()

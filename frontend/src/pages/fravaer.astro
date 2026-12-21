@@ -1114,7 +1114,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api_fravaer';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, formatDecimalInput, isoDate, kroner, todayIso } from '../lib/format';
   import {
     ABSENCE_KIND_OPTIONS,
     INNTEKTSMELDING_STATUS_OPTIONS,
@@ -1358,7 +1358,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const head = document.createElement('div');
         head.className = 'case-head';
         const title = document.createElement('strong');
-        title.textContent = `${c.employee_name} · ${absenceKindLabel(c.kind)} (${c.degree_percent} %)`;
+        title.textContent = `${c.employee_name} · ${absenceKindLabel(c.kind)} (${formatDecimalInput(c.degree_percent)} %)`;
         const badges = document.createElement('div');
         badges.className = 'table-actions';
         badges.append(makeBadge(`Dag ${c.days_sick}`, c.requires_inntektsmelding ? 'warning' : 'neutral'));
@@ -1505,8 +1505,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         const tdType = document.createElement('td');
         tdType.textContent =
-          rec.degree_percent !== '100.00'
-            ? `${absenceKindLabel(rec.kind)} (${rec.degree_percent} %)`
+          Number(rec.degree_percent) !== 100
+            ? `${absenceKindLabel(rec.kind)} (${formatDecimalInput(rec.degree_percent)} %)`
             : absenceKindLabel(rec.kind);
         if (rec.notes) {
           const note = document.createElement('span');
@@ -1851,7 +1851,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
 
         const tdPeriod = cell(`${isoDate(row.start_date)} – ${isoDate(row.end_date)}`, 'tabular');
-        const tdDegree = cell(`${row.degree_percent} %`, 'num');
+        const tdDegree = cell(`${formatDecimalInput(row.degree_percent)} %`, 'num');
         const tdNote = cell(row.followup_note ?? '–');
 
         const tdStatus = document.createElement('td');

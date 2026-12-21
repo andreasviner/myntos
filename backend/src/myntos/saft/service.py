@@ -792,6 +792,11 @@ async def load(
         owners=tuple(owner_entries),
         journals=journal_entries,
         user_id=str(exported_by.id),
+        header_comment=(
+            "TESTFORETAK - KUN FOR TESTING, IKKE GYLDIG REGNSKAPSDATA"
+            if getattr(company, "is_test", False)
+            else "MasterFiles and general ledger entries"
+        ),
     )
     return Snapshot(audit=audit, notes=tuple(notes))
 

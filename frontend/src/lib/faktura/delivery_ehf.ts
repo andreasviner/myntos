@@ -15,8 +15,7 @@ import { activateCompanyEhf, startConfirmAndActivateEhf } from '../ehf-setup';
 import { isoDate } from '../format';
 import { t } from '../i18n';
 import { defaultSetupMode, type EhfSetupMode } from '../peppol';
-import { setActiveCompany } from '../session';
-import { setChecked } from './dom';
+import { isTestCompany, setActiveCompany } from '../session';
 import {
   localizedActivateBothLabel,
   localizedActivateSendOnlyLabel,
@@ -32,68 +31,60 @@ export function selectedSetupMode(_ctx: FakturaContext, receiveInputId: string):
 }
 
 export function syncSetupLabels(_ctx: FakturaContext): void {
-  const setupReceive = el<HTMLInputElement>('#efaktura-setup-receive');
   const reviewReceive = el<HTMLInputElement>('#review-efaktura-receive');
-  el<HTMLButtonElement>('#efaktura-setup-activate').textContent = setupReceive.checked
-    ? localizedActivateBothLabel()
-    : localizedActivateSendOnlyLabel();
   el<HTMLButtonElement>('#review-efaktura-activate').textContent = reviewReceive.checked
     ? localizedActivateBothLabel()
     : localizedActivateSendOnlyLabel();
-  el<HTMLButtonElement>('#efaktura-setup-confirm').textContent =
-    localizedConfirmAndActivateLabel();
   el<HTMLButtonElement>('#review-efaktura-confirm').textContent =
     localizedConfirmAndActivateLabel();
 }
 
 export function renderSetupCard(ctx: FakturaContext): void {
-  el('#efaktura-setup-date').textContent = isoDate(ctx.state.catalogue.e_invoice_mandatory_from);
   const confirmed = ctx.state.peppol?.company_confirmed === true;
   const taken = ctx.state.externalReceiving === 'taken';
-  const setupReceive = el<HTMLInputElement>('#efaktura-setup-receive');
   const reviewReceive = el<HTMLInputElement>('#review-efaktura-receive');
   if (!ctx.state.setupReceivingTouched) {
-    const wantReceive = defaultSetupMode(ctx.state.externalReceiving) === 'send_and_receive';
-    setupReceive.checked = wantReceive;
-    reviewReceive.checked = wantReceive;
+    reviewReceive.checked = defaultSetupMode(ctx.state.externalReceiving) === 'send_and_receive';
   }
   const conflictText = taken ? localizedExternalReceivingConflictHint() : '';
-  el('#efaktura-setup-conflict').textContent = conflictText;
   el('#review-efaktura-conflict').textContent = conflictText;
-  show(el('#efaktura-setup-conflict'), taken);
   show(el('#review-efaktura-conflict'), taken);
-  show(el('#efaktura-setup-receive-row'), ctx.state.mayRegister);
   show(el('#review-efaktura-receive-row'), ctx.state.mayRegister);
 
-  const step = el('#efaktura-setup-step');
+  const step = el('#review-efaktura-step');
   if (!confirmed && ctx.state.mayRegister) {
     step.textContent = t(
-      'Bekreft selskapet med ID-porten, så aktiverer vi e-faktura (EHF) automatisk i samme steg.',
-      'Confirm the company with ID-porten and we will activate e-invoicing (EHF) automatically in the same step.',
+      'Bekreft selskapet med ID-porten, så aktiverer vi e-faktura (EHF) i samme steg før du utsteder fakturaen.',
+      'Confirm the company with ID-porten and we will activate e-invoicing (EHF) in the same step before you issue the invoice.',
     );
   } else if (!confirmed) {
     step.textContent = t(
-      'En eier eller administrator må bekrefte selskapet med ID-porten og aktivere e-faktura under Organisasjon → E-faktura før selskapet kan utstede fakturaer til andre bedrifter.',
-      'An owner or administrator must confirm the company with ID-porten and activate e-invoicing under Organization → E-invoicing before the company can issue invoices to other businesses.',
+      'En eier eller administrator må bekrefte selskapet med ID-porten og aktivere e-faktura under Innstillinger for selskapet → Tilkoblinger → E-faktura før selskapet kan utstede fakturaer til andre bedrifter.',
+      'An owner or administrator must confirm the company with ID-porten and activate e-invoicing under Company settings → Connections → E-invoicing before the company can issue invoices to other businesses.',
     );
   } else if (ctx.state.mayRegister) {
     step.textContent = t(
-      'Selskapet er bekreftet i Altinn. Trykk på knappen under for å aktivere e-faktura med en gang.',
-      'The company is confirmed in Altinn. Press the button below to activate e-invoicing right away.',
+      'Selskapet er bekreftet i Altinn. Aktiver e-faktura (EHF) under før du utsteder fakturaen.',
+      'The company is confirmed in Altinn. Activate e-invoicing (EHF) below before you issue the invoice.',
     );
   } else {
     step.textContent = t(
-      'En eier eller administrator må aktivere e-faktura under Organisasjon → E-faktura før selskapet kan utstede fakturaer til andre bedrifter.',
-      'An owner or administrator must activate e-invoicing under Organization → E-invoicing before the company can issue invoices to other businesses.',
+      'En eier eller administrator må aktivere e-faktura under Innstillinger for selskapet → Tilkoblinger → E-faktura før selskapet kan utstede fakturaer til andre bedrifter.',
+      'An owner or administrator must activate e-invoicing under Company settings → Connections → E-invoicing before the company can issue invoices to other businesses.',
     );
   }
-  show(el('#efaktura-setup-confirm'), !confirmed && ctx.state.mayRegister);
-  show(el('#efaktura-setup-activate'), confirmed && ctx.state.mayRegister);
-  show(el('#efaktura-setup-settings'), false);
+  show(el('#review-efaktura-settings'), false);
   syncSetupLabels(ctx);
 }
 
 export function updateEfakturaNote(ctx: FakturaContext): void {
+  if (isTestCompany(ctx.state.company)) {
+    el('#efaktura-note').textContent = t(
+      'I et testforetak merkes utstedte fakturaer som TESTFAKTURA uten lovpålagt fakturanummer. EHF, e-postutsendelse og delingslenker er deaktivert, men du kan laste ned og forhåndsvise test-PDF-en.',
+      'In a test company, issued invoices are marked TEST INVOICE without a statutory invoice number. EHF, email sending, and share links are disabled, while PDF download and preview work as usual.',
+    );
+    return;
+  }
   el('#efaktura-note').textContent = t(
     `Fra ${isoDate(ctx.state.catalogue.e_invoice_mandatory_from)} skal salg til andre bokføringspliktige faktureres elektronisk (EHF). Myntos lager EHF-filen for hver utstedte faktura. `,
     `From ${isoDate(ctx.state.catalogue.e_invoice_mandatory_from)}, sales to other businesses with bookkeeping obligations must be invoiced electronically (EHF). Myntos generates the EHF file for every issued invoice. `,
@@ -312,7 +303,6 @@ export async function activateEhfInline(ctx: FakturaContext,
       activation = await activateCompanyEhf(ctx.state.company.id, mode, { fallbackToSendOnly: true });
     }
     ctx.state.peppol = activation.standing;
-    ctx.state.consumerOnly = false;
     updateEfakturaNote(ctx);
     renderSetupCard(ctx);
     setStatus(status, '');
@@ -324,13 +314,13 @@ export async function activateEhfInline(ctx: FakturaContext,
       }),
     );
   } catch (error: unknown) {
-    if (error instanceof ApiError && error.code === 'company_address_missing') {
-      show(el('#efaktura-setup-settings'), true);
-    }
     if (ctx.state.company.verified && ctx.state.peppol !== null && !ctx.state.peppol.company_confirmed) {
       ctx.state.peppol = { ...ctx.state.peppol, company_confirmed: true };
     }
     renderSetupCard(ctx);
+    if (error instanceof ApiError && error.code === 'company_address_missing') {
+      show(el('#review-efaktura-settings'), true);
+    }
     setStatus(
       status,
       error instanceof ApiError
@@ -350,54 +340,9 @@ export function bindDeliveryEhfEvents(ctx: FakturaContext): void {
 
   ctx.dom.issueOnlyButton.addEventListener('click', () => issue(ctx, false));
 
-  el<HTMLInputElement>('#efaktura-setup-receive').addEventListener('change', (event) => {
+  el<HTMLInputElement>('#review-efaktura-receive').addEventListener('change', () => {
     ctx.state.setupReceivingTouched = true;
-    el<HTMLInputElement>('#review-efaktura-receive').checked = (
-      event.currentTarget as HTMLInputElement
-    ).checked;
     syncSetupLabels(ctx);
-  });
-
-  el<HTMLInputElement>('#review-efaktura-receive').addEventListener('change', (event) => {
-    ctx.state.setupReceivingTouched = true;
-    el<HTMLInputElement>('#efaktura-setup-receive').checked = (
-      event.currentTarget as HTMLInputElement
-    ).checked;
-    syncSetupLabels(ctx);
-  });
-
-  el<HTMLButtonElement>('#efaktura-setup-confirm').addEventListener('click', (event) => {
-    const button = event.currentTarget as HTMLButtonElement;
-    void activateEhfInline(ctx, 
-      button,
-      el('#efaktura-setup-status'),
-      selectedSetupMode(ctx, '#efaktura-setup-receive'),
-      true,
-      async (message) => {
-        ctx.actions.resetForm();
-        setStatus(ctx.dom.pageStatus, message, 'ok');
-      },
-    );
-  });
-
-  el<HTMLButtonElement>('#efaktura-setup-activate').addEventListener('click', (event) => {
-    const button = event.currentTarget as HTMLButtonElement;
-    void activateEhfInline(ctx, 
-      button,
-      el('#efaktura-setup-status'),
-      selectedSetupMode(ctx, '#efaktura-setup-receive'),
-      false,
-      async (message) => {
-        ctx.actions.resetForm();
-        setStatus(ctx.dom.pageStatus, message, 'ok');
-      },
-    );
-  });
-
-  el<HTMLButtonElement>('#efaktura-setup-consumer').addEventListener('click', () => {
-    ctx.state.consumerOnly = true;
-    ctx.actions.resetForm();
-    setChecked(ctx.dom, 'buyer_is_business', false);
   });
 
   el<HTMLButtonElement>('#review-efaktura-confirm').addEventListener('click', (event) => {
@@ -441,9 +386,6 @@ export function bindDeliveryEhfEvents(ctx: FakturaContext): void {
   el('#done-new').addEventListener('click', () => {
     ctx.actions.activateTab('ny');
     ctx.actions.resetForm();
-    const target = !el('#efaktura-setup-card').hidden
-      ? el('#efaktura-setup-card')
-      : el('#form-card');
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 }

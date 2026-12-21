@@ -10,7 +10,7 @@ Code: `backend/src/myntos/domain/bank/` (`camt.py` the camt.053 parser,
 `csv_import.py` the Norwegian/international bank CSV parser, `matching.py`
 the ranking, `rules.py` per-company bank rules, `multi_match.py` 1-to-many
 invoice settlement, `service.py` the database and composite splits),
-`api/v1/bank.py`, `/bank/` in the frontend. Built 2026-10-09; bank rules,
+`api/v1/bank/`, `/bank/` in the frontend. Built 2026-10-09; bank rules,
 1-to-many invoice settlement and bank-line-to-composite split added 2026-11-29;
 CSV bank statement preview/import, `has_verified_balance`, and automatic
 stale-aware PSD2 statement fetching on `/bank/` added 2026-12-13.
@@ -108,6 +108,41 @@ still used for that, below); `EndToEndId` (set by the payer, often
 rather than refused: pressing the button twice is not an error. Per company, so
 the ENK and the AS that took over its account can each import the same file.
 
+**Cross-source and unstable-reference deduplication (`domain/bank/service/dedup.py`,
+since 2026-12-17).** Exact `dedup_key` matching alone fails whenever the same
+bank movement arrives through two different sources (for example CSV → PSD2,
+`camt.053` → PSD2, or PSD2 → `camt.053` where ZTL `transactionId` differs from
+`AcctSvcrRef` or a CSV fingerprint) or when a PSD2 bank rotates an encrypted
+`enc!!` `transactionId`, assigns a `transactionId` after an initial
+`transactionId`-less booking, enriches metadata on a `fp:` row, or shifts a
+booking date by 1–2 days across midnight/settlement while keeping the same
+strong `EndToEndId` or KID. All three import paths (`ztl-v2`, `camt.053`, and
+`csv-v1`) therefore share `plan_bank_lines`:
+
+1. **Pass 1 (exact `dedup_key`):** keeps strict `409 bank_statement_conflict`
+   enforcement whenever a known reference changes amount, date, or direction,
+   and fills missing descriptive metadata / repairs legacy 128-char truncated
+   ZTL references.
+2. **Pass 2 (1-to-1 semantic multiset pairing):** pairs remaining incoming
+   entries against unconsumed existing rows on the same `bank_account_id`
+   matching exact `(booking_date, direction, amount, currency)` (or ±2 days
+   when carrying the exact same strong `EndToEndId` or >=5-digit KID), scoring
+   on `EndToEndId`/KID/text/value-date/reconciled-row affinity and refusing to
+   pair entries with conflicting non-empty KIDs or `EndToEndId`s. Because the
+   pairing is 1-to-1 per multiset, two genuinely identical movements on the
+   same day (such as two 25 kr card fees) are both preserved. For `camt.053`
+   imports, Pass 2 only pairs against cross-source (`ztl-v2`/`csv-v1`) or
+   `fp:` rows so distinct `AcctSvcrRef` entries across two `camt.053` files
+   remain independent.
+3. **Pass 3 (PSD2 self-healing):** during live `ztl-v2` syncs, if an earlier
+   ID rotation or cross-source import left excess duplicate rows across
+   separate statements for a date/direction/amount where the bank's live
+   response proves fewer movements exist, excess **unmatched** duplicate rows
+   are pruned automatically. A reconciled row (`is_matched`) is always kept
+   (receiving the fresher ZTL `bank_reference` and `dedup_key` before the
+   unmatched duplicate is removed), and archived `BankStatementFile` documents
+   and posted vouchers are never touched.
+
 ## The archive
 
 The file is primary documentation: the bank's own account of what moved. It is
@@ -136,11 +171,14 @@ same reason: it was our claim, not the ledger's.
 **Suggestions** (`matching.py`) are ranked, never applied:
 
 - Requirements, not points: the same amount to the øre, the same direction, the
-  voucher posted through 1920 (a cash payment is a coincidence, not a match),
-  still standing (not a reversal, not reversed), not already linked to another
-  line, and dated within 14 days before to 7 days after the booking date.
-  Lopsided because a card purchase is entered on the receipt's date and booked
-  by the bank days later.
+  voucher moving the statement's mapped bank GL account
+  (`CompanyBankAccount.effective_ledger_account`, `1920` by default or a mapped
+  bank/credit-line account such as `1921`, `1922`, `1960`, or `2390` — a cash
+  payment on `1900` is a coincidence, never a match, and vouchers on another
+  bank GL account are not cross-suggested), still standing (not a reversal, not
+  reversed), not already linked to another line, and dated within 14 days
+  before to 7 days after the booking date. Lopsided because a card purchase is
+  entered on the receipt's date and booked by the bank days later.
 - Points: the date (same day, within 3, within 7), the bank's counterparty name
   sharing a word with the voucher's party or description (company forms such as
   `AS` and `NORGE` do not count), the bank's free text doing the same (weaker),
@@ -240,7 +278,7 @@ when dates differ outside the suggestion window) and multi-voucher matching
 (`POST .../flere-bilag`).
 
 **Bank-first Mottatt matching & atomic booking (`domain/bank/matching.py`,
-`domain/bank/service.py`, since 2026-12-14).** Unmatched bank lines also score
+`domain/bank/service/`, since 2026-12-14).** Unmatched bank lines also score
 and rank unhandled (`status=ny`) incoming EHF documents
 (`incoming_ehf_suggestions`: KID, exact NOK gross amount respecting
 `faktura` → `ut` / `kreditnota` → `inn`, invoice number, seller name overlap,
@@ -260,6 +298,37 @@ documentation in one transaction (each using the line's exact `booking_date`,
   with 1-10 receipt files, validates all magic bytes before posting, books the
   voucher, archives every attachment, and reconciles the line atomically.
 
+**Internal transfers, built-in bank fees, and card-purchase triage (`domain/bank/transfers.py`,
+`domain/bank/smart_suggestions.py`, migration `d6e7f8a9b056`, since 2026-12-20).**
+- **Internal bank transfers (`bank_line_transfer_pair`, `match_kind="overforing"`):**
+  `suggest_internal_transfers` pairs unmatched opposite-direction movements of
+  the exact same amount and currency across two different `CompanyBankAccount`
+  rows within ±3 days. `POST .../bank/overforinger` and
+  `POST .../bank/overforinger/masse` reconcile one or many pairs atomically:
+  when the two bank accounts map to different GL accounts (e.g. `1920` and
+  `1921`), one balanced `kontooverforing` voucher (`Dr to_gl / Cr from_gl`,
+  VAT `0`) is posted and linked to both lines; when both share the same GL
+  account, both lines are linked with `transaction_pk=NULL` (zero net GL
+  effect). `DELETE .../linjer/{line_id}/avstemming` unlinks both lines cleanly.
+- **Built-in bank fee & interest detection (`smart_suggestions.py`):**
+  Detects Norwegian bank/card fees (including SpareBank 1 / Nets `VAREKJØP ...
+  TRANS(ER) TYPE 714/709`, `kontohold`, `gebyr`, `kortavgift`) and bank
+  interest (`kreditrente` / `debetrente`) without requiring manual bank-rule
+  setup (user bank rules still take precedence).
+  `POST .../bank/smartforslag/bokfor` books confirmed lines atomically, by
+  default grouping same-account, same-day fees into one combined voucher linked
+  to all lines via `BankVoucherSplitLine` (`match_kind="splittet_bilag"`).
+- **Concatenated card merchants, foreign-currency Inbox matching, and refund
+  hints (`matching.py`, `suggestions.py`):** Matches concatenated card names
+  (e.g. `ALIEXPRESSCOM` <-> `AliExpress`), foreign currency amounts printed in
+  card text (e.g. `EUR 158.78` against `ai_suggestion_json` / EHF foreign
+  totals and FX-spread NOK estimates), and flags same-account opposite-amount
+  merchant refunds within 45 days (`refund_hint`).
+- **On-demand KI triage (`myntos-ki`, `POST .../bank/ki-forslag`):**
+  Read-only (`KEY_PREVIEW`) AI proposal for up to 25 unexplained bank lines
+  using recent posted voucher history, the company's catalogue/parties, and
+  open Innboks items, validated strictly server-side before returning.
+
 ## Related & follow-ups
 
 - **PSD2 / Open Banking (ZTL Payment V2):** live company onboarding, BankID
@@ -274,7 +343,7 @@ documentation in one transaction (each using the line's exact `booking_date`,
   `camt.053` statements (converted via Norges Bank rates), per-account GL
   mappings (`1920`, `1921`, `1925`, `2390`), account-to-GL reconciliation, and
   many-to-one voucher-to-bank-line splits are implemented in
-  `domain/bank/payments.py` and `api/v1/bank_payments.py`.
+  `domain/bank/` (`pain001.py`, `transfers.py`, `service/`) and `api/v1/bank_payments.py`.
 - **CSV bank statement import (`domain/bank/csv_import.py`, migration
   `l2b3c4d5e632`, since 2026-12-13):** supports DNB, SpareBank 1, Nordea,
   Sbanken, Handelsbanken, Folio, Danske Bank, Bulder, Revolut, Wise, and

@@ -706,6 +706,14 @@ def test_company_closure_pauses_recurring_templates_and_purge_cleans_logo_produc
     )
     assert customer.status_code == 201, customer.text
 
+    setup_rec = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{company['id']}/faste-fakturaer/oppsett",
+        json={"email": "faktura@closure.no", "recurring_default_channel": "auto"},
+    )
+    assert setup_rec.status_code == 200, setup_rec.text
+
     rec = write(
         client,
         "POST",

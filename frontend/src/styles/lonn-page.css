@@ -1,0 +1,543 @@
+/* Styles for /lonn/ and its extracted tab-panel components (scoped under .lonn-page). */
+
+.lonn-page .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.lonn-page .page-head h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+}
+.lonn-page .head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.lonn-page .eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin: 0 0 0.4rem;
+}
+.lonn-page .orgnr {
+  margin: 0.2rem 0 0;
+}
+.lonn-page .lead {
+  color: var(--muted);
+  max-width: 72ch;
+  margin: 0 0 1rem;
+}
+.lonn-page .lonn-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 1.25rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+.lonn-page .lonn-tab {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  border-radius: var(--radius-pill);
+  padding: 0.48rem 0.95rem;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.lonn-page .lonn-tab:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+.lonn-page .lonn-tab[aria-selected='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.lonn-page .notice {
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  margin-bottom: 1rem;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.lonn-page .notice-warn {
+  background: var(--gold-soft);
+}
+.lonn-page .notice-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  border-color: var(--gold);
+}
+.lonn-page .notice-info {
+  background: var(--bg-tint);
+}
+.lonn-page .notice-sub {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--fg);
+}
+.lonn-page .card {
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: 1.35rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+.lonn-page .card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+.lonn-page .card-title {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.lonn-page .card-hint {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.lonn-page .card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.lonn-page .subform {
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+}
+.lonn-page .subform h3 {
+  margin: 0 0 0.8rem;
+  font-size: 1rem;
+}
+.lonn-page .subform-flat {
+  margin-top: 0.25rem;
+}
+.lonn-page .form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem 1rem;
+}
+.lonn-page #settings-form .form-grid,
+.lonn-page #fp-adj-form .form-grid,
+.lonn-page #nav-form .form-grid {
+  align-items: end;
+  gap: 0.85rem 1rem;
+}
+.lonn-page #settings-form .form-grid .field,
+.lonn-page #fp-adj-form .form-grid .field,
+.lonn-page #nav-form .form-grid .field {
+  margin-bottom: 0;
+}
+.lonn-page .fp-adj-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.65rem 1rem;
+  margin-bottom: 0.85rem;
+}
+.lonn-page .fp-adj-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.lonn-page .fp-adj-stat-label {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.lonn-page .fp-adj-stat-value {
+  font-size: 0.98rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.lonn-page .fp-adj-delta-pos {
+  color: var(--positive);
+}
+.lonn-page .fp-adj-delta-neg {
+  color: var(--negative);
+}
+.lonn-page .fp-adj-rev-form {
+  margin-top: 0.85rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+.lonn-page .settings-underenhet-hint {
+  margin: 0.65rem 0 0;
+}
+.lonn-page .settings-otp-block {
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+.lonn-page .settings-otp-hint {
+  margin: 0.3rem 0 0;
+}
+.lonn-page .settings-otp-fields {
+  margin-top: 0.75rem;
+}
+.lonn-page .run-form-intro {
+  margin: -0.35rem 0 0.85rem;
+}
+.lonn-page .num-input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+  max-width: 11rem;
+  margin-left: auto;
+}
+.lonn-page .draft-editor {
+  margin-top: 0.85rem;
+  padding: 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+}
+.lonn-page .draft-editor-head {
+  margin: 0 0 0.75rem;
+  font-size: 0.96rem;
+}
+.lonn-page .draft-editor-table {
+  margin-top: 0.75rem;
+}
+.lonn-page .draft-line-note {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-top: 0.15rem;
+}
+.lonn-page .tabular-input {
+  font-variant-numeric: tabular-nums;
+}
+.lonn-page .extra-tax-details {
+  margin-top: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+.lonn-page .extra-tax-details > summary {
+  padding: 0.65rem 0.9rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--fg);
+  cursor: pointer;
+  border-radius: var(--radius-small);
+}
+.lonn-page .extra-tax-details > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.lonn-page .extra-tax-body {
+  padding: 0.85rem 0.95rem 0.95rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.lonn-page .extra-tax-body .field-hint {
+  margin: 0;
+}
+.lonn-page .extra-tax-pill-wrap {
+  margin-top: 0.25rem;
+}
+.lonn-page .extra-tax-pill {
+  display: inline-block;
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+}
+.lonn-page .ben-fuel-badge {
+  margin-left: 0.35rem;
+  vertical-align: middle;
+}
+@media (max-width: 46rem) {
+  .lonn-page .lonn-tab,
+  .lonn-page .btn-small {
+    min-height: 2.75rem;
+  }
+  .lonn-page .num-input {
+    max-width: none;
+  }
+}
+.lonn-page .field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.88rem;
+}
+.lonn-page .field > span:first-child {
+  font-weight: 600;
+}
+.lonn-page .field-hint {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.lonn-page .check-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.8rem;
+}
+.lonn-page .check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+.lonn-page .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+.lonn-page .table-scroll {
+  overflow-x: auto;
+}
+.lonn-page .data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.lonn-page .data th,
+.lonn-page .data td {
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.lonn-page .data th.num,
+.lonn-page .data td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lonn-page .table-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.lonn-page .preview-box {
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+}
+.lonn-page .sub-head {
+  margin: 1rem 0 0.5rem;
+  font-size: 0.95rem;
+}
+.lonn-page .findings {
+  margin: 0 0 0.85rem;
+  padding: 0.65rem 1rem 0.65rem 1.8rem;
+  border-radius: var(--radius-small);
+  font-size: 0.88rem;
+}
+.lonn-page .findings.notes {
+  background: var(--gold-soft);
+}
+.lonn-page .runs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  margin-top: 1rem;
+}
+.lonn-page .run-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0.95rem;
+}
+.lonn-page .run-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+.lonn-page .run-head-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.lonn-page .run-meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin: 0.25rem 0 0.65rem;
+}
+.lonn-page .run-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.4rem;
+  font-size: 0.88rem;
+  margin-bottom: 0.7rem;
+}
+.lonn-page .badge {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg-tint);
+}
+.lonn-page .badge[data-tone='positive'] {
+  color: var(--positive);
+  border-color: var(--positive);
+}
+.lonn-page .badge[data-tone='warning'] {
+  background: var(--gold-soft);
+}
+.lonn-page .empty {
+  color: var(--muted);
+  font-size: 0.92rem;
+  margin: 0.6rem 0;
+}
+.lonn-page .run-subblock {
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+.lonn-page .subblock-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.55rem;
+}
+.lonn-page .subblock-head h3,
+.lonn-page .subblock-head h4 {
+  margin: 0;
+  font-size: 0.94rem;
+}
+.lonn-page .var-lines-list,
+.lonn-page .ready-claims-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.lonn-page .var-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 0.5rem;
+  padding: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  align-items: end;
+}
+.lonn-page .var-row-checks {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem;
+}
+.lonn-page .ready-claim-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg);
+  font-size: 0.88rem;
+}
+.lonn-page .nav-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.75rem 1.25rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+  margin-bottom: 0.75rem;
+}
+.lonn-page .nav-sum-label {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin-bottom: 0.2rem;
+}
+.lonn-page .nav-note-field {
+  margin-top: 0.75rem;
+}
+.lonn-page .depth-block {
+  padding-top: 0.9rem;
+  margin-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+.lonn-page .depth-block:first-of-type {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: none;
+}
+.lonn-page .depth-block h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.lonn-page .runs-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.65rem;
+  margin: 0.75rem 0 0.6rem;
+}
+.lonn-page .inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.86rem;
+  color: var(--muted);
+  cursor: pointer;
+  min-height: 2.25rem;
+}
+.lonn-page .inline-year-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.lonn-page .inline-year-field input {
+  width: 5.1rem;
+  padding: 0.32rem 0.48rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.84rem;
+  min-height: 2.15rem;
+}

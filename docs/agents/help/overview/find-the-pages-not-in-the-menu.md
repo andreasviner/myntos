@@ -1,14 +1,14 @@
 ---
 title: Find the pages that are not in the menu
-description: Where a person finds the Myntos pages that are not in the top menu (which has only Oversikt, Betaling, Faktura, Mottatt and Analyse, and Godkjenning while AI keys are switched on): the VAT return, the deadlines, SAF-T, bank reconciliation, the accounts for every year, opening balance, year-end, customers and suppliers, the chart of accounts, company settings and their own account. Use when someone asks where the MVA-melding, the frister, SAF-T, bank, kontoplan, parter, årsavslutning or settings are in Myntos.
+description: Where a person finds the Myntos pages that are not in the top menu (which has only Oversikt, Bokfør, Faktura, Innboks and Analyse, and Godkjenning while AI keys are switched on): the VAT return, the deadlines, SAF-T, bank reconciliation, the accounts for every year, opening balance, year-end, customers and suppliers, the chart of accounts, company settings and their own account. Use when someone asks where the MVA-melding, the frister, SAF-T, bank, kontoplan, parter, årsavslutning or settings are in Myntos.
 pages: /
 skill: myntos-selskap
 ---
 
 # Find the pages that are not in the menu
 
-The top menu is short on purpose: «Oversikt», «Betaling», «Faktura»,
-«Mottatt», «Analyse» and «KI» (KI chat over your books), «Godkjenning» while
+The top menu is short on purpose: «Oversikt», «Bokfør», «Faktura»,
+«Innboks», «Analyse» and «KI» (KI chat over your books), «Godkjenning» while
 the company has AI keys switched on, and «Mer» last (a searchable launcher for
 every accounting, payroll, reporting and filing module, also reachable with
 Ctrl+K / Cmd+K). The company's name at the top right holds the company
@@ -40,7 +40,7 @@ Find the page in the table and follow the path.
 | Altinn messages and Skatteetaten claims («Meldinger og krav») | «Mer» in the top menu → «Meldinger og krav», «Oversikt» → «Meldinger og krav» in the note at the bottom, or «Frister» → «Meldinger og krav →» | `https://myntos.no/meldinger/` |
 | SAF-T, the file Skatteetaten can ask for | «Oversikt» → «SAF-T» in the note at the bottom | `https://myntos.no/saft/` |
 | Bank reconciliation | «Oversikt» → «Bankavstemming» in the note at the bottom | `https://myntos.no/bank/` |
-| Supplier invoices and unpaid bills («Leverandørfakturaer») | «Oversikt» → «Leverandørfakturaer» in the note at the bottom, or from «Mottatt» and «Bankavstemming» | `https://myntos.no/leverandorfaktura/` |
+| Supplier invoices and unpaid bills («Leverandørfakturaer») | «Oversikt» → «Leverandørfakturaer» in the note at the bottom, or from «Innboks» and «Bankavstemming» | `https://myntos.no/leverandorfaktura/` |
 | The result and balance sheet for every year («Regnskap») | «Oversikt» → «Regnskapet år for år» at the top right, or in the note at the bottom | `https://myntos.no/regnskap/` |
 | Every voucher in the books, and an account's movements («Bilag») | «Oversikt» → «Se alle bilag →» under «Siste bevegelser» | `https://myntos.no/bilag/` |
 | The books from another program's SAF-T files | «Oversikt» → «Hent regnskapet» on the card shown while the books are empty, or «Hent regnskapet fra et annet program» in the note at the bottom | `https://myntos.no/tidligere-program/` |
@@ -54,7 +54,7 @@ Find the page in the table and follow the path.
 | Tax return («Skattemelding») | «Oversikt» → «Skattemelding» in the note at the bottom, or from «Frister» | `https://myntos.no/skattemelding/` |
 | Shareholder register and RF-1086 («Aksjonærregisteroppgave») | «Oversikt» → «Aksjonærregisteroppgave» in the note at the bottom, or from «Frister» | `https://myntos.no/aksjonaer/` |
 | Annual accounts to Regnskapsregisteret («Årsregnskap») | «Oversikt» → «Årsregnskap» in the note at the bottom, or from «Frister» | `https://myntos.no/aarsregnskap/` |
-| Customers and suppliers | «Faktura» → «Kunder og leverandører», or «Betaling» → «Se motpartene dine» under «Motpart» | `https://myntos.no/parter/` |
+| Customers and suppliers | «Faktura» → «Kunder og leverandører», or «Bokfør» → «Se motpartene dine» under «Motpart» | `https://myntos.no/parter/` |
 | The chart of accounts («kontoplanen») | The company page → «kontoplanen» under the company's details | `https://myntos.no/kontoplan/` |
 | Company settings, bank accounts, who has access | The gear icon at the top right («Innstillinger»), or the company's name at the top right → «Innstillinger for selskapet» | `https://myntos.no/organisasjon/` |
 | Monthly KI plans, weekly quota and KI invoices («KI-planer») | The company's name at the top right → «KI-planer», «KI-planer» in the footer, or «Se KI-planene» under «KI-nivå» | `https://myntos.no/planer/` |

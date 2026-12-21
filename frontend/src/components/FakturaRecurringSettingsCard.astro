@@ -1,0 +1,160 @@
+---
+/**
+ * Company-level settings and activation prerequisite for «Faste fakturaer»
+ * inside `/faktura/#innstillinger-faste`.
+ */
+---
+
+<div class="rec-set-panel" id="recurring-settings-card">
+  <p class="card-hint rec-set-intro">
+    Brukes for alle automatiske fakturautsendelser og abonnement. Når oppsettet er lagret kan du
+    opprette og sende faste fakturaer under fanen Faste fakturaer.
+  </p>
+
+  <p class="status rec-set-warn" id="recurring-settings-bank-warn" data-tone="error" hidden>
+    Selskapet må ha minst en bankkonto registrert før du kan aktivere faste fakturaer.
+    <a href="/organisasjon/#selskap">Legg til kontonummer under Selskapet</a>.
+  </p>
+
+  <p class="card-hint rec-set-readonly" id="recurring-settings-readonly" hidden>
+    Bare eiere og administratorer kan endre selskapsinnstillinger for faste fakturaer.
+  </p>
+
+  <form id="recurring-settings-form" class="rec-set-form" novalidate>
+    <div class="rec-set-grid">
+      <label class="field rec-set-field">
+        <span>Svaradresse (Svar til)</span>
+        <input
+          type="email"
+          id="rec-set-email"
+          name="email"
+          required
+          maxlength="320"
+          autocomplete="email"
+          placeholder="f.eks. post@firma.no"
+        />
+        <span class="field-hint">
+          Kundene svarer til denne adressen når faktura sendes på e-post fra Myntos.
+        </span>
+      </label>
+
+      <label class="field rec-set-field">
+        <span class="rec-set-label-row">
+          <span>Standard blindkopi (BCC) <span class="muted">(valgfritt)</span></span>
+          <button type="button" class="rec-set-quick-btn" id="rec-set-bcc-use-reply" hidden>
+            Bruk svaradressen
+          </button>
+        </span>
+        <input
+          type="email"
+          id="rec-set-bcc"
+          name="invoice_bcc_email"
+          maxlength="320"
+          autocomplete="email"
+          placeholder="f.eks. regnskap@firma.no"
+        />
+        <span class="field-hint">
+          Send en skjult kopi til egen innboks ved hver e-postutsending. Kan overstyres per mal.
+        </span>
+      </label>
+
+      <label class="field rec-set-field rec-set-field--channel">
+        <span>Standard leveringsmåte</span>
+        <select id="rec-set-channel" name="recurring_default_channel">
+          <option value="auto">Automatisk (EHF hvis kunden kan ta imot, ellers e-post)</option>
+          <option value="ehf">Kun e-faktura (EHF over Peppol)</option>
+          <option value="epost">Kun e-post (PDF-vedlegg fra EØS-posttjener)</option>
+          <option value="ehf_og_epost">Både EHF og e-post (sende kopi på e-post)</option>
+          <option value="ingen">Kun utsted og bokfør (sendes ikke ut)</option>
+        </select>
+        <span class="field-hint">
+          Forhåndsvelges når du oppretter en ny fast faktura med automatisk utsending.
+        </span>
+      </label>
+    </div>
+
+    <p class="status rec-set-status" id="rec-set-status" role="status" hidden></p>
+
+    <div class="rec-set-actions">
+      <button type="submit" class="btn btn-primary" id="rec-set-save">
+        Lagre og aktiver faste fakturaer
+      </button>
+      <button type="button" class="btn btn-ghost" id="rec-set-goto-faste" hidden>
+        Gå til Faste fakturaer →
+      </button>
+    </div>
+  </form>
+</div>
+
+<style>
+  .rec-set-panel {
+    display: flex;
+    flex-direction: column;
+  }
+  .rec-set-intro {
+    margin: 0 0 0.9rem;
+  }
+  .rec-set-warn,
+  .rec-set-readonly,
+  .rec-set-status {
+    margin: 0 0 0.85rem;
+  }
+  .rec-set-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .rec-set-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.85rem 1.2rem;
+  }
+  @media (max-width: 48rem) {
+    .rec-set-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .rec-set-field {
+    margin: 0;
+  }
+  .rec-set-field--channel {
+    grid-column: 1 / -1;
+    max-width: 34rem;
+  }
+  .rec-set-label-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem 0.6rem;
+  }
+  .rec-set-quick-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.12rem 0.5rem;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .rec-set-quick-btn:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .rec-set-quick-btn[hidden] {
+    display: none;
+  }
+  .rec-set-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+    padding-top: 0.15rem;
+  }
+</style>

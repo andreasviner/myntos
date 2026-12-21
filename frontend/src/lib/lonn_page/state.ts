@@ -14,8 +14,10 @@ import type {
   ExtendedEmployee,
   ExtendedPayrollRun,
 } from '../api_hr';
-import { el, show } from '../dom';
+import { ApiError } from '../api';
+import { el, setStatus, show } from '../dom';
 import { kroner } from '../format';
+import { t } from '../i18n';
 import type { Psd2PaymentReadiness } from '../psd2_pay_flow';
 import { canInCompany } from '../session';
 
@@ -190,6 +192,28 @@ export function mayWrite(ctx: LonnPageContext): boolean {
 
 export function mayManage(ctx: LonnPageContext): boolean {
   return canInCompany(ctx.company, 'organization:manage');
+}
+
+export function mayManageMembers(ctx: LonnPageContext): boolean {
+  return canInCompany(ctx.company, 'member:manage');
+}
+
+/**
+ * Reload page data after a mutation succeeded without overwriting the green
+ * confirmation message on the form or section if the reload transiently fails.
+ */
+export function refreshSafely(ctx: LonnPageContext): Promise<void> {
+  return ctx.actions.refreshAll().catch((err: unknown) => {
+    setStatus(
+      ctx.pageStatus,
+      err instanceof ApiError
+        ? err.message
+        : t(
+            'Endringen ble lagret, men oversikten kunne ikke oppdateres automatisk. Last siden på nytt.',
+            'The change was saved, but the overview could not refresh automatically. Reload the page.',
+          ),
+    );
+  });
 }
 
 export function cell(text: string, className?: string): HTMLTableCellElement {

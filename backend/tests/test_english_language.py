@@ -112,6 +112,7 @@ def test_account_language_preference_roundtrip_and_validation(client: TestClient
         "preferred_language": "en",
         "hide_agent_invite_warning": False,
         "hide_psd2_payment_fee_confirm": False,
+        "mottak_direct_account": False,
     }
 
     me = client.get("/api/v1/auth/me")
@@ -139,6 +140,7 @@ def test_account_language_preference_roundtrip_and_validation(client: TestClient
         "preferred_language": "nb",
         "hide_agent_invite_warning": False,
         "hide_psd2_payment_fee_confirm": False,
+        "mottak_direct_account": False,
     }
 
 

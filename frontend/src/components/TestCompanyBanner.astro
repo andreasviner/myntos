@@ -1,0 +1,103 @@
+---
+/**
+ * Non-dismissible Caution Ochre banner shown across all authenticated pages
+ * whenever the active company is a practice test company (`is_test === true`).
+ *
+ * Pre-painted synchronously by BaseLayout's inline `<script>` from
+ * `window.myntosCompany.isTest` to avoid layout flash, and kept in sync by
+ * `paintCompany()` in `lib/session.ts`.
+ */
+interface Props {
+  lang?: 'nb' | 'en';
+}
+
+const { lang = 'nb' } = Astro.props;
+---
+
+<div
+  class="testforetak-banner"
+  data-test-company-banner
+  hidden
+  role="status"
+  lang={lang}
+>
+  <div class="testforetak-banner-innhold">
+    <p class="testforetak-banner-tekst">
+      <strong class="testforetak-banner-merke">Testforetak</strong>
+      <span>
+        Fakturaer får ikke fakturanummer, og innsending til Altinn, Skatteetaten, EHF, bank og
+        e-post er deaktivert.
+      </span>
+    </p>
+    <div class="testforetak-banner-handlinger">
+      <a class="testforetak-banner-lenke" href="/nytt-selskap/">Opprett ekte selskap</a>
+      <a class="testforetak-banner-lenke" href="/slett-selskap/">Slett testforetak</a>
+    </div>
+  </div>
+</div>
+
+<style is:global>
+  .testforetak-banner {
+    max-width: 86.25rem;
+    margin: 0.75rem auto 0;
+    padding-inline: clamp(1.25rem, 2.2vw, 2rem);
+  }
+  .testforetak-banner-innhold {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.55rem 0.9rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.875rem;
+    line-height: 1.45;
+  }
+  .testforetak-banner-tekst {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 0.55rem;
+  }
+  .testforetak-banner-merke {
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 0.08rem 0.44rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid color-mix(in srgb, var(--gold) 42%, transparent);
+    background: color-mix(in srgb, var(--gold) 14%, var(--surface));
+    color: var(--gold-ink);
+  }
+  .testforetak-banner-handlinger {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.9rem;
+  }
+  .testforetak-banner-lenke {
+    color: var(--gold-ink);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 0.18rem;
+    white-space: nowrap;
+  }
+  .testforetak-banner-lenke:hover {
+    color: var(--fg-strong);
+  }
+  .testforetak-banner-lenke:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+  @media print {
+    .testforetak-banner {
+      display: none !important;
+    }
+  }
+</style>

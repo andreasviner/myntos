@@ -14,8 +14,11 @@ from myntos.domain.bilag.errors import UnsupportedDocumentError
 from myntos.domain.ledger import posting
 from myntos.domain.ledger.cashflow import (
     CASH_FLOW_TYPES,
+    NO_DOCUMENT_ALLOWED_TYPES,
+    SUBLEDGER_SETTLEMENT_ACCOUNTS,
     CashFlowDirection,
     get_type,
+    is_subledger_settlement,
     types_for,
 )
 from myntos.domain.ledger.chart import (
@@ -189,6 +192,32 @@ def test_settling_a_debt_is_neither_income_nor_cost() -> None:
         assert entry.default_tax_code == NO_VAT_CODE, code
 
 
+def test_subledger_settlement_categories_stay_on_1500_and_2400_without_vat() -> None:
+    """Clearing open receivables/payables from IB never touches P&L or VAT."""
+    rec = get_type("kundefordring_oppgjor")
+    pay = get_type("leverandorgjeld_oppgjor")
+
+    assert rec.direction is CashFlowDirection.INN
+    assert rec.account_number == "1500"
+    assert rec.default_tax_code == NO_VAT_CODE
+    assert not rec.is_income_statement
+    assert is_subledger_settlement(rec)
+    assert "kundefordring_oppgjor" in NO_DOCUMENT_ALLOWED_TYPES
+    assert "kreditnota_kundefordring_oppgjor" not in CASH_FLOW_TYPES
+
+    assert pay.direction is CashFlowDirection.UT
+    assert pay.account_number == "2400"
+    assert pay.default_tax_code == NO_VAT_CODE
+    assert not pay.is_income_statement
+    assert is_subledger_settlement(pay)
+    assert "leverandorgjeld_oppgjor" in NO_DOCUMENT_ALLOWED_TYPES
+    assert "refusjon_leverandorgjeld_oppgjor" not in CASH_FLOW_TYPES
+
+    assert set(SUBLEDGER_SETTLEMENT_ACCOUNTS) == {"1500", "2400"}
+    assert not is_subledger_settlement(get_type("salg_hoy_sats"))
+    assert not is_subledger_settlement(get_type("varekjop"))
+
+
 def test_a_currency_difference_is_a_finance_line_and_not_a_purchase() -> None:
     """Where the eBay bilag's 1 584,41 belongs.
 
@@ -273,15 +302,31 @@ def test_zero_rated_sales_codes_are_still_reportable() -> None:
 # --- Organisasjonsnummer --------------------------------------------------------
 
 
-@pytest.mark.parametrize("orgnr", ["910000004", "910000012", "910000020", "910 000 039"])
-def test_valid_orgnr_is_accepted_and_normalised(orgnr: str) -> None:
-    assert validate_orgnr(orgnr) == orgnr.replace(" ", "")
+@pytest.mark.parametrize(
+    ("orgnr", "expected"),
+    [
+        ("910000004", "910000004"),
+        ("910000012", "910000012"),
+        ("910000020", "910000020"),
+        ("910 000 039", "910000039"),
+        ("910\u00a0000\u00a0039", "910000039"),
+        ("NO910000004", "910000004"),
+        ("NO 910 000 004", "910000004"),
+        ("NO910000004MVA", "910000004"),
+        ("NO 910 000 004 MVA", "910000004"),
+        ("910 000 004 MVA", "910000004"),
+    ],
+)
+def test_valid_orgnr_is_accepted_and_normalised(orgnr: str, expected: str) -> None:
+    assert validate_orgnr(orgnr) == expected
 
 
 @pytest.mark.parametrize(
     "orgnr",
     [
         "910000005",  # right length, wrong check digit
+        "NO910000005MVA",  # Norwegian VAT wrapper, wrong check digit
+        "SE910000004",  # non-Norwegian country prefix
         "91000000",  # eight digits
         "9100000045",  # ten digits
         "91000000a",

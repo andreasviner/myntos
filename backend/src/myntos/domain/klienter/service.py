@@ -99,6 +99,7 @@ class ClientOverviewRow:
     overdue_payables_count: int
     last_voucher_date: date | None
     locked_through: str | None
+    is_test: bool = False
     has_logo: bool = False
     logo_version: str | None = None
     psd2_connected_accounts: int = 0
@@ -620,6 +621,7 @@ async def overview_for_user(
                 role=membership.role,
                 verified=company.is_verified,
                 system_user_approved=company.id in approved_sys,
+                is_test=bool(getattr(company, "is_test", False)),
                 next_deadline=next_deadline,
                 overdue_deadlines_count=overdue_count,
                 unbooked_incoming_count=unbooked_counts.get(company.id, 0),

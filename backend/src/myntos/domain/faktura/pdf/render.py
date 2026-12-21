@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from myntos.core.brand import brand_name
 from myntos.domain.faktura import kid as faktura_kid
 from myntos.domain.faktura.catalogue import unit_label
 from myntos.domain.faktura.models import (
@@ -22,6 +23,7 @@ from myntos.domain.faktura.models import (
 from myntos.domain.faktura.totals import DocumentTotals, line_net, totals
 from myntos.domain.faktura.vat import percent
 from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.test_company import is_test_document_number
 
 from .canvas import _build_pdf, _Page
 from .footer import _foot, _foot_height, _note_lines, _row_height
@@ -55,15 +57,17 @@ def _continuation_header(
     page_count: int,
     is_first_notes_page: bool,
     spec: _StyleSpec | None = None,
+    is_test: bool = False,
 ) -> float:
     """Compact header for overflow note pages so maximum vertical space stays available."""
     active = spec or _style_of(document)
     serif = active.serif
     labels = _labels(document)
-    top = PAGE_HEIGHT - MARGIN
+    is_test_doc = is_test or is_test_document_number(document.document_number)
+    top = PAGE_HEIGHT - MARGIN - (10.0 if is_test_doc else 0.0)
     right = PAGE_WIDTH - MARGIN
 
-    if active.top_bar_height > 0 and active.top_bar_rgb is not None:
+    if not is_test_doc and active.top_bar_height > 0 and active.top_bar_rgb is not None:
         page.rect(
             0,
             PAGE_HEIGHT - active.top_bar_height,
@@ -72,7 +76,15 @@ def _continuation_header(
             fill_rgb=active.top_bar_rgb,
         )
 
-    raw_title = labels["credit_note"] if document.is_credit_note else labels["invoice"]
+    if is_test_doc:
+        en = _lang(document) == "en"
+        raw_title = (
+            ("TEST CREDIT NOTE" if en else "TESTKREDITNOTA")
+            if document.is_credit_note
+            else ("TEST INVOICE" if en else "TESTFAKTURA")
+        )
+    else:
+        raw_title = labels["credit_note"] if document.is_credit_note else labels["invoice"]
     title = _display_title(raw_title, active)
     page.text(MARGIN, top - 4, document.seller_name, size=12, bold=True, rgb=active.ink_rgb)
     if document.seller_orgnr:
@@ -86,8 +98,13 @@ def _continuation_header(
         )
 
     page.right(right, top - 4, title, size=13, bold=True, rgb=active.title_rgb, serif=serif)
-    number_label = labels["credit_number"] if document.is_credit_note else labels["number"]
-    number_value = document.document_number or labels["draft"]
+    if is_test_doc:
+        en = _lang(document) == "en"
+        number_label = "Status"
+        number_value = "Test (no invoice no.)" if en else "Test (ikke fakturanr.)"
+    else:
+        number_label = labels["credit_number"] if document.is_credit_note else labels["number"]
+        number_value = document.document_number or labels["draft"]
     page.right(right - 90, top - 19, number_label, size=8.5, rgb=active.muted_rgb, serif=serif)
     page.right(right, top - 19, number_value, size=8.5, bold=True, rgb=active.ink_rgb, serif=serif)
     page.right(right - 90, top - 30, labels["page"], size=8.5, rgb=active.muted_rgb, serif=serif)
@@ -227,38 +244,30 @@ def _plan_layout(
     )
 
 
-def _paginate(
-    document: SalesDocument,
-    computed: DocumentTotals,
-    *,
-    logo: LogoImage | None = None,
-    attachment_names: Sequence[str] = (),
-    spec: _StyleSpec | None = None,
-) -> list[list[SalesDocumentLine]]:
-    """Split lines across pages so total page count is known before drawing page 1."""
-    return _plan_layout(
-        document, computed, logo=logo, attachment_names=attachment_names, spec=spec
-    ).line_chunks
-
-
 def render(
     document: SalesDocument,
     *,
     logo: LogoImage | None = None,
     attachment_names: Sequence[str] = (),
     style: PdfStyle | str | None = None,
+    is_test: bool = False,
 ) -> bytes:
     """``document`` as PDF bytes, optionally with an embedded company logo.
 
     Works on a draft as well as an issued document: a draft prints ``utkast``
     (or ``draft`` in English) wherever issue-time fields (number, auto-KID,
-    or unset issue date / foreign exchange rate) will be assigned.
+    or unset issue date / foreign exchange rate) will be assigned, plus a
+    large diagonal ``UTKAST``/``DRAFT`` watermark behind every page. Test
+    companies render without a statutory invoice number and with a visible
+    top warning banner and ``TESTFAKTURA``/``TEST INVOICE`` watermark on
+    every page instead.
     """
     active = _style_of(document, style=style)
     serif = active.serif
     computed = totals(document)
     lang = _lang(document)
     labels = _labels(document)
+    is_test_doc = is_test or is_test_document_number(document.document_number)
     plan = _plan_layout(
         document, computed, logo=logo, attachment_names=attachment_names, spec=active
     )
@@ -273,7 +282,13 @@ def render(
             page,
             document,
             _header(
-                page, document, page_no=index + 1, page_count=total_pages, logo=logo, spec=active
+                page,
+                document,
+                page_no=index + 1,
+                page_count=total_pages,
+                logo=logo,
+                spec=active,
+                is_test=is_test_doc,
             ),
             spec=active,
         )
@@ -373,6 +388,7 @@ def render(
             page_count=total_pages,
             is_first_notes_page=note_index == 0,
             spec=active,
+            is_test=is_test_doc,
         )
         for note_line in note_chunk:
             if note_line:
@@ -380,6 +396,25 @@ def render(
                 y -= _NOTE_PAGE_LINE_STEP
             else:
                 y -= _NOTE_PAGE_BLANK_STEP
+
+    if is_test_doc:
+        banner_text = (
+            "TEST COMPANY - NOT A VALID INVOICE (NO INVOICE NUMBER)"
+            if lang == "en"
+            else "TESTFORETAK - IKKE ET GYLDIG SALGSDOKUMENT (UTEN FAKTURANUMMER)"
+        )
+        watermark_text = "TEST INVOICE" if lang == "en" else "TESTFAKTURA"
+        for page in pages:
+            page.diagonal_watermark(watermark_text)
+            page.test_banner(banner_text)
+    elif not document.is_issued:
+        watermark_text = "DRAFT" if lang == "en" else "UTKAST"
+        for page in pages:
+            page.diagonal_watermark(
+                watermark_text,
+                size=112.0,
+                rgb=(0.86, 0.87, 0.88),
+            )
 
     return _build_pdf(pages, logo=logo, serif=serif)
 
@@ -513,9 +548,9 @@ def build_sample_document(
         payment_reference_auto=False,
         buyer_reference="Ola Nordmann",
         note=(
-            "Sample invoice for previewing invoice PDF styles in Myntos."
+            f"Sample invoice for previewing invoice PDF styles in {brand_name()}."
             if en
-            else "Eksempelfaktura for forhåndsvisning av fakturautseende i Myntos."
+            else f"Eksempelfaktura for forhåndsvisning av fakturautseende i {brand_name()}."
         ),
         reverse_charge=False,
         document_discount_rate=Decimal("0.000000"),

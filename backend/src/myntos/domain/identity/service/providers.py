@@ -17,6 +17,7 @@ from myntos.domain.identity.errors import (
     IdentityAlreadyLinkedError,
     IdentityNotFoundError,
     LastSignInMethodError,
+    NoLinkedAccountError,
     UnverifiedProviderEmailError,
 )
 from myntos.domain.identity.models import (
@@ -64,9 +65,13 @@ async def _identity_for(
 
 
 async def sign_in_with_provider(
-    db: AsyncSession, provider: IdentityProvider, profile: OidcProfile
+    db: AsyncSession,
+    provider: IdentityProvider,
+    profile: OidcProfile,
+    *,
+    allow_create: bool = True,
 ) -> ProviderSignIn:
-    """Sign in (or sign up) with a verified profile from an identity provider.
+    """Sign in (or sign up when ``allow_create=True``) with a verified provider profile.
 
     Three rules, and the middle one is the security-critical one:
 
@@ -79,14 +84,18 @@ async def sign_in_with_provider(
       does not check ownership could sign in as that Myntos user. This is the
       classic federated-login takeover (Microsoft's nOAuth advisory is the
       same bug), and refusing here is the whole defence.
-    - An unknown ``sub`` with no matching account gets a new one, verified or
-      not. The account is fresh, so there is nobody to take over; what an
-      unverified address still allows is squatting an address in order to
-      collect an organization invitation sent to it, and that is equally open
-      through password signup, which also creates the account before the
-      address is confirmed. What answers squatting is the reset link, which
-      reaches the real owner (myntos.domain.identity.email_tokens), not a
-      refusal at the door. Refusing here would therefore buy no security while making
+    - An unknown ``sub`` with no matching account gets a new one when
+      ``allow_create=True`` (web sign-in), verified or not. When
+      ``allow_create=False`` (mobile companion login flows), unknown accounts
+      are refused with :class:`NoLinkedAccountError` so the mobile app never
+      creates new accounts or organizations on-device. The account is fresh
+      when created on web, so there is nobody to take over; what an unverified
+      address still allows is squatting an address in order to collect an
+      organization invitation sent to it, and that is equally open through
+      password signup, which also creates the account before the address is
+      confirmed. What answers squatting is the reset link, which reaches the
+      real owner (myntos.domain.identity.email_tokens), not a refusal at the
+      door. Refusing here would therefore buy no security while making
       Microsoft sign-in impossible for anyone who has not switched on the
       ``xms_edov`` optional claim.
 
@@ -134,10 +143,20 @@ async def sign_in_with_provider(
         return ProviderSignIn(user, created=False, reclaimed=False)
 
     if profile.email is None:
+        if not allow_create:
+            raise NoLinkedAccountError(
+                "det finnes ingen konto knyttet til denne innloggingen ennå. "
+                "Logg inn med e-post og passord hvis du allerede har en konto."
+            )
         raise ValueError(f"{provider.value} asserts no email; it cannot sign in by address")
 
     email = normalise_email(profile.email)
     existing = await get_user_by_email(db, email)
+    if existing is None and not allow_create:
+        raise NoLinkedAccountError(
+            "det finnes ingen konto knyttet til denne innloggingen ennå. "
+            "Logg inn med e-post og passord hvis du allerede har en konto."
+        )
     created = existing is None
 
     if existing is not None and not profile.email_verified:

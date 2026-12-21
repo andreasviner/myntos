@@ -1,0 +1,742 @@
+---
+/**
+ * Part 3 of recurring invoice setup (collapsible accordion item):
+ * Fritekst, Avansert (including payment terms, currency, language, PDF style, references),
+ * template line editor, and live totals.
+ */
+import PdfStylePicker from './PdfStylePicker.astro';
+---
+
+<details class="rec-acc" id="recurring-part-3">
+  <summary class="rec-acc-summary">
+    <span class="rec-acc-lead">
+      <span class="rec-part-num" aria-hidden="true">3</span>
+      <span class="rec-acc-title">Fakturaoppsett</span>
+    </span>
+    <span class="rec-acc-right">
+      <span class="rec-acc-missing" id="recurring-part-3-missing" hidden></span>
+      <span class="rec-acc-meta" id="recurring-part-3-summary">Linjer og tilpasninger</span>
+      <svg
+        class="rec-acc-chevron"
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M4 6L8 10L12 6"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </svg>
+    </span>
+  </summary>
+
+  <div class="rec-acc-body">
+    <div class="form-disclosures">
+      <details class="form-disclosure" id="recurring-note-details">
+        <summary class="disclosure-summary">
+          <span class="disclosure-lead">
+            <svg
+              class="disclosure-chevron"
+              width="14"
+              height="14"
+              viewBox="0 0 14 14"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M3.5 5.25L7 8.75L10.5 5.25"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              ></path>
+            </svg>
+            <span class="disclosure-title">Fritekst på fakturaen</span>
+          </span>
+          <span class="disclosure-meta" id="recurring-note-summary">Valgfritt</span>
+        </summary>
+        <div class="disclosure-body rec-note-body">
+          <div class="rec-token-row">
+            <span class="rec-token-label">Sett inn dynamisk periode:</span>
+            <button type="button" class="rec-token-chip" data-rec-target="note">
+              &#123;periode&#125;
+            </button>
+            <button type="button" class="rec-token-chip" data-rec-target="note">
+              &#123;måned&#125;
+            </button>
+            <button type="button" class="rec-token-chip" data-rec-target="note">
+              &#123;år&#125;
+            </button>
+            <button type="button" class="rec-token-chip" data-rec-target="note">
+              &#123;kvartal&#125;
+            </button>
+            <button type="button" class="rec-token-chip" data-rec-target="note">
+              &#123;forfall&#125;
+            </button>
+          </div>
+          <label class="field note-field">
+            <span class="sr-only">Fritekst på fakturaen</span>
+            <textarea
+              class="note-text"
+              name="note"
+              rows="4"
+              maxlength="20000"
+              spellcheck="true"
+              lang="nb"
+              data-doc-text
+              placeholder="Valgfri melding eller fast spesifikasjon som kopieres til hver faktura. Eksempel: Gjelder {periode}."
+            ></textarea>
+          </label>
+        </div>
+      </details>
+
+      <details class="form-disclosure" id="recurring-advanced-details">
+        <summary class="disclosure-summary">
+          <span class="disclosure-lead">
+            <svg
+              class="disclosure-chevron"
+              width="14"
+              height="14"
+              viewBox="0 0 14 14"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M3.5 5.25L7 8.75L10.5 5.25"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              ></path>
+            </svg>
+            <span class="disclosure-title">Avansert</span>
+            <span class="disclosure-chips" id="recurring-advanced-chips" hidden></span>
+          </span>
+          <span class="disclosure-meta" id="recurring-advanced-defaults"></span>
+        </summary>
+        <div class="disclosure-body advanced-body">
+          <div class="advanced-grid">
+            <label class="field">
+              <span>Betalingsfrist (dager)</span>
+              <input
+                type="number"
+                name="payment_terms_days"
+                min="0"
+                max="365"
+                value="14"
+                required
+              />
+            </label>
+            <label class="field" id="recurring-bank-wrap" hidden>
+              <span>Betales til</span>
+              <select name="bank_account_id" id="recurring-bank-account"></select>
+            </label>
+            <label class="field">
+              <span>Leveringssted</span>
+              <input
+                type="text"
+                name="delivery_place"
+                maxlength="255"
+                placeholder="Selskapets poststed"
+              />
+            </label>
+            <div class="field">
+              <label class="field-inline-label" for="recurring-buyer-reference">
+                Deres referanse / kontaktperson
+              </label>
+              <input
+                type="text"
+                name="buyer_reference"
+                id="recurring-buyer-reference"
+                maxlength="128"
+                placeholder="F.eks. Ola Nordmann eller avdeling"
+              />
+              <div class="rec-contact-picks" id="recurring-ref-picks" hidden>
+                <span class="rec-contact-picks-label">Kontaktpersoner:</span>
+                <div class="rec-contact-chips" id="recurring-ref-chips"></div>
+              </div>
+            </div>
+            <label class="field">
+              <span>Bestillingsnummer (PO)</span>
+              <input
+                type="text"
+                name="order_reference"
+                maxlength="128"
+                autocomplete="off"
+                placeholder="Kundens innkjøpsordre"
+              />
+            </label>
+            <label class="field">
+              <span>Prosjektreferanse</span>
+              <input
+                type="text"
+                name="project_reference"
+                maxlength="128"
+                autocomplete="off"
+                placeholder="Valgfritt prosjekt eller avtalenummer"
+              />
+            </label>
+            <label class="field">
+              <span>Språk på faktura-PDF</span>
+              <select name="language">
+                <option value="nb">Norsk (bokmål)</option>
+                <option value="en">Engelsk (English)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Valuta</span>
+              <select name="currency_code">
+                <option value="NOK">NOK (norske kroner)</option>
+                <option value="EUR">EUR (euro)</option>
+                <option value="USD">USD (amerikanske dollar)</option>
+                <option value="GBP">GBP (britiske pund)</option>
+                <option value="SEK">SEK (svenske kroner)</option>
+                <option value="DKK">DKK (danske kroner)</option>
+                <option value="CHF">CHF (sveitsiske franc)</option>
+                <option value="CAD">CAD (kanadiske dollar)</option>
+                <option value="AUD">AUD (australske dollar)</option>
+                <option value="JPY">JPY (japanske yen)</option>
+                <option value="PLN">PLN (polske zloty)</option>
+                <option value="ISK">ISK (islandske kroner)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Fakturarabatt</span>
+              <select name="document_discount_mode">
+                <option value="none">Ingen</option>
+                <option value="percent">Prosent (%)</option>
+                <option value="amount">Beløp eks. mva</option>
+              </select>
+            </label>
+            <label class="field" id="recurring-discount-value-wrap" hidden>
+              <span id="recurring-discount-value-label">Rabatt</span>
+              <input
+                type="text"
+                name="document_discount_value"
+                inputmode="decimal"
+                placeholder="0"
+              />
+            </label>
+          </div>
+
+          <div class="advanced-toggles">
+            <label class="check">
+              <input type="checkbox" name="buyer_is_business" checked />
+              <span>Kjøperen er bokføringspliktig (næringsdrivende)</span>
+            </label>
+            <label class="check">
+              <input type="checkbox" name="reverse_charge" />
+              <span>Omvendt avgiftsplikt (kjøper beregner mva)</span>
+            </label>
+            <label class="check">
+              <input type="checkbox" name="payment_reference_auto" />
+              <span>Bruk KID på fakturaen</span>
+            </label>
+          </div>
+
+          <div class="advanced-appearance">
+            <PdfStylePicker idPrefix="recurring-style" groupName="recurring_pdf_style" />
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div class="recurring-lines-wrap">
+      <div class="rec-lines-head">
+        <h4 class="findings-title">Linjer i malen</h4>
+        <div class="rec-token-row">
+          <span class="rec-token-label">Sett inn i linjebeskrivelse:</span>
+          <button type="button" class="rec-token-chip" data-rec-target="line">
+            &#123;periode&#125;
+          </button>
+          <button type="button" class="rec-token-chip" data-rec-target="line">
+            &#123;måned&#125;
+          </button>
+          <button type="button" class="rec-token-chip" data-rec-target="line">
+            &#123;år&#125;
+          </button>
+          <button type="button" class="rec-token-chip" data-rec-target="line">
+            &#123;kvartal&#125;
+          </button>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="data" id="recurring-lines-table">
+          <thead>
+            <tr>
+              <th class="rec-col-desc">Beskrivelse</th>
+              <th class="num rec-col-qty">Antall</th>
+              <th class="rec-col-unit">Enhet</th>
+              <th class="num rec-col-price">Pris eks. mva</th>
+              <th class="rec-col-vat">Mva</th>
+              <th class="num rec-col-disc">Rabatt %</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="recurring-lines-body"></tbody>
+        </table>
+      </div>
+      <div class="rec-lines-foot">
+        <div class="line-actions">
+          <button type="button" class="btn btn-ghost btn-small" id="recurring-add-line">
+            Legg til linje
+          </button>
+          <select
+            id="recurring-product-picker"
+            class="product-picker"
+            aria-label="Legg til linje fra produktregisteret i fast faktura"
+            hidden
+          ></select>
+        </div>
+        <div class="rec-totals" aria-live="polite">
+          <div id="recurring-total-discount-row" hidden>
+            <span>Fakturarabatt</span>
+            <span id="recurring-total-discount"></span>
+          </div>
+          <div>
+            <span>Sum eks. mva</span>
+            <span id="recurring-total-net">0,00 kr</span>
+          </div>
+          <div>
+            <span>Merverdiavgift</span>
+            <span id="recurring-total-vat">0,00 kr</span>
+          </div>
+          <div class="grand">
+            <span>Å betale</span>
+            <span id="recurring-total-gross">0,00 kr</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</details>
+
+<style>
+  .rec-acc {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    transition: border-color 140ms ease;
+  }
+  .rec-acc[open] {
+    border-color: var(--border-strong);
+  }
+  .rec-acc-summary {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.85rem 1rem;
+    cursor: pointer;
+    border-radius: var(--radius-small);
+    transition: background-color 140ms ease;
+  }
+  .rec-acc-summary::-webkit-details-marker {
+    display: none;
+  }
+  .rec-acc-summary:hover {
+    background: var(--surface-2);
+  }
+  .rec-acc-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .rec-acc-lead {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+  .rec-part-num {
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .rec-acc[open] > .rec-acc-summary .rec-part-num {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+  .rec-acc[data-done='true']:not([open]) > .rec-acc-summary .rec-part-num {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .rec-acc[data-missing='true']:not([open]) {
+    border-color: var(--gold-line);
+  }
+  .rec-acc[data-missing='true']:not([open]) > .rec-acc-summary .rec-part-num {
+    background: var(--gold-soft);
+    border-color: var(--gold-line);
+    color: var(--gold-ink);
+  }
+  .rec-acc-missing {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.74rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .rec-acc-missing[hidden] {
+    display: none;
+  }
+  .rec-acc-title {
+    font-size: 0.96rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .rec-acc-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .rec-acc-meta {
+    font-size: 0.84rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: min(32rem, 60vw);
+  }
+  .rec-acc-chevron {
+    color: var(--muted);
+    flex-shrink: 0;
+    transition: transform 180ms ease;
+  }
+  .rec-acc[open] > .rec-acc-summary .rec-acc-chevron {
+    transform: rotate(180deg);
+  }
+  .rec-acc-body {
+    padding: 1rem 1.05rem 1.1rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+  .field-inline-label {
+    display: block;
+    font-size: 0.88rem;
+    font-weight: 500;
+    margin-bottom: 0.3rem;
+  }
+  .field[data-source='ki'] > :is(input, select, textarea) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+  .field[data-source='ki'] > span:first-child::after,
+  .field[data-source='ki'] > label.field-inline-label::after {
+    content: attr(data-source-tag);
+    margin-left: 0.4rem;
+    font-size: 0.62rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 700;
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-pill);
+    padding: 0 0.3rem;
+    vertical-align: 0.1em;
+  }
+  .rec-contact-picks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.45rem;
+    margin-top: 0.4rem;
+  }
+  .rec-contact-picks[hidden] {
+    display: none;
+  }
+  .rec-contact-picks-label,
+  .rec-token-label {
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .rec-contact-chips,
+  .rec-token-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .rec-token-chip,
+  .rec-contact-chips :global(.rec-contact-chip) {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg-strong);
+    border-radius: var(--radius-pill);
+    padding: 0.2rem 0.58rem;
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .rec-token-chip {
+    font-family: var(--font-numeric);
+  }
+  .rec-token-chip:hover,
+  .rec-contact-chips :global(.rec-contact-chip:hover),
+  .rec-contact-chips :global(.rec-contact-chip[aria-pressed='true']) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .form-disclosures {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  .form-disclosure {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+  .disclosure-summary {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem 0.8rem;
+    padding: 0.65rem 0.85rem;
+    cursor: pointer;
+    border-radius: var(--radius-small);
+    transition: background-color 140ms ease;
+  }
+  .disclosure-summary::-webkit-details-marker {
+    display: none;
+  }
+  .disclosure-summary:hover {
+    background: var(--surface-2);
+  }
+  .disclosure-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .disclosure-lead {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.55rem;
+    min-width: 0;
+  }
+  .disclosure-chevron {
+    color: var(--muted);
+    flex-shrink: 0;
+    transition: transform 180ms ease;
+  }
+  details[open] > summary .disclosure-chevron {
+    transform: rotate(180deg);
+  }
+  .disclosure-title {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .disclosure-meta {
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .disclosure-chips {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+  }
+  #recurring-advanced-chips :global(.adv-chip) {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.74rem;
+    font-weight: 600;
+    padding: 0.08rem 0.48rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+    font-variant-numeric: tabular-nums;
+  }
+  .disclosure-body {
+    padding: 0.9rem;
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
+    border-radius: 0 0 calc(var(--radius-small) - 1px) calc(var(--radius-small) - 1px);
+  }
+  .rec-note-body,
+  .advanced-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .note-field {
+    margin-bottom: 0;
+  }
+  .note-text {
+    font-size: 0.98rem;
+    line-height: 1.55;
+    resize: vertical;
+  }
+  .advanced-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.7rem 0.95rem;
+    align-items: start;
+  }
+  .advanced-grid .field {
+    margin-bottom: 0;
+  }
+  .advanced-toggles {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+  }
+  .advanced-toggles .check {
+    margin: 0;
+    align-items: center;
+  }
+  .advanced-appearance {
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+  .recurring-lines-wrap {
+    margin: 0.15rem 0 0;
+  }
+  .rec-lines-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.55rem;
+  }
+  .findings-title {
+    font-size: 0.92rem;
+    margin: 0;
+  }
+  .rec-lines-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 0.75rem;
+  }
+  .line-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .product-picker {
+    width: auto;
+    max-width: min(100%, 18rem);
+    font-size: 0.9rem;
+    padding: 0.35rem 0.6rem;
+  }
+  .rec-totals {
+    margin-left: auto;
+    min-width: min(100%, 16rem);
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.92rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .rec-totals div {
+    display: flex;
+    justify-content: space-between;
+    gap: 1.5rem;
+  }
+  .rec-totals div[hidden] {
+    display: none;
+  }
+  .rec-totals .grand {
+    border-top: 1px solid var(--border);
+    padding-top: 0.4rem;
+    margin-top: 0.15rem;
+    font-weight: 700;
+    color: var(--fg-strong);
+  }
+  .rec-col-desc {
+    width: 34%;
+  }
+  .rec-col-qty,
+  .rec-col-disc {
+    width: 5.5rem;
+  }
+  .rec-col-unit {
+    width: 6.5rem;
+  }
+  .rec-col-price {
+    width: 8rem;
+  }
+  .rec-col-vat {
+    width: 11rem;
+  }
+  #recurring-lines-table :global(input),
+  #recurring-lines-table :global(select) {
+    width: 100%;
+    min-width: 4rem;
+  }
+  #recurring-lines-table :global(input[name='description']) {
+    min-width: 16rem;
+  }
+  #recurring-lines-table :global(select[name='tax_code']) {
+    min-width: 9rem;
+  }
+  #recurring-lines-table :global(tr[data-source='ki'] td) {
+    background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+  }
+  #recurring-lines-table :global(input[data-missing='true']),
+  #recurring-lines-table :global(select[data-missing='true']) {
+    background: var(--gold-soft);
+    border-color: var(--gold-line);
+  }
+  #recurring-lines-table :global(.rec-line-missing-hint) {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--gold-ink);
+  }
+  .num {
+    text-align: right;
+  }
+  @media (pointer: coarse) {
+    .rec-token-chip,
+    .rec-contact-chips :global(.rec-contact-chip) {
+      min-height: 2.5rem;
+    }
+  }
+</style>

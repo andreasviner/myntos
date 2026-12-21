@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MvaRegistrationOverview } from './api';
-import { describeMvaGoal, statusTone } from './dashboard_goals';
+import { describeMvaGoal, shouldShowMvaGoalCard, statusTone } from './dashboard_goals';
 import { parseMoneyInput } from './mva_registrering_retro';
 
 function makeOverview(overrides: Partial<MvaRegistrationOverview> = {}): MvaRegistrationOverview {
@@ -97,6 +97,21 @@ describe('dashboard_goals', () => {
     expect(view.badgeText).toBe('Mva-registrert');
     expect(view.subtitle).toContain('1 faktura klar for etterfakturering');
     expect(view.ctaLabel).toContain('Fullfør overgangen');
+  });
+
+  it('hides the homescreen goal card whenever the company is already VAT-registered', () => {
+    expect(shouldShowMvaGoalCard(makeOverview())).toBe(true);
+    expect(
+      shouldShowMvaGoalCard(
+        makeOverview({
+          status: 'registrert',
+          vat_registered: true,
+          show_on_home: true,
+        }),
+      ),
+    ).toBe(false);
+    expect(shouldShowMvaGoalCard(makeOverview({ show_on_home: false }))).toBe(false);
+    expect(shouldShowMvaGoalCard(makeOverview({ status: 'ikke_aktuelt' }))).toBe(false);
   });
 });
 

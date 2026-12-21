@@ -27,7 +27,7 @@ withdrawn, only replaced by a newer one for the same termin.
 - «Gå gjennom mva-meldingen før jeg sender den»
 - «Send mva-meldingen» (you check it and ask to file it, and the person approves each: step 3)
 - «Hvor er kvitteringen fra Skatteetaten?» / «Hvilket KID-nummer skal jeg bruke?»
-- «Vi har fått månedlig termin» / «Vi leverer mva én gang i året»
+- «Vi har fått månedlig termin» / «Vi leverer mva en gang i året»
 - «Gården har brøyting ved siden av, vi leverer to mva-meldinger»
 - «Den terminen ble sendt fra Tripletex» / «Vi leverte fra det gamle programmet til og med 4. termin»
 
@@ -153,7 +153,7 @@ Before you call it ready, check:
 - **Run the pre-filing reconciliation and deviation check:**
   `GET /api/v1/companies/{company_id}/mva/avstemming?aar=2026&termin=5`
   (optional `naering=alminnelig` or `primaernaering`). Runs deterministically
-  on the ledger, earlier filings and «Mottatt» inbox without AI, and returns
+  on the ledger, earlier filings and «Innboks» inbox without AI, and returns
   `utgaaende_konto`, `utgaaende_melding`, `inngaaende_konto`,
   `inngaaende_melding`, `differanse`, `oppgjorskonto_saldo`,
   `sammenlignet_med_terminer`, and `funn` (each with `kode`, `alvor`
@@ -163,7 +163,7 @@ Before you call it ready, check:
   large swings (> 50 % and > 10 000 kr) or payable-to-refund flips compared
   with the previous 1 to 3 terms, previously active SAF-T codes dropping to 0,
   exempt/zero sales (`5`/`6`) on a VAT-registered company, and unbooked
-  supplier bills (`status: "ny"`) in «Mottatt» dated inside the termin. Share
+  supplier bills (`status: "ny"`) in «Innboks» dated inside the termin. Share
   any `advarsel` or `info` items with the person before asking to file.
 
 Then **show the person** the termin's `label`, its `deadline`, every line
@@ -313,7 +313,7 @@ From the filing (`GET /api/v1/companies/{company_id}/mva/innsendinger/{filing_id
   voucher (`voucher_id`, `voucher_no`, `date`). Nothing links the two but the
   amount, so check `unpaid` before booking: a second payment is what you are
   avoiding. Both are null on a melding not filed, or replaced by a correction.
-  On the page, «Før betalingen» opens «Betaling» with all of this filled in.
+  On the page, «Før betalingen» opens «Bokfør» with all of this filled in.
 
 ### Two meldinger: a farm with other business beside it
 

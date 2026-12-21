@@ -192,11 +192,11 @@ describe('standingSentence and receivingSentence', () => {
     expect(standingSentence(READY)).toContain('sendes som EHF når de utstedes');
   });
 
-  it('explains inbox routing before receiving is enabled and points to Mottatt once on', () => {
+  it('explains inbox routing before receiving is enabled and points to Innboks once on', () => {
     const off = receivingSentence(READY);
     const on = receivingSentence({ ...READY, can_receive: true });
     expect(off).toContain('annet regnskapsprogram');
-    expect(on).toContain('Mottatt');
+    expect(on).toContain('Innboks');
     expect(on).toContain('innen et kvarter');
   });
 

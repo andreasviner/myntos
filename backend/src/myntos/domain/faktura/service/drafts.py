@@ -154,16 +154,42 @@ async def create_draft(
         chosen_bank = await ledger_service.get_bank_account(
             db, company=company, bank_account_pk=bank_account_pk
         )
+        if not chosen_bank.is_invoice_eligible:
+            from myntos.domain.ledger.errors import InvalidBankAccountError
+
+            raise InvalidBankAccountError(
+                "en aksjemegler- eller annen innskuddskonto kan ikke brukes som "
+                "mottakerkonto på faktura"
+            )
     effective_bank = chosen_bank if chosen_bank is not None else company.primary_bank_account
+    resolved_buyer_country = (
+        (chosen_party.country or "NO").strip().upper()
+        if chosen_party is not None
+        else (
+            validate_country_code(buyer_country)
+            if (buyer_country is not None and buyer_country.strip())
+            else "NO"
+        )
+    )
+    is_domestic_nok = (
+        (company.country or "NO").strip().upper() == "NO"
+        and resolved_buyer_country == "NO"
+        and resolved_currency == "NOK"
+    )
     cleaned_payment_ref = (payment_reference or "").strip() or None
     if payment_reference_auto is None:
-        # Automatic KID only defaults on when the seller bank account declares
-        # an active Nets OCR agreement (otherwise Norwegian banks reject KID
-        # payments with INVALID_OCR / No valid OCR agreement was found).
+        # Automatic KID only defaults on for domestic NOK invoices when the
+        # seller bank account declares an active Nets OCR agreement (otherwise
+        # Norwegian banks reject KID payments with INVALID_OCR, and
+        # international/IBAN payments cannot carry a Norwegian KID).
         resolved_payment_ref_auto = (
             False
             if cleaned_payment_ref is not None
-            else bool(effective_bank is not None and getattr(effective_bank, "ocr_enabled", False))
+            else bool(
+                is_domestic_nok
+                and effective_bank is not None
+                and getattr(effective_bank, "ocr_enabled", False)
+            )
         )
     else:
         resolved_payment_ref_auto = payment_reference_auto
@@ -208,11 +234,7 @@ async def create_draft(
         document.buyer_address_line = buyer_address_line
         document.buyer_postal_code = buyer_postal_code
         document.buyer_city = buyer_city
-        document.buyer_country = (
-            validate_country_code(buyer_country)
-            if (buyer_country is not None and buyer_country.strip())
-            else "NO"
-        )
+        document.buyer_country = resolved_buyer_country
 
     document.lines = built_lines
     db.add(document)
@@ -279,6 +301,13 @@ async def update_draft(
         chosen = await ledger_service.get_bank_account(
             db, company=company, bank_account_pk=bank_account_pk
         )
+        if not chosen.is_invoice_eligible:
+            from myntos.domain.ledger.errors import InvalidBankAccountError
+
+            raise InvalidBankAccountError(
+                "en aksjemegler- eller annen innskuddskonto kan ikke brukes som "
+                "mottakerkonto på faktura"
+            )
         document.bank_account_id = chosen.id
 
     if party_pk is not None:

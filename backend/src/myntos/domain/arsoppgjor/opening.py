@@ -613,7 +613,14 @@ async def post_opening(
     The review runs again here, on the lines actually being posted, so the
     button the page enabled and the rule the server enforces are the same rule.
     """
-    year = await first_year(db, company)
+    year = await db.scalar(
+        select(FinancialYear)
+        .where(FinancialYear.company_id == company.id)
+        .order_by(FinancialYear.year)
+        .limit(1)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     refusal = _refusal(year)
     if refusal is not None or year is None:
         raise OpeningBalanceNotAllowedError(refusal or "selskapet har ikke noe regnskapsår")
@@ -649,7 +656,14 @@ async def reverse_opening(
     db: AsyncSession, *, company: Company, created_by_user_id: int | None = None
 ) -> Transaction:
     """Withdraw the standing opening balance without replacing it."""
-    year = await first_year(db, company)
+    year = await db.scalar(
+        select(FinancialYear)
+        .where(FinancialYear.company_id == company.id)
+        .order_by(FinancialYear.year)
+        .limit(1)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     refusal = _refusal(year)
     if refusal is not None:
         raise OpeningBalanceNotAllowedError(refusal)

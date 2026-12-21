@@ -90,14 +90,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <script>
   import { ApiError, forgotPassword, getProviders } from '../lib/api';
-  import { el, setStatus, show } from '../lib/dom';
+  import { el, maybe, setStatus, show } from '../lib/dom';
   import { currentLanguage } from '../lib/i18n';
   import { mountTurnstile, type TurnstileController } from '../lib/turnstile';
 
   const status = el<HTMLParagraphElement>('#status');
   const form = el<HTMLFormElement>('#forgot-form');
   const submit = el<HTMLButtonElement>('#submit');
-  const turnstileSlot = el<HTMLDivElement>('#turnstile-slot');
+  const turnstileSlot = maybe<HTMLDivElement>('#turnstile-slot');
   let turnstile: TurnstileController = mountTurnstile(turnstileSlot, { siteKey: null });
 
   void getProviders()

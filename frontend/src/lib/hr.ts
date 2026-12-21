@@ -8,6 +8,7 @@
 
 import type {
   BenefitKind,
+  CarFuelType,
   DeductionKind,
   HrChecklistItem,
   HrContractType,
@@ -18,10 +19,34 @@ export const EKOM_ANNUAL_CAP_2026 = 4392;
 export const EKOM_MONTHLY_CAP_2026 = 366;
 export const FIRMABIL_BRACKET_2025 = 362300;
 export const FIRMABIL_BRACKET_2026 = 370300;
+export const FIRMABIL_2027_LIST_PRICE_RATE = 0.2;
+export const FIRMABIL_2027_DRIVETRAIN_SURCHARGES: Readonly<Record<CarFuelType, number>> = {
+  elbil: 16200,
+  ladbar_hybrid: 22400,
+  diesel: 28100,
+  bensin: 39700,
+};
+
+export const CAR_FUEL_TYPE_OPTIONS: ReadonlyArray<{
+  code: CarFuelType;
+  label: string;
+  surcharge2027: number;
+  surchargeText: string;
+}> = [
+  { code: 'elbil', label: 'Elbil / hydrogen', surcharge2027: 16200, surchargeText: '16 200 kr' },
+  {
+    code: 'ladbar_hybrid',
+    label: 'Ladbar hybrid (PHEV)',
+    surcharge2027: 22400,
+    surchargeText: '22 400 kr',
+  },
+  { code: 'diesel', label: 'Diesel', surcharge2027: 28100, surchargeText: '28 100 kr' },
+  { code: 'bensin', label: 'Bensin', surcharge2027: 39700, surchargeText: '39 700 kr' },
+];
 
 export const BENEFIT_KIND_OPTIONS: ReadonlyArray<{ code: BenefitKind; label: string; account: string }> = [
   { code: 'ekom', label: 'EKOM (telefon / bredbånd, 366 kr/mnd)', account: '5210' },
-  { code: 'firmabil', label: 'Firmabil (standardregel 30 % / 20 %)', account: '5200' },
+  { code: 'firmabil', label: 'Firmabil (standardregel)', account: '5200' },
   { code: 'forsikring', label: 'Skattepliktig forsikring', account: '5220' },
   { code: 'fri_bolig', label: 'Fri bolig / losji', account: '5230' },
   { code: 'annet', label: 'Annen naturalytelse', account: '5280' },
@@ -111,6 +136,16 @@ export function benefitKindLabel(kind: string): string {
   return found ? found.label : kind;
 }
 
+export function carFuelTypeLabel(fuelType: string): string {
+  const found = CAR_FUEL_TYPE_OPTIONS.find((item) => item.code === fuelType);
+  return found ? found.label : fuelType;
+}
+
+export function carFuelTypeSurchargeText(fuelType: CarFuelType): string {
+  const found = CAR_FUEL_TYPE_OPTIONS.find((item) => item.code === fuelType);
+  return found ? found.surchargeText : '';
+}
+
 export function deductionKindLabel(kind: string): string {
   const found = DEDUCTION_KIND_OPTIONS.find((item) => item.code === kind);
   return found ? found.label : kind;
@@ -143,27 +178,47 @@ export function contractStatusMeta(status: string): { label: string; tone: Statu
 /**
  * Estimate monthly taxable company-car benefit (firmabil) for live form preview.
  * Mirrors backend `myntos.domain.lonn.benefits.compute_firmabil_monthly_value`:
- * 30 % up to 370 300 kr (2026; 362 300 kr in 2025) + 20 % above, with 75 % basis
- * when car is older than 3 years on Jan 1.
+ * - `incomeYear <= 2026`: 30 % up to 370 300 kr (2026; 362 300 kr in 2025) +
+ *   20 % above, with 75 % basis when car is older than 3 years on Jan 1.
+ * - `incomeYear >= 2027`: flat 20 % of list price (75 %-reduced only on this
+ *   component when older than 3 years on Jan 1) plus the fixed annual
+ *   drivetrain surcharge (`elbil` 16 200 kr, `ladbar_hybrid` 22 400 kr,
+ *   `diesel` 28 100 kr, `bensin` 39 700 kr). Returns `null` when drivetrain is
+ *   missing for `incomeYear >= 2027` (never guesses a default drivetrain).
  */
-export function estimateFirmabilMonthly2026(
+export function estimateFirmabilMonthly(
   listPriceNok: number,
   firstRegYear?: number | null,
   incomeYear = 2026,
+  carFuelType?: CarFuelType | null,
 ): string | null {
   if (!Number.isFinite(listPriceNok) || listPriceNok <= 0) return null;
   const isOlderThan3Years =
     typeof firstRegYear === 'number' &&
     Number.isFinite(firstRegYear) &&
     incomeYear - firstRegYear > 3;
-  const basis = isOlderThan3Years ? listPriceNok * 0.75 : listPriceNok;
+  const basis = isOlderThan3Years
+    ? Math.round(listPriceNok * 0.75 * 100) / 100
+    : Math.round(listPriceNok * 100) / 100;
+  if (incomeYear >= 2027) {
+    if (!carFuelType || !(carFuelType in FIRMABIL_2027_DRIVETRAIN_SURCHARGES)) {
+      return null;
+    }
+    const surcharge = FIRMABIL_2027_DRIVETRAIN_SURCHARGES[carFuelType];
+    const annual = Math.round((basis * FIRMABIL_2027_LIST_PRICE_RATE + surcharge) * 100) / 100;
+    const monthly = Math.round((annual / 12) * 100) / 100;
+    return monthly.toFixed(2);
+  }
   const bracket = incomeYear <= 2025 ? FIRMABIL_BRACKET_2025 : FIRMABIL_BRACKET_2026;
   const low = Math.min(basis, bracket);
   const high = Math.max(0, basis - bracket);
-  const annual = low * 0.3 + high * 0.2;
+  const annual = Math.round((low * 0.3 + high * 0.2) * 100) / 100;
   const monthly = Math.round((annual / 12) * 100) / 100;
   return monthly.toFixed(2);
 }
+
+/** Backward-compatible alias for `estimateFirmabilMonthly`. */
+export const estimateFirmabilMonthly2026 = estimateFirmabilMonthly;
 
 /** Classify a certificate's expiry date relative to `todayIso` (YYYY-MM-DD). */
 export function certificateExpiryMeta(

@@ -541,6 +541,14 @@ describe('anonymous AI question log formatting', () => {
       }),
     ).toBe('5 siste 7 dager · 14 siste 30 dager · 8 Forside · 4 KI-chat · 2 Hjelp');
     expect(
+      kiQuestionsSummary({
+        total_7d: 5,
+        total_30d: 14,
+        by_surface: { chat: 14 },
+        by_client: { web: 11, app: 3 },
+      }),
+    ).toBe('5 siste 7 dager · 14 siste 30 dager · 3 fra mobilapp · 14 KI-chat');
+    expect(
       kiQuestionsSummary({ total_7d: 0, total_30d: 0, by_surface: {} }),
     ).toBe('0 siste 7 dager · 0 siste 30 dager');
   });

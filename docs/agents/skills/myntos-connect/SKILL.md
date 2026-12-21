@@ -43,10 +43,12 @@ All paths below are on `https://api.myntos.no`.
    effective `permissions` list, `key_kind` (`agent` or `integration`),
    `rate_limit_per_minute`, `company_features` (`vat_registered`, `landbruk`,
    `ki_enabled`, `custom_ki_backend`), what the key may do on its own (`scopes`),
-   what it may only ask for (`approval_scopes`), and whether ongoing PSD2 bank
-   access is enabled (`psd2_read_allowed`, false by default). Tell the person in
-   one sentence which company you are connected to, so they can stop you if it
-   is the wrong one.
+   what it may only ask for (`approval_scopes`), whether ongoing PSD2 bank
+   access is enabled (`psd2_read_allowed`, false by default), and whether
+   ongoing Innboks e-mail / Søppelpost reading is enabled
+   (`mottak_mail_read_allowed`, false by default). Tell the person in one
+   sentence which company you are connected to, so they can stop you if it is
+   the wrong one.
 4. **Work.** Every other call carries `Authorization: Bearer myntos_at_…`, and
    every company path uses the `company_id` from step 3. A key works in exactly
    one company; any other id answers 404.
@@ -90,7 +92,16 @@ All paths below are on `https://api.myntos.no`.
      are configured by an admin or owner in the web app at
      `https://myntos.no/webhooks/`).
    - `GET /api/v1/oauth/metadata`: OAuth 2.1 + PKCE and Streamable HTTP Remote
-     MCP discovery document (authorization, token, and `/api/v1/mcp` endpoints).
+     MCP discovery document (authorization, token, and `/api/v1/mcp` endpoints,
+     with RFC 9207 `authorization_response_iss_parameter_supported: true` and
+     `iss` returned on consent callbacks; also mirrored at
+     `/.well-known/oauth-authorization-server` and
+     `/.well-known/openid-configuration`, with RFC 9728 metadata at
+     `/.well-known/oauth-protected-resource` for ChatGPT, Claude, Gemini,
+     Codex CLI, and Cursor). Remote MCP serves annotated accounting tools
+     (`list_invoices` with `payment_status`, `list_purchases`,
+     `get_vat_summary`, `create_invoice_draft`, `upload_to_mottak`, etc.) plus
+     inline MCP Apps widget cards via `resources/list` and `resources/read`.
    - Interactive explorer, quickstart examples, and OpenAPI 3.1 docs live at
      `https://myntos.no/api/` and `https://api.myntos.no/api/v1/openapi.json`.
 
@@ -130,10 +141,25 @@ Every route says which scope it needs in the OpenAPI document,
 `https://api.myntos.no/api/v1/openapi.json` (no token needed to read it), as
 `x-myntos-key-scope`: `read`, `write`, `post`, or `none` for a route that
 needs no token at all. A route without it is one no key may call (403
-`not_for_agent_keys`). A route marked `x-myntos-key-send` sends something out
-of Myntos (to Skatteetaten, so far): it needs `post` and **always waits for
-the person**, even when your key may post on its own, and
-`x-myntos-key-id-porten` says it goes with their ID-porten login.
+`not_for_agent_keys`). Additional extensions control mandatory approvals:
+
+- `x-myntos-key-send`: sends something out of Myntos (for example Skatteetaten
+  or Peppol EHF); needs `post` and **always waits for the person**, even when
+  your key may post on its own (`x-myntos-key-id-porten` says it runs with
+  their ID-porten login).
+- `x-myntos-always-approve`: security-sensitive writes (such as adding an
+  approved Innboks e-mail sender via `POST …/mottak/godkjente-avsendere` or
+  temporarily lifting the hourly e-mail limit via `POST …/mottak/masseimport`)
+  that **always wait for human approval** even with direct `write` scope.
+- `x-myntos-key-psd2`: Open Banking / PSD2 bank-data reads that wait on
+  «Godkjenning» by default (`202 approval_pending`, `is_psd2: true`) until the
+  person approves once or enables ongoing access (`psd2_read_allowed: true`).
+- `x-myntos-key-mottak-mail`: Innboks e-mail & Søppelpost content/attachment
+  reads (`GET …/mottak/epost*`) that wait on «Godkjenning» by default
+  (`202 approval_pending`, `is_mottak_mail: true`) until the person approves
+  once or presses «Godkjenn og tillat fremover» (`mottak_mail_read_allowed:
+  true`). Total counts (`GET …/mottak/antall`) and inbox limits
+  (`GET …/mottak/epost-innstillinger`) never wait for approval.
 
 ## Refusals, and what to do about each
 

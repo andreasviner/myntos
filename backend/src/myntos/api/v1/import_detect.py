@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -28,6 +29,32 @@ from myntos.saft.errors import InvalidSaftFileError
 router = APIRouter(tags=["saft"])
 
 MAX_DETECT_FILES = 100
+# Cumulative PDF byte budget per /import/gjenkjenn call so a single multi-file
+# upload cannot pin the isolated PDF parser semaphore across gigabytes of PDFs.
+_MAX_TOTAL_PDF_DETECT_BYTES = 250 * 1024 * 1024
+_PDF_MAGIC = b"%PDF"
+
+
+def _upload_pdf_size(upload: UploadFile, name: str) -> int | None:
+    """Return byte length if ``upload`` is a PDF (by extension or magic), else ``None``."""
+    stream = upload.file
+    try:
+        stream.seek(0)
+        head = stream.read(len(_PDF_MAGIC))
+        is_pdf = head.startswith(_PDF_MAGIC) or name.lower().endswith(".pdf")
+        if not is_pdf:
+            stream.seek(0)
+            return None
+        if upload.size is not None:
+            stream.seek(0)
+            return int(upload.size)
+        stream.seek(0, io.SEEK_END)
+        length = int(stream.tell())
+        stream.seek(0)
+        return length
+    except (AttributeError, io.UnsupportedOperation, OSError, ValueError):
+        return None
+
 
 _DETECT_BODY: dict[str, Any] = {
     "required": True,
@@ -157,8 +184,29 @@ async def detect_import_files(
             raise InvalidSaftFileError(
                 f"Myntos gjenkjenner høyst {MAX_DETECT_FILES} filer om gangen"
             )
+        pdf_bytes_inspected = 0
         for upload in uploads:
             name = (upload.filename or "fil").strip() or "fil"
+            pdf_size = _upload_pdf_size(upload, name)
+            if pdf_size is not None:
+                if pdf_bytes_inspected + pdf_size > _MAX_TOTAL_PDF_DETECT_BYTES:
+                    detected.append(
+                        DetectedFileResponse(
+                            filename=name,
+                            size=pdf_size,
+                            export_type="unsupported",
+                            export_type_label="Ikke gjenkjent format",
+                            target_route="unsupported",
+                            confidence="low",
+                            summary=(
+                                "Samlet størrelse på PDF-filer i ett søk overstiger 250 MB. "
+                                "Last opp færre PDF-filer om gangen."
+                            ),
+                        )
+                    )
+                    route_counts["unsupported"] = route_counts.get("unsupported", 0) + 1
+                    continue
+                pdf_bytes_inspected += pdf_size
             result = await asyncio.to_thread(
                 detect.detect_file,
                 name,

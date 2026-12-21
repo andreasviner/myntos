@@ -24,7 +24,7 @@ Under Norwegian bookkeeping law (bokføringsloven § 9 and bokføringsforskrifte
 ## Steps
 
 1. Open «Mer» → «Bilag» (`https://myntos.no/bilag/`) and expand the voucher row (or check its journal prefix):
-   - **`KONTANT` / `KB` (Betaling):** Click «Rediger betaling →» inside the expanded voucher drawer on «Bilag» to open the entry directly in edit mode on «Betaling» (`/kontantstrom/`), or open «Betaling» and click «Rediger» (reverses and replaces in one step), «Endre mva-kode på flere» (bulk VAT code updates), or «Reverser» (reverses without replacement). You can also ask Myntos KI (`/ki/`) to propose a reversal and confirm with «Bekreft og reverser».
+   - **`KONTANT` / `KB` (Betaling):** Click «Rediger betaling →» inside the expanded voucher drawer on «Bilag» to open the entry directly in edit mode on «Bokfør» (`/kontantstrom/`), or open «Bokfør» and click «Rediger» (reverses and replaces in one step), «Endre mva-kode på flere» (bulk VAT code updates), or «Reverser» (reverses without replacement). You can also ask Myntos KI (`/ki/`) to propose a reversal and confirm with «Bekreft og reverser».
    - **`SALG` / `F` (Faktura):** Open «Faktura» (`/faktura/`) and issue a credit note (**kreditnota**): issued sales documents can only be corrected with a credit note (bokføringsforskriften § 5-2-7).
    - **`KJOP` / `LF` (Leverandørfaktura):** Open «Leverandørfakturaer» (`/leverandorfaktura/`) and reverse the supplier invoice.
    - **`MANUELT` / `M` (Manuelt bilag):** Click «Åpne under Manuelt bilag →» in the expanded drawer (or open `/manuelt-bilag/`), find the voucher, and click «Rett» or «Reverser» (or ask Myntos KI on `/ki/` to propose a reversal).
@@ -34,7 +34,7 @@ Under Norwegian bookkeeping law (bokføringsloven § 9 and bokføringsforskrifte
 
 ## Good to know
 
-- When you reverse a voucher on «Betaling» or «Manuelt bilag», Myntos keeps the original receipt PDF archived and links the original, reversal, and replacement vouchers together so auditors can follow the trail cleanly.
+- When you reverse a voucher on «Bokfør» or «Manuelt bilag», Myntos keeps the original receipt PDF archived and links the original, reversal, and replacement vouchers together so auditors can follow the trail cleanly.
 
 ## Related
 

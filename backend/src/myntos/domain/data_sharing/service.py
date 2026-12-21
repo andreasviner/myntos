@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.data_sharing.models import ORDER, DataSharingChoice, DataSharingLevel
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.test_company import require_non_test_company
 
 
 def level_of(company: Company) -> DataSharingLevel:
@@ -19,8 +20,10 @@ def level_of(company: Company) -> DataSharingLevel:
 
     A level withdrawn from the list in a later release must not be read as
     the one above it: a company's yes covers what it was shown, and nothing
-    it was not.
+    it was not. Test companies never share data with Myntos.
     """
+    if getattr(company, "is_test", False):
+        return DataSharingLevel.NONE
     try:
         return DataSharingLevel(company.data_sharing)
     except ValueError:
@@ -42,6 +45,8 @@ async def choose(
     The same level again changes nothing and logs nothing, so a form saved
     twice does not read as two decisions.
     """
+    if level is not DataSharingLevel.NONE:
+        require_non_test_company(company, feature="Datadeling")
     if company.data_sharing == level.value:
         return company
     company.data_sharing = level.value

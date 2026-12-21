@@ -35,7 +35,7 @@ bank's booking date, and reconciles the line in one atomic step.
 
 1. Open «Bankavstemming» (`https://myntos.no/bank/`) and find the unmatched
    bank line.
-2. Press «Del opp i sammensatt bilag» on the line.
+2. Open «Flere valg» on the line and press «Del opp i sammensatt bilag».
 3. Check «Beskrivelse» (pre-filled from the bank line) and optionally pick
    «Motpart for hele bilaget (valgfritt)».
 4. For each trade in the settlement, pick «Kategori» (grouped into incoming and

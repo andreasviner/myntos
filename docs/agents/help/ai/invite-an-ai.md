@@ -1,7 +1,7 @@
 ---
 title: Invite an AI to work in the books
 description: How a person gives their own AI assistant (ChatGPT, Claude, a local model) a key to a company's books in Myntos with «Inviter en KI», including switching keys on the first time. Use when someone asks how to connect ChatGPT or Claude to Myntos, or how to let an AI do their bookkeeping.
-pages: /organisasjon/
+pages: /organisasjon/ /ki/
 skill: myntos-connect
 ---
 
@@ -28,19 +28,19 @@ they want you to work in their books: then this article is how they make one.
 
 - Keys must be switched on for the company. The first time, an owner or
   administrator («Eier» or «Administrator») does that, in the same window
-  (step 4). Anybody else sees a note saying only an owner or administrator can.
+  (step 3). Anybody else sees a note saying only an owner or administrator can.
 - An account that signs in with BankID cannot make keys yet.
 - Whoever makes the key decides what it may do, but never more than their own
   role allows: a «Leser» can only make a key that reads.
 
 ## Steps
 
-1. Open the company's settings: the gear icon at the top right, or the company
-   name at the top → «Innstillinger for selskapet»
-   (`https://myntos.no/organisasjon/`).
-2. Find the section «Tilgang», with the card «Medlemmer i …».
-3. Press «Inviter en KI», next to «Inviter en kollega». A window opens.
-4. **The first time**, the window explains what switching on keys means:
+1. Go straight to «Tilgang» in company settings using any of these routes:
+   - Press «Inviter en KI» in the bottom-left sidebar of «KI-chat» (`https://myntos.no/ki/`),
+   - Press «Inviter en KI →» inside «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`), or
+   - Open company settings via the gear icon at the top right (or the company name at the top → «Innstillinger for selskapet» → «Tilgang», `https://myntos.no/organisasjon/?focus=ki-invite#tilgang`).
+2. Under «Tilgang», on the card «Medlemmer i …», press «Inviter en KI» (highlighted in green when opened via `?focus=ki-invite`, next to «Inviter en kollega»). A window opens.
+3. **The first time**, the window explains what switching on keys means:
    - the agent can read the whole books, including information about
      customers, suppliers and employees;
    - the model behind the agent decides where that information goes. ChatGPT
@@ -58,7 +58,7 @@ they want you to work in their books: then this article is how they make one.
    Myntos's own KI, which is a different thing from the key.
    Tick «Jeg har lest dette og vil slå på nøkler for …» and press «Slå på
    nøkler».
-5. Read the external-AI privacy notice («Viktig om personvern for eksterne
+4. Read the external-AI privacy notice («Viktig om personvern for eksterne
    KI-modeller»), which explains that most AI companies save and train on data
    shared with them (potentially making it public knowledge), while Myntos's own
    built-in AI models never save or train on your data. Choose «Greit, avbryt»
@@ -66,19 +66,21 @@ they want you to work in their books: then this article is how they make one.
    continue and skip this invite notice in the future. (Skipping this notice
    does **not** skip the separate privacy warning when approving PSD2 bank data
    on «Godkjenning».)
-6. Under «Navn på nøkkelen», give it a name they will recognise, such as
+5. Under «Navn på nøkkelen», give it a name they will recognise, such as
    «Claude på jobb-PC». The name is shown next to every entry the key posts.
-7. Under «Hva skal den få gjøre?», choose for «Forberede» and «Bokføre»:
+6. Under «Hva skal den få gjøre?», choose for «Forberede» and «Bokføre»:
    «Selv», «Spør meg først» or «Nei». Both start on «Spør meg først», which is
    the safe choice: nothing is done until the person approves it. Requests for
-   PSD2 bank details («Bankdata fra PSD2») always go to «Godkjenning» first by
-   default. See
+   PSD2 bank details («Bankdata fra PSD2») and for reading received e-mails or
+   «Søppelpost» in «Innboks» always go to «Godkjenning» first by default (you
+   can approve once or press «Godkjenn og tillat fremover»; total inbox counts
+   always work without approval). See
    https://myntos.no/llms/help/ai/choose-what-an-ai-may-do.md.
-8. Press «Lag nøkkelen».
-9. The window shows a short text with the key in it. Press «Kopier» and paste
+7. Press «Lag nøkkelen».
+8. The window shows a short text with the key in it. Press «Kopier» and paste
    it into the conversation with the assistant. The text tells the assistant
    where its instructions are (`https://myntos.no/llms.txt`).
-10. Press «Ferdig». The key is not shown again.
+9. Press «Ferdig». The key is not shown again.
 
 The assistant exchanges the key at once, and from then on the copy in the
 conversation is worthless. The key must be used within a day.

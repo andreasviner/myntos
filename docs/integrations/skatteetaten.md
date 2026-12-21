@@ -118,7 +118,7 @@ An aksjeselskap's skattemelding and næringsspesifikasjon are built from a
 closed year, checked, filed and answered from the Skattemelding page
 (`/skattemelding/`). The code is `backend/src/myntos/skattemelding/` (its
 README says which of Skatteetaten's files each module reads), the client is
-`integrations/skatteetaten/client.py`, the routes `api/v1/skattemelding.py`.
+`integrations/skatteetaten/client.py`, the routes `api/v1/skattemelding/`.
 
 | Step | Route | Who |
 | --- | --- | --- |
@@ -192,7 +192,7 @@ v5 (2025) and v6 (2026), and the request/response envelope v2. A year with no
 entry is refused, never written with a neighbour's schema.
 
 **Proven in TT02** with the synthetic AS `314067630` (daglig leder
-`08866995401`), through `digdir_check` in `../myntos-tt02`:
+`08866995401`), through `digdir_check` against a local TT02 test instance:
 
 - 2026-10-21: `--skattemelding 314067630 --year 2025` built and validated the
   pair: `validertOK`, computed tax 83 820, every `avvik` a derived value.
@@ -315,7 +315,7 @@ owner's personal skattemelding (`skattemeldingPersonlig`, XSD `skattemelding_v13
 for 2025 and `skattemelding_v14` for 2026), always on the owner's 11-digit
 **fødselsnummer** (never the orgnr). Code lives in `skattemelding/personlig.py`
 alongside `naeringsspesifikasjon.py`, `service.py`, `codes.py`, `schema.py`,
-and `api/v1/skattemelding.py`:
+and `api/v1/skattemelding/`:
 
 - **Identity and privacy:** The check and submission use `attempt.pid` from the
   logged-in owner's ID-porten session (409 if the login has no `pid`) as the
@@ -642,8 +642,34 @@ In the same round, outside Skatteetaten:
   (`POST /bestillinger` with `utenInntektsmottakere: true` → poll
   `GET /bestillinger/{id}` while `OPPRETTES` → `GET /rapporter/{id}`;
   `INGEN_DATA` / HTTP 204 means no A-melding was filed for the period).
-  `integrations/skatteetaten/amelding.py` resolves these hosts automatically
+  `integrations/skatteetaten/amelding/` resolves these hosts automatically
   from `SKATTEETATEN_API_BASE_URL` (override via
   `SKATTEETATEN_AMELDING_AVSTEMMING_API_BASE_URL`).
+- **Skattekort til arbeidsgiver (`integrations/skatteetaten/skattekort.py`)**
+  uses OpenAPI `skatteetaten/skattekort-til-arbeidsgiver-api` v3.0.1 under
+  `/api/forskudd` (`https://api.skatteetaten.no/api/forskudd` in prod,
+  `https://api-test.sits.no/api/forskudd` in test; override via
+  `SKATTEETATEN_SKATTEKORT_API_BASE_URL`; scope
+  `skatteetaten:skattekorttilarbeidsgiver`, Altinn systembruker resource
+  `ske-skattekort-til-arbeidsgiver`, error codes `FOR_*`). The older guessed
+  `/api/skattekorttilarbeidsgiver/v1` path returned HTTP 404 in production and
+  was replaced. Flow:
+  1. `POST /bestillSkattekort?idempotensid=<uuid>` with `inntektsaar`,
+     `bestillingstype: "HENT_ALLE_OPPGITTE"`, `varslingstype: "INGEN_VARSEL"`,
+     `kontaktinformasjon: {"epostadresse": ...}`, and
+     `forespoerselOmSkattekortTilArbeidsgiver.arbeidsgiver` (chunked at at most
+     1 000 `arbeidstakeridentifikator` per request). Returns
+     `bestillingsreferanse`.
+  2. Poll `GET /skattekortTilArbeidsgiver/svar/{bestillingsreferanse}`: HTTP 204
+     means the order is still being processed; HTTP 200 returns
+     `arbeidsgiver[].arbeidstaker[]` with `resultatForSkattekort` and
+     `skattekort.forskuddstrekk[]` (Dialogporten delivery was retired
+     2026-12-15).
+  3. Match `loennFraHovedarbeidsgiver` vs `loennFraBiarbeidsgiver` from the
+     employee's primary employment flag, handling `trekktabell`, `trekkprosent`,
+     `frikort`, `kildeskattPaaLoenn`, and `ikkeTrekkplikt` (0 % withholding).
+     Upstream errors are logged once at `WARNING` in the client with structured
+     zero-PII context (`status`, `code`, `correlation_id`, `detail_keys`) so
+     `domain_error_handler` records a single `/drift` error on HTTP 502.
 - Follow `skatteetaten.no/samarbeidspartnere/sluttbrukersystemer/sbs-nyheter/`
   and the repo; fellesmøter are ~quarterly, announced there.

@@ -10,16 +10,14 @@ import logging
 import re
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from myntos.amelding import builder, reconcile, sammenstilling_pdf, xmlwriter
+from myntos.amelding import builder, reconcile, xmlwriter
 from myntos.amelding.builder import AmeldingPayload
 from myntos.amelding.errors import (
     AmeldingAlreadyClosedError,
@@ -32,6 +30,15 @@ from myntos.amelding.errors import (
 )
 from myntos.amelding.models import AmeldingReconciliation, AmeldingStatus, AmeldingSubmission
 from myntos.amelding.reconcile import ReconciliationResult
+from myntos.amelding.sammenstilling import (
+    SammenstillingEmployeeSummary as SammenstillingEmployeeSummary,
+)
+from myntos.amelding.sammenstilling import (
+    list_sammenstilling as list_sammenstilling,
+)
+from myntos.amelding.sammenstilling import (
+    render_sammenstilling_for_employee as render_sammenstilling_for_employee,
+)
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.core.clock import oslo_today, utc_now
 from myntos.core.config import Settings, get_settings
@@ -41,10 +48,7 @@ from myntos.domain.frister import rules as frister_rules
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.posting import ZERO
-from myntos.domain.lonn import service as lonn_service
-from myntos.domain.lonn.errors import EmployeeNotFoundError
 from myntos.domain.lonn.models import (
-    Employee,
     Employment,
     PayrollRun,
     PayrollRunLine,
@@ -273,23 +277,30 @@ async def submit(
     except MaskinportenError as err:
         row.status = AmeldingStatus.FEILET.value
         row.error_message = "Klarte ikke å hente tilgangstoken fra Maskinporten for a-melding."
-        await db.flush()
-        logger.exception("Maskinporten token failed for A-melding (company %s)", company.id)
+        # Persist the FEILET audit row before raising so the request rollback does not
+        # discard the record and orphan the archived A02 XML blob in document storage.
+        await db.commit()
+        logger.warning(
+            "Maskinporten token failed for A-melding submit (company=%s period=%s)",
+            company.id,
+            payload.period,
+        )
         raise AmeldingRemoteError(row.error_message) from err
     except ske_amelding.SkatteetatenAmeldingError as err:
         row.status = AmeldingStatus.FEILET.value
         row.error_message = err.message[:1000]
-        await db.flush()
-        logger.exception(
-            "Skatteetaten A-melding submit failed for company %s (status=%s code=%s)",
+        await db.commit()
+        logger.warning(
+            "Skatteetaten A-melding submit failed (company=%s period=%s status=%s code=%s)",
             company.id,
+            payload.period,
             err.status_code,
-            err.code,
+            err.code or "-",
         )
         raise AmeldingRemoteError(err.message) from err
 
-    row.forsendelses_id = receipt.forsendelses_id
-    row.dialog_id = receipt.dialog_id
+    row.forsendelses_id = receipt.forsendelses_id[:128]
+    row.dialog_id = receipt.dialog_id[:128] if receipt.dialog_id else None
     row.status = receipt.status
     row.submitted_at = utc_now()
     row.submitted_by_user_id = user_id
@@ -337,16 +348,16 @@ async def poll_a03_feedback(
             token, forsendelses_id=row.forsendelses_id, settings=cfg
         )
     except MaskinportenError as err:
-        logger.exception("Maskinporten token failed for A03 poll (company %s)", company.id)
+        logger.warning("Maskinporten token failed for A03 poll (company=%s)", company.id)
         raise AmeldingRemoteError(
             "Klarte ikke å hente tilgangstoken fra Maskinporten for A03-tilbakemelding."
         ) from err
     except ske_amelding.SkatteetatenAmeldingError as err:
-        logger.exception(
-            "Skatteetaten A03 poll failed for company %s (status=%s code=%s)",
+        logger.warning(
+            "Skatteetaten A03 poll failed (company=%s status=%s code=%s)",
             company.id,
             err.status_code,
-            err.code,
+            err.code or "-",
         )
         raise AmeldingRemoteError(err.message) from err
 
@@ -357,17 +368,17 @@ async def poll_a03_feedback(
     )
 
     row.status = feedback.status
-    row.a03_status_code = feedback.status_code
+    row.a03_status_code = feedback.status_code[:64] if feedback.status_code else None
     row.a03_messages = list(feedback.messages)
     row.a03_storage_key = a03_key
     if feedback.payment.kontonummer:
-        row.betaling_kontonummer = feedback.payment.kontonummer
+        row.betaling_kontonummer = feedback.payment.kontonummer[:32]
     if feedback.payment.forskuddstrekk_kid:
-        row.forskuddstrekk_kid = feedback.payment.forskuddstrekk_kid
+        row.forskuddstrekk_kid = feedback.payment.forskuddstrekk_kid[:64]
     if feedback.payment.forskuddstrekk_forfall:
         row.forskuddstrekk_forfall = feedback.payment.forskuddstrekk_forfall
     if feedback.payment.aga_kid:
-        row.aga_kid = feedback.payment.aga_kid
+        row.aga_kid = feedback.payment.aga_kid[:64]
     if feedback.payment.aga_forfall:
         row.aga_forfall = feedback.payment.aga_forfall
     if feedback.status == AmeldingStatus.GODKJENT.value:
@@ -536,16 +547,16 @@ async def fetch_and_reconcile_a07(
             settings=cfg,
         )
     except MaskinportenError as err:
-        logger.exception("Maskinporten token failed for A07 fetch (company %s)", company.id)
+        logger.warning("Maskinporten token failed for A07 fetch (company=%s)", company.id)
         raise AmeldingRemoteError(
             "Klarte ikke å hente tilgangstoken fra Maskinporten for A07-avstemming."
         ) from err
     except ske_amelding.SkatteetatenAmeldingError as err:
-        logger.exception(
-            "Skatteetaten A07 fetch failed for company %s (status=%s code=%s)",
+        logger.warning(
+            "Skatteetaten A07 fetch failed (company=%s status=%s code=%s)",
             company.id,
             err.status_code,
-            err.code,
+            err.code or "-",
         )
         raise AmeldingRemoteError(err.message) from err
 
@@ -566,7 +577,7 @@ async def fetch_and_reconcile_a07(
         year=year,
         month_from=month_from,
         month_to=month_to,
-        a07_reference=report.reference,
+        a07_reference=report.reference[:128] if report.reference else None,
         a07_gross=result.reported_gross,
         a07_forskuddstrekk=result.reported_forskuddstrekk,
         a07_aga=result.reported_aga,
@@ -621,9 +632,12 @@ def extract_confirmed_months(details: dict[str, Any] | None) -> list[str]:
         return []
     found: set[str] = set()
     for item in raw_months:
-        if not isinstance(item, dict):
+        if isinstance(item, dict):
+            ym = parse_period_ym(item.get("periode"))
+        elif isinstance(item, str):
+            ym = parse_period_ym(item)
+        else:
             continue
-        ym = parse_period_ym(item.get("periode"))
         if ym is not None:
             found.add(f"{ym[0]:04d}-{ym[1]:02d}")
     return sorted(found)
@@ -905,171 +919,3 @@ async def sync_elsewhere_from_a07_months(
     if created:
         await db.flush()
     return created
-
-
-# --- Annual Sammenstillingsoppgave (skatteforvaltningsloven § 7-12) ---------------------
-
-
-@dataclass(frozen=True)
-class SammenstillingEmployeeSummary:
-    employee_id: int
-    employee_name: str
-    employee_number: str | None
-    fnr_masked: str
-    total_gross: Decimal
-    total_holiday_pay_payout: Decimal
-    total_vacation_deduction: Decimal
-    total_forskuddstrekk: Decimal
-    total_feriepenger_basis: Decimal
-    total_feriepenger_accrued: Decimal
-    total_otp: Decimal
-    months_paid: int
-
-
-async def list_sammenstilling(
-    db: AsyncSession, *, company: Company, year: int
-) -> list[SammenstillingEmployeeSummary]:
-    """List every employee with posted payroll in ``year`` and their annual summary."""
-    if not 2020 <= year <= 2100:
-        raise InvalidAmeldingDataError(f"ugyldig år for sammenstillingsoppgave: {year}")
-
-    runs = list(
-        await db.scalars(
-            select(PayrollRun)
-            .options(selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee))
-            .where(
-                PayrollRun.company_id == company.id,
-                PayrollRun.year == year,
-                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
-            )
-            .order_by(PayrollRun.month, PayrollRun.id)
-        )
-    )
-    grouped: dict[int, list[tuple[PayrollRun, PayrollRunLine]]] = {}
-    for run in runs:
-        for ln in run.lines:
-            grouped.setdefault(ln.employee_id, []).append((run, ln))
-
-    fp_adjustments = await lonn_service.standing_feriepenger_adjustments_by_employee(
-        db, company, year=year
-    )
-    summaries: list[SammenstillingEmployeeSummary] = []
-    for emp_id, items in grouped.items():
-        emp = items[0][1].employee
-        months = {run.period for run, _ in items}
-        adj_fp, _ = fp_adjustments.get(emp_id, (ZERO, ZERO))
-        summaries.append(
-            SammenstillingEmployeeSummary(
-                employee_id=emp_id,
-                employee_name=emp.full_name if emp else items[0][1].employee_name,
-                employee_number=emp.employee_number if emp else None,
-                fnr_masked=emp.fnr_masked if emp else "****** *****",
-                total_gross=sum((ln.gross_salary for _, ln in items), ZERO),
-                total_holiday_pay_payout=sum((ln.holiday_pay_payout for _, ln in items), ZERO),
-                total_vacation_deduction=sum((ln.vacation_deduction for _, ln in items), ZERO),
-                total_forskuddstrekk=sum((ln.forskuddstrekk for _, ln in items), ZERO),
-                total_feriepenger_basis=sum((ln.feriepenger_basis for _, ln in items), ZERO),
-                total_feriepenger_accrued=max(
-                    ZERO, sum((ln.feriepenger_accrued for _, ln in items), ZERO) + adj_fp
-                ),
-                total_otp=sum((ln.otp_amount for _, ln in items), ZERO),
-                months_paid=len(months),
-            )
-        )
-    summaries.sort(key=lambda s: (s.employee_name, s.employee_id))
-    return summaries
-
-
-async def render_sammenstilling_for_employee(
-    db: AsyncSession,
-    *,
-    company: Company,
-    year: int,
-    employee_id: int,
-    today: date | None = None,
-) -> tuple[bytes, str]:
-    """Render annual Sammenstillingsoppgave PDF for one employee (no fnr printed)."""
-    if not 2020 <= year <= 2100:
-        raise InvalidAmeldingDataError(f"ugyldig år for sammenstillingsoppgave: {year}")
-
-    emp = await db.scalar(
-        select(Employee)
-        .options(selectinload(Employee.employments))
-        .where(Employee.id == employee_id, Employee.company_id == company.id)
-    )
-    if emp is None:
-        raise EmployeeNotFoundError("finner ikke den ansatte")
-
-    rows = (
-        await db.execute(
-            select(PayrollRun, PayrollRunLine)
-            .join(PayrollRunLine, PayrollRunLine.payroll_run_id == PayrollRun.id)
-            .where(
-                PayrollRun.company_id == company.id,
-                PayrollRun.year == year,
-                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
-                PayrollRunLine.employee_id == emp.id,
-            )
-            .order_by(PayrollRun.month, PayrollRun.id)
-        )
-    ).all()
-
-    by_period: dict[str, list[PayrollRunLine]] = {}
-    all_lines: list[PayrollRunLine] = []
-    for run, ln in rows:
-        by_period.setdefault(run.period, []).append(ln)
-        all_lines.append(ln)
-
-    month_rows = tuple(
-        sammenstilling_pdf.SammenstillingMonthRow(
-            period=period,
-            gross_salary=sum((ln.gross_salary for ln in period_lines), ZERO),
-            holiday_pay_payout=sum((ln.holiday_pay_payout for ln in period_lines), ZERO),
-            forskuddstrekk=sum((ln.forskuddstrekk for ln in period_lines), ZERO),
-            feriepenger_basis=sum((ln.feriepenger_basis for ln in period_lines), ZERO),
-        )
-        for period, period_lines in sorted(by_period.items())
-    )
-
-    year_start = date(year, 1, 1)
-    year_end = date(year, 12, 31)
-    employments = tuple(
-        sammenstilling_pdf.SammenstillingEmploymentRow(
-            arbeidsforhold_id=e.arbeidsforhold_id,
-            start_date=e.start_date,
-            end_date=e.end_date,
-            fte_percent=e.fte_percent,
-            occupation_code=e.occupation_code,
-        )
-        for e in emp.employments
-        if e.start_date <= year_end and (e.end_date is None or e.end_date >= year_start)
-    )
-
-    fp_adjustments = await lonn_service.standing_feriepenger_adjustments_by_employee(
-        db, company, year=year
-    )
-    adj_fp, _ = fp_adjustments.get(emp.id, (ZERO, ZERO))
-    addr_parts = [p.strip() for p in (company.address_line, company.postal_code, company.city) if p]
-    pdf_bytes = sammenstilling_pdf.render_sammenstilling_pdf(
-        sammenstilling_pdf.SammenstillingData(
-            year=year,
-            generated_on=today or utc_now().date(),
-            company_name=company.name,
-            company_orgnr=company.orgnr,
-            company_address=", ".join(addr_parts) if addr_parts else None,
-            employee_name=emp.full_name,
-            employee_number=emp.employee_number,
-            total_gross=sum((ln.gross_salary for ln in all_lines), ZERO),
-            total_holiday_pay_payout=sum((ln.holiday_pay_payout for ln in all_lines), ZERO),
-            total_vacation_deduction=sum((ln.vacation_deduction for ln in all_lines), ZERO),
-            total_forskuddstrekk=sum((ln.forskuddstrekk for ln in all_lines), ZERO),
-            total_feriepenger_basis=sum((ln.feriepenger_basis for ln in all_lines), ZERO),
-            total_feriepenger_accrued=max(
-                ZERO, sum((ln.feriepenger_accrued for ln in all_lines), ZERO) + adj_fp
-            ),
-            total_otp=sum((ln.otp_amount for ln in all_lines), ZERO),
-            employments=employments,
-            months=month_rows,
-        )
-    )
-    return pdf_bytes, f"sammenstillingsoppgave-{year}-{emp.id}.pdf"

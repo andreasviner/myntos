@@ -329,10 +329,6 @@ export function listPaymentBatches(
   );
 }
 
-export function getPaymentBatch(companyId: number, batchId: number): Promise<PaymentBatch> {
-  return request<PaymentBatch>(`/api/v1/companies/${companyId}/betalinger/remittering/${batchId}`);
-}
-
 export function createPaymentBatch(
   companyId: number,
   payload: CreatePaymentBatchPayload,
@@ -890,21 +886,6 @@ export interface ArchivedPaymentProofResponse {
   ztl_request_id: string | null;
 }
 
-export interface ValidateFxPaymentPayload {
-  connected_account_id?: number | null;
-  consent_id?: number | null;
-  item: Psd2PaymentLinePayload;
-}
-
-export interface ValidateFxPaymentResponse {
-  company_id: number;
-  valid: boolean;
-  errors: string[];
-  warnings: string[];
-  is_forward: boolean;
-  ztl_request_id: string | null;
-}
-
 export interface DeactivateZtlSubscriptionResponse {
   company_id: number;
   country_code: string;
@@ -1304,17 +1285,6 @@ export function archivePsd2PaymentProofPdf(
   return request<ArchivedPaymentProofResponse>(
     `/api/v1/companies/${companyId}/betalinger/bankkobling/betalinger/${instructionId}/arkiver-kvittering`,
     { method: 'POST' },
-  );
-}
-
-export function validateCrossBorderPayment(
-  companyId: number,
-  payload: ValidateFxPaymentPayload,
-): Promise<ValidateFxPaymentResponse> {
-  return json<ValidateFxPaymentResponse>(
-    `/api/v1/companies/${companyId}/betalinger/bankkobling/valuta/valider`,
-    'POST',
-    payload,
   );
 }
 

@@ -596,7 +596,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     mondayOfIsoWeek,
     shiftIsoWeek,
   } from '../lib/erp';
-  import { isoDate, kroner, todayIso } from '../lib/format';
+  import { formatDecimalDisplay, formatDecimalInput, isoDate, kroner, todayIso } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -709,13 +709,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const hrs = computeShiftPreviewHours(start, end, brk);
     el('#shift-hours-preview').textContent =
       hrs !== null
-        ? `Beregnet arbeidstid: ${hrs.replace('.', ',')} timer`
+        ? `Beregnet arbeidstid: ${formatDecimalInput(hrs)} timer`
         : 'Ugyldig klokkeslett eller pause';
   }
 
   function renderKpis(): void {
     if (roster !== null) {
-      el('#kpi-hours').textContent = `${roster.total_planned_hours.replace('.', ',')} t`;
+      el('#kpi-hours').textContent = `${formatDecimalDisplay(roster.total_planned_hours)} t`;
       el('#kpi-cost').textContent = kroner(roster.total_estimated_cost_nok);
       el('#kpi-open').textContent = String(roster.open_shifts_count);
       el('#kpi-open-card').classList.toggle('is-warn', roster.open_shifts_count > 0);
@@ -746,7 +746,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       title.textContent = formatShortWeekdayDate(day.day_date);
       const meta = document.createElement('span');
       meta.className = 'day-meta';
-      meta.textContent = `${day.planned_hours.replace('.', ',')} t · ${kroner(day.estimated_cost_nok)}`;
+      meta.textContent = `${formatDecimalDisplay(day.planned_hours)} t · ${kroner(day.estimated_cost_nok)}`;
       head.append(title, meta);
       col.append(head);
 
@@ -766,7 +766,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         const timeEl = document.createElement('div');
         timeEl.className = 'shift-time';
-        timeEl.textContent = `${sh.start_time}-${sh.end_time} (${sh.planned_hours.replace('.', ',')} t)`;
+        timeEl.textContent = `${sh.start_time}-${sh.end_time} (${formatDecimalDisplay(sh.planned_hours)} t)`;
 
         const roleEl = document.createElement('div');
         roleEl.className = 'shift-role';
@@ -909,7 +909,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       strong.textContent = row.employee_name;
       const capSub = document.createElement('div');
       capSub.className = 'muted';
-      capSub.textContent = `${row.normal_hours_per_week.replace('.', ',')} t/uke · Snitt ${row.average_utilization_percent.replace('.', ',')} %`;
+      capSub.textContent = `${formatDecimalDisplay(row.normal_hours_per_week)} t/uke · Snitt ${formatDecimalInput(row.average_utilization_percent)} %`;
       nameTd.append(strong, capSub);
       tr.append(nameTd);
 
@@ -920,14 +920,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const sumLine = document.createElement('div');
         sumLine.className = 'cap-summary';
         const hrsText = document.createElement('span');
-        hrsText.textContent = `${cell.allocated_hours.replace('.', ',')} / ${cell.capacity_hours.replace('.', ',')} t`;
+        hrsText.textContent = `${formatDecimalDisplay(cell.allocated_hours)} / ${formatDecimalDisplay(cell.capacity_hours)} t`;
 
         const tone = capacityTone(cell.utilization_percent, cell.overbooked);
         const badge = document.createElement('span');
         badge.className = `badge cap-badge-${tone}`;
-        badge.textContent = cell.overbooked
-          ? `Overbooket (${cell.utilization_percent.replace('.', ',')} %)`
-          : `${cell.utilization_percent.replace('.', ',')} %`;
+        const utilPct = formatDecimalInput(cell.utilization_percent);
+        badge.textContent = cell.overbooked ? `Overbooket (${utilPct} %)` : `${utilPct} %`;
         sumLine.append(hrsText, badge);
         td.append(sumLine);
 
@@ -935,7 +934,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           const chip = document.createElement('div');
           chip.className = 'alloc-chip';
           const text = document.createElement('span');
-          text.textContent = `${alloc.project_code}: ${alloc.allocated_hours.replace('.', ',')} t`;
+          text.textContent = `${alloc.project_code}: ${formatDecimalDisplay(alloc.allocated_hours)} t`;
           chip.append(text);
 
           if (mayWrite()) {

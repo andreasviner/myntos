@@ -2,13 +2,21 @@
  * Company bank accounts CRUD, primary promotion, and connected PSD2 balance badges.
  */
 
-import { addBankAccount, ApiError, type BankAccount, type Company, deleteBankAccount, type OcrKidFormat, type OcrKidModulus, updateBankAccount } from '../api';
+import { ApiError, type BankAccount, type Company, deleteBankAccount, updateBankAccount } from '../api';
 import { type ConnectedBankAccount, listConnectedBankAccounts } from '../api_bank_payments';
+import {
+  BANK_ACCOUNT_KIND_SHORT,
+  bankAccountKindOf,
+  effectiveLedgerAccountNumber,
+  formatAccountReference,
+  isInvoiceEligibleBankAccount,
+} from '../bank_account_kinds';
 import { el, setStatus, show } from '../dom';
-import { formatIban, isoDate, kontonummer, kroner } from '../format';
+import { formatIban, isoDate, kroner } from '../format';
 import { t } from '../i18n';
-import { buildKidPreview, effectiveKidLength, formatOcrSummaryBadge, hasCustomKidSettings, KID_DEFAULT_OPAQUE_LENGTH, KID_MAX_LENGTH, minKidLengthForFormat, normalizeKidFormat, normalizeKidModulus, ocrBankGuide } from '../kid';
+import { formatOcrSummaryBadge } from '../kid';
 import { canInCompany } from '../session';
+import { buildBankAccountForm } from './bank_account_form';
 import { pencil, type OrgContext } from './state';
 
 export function createBankAccounts(ctx: OrgContext) {
@@ -70,332 +78,15 @@ export function createBankAccounts(ctx: OrgContext) {
    * bounced, weeks later, and an issued invoice cannot be corrected.
    */
   function kontoSkjema(company: Company, konto: BankAccount | null): HTMLFormElement {
-    const form = document.createElement('form');
-    form.className = 'org-endre';
-    form.noValidate = true;
-
-    const feltRad = (
-      etikett: string,
-      input: HTMLInputElement,
-    ): HTMLLabelElement => {
-      const wrap = document.createElement('label');
-      wrap.className = 'org-konto-felt';
-      const span = document.createElement('span');
-      span.textContent = etikett;
-      wrap.append(span, input);
-      return wrap;
-    };
-
-    const nummer = document.createElement('input');
-    nummer.type = 'text';
-    nummer.autocomplete = 'off';
-    nummer.maxLength = 34;
-    nummer.placeholder = '1506.20.33158';
-    nummer.setAttribute('aria-label', 'Kontonummer');
-    nummer.value = konto === null ? '' : kontonummer(konto.account);
-
-    const navn = document.createElement('input');
-    navn.type = 'text';
-    navn.autocomplete = 'off';
-    navn.maxLength = 64;
-    navn.placeholder = 'Navn, for eksempel Drift';
-    navn.setAttribute('aria-label', 'Navn på kontoen');
-    navn.value = konto?.label ?? '';
-
-    const ibanInput = document.createElement('input');
-    ibanInput.type = 'text';
-    ibanInput.autocomplete = 'off';
-    ibanInput.maxLength = 42;
-    ibanInput.placeholder = 'F.eks. NO93 8601 1117 947';
-    ibanInput.setAttribute('aria-label', 'IBAN');
-    ibanInput.value = konto?.iban ? formatIban(konto.iban) : '';
-
-    const bicInput = document.createElement('input');
-    bicInput.type = 'text';
-    bicInput.autocomplete = 'off';
-    bicInput.maxLength = 16;
-    bicInput.placeholder = 'F.eks. DNBANOKK';
-    bicInput.setAttribute('aria-label', 'BIC/SWIFT');
-    bicInput.value = konto?.bic ?? '';
-
-    const felter = document.createElement('div');
-    felter.className = 'org-konto-felter';
-    felter.append(
-      feltRad('Kontonummer', nummer),
-      feltRad('Navn på kontoen (valgfritt)', navn),
-      feltRad('IBAN (valgfritt)', ibanInput),
-      feltRad('BIC/SWIFT (valgfritt)', bicInput),
-    );
-
-    const ocrHead = document.createElement('div');
-    ocrHead.className = 'org-konto-ocr-head';
-
-    const ocrLabel = document.createElement('label');
-    ocrLabel.className = 'org-konto-ocr';
-    const ocrCheck = document.createElement('input');
-    ocrCheck.type = 'checkbox';
-    ocrCheck.checked = Boolean(konto?.ocr_enabled);
-    const ocrSpan = document.createElement('span');
-    ocrSpan.textContent = t(
-      'Kontoen har OCR-avtale (KID) i banken',
-      'Account has an OCR (KID) agreement with the bank',
-    );
-    ocrLabel.append(ocrCheck, ocrSpan);
-
-    const ocrHelpLink = document.createElement('a');
-    ocrHelpLink.className = 'org-konto-ocr-help';
-    ocrHelpLink.href = '/kid-og-ocr/';
-    ocrHelpLink.target = '_blank';
-    ocrHelpLink.rel = 'noopener';
-    ocrHelpLink.textContent = t(
-      'Slik setter du opp OCR/KID i banken',
-      'How to set up OCR/KID with your bank',
-    );
-    ocrHead.append(ocrLabel, ocrHelpLink);
-
-    // Per-account OCR KID format, fixed/variable length, and modulus (DNB, SpareBank 1, Nets).
-    const ocrPanel = document.createElement('div');
-    ocrPanel.className = 'org-konto-ocr-panel';
-
-    const formatSelect = document.createElement('select');
-    formatSelect.setAttribute('aria-label', t('KID-stil', 'KID style'));
-    formatSelect.append(
-      new Option(
-        t('Unik KID (uten mønster)', 'Unique KID (no pattern)'),
-        'unik',
-      ),
-      new Option(
-        t('Dato + fakturanummer (f.eks. 2026121356)', 'Date + invoice number (e.g. 2026121356)'),
-        'dato_faktura',
-      ),
-      new Option(
-        t('År + fakturanummer (f.eks. 2026000055)', 'Year + invoice number (e.g. 2026000055)'),
-        'aar_faktura',
-      ),
-      new Option(
-        t('Kun fakturanummer (f.eks. 0000000059)', 'Invoice number only (e.g. 0000000059)'),
-        'faktura',
-      ),
-    );
-    formatSelect.value = normalizeKidFormat(konto?.ocr_kid_format);
-
-    const lengthSelect = document.createElement('select');
-    lengthSelect.setAttribute('aria-label', t('KID-lengde', 'KID length'));
-
-    const modulusSelect = document.createElement('select');
-    modulusSelect.setAttribute(
-      'aria-label',
-      t('Modulus (kontrollsiffer)', 'Modulus (check digit)'),
-    );
-    modulusSelect.append(
-      new Option(t('Modulus 10 (standard)', 'Modulus 10 (standard)'), 'mod10'),
-      new Option(t('Modulus 11', 'Modulus 11'), 'mod11'),
-    );
-    modulusSelect.value = normalizeKidModulus(konto?.ocr_kid_modulus);
-
-    const rebuildLengthOptions = (desiredLength: number | null) => {
-      const fmt = normalizeKidFormat(formatSelect.value);
-      const minLen = minKidLengthForFormat(fmt);
-      lengthSelect.replaceChildren();
-      lengthSelect.append(
-        new Option(
-          fmt === 'unik'
-            ? t(
-                `Automatisk (fast ${KID_DEFAULT_OPAQUE_LENGTH} siffer)`,
-                `Automatic (fixed ${KID_DEFAULT_OPAQUE_LENGTH} digits)`,
-              )
-            : t('Automatisk (variabel lengde)', 'Automatic (variable length)'),
-          '',
-        ),
-      );
-      for (let len = minLen; len <= KID_MAX_LENGTH; len += 1) {
-        lengthSelect.append(
-          new Option(t(`Fast ${len} siffer`, `Fixed ${len} digits`), String(len)),
-        );
-      }
-      if (desiredLength !== null && desiredLength >= minLen && desiredLength <= KID_MAX_LENGTH) {
-        lengthSelect.value = String(desiredLength);
-      } else if (desiredLength !== null && desiredLength < minLen) {
-        lengthSelect.value = String(
-          fmt === 'dato_faktura'
-            ? Math.max(minLen, 12)
-            : fmt === 'unik'
-              ? KID_DEFAULT_OPAQUE_LENGTH
-              : minLen,
-        );
-      } else {
-        lengthSelect.value = '';
-      }
-    };
-    rebuildLengthOptions(
-      konto === null ? KID_DEFAULT_OPAQUE_LENGTH : (konto.ocr_kid_length ?? null),
-    );
-
-    const selectRad = (tekst: string, control: HTMLSelectElement): HTMLLabelElement => {
-      const lbl = document.createElement('label');
-      lbl.className = 'org-konto-felt';
-      const span = document.createElement('span');
-      span.textContent = tekst;
-      lbl.append(span, control);
-      return lbl;
-    };
-
-    const ocrGrid = document.createElement('div');
-    ocrGrid.className = 'org-konto-ocr-grid';
-    ocrGrid.append(
-      selectRad(t('KID-stil', 'KID style'), formatSelect),
-      selectRad(t('KID-lengde', 'KID length'), lengthSelect),
-      selectRad(t('Modulus (kontrollsiffer)', 'Modulus (check digit)'), modulusSelect),
-    );
-
-    const ocrPreview = document.createElement('p');
-    ocrPreview.className = 'org-konto-ocr-preview';
-    const ocrWarn = document.createElement('p');
-    ocrWarn.className = 'org-konto-ocr-warn';
-    const ocrGuide = document.createElement('p');
-    ocrGuide.className = 'org-konto-ocr-guide';
-
-    const currentKidSettings = (): {
-      format: OcrKidFormat;
-      length: number | null;
-      modulus: OcrKidModulus;
-    } => {
-      const format = normalizeKidFormat(formatSelect.value);
-      const rawLen = lengthSelect.value.trim();
-      const parsedLen = rawLen === '' ? null : Number.parseInt(rawLen, 10);
-      const length = parsedLen !== null && Number.isFinite(parsedLen) ? parsedLen : null;
-      const modulus = normalizeKidModulus(modulusSelect.value);
-      return { format, length, modulus };
-    };
-
-    const syncOcrPanel = () => {
-      const cfg = currentKidSettings();
-      const showPanel =
-        ocrCheck.checked ||
-        hasCustomKidSettings({
-          ocr_kid_format: cfg.format,
-          ocr_kid_length: cfg.length,
-          ocr_kid_modulus: cfg.modulus,
-        });
-      show(ocrPanel, showPanel);
-      if (!showPanel) return;
-      const sampleDate = new Date().toISOString().slice(0, 10);
-      const sample5 = buildKidPreview('5', {
-        issueDate: sampleDate,
-        format: cfg.format,
-        length: cfg.length,
-        modulus: cfg.modulus,
-      });
-      const sample42 = buildKidPreview('42', {
-        issueDate: sampleDate,
-        format: cfg.format,
-        length: cfg.length,
-        modulus: cfg.modulus,
-      });
-      const effLen = effectiveKidLength(cfg.format, cfg.length);
-      ocrPreview.textContent =
-        cfg.format === 'unik'
-          ? t(
-              `Eksempler (ny unik KID ved utstedelse): ${sample5} · ${sample42} (${effLen} siffer)`,
-              `Samples (new unique KID on issue): ${sample5} · ${sample42} (${effLen} digits)`,
-            )
-          : effLen !== null
-            ? t(
-                `Forhåndsvisning: faktura 5 → ${sample5} · faktura 42 → ${sample42} (${effLen} siffer)`,
-                `Preview: invoice 5 → ${sample5} · invoice 42 → ${sample42} (${effLen} digits)`,
-              )
-            : t(
-                `Forhåndsvisning: faktura 5 → ${sample5} (${sample5.length} siffer) · faktura 42 → ${sample42} (${sample42.length} siffer)`,
-                `Preview: invoice 5 → ${sample5} (${sample5.length} digits) · invoice 42 → ${sample42} (${sample42.length} digits)`,
-              );
-      const guide = ocrBankGuide(cfg);
-      ocrGuide.textContent = guide.hint;
-      if (guide.warning !== null) {
-        ocrWarn.textContent = guide.warning;
-        show(ocrWarn, true);
-      } else {
-        ocrWarn.textContent = '';
-        show(ocrWarn, false);
-      }
-    };
-
-    ocrCheck.addEventListener('change', syncOcrPanel);
-    formatSelect.addEventListener('change', () => {
-      const prevLen = currentKidSettings().length;
-      rebuildLengthOptions(prevLen);
-      syncOcrPanel();
+    return buildBankAccountForm(company, konto, {
+      kontoStatus,
+      onSaved: (saved, melding) => kontoLagret(saved, melding),
+      onCancel: () => {
+        redigererKonto = null;
+        setStatus(kontoStatus, '');
+        showKontoer(company);
+      },
     });
-    lengthSelect.addEventListener('change', syncOcrPanel);
-    modulusSelect.addEventListener('change', syncOcrPanel);
-
-    ocrPanel.append(ocrGrid, ocrPreview, ocrWarn, ocrGuide);
-    syncOcrPanel();
-
-    const lagre = document.createElement('button');
-    lagre.type = 'submit';
-    lagre.className = 'btn btn-primary btn-small';
-    lagre.textContent = konto === null ? 'Legg til' : 'Lagre';
-
-    const avbryt = document.createElement('button');
-    avbryt.type = 'button';
-    avbryt.className = 'btn btn-ghost btn-small';
-    avbryt.textContent = 'Avbryt';
-    avbryt.addEventListener('click', () => {
-      redigererKonto = null;
-      setStatus(kontoStatus, '');
-      showKontoer(company);
-    });
-
-    const knapper = document.createElement('div');
-    knapper.className = 'org-konto-knapper';
-    knapper.append(lagre, avbryt);
-
-    const hjelp = document.createElement('p');
-    hjelp.className = 'field-hint org-endre-hjelp';
-    hjelp.textContent =
-      'Elleve siffer. Kontrollsifferet kontrolleres når du lagrer. Navnet er valgfritt og ' +
-      'står ikke på fakturaen. IBAN og BIC/SWIFT er valgfritt, men kreves ved fakturering i ' +
-      'utenlandsk valuta og vises på faktura og PDF. Slå bare på OCR-avtale (KID) hvis ' +
-      'banken har aktivert dette på kontoen; uten avtale avviser kundens bank betalinger med KID.';
-
-    form.append(felter, ocrHead, ocrPanel, knapper, hjelp);
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const account = nummer.value.trim();
-      if (account === '') {
-        setStatus(kontoStatus, 'Skriv inn et kontonummer (11 siffer).');
-        nummer.focus();
-        return;
-      }
-      lagre.disabled = true;
-      setStatus(kontoStatus, '');
-      const kidCfg = currentKidSettings();
-      const payload = {
-        account,
-        label: navn.value.trim(),
-        iban: ibanInput.value.trim(),
-        bic: bicInput.value.trim(),
-        ocr_enabled: ocrCheck.checked,
-        ocr_kid_format: kidCfg.format,
-        ocr_kid_length: kidCfg.length,
-        ocr_kid_modulus: kidCfg.modulus,
-      };
-      const request =
-        konto === null
-          ? addBankAccount(company.id, payload)
-          : updateBankAccount(company.id, konto.id, payload);
-      void request
-        .then((saved) => {
-          kontoLagret(saved, konto === null ? 'Kontoen er lagt til.' : 'Lagret.');
-        })
-        .catch((error: unknown) => {
-          setStatus(kontoStatus, error instanceof ApiError ? error.message : 'Ble ikke lagret.');
-        })
-        .finally(() => {
-          lagre.disabled = false;
-        });
-    });
-    return form;
   }
 
   /** Lazy-fetched PSD2 connected accounts indexed by CompanyBankAccount.id for the active company. */
@@ -519,10 +210,12 @@ export function createBankAccounts(ctx: OrgContext) {
   function kontoRad(company: Company, konto: BankAccount): HTMLDivElement {
     const rad = document.createElement('div');
     rad.className = 'org-konto-rad';
+    const kind = bankAccountKindOf(konto);
+    const displayRef = formatAccountReference(konto.account, kind);
 
     const nummer = document.createElement('span');
     nummer.className = 'org-konto-nummer';
-    nummer.textContent = kontonummer(konto.account);
+    nummer.textContent = displayRef;
     rad.append(nummer);
 
     if (konto.label !== null) {
@@ -530,6 +223,21 @@ export function createBankAccounts(ctx: OrgContext) {
       navn.className = 'org-konto-navn';
       navn.textContent = konto.label;
       rad.append(navn);
+    }
+    if (kind !== 'norsk_bank') {
+      const typeMerke = document.createElement('span');
+      typeMerke.className = 'org-felt-merke';
+      const ccy = konto.currency && konto.currency !== 'NOK' ? ` · ${konto.currency}` : '';
+      typeMerke.textContent = `${BANK_ACCOUNT_KIND_SHORT[kind]} (${effectiveLedgerAccountNumber(konto)}${ccy})`;
+      rad.append(typeMerke);
+    } else if (konto.ledger_account_number && konto.ledger_account_number !== '1920') {
+      const glMerke = document.createElement('span');
+      glMerke.className = 'org-felt-merke';
+      glMerke.textContent = t(
+        `Konto ${konto.ledger_account_number}`,
+        `Account ${konto.ledger_account_number}`,
+      );
+      rad.append(glMerke);
     }
     if (konto.is_primary) {
       // Merket og ikke bare øverst. Rekkefølgen er et hint; ordet er svaret på
@@ -563,12 +271,12 @@ export function createBankAccounts(ctx: OrgContext) {
 
     const handlinger = document.createElement('div');
     handlinger.className = 'org-konto-handlinger';
-    if (!konto.is_primary) {
+    if (!konto.is_primary && isInvoiceEligibleBankAccount(konto)) {
       handlinger.append(
         kontoKnapp('Gjør til hovedkonto', async () => {
           kontoLagret(
             await updateBankAccount(company.id, konto.id, { is_primary: true }),
-            `${kontonummer(konto.account)} er nå hovedkonto.`,
+            `${displayRef} er nå hovedkonto.`,
           );
         }),
       );
@@ -580,10 +288,8 @@ export function createBankAccounts(ctx: OrgContext) {
         // står på dokumentet, ikke i denne listen.
         const svar = window.confirm(
           t(
-            `Fjerne ${kontonummer(konto.account)}? Fakturaer som alt er utstedt beholder ` +
-              'nummeret sitt.',
-            `Remove ${kontonummer(konto.account)}? Invoices that have already been issued keep ` +
-              'their number.',
+            `Fjerne ${displayRef}? Fakturaer som alt er utstedt beholder nummeret sitt.`,
+            `Remove ${displayRef}? Invoices that have already been issued keep their number.`,
           ),
         );
         if (!svar) return;

@@ -24,7 +24,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -33,6 +33,7 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     Storage,
+    can_see_mottak_mail,
     key_post,
     key_write,
 )
@@ -594,6 +595,7 @@ def _check_preview_throttle(company_id: int) -> None:
     openapi_extra=KEY_READ,
 )
 async def preview_autopost(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
@@ -616,6 +618,7 @@ async def preview_autopost(
         storage,
         company=context.company,
         source_kind=kilde,
+        include_email=can_see_mottak_mail(request, context),
     )
     return AutopostPreviewResponse(
         company_id=context.company.id,
@@ -632,6 +635,7 @@ async def preview_autopost(
     openapi_extra=key_post("kjøre automatisk bokføring av mottatte fakturaer"),
 )
 async def run_autopost(
+    request: Request,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -657,6 +661,7 @@ async def run_autopost(
         source_kind=payload.source_kind if payload is not None else None,
         ehf_ids=payload.ehf_ids if payload is not None else None,
         mail_ids=payload.mail_ids if payload is not None else None,
+        include_email=can_see_mottak_mail(request, context),
     )
     return AutopostRunResponse(
         company_id=context.company.id,
@@ -673,6 +678,7 @@ async def run_autopost(
     openapi_extra=KEY_READ,
 )
 async def list_autopost_audit_log(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     beslutning: Annotated[
@@ -699,6 +705,7 @@ async def list_autopost_audit_log(
         company=context.company,
         decision=beslutning,
         source_kind=kilde,
+        include_email=can_see_mottak_mail(request, context),
         limit=limit,
         offset=offset,
     )

@@ -36,28 +36,6 @@ from .status_statutory import STATUTORY_STATUS_BY_ERROR
 # way; keeping one table means a new error cannot be given a status code in one
 # place and forgotten in another. Optional plugins add their own hierarchies
 # through :func:`register_plugin_errors`.
-HandledError = (
-    IdentityError
-    | LedgerError
-    | FakturaError
-    | ProduktError
-    | TilbudError
-    | LeverandorError
-    | PeppolError
-    | MottakError
-    | BrregError
-    | FeedbackError
-    | OperatorError
-    | ServerErrorLogError
-    | StatusError
-    | TimerError
-    | WebhookError
-    | NotificationError
-    | ByraaError
-    | PasskeyError
-    | OAuthMcpError
-)
-
 _HANDLED_ERROR_BASES: list[type[Exception]] = [
     IdentityError,
     LedgerError,
@@ -98,6 +76,11 @@ def register_plugin_errors(
         if base not in _HANDLED_ERROR_BASES:
             _HANDLED_ERROR_BASES.append(base)
     _STATUS_BY_ERROR.update(statuses)
+
+
+def handled_error_bases() -> tuple[type[Exception], ...]:
+    """Return all registered core and plugin domain error base classes."""
+    return tuple(_HANDLED_ERROR_BASES)
 
 
 def is_handled_error(exc: BaseException) -> bool:

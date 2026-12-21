@@ -21,7 +21,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.faktura import kid
 from myntos.domain.faktura.service import (
     is_within_15_business_days_rule,
@@ -36,7 +36,7 @@ from tests.test_faktura_api import (
     signed_in_company,
 )
 
-TODAY = utc_now().date()
+TODAY = oslo_today()
 
 
 # --- Pure § 5-1-3 15-business-day rule unit tests --------------------------------------

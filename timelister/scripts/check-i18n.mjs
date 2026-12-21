@@ -191,16 +191,20 @@ function walk(dir) {
 }
 
 async function loadI18nModule(fullPath) {
-  let src = readFileSync(fullPath, 'utf8');
-  src = src.replace(
-    /import\s*\{[^}]*\}\s*from\s*['"]\.\/clienterrors['"];?/g,
-    'const reportUnexpectedError = () => {};',
-  );
-  const transpiled = ts.transpileModule(src, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-  });
-  const url = `data:text/javascript;base64,${Buffer.from(transpiled.outputText, 'utf8').toString('base64')}`;
-  return await import(url);
+  const opts = { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } };
+  const dictOut = ts.transpileModule(
+    readFileSync(join(dirname(fullPath), 'i18n_en.ts'), 'utf8'),
+    opts,
+  ).outputText;
+  const dictUrl = `data:text/javascript;base64,${Buffer.from(dictOut, 'utf8').toString('base64')}`;
+  const src = readFileSync(fullPath, 'utf8')
+    .replace(
+      /import\s*\{[^}]*\}\s*from\s*['"]\.\/clienterrors['"];?/g,
+      'const reportUnexpectedError = () => {};',
+    )
+    .replace(/from\s*['"]\.\/i18n_en['"]/g, `from '${dictUrl}'`);
+  const out = ts.transpileModule(src, opts).outputText;
+  return await import(`data:text/javascript;base64,${Buffer.from(out, 'utf8').toString('base64')}`);
 }
 
 const SCRIPT_NEUTRAL_EXACT = new Set([
@@ -717,7 +721,8 @@ function scanPortalScripts(exact, patterns, translateText) {
     } else if (
       file.endsWith('.ts') &&
       !file.endsWith('.test.ts') &&
-      !rel.endsWith('/i18n.ts')
+      !rel.endsWith('/i18n.ts') &&
+      !rel.endsWith('/i18n_en.ts')
     ) {
       const res = scanScriptAst(readFileSync(file, 'utf8'), rel, 0, exact, patterns, translateText);
       totalChecked += res.checkedCount;

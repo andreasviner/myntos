@@ -16,7 +16,7 @@ import { formatSyncAllSummary, needsInitialConsentSync } from '../bank_payments'
 import { clearStatus, el, setStatus, show } from '../dom';
 import { todayIso } from '../format';
 import { t } from '../i18n';
-import { canInCompany } from '../session';
+import { canInCompany, isTestCompany } from '../session';
 import { bindAccountAndFeeEvents, updatePayFeeEstimate } from './accounts_fees';
 import {
   bindConsentEvents,
@@ -104,7 +104,7 @@ export function mountOrgBankIntegration(
   bindPaymentListEvents(ctx);
 
   async function loadForCompany(company: Company): Promise<void> {
-    if (company.orgnr === null || !canInCompany(company, 'ledger:read')) {
+    if (company.orgnr === null || isTestCompany(company) || !canInCompany(company, 'ledger:read')) {
       state.loadedCompanyId = company.id;
       state.latestStatus = null;
       state.latestFeeStatus = null;

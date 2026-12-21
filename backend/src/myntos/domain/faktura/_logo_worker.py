@@ -49,9 +49,9 @@ def normalize_logo_bytes(content: bytes) -> bytes:
 
 
 def _main() -> int:
-    import resource
+    from myntos.core.media_subprocess import apply_media_worker_limits
 
-    resource.setrlimit(resource.RLIMIT_AS, (_CHILD_ADDRESS_SPACE, _CHILD_ADDRESS_SPACE))
+    apply_media_worker_limits(_CHILD_ADDRESS_SPACE)
     try:
         result = normalize_logo_bytes(sys.stdin.buffer.read())
     except Exception as error:

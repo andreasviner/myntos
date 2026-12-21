@@ -11,6 +11,25 @@ import { isEnglish } from './i18n';
 
 export type OrgTab = 'oppsett' | 'selskap' | 'tilpasning' | 'tilgang' | 'tilkoblinger';
 
+export type OrgFocusTarget = 'ki-invite';
+
+/**
+ * Parse the optional `?focus=...` query parameter on `/organisasjon/`.
+ * Recognises `ki-invite` (case-insensitive) so external links can draw
+ * immediate visual focus to «Inviter en KI» under Tilgang.
+ */
+export function parseOrgFocusParam(search: string): OrgFocusTarget | null {
+  const raw = new URLSearchParams(search).get('focus')?.trim().toLowerCase();
+  if (raw === 'ki-invite') return 'ki-invite';
+  return null;
+}
+
+/** Resolve which tab owns a `?focus=` target when no URL hash overrides it. */
+export function tabForOrgFocus(focus: OrgFocusTarget | null): OrgTab | null {
+  if (focus === 'ki-invite') return 'tilgang';
+  return null;
+}
+
 export interface OrgSearchVisibility {
   hasOrgnr: boolean;
   kiAvailable: boolean;
@@ -83,6 +102,7 @@ export function tabForOrgHash(rawHash: string): OrgTab | null {
     case 'selskap-logo':
     case 'logo-layout':
     case 'utseende':
+    case 'epost-utseende':
     case 'nummerserie':
     case 'fakturanummer':
     case 'kid':
@@ -106,6 +126,17 @@ export function tabForOrgHash(rawHash: string): OrgTab | null {
     case 'bank-fee-panel':
     case 'ki-epost':
     case 'epost':
+    case 'tredjepart':
+    case 'nettbutikk':
+    case 'kassasystem':
+    case 'koblinger':
+    case 'shopify':
+    case 'woocommerce':
+    case 'stripe':
+    case 'vipps':
+    case 'klarna':
+    case 'zettle':
+    case 'sumup':
       return 'tilkoblinger';
     default:
       return null;
@@ -138,6 +169,8 @@ export function subAnchorIdForOrgHash(rawHash: string): string | null {
     case 'logo-layout':
     case 'utseende':
       return 'utseende';
+    case 'epost-utseende':
+      return 'epost-utseende';
     case 'nummerserie':
     case 'fakturanummer':
       return 'nummerserie';
@@ -168,6 +201,18 @@ export function subAnchorIdForOrgHash(rawHash: string): string | null {
     case 'ki-epost':
     case 'epost':
       return 'ki-epost';
+    case 'tredjepart':
+    case 'nettbutikk':
+    case 'kassasystem':
+    case 'koblinger':
+    case 'shopify':
+    case 'woocommerce':
+    case 'stripe':
+    case 'vipps':
+    case 'klarna':
+    case 'zettle':
+    case 'sumup':
+      return 'tredjepart';
     default:
       return null;
   }
@@ -183,8 +228,21 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
     subtitleEn: 'Checklist for bank account, address, logo, ownership, e-invoicing, and bank.',
     tab: 'oppsett',
     anchorId: 'oppsett',
-    keywordsNb: 'oppsett sjekkliste kom i gang onboarding status fremdrift',
-    keywordsEn: 'setup checklist onboarding getting started progress',
+    keywordsNb: 'oppsett sjekkliste kom i gang onboarding status fremdrift avansert oppsett',
+    keywordsEn: 'setup checklist onboarding getting started progress advanced setup',
+  },
+  {
+    id: 'ext-faste-fakturaer-oppsett',
+    titleNb: 'Oppsett for faste fakturaer',
+    titleEn: 'Recurring invoice setup',
+    subtitleNb: 'Velg svaradresse, blindkopi (BCC) og standard leveringsmåte under Faktura → Innstillinger.',
+    subtitleEn: 'Configure reply-to email, blind copy (BCC), and default delivery channel under Invoices → Settings.',
+    tab: null,
+    href: '/faktura/#innstillinger-faste',
+    keywordsNb:
+      'faste fakturaer abonnement planlagte fakturaer svaradresse svar til blindkopi bcc avansert oppsett automatisk utsending',
+    keywordsEn:
+      'recurring invoices subscriptions planned invoices reply-to blind copy bcc advanced setup automatic sending',
   },
 
   // --- Selskapet ---
@@ -311,6 +369,22 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
       'utseende faktura pdf mal design stil standard moderne klassisk minimalistisk kontrast farge seriff eksempel forhåndsvisning',
     keywordsEn:
       'invoice pdf style template design look standard modern classic minimalist contrast colour serif example sample preview',
+  },
+  {
+    id: 'epost-utseende',
+    titleNb: 'Utseende på e-post (stil og firmalogo)',
+    titleEn: 'Email appearance (style and company logo)',
+    subtitleNb:
+      'Velg stil og plassering av firmalogo på utgående faktura-, tilbuds- og purrings-e-poster, med forhåndsvisning.',
+    subtitleEn:
+      'Pick style and company logo placement for outgoing invoice, quote, and reminder emails, with live preview.',
+    tab: 'tilpasning',
+    anchorId: 'epost-utseende',
+    openDetailsId: 'epost-utseende',
+    keywordsNb:
+      'utseende e-post epost epostutseende e-postutseende mail logo firmalogo plassering design stil standard moderne klassisk minimalistisk kontrast eksempel forhåndsvisning',
+    keywordsEn:
+      'email mail style appearance logo placement header design standard modern classic minimalist contrast example sample preview',
   },
   {
     id: 'nummerserie',
@@ -474,6 +548,21 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
       'e-post epost postboks innboks outlook microsoft 365 imap domeneshop gmail icloud ki-epost',
     keywordsEn: 'email mailbox inbox outlook microsoft 365 imap gmail icloud ai email',
     isVisible: (s) => s.kiAvailable,
+  },
+  {
+    id: 'tredjepart-koblinger',
+    titleNb: 'Nettbutikk, betaling og kassasystem (Shopify, WooCommerce, Stripe, Vipps m.fl.)',
+    titleEn: 'Webshop, payments, and POS (Shopify, WooCommerce, Stripe, Vipps, etc.)',
+    subtitleNb:
+      'Koble til Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp eller egen webhook gratis (0 kr).',
+    subtitleEn:
+      'Connect Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, or a custom webhook for 0 kr.',
+    tab: 'tilkoblinger',
+    anchorId: 'tredjepart',
+    keywordsNb:
+      'nettbutikk kassasystem pos shopify woocommerce stripe vipps klarna zettle sumup webhook pckasse front systems favrit mystore oppgjør z-rapport tredjepart',
+    keywordsEn:
+      'webshop ecommerce pos shopify woocommerce stripe vipps klarna zettle sumup webhook settlement z-report third party connector',
   },
 
   // --- Snarveier til innstillinger på egne sider ---

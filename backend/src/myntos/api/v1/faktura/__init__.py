@@ -36,7 +36,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from . import documents, lifecycle, payments, recurring, settings
+from . import documents, lifecycle, payments, recurring, recurring_setup, settings
 from .documents import (
     check_faktura,
     copy_faktura,
@@ -74,12 +74,38 @@ from .payments import (
     reverse_payment,
 )
 from .recurring import (
+    configure_fast_faktura_automatisering,
     create_fast_faktura,
     delete_fast_faktura,
+    execute_fast_faktura,
     generate_due_faste_fakturaer,
     generate_fast_faktura,
+    list_fast_faktura_historikk,
     list_faste_fakturaer,
+    preview_fast_faktura,
+    preview_fast_faktura_payload,
+    preview_fast_faktura_payload_pdf,
+    preview_fast_faktura_pdf,
     update_fast_faktura,
+)
+from .recurring_schemas import (
+    CreateRecurringInvoiceRequest,
+    ExecuteRecurringResponse,
+    GenerateRecurringResponse,
+    RecurringAutomationRequest,
+    RecurringDeliveryPreviewResponse,
+    RecurringInvoiceResponse,
+    RecurringPreviewRequest,
+    RecurringPreviewResponse,
+    RecurringRunResponse,
+    RecurringSetupResponse,
+    RecurringUpcomingRunResponse,
+    UpdateRecurringInvoiceRequest,
+    UpdateRecurringSetupRequest,
+)
+from .recurring_setup import (
+    get_faste_fakturaer_oppsett,
+    update_faste_fakturaer_oppsett,
 )
 from .schemas import (
     ChangeDueDateRequest,
@@ -87,13 +113,11 @@ from .schemas import (
     ChangeInvoiceDateRequest,
     ChangeInvoiceDateResponse,
     CreateFakturaRequest,
-    CreateRecurringInvoiceRequest,
     CreditNoteRefundResponse,
     CreditNoteRequest,
     ExchangeRateResponse,
     FakturaCatalogueResponse,
     FakturaResponse,
-    GenerateRecurringResponse,
     InvoiceAttachmentSummaryResponse,
     InvoicePaymentResponse,
     InvoiceSeriesResponse,
@@ -103,7 +127,6 @@ from .schemas import (
     LogoResponse,
     NextNumberResponse,
     PdfStyleResponse,
-    RecurringInvoiceResponse,
     RegisterCreditNoteRefundRequest,
     RegisterPaymentRequest,
     SalesTaxOptionResponse,
@@ -113,7 +136,6 @@ from .schemas import (
     UpdateInvoiceSeriesRequest,
     UpdateLogoLayoutRequest,
     UpdatePdfStyleRequest,
-    UpdateRecurringInvoiceRequest,
     ViolationResponse,
 )
 from .settings import (
@@ -137,6 +159,8 @@ router.include_router(settings.router)
 router.include_router(documents.router)
 router.include_router(lifecycle.router)
 router.include_router(payments.router)
+# Literal /faste-fakturaer/oppsett MUST be mounted before /faste-fakturaer/{recurring_id}.
+router.include_router(recurring_setup.router)
 router.include_router(recurring.router)
 
 __all__ = [
@@ -150,6 +174,7 @@ __all__ = [
     "CreditNoteRefundResponse",
     "CreditNoteRequest",
     "ExchangeRateResponse",
+    "ExecuteRecurringResponse",
     "FakturaCatalogueResponse",
     "FakturaResponse",
     "GenerateRecurringResponse",
@@ -162,7 +187,14 @@ __all__ = [
     "LogoResponse",
     "NextNumberResponse",
     "PdfStyleResponse",
+    "RecurringAutomationRequest",
+    "RecurringDeliveryPreviewResponse",
     "RecurringInvoiceResponse",
+    "RecurringPreviewRequest",
+    "RecurringPreviewResponse",
+    "RecurringRunResponse",
+    "RecurringSetupResponse",
+    "RecurringUpcomingRunResponse",
     "RegisterCreditNoteRefundRequest",
     "RegisterPaymentRequest",
     "SalesTaxOptionResponse",
@@ -173,6 +205,7 @@ __all__ = [
     "UpdateLogoLayoutRequest",
     "UpdatePdfStyleRequest",
     "UpdateRecurringInvoiceRequest",
+    "UpdateRecurringSetupRequest",
     "ViolationResponse",
     "_faktura_response",
     "_line_response",
@@ -186,6 +219,7 @@ __all__ = [
     "change_faktura_date",
     "change_faktura_due_date",
     "check_faktura",
+    "configure_fast_faktura_automatisering",
     "copy_faktura",
     "create_faktura",
     "create_fast_faktura",
@@ -195,19 +229,26 @@ __all__ = [
     "delete_fast_faktura",
     "download_ehf",
     "download_pdf",
+    "execute_fast_faktura",
     "generate_due_faste_fakturaer",
     "generate_fast_faktura",
     "get_exchange_rate",
     "get_faktura",
     "get_faktura_logo",
+    "get_faste_fakturaer_oppsett",
     "get_number_series",
     "issue_faktura",
     "list_faktura",
+    "list_fast_faktura_historikk",
     "list_faste_fakturaer",
     "logger",
     "next_number",
     "preview_change_faktura_date",
     "preview_faktura_pdf_style",
+    "preview_fast_faktura",
+    "preview_fast_faktura_payload",
+    "preview_fast_faktura_payload_pdf",
+    "preview_fast_faktura_pdf",
     "register_credit_note_refund",
     "register_payment",
     "reverse_all_payments",
@@ -217,6 +258,7 @@ __all__ = [
     "update_faktura_logo_layout",
     "update_faktura_pdf_style",
     "update_fast_faktura",
+    "update_faste_fakturaer_oppsett",
     "update_number_series",
     "upload_faktura_logo",
 ]

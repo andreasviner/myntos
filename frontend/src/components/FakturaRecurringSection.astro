@@ -1,0 +1,235 @@
+---
+import FakturaRecurringForm from './FakturaRecurringForm.astro';
+import FakturaRecurringPreview from './FakturaRecurringPreview.astro';
+import Mascot from './Mascot.astro';
+---
+
+{/* Faste fakturaer og abonnement: oppsettskrav, forhåndsvisning og nytt-oppsett øverst, deretter oversikt og historikk. */}
+<section
+  id="recurring-section"
+  class="workspace-stack"
+  role="tabpanel"
+  aria-labelledby="tab-faste"
+  hidden
+>
+  <div class="card rec-setup-gate" id="recurring-setup-gate" hidden>
+    <div class="rec-gate-head">
+      <h2 class="card-title">Fullfør oppsettet før du bruker faste fakturaer</h2>
+      <p class="card-hint rec-gate-lead">
+        Før du oppretter og sender faste fakturaer må selskapet ha bankkonto, svaradresse (Svar til)
+        og standard utsendingsvalg på plass under Innstillinger.
+      </p>
+    </div>
+
+    <ul class="rec-gate-list" id="recurring-gate-list"></ul>
+
+    <p class="card-hint rec-gate-handoff" id="recurring-gate-handoff-note" hidden>
+      KI-utkastet ditt venter og åpnes automatisk så snart oppsettet er lagret.
+    </p>
+
+    <div class="form-actions rec-gate-actions">
+      <button type="button" class="btn btn-primary" id="recurring-gate-open-settings" hidden>
+        Gå til oppsett under Innstillinger →
+      </button>
+      <p class="card-hint rec-gate-readonly" id="recurring-gate-readonly" hidden>
+        Be en eier eller administrator fullføre oppsettet under Faktura → Innstillinger.
+      </p>
+    </div>
+  </div>
+
+  <FakturaRecurringPreview />
+  <FakturaRecurringForm />
+
+  <div class="card" id="recurring-list-card">
+    <div class="section-head">
+      <div>
+        <h2 class="card-title">Faste fakturaer og abonnement</h2>
+        <p class="card-hint">
+          Sett opp maler for månedlig, kvartalsvis, halvårlig eller årlig fakturering. Velg om
+          Myntos skal lage utkast eller utstede og sende automatisk via EHF og e-post, og forhåndsvis
+          både faktura-PDF og e-post før du skrur på automatikk.
+        </p>
+      </div>
+      <div class="form-actions" id="recurring-top-actions" hidden>
+        <button type="button" class="btn btn-primary" id="recurring-open-new">
+          + Ny fast faktura
+        </button>
+        <button type="button" class="btn btn-ghost" id="recurring-generate-due" hidden>
+          Opprett forfalte utkast
+        </button>
+      </div>
+    </div>
+    <p class="status" id="recurring-status" role="status" hidden></p>
+
+    <div class="table-scroll" id="recurring-table-wrap" hidden>
+      <table class="data" id="recurring-table">
+        <thead>
+          <tr>
+            <th>Tittel</th>
+            <th>Kunde</th>
+            <th>Utsending</th>
+            <th>Neste dato</th>
+            <th>Status</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="recurring-body"></tbody>
+      </table>
+    </div>
+    <div class="empty-box empty-box-compact" id="recurring-empty" hidden>
+      <Mascot pose="faktura" width={100} />
+      <p>Ingen faste fakturaer ennå. Opprett din første faste faktura for å komme i gang.</p>
+      <div class="empty-box-actions" id="recurring-empty-actions" hidden>
+        <button type="button" class="btn btn-primary" id="recurring-empty-new">
+          + Ny fast faktura
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="recurring-history-card" hidden>
+    <div class="section-head">
+      <div>
+        <h2 class="card-title" id="recurring-history-title">Utsendingshistorikk</h2>
+        <p class="card-hint" id="recurring-history-subtitle"></p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-small" id="recurring-history-close">
+        Lukk historikk
+      </button>
+    </div>
+    <p class="status" id="recurring-history-status" role="status" hidden></p>
+    <div class="table-scroll" id="recurring-history-table-wrap">
+      <table class="data" id="recurring-history-table">
+        <thead>
+          <tr>
+            <th>Planlagt</th>
+            <th>Utført</th>
+            <th>Utløst</th>
+            <th>Status</th>
+            <th>Dokument</th>
+            <th>Levering / merknad</th>
+          </tr>
+        </thead>
+        <tbody id="recurring-history-body"></tbody>
+      </table>
+    </div>
+    <p class="card-hint" id="recurring-history-empty" hidden>
+      Ingen utkast eller utsendelser er kjørt for denne malen ennå.
+    </p>
+  </div>
+</section>
+
+<style>
+  .workspace-stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+  .workspace-stack[hidden] {
+    display: none;
+  }
+  .workspace-stack > .card {
+    margin-top: 0;
+  }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  #recurring-table-wrap[hidden] {
+    display: none;
+  }
+  #recurring-table :global(.rec-title-cell) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  #recurring-table :global(.rec-title-sub) {
+    font-size: 0.8rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  #recurring-table :global(.rec-err-hint) {
+    display: block;
+    margin-top: 0.25rem;
+    font-size: 0.78rem;
+    color: var(--danger);
+    max-width: 18rem;
+  }
+  #recurring-table :global(.rec-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    justify-content: flex-end;
+  }
+  #recurring-table :global(.rec-inactive) {
+    opacity: 0.65;
+  }
+  #recurring-table :global(.rec-date-cell),
+  #recurring-history-table :global(.rec-date-cell) {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .rec-setup-gate {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+  .rec-setup-gate[hidden] {
+    display: none;
+  }
+  .rec-gate-head .card-title {
+    margin: 0 0 0.25rem;
+  }
+  .rec-gate-lead {
+    margin: 0;
+    max-width: 65ch;
+  }
+  .rec-gate-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .rec-gate-list :global(.rec-gate-item) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 1rem;
+    padding: 0.65rem 0.9rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.88rem;
+  }
+  .rec-gate-list :global(.rec-gate-item:first-child) {
+    border-top: 0;
+  }
+  .rec-gate-list :global(.rec-gate-item-title) {
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .rec-gate-list :global(.rec-gate-item-state) {
+    font-size: 0.82rem;
+    color: var(--gold-ink);
+    font-weight: 600;
+  }
+  .rec-gate-list :global(.rec-gate-item[data-done='true'] .rec-gate-item-state) {
+    color: var(--accent);
+  }
+  .rec-gate-handoff {
+    margin: 0;
+    color: var(--accent);
+    font-weight: 560;
+  }
+  .rec-gate-actions {
+    margin-top: 0.1rem;
+  }
+  .rec-gate-readonly {
+    margin: 0;
+  }
+</style>

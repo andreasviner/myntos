@@ -29,12 +29,14 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
 
 - The role «Medlem», «Administrator» or «Eier». A «Leser» sees the invoices
   but not the form.
-- For business customers: e-invoicing (EHF) set up once for the company. If it
-  is not active yet, «Faktura» prompts you to set it up before the first
-  business invoice: press «Aktiver sending og mottak av e-faktura» (or
-  «Bekreft med ID-porten og aktiver e-faktura» if unconfirmed; untick receiving
-  to choose «Aktiver kun sending av e-faktura»). Private customers are exempt
-  and can be billed without EHF via «Skriv faktura uten e-faktura».
+- For business customers: e-invoicing (EHF) set up once for the company. You can
+  draft and preview invoices immediately on «Faktura» without setting up EHF
+  first. If EHF is not yet active when you review a business invoice («Se over
+  fakturaen»), Myntos prompts you to activate it right there before issuing:
+  press «Aktiver sending og mottak av e-faktura» (or «Bekreft med ID-porten og
+  aktiver e-faktura» if unconfirmed; untick receiving to choose «Aktiver kun
+  sending av e-faktura»). Private customers are exempt and can be issued
+  directly as PDF without EHF.
 - **Private individuals without an orgnr («Privatperson (uten org.nr.)»)** can
   issue invoices, recurring invoices, mass invoices, reminders, and credit notes
   with KID, PDF download, and shareable invoice links without setting up EHF.
@@ -59,9 +61,12 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
    enabled, with the form fields hidden underneath until KI finishes or you
    choose manual entry):
    - Paste the customer's e-mail or describe the sale, then press **«Fyll ut
-     fakturaen»** (or Ctrl+Enter / Cmd+Enter). Once KI finishes, the full
-     invoice form appears below with buyer, dates, reference, and lines filled
-     in and marked «KI»:
+     fakturaen»** (or Ctrl+Enter / Cmd+Enter). When KI fills in both the buyer
+     and at least one line cleanly, Myntos saves the draft and opens the compact
+     **«Se over fakturaen»** confirmation card directly (with **«Rediger»**,
+     **«Forhåndsvis»** and **«Utsted og send som EHF»** / **«Utsted
+     fakturaen»**); otherwise the full invoice form opens underneath with the
+     filled fields marked «KI»:
      [Let KI fill in the invoice from the customer's e-mail](https://myntos.no/llms/help/invoices/fill-in-an-invoice-with-ki.md).
    - Or click **«Fyll inn detaljer manuelt»** underneath to show the empty
      invoice form immediately and fill it in by hand (when KI is switched off
@@ -108,19 +113,19 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
    JPEG, CSV, XLSX, or ODS; up to 10 MB per file, max 10 files, and 15 MB total
    for EHF). Files attached before issuing are embedded directly in the EHF file
    and sent over Peppol to the customer.
-7. Press «Se over fakturaen». The draft is saved and opens in a fullscreen PDF
-   review showing the draft invoice exactly as the customer will receive it,
-   marked with `utkast` (`draft` in English) where issue-time fields such as the
-   invoice number and automatic KID will be placed.
-   - All summary details («Kjøper», «Levert», «Forfall», «Å betale», «Betales
-     til», «KID», «Utseende på PDF», any «Vedlegg» included in the EHF, and
-     compliance notes) stay folded away by default so the PDF fills the screen.
-     Press **«Vis detaljer»** in the top bar to open the side panel (and
-     **«Skjul detaljer»** to fold it back). If anything blocks issuing, or on a
-     phone browser that cannot display a PDF inside the page, the details panel
-     opens automatically.
-   - **«Last ned PDF»** in the top bar saves the same draft PDF file.
-8. If it says «… ting må rettes først», press «Tilbake og endre», fix what is
+7. Press «Se over fakturaen». The draft is saved and opens in a compact
+   confirmation card that keeps the buyer, due date, lines, VAT, delivery
+   method («Sendes med»), account/KID summary, and any compliance findings in
+   view even on a phone.
+   - Press **«Forhåndsvis»** to open the live draft PDF in a preview window
+     (with **«Last ned PDF»** and **«Rediger»** in the top bar), or use
+     **«Last ned PDF-utkast»** below the card.
+   - Expand **«Alle detaljer»** inside the card to inspect the full legal
+     summary («Kjøper», «Levert», «Forfall», «Betales til», «KID», «Utseende på
+     PDF», any «Vedlegg» included in the EHF, and delivery notes). Any blocking
+     findings or EHF activation prompts are always shown directly in the card
+     above the buttons.
+8. If it says «… ting må rettes først», press «Rediger», fix what is
    listed, and press «Se over fakturaen» again:
    [Fix an invoice that cannot be issued](https://myntos.no/llms/help/invoices/fix-an-invoice-that-cannot-be-issued.md).
 9. When nothing blocks it, read it through and press the main button. This

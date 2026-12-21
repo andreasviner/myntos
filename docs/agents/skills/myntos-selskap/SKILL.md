@@ -7,9 +7,11 @@ description: Find out which Norwegian company a Myntos key works in and what is 
 
 In Myntos a company (*selskap*) is one set of books for either a Norwegian
 business identified by its nine-digit *organisasjonsnummer* (orgnr, written
-`923 609 016` for people and `923609016` on the wire) or a private individual
+`923 609 016` for people and `923609016` on the wire), a private individual
 without an orgnr (*privatperson uten org.nr.*: `orgnr: null`, `is_private: true`,
-`organisation_form: "PRIVAT"`). Your key works in exactly one set of books, and
+`organisation_form: "PRIVAT"`), or a blank practice test company
+(*testforetak*: `is_test: true`, synthetic `999xxxxxx` orgnr, up to 3 per
+account). Your key works in exactly one set of books, and
 everything else you do happens inside it. For a business, most of what is stored
 about the company is a copy of Enhetsregisteret, the national business register,
 and two of those facts decide what every invoice may say: whether the company is
@@ -17,7 +19,14 @@ registered for VAT (*mva-registrert*) and whether it is in
 *Foretaksregisteret*. For a private individual, VAT, Foretaksregisteret, Peppol/EHF,
 and government filings (Altinn, Brønnøysund, MVA, skattemelding, RF-1086,
 årsregnskap, A-melding, SAF-T XML) are turned off until the person later adds a
-nine-digit orgnr. The one thing to get right here: **you can read the
+nine-digit orgnr. For a test company (`is_test: true`), local bookkeeping,
+reports, and test PDFs work as usual, but invoices carry no statutory invoice
+number (internally `TEST-...`, printed as `TESTFAKTURA` / `TEST INVOICE` with
+`Test (ikke fakturanr.)` and watermark), all external sends and government
+submissions (Altinn, Skatteetaten, Brønnøysund, NAV, Peppol/EHF, email, share
+links, PSD2 bank sync, webhooks, invitations) return `409 test_company_forbidden`,
+and deleting the company deletes it immediately with no five-year retention lock.
+The one thing to get right here: **you can read the
 company, but almost everything that changes it is the person's to do**. No
 key can change a bank account number, the company's details, who has access,
 or confirm the company (with ID-porten or an Altinn 3 systembruker).
@@ -57,7 +66,7 @@ person.
 
    | Field | Means | On the page |
    | --- | --- | --- |
-   | `name`, `orgnr`, `is_private` | Name, organisasjonsnummer (`null` for a private individual), and whether these books belong to a private individual without an orgnr | «Navn», «Organisasjonsnummer» («Privatperson (uten org.nr.)» when `null`) |
+   | `name`, `orgnr`, `is_private`, `is_test` | Name, organisasjonsnummer (`null` for a private individual; synthetic `999xxxxxx` for a test company), whether these books belong to a private individual, and whether this is a blank practice test company (`is_test: true`, where external sends and government filings are blocked) | «Navn», «Organisasjonsnummer» («Privatperson (uten org.nr.)» when `null`; «Testforetak» badge when `is_test`) |
    | `address_line`, `postal_code`, `city` | The seller's address, printed on invoices (required for private individuals) | «Adresse» |
    | `organisation_form` | `AS`, `ENK` (sole trader), `NUF`, `PRIVAT` (private individual without orgnr), … | «Organisasjonsform» |
    | `vat_registered` | In Merverdiavgiftsregisteret. If false, invoices after any `vat_registered_until` date may not charge VAT | «Merverdiavgift»: «Registrert» / «Ikke registrert» |
@@ -65,7 +74,7 @@ person.
    | `vat_registered_until` | The last day VAT registration applied when the company deregistered (or is deregistering); `null` means no end date. Entries, invoices and corrections dated on or before this day (and on or after `vat_registered_from` if set) retain VAT codes even after `vat_registered` is false; entries dated after it are refused VAT codes | «Registrert til» |
    | `in_foretaksregisteret` | Every invoice must then print «Foretaksregisteret» and the head office address | «Foretaksregisteret» |
    | `first_financial_year` | Earliest open financial year in Myntos (`null` for roles without `ledger:read`). Nothing may be posted before it | «Første regnskapsår i Myntos» |
-   | `bank_accounts` | Every account number (*kontonummer*) the company is paid into, eleven digits with no separators, the main account first (`is_primary`), and per-account Nets OCR/KID settings: `ocr_enabled` (default `false`), `ocr_kid_format` (default `"unik"` for a unique non-pattern KID; also `"dato_faktura"`, `"aar_faktura"`, `"faktura"`), `ocr_kid_length` (default `10` fixed digits for `"unik"`, or `null` for variable, or fixed `4–25` / `8–25` digits), and `ocr_kid_modulus` (default `"mod10"`, or `"mod11"`). **Empty means no invoice can be issued** until the person adds one | «Kontonummer», «Hovedkonto», «OCR-avtale (KID …)» |
+   | `bank_accounts` | Every registered bank, brokerage (`1960`+), foreign bank (`1960`+), or other deposit account (`account_kind`: `"norsk_bank"`, `"aksjemegler"`, `"utenlandsk_bank"`, or `"annet"`; `currency`, default `"NOK"`; optional `ledger_account_number`, e.g. `"1960"`, `"1961"`, auto-created in the chart of accounts as `is_bank_account: true` for non-Norwegian accounts), the invoice primary account first (`is_primary`), and per-account Nets OCR/KID settings for Norwegian accounts (`ocr_enabled`, `ocr_kid_format`, `ocr_kid_length`, `ocr_kid_modulus`). **No invoice can be issued without at least one invoice-eligible account** (a Norwegian account, or a foreign bank account with IBAN; brokerage/`annet` accounts cannot be primary or used on outgoing invoices or `pain.001`) | «Kontonummer», «Kontotype», «Hovedkonto», «OCR-avtale (KID …)» |
    | `verified`, `verified_at` | Whether somebody proved through Altinn that they may act for this orgnr, either through a narrowly scoped ID-porten confirmation (authorized parties and identity only, never inbox or filing scopes) or by approving an Altinn 3 systembruker for the company (which confirms it automatically with zero ID-porten token in Myntos). Bookkeeping works either way, though confirmation is required for e.g. Peppol registration | «Bekreftet» / «Ubekreftet» |
    | `industry_code`, `industry_description`, `website`, `phone`, `email`, `parent_orgnr` | Copied from the register. `parent_orgnr` set means this is a subunit (*underenhet*) | «Næring», «Nettsted», «Telefon», «E-post», «Underenhet av» |
    | `register_synced_at` | When the copy was last refreshed from Enhetsregisteret; `null` is never | |

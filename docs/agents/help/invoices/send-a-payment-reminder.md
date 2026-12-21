@@ -85,7 +85,7 @@ to the customer yourself.
   `8050 Renteinntekt` for interest) and attaches the reminder PDF to the voucher in
   «Bilag». The invoice's remaining amount increases by the fee and interest so registering
   the customer's payment settles everything cleanly.
-- If a fee or interest reminder was booked by mistake, reverse its voucher under «Betaling»
+- If a fee or interest reminder was booked by mistake, reverse its voucher under «Bokfør»
   or «Bilag» (see [Reverse a payment](https://myntos.no/llms/help/payments/reverse-a-payment.md)).
 
 ## Related

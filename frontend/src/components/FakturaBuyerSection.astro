@@ -117,46 +117,87 @@
 
     <p class="buyer-pill-warning" id="party-note" hidden></p>
 
-    {/* Manuell redigering: åpnes ved «Endre» eller «Skriv selv». */}
+    {/* Manuell redigering: åpnes ved «Endre» eller «Skriv selv». Feltene holdes
+        tomme og deaktivert mens redigeringen er lukket og bruker data-buyer-field
+        uten name-attributt, slik at nettleseren ikke tilbyr «Lagre adresse?» på
+        kundeadresser ved fakturering. */}
     <div class="buyer-editor" id="manual-buyer" hidden>
-      <div class="buyer-editor-grid">
-        <label class="field">
-          <span>Organisasjonsnummer</span>
-          <input
-            type="text"
-            name="buyer_orgnr"
-            inputmode="numeric"
-            maxlength="11"
-            autocomplete="off"
-            placeholder="9 siffer"
-          />
-          <span class="field-hint" id="orgnr-hint"></span>
-        </label>
-        <label class="field">
-          <span>Navn</span>
-          <input type="text" name="buyer_name" maxlength="255" />
-        </label>
-      </div>
-      <div class="buyer-editor-address-grid">
-        <label class="field buyer-addr-street">
-          <span>Adresse</span>
-          <input type="text" name="buyer_address_line" maxlength="255" />
-        </label>
-        <label class="field buyer-addr-postal">
-          <span>Postnummer</span>
-          <input type="text" name="buyer_postal_code" maxlength="16" />
-        </label>
-        <label class="field buyer-addr-city">
-          <span>Poststed</span>
-          <input type="text" name="buyer_city" maxlength="128" />
-        </label>
-        <label class="field buyer-addr-country">
-          <span>Land</span>
-          <select name="buyer_country" id="buyer-country">
-            <option value="NO">Norge (NO)</option>
-          </select>
-        </label>
-      </div>
+      <fieldset class="buyer-editor-fields" id="manual-buyer-fields" disabled>
+        <div class="buyer-editor-grid">
+          <label class="field">
+            <span>Organisasjonsnummer</span>
+            <input
+              type="text"
+              data-buyer-field="buyer_orgnr"
+              inputmode="numeric"
+              maxlength="11"
+              autocomplete="off"
+              data-lpignore="true"
+              data-1p-ignore="true"
+              placeholder="9 siffer"
+            />
+            <span class="field-hint" id="orgnr-hint"></span>
+          </label>
+          <label class="field">
+            <span>Navn</span>
+            <input
+              type="text"
+              data-buyer-field="buyer_name"
+              maxlength="255"
+              autocomplete="off"
+              data-lpignore="true"
+              data-1p-ignore="true"
+            />
+          </label>
+        </div>
+        <div class="buyer-editor-address-grid">
+          <label class="field buyer-addr-street">
+            <span>Adresse</span>
+            <input
+              type="text"
+              data-buyer-field="buyer_address_line"
+              maxlength="255"
+              autocomplete="off"
+              data-lpignore="true"
+              data-1p-ignore="true"
+            />
+          </label>
+          <label class="field buyer-addr-postal">
+            <span>Postnummer</span>
+            <input
+              type="text"
+              data-buyer-field="buyer_postal_code"
+              maxlength="16"
+              autocomplete="off"
+              data-lpignore="true"
+              data-1p-ignore="true"
+            />
+          </label>
+          <label class="field buyer-addr-city">
+            <span>Poststed</span>
+            <input
+              type="text"
+              data-buyer-field="buyer_city"
+              maxlength="128"
+              autocomplete="off"
+              data-lpignore="true"
+              data-1p-ignore="true"
+            />
+          </label>
+          <label class="field buyer-addr-country">
+            <span>Land</span>
+            <select
+              data-buyer-field="buyer_country"
+              id="buyer-country"
+              autocomplete="off"
+              data-lpignore="true"
+              data-1p-ignore="true"
+            >
+              <option value=""></option>
+            </select>
+          </label>
+        </div>
+      </fieldset>
       <div class="buyer-editor-foot">
         <span class="field-hint" id="buyer-manual-note" hidden>
           Endringene gjelder bare denne fakturaen.
@@ -184,7 +225,7 @@
         name="buyer_reference"
         id="buyer-reference-input"
         maxlength="128"
-        autocomplete="off"
+        autocomplete="section-faktura-buyer nope"
         placeholder="F.eks. Ola Nordmann, avdeling eller prosjekt"
       />
       <span class="field-hint buyer-ref-hint" id="buyer-reference-hint" hidden></span>
@@ -465,6 +506,15 @@
     padding: 0.85rem 0.9rem;
     background: var(--surface);
     border-radius: calc(var(--radius) - 1px);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  .buyer-editor-fields {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 0.65rem;

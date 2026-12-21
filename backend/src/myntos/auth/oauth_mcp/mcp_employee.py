@@ -15,19 +15,32 @@ from myntos.core.clock import as_utc, utc_now
 from myntos.domain.fravaer import service as fravaer_service
 from myntos.domain.fravaer.models import AbsenceRecord
 from myntos.domain.identity.access import Permission, has_permission
+from myntos.domain.identity.errors import InvalidIdempotencyKeyError
 from myntos.domain.identity.models import AgentKeyScope, CompanyMembership
 from myntos.domain.ledger.models import Company
 from myntos.domain.lonn.models import PayrollRun, PayrollRunLine, PayrollRunStatus
 from myntos.domain.timer import self_service as timer_self_service
 from myntos.domain.timer import timelister as timelister_service
+from myntos.domain.timer.duration import (
+    format_duration,
+    resolve_entry_duration,
+    seconds_to_exact_minutes,
+)
 from myntos.domain.timer.errors import TimerError
 from myntos.domain.timer.models import TimeEntryKind
 from myntos.domain.vaktplan.models import WorkShift, WorkShiftStatus
 
 from .mcp_accounting import _mcp_tool_err, _mcp_tool_ok, _parse_decimal_arg
+from .mcp_idempotency import run_idempotent_mcp_tool, validate_mcp_idempotency_key
 
 _OSLO_TZ = ZoneInfo("Europe/Oslo")
 _HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def _parse_int_arg(raw: Any, field: str) -> int:
+    if isinstance(raw, (bool, float)):
+        raise ValueError(f"{field} må være et heltall")
+    return int(raw)
 
 
 def _parse_mcp_clock_or_iso(raw: Any, *, worked_on: date) -> datetime | None:
@@ -102,6 +115,10 @@ async def _call_employee_mcp_tool(
                 "week_end": week.week_end.isoformat(),
                 "normal_hours_per_week": str(week.normal_hours_per_week),
                 "total_worked_hours": str(week.total_worked_hours),
+                "total_worked_duration_seconds": week.total_worked_duration_seconds,
+                "total_worked_duration_display": format_duration(
+                    week.total_worked_duration_seconds
+                ),
                 "normal_hours": str(week.normal_hours),
                 "overtime_50_hours": str(week.overtime_50_hours),
                 "overtime_100_hours": str(week.overtime_100_hours),
@@ -117,6 +134,10 @@ async def _call_employee_mcp_tool(
                         "holiday_name": d.holiday_name,
                         "expected_hours": str(d.expected_hours),
                         "total_worked_hours": str(d.total_worked_hours),
+                        "total_worked_duration_seconds": d.total_worked_duration_seconds,
+                        "total_worked_duration_display": format_duration(
+                            d.total_worked_duration_seconds
+                        ),
                         "entries": [
                             {
                                 "id": e.id,
@@ -124,6 +145,9 @@ async def _call_employee_mcp_tool(
                                 "project_code": e.project.code if e.project else "",
                                 "project_name": e.project.name if e.project else "",
                                 "hours": str(e.hours),
+                                "duration_seconds": e.duration_seconds,
+                                "duration_minutes": seconds_to_exact_minutes(e.duration_seconds),
+                                "duration_display": format_duration(e.duration_seconds),
                                 "activity": e.activity,
                                 "description": e.description,
                                 "entry_kind": e.entry_kind,
@@ -152,17 +176,40 @@ async def _call_employee_mcp_tool(
             return _mcp_tool_err(
                 "nøkkelen mangler tilgangen «write» for å registrere timer", "missing_scope"
             )
+        raw_idempotency_key = arguments.get("idempotency_key")
         try:
-            project_id = int(arguments["project_id"])
+            validate_mcp_idempotency_key(raw_idempotency_key)
+        except InvalidIdempotencyKeyError as exc:
+            return _mcp_tool_err(str(exc), "invalid_idempotency_key")
+        try:
+            project_id = _parse_int_arg(arguments["project_id"], "project_id")
             worked_on = date.fromisoformat(str(arguments["worked_on"]))
             hours_arg = (
                 _parse_decimal_arg(arguments["hours"], "hours")
                 if arguments.get("hours") is not None and arguments.get("hours") != ""
                 else None
             )
+            raw_duration = arguments.get("duration")
+            if raw_duration is None or raw_duration == "":
+                duration_arg: str | None = None
+            elif isinstance(raw_duration, str):
+                duration_arg = raw_duration.strip() or None
+            else:
+                raise ValueError("duration må være en tekststreng (for eksempel '1:20')")
+            raw_duration_minutes = arguments.get("duration_minutes")
+            duration_minutes_arg = (
+                _parse_int_arg(raw_duration_minutes, "duration_minutes")
+                if raw_duration_minutes is not None and raw_duration_minutes != ""
+                else None
+            )
             started_dt = _parse_mcp_clock_or_iso(arguments.get("started_at"), worked_on=worked_on)
             ended_dt = _parse_mcp_clock_or_iso(arguments.get("ended_at"), worked_on=worked_on)
-            break_minutes = int(arguments.get("break_minutes") or 0)
+            raw_break = arguments.get("break_minutes")
+            break_minutes = (
+                _parse_int_arg(raw_break, "break_minutes")
+                if raw_break is not None and raw_break != ""
+                else 0
+            )
             entry_kind = str(arguments.get("entry_kind") or TimeEntryKind.NORMAL.value)
             activity = str(arguments.get("activity") or "").strip()
             description = str(arguments.get("description") or "").strip()
@@ -171,14 +218,44 @@ async def _call_employee_mcp_tool(
             return _mcp_tool_err(f"ugyldige parametre: {exc}", "invalid_params")
 
         try:
+            resolved_duration_seconds = resolve_entry_duration(
+                hours=hours_arg,
+                duration=duration_arg,
+                duration_minutes=duration_minutes_arg,
+                started_at=started_dt,
+                ended_at=ended_dt,
+                break_minutes=break_minutes,
+            )
+        except TimerError as exc:
+            return _mcp_tool_err(str(exc), "timer_error")
+
+        company_id = company.id
+        user_id = access.user.id
+        role = membership.role
+        canonical_request = {
+            "project_id": project_id,
+            "worked_on": worked_on.isoformat(),
+            "duration_seconds": resolved_duration_seconds,
+            "started_at": as_utc(started_dt).isoformat() if started_dt is not None else None,
+            "ended_at": as_utc(ended_dt).isoformat() if ended_dt is not None else None,
+            "break_minutes": break_minutes,
+            "entry_kind": entry_kind,
+            "activity": activity,
+            "description": description,
+            "billable": billable,
+        }
+
+        async def _create_entry_payload() -> dict[str, Any]:
             entry = await timer_self_service.create_self_time_entry(
                 db,
                 company=company,
                 user=access.user,
-                role=membership.role,
+                role=role,
                 project_id=project_id,
                 worked_on=worked_on,
                 hours=hours_arg,
+                duration=duration_arg,
+                duration_minutes=duration_minutes_arg,
                 activity=activity,
                 description=description,
                 billable=billable,
@@ -187,33 +264,57 @@ async def _call_employee_mcp_tool(
                 break_minutes=break_minutes,
                 entry_kind=entry_kind,
             )
-        except TimerError as exc:
-            return _mcp_tool_err(str(exc), "timer_error")
-        return _mcp_tool_ok(
-            {
+            return {
                 "id": entry.id,
-                "company_id": company.id,
+                "company_id": company_id,
                 "project_id": entry.project_id,
                 "project_code": entry.project.code if entry.project else "",
                 "project_name": entry.project.name if entry.project else "",
                 "worked_on": entry.worked_on.isoformat(),
                 "hours": str(entry.hours),
+                "duration_seconds": entry.duration_seconds,
+                "duration_minutes": seconds_to_exact_minutes(entry.duration_seconds),
+                "duration_display": format_duration(entry.duration_seconds),
                 "activity": entry.activity,
                 "description": entry.description,
                 "entry_kind": entry.entry_kind,
                 "billable": entry.billable,
             }
-        )
+
+        try:
+            return await run_idempotent_mcp_tool(
+                db,
+                company_id=company_id,
+                user_id=user_id,
+                tool_name="log_my_hours",
+                raw_idempotency_key=raw_idempotency_key,
+                canonical_request=canonical_request,
+                execute=_create_entry_payload,
+                ok_fn=_mcp_tool_ok,
+                err_fn=_mcp_tool_err,
+                refresh_objects=(company, access.user),
+            )
+        except TimerError as exc:
+            return _mcp_tool_err(str(exc), "timer_error")
 
     if tool_name == "start_my_clock":
         if not has_permission(membership.role, Permission.TIME_SELF_WRITE):
             return _mcp_tool_err("rollen din mangler time:self:write-tilgang", "permission_denied")
         if AgentKeyScope.WRITE not in key.scope_set:
+            if AgentKeyScope.WRITE in key.approval_scope_set:
+                return _mcp_tool_err(
+                    "å starte stempling krever manuell godkjenning for denne nøkkelen "
+                    "(bruk REST API POST /api/v1/companies/{id}/timelister/meg/stempling/start)",
+                    "approval_required",
+                )
             return _mcp_tool_err(
                 "nøkkelen mangler tilgangen «write» for å starte stempling", "missing_scope"
             )
         try:
-            project_id = int(arguments["project_id"])
+            raw_pid = arguments["project_id"]
+            if isinstance(raw_pid, bool):
+                raise ValueError("project_id kan ikke være boolsk")
+            project_id = int(raw_pid)
             activity = str(arguments.get("activity") or "").strip()
             description = str(arguments.get("description") or "").strip()
             entry_kind = str(arguments.get("entry_kind") or TimeEntryKind.NORMAL.value)
@@ -257,11 +358,20 @@ async def _call_employee_mcp_tool(
         if not has_permission(membership.role, Permission.TIME_SELF_WRITE):
             return _mcp_tool_err("rollen din mangler time:self:write-tilgang", "permission_denied")
         if AgentKeyScope.WRITE not in key.scope_set:
+            if AgentKeyScope.WRITE in key.approval_scope_set:
+                return _mcp_tool_err(
+                    "å stoppe stempling krever manuell godkjenning for denne nøkkelen "
+                    "(bruk REST API POST /api/v1/companies/{id}/timelister/meg/stempling/stopp)",
+                    "approval_required",
+                )
             return _mcp_tool_err(
                 "nøkkelen mangler tilgangen «write» for å stoppe stempling", "missing_scope"
             )
         try:
-            break_minutes = int(arguments.get("break_minutes") or 0)
+            raw_break = arguments.get("break_minutes")
+            if isinstance(raw_break, bool):
+                raise ValueError("break_minutes kan ikke være boolsk")
+            break_minutes = int(raw_break or 0)
             stop_activity = (
                 str(arguments["activity"]).strip()
                 if arguments.get("activity") is not None
@@ -296,6 +406,9 @@ async def _call_employee_mcp_tool(
                 "project_name": entry.project.name if entry.project else "",
                 "worked_on": entry.worked_on.isoformat(),
                 "hours": str(entry.hours),
+                "duration_seconds": entry.duration_seconds,
+                "duration_minutes": seconds_to_exact_minutes(entry.duration_seconds),
+                "duration_display": format_duration(entry.duration_seconds),
                 "activity": entry.activity,
                 "entry_kind": entry.entry_kind,
             }

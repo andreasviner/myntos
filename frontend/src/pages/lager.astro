@@ -663,7 +663,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     formatStockQty,
     stockHealthBadge,
   } from '../lib/erp';
-  import { isoDate, kroner, todayIso } from '../lib/format';
+  import { formatDecimalInput, formatPriceInput, isoDate, kroner, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -918,7 +918,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       qtyInput.type = 'text';
       qtyInput.inputMode = 'decimal';
       qtyInput.dataset.role = 'qty';
-      qtyInput.value = ln.remaining_qty.replace('.', ',');
+      qtyInput.value = formatDecimalInput(ln.remaining_qty);
       qtyWrap.append(qtySpan, qtyInput);
 
       const costWrap = document.createElement('label');
@@ -929,7 +929,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       costInput.type = 'text';
       costInput.inputMode = 'decimal';
       costInput.dataset.role = 'cost';
-      costInput.value = ln.unit_price.replace('.', ',');
+      costInput.value = formatPriceInput(ln.unit_price);
       costWrap.append(costSpan, costInput);
 
       row.append(label, qtyWrap, costWrap);
@@ -1071,7 +1071,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const found = products.find((p) => String(p.id) === prodSel.value);
       if (found) {
         descInput.value = found.name;
-        priceInput.value = (found.cost_price ?? found.unit_price).replace('.', ',');
+        priceInput.value = formatPriceInput(found.cost_price ?? found.unit_price);
       }
     });
 
@@ -1102,14 +1102,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     qtyInput.inputMode = 'decimal';
     qtyInput.placeholder = 'Talt antall';
     qtyInput.dataset.role = 'qty';
-    qtyInput.value = countedQty !== undefined ? countedQty.replace('.', ',') : '0';
+    qtyInput.value = countedQty !== undefined ? formatDecimalInput(countedQty) : '0';
 
     const costInput = document.createElement('input');
     costInput.type = 'text';
     costInput.inputMode = 'decimal';
     costInput.placeholder = 'Enhetskost (kr)';
     costInput.dataset.role = 'cost';
-    if (unitCost !== undefined) costInput.value = unitCost.replace('.', ',');
+    if (unitCost !== undefined) costInput.value = formatPriceInput(unitCost);
 
     const rmBtn = document.createElement('button');
     rmBtn.type = 'button';

@@ -86,13 +86,21 @@ async def create_registrering(
 ) -> TimeEntryResponse:
     """Log hours (timeregistrering) against an active project.
 
-    ``hours`` is a decimal string strictly greater than ``0`` and at most
-    ``24.00`` (two decimals). When ``hourly_rate`` is omitted, the project's
-    ``default_hourly_rate`` is copied onto the entry so later rate changes on
-    the project do not rewrite past hours. Optionally attach ``employee_id``,
-    ``entry_kind`` (``normal``, ``overtid_50``, ``overtid_100``,
-    ``kveld_helg``, ``avspasering``), ``started_at`` / ``ended_at``, and
-    ``break_minutes`` for employee timesheets and project labor costing.
+    Supply one duration input: ``duration`` (``"H:MM"`` / ``"HH:MM"`` such as
+    ``"1:20"`` or decimal string such as ``"1.5"`` / ``"1,5"``),
+    ``duration_minutes`` (integer ``1..1440``), ``hours`` (decimal string
+    ``0.01`` to ``24.00`` with at most two decimals), or both ``started_at``
+    and ``ended_at`` (minus optional ``break_minutes``). Exact duration is
+    stored in integer ``duration_seconds`` alongside 2-decimal ``hours`` so
+    non-terminating durations like ``1:20`` never lose precision in reports or
+    invoicing.
+
+    When ``hourly_rate`` is omitted, the project's ``default_hourly_rate`` is
+    copied onto the entry so later rate changes on the project do not rewrite
+    past hours. Optionally attach ``employee_id``, ``entry_kind`` (``normal``,
+    ``overtid_50``, ``overtid_100``, ``kveld_helg``, ``avspasering``),
+    ``started_at`` / ``ended_at``, and ``break_minutes`` for employee
+    timesheets and project labor costing.
 
     Refusals: 404 ``project_not_found`` or ``employee_not_found``; 409
     ``project_inactive`` or ``timesheet_period_locked``; 422
@@ -106,6 +114,8 @@ async def create_registrering(
         project_id=payload.project_id,
         worked_on=payload.worked_on,
         hours=payload.hours,
+        duration=payload.duration,
+        duration_minutes=payload.duration_minutes,
         hourly_rate=payload.hourly_rate,
         billable=payload.billable,
         activity=payload.activity,
@@ -151,6 +161,12 @@ async def update_registrering(
         else timer_service.UNSET,
         hours=payload.hours
         if "hours" in fields and payload.hours is not None
+        else timer_service.UNSET,
+        duration=payload.duration
+        if "duration" in fields and payload.duration is not None
+        else timer_service.UNSET,
+        duration_minutes=payload.duration_minutes
+        if "duration_minutes" in fields and payload.duration_minutes is not None
         else timer_service.UNSET,
         hourly_rate=payload.hourly_rate
         if "hourly_rate" in fields and payload.hourly_rate is not None

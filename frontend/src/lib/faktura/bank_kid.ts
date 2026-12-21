@@ -1,24 +1,62 @@
 /**
  * Bank account selector and automatic/manual KID payment reference management.
  */
-import { getNextFakturaNumber } from '../api';
+import { getNextFakturaNumber, type Company } from '../api';
+import {
+  bankAccountDisplayName,
+  formatAccountReference,
+  invoiceEligibleBankAccounts,
+  bankAccountKindOf,
+} from '../bank_account_kinds';
 import { el, show } from '../dom';
-import { isoDate, kontonummer, todayIso } from '../format';
+import { isoDate, todayIso } from '../format';
 import { t } from '../i18n';
+import {
+  applySettingsSummaryBadge,
+  invoiceKidSummaryBadge,
+} from '../invoice-settings-summary';
 import { describeKidRule } from '../kid';
-import { openKidSettingsDialog, summarizeAccountKidSettings } from '../ocr_kid_settings';
+import { mountKidSettingsEditor, openKidSettingsDialog } from '../ocr_kid_settings';
+import { getBuyerField } from './buyer_fields';
 import { blank, kidWanted, setChecked, value } from './dom';
+import { populateRecurringBankAccounts } from './recurring';
 import type { FakturaContext } from './state';
 
-/** The bank account currently chosen on the form (or the company's primary account). */
+/** The bank account currently chosen on the form (or the company's primary invoice account). */
 export function selectedBankAccount(ctx: FakturaContext) {
-  if (ctx.state.company.bank_accounts.length === 0) return undefined;
+  const eligible = invoiceEligibleBankAccounts(ctx.state.company.bank_accounts);
+  if (eligible.length === 0) return undefined;
   const chosenId = value(ctx.dom.form, 'bank_account_id');
   if (chosenId !== '') {
-    const found = ctx.state.company.bank_accounts.find((konto) => String(konto.id) === chosenId);
+    const found = eligible.find((konto) => String(konto.id) === chosenId);
     if (found) return found;
   }
-  return ctx.state.company.bank_accounts.find((konto) => konto.is_primary) ?? ctx.state.company.bank_accounts[0];
+  return eligible.find((konto) => konto.is_primary) ?? eligible[0];
+}
+
+/** Whether the current invoice draft is a domestic Norwegian NOK invoice (compatible with KID). */
+export function isDomesticNokForm(ctx: FakturaContext): boolean {
+  const currency = (value(ctx.dom.form, 'currency_code') || 'NOK').trim().toUpperCase();
+  if (currency !== 'NOK') return false;
+  const partyVal = ctx.dom.partySelect.value;
+  let buyerCountry = 'NO';
+  if (partyVal !== '') {
+    const party = ctx.state.parties.find((p) => String(p.id) === partyVal);
+    buyerCountry = (party?.country || 'NO').trim().toUpperCase();
+  } else {
+    buyerCountry = (getBuyerField(ctx, 'buyer_country') || 'NO').trim().toUpperCase();
+  }
+  return buyerCountry === 'NO';
+}
+
+/** Sync automatic KID checkbox with OCR state + domestic NOK eligibility unless user touched it. */
+export function syncAutoKidForPaymentContext(ctx: FakturaContext): void {
+  if (!ctx.state.kidTouchedByUser && !ctx.state.kidManual) {
+    const shouldUseKid =
+      isDomesticNokForm(ctx) && Boolean(selectedBankAccount(ctx)?.ocr_enabled);
+    setChecked(ctx.dom, 'payment_reference_auto', shouldUseKid);
+  }
+  renderKid(ctx);
 }
 
 /** Draw the KID field for whichever of the three states is current. */
@@ -32,6 +70,7 @@ export function renderKid(ctx: FakturaContext): void {
   if (!kidWanted(ctx.dom)) return;
 
   const chosenAccount = selectedBankAccount(ctx);
+  const domesticNok = isDomesticNokForm(ctx);
   const missingOcrNote =
     chosenAccount !== undefined && !chosenAccount.ocr_enabled
       ? t(
@@ -39,6 +78,13 @@ export function renderKid(ctx: FakturaContext): void {
           ' Note: KID requires an OCR agreement on the receiving bank account (enable under KID settings). Without one, the buyer bank rejects KID payments.',
         )
       : '';
+  const internationalNote = !domesticNok
+    ? t(
+        ' Merk: KID er ikke kompatibelt med IBAN, utenlandsk valuta eller utenlandsbetalinger. Skru av KID hvis kunden betaler fra utlandet eller i annen valuta.',
+        ' Note: KID is not compatible with IBAN, foreign currency, or international transfers. Turn off KID if the customer pays from abroad or in another currency.',
+      )
+    : '';
+  const extraNotes = missingOcrNote + internationalNote;
 
   field.readOnly = !ctx.state.kidManual;
   edit.textContent = ctx.state.kidManual
@@ -49,7 +95,7 @@ export function renderKid(ctx: FakturaContext): void {
       t(
         'Din egen KID. Kontrollsifferet kontrolleres mot mod10 og mod11 når du lagrer.',
         'Your own KID number. The check digit is validated against mod10 and mod11 when you save.',
-      ) + missingOcrNote;
+      ) + extraNotes;
     return;
   }
   field.value = ctx.state.nextKid;
@@ -63,7 +109,7 @@ export function renderKid(ctx: FakturaContext): void {
       t(
         `Settes automatisk når fakturaen utstedes: ${ruleText}.`,
         `Assigned automatically when the invoice is issued: ${ruleText}.`,
-      ) + missingOcrNote;
+      ) + extraNotes;
     return;
   }
   if (chosenAccount?.ocr_kid_format === 'unik') {
@@ -71,7 +117,7 @@ export function renderKid(ctx: FakturaContext): void {
       t(
         `Ny, unik KID uten mønster genereres når fakturaen utstedes (eksempel: ${ctx.state.nextKid}): ${ruleText}.`,
         `A new unique non-pattern KID is generated when the invoice is issued (sample: ${ctx.state.nextKid}): ${ruleText}.`,
-      ) + missingOcrNote;
+      ) + extraNotes;
     return;
   }
   const chosenDate = blank(ctx.dom, 'issue_date');
@@ -89,7 +135,7 @@ export function renderKid(ctx: FakturaContext): void {
         `før en annen faktura: ${ruleText}.`,
       `Set when the invoice is issued. Will be ${ctx.state.nextKid} if issued ${whenTextEn} ` +
         `before another invoice: ${ruleText}.`,
-    ) + missingOcrNote;
+    ) + extraNotes;
 }
 
 /** Refresh the preview. Quiet on failure: the field explains itself in words. */
@@ -106,41 +152,61 @@ export async function refreshKidPreview(ctx: FakturaContext): Promise<void> {
   renderKid(ctx);
 }
 
-export function renderSeriesKidSummary(ctx: FakturaContext): void {
-  const summaryEl = document.querySelector<HTMLElement>('#series-kid-summary');
-  if (summaryEl === null) return;
-  const primary =
-    ctx.state.company.bank_accounts.find((konto) => konto.is_primary) ?? ctx.state.company.bank_accounts[0] ?? null;
-  summaryEl.textContent = summarizeAccountKidSettings(primary);
-}
-
-export function openFakturaKidSettings(ctx: FakturaContext, bankAccountId: number | null): void {
+async function applySavedKidCompany(ctx: FakturaContext, saved: Company): Promise<void> {
   const prevSelected = selectedBankAccount(ctx);
   const prevOcrEnabled = Boolean(prevSelected?.ocr_enabled);
   const chosenIdBefore = value(ctx.dom.form, 'bank_account_id');
+  ctx.state.company = saved;
+  renderKontoer(ctx);
+  if (chosenIdBefore !== '') {
+    selectKonto(ctx, Number(chosenIdBefore));
+  }
+  const nowSelected = selectedBankAccount(ctx);
+  const nowOcrEnabled = Boolean(nowSelected?.ocr_enabled);
+  if (!ctx.state.kidManual) {
+    const domesticNok = isDomesticNokForm(ctx);
+    if (!prevOcrEnabled && nowOcrEnabled) {
+      setChecked(ctx.dom, 'payment_reference_auto', domesticNok);
+    } else if (!ctx.state.kidTouchedByUser) {
+      setChecked(ctx.dom, 'payment_reference_auto', domesticNok && nowOcrEnabled);
+    }
+  }
+  renderSeriesKidSummary(ctx);
+  ctx.actions.updateAdvancedSummary();
+  await Promise.all([refreshKidPreview(ctx), ctx.actions.refreshNumberSeries()]);
+}
+
+export function renderSeriesKidSummary(ctx: FakturaContext): void {
+  applySettingsSummaryBadge('settings-summary-kid', invoiceKidSummaryBadge(ctx.state.company));
+  const kidHost = document.querySelector<HTMLElement>('#faktura-kid-editor');
+  if (kidHost === null) return;
+  const nextDoc = ctx.state.nextDocNumber || ctx.state.currentSeries?.next_document_number || null;
+  if (ctx.state.settingsKidController === null) {
+    ctx.state.settingsKidController = mountKidSettingsEditor(kidHost, {
+      company: ctx.state.company,
+      nextDocumentNumber: nextDoc,
+      issueDate: blank(ctx.dom, 'issue_date') ?? todayIso(),
+      mode: 'inline',
+      showGuideLink: true,
+      showManageAccountsLink: true,
+      onSaved: async (saved) => {
+        await applySavedKidCompany(ctx, saved);
+      },
+    });
+  } else {
+    ctx.state.settingsKidController.updateCompany(ctx.state.company);
+    ctx.state.settingsKidController.setNextDocumentNumber(nextDoc);
+  }
+}
+
+export function openFakturaKidSettings(ctx: FakturaContext, bankAccountId: number | null): void {
   openKidSettingsDialog({
     company: ctx.state.company,
     bankAccountId,
     nextDocumentNumber: ctx.state.nextDocNumber || ctx.state.currentSeries?.next_document_number || null,
     issueDate: blank(ctx.dom, 'issue_date') ?? todayIso(),
     onSaved: async (saved) => {
-      ctx.state.company = saved;
-      renderKontoer(ctx);
-      if (chosenIdBefore !== '') {
-        selectKonto(ctx, Number(chosenIdBefore));
-      }
-      const nowSelected = selectedBankAccount(ctx);
-      const nowOcrEnabled = Boolean(nowSelected?.ocr_enabled);
-      if (!ctx.state.kidManual) {
-        if (!prevOcrEnabled && nowOcrEnabled) {
-          setChecked(ctx.dom, 'payment_reference_auto', true);
-        } else if (!ctx.state.kidTouchedByUser) {
-          setChecked(ctx.dom, 'payment_reference_auto', nowOcrEnabled);
-        }
-      }
-      renderSeriesKidSummary(ctx);
-      ctx.actions.updateAdvancedSummary();
-      await Promise.all([refreshKidPreview(ctx), ctx.actions.refreshNumberSeries()]);
+      await applySavedKidCompany(ctx, saved);
     },
   });
 }
@@ -153,27 +219,31 @@ export function openFakturaKidSettings(ctx: FakturaContext, bankAccountId: numbe
  * and the honest one: the form asked nobody anything.
  */
 export function kontoPayload(ctx: FakturaContext): { bank_account_id?: number } {
-  if (ctx.state.company.bank_accounts.length < 2) return {};
+  const eligible = invoiceEligibleBankAccounts(ctx.state.company.bank_accounts);
+  if (eligible.length < 2) return {};
   const chosen = value(ctx.dom.form, 'bank_account_id');
   return chosen === '' ? {} : { bank_account_id: Number(chosen) };
 }
 
 /** Fill the picker, and show it only where it is a question. */
 export function renderKontoer(ctx: FakturaContext): void {
+  const eligible = invoiceEligibleBankAccounts(ctx.state.company.bank_accounts);
   const box = el('#konto-box');
-  show(box, ctx.state.company.bank_accounts.length > 1);
+  show(box, eligible.length > 1);
   const select = ctx.dom.form.querySelector<HTMLSelectElement>('[name="bank_account_id"]');
   if (select === null) return;
   select.replaceChildren();
-  for (const konto of ctx.state.company.bank_accounts) {
+  for (const konto of eligible) {
     const option = document.createElement('option');
     option.value = String(konto.id);
+    const ref = formatAccountReference(konto.account, bankAccountKindOf(konto));
+    const displayName = bankAccountDisplayName(konto);
     // The number first, because that is what the customer will be told to
     // pay into; the name only helps the seller tell two of them apart.
-    option.textContent =
-      konto.label === null ? kontonummer(konto.account) : `${kontonummer(konto.account)} · ${konto.label}`;
+    option.textContent = displayName === null ? ref : `${ref} · ${displayName}`;
     select.append(option);
   }
+  populateRecurringBankAccounts(ctx);
 }
 
 /**
@@ -185,11 +255,12 @@ export function renderKontoer(ctx: FakturaContext): void {
 export function selectKonto(ctx: FakturaContext, bankAccountId: number | null): void {
   const select = ctx.dom.form.querySelector<HTMLSelectElement>('[name="bank_account_id"]');
   if (select === null) return;
+  const eligible = invoiceEligibleBankAccounts(ctx.state.company.bank_accounts);
   const named =
     bankAccountId === null
       ? undefined
-      : ctx.state.company.bank_accounts.find((konto) => konto.id === bankAccountId);
-  select.value = String((named ?? ctx.state.company.bank_accounts[0])?.id ?? '');
+      : eligible.find((konto) => konto.id === bankAccountId);
+  select.value = String((named ?? eligible[0])?.id ?? '');
 }
 
 export function kidPayload(ctx: FakturaContext): { payment_reference: string; payment_reference_auto: boolean } {
@@ -213,9 +284,7 @@ export function bindBankKidEvents(ctx: FakturaContext): void {
   });
 
   ctx.dom.form.querySelector('[name="bank_account_id"]')?.addEventListener('change', () => {
-    if (!ctx.state.kidTouchedByUser && !ctx.state.kidManual) {
-      setChecked(ctx.dom, 'payment_reference_auto', Boolean(selectedBankAccount(ctx)?.ocr_enabled));
-    }
+    syncAutoKidForPaymentContext(ctx);
     void refreshKidPreview(ctx);
     ctx.actions.updateAdvancedSummary();
   });
@@ -229,11 +298,5 @@ export function bindBankKidEvents(ctx: FakturaContext): void {
 
   el('#kid-settings-open').addEventListener('click', () => {
     openFakturaKidSettings(ctx, selectedBankAccount(ctx)?.id ?? null);
-  });
-
-  el('#series-kid-settings-open').addEventListener('click', () => {
-    const primary =
-      ctx.state.company.bank_accounts.find((konto) => konto.is_primary) ?? ctx.state.company.bank_accounts[0] ?? null;
-    openFakturaKidSettings(ctx, primary?.id ?? null);
   });
 }

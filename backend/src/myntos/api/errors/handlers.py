@@ -38,6 +38,7 @@ from myntos.domain.ledger.errors import (
 )
 from myntos.domain.ledger.posting import PostingError
 from myntos.domain.mottak.errors import InboundEmailRateLimitedError
+from myntos.domain.notifications.errors import PushDeviceRateLimitedError
 from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE
 
 from .registry import error_code, is_handled_error, localized_error_detail, status_for
@@ -328,6 +329,10 @@ async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse
         rate_limit = getattr(request.state, "rate_limit", None)
         retry_after = getattr(rate_limit, "reset_seconds", 60)
         response.headers["Retry-After"] = str(max(1, int(retry_after)))
+    elif isinstance(exc, PushDeviceRateLimitedError):
+        # Short rolling-minute throttle so looping mobile clients shed load
+        # without exhausting the DB pool while legitimate retries recover fast.
+        response.headers["Retry-After"] = str(max(1, int(exc.retry_after)))
     elif isinstance(exc, FeedbackInboxFullError):
         # Until the operator has read some, which is days rather than minutes.
         response.headers["Retry-After"] = str(24 * 60 * 60)

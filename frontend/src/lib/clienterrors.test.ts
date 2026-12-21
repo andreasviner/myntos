@@ -5,6 +5,7 @@ import {
   parseStackFrames,
   reportClientError,
   reportUnexpectedError,
+  reportUntranslatedUi,
   resetClientErrorReporting,
   sanitizePagePath,
   setClientErrorReportingEnabled,
@@ -42,7 +43,7 @@ describe('clienterrors sanitization', () => {
       '    at renderRow (https://myntos.no/_astro/faktura.CPaoaM5R.js:120:14)',
       '    at https://myntos.no/_astro/api.AB12CD34.js:45:9',
       '    at inject (chrome-extension://abcdef/content.js:1:1)',
-      '    at gtag (https://www.googletagmanager.com/gtag/js:10:2)',
+      '    at widget (https://thirdparty.example/script.js:10:2)',
     ].join('\n');
     const frames = parseStackFrames(v8Stack, 'https://myntos.no', '/faktura/');
     expect(frames).toEqual([
@@ -73,10 +74,7 @@ describe('clienterrors sanitization', () => {
       shouldIgnoreEvent({ filename: 'chrome-extension://abc/inject.js', origin }),
     ).toBe(true);
     expect(
-      shouldIgnoreEvent({ filename: 'https://www.googletagmanager.com/gtag/js', origin }),
-    ).toBe(true);
-    expect(
-      shouldIgnoreEvent({ filename: 'https://myntos.no/_astro/siteprefs.ABCDEF12.js', origin }),
+      shouldIgnoreEvent({ filename: 'https://thirdparty.example/script.js', origin }),
     ).toBe(true);
     expect(
       shouldIgnoreEvent({
@@ -160,9 +158,9 @@ describe('clienterrors sanitization', () => {
     extRej.stack = 'TypeError: x\n    at run (chrome-extension://abcdef/content.js:12:4)';
     expect(shouldIgnoreEvent({ error: extRej, origin, page: '/funksjoner/' })).toBe(true);
 
-    const gtmRej = new TypeError('blocked');
-    gtmRej.stack = 'TypeError: blocked\n    at send (https://www.googletagmanager.com/gtag/js?id=AW-1:10:5)';
-    expect(shouldIgnoreEvent({ error: gtmRej, origin, page: '/funksjoner/' })).toBe(true);
+    const thirdPartyRej = new TypeError('blocked');
+    thirdPartyRej.stack = 'TypeError: blocked\n    at send (https://thirdparty.example/widget.js:10:5)';
+    expect(shouldIgnoreEvent({ error: thirdPartyRej, origin, page: '/funksjoner/' })).toBe(true);
 
     // Mixed stack with a first-party frame is NOT ignored.
     const mixedErr = new TypeError('real bug');
@@ -242,5 +240,38 @@ describe('clienterrors sanitization', () => {
       'TypeError: real inline bug\n    at myntosInlineHeader (https://myntos.no/priser/:115:15)';
     reportClientError('unhandled_error', realInlineBug);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports zero-PII untranslated_en_ui only when enabled and deduplicates per slot', () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('window', {
+      location: { origin: 'https://myntos.no', pathname: '/aarsregnskap/' },
+      addEventListener: vi.fn(),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    // Fails closed when data sharing is disabled.
+    setClientErrorReportingEnabled(false);
+    reportUntranslatedUi('findings');
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    // Sends once when enabled, deduplicating repeated leaks in the same slot.
+    setClientErrorReportingEnabled(true);
+    reportUntranslatedUi('findings');
+    reportUntranslatedUi('findings');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}')) as {
+      kind?: string;
+      exception?: string;
+      page?: string;
+      frames?: Array<{ file: string; line: number; function: string }>;
+    };
+    expect(body).toEqual({
+      app: 'web',
+      kind: 'untranslated_en_ui',
+      exception: 'I18nLeakError',
+      page: '/aarsregnskap/',
+      frames: [{ file: 'frontend/src/lib/i18n.ts', line: 0, function: 'i18n.findings' }],
+    });
   });
 });

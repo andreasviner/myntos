@@ -1,13 +1,13 @@
 ---
 title: Take a photo of a receipt
-description: How a person photographs a paper receipt with their phone on the Betaling page in Myntos («Ta bilde av kvitteringen») or uploads photos and screenshots they already have, and what happens to the picture. Use when someone asks whether they can photograph receipts, use their phone, or upload screenshots or iPhone photos in Myntos.
+description: How a person photographs a paper receipt with their phone on the Bokfør page in Myntos («Ta bilde av kvitteringen») or uploads photos and screenshots they already have, and what happens to the picture. Use when someone asks whether they can photograph receipts, use their phone, or upload screenshots or iPhone photos in Myntos.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
 
 # Take a photo of a receipt
 
-A receipt does not have to be a PDF. On the «Betaling» page a phone can take
+A receipt does not have to be a PDF. On the «Bokfør» page a phone can take
 the picture straight into the form, and photos and screenshots already on the
 phone or computer can be uploaded like any other file. Myntos reads the
 picture and fills in the form, and the original picture is kept in the bilag
@@ -30,7 +30,7 @@ archive when the payment is registered.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`) on the
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`) on the
    phone.
 2. Click «Ta bilde av kvitteringen» under the upload box. The camera opens.
    The link only shows on a touch screen; on a computer, use «Last opp
@@ -64,9 +64,11 @@ archive when the payment is registered.
 - The picture is read by Løynd, the KI service Myntos uses, on Løynd's own
   machines in Norway, whatever «KI-nivå» says. It is not stored there and is
   not sent to any other AI provider.
-- A picture cannot be removed once the payment is registered, so check that it
-  is the right receipt before pressing «Registrer betaling». Before that,
-  «Fjern» next to the file takes it out.
+- Before pressing «Registrer betaling», «Fjern» next to the file discards it
+  without saving. Once posted, stored files are kept for five years
+  (bokføringsloven § 13), but if you uploaded the wrong file you can press
+  «Vis info» and **«Fjern»** to hide it from the voucher while keeping it in
+  the audit trail.
 
 ## Related
 

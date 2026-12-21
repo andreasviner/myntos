@@ -1,0 +1,68 @@
+---
+/**
+ * Advarselsdialog på /kontantstrom/ når en betaling ser ut til å mangle bilag
+ * (bokføringsloven § 10).
+ */
+---
+
+<dialog
+  class="missing-bilag-dialog"
+  id="missing-bilag-dialog"
+  aria-labelledby="missing-bilag-title"
+>
+  <h3 id="missing-bilag-title">Mangler bilag</h3>
+  <p class="missing-bilag-text" id="missing-bilag-message"></p>
+  <p class="card-hint">
+    Legg ved kvittering eller faktura før du bokfører, så regnskapet har lovpålagt dokumentasjon.
+  </p>
+  <div class="missing-bilag-actions">
+    <button type="button" class="btn btn-primary" id="missing-bilag-attach">
+      Legg ved bilag
+    </button>
+    <button type="button" class="btn btn-ghost" id="missing-bilag-close">
+      Avbryt
+    </button>
+    <button
+      type="button"
+      class="btn-danger-link missing-bilag-override"
+      id="missing-bilag-confirm"
+      hidden
+    >
+      Bokfør uten bilag likevel
+    </button>
+  </div>
+</dialog>
+
+<style>
+  .missing-bilag-dialog {
+    width: min(31rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.4rem 1.5rem 1.5rem;
+    border: 1px solid var(--danger-line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: inherit;
+    overflow-y: auto;
+  }
+  .missing-bilag-dialog::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+  .missing-bilag-dialog h3 {
+    margin: 0 0 0.6rem;
+    color: var(--danger);
+  }
+  .missing-bilag-text {
+    margin: 0 0 0.65rem;
+    line-height: 1.5;
+  }
+  .missing-bilag-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+    margin-top: 1.1rem;
+  }
+  .missing-bilag-override {
+    margin-left: auto;
+  }
+</style>

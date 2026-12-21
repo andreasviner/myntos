@@ -152,10 +152,17 @@ export const NO_DOCUMENT_ALLOWED_TYPES = new Set([
   'valutatap',
   'laneopptak',
   'avdrag_lan',
+  'kredittkort_oppgjor',
+  'kundefordring_oppgjor',
+  'leverandorgjeld_oppgjor',
   'mva_oppgjor',
   'mva_tilgode',
+  'lonn_utbetaling',
   'forskuddstrekk',
   'arbeidsgiveravgift',
+  'arbeidsgiveravgift_oppgjor',
+  'forskuddsskatt',
+  'skatt_oppgjor',
   'lonn',
 ]);
 

@@ -12,6 +12,7 @@ from myntos.api.deps import (
     CurrentCompany,
     CurrentUser,
     DbSession,
+    can_see_mottak_mail,
     can_see_psd2,
     key_write,
 )
@@ -24,6 +25,8 @@ from myntos.api.v1.bank.schemas import (
 )
 from myntos.domain.bank import rules as bank_rules
 from myntos.domain.bank import service as bank_service
+from myntos.domain.bank import smart_suggestions as bank_smart
+from myntos.domain.bank import transfers as bank_transfers
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.cashflow import CashFlowDirection
 
@@ -88,8 +91,18 @@ async def list_lines(
     suggestions = await bank_service.suggest(
         db, company=context.company, lines=lines, psd2_instructions=psd2_instructions
     )
+    transfer_pairs = await bank_transfers.load_transfer_pairs_for_lines(
+        db, company=context.company, lines=lines
+    )
+    split_vouchers = await bank_transfers.load_split_vouchers_for_lines(
+        db, company=context.company, lines=lines
+    )
     matched_pks = [line.transaction_pk for line in lines if line.transaction_pk is not None]
     matched_pks.extend(link.transaction_pk for line in lines for link in line.voucher_matches)
+    matched_pks.extend(
+        info.voucher.id for info in transfer_pairs.values() if info.voucher is not None
+    )
+    matched_pks.extend(tx.id for tx, _ in split_vouchers.values())
     reversed_ = await bank_service.reversed_vouchers(db, matched_pks)
     invoices = await bank_service.invoices_by_kid(
         db, company=context.company, kids=[line.kid for line in lines if line.kid]
@@ -101,7 +114,17 @@ async def list_lines(
         db, company=context.company, lines=lines
     )
     mail_suggestions = await bank_service.suggest_incoming_mails(
-        db, company=context.company, lines=lines
+        db,
+        company=context.company,
+        lines=lines,
+        include_email=can_see_mottak_mail(request, context),
+    )
+    transfer_suggestions = await bank_transfers.suggest_internal_transfers(
+        db,
+        company=context.company,
+        lines=lines,
+        psd2_instructions=psd2_instructions,
+        invoices=invoices,
     )
     rule_suggestions = await bank_rules.suggest_rules(
         db,
@@ -112,6 +135,23 @@ async def list_lines(
         supplier_suggestions=supplier_suggestions,
         ehf_suggestions=ehf_suggestions,
         mail_suggestions=mail_suggestions,
+        transfer_line_ids=set(transfer_suggestions.keys()),
+    )
+    smart_suggestions = bank_smart.suggest_smart_lines(
+        lines,
+        voucher_suggestions=suggestions,
+        invoices=invoices,
+        supplier_suggestions=supplier_suggestions,
+        ehf_suggestions=ehf_suggestions,
+        mail_suggestions=mail_suggestions,
+        transfer_suggestions=transfer_suggestions,
+        rule_suggestions=rule_suggestions,
+    )
+    refund_hints = await bank_smart.suggest_refund_hints(
+        db,
+        company=context.company,
+        lines=lines,
+        exclude_line_ids=set(transfer_suggestions.keys()),
     )
     return [
         _line_response(
@@ -123,6 +163,11 @@ async def list_lines(
             ehf_suggestions=ehf_suggestions.get(line.id),
             mail_suggestions=mail_suggestions.get(line.id),
             rule_suggestion=rule_suggestions.get(line.id),
+            internal_transfer_suggestion=transfer_suggestions.get(line.id),
+            transfer_pair=transfer_pairs.get(line.id),
+            smart_suggestion=smart_suggestions.get(line.id),
+            refund_hint=refund_hints.get(line.id),
+            split_voucher=split_vouchers.get(line.id),
             psd2_instructions=psd2_instructions,
             connected_accounts=connected_accounts,
         )
@@ -289,7 +334,17 @@ async def remove_match(
         db, company=context.company, lines=[line]
     )
     mail_suggestions = await bank_service.suggest_incoming_mails(
-        db, company=context.company, lines=[line]
+        db,
+        company=context.company,
+        lines=[line],
+        include_email=can_see_mottak_mail(request, context),
+    )
+    transfer_suggestions = await bank_transfers.suggest_internal_transfers(
+        db,
+        company=context.company,
+        lines=[line],
+        psd2_instructions=psd2_instructions,
+        invoices=invoices,
     )
     rule_suggestions = await bank_rules.suggest_rules(
         db,
@@ -300,6 +355,23 @@ async def remove_match(
         supplier_suggestions=supplier_suggestions,
         ehf_suggestions=ehf_suggestions,
         mail_suggestions=mail_suggestions,
+        transfer_line_ids=set(transfer_suggestions.keys()),
+    )
+    smart_suggestions = bank_smart.suggest_smart_lines(
+        [line],
+        voucher_suggestions=suggestions,
+        invoices=invoices,
+        supplier_suggestions=supplier_suggestions,
+        ehf_suggestions=ehf_suggestions,
+        mail_suggestions=mail_suggestions,
+        transfer_suggestions=transfer_suggestions,
+        rule_suggestions=rule_suggestions,
+    )
+    refund_hints = await bank_smart.suggest_refund_hints(
+        db,
+        company=context.company,
+        lines=[line],
+        exclude_line_ids=set(transfer_suggestions.keys()),
     )
     return _line_response(
         line,
@@ -309,6 +381,9 @@ async def remove_match(
         ehf_suggestions=ehf_suggestions.get(line.id),
         mail_suggestions=mail_suggestions.get(line.id),
         rule_suggestion=rule_suggestions.get(line.id),
+        internal_transfer_suggestion=transfer_suggestions.get(line.id),
+        smart_suggestion=smart_suggestions.get(line.id),
+        refund_hint=refund_hints.get(line.id),
         psd2_instructions=psd2_instructions,
         connected_accounts=connected_accounts,
     )

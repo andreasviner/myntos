@@ -43,11 +43,16 @@ Nothing. No account, no role, no sign-in.
    - «Ønske» («Noe du savner»)
 3. Write it in «Hva skjedde, eller hva ønsker du deg?» (10 to 5000 characters).
    **Leave out names, amounts or anything else from the books.**
-4. Optionally enter an address in «E-post for svar (valgfritt)» if they want a
+4. Optionally attach a screenshot: paste straight from the clipboard with
+   `Ctrl+V` / `⌘V` while the window is open, or expand «Legg ved skjermbilde
+   (valgfritt)» to choose or drop a PNG, JPEG or WebP (max 5 MB). Drag directly
+   on the preview to draw dark redaction boxes over names, org numbers or
+   amounts before sending; EXIF/GPS metadata is stripped automatically.
+5. Optionally enter an address in «E-post for svar (valgfritt)» if they want a
    direct reply, or leave it blank to stay completely anonymous.
-5. «Side (valgfritt)» is filled in automatically with the current page path;
+6. «Side (valgfritt)» is filled in automatically with the current page path;
    they may edit or clear it.
-6. Press «Send tilbakemelding». The window says «Takk! Tilbakemeldingen er
+7. Press «Send tilbakemelding». The window says «Takk! Tilbakemeldingen er
    sendt.» and shows a reference link. Press «Kopier lenken» to keep it, «Send
    en til» to send another, or «Lukk» to return straight to the page.
 
@@ -65,13 +70,15 @@ Nothing. No account, no role, no sign-in.
 3. Write it in «Hva skjedde, eller hva ønsker du deg?»: what they pressed and
    what they expected. At least 10 characters, at most 5000. **No names,
    amounts or anything else from the books.**
-4. Optionally enter an e-mail address in «E-post hvis du vil ha svar direkte
+4. Optionally paste a screenshot with `Ctrl+V` / `⌘V` or expand «Legg ved
+   skjermbilde (valgfritt)» to attach and redact a PNG, JPEG or WebP (max 5 MB).
+5. Optionally enter an e-mail address in «E-post hvis du vil ha svar direkte
    (valgfritt)», or leave it blank to stay completely anonymous.
-5. «Hvilken side gjaldt det? (valgfritt)» is filled in with the page they came
+6. «Hvilken side gjaldt det? (valgfritt)» is filled in with the page they came
    from, when they followed a link from Myntos. They may change or clear it.
-6. Press «Send tilbakemelding». The page says «Takk! Tilbakemeldingen er
+7. Press «Send tilbakemelding». The page says «Takk! Tilbakemeldingen er
    sendt.» and shows a link.
-7. Keep the link: «Kopier lenken» copies it. «Send en til» opens an empty
+8. Keep the link: «Kopier lenken» copies it. «Send en til» opens an empty
    form.
 
 ## If you are an AI helping them, write it for them

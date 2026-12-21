@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { LANG_STORAGE_KEY } from './i18n';
 import type { AutopostAuditEntry, ChatActionProposal } from './api_autopost';
 import {
   actionConfirmButtonLabel,
@@ -300,6 +301,94 @@ describe('autopost helpers', () => {
     expect(apiRows[0]?.amount).toBe('2026-0048');
     expect(apiRows[3]?.label).toBe('Ny faktura');
     expect(apiRows[3]?.amount).toBe('2026-0050');
+    expect(actionOpenLinkLabel('kreditnota')).toBe('Åpne kreditnota');
+  });
+
+  it('formats rich invoice draft preview rows and English action labels', () => {
+    const richProposal: ChatActionProposal = {
+      action_id: 11,
+      action_type: 'utkast_faktura',
+      title: 'Fakturautkast til Nordhavn Teknologi AS',
+      summary: 'Utkast',
+      requires_confirmation: true,
+      preview_total: '187500.00',
+      warnings: [],
+      payload: {
+        buyer_name: 'Nordhavn Teknologi AS',
+        buyer_orgnr: '910000020',
+        buyer_address_line: 'Fjordveien 8',
+        buyer_postal_code: '3183',
+        buyer_city: 'Horten',
+        buyer_reference: 'Kari Nordmann / Studentprosjekt',
+        issue_date: '2026-12-16',
+        due_date: '2026-12-30',
+        delivery_date: '2026-11-24',
+        delivery_place: 'Trondheim',
+        bank_account: '1506.20.33166 (Sponset)',
+        note: 'Sponsoravtale 2027',
+        lines: [
+          {
+            description: 'Hovedsponsor Studentprosjekt',
+            quantity: '1',
+            unit_price: '150000.00',
+            discount_percent: '10',
+            tax_code: '3',
+          },
+        ],
+      },
+      executed: false,
+      result_kind: null,
+      result_id: null,
+      result_label: null,
+      result_url: null,
+    };
+
+    const rows = extractActionPreviewRows(richProposal);
+    const byLabel = new Map(rows.map((r) => [r.label, r]));
+    expect(byLabel.get('Kunde')?.amount).toBe('Nordhavn Teknologi AS');
+    expect(byLabel.get('Kunde')?.detail).toContain('910 000 020');
+    expect(byLabel.get('Kunde')?.detail).toContain('Fjordveien 8');
+    expect(byLabel.get('Kunde')?.detail).toContain('3183 Horten');
+    expect(byLabel.get('Faktura og forfall')?.detail).toContain('16. des. 2026');
+    expect(byLabel.get('Faktura og forfall')?.amount).toContain('30. des. 2026');
+    expect(byLabel.get('Levering')?.amount).toBe('24. nov. 2026');
+    expect(byLabel.get('Levering')?.detail).toBe('Trondheim');
+    expect(byLabel.get('Referanse')?.detail).toContain('Kari Nordmann / Studentprosjekt');
+    expect(byLabel.get('Betales til')?.amount).toBe('1506.20.33166 (Sponset)');
+    expect(byLabel.get('Merknad')?.detail).toBe('Sponsoravtale 2027');
+    expect(byLabel.get('Hovedsponsor Studentprosjekt')?.detail).toContain('10 % rabatt');
+
+    // Verify English locale rendering for labels and rich invoice preview rows.
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    try {
+      const store = new Map<string, string>([[LANG_STORAGE_KEY, 'en']]);
+      (globalThis as { window?: unknown }).window = {
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => store.set(k, v),
+          removeItem: (k: string) => store.delete(k),
+          clear: () => store.clear(),
+          key: () => null,
+          length: 1,
+        },
+      };
+      expect(actionTypeLabel('utkast_faktura')).toBe('Invoice draft');
+      expect(actionConfirmButtonLabel('api_utfor')).toBe('Approve and execute');
+      expect(actionOpenLinkLabel('kreditnota')).toBe('Open credit note');
+      const enRows = extractActionPreviewRows(richProposal);
+      const enByLabel = new Map(enRows.map((r) => [r.label, r]));
+      expect(enByLabel.get('Customer')?.amount).toBe('Nordhavn Teknologi AS');
+      expect(enByLabel.get('Dates')?.detail).toContain('Invoice date');
+      expect(enByLabel.get('Delivery')?.detail).toBe('Trondheim');
+      expect(enByLabel.get('Pay to')?.amount).toBe('1506.20.33166 (Sponset)');
+      expect(enByLabel.get('Hovedsponsor Studentprosjekt')?.detail).toContain('10% discount');
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
   });
 
   it('parses KI chat action deep-link hashes strictly', () => {

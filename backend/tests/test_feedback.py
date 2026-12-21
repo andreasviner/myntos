@@ -103,6 +103,9 @@ def test_the_table_has_no_column_that_could_name_the_sender() -> None:
         "contact_email",
         "status",
         "reply",
+        "screenshot_storage_key",
+        "screenshot_content_type",
+        "screenshot_byte_size",
         "created_at",
         "changed_at",
         "resolved_at",
@@ -659,6 +662,183 @@ def test_the_feedback_routes_leave_no_line_in_the_access_log(client: TestClient)
 
     assert not access.filter(_access_record(URL))
     assert not access.filter(_access_record(f"{URL}/AAAAAAAAAAAAAAAAAAAA"))
+    assert not access.filter(_access_record(f"{URL}/AAAAAAAAAAAAAAAAAAAA/skjermbilde"))
     assert access.filter(_access_record("/api/v1/health"))
     # Installed once, however many apps are made.
     assert sum(type(f).__name__ == "_NotTheFeedbackRoutes" for f in access.filters) == 1
+
+
+# --- Optional screenshot attachment -----------------------------------------------------
+
+
+def _jpeg_with_exif() -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    img = Image.new("RGB", (80, 60), color=(24, 110, 190))
+    exif = img.getexif()
+    exif[0x010F] = "SecretCameraMake"
+    exif[0x013B] = "SecretSenderName"
+    buf = BytesIO()
+    img.save(buf, format="JPEG", exif=exif.tobytes())
+    raw = buf.getvalue()
+    assert b"SecretCameraMake" in raw
+    return raw
+
+
+def _small_png() -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    img = Image.new("RGBA", (32, 24), color=(15, 92, 74, 200))
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_screenshot_upload_strips_exif_and_serves_with_hardened_headers(
+    client: TestClient,
+) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    reference = _send(client).json()["reference"]
+    assert client.get(f"{URL}/{reference}").json()["has_screenshot"] is False
+    assert client.get(f"{URL}/{reference}/skjermbilde").status_code == 404
+
+    uploaded = write(
+        client,
+        "PUT",
+        f"{URL}/{reference}/skjermbilde",
+        files={"file": ("feil.jpg", _jpeg_with_exif(), "image/jpeg")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    item = uploaded.json()
+    assert item["has_screenshot"] is True
+    assert item["screenshot_content_type"] in {"image/png", "image/jpeg"}
+    assert item["screenshot_byte_size"] > 0
+
+    fetched = client.get(f"{URL}/{reference}/skjermbilde")
+    assert fetched.status_code == 200
+    assert fetched.headers["x-content-type-options"] == "nosniff"
+    assert fetched.headers["cache-control"] == "no-store"
+    assert b"SecretCameraMake" not in fetched.content
+    assert b"SecretSenderName" not in fetched.content
+    with Image.open(BytesIO(fetched.content)) as cleaned:
+        assert cleaned.size == (80, 60)
+        assert not cleaned.getexif()
+
+
+def test_screenshot_rejects_non_image_empty_and_non_new_items(
+    client: TestClient, operator: Any
+) -> None:
+    reference = _send(client).json()["reference"]
+
+    bad_type = write(
+        client,
+        "PUT",
+        f"{URL}/{reference}/skjermbilde",
+        files={"file": ("not-an-image.txt", b"hello world", "text/plain")},
+    )
+    assert bad_type.status_code == 422
+    assert bad_type.json()["code"] == "invalid_feedback"
+
+    empty = write(
+        client,
+        "PUT",
+        f"{URL}/{reference}/skjermbilde",
+        files={"file": ("empty.png", b"", "image/png")},
+    )
+    assert empty.status_code == 422
+    assert empty.json()["code"] == "invalid_feedback"
+
+    # Once the operator has read the item, uploading a screenshot is refused.
+    assert operator("status", "1", "read") == 0
+    too_late = write(
+        client,
+        "PUT",
+        f"{URL}/{reference}/skjermbilde",
+        files={"file": ("late.png", _small_png(), "image/png")},
+    )
+    assert too_late.status_code == 422
+    assert too_late.json()["code"] == "invalid_feedback"
+
+
+def test_withdrawing_feedback_deletes_attached_screenshot_object(
+    client: TestClient, database_url: str
+) -> None:
+    import asyncio
+
+    from myntos.api.deps import get_document_storage
+    from myntos.storage.base import ObjectNotFoundError
+
+    reference = _send(client).json()["reference"]
+    uploaded = write(
+        client,
+        "PUT",
+        f"{URL}/{reference}/skjermbilde",
+        files={"file": ("skjermbilde.png", _small_png(), "image/png")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+
+    with _sync(database_url).connect() as db:
+        key = db.execute(sa.text("select screenshot_storage_key from feedback")).scalar_one()
+    assert isinstance(key, str) and key
+
+    storage = client.app.dependency_overrides[get_document_storage]()  # type: ignore[attr-defined]
+    assert asyncio.run(storage.load(key))
+
+    withdrawn = write(client, "DELETE", f"{URL}/{reference}")
+    assert withdrawn.status_code == 204
+    with pytest.raises(ObjectNotFoundError):
+        asyncio.run(storage.load(key))
+
+
+def test_purge_closed_deletes_attached_screenshot_objects(
+    client: TestClient, database_url: str, operator: Any
+) -> None:
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from myntos.api.deps import get_document_storage
+    from myntos.domain.feedback import service as fb_service
+    from myntos.storage.base import ObjectNotFoundError
+
+    reference = _send(client).json()["reference"]
+    uploaded = write(
+        client,
+        "PUT",
+        f"{URL}/{reference}/skjermbilde",
+        files={"file": ("old.png", _small_png(), "image/png")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert operator("status", "1", "done") == 0
+
+    long_ago = utc_now() - timedelta(days=400)
+    with _sync(database_url).begin() as db:
+        key = db.execute(sa.text("select screenshot_storage_key from feedback")).scalar_one()
+        db.execute(
+            sa.text("update feedback set changed_at = :at, created_at = :at"), {"at": long_ago}
+        )
+    assert isinstance(key, str) and key
+
+    storage = client.app.dependency_overrides[get_document_storage]()  # type: ignore[attr-defined]
+
+    async def _run_purge() -> int:
+        engine = create_async_engine(database_url)
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+                removed = await fb_service.purge_closed(db, retention_days=365, storage=storage)
+                await db.commit()
+                return removed
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(_run_purge()) == 1
+    assert client.get(f"{URL}/{reference}").status_code == 404
+    with pytest.raises(ObjectNotFoundError):
+        asyncio.run(storage.load(key))

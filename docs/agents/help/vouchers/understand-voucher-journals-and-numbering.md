@@ -23,9 +23,9 @@ Norwegian bookkeeping law (bokføringsforskriften § 5-13) requires vouchers to 
 ## Steps
 
 1. Open «Bilag» (`https://myntos.no/bilag/`) and read the prefix on each voucher number:
-   - `KB`: Payments recorded under «Betaling» (kontantstrøm) or bank lines.
+   - `KB`: Payments recorded under «Bokfør» (kontantstrøm) or bank lines.
    - `F`: Sales invoices and credit notes issued under «Faktura».
-   - `LF`: Supplier invoices and credit notes on account `2400` under «Leverandørfakturaer» or «Mottatt».
+   - `LF`: Supplier invoices and credit notes on account `2400` under «Leverandørfakturaer» or «Innboks».
    - `M`: Manual debit/credit vouchers from «Manuelt bilag», accruals, loans, or year-end adjustments.
    - `IB`: Opening balances from «Inngående balanse».
    - `AVSKR`: Depreciation and asset disposals from «Anlegg og avskrivning».

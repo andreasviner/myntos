@@ -247,9 +247,9 @@ async def get_public_kontohjelp(
         Query(
             max_length=MAX_QUERY_PARAM_LENGTH,
             description=(
-                "Search phrase in Norwegian bokmål or an NS 4102 account number (for example "
-                "«overtidsmat», «programvare utland», «hjemmekontor», «7770»). Handles æ/ø/å and "
-                "ASCII spellings like ae/oe/aa."
+                "Search phrase in Norwegian bokmål or English, or an NS 4102 account number "
+                "(for example «overtidsmat», «programvare utland», «UK freelance consultant», "
+                "«reverse charge VAT», «7770»). Handles æ/ø/å and ASCII spellings like ae/oe/aa."
             ),
         ),
     ] = "",
@@ -319,9 +319,10 @@ async def get_company_kontohjelp(
         Query(
             max_length=MAX_QUERY_PARAM_LENGTH,
             description=(
-                "Search phrase in Norwegian bokmål or a 4-digit account number (for example "
-                "«overtidsmat», «programvare utland», «kjorebok», «6810»). Matches both the "
-                "standard Kontohjelp catalogue and custom accounts in this company's kontoplan."
+                "Search phrase in Norwegian bokmål or English, or a 4-digit account number "
+                "(for example «overtidsmat», «programvare utland», «UK freelance consultant», "
+                "«6810»). Matches both the standard Kontohjelp catalogue and custom accounts in "
+                "this company's kontoplan."
             ),
         ),
     ] = "",

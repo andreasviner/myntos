@@ -74,27 +74,38 @@ codes are fine and are what makes a report useful.
 
    201 answers `reference`, `number`, `status` (`new`) and `url`.
 
-2. **Give the person the `url`.** It is
+2. **Optionally attach one screenshot (while `status` is `new`).**
+   `PUT /api/v1/tilbakemeldinger/{reference}/skjermbilde` with `multipart/form-data`
+   field `file` (PNG, JPEG, or WebP, max 5 MB). No login or key is needed; the
+   one-time `reference` authorises the upload. Myntos re-encodes the image in an
+   isolated process to strip all EXIF/GPS metadata and stores it encrypted in the
+   EEA. Never upload a screenshot containing real customer names, amounts, or
+   accounting records without redacting them first.
+
+3. **Give the person the `url`.** It is
    `https://myntos.no/tilbakemelding/#ref=<reference>`, and the reference in
    it is the only way back to the item: it is shown once and stored only as a
    digest, and nobody at Myntos can find it again, because nobody knows who
    sent it. Say so in one sentence. Do not keep the reference only in your
    own memory.
 
-3. **Follow up, rarely.** `GET /api/v1/tilbakemeldinger/{reference}` answers
-   the item as sent, its `status`, the operator's `reply`, `changed_at`, and
-   `resolved_at` (set once marked `done`).
+4. **Follow up, rarely.** `GET /api/v1/tilbakemeldinger/{reference}` answers
+   the item as sent, its `status`, `has_screenshot`, the operator's `reply`,
+   `changed_at`, and `resolved_at` (set once marked `done`). When
+   `has_screenshot` is `true`, `GET /api/v1/tilbakemeldinger/{reference}/skjermbilde`
+   returns the cleaned image bytes.
    The operator reads by hand, so look days apart, not in a loop.
 
-4. **Withdraw, only when the person asks.**
+5. **Withdraw, only when the person asks.**
    `DELETE /api/v1/tilbakemeldinger/{reference}` deletes the item (including any
-   optional `contact_email`). Cannot be undone. 204 on success.
+   optional `contact_email` and attached screenshot). Cannot be undone. 204 on
+   success.
 
 ## Refusals, and what to do about each
 
 | Code | Means | Do |
 | --- | --- | --- |
-| 422 `invalid_feedback` | The text is under 10 or over 5000 characters after trimming, `page` or `agent_name` is too long, or `contact_email` is not a valid e-mail address. The `detail` says which | Fix it and send again |
+| 422 `invalid_feedback` | The text is under 10 or over 5000 characters after trimming, `page` or `agent_name` is too long, `contact_email` is not a valid e-mail address, or an uploaded screenshot is over 5 MB / unsupported / sent after the item left `new`. The `detail` says which | Fix it and send again |
 | 422 (no code, a list in `detail`) | `kind` or `source` is not one of the values above, or a field is far too long | Use the values above |
 | 429 `feedback_busy` | More than the hour's cap arrived from everybody together; nobody is counted separately | Wait `Retry-After` seconds (an hour), or give the person the help link below so they can send it later |
 | 503 `feedback_inbox_full` | Too much is unread at Myntos | Tell the person; they can try again in a few days or write to kontakt@myntos.no |

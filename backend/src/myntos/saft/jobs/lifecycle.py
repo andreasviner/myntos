@@ -12,8 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
-from myntos.domain.ledger.models import Company
+from myntos.domain.ledger import landbruk
+from myntos.domain.ledger.models import Account, Company
 from myntos.saft import intake
+from myntos.saft.mapping import serialize_mappings, validate_account_mappings
 from myntos.saft.models import (
     SAFT_PURPOSES,
     ImportPurpose,
@@ -55,6 +57,7 @@ async def create(
     til: date | None,
     user_id: int | None,
     key_id: int | None,
+    fra_aar: int | None = None,
 ) -> SaftImport:
     """Record the files ``intake`` stored and mark the import as being read. Reads nothing yet.
 
@@ -65,6 +68,7 @@ async def create(
         company_id=company.id,
         purpose=purpose.value,
         status=ImportStatus.READING.value,
+        fra_aar=fra_aar,
         til=til,
         created_by_user_id=user_id,
         created_via_agent_key_id=key_id,
@@ -211,6 +215,71 @@ async def discard(
     await db.delete(job)
     await db.flush()
     return keys
+
+
+async def start_mapping_update(
+    db: AsyncSession,
+    *,
+    company: Company,
+    import_pk: int,
+    raw_entries: Sequence[tuple[str, str, str | None, bool | None]],
+) -> SaftImport:
+    """Validate and save explicit account mappings on a ready import, then re-read.
+
+    Validates synchronously before changing ``status`` so invalid numbers,
+    locked reskontro/VAT accounts, or deactivated targets answer 422 right away
+    without discarding the existing review.
+    """
+    lifetime_days = _pkg_file_lifetime().days
+    job = await get(db, company=company, import_pk=import_pk)
+    if job.purpose != ImportPurpose.IMPORT.value:
+        raise ImportNotPostableError("kontokobling gjelder bare ved import, ikke sammenligning")
+    if job.status != ImportStatus.READY.value or job.review is None:
+        raise ImportBusyError(
+            "innlesingen er i gang og kan ikke endres nå"
+            if job.status in _ACTIVE
+            else "kontokobling kan bare endres før regnskapet føres"
+        )
+    if not await files_kept(db, job):
+        raise ImportNotPostableError(
+            f"filene ble slettet etter {lifetime_days} dager uten at noe ble ført. Last "
+            "dem opp på nytt"
+        )
+    existing_accounts = {
+        account.account_number: account
+        for account in await db.scalars(select(Account).where(Account.company_id == company.id))
+    }
+    reviewed_sources = job.review.get("source_accounts")
+    known_sources: dict[str, tuple[str | None, str | None]] | None = None
+    if isinstance(reviewed_sources, list) and reviewed_sources:
+        known_sources = {}
+        for item in reviewed_sources:
+            if isinstance(item, dict) and isinstance(item.get("source_id"), str):
+                known_sources[item["source_id"]] = (
+                    item.get("default_target")
+                    if isinstance(item.get("default_target"), str)
+                    else None,
+                    item.get("locked_reason")
+                    if isinstance(item.get("locked_reason"), str)
+                    else None,
+                )
+    validated = validate_account_mappings(
+        raw_entries,
+        existing_accounts=existing_accounts,
+        known_sources=known_sources,
+        is_farm=landbruk.is_enabled(company),
+    )
+    job.account_mappings = serialize_mappings(validated)
+    job.status = ImportStatus.READING.value
+    job.error = None
+    job.error_code = None
+    job.step = "Oppdaterer gjennomgang med ny kontokobling"
+    job.done = 0
+    job.total = len(job.files)
+    job.updated_at = utc_now()
+    await db.flush()
+    _running.add(job.id)
+    return job
 
 
 async def start_posting(

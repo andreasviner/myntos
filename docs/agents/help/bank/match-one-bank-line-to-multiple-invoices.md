@@ -33,7 +33,7 @@ own customer or supplier) and reconciles the bank line in the same step.
 
 1. Open «Bankavstemming» (`https://myntos.no/bank/`) and locate the unmatched
    bank line.
-2. Press «Fordel på flere fakturaer» on the line.
+2. Open «Flere valg» on the line and press «Fordel på flere fakturaer».
 3. For an incoming payment, Myntos lists open customer invoices (account 1500);
    if open supplier credit notes also exist, you can switch «Hva skal gjøres
    opp?» to «Leverandørkreditnotaer (konto 2400)». For an outgoing payment,

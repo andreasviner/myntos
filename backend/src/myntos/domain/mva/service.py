@@ -147,13 +147,6 @@ def update_settings(
     company.vat_period_type = chosen_period.value
 
 
-def termin_of(company: Company, year: int, index: int) -> Termin:
-    try:
-        return Termin(period_type_of(company), year, index)
-    except UnknownPeriodError as error:
-        raise InvalidPeriodError(str(error)) from error
-
-
 # --- Building the melding ---------------------------------------------------------
 
 
@@ -885,22 +878,12 @@ async def post_settlement(
 ) -> Transaction | None:
     """Move the period's 2700 and 2710 onto 2740, dated the last day of the period.
 
-    ``None`` when there is nothing to move, which is the ordinary case for a
-    nullmelding and for a correction that changed nothing on the VAT accounts.
-
-    With two meldinger each is settled in a voucher of its own, onto the same
-    2740, and the voucher's text names the melding. One account is enough: no
-    rule asks for one per melding, Skatteetaten answers each filing with its own
-    payment information (KID, amount, due date), and the two payment categories
-    that clear 2740 (``mva_oppgjor``, ``mva_tilgode``) then need no choice of
-    melding. What 2740 holds is what the company owes or is owed in VAT, in
-    total, which is the figure the balance sheet wants.
-
-    The melding is in whole kroner and 2700 and 2710 are not, so 2740 is
-    credited with what was reported and the øre between the two go on 7740
-    (:func:`_rounding_to_settle`). Without that the payment, which is in
-    kroner, would leave a few øre on 2740 every term.
+    ``None`` when there is nothing to move (nullmelding or zero-diff correction).
+    With two meldinger each settles in its own voucher onto the same 2740 so
+    ``mva_oppgjor``/``mva_tilgode`` clear total VAT owed. The melding is in whole
+    kroner, so øre rounding goes on 7740 (:func:`_rounding_to_settle`).
     """
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     if setup is None:
         setup = await naering_module.load(db, company)
     chosen = naering if naering is not None else setup.main

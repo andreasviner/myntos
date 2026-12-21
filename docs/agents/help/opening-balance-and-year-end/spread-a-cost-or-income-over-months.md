@@ -20,7 +20,7 @@ Use «Periodisering» when a cost (such as annual insurance or quarterly rent pa
 
 - They need the role «Medlem», «Administrator» or «Eier». A «Leser» can view existing plans on «Periodisering» but cannot create or post them.
 - Know the **net amount excluding VAT** («Nettobeløp (eks. mva)») from the original invoice or receipt.
-- If they have not yet recorded the original payment or invoice, record it first under «Betaling», «Leverandørfakturaer» or «Faktura» so VAT is reported in the right MVA term.
+- If they have not yet recorded the original payment or invoice, record it first under «Bokfør», «Leverandørfakturaer» or «Faktura» so VAT is reported in the right MVA term.
 
 ## Steps
 

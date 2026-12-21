@@ -17,12 +17,21 @@ from sqlalchemy import (
     String,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from myntos.db.base import Base
 from myntos.domain.ledger.models import MONEY
 
 QUANTITY = Numeric(18, 6)
+
+
+class SecurityEventType(enum.StrEnum):
+    """Ledger-backed accounting event recorded on an owned security."""
+
+    KJOP = "kjop"
+    SALG = "salg"
+    UTBYTTE = "utbytte"
+    VERDIENDRING = "verdiendring"
 
 
 class SecurityType(enum.StrEnum):
@@ -65,6 +74,10 @@ class OwnedSecurity(Base):
     quantity: Mapped[Decimal] = mapped_column(QUANTITY)
     acquisition_cost: Mapped[Decimal] = mapped_column(MONEY)
     account_code: Mapped[str] = mapped_column(String(32), default="1350")
+    broker_account_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    book_value_adjustment: Mapped[Decimal] = mapped_column(
+        MONEY, default=Decimal("0.00"), server_default="0.00"
+    )
     fritaksmetoden_eligible: Mapped[bool] = mapped_column(Boolean, default=True)
     acquired_on: Mapped[date | None] = mapped_column(Date)
     disposed_on: Mapped[date | None] = mapped_column(Date)
@@ -76,6 +89,70 @@ class OwnedSecurity(Base):
     created_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL")
     )
+
+    transactions: Mapped[list[SecurityTransaction]] = relationship(
+        back_populates="security",
+        cascade="all, delete-orphan",
+        order_by="SecurityTransaction.event_date.asc(), SecurityTransaction.id.asc()",
+    )
+
+    @property
+    def book_value(self) -> Decimal:
+        """Current accounting book value (historical cost plus any booked value adjustments)."""
+        return (self.acquisition_cost + (self.book_value_adjustment or Decimal("0.00"))).quantize(
+            Decimal("0.01")
+        )
+
+
+class SecurityTransaction(Base):
+    """One immutable ledger-backed buy, sell, dividend, or valuation event on an owned security.
+
+    Every row posts a balanced voucher in the company's ``VERD`` journal
+    (``transaction_pk``). Corrections are posted as linked reversals
+    (``reversal_transaction_pk``) with a mandatory written reason, preserving
+    the full five-year audit trail required by bokføringsloven § 13.
+    """
+
+    __tablename__ = "security_transaction"
+    __table_args__ = (
+        Index("ix_security_transaction_company_date", "company_id", "event_date"),
+        Index("ix_security_transaction_security", "security_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_security_tx_company")
+    )
+    security_id: Mapped[int] = mapped_column(
+        ForeignKey("owned_security.id", ondelete="CASCADE", name="fk_security_tx_security")
+    )
+    event_type: Mapped[str] = mapped_column(String(24))
+    event_date: Mapped[date] = mapped_column(Date)
+    quantity: Mapped[Decimal] = mapped_column(QUANTITY, default=Decimal("0"))
+    price_per_unit: Mapped[Decimal | None] = mapped_column(QUANTITY, nullable=True)
+    gross_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
+    fee_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
+    withholding_tax: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
+    cost_basis_delta: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
+    book_value_adjustment_delta: Mapped[Decimal] = mapped_column(
+        MONEY, default=Decimal("0.00"), server_default="0.00"
+    )
+    realized_gain_loss: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
+    payment_account_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    counter_account_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    transaction_pk: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="SET NULL", name="fk_security_tx_voucher")
+    )
+    reversal_transaction_pk: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="SET NULL", name="fk_security_tx_rev_voucher")
+    )
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_security_tx_created_by")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    security: Mapped[OwnedSecurity] = relationship(back_populates="transactions")
 
 
 class FormueValuation(Base):

@@ -1,0 +1,159 @@
+---
+import FeedbackScreenshotField from './FeedbackScreenshotField.astro';
+import Mascot from './Mascot.astro';
+
+/* Fast tilbakemeldingsknapp nederst til høyre og hurtigdialog på alle sider
+   utenom /tilbakemelding/ og /drift/. Valgfri e-post og valgfritt skjermbilde
+   (sammenklappet som standard; åpnes automatisk ved Ctrl+V / Cmd+V). */
+interface Props {
+  chromeLang?: string;
+}
+
+const { chromeLang } = Astro.props;
+---
+
+<button
+  type="button"
+  class="feedback-fab"
+  data-feedback-trigger
+  aria-haspopup="dialog"
+  aria-controls="tilbakemelding-dialog"
+  lang={chromeLang}
+>
+  <svg class="feedback-fab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <path
+      d="M21 12a8 8 0 0 1-8 8H6l-3 2 1-4a8 8 0 1 1 17-6Z"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M8.5 11.5h7M8.5 14.5h4.5"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.7"
+      stroke-linecap="round"
+    />
+  </svg>
+  <span class="feedback-fab-label">Tilbakemelding</span>
+</button>
+
+<dialog
+  id="tilbakemelding-dialog"
+  class="feedback-dialog"
+  aria-labelledby="tilbakemelding-dialog-tittel"
+  lang={chromeLang}
+>
+  <div class="feedback-dialog-head">
+    <h2 id="tilbakemelding-dialog-tittel" class="feedback-dialog-title">
+      Hva kan vi gjøre bedre?
+    </h2>
+    <button
+      type="button"
+      class="btn btn-ghost btn-small"
+      data-fb-close
+      aria-label="Lukk tilbakemelding"
+    >
+      Lukk
+    </button>
+  </div>
+
+  <div class="feedback-dialog-body">
+    <p class="status" data-fb-status role="status" hidden></p>
+
+    <form class="feedback-dialog-form" data-fb-form novalidate>
+      <div class="feedback-modal-kinds" role="radiogroup" aria-label="Hva gjelder det?">
+        <label>
+          <input type="radio" name="kind" value="bug" />
+          <span><strong>Feil</strong><small>Noe virker ikke</small></span>
+        </label>
+        <label>
+          <input type="radio" name="kind" value="improvement" checked />
+          <span><strong>Forbedring</strong><small>Kunne vært bedre</small></span>
+        </label>
+        <label>
+          <input type="radio" name="kind" value="request" />
+          <span><strong>Ønske</strong><small>Noe du savner</small></span>
+        </label>
+      </div>
+
+      <label class="field" for="tilbakemelding-modal-text">
+        <span>Hva skjedde, eller hva ønsker du deg?</span>
+        <textarea
+          id="tilbakemelding-modal-text"
+          name="text"
+          rows="4"
+          maxlength="5000"
+          placeholder="Fortell kort hva du opplevde, savner eller ville hatt annerledes …"
+          required
+        ></textarea>
+        <span class="field-hint">
+          Ikke skriv navn, beløp eller annet fra regnskapet. Minst 10 tegn.
+        </span>
+      </label>
+
+      <FeedbackScreenshotField idPrefix="tilbakemelding-modal" />
+
+      <div class="feedback-modal-row">
+        <label class="field" for="tilbakemelding-modal-email">
+          <span>E-post for svar (valgfritt)</span>
+          <input
+            id="tilbakemelding-modal-email"
+            type="email"
+            name="contact_email"
+            maxlength="254"
+            autocomplete="email"
+            placeholder="navn@eksempel.no"
+          />
+          <span class="field-hint">La stå tomt for å sende helt anonymt.</span>
+        </label>
+
+        <label class="field" for="tilbakemelding-modal-page">
+          <span>Side (valgfritt)</span>
+          <input
+            id="tilbakemelding-modal-page"
+            type="text"
+            name="page"
+            maxlength="300"
+            placeholder="/faktura/"
+          />
+          <span class="field-hint">Fylles ut automatisk fra siden du er på.</span>
+        </label>
+      </div>
+
+      <div class="feedback-dialog-actions">
+        <button type="submit" class="btn btn-primary" data-fb-send>
+          Send tilbakemelding
+        </button>
+        <a class="feedback-dialog-more" href="/tilbakemelding/">
+          Åpne tilbakemeldingssiden →
+        </a>
+      </div>
+    </form>
+
+    <div class="feedback-dialog-sent" data-fb-sent hidden>
+      <Mascot pose="levert" width={82} />
+      <p class="status" data-tone="ok">Takk! Tilbakemeldingen er sendt.</p>
+      <p class="feedback-dialog-note" data-fb-note-anon hidden>
+        Ta vare på lenken under hvis du vil se svaret vårt eller trekke tilbakemeldingen tilbake.
+        Vi vet ikke hvem du er, så vi kan ikke finne den igjen for deg.
+      </p>
+      <p class="feedback-dialog-note" data-fb-note-email hidden>
+        Vi har lagret e-postadressen din slik at vi kan svare deg direkte. Med lenken under kan du
+        også følge status eller slette tilbakemeldingen når som helst.
+      </p>
+      <p class="feedback-dialog-link">
+        <a data-fb-link data-no-translate href="/tilbakemelding/"></a>
+      </p>
+      <div class="feedback-dialog-actions">
+        <button type="button" class="btn btn-ghost btn-small" data-fb-copy>
+          Kopier lenken
+        </button>
+        <button type="button" class="btn-link" data-fb-another>Send en til</button>
+        <button type="button" class="btn btn-ghost btn-small" data-fb-close>Lukk</button>
+      </div>
+    </div>
+  </div>
+</dialog>

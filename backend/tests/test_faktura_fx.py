@@ -956,3 +956,115 @@ def test_compliance_fx_checks_summary() -> None:
     assert any(
         v.field == "seller_iban" and v.severity == compliance.Severity.ADVARSEL for v in findings
     )
+
+
+def test_international_invoice_warns_on_kid_and_defaults_auto_kid_off(client: TestClient) -> None:
+    """Foreign-currency or foreign-buyer invoices default KID off and warn if KID is forced."""
+    # Pure compliance warning when KID is turned on for FX or foreign buyer.
+    fx_with_kid = make_document(
+        currency_code="EUR",
+        exchange_rate=Decimal("11.50"),
+        seller_iban="NO9386011117947",
+        payment_reference_auto=True,
+    )
+    fx_findings = compliance.check(
+        fx_with_kid, today=date(2026, 3, 15), seller_bank_account_ocr_enabled=True
+    )
+    assert compliance.blocking(fx_findings) == []
+    assert any(
+        v.field == "payment_reference"
+        and v.severity == compliance.Severity.ADVARSEL
+        and "IBAN" in v.message
+        for v in fx_findings
+    )
+
+    foreign_buyer_with_kid = make_document(
+        currency_code="NOK",
+        buyer_country="SE",
+        payment_reference="5200546959",
+    )
+    se_findings = compliance.check(
+        foreign_buyer_with_kid, today=date(2026, 3, 15), seller_bank_account_ocr_enabled=True
+    )
+    assert any(
+        v.field == "payment_reference"
+        and v.severity == compliance.Severity.ADVARSEL
+        and "IBAN" in v.message
+        for v in se_findings
+    )
+
+    # Draft creation defaults payment_reference_auto=False for EUR / foreign buyer
+    # even when the company's primary bank account has ocr_enabled=True.
+    company = signed_in_company(client)
+    bank_id = company["bank_accounts"][0]["id"]
+    upd = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{bank_id}",
+        json={"ocr_enabled": True, "iban": "NO9386011117947", "bic": "DNBANOKK"},
+    )
+    assert upd.status_code == 200, upd.text
+
+    domestic_draft = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura",
+        json={
+            "buyer_name": "Norsk Kunde AS",
+            "buyer_country": "NO",
+            "currency_code": "NOK",
+            "lines": [
+                {
+                    "description": "Konsulent",
+                    "quantity": "1",
+                    "unit_price": "1000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert domestic_draft.status_code == 201, domestic_draft.text
+    assert domestic_draft.json()["payment_reference_auto"] is True
+
+    eur_draft = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura",
+        json={
+            "buyer_name": "Norsk Kunde AS",
+            "buyer_country": "NO",
+            "currency_code": "EUR",
+            "exchange_rate": "11.50",
+            "lines": [
+                {
+                    "description": "Consulting",
+                    "quantity": "1",
+                    "unit_price": "100.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert eur_draft.status_code == 201, eur_draft.text
+    assert eur_draft.json()["payment_reference_auto"] is False
+
+    se_draft = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura",
+        json={
+            "buyer_name": "Svenska Kunden AB",
+            "buyer_country": "SE",
+            "currency_code": "NOK",
+            "lines": [
+                {
+                    "description": "Export",
+                    "quantity": "1",
+                    "unit_price": "1000.00",
+                    "tax_code": "52",
+                }
+            ],
+        },
+    )
+    assert se_draft.status_code == 201, se_draft.text
+    assert se_draft.json()["payment_reference_auto"] is False

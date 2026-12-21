@@ -109,9 +109,12 @@ import '../styles/mva-registrering.css';
             helst sammenhengende 12-månedersperiode, ikke bare kalenderåret.
           </p>
           <p>
-            <strong>Hva som teller med:</strong> Bokført salgsinntekt på konto 3000–3199 (unntatt
-            mva-kode 6). Inntekter på konto 3200–3999 regnes ikke med og vises separat dersom de
-            finnes.
+            <strong>Hva som teller med:</strong> Bokført salgsinntekt på konto 3000–3199 (både
+            avgiftspliktig omsetning og avgiftsfri/fritatt omsetning etter kap. 6, som eksport og
+            bøker, unntatt mva-kode 6). Omsetning som er unntatt fra merverdiavgiftsloven (kap. 3,
+            for eksempel helse, undervisning og kultur) føres på konto 3200 (velg «Unntatt mva» på
+            fakturalinjen eller «Salg unntatt mva» i Inn og ut) og holdes utenfor sammen med øvrige
+            inntekter på 3200–3999.
           </p>
           <p>
             <strong>Mens søknaden behandles:</strong> Fakturaer utstedes uten mva til
@@ -258,6 +261,21 @@ import '../styles/mva-registrering.css';
             <dd class="num" id="etter-preview-remaining"></dd>
           </div>
         </dl>
+
+        <div class="table-scroll preview-lines-wrap" id="etter-preview-lines-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Linje</th>
+                <th>Mva-kode</th>
+                <th class="num">Netto</th>
+                <th class="num">Mva</th>
+                <th class="num">Sum</th>
+              </tr>
+            </thead>
+            <tbody id="etter-preview-lines-body"></tbody>
+          </table>
+        </div>
 
         <div class="field-row">
           <label class="field">

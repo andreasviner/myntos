@@ -1,5 +1,9 @@
 import { activeCompanyId } from '../tenant';
+import type { InvoiceSuggestion } from './bilag_ai';
 import { API_BASE_URL, json, request, VIEWABLE_FILE_TYPES, WrongCompanyError } from './core';
+import type { KiLevel } from './ki';
+
+export * from './leverandor';
 
 // --- E-faktura over Peppol -----------------------------------------------------------
 
@@ -158,7 +162,7 @@ export interface IncomingEhfDetail extends IncomingEhfSummary {
 }
 
 export interface BookIncomingEhfPayload {
-  type_code: string;
+  type_code?: string | null;
   occurred_on?: string | null;
   gross_amount?: string | null;
   description?: string | null;
@@ -279,9 +283,20 @@ export const reopenIncomingEhf = (
 // --- Mottatt: incoming email invoices (@myntos.no) ---------------------------------
 
 export type SenderPolicy = 'alle_med_varsel' | 'kun_godkjente';
-export type MailDocumentStatus = 'ny' | 'bokfort' | 'avvist';
+export type MailDocumentStatus = 'ny' | 'bokfort' | 'avvist' | 'spam';
 export type MailDocumentSource = 'epost' | 'opplasting';
 export type SenderTrust = 'egen_opplasting' | 'egen_bruker' | 'godkjent' | 'ukjent' | 'advarsel';
+export type DuplicateReason =
+  | 'same_file'
+  | 'same_email_body'
+  | 'same_invoice_number'
+  | 'same_amount_and_date';
+
+export interface SpamSenderCluster {
+  sender_email: string;
+  count: number;
+  latest_received_at: string;
+}
 
 export interface InboundEmailSettings {
   available: boolean;
@@ -292,6 +307,27 @@ export interface InboundEmailSettings {
   sender_policy: SenderPolicy;
   allowed_senders: string[];
   member_emails: string[];
+  spam_count?: number;
+  bulk_import_until?: string | null;
+  hourly_limit?: number;
+  spam_max_items?: number;
+  spam_cluster_count?: number;
+  spam_sender_clusters?: SpamSenderCluster[];
+  auto_analyze_enabled?: boolean;
+  auto_analyze_level?: KiLevel;
+}
+
+export interface BulkImportModeResponse {
+  enabled: boolean;
+  bulk_import_until: string | null;
+  settings: InboundEmailSettings;
+}
+
+export interface AddAllowedSenderResponse {
+  sender: string;
+  already_approved: boolean;
+  rescued_from_spam: number;
+  settings: InboundEmailSettings;
 }
 
 export interface IncomingMailSummary {
@@ -311,6 +347,11 @@ export interface IncomingMailSummary {
   filename: string;
   content_type: string;
   byte_size: number;
+  rendered_from_body?: boolean;
+  sent_at?: string | null;
+  ai_analyzed_at?: string | null;
+  ai_analyzed_level?: KiLevel | null;
+  ai_type_label?: string | null;
   hint_gross_amount: string | null;
   hint_date: string | null;
   hint_vendor: string | null;
@@ -323,6 +364,10 @@ export interface IncomingMailSummary {
   received_at: string;
   booked_at: string | null;
   dismissed_at: string | null;
+  spam_expires_at?: string | null;
+  possible_duplicate_of_mail_id?: number | null;
+  possible_duplicate_of_voucher_id?: number | null;
+  possible_duplicate_reason?: DuplicateReason | null;
 }
 
 export interface IncomingMailDetail extends IncomingMailSummary {
@@ -330,10 +375,13 @@ export interface IncomingMailDetail extends IncomingMailSummary {
   attachment_index: number;
   body_excerpt: string | null;
   sha256: string;
+  has_raw_eml?: boolean;
+  raw_eml_sha256?: string | null;
+  ai_suggestion?: InvoiceSuggestion | null;
 }
 
 export interface BookIncomingMailPayload {
-  type_code: string;
+  type_code?: string | null;
   occurred_on: string;
   gross_amount: string;
   description?: string | null;
@@ -354,6 +402,11 @@ export interface IncomingCounts {
   total: number;
   ehf: number;
   epost: number;
+  spam?: number;
+  epost_totalt?: number;
+  epost_bokfort?: number;
+  epost_avvist?: number;
+  epost_mulige_duplikater?: number;
 }
 
 export const getIncomingCounts = (companyId: number): Promise<IncomingCounts> =>
@@ -368,11 +421,33 @@ export const updateInboundEmailSettings = (
     enabled?: boolean;
     sender_policy?: SenderPolicy;
     allowed_senders?: string[];
+    auto_analyze_enabled?: boolean;
+    auto_analyze_level?: KiLevel;
   },
 ): Promise<InboundEmailSettings> =>
   json<InboundEmailSettings>(
     `/api/v1/companies/${companyId}/mottak/epost-innstillinger`,
     'PUT',
+    payload,
+  );
+
+export const addApprovedEmailSender = (
+  companyId: number,
+  payload: { sender: string; move_spam_to_inbox?: boolean },
+): Promise<AddAllowedSenderResponse> =>
+  json<AddAllowedSenderResponse>(
+    `/api/v1/companies/${companyId}/mottak/godkjente-avsendere`,
+    'POST',
+    payload,
+  );
+
+export const setInboundBulkImportMode = (
+  companyId: number,
+  payload: { enabled: boolean; hours?: number },
+): Promise<BulkImportModeResponse> =>
+  json<BulkImportModeResponse>(
+    `/api/v1/companies/${companyId}/mottak/masseimport`,
+    'POST',
     payload,
   );
 
@@ -403,6 +478,9 @@ export const getIncomingMail = (
 
 export const incomingMailFileUrl = (companyId: number, mailId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/mottak/epost/${mailId}/fil`;
+
+export const incomingMailEmlUrl = (companyId: number, mailId: number): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/mottak/epost/${mailId}/eml`;
 
 export const fetchIncomingMailBlob = async (
   companyId: number,
@@ -469,276 +547,3 @@ export const uploadMottakFiles = (
     body: form,
   });
 };
-
-// --- Supplier invoices and accounts payable (leverandørreskontro) -------------------
-
-export type SupplierPaymentState = 'ubetalt' | 'delvis_betalt' | 'betalt' | 'forfalt' | 'reversert';
-export type SupplierInvoiceFilter = SupplierPaymentState | 'alle';
-
-export interface SupplierInvoiceLine {
-  type_code: string | null;
-  type_label: string | null;
-  gross_amount: string;
-  net_amount: string;
-  vat_amount: string;
-  account_number: string;
-  account_description: string;
-  tax_code: string | null;
-  description: string;
-  dimension_value_ids: number[];
-}
-
-export interface SupplierPayment {
-  voucher_id: number;
-  voucher_no: string;
-  paid_on: string;
-  amount: string;
-  payment_account: string;
-}
-
-export interface SupplierAttachment {
-  id: number;
-  filename: string;
-  content_type: string;
-  byte_size: number;
-  sha256: string;
-}
-
-export interface SupplierInvoice {
-  id: number;
-  company_id: number;
-  party_id: number;
-  supplier_name: string;
-  supplier_orgnr: string | null;
-  supplier_country?: string;
-  invoice_number: string;
-  invoice_date: string;
-  due_date: string;
-  payment_reference: string | null;
-  supplier_bank_account: string | null;
-  currency: string;
-  gross_amount: string;
-  is_credit_note: boolean;
-  description: string;
-  voucher_id: number;
-  voucher_no: string;
-  created_by_id: number | null;
-  created_by_name: string | null;
-  created_at: string;
-  updated_at: string;
-  paid_amount: string;
-  outstanding: string;
-  payment_state: SupplierPaymentState;
-  overdue: boolean;
-  reversed_by_voucher_id: number | null;
-  payments: SupplierPayment[];
-  lines: SupplierInvoiceLine[];
-  attachments: SupplierAttachment[];
-}
-
-export interface SupplierInvoiceList {
-  company_id: number;
-  unpaid_total: string;
-  unpaid_count: number;
-  overdue_total: string;
-  overdue_count: number;
-  items: SupplierInvoice[];
-}
-
-export interface SupplierInvoiceLinePayload {
-  type_code: string;
-  gross_amount: string;
-  tax_code?: string | null;
-  account_number?: string | null;
-  description?: string | null;
-  dimension_value_ids?: number[];
-}
-
-export interface CreateSupplierInvoicePayload {
-  party_id: number;
-  invoice_number: string;
-  invoice_date: string;
-  due_date: string;
-  payment_reference?: string | null;
-  supplier_bank_account?: string | null;
-  currency?: string;
-  is_credit_note?: boolean;
-  description?: string | null;
-  lines: SupplierInvoiceLinePayload[];
-}
-
-export const listSupplierInvoices = (
-  companyId: number,
-  filter: SupplierInvoiceFilter = 'alle',
-  partyId?: number | null,
-  options?: { fra?: string | null; til?: string | null; sok?: string | null },
-): Promise<SupplierInvoiceList> => {
-  const params = new URLSearchParams({ status: filter });
-  if (partyId != null) params.set('party_id', String(partyId));
-  if (options?.fra) params.set('fra', options.fra);
-  if (options?.til) params.set('til', options.til);
-  if (options?.sok && options.sok.trim() !== '') params.set('sok', options.sok.trim());
-  return request<SupplierInvoiceList>(
-    `/api/v1/companies/${companyId}/leverandorfakturaer?${params.toString()}`,
-  );
-};
-
-export const getSupplierInvoice = (
-  companyId: number,
-  supplierInvoiceId: number,
-): Promise<SupplierInvoice> =>
-  request<SupplierInvoice>(
-    `/api/v1/companies/${companyId}/leverandorfakturaer/${supplierInvoiceId}`,
-  );
-
-export const createSupplierInvoice = (
-  companyId: number,
-  payload: CreateSupplierInvoicePayload,
-): Promise<SupplierInvoice> =>
-  json<SupplierInvoice>(`/api/v1/companies/${companyId}/leverandorfakturaer`, 'POST', payload);
-
-export const attachSupplierInvoiceDocument = (
-  companyId: number,
-  supplierInvoiceId: number,
-  file: File,
-): Promise<SupplierAttachment> => {
-  const form = new FormData();
-  form.append('file', file);
-  return request<SupplierAttachment>(
-    `/api/v1/companies/${companyId}/leverandorfakturaer/${supplierInvoiceId}/dokument`,
-    { method: 'POST', body: form },
-  );
-};
-
-export const registerSupplierPayment = (
-  companyId: number,
-  supplierInvoiceId: number,
-  payload: { paid_on: string; amount: string; payment_method: 'bank' | 'kontant' },
-): Promise<SupplierInvoice> =>
-  json<SupplierInvoice>(
-    `/api/v1/companies/${companyId}/leverandorfakturaer/${supplierInvoiceId}/betalinger`,
-    'POST',
-    payload,
-  );
-
-export const reverseSupplierInvoice = (
-  companyId: number,
-  supplierInvoiceId: number,
-): Promise<SupplierInvoice> =>
-  request<SupplierInvoice>(
-    `/api/v1/companies/${companyId}/leverandorfakturaer/${supplierInvoiceId}/reversering`,
-    { method: 'POST' },
-  );
-
-export type SupplierPrepaymentStatus = 'apen' | 'delvis_avregnet' | 'avregnet' | 'reversert';
-
-export interface SupplierPrepaymentApplication {
-  id: number;
-  prepayment_id: number;
-  supplier_invoice_id: number;
-  supplier_invoice_number: string;
-  applied_amount: string;
-  applied_date: string;
-  voucher_id: number;
-  voucher_no: string;
-  reversed_by_voucher_id: number | null;
-  reversed_by_voucher_no: string | null;
-  created_at: string;
-}
-
-export interface SupplierPrepayment {
-  id: number;
-  company_id: number;
-  party_id: number;
-  supplier_name: string;
-  supplier_orgnr: string | null;
-  prepayment_account_code: string;
-  payment_account_code: string;
-  payment_date: string;
-  amount: string;
-  applied_amount: string;
-  remaining_amount: string;
-  status: SupplierPrepaymentStatus;
-  description: string;
-  reference: string | null;
-  voucher_id: number;
-  voucher_no: string;
-  reversed_by_voucher_id: number | null;
-  reversed_by_voucher_no: string | null;
-  created_by_id: number | null;
-  created_by_name: string | null;
-  created_at: string;
-  applications: SupplierPrepaymentApplication[];
-}
-
-export interface SupplierPrepaymentList {
-  open_total: string;
-  open_count: number;
-  items: SupplierPrepayment[];
-}
-
-export interface CreateSupplierPrepaymentPayload {
-  party_id: number;
-  payment_date: string;
-  amount: string;
-  prepayment_account_code?: '1480' | '1570';
-  payment_account_code?: string;
-  description?: string | null;
-  reference?: string | null;
-}
-
-export const listSupplierPrepayments = (
-  companyId: number,
-  partyId?: number | null,
-): Promise<SupplierPrepaymentList> => {
-  const params = new URLSearchParams();
-  if (partyId != null) params.set('party_id', String(partyId));
-  const query = params.toString();
-  return request<SupplierPrepaymentList>(
-    `/api/v1/companies/${companyId}/leverandorfaktura/forskudd${query ? `?${query}` : ''}`,
-  );
-};
-
-export const createSupplierPrepayment = (
-  companyId: number,
-  payload: CreateSupplierPrepaymentPayload,
-): Promise<SupplierPrepayment> =>
-  json<SupplierPrepayment>(
-    `/api/v1/companies/${companyId}/leverandorfaktura/forskudd`,
-    'POST',
-    payload,
-  );
-
-export const applySupplierPrepayment = (
-  companyId: number,
-  prepaymentId: number,
-  payload: { supplier_invoice_id: number; amount: string; applied_date: string },
-): Promise<SupplierPrepayment> =>
-  json<SupplierPrepayment>(
-    `/api/v1/companies/${companyId}/leverandorfaktura/forskudd/${prepaymentId}/avregn`,
-    'POST',
-    payload,
-  );
-
-export const reverseSupplierPrepaymentApplication = (
-  companyId: number,
-  prepaymentId: number,
-  applicationId: number,
-  reason: string,
-): Promise<SupplierPrepayment> =>
-  json<SupplierPrepayment>(
-    `/api/v1/companies/${companyId}/leverandorfaktura/forskudd/${prepaymentId}/avregninger/${applicationId}/reverser`,
-    'POST',
-    { reason },
-  );
-
-export const reverseSupplierPrepayment = (
-  companyId: number,
-  prepaymentId: number,
-  reason: string,
-): Promise<SupplierPrepayment> =>
-  json<SupplierPrepayment>(
-    `/api/v1/companies/${companyId}/leverandorfaktura/forskudd/${prepaymentId}/reverser`,
-    'POST',
-    { reason },
-  );

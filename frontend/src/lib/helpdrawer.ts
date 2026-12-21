@@ -53,6 +53,7 @@ import {
   type HelpArticleMeta,
 } from './kontohjelp';
 import { canInCompany, loadSession, safeNext } from './session';
+import { safeInternalPath } from './links';
 import { activeCompanyId } from './tenant';
 
 const INITIAL_ARTICLE_BUTTONS = 4;
@@ -414,32 +415,30 @@ export function initHelpDrawer(): void {
   function setConversationVisible(visible: boolean): void {
     show(mascotBlock!, !visible);
     show(chatPanel!, visible);
-    if (visible) {
-      kiSection!.dataset.hasMessages = 'true';
-    } else {
-      delete kiSection!.dataset.hasMessages;
-    }
+    if (visible) kiSection!.dataset.hasMessages = 'true';
+    else delete kiSection!.dataset.hasMessages;
   }
 
   async function openArticleReader(url: string, fallbackTitle: string): Promise<void> {
+    const safeUrl = safeInternalPath(url);
+    if (safeUrl === null || !safeUrl.startsWith('/llms/help/')) return;
     show(overviewPanel!, false);
     show(resultsPanel!, false);
     show(readerPanel!, true);
     scrollArea!.scrollTop = 0;
     readerTitle!.textContent = fallbackTitle;
-    readerBody!.replaceChildren();
     const loading = document.createElement('p');
     loading.className = 'hjelp-tom';
     loading.textContent = 'Laster hjelpeartikkel …';
-    readerBody!.append(loading);
+    readerBody!.replaceChildren(loading);
 
     try {
-      let raw = articleCache.get(url);
+      let raw = articleCache.get(safeUrl);
       if (raw === undefined) {
-        const res = await fetch(url, { credentials: 'same-origin' });
+        const res = await fetch(safeUrl, { credentials: 'same-origin' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         raw = await res.text();
-        articleCache.set(url, raw);
+        articleCache.set(safeUrl, raw);
       }
       const parsed = parseHelpFrontmatter(raw);
       readerTitle!.textContent = parsed.title || fallbackTitle;
@@ -447,20 +446,19 @@ export function initHelpDrawer(): void {
       readerBody!.replaceChildren(renderMarkdownToFragment(bodyWithoutTitle));
       // Intercept links to other /llms/help/... articles so reading stays inside the drawer.
       for (const anchor of readerBody!.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-        const href = anchor.getAttribute('href') ?? '';
-        if (href.startsWith('/llms/help/') && href.endsWith('.md')) {
+        const safeHref = safeInternalPath(anchor.getAttribute('href'));
+        if (safeHref !== null && safeHref.startsWith('/llms/help/') && safeHref.endsWith('.md')) {
           anchor.addEventListener('click', (event) => {
             event.preventDefault();
-            void openArticleReader(href, anchor.textContent || 'Hjelpeartikkel');
+            void openArticleReader(safeHref, anchor.textContent || 'Hjelpeartikkel');
           });
         }
       }
     } catch {
-      readerBody!.replaceChildren();
       const err = document.createElement('p');
       err.className = 'hjelp-tom';
       err.textContent = 'Kunne ikke laste artikkelen akkurat nå.';
-      readerBody!.append(err);
+      readerBody!.replaceChildren(err);
     }
   }
 

@@ -48,7 +48,7 @@ export const kalkulatorer: readonly KalkulatorDef[] = [
       'Regn raskt ut merverdiavgift begge veier med norske 2026-satser: 25 % alminnelig sats, 15 % næringsmidler og 12 % persontransport, overnatting og kultur.',
     kortTekst: 'Legg til eller trekk ut norsk mva (25 %, 15 % eller 12 %) på et sekund.',
     merkelapp: 'MVA',
-    relatertLenke: { tekst: 'Les om mva-melding til 0 kr i Myntos', href: '/funksjoner/#skattemelding' },
+    relatertLenke: { tekst: 'Les om mva-melding til 0 kr i Myntos', href: '/funksjoner/#mva' },
     sporsmal: [
       {
         q: 'Hvordan trekker jeg ut 25 % mva fra en pris inkl. mva?',

@@ -24,9 +24,20 @@ customers and equity all start from zero.
 
 On the «Ferdig» step («Regnskapet for … er satt opp»):
 
-1. **Invite colleagues, if anyone else should be in the books.** Under
-   «Inviter kollegene dine», fill in «E-postadresse», pick a «Rolle» and press
-   «Send invitasjon». The roles are:
+1. **Choose what to do next** under «Hva vil du gjøre nå?»:
+   - «Åpne oversikten» (or «Åpne testforetaket» for a test company) to go to
+     the overview;
+   - «Hent fra tidligere program» (for real businesses) to import SAF-T,
+     Tripletex, Fiken, Kronel, or other export files;
+   - «Lag første faktura» (or «Lag en testfaktura») to draft the first invoice
+     right away;
+   - «Innstillinger for selskapet» to open the company's settings and setup
+     checklist.
+2. **Invite colleagues or an accountant (optional, for real businesses).**
+   Expand «Inviter kollega eller regnskapsfører (valgfritt)», fill in
+   «E-postadresse», pick a «Rolle» and press «Send invitasjon». The roles are:
+   - «Revisor: kan gjennomgå regnskapet, eksportere SAF-T og lese
+     hendelsesloggen, men ikke endre noe»
    - «Leser: ser regnskapet, kan ikke endre noe»
    - «Medlem: kan føre bilag og lage fakturaer» (preselected)
    - «Administrator: kan også styre selskaper og medlemmer»
@@ -36,8 +47,6 @@ On the «Ferdig» step («Regnskapet for … er satt opp»):
    lenken selv:» or «Vi fikk ikke sendt e-posten. Send lenken selv:», with the
    link and «Kopier» under it either way. The form empties, ready for the next
    address. The invitation works only for the address typed, for seven days.
-2. Press «Åpne regnskapet» to go to the overview, or «Til organisasjonen» to
-   the company's settings page.
 
 Then, in roughly this order:
 
@@ -51,13 +60,13 @@ Then, in roughly this order:
    name (it does when the number was typed rather than picked from Altinn):
    [Confirm the company](https://myntos.no/llms/help/company-and-access/confirm-the-company.md).
 6. **Register the first payment**: «Registrer inntekt» or «Registrer
-   betaling» on the overview, or «Betaling» in the top menu.
+   betaling» on the overview, or «Bokfør» in the top menu.
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.» after «Send invitasjon» | The invitation form on this step can fail this way. Nothing was sent. | Invite from the company's settings page instead: press «Til organisasjonen», then «Inviter en kollega» under «Tilgang». See [Invite a colleague](https://myntos.no/llms/help/company-and-access/invite-a-colleague.md). |
+| «Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.» after «Send invitasjon» | The invitation form on this step can fail this way. Nothing was sent. | Invite from the company's settings page instead: press «Innstillinger for selskapet», then «Inviter en kollega» under «Tilgang». See [Invite a colleague](https://myntos.no/llms/help/company-and-access/invite-a-colleague.md). |
 | «denne e-postadressen har allerede tilgang til selskapet» | That person is already in these books. | Nothing to do. |
 | The person says no e-mail came | Myntos sees only that the mail service took the message, not that it arrived. | Press «Kopier» on that line and send them the link yourself. Once the page is left, use «Send på nytt» on the company's settings page: [Send an invitation again](https://myntos.no/llms/help/company-and-access/send-an-invitation-again.md). |
 | «Vi fikk ikke sendt e-posten. Send lenken selv:» | The invitation exists, but the mail did not go out. | Press «Kopier» and send the link to that person yourself. It works only for the address typed. |

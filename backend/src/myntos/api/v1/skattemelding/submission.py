@@ -20,6 +20,7 @@ from myntos.core.clock import utc_now
 from myntos.core.formatting import filename_orgnr
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations.altinn.instances import AltinnInstanceError, InstanceRef
 from myntos.integrations.altinn.tokens import AltinnError
 from myntos.integrations.skatteetaten import client as skattemelding_integration
@@ -176,6 +177,7 @@ async def submit_filing(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
+    require_non_test_company(company, feature="Innsending av skattemelding til Skatteetaten")
     orgnr = require_company_orgnr(company, feature="Skattemelding for næringsdrivende (AS/ENK)")
     filing = await service.get_filing(db, company, filing_id, lock=True)
     if filing.status != SkattemeldingStatus.VALIDERT.value:
@@ -340,6 +342,7 @@ async def fetch_feedback(
     Altinn does not answer. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Tilbakemelding på skattemelding fra Altinn")
     filing = await service.get_filing(db, context.company, filing_id)
     if not SkattemeldingStatus(filing.status).is_filed or filing.altinn_instance_id is None:
         raise SkattemeldingNotSubmittableError(

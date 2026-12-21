@@ -78,7 +78,6 @@ _KID_LEN = 8
 _NONCE_LEN = 12
 _DEK_LEN = 32
 _TAG_LEN = 16
-_WRAPPED_DEK_LEN = _DEK_LEN + _TAG_LEN  # 48 bytes
 
 # MYNTENC1 header: 8 + 8 + 12 + 48 + 12 + 4 = 92 bytes
 _BLOB_HEADER_FMT = ">8s8s12s48s12sI"

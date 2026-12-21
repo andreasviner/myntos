@@ -19,11 +19,10 @@ Two details are deliberate:
 """
 
 import contextlib
-import functools
 import shutil
 import sqlite3
 import uuid
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -43,9 +42,6 @@ from myntos.aarsregnskap import models as aarsregnskap_models  # noqa: F401  (re
 from myntos.aksjonaer import models as aksjonaer_models  # noqa: F401  (registers tables)
 from myntos.amelding import models as amelding_models  # noqa: F401  (registers tables)
 from myntos.api.deps import (
-    KEY_PSD2_EXTENSION,
-    KEY_SCOPE_EXTENSION,
-    KEY_SEND_EXTENSION,
     get_document_storage,
     get_mailer,
     get_working_files,
@@ -150,16 +146,48 @@ from myntos.skattemelding import models as skattemelding_models  # noqa: F401  (
 from myntos.storage import get_storage, get_working_store
 from myntos.storage.local import LocalDocumentStorage
 from myntos.storage.working import LocalWorkingStore
+from tests._agent_helpers import (
+    ALL_SCOPES as ALL_SCOPES,
+)
+from tests._agent_helpers import (
+    TEST_ORIGIN as TEST_ORIGIN,
+)
+from tests._agent_helpers import (
+    _declared_scopes as _declared_scopes,
+)
+from tests._agent_helpers import (
+    agent_header as agent_header,
+)
+from tests._agent_helpers import (
+    agent_tokens as agent_tokens,
+)
+from tests._agent_helpers import (
+    app_openapi_schema as app_openapi_schema,
+)
+from tests._agent_helpers import (
+    assert_key_refused as assert_key_refused,
+)
+from tests._agent_helpers import (
+    connection_key as connection_key,
+)
+from tests._agent_helpers import (
+    is_mottak_mail as is_mottak_mail,
+)
+from tests._agent_helpers import (
+    is_psd2 as is_psd2,
+)
+from tests._agent_helpers import (
+    is_send as is_send,
+)
+from tests._agent_helpers import (
+    write as write,
+)
 
 # Register explicit SQLite date/datetime adapters matching SQLAlchemy's default
 # ISO format so raw ``sa.text()`` parameter binds in tests do not emit Python
 # 3.12's deprecated default-adapter warnings.
 sqlite3.register_adapter(datetime, lambda value: value.isoformat(" "))
 sqlite3.register_adapter(date, lambda value: value.isoformat())
-
-# The frontend origin the tests pretend to be. Cookie-authenticated writes are
-# checked against the CORS allow-list, so the two have to agree.
-TEST_ORIGIN = "https://testserver"
 
 # Every password used in the tests. Long enough for the policy; the point of the
 # constant is that a policy change breaks one line rather than twenty.
@@ -742,165 +770,6 @@ def join_company(
     assert accepted.status_code == 200, accepted.text
     body: dict[str, Any] = accepted.json()
     return body or session
-
-
-ALL_SCOPES = ("read", "write", "post")
-
-
-@functools.cache
-def app_openapi_schema() -> dict[str, Any]:
-    """Build the flattened OpenAPI schema once per pytest worker process."""
-    return create_app().openapi()
-
-
-@functools.cache
-def _declared_scopes() -> dict[tuple[str, str], str | None]:
-    schema = app_openapi_schema()
-    return {
-        (method.upper(), path): operation.get(KEY_SCOPE_EXTENSION)
-        for path, operations in schema["paths"].items()
-        for method, operation in operations.items()
-    }
-
-
-@functools.cache
-def _declared_sends() -> frozenset[tuple[str, str]]:
-    schema = app_openapi_schema()
-    return frozenset(
-        (method.upper(), path)
-        for path, operations in schema["paths"].items()
-        for method, operation in operations.items()
-        if operation.get(KEY_SEND_EXTENSION) is True
-    )
-
-
-def is_send(method: str, path: str) -> bool:
-    """Whether a key's request to the route always waits for its person (``key_send``)."""
-    return (method, path) in _declared_sends()
-
-
-@functools.cache
-def _declared_psd2() -> frozenset[tuple[str, str]]:
-    schema = app_openapi_schema()
-    return frozenset(
-        (method.upper(), path)
-        for path, operations in schema["paths"].items()
-        for method, operation in operations.items()
-        if operation.get(KEY_PSD2_EXTENSION) is True
-    )
-
-
-def is_psd2(method: str, path: str) -> bool:
-    """Whether a key's request to the route waits on /godkjenning/ until PSD2 access is enabled."""
-    return (method, path) in _declared_psd2()
-
-
-def assert_key_refused(response: Any, method: str, path: str) -> None:
-    """What a key is answered on a route it must not reach (rule 9).
-
-    A route open to keys answers 404, exactly as it does a session: the id is
-    not this key's to know about. A route closed to keys answers 403
-    ``not_for_agent_keys`` before any id is looked at, which says nothing about
-    whether the id exists. Never a 2xx, and never anything else.
-    """
-    if _declared_scopes()[(method, path)] in (None, "none"):
-        assert response.status_code == 403, (
-            f"{method} {path} answered {response.status_code} to a key: {response.text[:200]}"
-        )
-        assert response.json()["code"] == "not_for_agent_keys", response.text[:200]
-    else:
-        assert response.status_code == 404, (
-            f"{method} {path} answered {response.status_code} to a key: {response.text[:200]}"
-        )
-
-
-def connection_key(
-    client: TestClient,
-    company_id: int,
-    *,
-    scopes: Sequence[str] = ALL_SCOPES,
-    approval_scopes: Sequence[str] = (),
-    name: str = "Testagent",
-    psd2_read_allowed: bool = False,
-) -> str:
-    """Switch keys on for a company, as whoever is signed in, and make one.
-
-    Returns the connection key the Tilgang page would show. The person signed
-    in needs ``member:manage`` for the switch, which every company's creator
-    has; tests about who may switch it do so themselves. Pass
-    ``psd2_read_allowed=True`` when a test explicitly exercises direct agent
-    calls to Open Banking / PSD2 routes (off by default on every new key).
-    """
-    switched = write(
-        client, "PUT", f"/api/v1/companies/{company_id}/agent-access", json={"enabled": True}
-    )
-    assert switched.status_code == 200, switched.text
-    made = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/agent-keys",
-        json={"name": name, "scopes": list(scopes), "approval_scopes": list(approval_scopes)},
-    )
-    assert made.status_code == 201, made.text
-    if psd2_read_allowed:
-        key_id = int(made.json()["key"]["id"])
-        enabled = write(
-            client,
-            "PUT",
-            f"/api/v1/companies/{company_id}/agent-keys/{key_id}/psd2",
-            json={"allowed": True},
-        )
-        assert enabled.status_code == 200, enabled.text
-    key: str = made.json()["connection_key"]
-    return key
-
-
-def agent_tokens(client: TestClient, key: str) -> dict[str, Any]:
-    """Exchange a connection key, as an agent would, and return the answer."""
-    response = client.post(
-        "/api/v1/agent/token", json={"grant_type": "connection_key", "connection_key": key}
-    )
-    assert response.status_code == 200, response.text
-    body: dict[str, Any] = response.json()
-    return body
-
-
-def agent_header(
-    client: TestClient,
-    company_id: int,
-    *,
-    scopes: Sequence[str] = ALL_SCOPES,
-    approval_scopes: Sequence[str] = (),
-    psd2_read_allowed: bool = False,
-) -> dict[str, str]:
-    """An ``Authorization`` header for a fresh key on ``company_id``.
-
-    The whole round trip a person and their agent make: switch on, make the
-    key, exchange it. The client stays signed in as the person, so a test can
-    go on acting as either; a request carrying this header is the agent, since
-    a bearer token is read before the cookie.
-    """
-    tokens = agent_tokens(
-        client,
-        connection_key(
-            client,
-            company_id,
-            scopes=scopes,
-            approval_scopes=approval_scopes,
-            psd2_read_allowed=psd2_read_allowed,
-        ),
-    )
-    return {"Authorization": f"Bearer {tokens['access_token']}"}
-
-
-def write(client: TestClient, method: str, url: str, **kwargs: Any) -> Any:
-    """A state-changing request carrying the ``Origin`` a browser would send.
-
-    Cookie-authenticated writes are origin-checked, so every test write goes
-    through here rather than remembering the header at each call site.
-    """
-    headers = {"Origin": TEST_ORIGIN, **kwargs.pop("headers", {})}
-    return client.request(method, url, headers=headers, **kwargs)
 
 
 def insert_mva_filing(

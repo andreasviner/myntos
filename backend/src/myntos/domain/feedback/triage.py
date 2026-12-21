@@ -31,10 +31,12 @@ from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.core.mail import Mailer, build_mailer
 from myntos.db.session import get_engine, get_session_factory
-from myntos.domain.feedback import service
+from myntos.domain.feedback import attachments, service
 from myntos.domain.feedback.errors import FeedbackError
 from myntos.domain.feedback.mail import KIND_LABELS, feedback_reply
 from myntos.domain.feedback.models import Feedback, FeedbackStatus
+from myntos.storage import get_storage
+from myntos.storage.base import DocumentStorage
 
 _ALL = "all"
 
@@ -42,6 +44,11 @@ _ALL = "all"
 def _build_mailer() -> Mailer:
     """Seam for tests to inject a recording mailer without touching global settings."""
     return build_mailer(get_settings())
+
+
+def _build_storage() -> DocumentStorage:
+    """Seam for tests to inject document storage when deleting feedback screenshots."""
+    return get_storage(get_settings())
 
 
 def _safe_terminal(value: str | None) -> str:
@@ -78,6 +85,14 @@ def _show(item: Feedback) -> str:
             else []
         ),
         f"Status:   {item.status.value}",
+        *(
+            [
+                f"Screen:   yes ({item.screenshot_content_type or 'image'}, "
+                f"{item.screenshot_byte_size or 0} B)"
+            ]
+            if item.screenshot_storage_key
+            else []
+        ),
         "",
         # Shown as data. Somebody wrote this to be read by whoever reads it,
         # and if the operator's terminal has an assistant in it, that is it.
@@ -151,7 +166,8 @@ def main(argv: list[str] | None = None) -> int:
             return "\n".join(_line(item) for item in items) or "Nothing."
         if args.command == "purge":
             days = get_settings().feedback_retention_days
-            return f"Deleted {await service.purge_closed(db, retention_days=days)}."
+            purged = await service.purge_closed(db, retention_days=days, storage=_build_storage)
+            return f"Deleted {purged}."
         item = await service.get(db, args.id)
         if args.command == "show":
             if item.status is FeedbackStatus.NEW:
@@ -197,7 +213,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             service.set_status(item, FeedbackStatus(args.status))
             return f"{item.id} is {args.status}."
+        screenshot_key = item.screenshot_storage_key
         await db.delete(item)
+        await db.commit()
+        if screenshot_key:
+            await attachments.delete_screenshot_object(_build_storage(), screenshot_key)
         return f"Deleted {item.id}."
 
     try:

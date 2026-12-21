@@ -16,15 +16,345 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from myntos.core.findings_en import FINDINGS_EXACT_EN, FINDINGS_PATTERNS_EN
 from myntos.core.i18n import Language, current_language
+from myntos.core.i18n_audit import looks_like_untranslated_norwegian, report_untranslated_text
 
 # Exact-string translations for the most common domain & HTTP messages.
 _EXACT_EN: dict[str, str] = {
+    "varigheten må være mellom 1 sekund og 24 timer": (
+        "Duration must be between 1 second and 24 hours."
+    ),
+    "varighet i minutter må være mellom 1 og 1440": (
+        "Duration in minutes must be between 1 and 1440."
+    ),
+    "timer må være et gyldig tall": "Hours must be a valid number.",
+    "timer kan ha høyst to desimaler": "Hours may have at most two decimal places.",
+    "antall timer må være større enn 0 og høyst 24 per registrering": (
+        "Hours must be greater than 0 and at most 24 per entry."
+    ),
+    "varighet må fylles ut (for eksempel 1:20 eller 1,5)": (
+        "Duration is required (for example 1:20 or 1.5)."
+    ),
+    "ugyldig varighet. Bruk TT:MM (for eksempel 1:20) eller desimaltimer (for eksempel 1,5)": (
+        "Invalid duration. Use HH:MM (for example 1:20) or decimal hours (for example 1.5)."
+    ),
+    "minutter i varighet (TT:MM) må være mellom 00 og 59": (
+        "Minutes in duration (HH:MM) must be between 00 and 59."
+    ),
+    "varigheten må være større enn 0 og høyst 24 timer (24:00)": (
+        "Duration must be greater than 0 and at most 24 hours (24:00)."
+    ),
+    "beregnet varighet overstiger 24 timer. Korriger sluttidspunkt eller pause": (
+        "Calculated duration exceeds 24 hours. Adjust the end time or break."
+    ),
+    "oppgi bare en varighetsangivelse: enten hours, duration eller duration_minutes": (
+        "Provide only one duration input: either hours, duration, or duration_minutes."
+    ),
+    "oppgi varighet (duration, duration_minutes eller hours) eller både start- og sluttidspunkt": (
+        "Provide a duration (duration, duration_minutes, or hours) or both start and end times."
+    ),
+    "varigheten må være større enn null": "Duration must be greater than zero.",
+    "oppgi enten entry_ids eller datointervall (date_from/date_to), ikke begge deler": (
+        "Provide either entry_ids or a date range (date_from/date_to), not both."
+    ),
+    "sluttidspunkt må være etter starttidspunkt": "End time must be after start time.",
+    "pause i minutter må være mellom 0 og 1440": "Break in minutes must be between 0 and 1440.",
+    "pausen kan ikke være lengre enn eller lik arbeidstiden": (
+        "The break cannot be longer than or equal to the worked time."
+    ),
+    "idempotency_key må være 1-128 synlige ASCII-tegn uten mellomrom (for eksempel en UUID).": (
+        "idempotency_key must be 1-128 printable ASCII characters without spaces "
+        "(for example a UUID)."
+    ),
+    (
+        "Denne idempotency_key er allerede brukt med et annet innhold. "
+        "Bruk en ny nøkkel for en ny registrering."
+    ): (
+        "This idempotency_key has already been used with different content. "
+        "Use a new key for a new entry."
+    ),
+    "En forespørsel med denne idempotency_key behandles fortsatt. Vent litt og prøv igjen.": (
+        "A request with this idempotency_key is still being processed. Wait a moment and try again."
+    ),
+    "fant ikke tilkoblingen for dette selskapet": "Connection not found for this company.",
+    "fant ikke synkronisert oppgjør for dette selskapet": (
+        "Synced settlement not found for this company."
+    ),
+    "et allerede bokført oppgjør kan ikke ignoreres (reverser bilaget i stedet)": (
+        "An already booked settlement cannot be ignored (reverse the voucher instead)."
+    ),
+    "oppgjøret er allerede bokført": "This settlement has already been booked.",
+    "status må være «active» eller «paused»": "Status must be 'active' or 'paused'.",
+    "Shopify-domenet må være på formen «din-butikk.myshopify.com»": (
+        "The Shopify domain must be in the format 'your-store.myshopify.com'."
+    ),
+    "ugyldig Shopify-butikknavn": "Invalid Shopify store name.",
+    "Stripe API-nøkkel må starte med «rk_live_», «rk_test_», «sk_live_» eller «sk_test_»": (
+        "Stripe API key must start with 'rk_live_', 'rk_test_', 'sk_live_', or 'sk_test_'."
+    ),
+    "Stripe avviste API-nøkkelen (sjekk nøkkel og lesetilgang)": (
+        "Stripe rejected the API key (check the key and read permissions)."
+    ),
+    "Shopify avviste API-tokenet (sjekk domene og lesetilgang)": (
+        "Shopify rejected the API token (check the domain and read scopes)."
+    ),
+    "WooCommerce avviste API-nøklene (sjekk Consumer key/secret)": (
+        "WooCommerce rejected the API keys (check Consumer key and secret)."
+    ),
+    "Vipps MobilePay avviste nøklene (kontroller Client ID, Secret, Subscription Key og MSN)": (
+        "Vipps MobilePay rejected the credentials "
+        "(check Client ID, Secret, Subscription Key, and MSN)."
+    ),
+    "Klarna avviste API-brukernavn eller passord": (
+        "Klarna rejected the API username or password."
+    ),
+    "Zettle avviste Client ID eller API-nøkkel": "Zettle rejected the Client ID or API key.",
+    "SumUp avviste API-nøkkelen": "SumUp rejected the API key.",
+    "Uventet feil ved bokføring. Prøv igjen eller bokfør manuelt.": (
+        "Unexpected error while booking. Try again or book manually."
+    ),
+    "openai-apps-challenge er ikke konfigurert": "openai-apps-challenge is not configured",
+    "Shopify OAuth-hemmelighet er ikke konfigurert": ("Shopify OAuth secret is not configured."),
+    "Shopify callback mangler shop-parameter": "Shopify callback is missing the shop parameter.",
+    "Shopify callback mangler HMAC-signatur": "Shopify callback is missing the HMAC signature.",
+    "pain.002-filen er for stor": "The pain.002 file is too large.",
+    "tollfilen er for stor": "The customs declaration file is too large.",
+    (
+        "Utbetalingen kom uten transaksjonsdetaljer (gebyrer kan mangle). "
+        "Kjør synkronisering for full gebyrsplitt."
+    ): (
+        "The payout arrived without transaction details (fees may be missing). "
+        "Run a sync for a full fee breakdown."
+    ),
+    (
+        "Delvis refusjon på ordre med flere mva-satser mangler linjefordeling. "
+        "Kontroller mva-fordelingen før bokføring."
+    ): (
+        "Partial refund on an order with multiple VAT rates lacks line breakdown. "
+        "Verify the VAT split before booking."
+    ),
+    (
+        "Refusjon uten tilhørende salgsgrunnlag mangler mva-sats. "
+        "Bekreft riktig mva-kode før bokføring."
+    ): (
+        "Refund without a matching sales basis has no VAT rate. "
+        "Confirm the correct VAT code before booking."
+    ),
+    "WooCommerce refusjon (ukjent mva-sats)": "WooCommerce refund (unknown VAT rate)",
+    "ugyldig Merchant Code (kun bokstaver, tall, bindestrek og understrek, maks 64 tegn)": (
+        "Invalid Merchant Code (letters, digits, hyphen, and underscore only, max 64 characters)."
+    ),
+    "ugyldig dato i feltet «event_date»": "Invalid date in field 'event_date'.",
+    "ugyldig valutakode i feltet «currency»": "Invalid currency code in field 'currency'.",
+    "OAuth-forespørselen er ugyldig, utløpt eller allerede brukt": (
+        "The OAuth request is invalid, expired, or already used."
+    ),
+    "OAuth-forespørselen ble ikke funnet": "OAuth request not found.",
+    "innlogget bruker samsvarer ikke med den som startet OAuth-flyten": (
+        "Signed-in user does not match the user who started the OAuth flow."
+    ),
+    "brukerkontoen er ikke aktiv": "User account is not active.",
+    "Leverandøren oppgir ikke mva-fordeling for denne linjen. Bekreft mva-kode før bokføring.": (
+        "The provider does not supply a VAT breakdown for this line. "
+        "Confirm the VAT code before booking."
+    ),
+    (
+        "Leverandøren oppgir ikke mva-fordeling. Velg mva-kode for salget "
+        "(eller sett en standard mva-kode på tilkoblingen) før bokføring."
+    ): (
+        "The provider does not supply a VAT breakdown. Choose a VAT code for sales "
+        "(or set a default VAT code on the connection) before booking."
+    ),
+    (
+        "Linjen har 0 % mva for et mva-registrert selskap. "
+        "Velg riktig mva-kode: 5 (fritatt), 6 (utenfor mva-loven) "
+        "eller 52 (eksport), eller korriger satsen."
+    ): (
+        "This line has 0% VAT for a VAT-registered company. "
+        "Choose the right VAT code: 5 (exempt), 6 (outside VAT Act), "
+        "or 52 (export), or correct the rate."
+    ),
+    (
+        "Linjen har 0 % mva for et mva-registrert selskap. "
+        "Velg mva-kode 5 (fritatt), 6 (utenfor mva-loven) eller 52 (eksport) før bokføring."
+    ): (
+        "This line has 0% VAT for a VAT-registered company. "
+        "Choose VAT code 5 (exempt), 6 (outside VAT Act), or 52 (export) before booking."
+    ),
+    "Oppgjøret inneholder ingen bokførbare beløp (minst to linjer kreves).": (
+        "This settlement contains no bookable amounts (at least two lines are required)."
+    ),
+    "oppgjøret må gjennomgås før det kan bokføres": (
+        "This settlement needs review before it can be booked."
+    ),
+    "tilkoblingen er satt på pause. Aktiver den igjen før du synkroniserer": (
+        "This connection is paused. Re-activate it before syncing."
+    ),
+    "tilkoblingen mangler lagrede tilgangsnøkler. Legg inn nøkler på nytt under Tilkoblinger": (
+        "This connection has no stored access keys. Re-enter credentials under Connections."
+    ),
+    "krypteringsnøkkel for lagring av tredjepartsnøkler er ikke konfigurert i produksjon": (
+        "Encryption key for storing third-party credentials is not configured in production."
+    ),
+    "krypteringsnøkkel for signering av OAuth-tilstand mangler i produksjon": (
+        "Encryption key for signing OAuth state is missing in production."
+    ),
+    "Stripe avviste OAuth-utvekslingen": "Stripe rejected the OAuth token exchange.",
+    "Stripe returnerte ingen access_token": "Stripe did not return an access_token.",
+    "Zettle avviste OAuth-utvekslingen": "Zettle rejected the OAuth token exchange.",
+    "SumUp avviste OAuth-utvekslingen": "SumUp rejected the OAuth token exchange.",
+    "SumUp returnerte ingen access_token": "SumUp did not return an access_token.",
+    "e-posten ligger i søppelpost. Flytt den til Innboks før du bokfører den": (
+        "This email is in Spam. Move it to Inbox before booking it."
+    ),
+    "oppgi enten kategori (type_code) eller kontonummer (account_number)": (
+        "Provide either a category (type_code) or an account number (account_number)."
+    ),
+    "e-posten ligger allerede i søppelpost og slettes automatisk etter 30 dager": (
+        "This email is already in Spam and will be deleted automatically after 30 days."
+    ),
+    "innbetaling på kundefordring må føres via bankkonto eller kontant, ikke kredittkort": (
+        "An accounts receivable payment must be posted via bank account or cash, not credit card."
+    ),
+    (
+        "oppgjør mot kundefordringer (1500) eller leverandørgjeld (2400) føres alltid "
+        "uten mva (kode 0), fordi mva allerede er ført på fakturaen"
+    ): (
+        "Settlement against accounts receivable (1500) or accounts payable (2400) is always "
+        "posted without VAT (code 0), because VAT was already booked on the invoice."
+    ),
+    (
+        "oppgjør mot kundefordringer (1500) eller leverandørgjeld (2400) føres alltid "
+        "uten mva (kode 0)"
+    ): (
+        "Settlement against accounts receivable (1500) or accounts payable (2400) is always "
+        "posted without VAT (code 0)."
+    ),
+    "innboksen har mottatt for mange e-poster den siste timen. "
+    "Prøv igjen senere, slå på midlertidig masseimport, eller last opp bilag direkte": (
+        "The inbox has received too many emails in the last hour. "
+        "Try again later, enable temporary bulk import, or upload documents directly."
+    ),
+    "for mange e-poster med vedlegg fra ukjente avsendere den siste timen. "
+    "Godkjenn avsenderen, slå på midlertidig masseimport, "
+    "eller last opp bilag direkte i Innboks": (
+        "Too many emails with attachments from unknown senders in the last hour. "
+        "Approve the sender, enable temporary bulk import, or upload documents directly in Inbox."
+    ),
+    "for mye ukjente vedlegg den siste timen. "
+    "Godkjenn avsenderen, slå på midlertidig masseimport, "
+    "eller last opp bilag direkte i Innboks": (
+        "Too many unknown attachments in the last hour. "
+        "Approve the sender, enable temporary bulk import, or upload documents directly in Inbox."
+    ),
+    "tilkoblingsnøkler kan bare inneholde vanlige ASCII-tegn uten linjeskift": (
+        "Connection keys may only contain standard ASCII characters without line breaks."
+    ),
+    "Salgsstedsnummer (MSN) må bare bestå av sifre": (
+        "Merchant Serial Number (MSN) must contain digits only."
+    ),
+    "Shopify webhook-domenet stemmer ikke med tilkoblingen": (
+        "The Shopify webhook domain does not match the connection."
+    ),
+    "ugyldig utbetalingsdata i Stripe webhook": "Invalid payout data in Stripe webhook.",
+    "SumUp returnerte ugyldig OAuth-svar": "SumUp returned an invalid OAuth response.",
+    "finner ikke oppgjøret": "Could not find the settlement.",
+    "ZIP-filen inneholder for mange XML-filer til å kunne leses av sikkerhetshensyn": (
+        "The ZIP file contains too many XML files to read safely."
+    ),
+    "regnskapsdumpen tilhører et annet organisasjonsnummer enn dette selskapet": (
+        "The accounting dump belongs to a different organisation number than this company."
+    ),
+    "redirect_uri har ugyldig portnummer": "redirect_uri has an invalid port number.",
+    "masseimport må vare mellom 1 og 72 timer": ("Bulk import must last between 1 and 72 hours."),
+    "denne e-postfakturaen har ingen lagret original .eml-fil": (
+        "This email invoice does not have a stored original .eml file."
+    ),
+    "ugyldig KI-nivå for automatisk analyse. Gyldige valg er free, medium, thinking eller ultra": (
+        "Invalid AI level for automatic analysis. "
+        "Valid choices are free, medium, thinking, or ultra."
+    ),
     "privatperson uten organisasjonsnummer kan ikke registreres i Merverdiavgiftsregisteret": (
         "Private individuals without an organisation number cannot register in "
         "Merverdiavgiftsregisteret."
     ),
     "ugyldig registreringsdato for mva": "Invalid VAT registration date.",
+    "ugyldig standard leveringsmåte for faste fakturaer": (
+        "Invalid default delivery channel for recurring invoices."
+    ),
+    "legg inn selskapets svaradresse (e-post) før du aktiverer faste fakturaer": (
+        "Enter the company's reply-to email address before enabling recurring invoices."
+    ),
+    "legg til minst en bankkonto for selskapet før du aktiverer faste fakturaer": (
+        "Add at least one bank account for the company before enabling recurring invoices."
+    ),
+    "velg minst en timeliste å godkjenne": "Select at least one timesheet to approve.",
+    (
+        "en API-nøkkel kan ikke endre den faste fakturaen mens en godkjenning for automatisk "
+        "utsending eller kjøring venter på /godkjenning/"
+    ): (
+        "An API key cannot modify the recurring invoice while an approval for automatic "
+        "sending or execution is pending on /godkjenning/."
+    ),
+    "for mange token-forespørsler fra denne tilkoblingen. Vent litt og prøv igjen.": (
+        "Too many token requests from this connection. Please wait a moment and try again."
+    ),
+    (
+        "fullfør oppsettet for faste fakturaer før du oppretter en fast faktura. "
+        "Mangler: bankkonto for selskapet"
+    ): (
+        "Complete the recurring invoice setup before creating a recurring invoice. "
+        "Missing: company bank account."
+    ),
+    (
+        "fullfør oppsettet for faste fakturaer før du oppretter en fast faktura. "
+        "Mangler: svaradresse (Svar til)"
+    ): (
+        "Complete the recurring invoice setup before creating a recurring invoice. "
+        "Missing: reply-to email address (Reply-To)."
+    ),
+    (
+        "fullfør oppsettet for faste fakturaer før du oppretter en fast faktura. "
+        "Mangler: bekreftelse av standard leveringsmåte og eventuell blindkopi"
+    ): (
+        "Complete the recurring invoice setup before creating a recurring invoice. "
+        "Missing: confirmation of default delivery channel and optional blind copy."
+    ),
+    (
+        "fullfør oppsettet for faste fakturaer før du oppretter en fast faktura. "
+        "Mangler: bankkonto for selskapet, svaradresse (Svar til)"
+    ): (
+        "Complete the recurring invoice setup before creating a recurring invoice. "
+        "Missing: company bank account, reply-to email address (Reply-To)."
+    ),
+    (
+        "fullfør oppsettet for faste fakturaer før du oppretter en fast faktura. "
+        "Mangler: bankkonto for selskapet, bekreftelse av standard leveringsmåte "
+        "og eventuell blindkopi"
+    ): (
+        "Complete the recurring invoice setup before creating a recurring invoice. "
+        "Missing: company bank account, confirmation of default delivery channel "
+        "and optional blind copy."
+    ),
+    (
+        "fullfør oppsettet for faste fakturaer før du oppretter en fast faktura. "
+        "Mangler: svaradresse (Svar til), bekreftelse av standard leveringsmåte "
+        "og eventuell blindkopi"
+    ): (
+        "Complete the recurring invoice setup before creating a recurring invoice. "
+        "Missing: reply-to email address (Reply-To), confirmation of default "
+        "delivery channel and optional blind copy."
+    ),
+    (
+        "fullfør oppsettet for faste fakturaer før du oppretter en fast faktura. "
+        "Mangler: bankkonto for selskapet, svaradresse (Svar til), bekreftelse av "
+        "standard leveringsmåte og eventuell blindkopi"
+    ): (
+        "Complete the recurring invoice setup before creating a recurring invoice. "
+        "Missing: company bank account, reply-to email address (Reply-To), "
+        "confirmation of default delivery channel and optional blind copy."
+    ),
     "velg gyldig terminlengde: toMaaneder, maaned eller aar": (
         "Choose a valid VAT period length: toMaaneder, maaned, or aar."
     ),
@@ -53,6 +383,49 @@ _EXACT_EN: dict[str, str] = {
     ),
     "finner ikke det tilbakegående avgiftsoppgjøret": (
         "Retroactive input VAT deduction voucher not found."
+    ),
+    "fra-linje og til-linje må være to ulike banklinjer på ulike bankkontoer": (
+        "The source line and destination line must be two different bank lines on "
+        "different accounts."
+    ),
+    "en av banklinjene i overføringen er allerede avstemt": (
+        "One of the bank lines in the transfer is already reconciled."
+    ),
+    "fra-linjen må være en utbetaling (penger ut av kontoen)": (
+        "The source line must be an outgoing movement (money leaving the account)."
+    ),
+    "til-linjen må være en innbetaling (penger inn på kontoen)": (
+        "The destination line must be an incoming movement (money entering the account)."
+    ),
+    "intern overføring krever to ulike bankkontoer i selskapet": (
+        "An internal transfer requires two different bank accounts belonging to the company."
+    ),
+    "banklinjene har ulike valutaer og kan ikke kobles som direkte intern overføring": (
+        "The bank lines have different currencies and cannot be paired as a direct "
+        "internal transfer."
+    ),
+    "beløpene på fra-linjen og til-linjen må være helt like på øret": (
+        "The amounts on the outgoing and incoming lines must match to the exact øre."
+    ),
+    "finner ikke begge bankkontoene på selskapet": (
+        "Could not find both bank accounts on this company."
+    ),
+    "velg minst ett par med overføringer som skal avstemmes": (
+        "Select at least one transfer pair to reconcile."
+    ),
+    "samme banklinje kan ikke være med mer enn en gang i listen over overføringer": (
+        "The same bank line cannot appear more than once in the transfer list."
+    ),
+    "en av banklinjene ble ikke gjenkjent som bankgebyr eller rente. "
+    "Før den som vanlig bilag i stedet": (
+        "One of the selected lines was not recognized as a bank fee or bank interest. "
+        "Post it as a regular voucher instead."
+    ),
+    "en av banklinjene er allerede avstemt": (
+        "One of the selected bank lines is already reconciled."
+    ),
+    "finner ikke en eller flere av banklinjene": (
+        "One or more of the selected bank lines could not be found."
     ),
     "ikke innlogget": "Not signed in.",
     "innlogging med ID-porten er ikke satt opp for dette formålet": (
@@ -94,6 +467,11 @@ _EXACT_EN: dict[str, str] = {
         "Direct PSD2 bank access for agent keys must be managed in Myntos, not from the "
         "employee or timesheets portal."
     ),
+    "direkte lesetilgang til e-post i Innboks for agentnøkler må administreres i Myntos, "
+    "ikke fra ansatt- eller timelisteportalen.": (
+        "Direct Inbox email read access for agent keys must be managed in Myntos, not from the "
+        "employee or timesheets portal."
+    ),
     "sikkerhets- og varselinnstillinger må endres i Myntos, "
     "ikke fra ansatt- eller timelisteportalen.": (
         "Security and warning preferences must be changed in Myntos, not from the employee "
@@ -102,9 +480,9 @@ _EXACT_EN: dict[str, str] = {
     "ukjent innloggingsmetode": "Unknown sign-in method.",
     "denne installasjonen sender ikke e-post": "This deployment does not send email.",
     "finner ikke selskapet": "Company not found.",
-    "velg minst en fil å laste opp til Mottatt": "Choose at least one file to upload to Mottatt.",
-    "du kan laste opp høyst 10 filer samtidig til Mottatt": (
-        "You can upload at most 10 files at once to Mottatt."
+    "velg minst en fil å laste opp til Innboks": "Choose at least one file to upload to Inbox.",
+    "du kan laste opp høyst 10 filer samtidig til Innboks": (
+        "You can upload at most 10 files at once to Inbox."
     ),
     "velg minst ett vedlegg for å føre bilag med vedlegg": (
         "Choose at least one attachment to post a voucher with receipts."
@@ -137,15 +515,29 @@ _EXACT_EN: dict[str, str] = {
     "Ugyldig påminnelsessteg for ubetalte fakturaer.": (
         "Invalid unpaid invoice reminder stage selected."
     ),
+    "For mange enhetsregistreringer for push-varsler. Vent litt og prøv igjen.": (
+        "Too many push device registration requests. Please wait a moment and try again."
+    ),
     "finner ikke økten": "Session not found.",
     "fremtidig banktilgang kan bare gis når du godkjenner en PSD2-forespørsel om bankdata": (
         "Ongoing bank access can only be granted when approving a PSD2 bank data request."
     ),
+    "fremtidig e-postlesing kan bare gis når du godkjenner en forespørsel om å lese "
+    "e-post i Innboks": (
+        "Ongoing Inbox email read access can only be granted when approving a request to read "
+        "emails in Inbox."
+    ),
     "bare den som laget nøkkelen kan gi direkte PSD2-banktilgang": (
         "Only the person who created the API key can enable direct PSD2 bank access."
     ),
+    "bare den som laget nøkkelen kan gi direkte lesetilgang til e-post i Innboks": (
+        "Only the person who created the API key can enable direct Inbox email reading."
+    ),
     "nøkkelen er stoppet eller utløpt, så direkte banktilgang kan ikke slås på": (
         "This API key is stopped or expired, so direct bank access cannot be turned on."
+    ),
+    "nøkkelen er stoppet eller utløpt, så direkte e-postlesing kan ikke slås på": (
+        "This API key is stopped or expired, so direct Inbox email reading cannot be turned on."
     ),
     "kontoen logger allerede inn med BankID": "This account already signs in with BankID.",
     "Noe gikk galt hos oss.": "Something went wrong on our end.",
@@ -171,6 +563,29 @@ _EXACT_EN: dict[str, str] = {
         "No feedback item was found with that reference. It may have been withdrawn, or "
         "deleted after it was closed."
     ),
+    "Skjermbildet er tomt. Velg eller lim inn et bilde først.": (
+        "The screenshot is empty. Choose or paste an image first."
+    ),
+    "Skjermbildet kan være høyst 5 MB.": "The screenshot can be at most 5 MB.",
+    "Skjermbildet må være i PNG-, JPEG- eller WebP-format.": (
+        "The screenshot must be in PNG, JPEG, or WebP format."
+    ),
+    "Skjermbildet kunne ikke behandles i tide. Prøv et mindre bilde.": (
+        "The screenshot could not be processed in time. Try a smaller image."
+    ),
+    "Kunne ikke lese bildet. Bruk en gyldig PNG-, JPEG- eller WebP-fil.": (
+        "Could not read the image. Use a valid PNG, JPEG, or WebP file."
+    ),
+    "Skjermbildet kunne ikke behandles. Prøv et annet bilde.": (
+        "Could not process the screenshot. Try another image."
+    ),
+    "Skjermbilde kan bare legges til mens tilbakemeldingen fortsatt er ny.": (
+        "A screenshot can only be attached while the feedback item is still new."
+    ),
+    "Tilbakemeldingen har ikke noe vedlagt skjermbilde.": (
+        "This feedback item has no attached screenshot."
+    ),
+    "Finner ikke vedlagt skjermbilde.": "Attached screenshot not found.",
     "fant ikke driftsmeldingen": "Status incident not found.",
     "tittel på driftsmelding må være mellom 1 og 200 tegn": (
         "Incident title must be between 1 and 200 characters."
@@ -217,6 +632,11 @@ _EXACT_EN: dict[str, str] = {
     "det finnes allerede en konto med denne e-postadressen.": (
         "An account with this email address already exists."
     ),
+    "det finnes ingen konto knyttet til denne innloggingen ennå. "
+    "Logg inn med e-post og passord hvis du allerede har en konto.": (
+        "No account is linked to this sign-in yet. "
+        "Sign in with your email and password if you already have an account."
+    ),
     "bare en konto i klasse 1 (eiendeler) eller 2 (gjeld, som en driftskreditt) kan være "
     "en bankkonto": (
         "Only an account in class 1 (assets) or class 2 (liabilities, such as a credit facility) "
@@ -242,6 +662,11 @@ _EXACT_EN: dict[str, str] = {
     "valutakurs må være 1 for leverandørfakturaer i NOK": (
         "Exchange rate must be 1 for supplier invoices in NOK."
     ),
+    "valutakurs kan bare oppgis for utenlandsk valuta": (
+        "Exchange rate can only be specified for foreign currencies."
+    ),
+    "project_id må være et heltall": "project_id must be an integer.",
+    "manglende lesetilgang til selskapet": "Missing read access to the company.",
     "logofilen er tom": "The logo file is empty.",
     "firmalogoen kan være maks 2 MB": "The company logo can be at most 2 MB.",
     "ugyldig størrelse på logo": "Invalid logo dimensions.",
@@ -470,6 +895,21 @@ _EXACT_EN: dict[str, str] = {
         "This company already has 10 active or unposted imports. "
         "Discard or complete an existing import before uploading a new one."
     ),
+    "startår gjelder bare ved import, ikke sammenligning": (
+        "Start year only applies to imports, not comparisons."
+    ),
+    "filen er en Myntos-dump, ikke en Kronel-dump. "
+    "Bruk «Automatisk gjenkjenning» eller velg «Myntos regnskapsdump (ZIP)» "
+    "under Eksportformat i stedet": (
+        'This file is a Myntos dump, not a Kronel dump. Use "Automatic detection" '
+        'or choose "Myntos accounting dump (ZIP)" under Export format instead.'
+    ),
+    "filen er en Kronel-dump, ikke en Myntos-dump. "
+    "Bruk «Automatisk gjenkjenning» eller velg «Kronel regnskapsdump (ZIP)» "
+    "under Eksportformat i stedet": (
+        'This file is a Kronel dump, not a Myntos dump. Use "Automatic detection" '
+        'or choose "Kronel accounting dump (ZIP)" under Export format instead.'
+    ),
     "Betalingen stemmer ikke med kjøpet.": "The payment does not match this purchase.",
     "Kunne ikke lese den lagrede nøkkelen for egen KI-backend. "
     "Legg inn nøkkelen på nytt eller kontakt den som drifter installasjonen.": (
@@ -526,6 +966,15 @@ _EXACT_EN: dict[str, str] = {
     "for mange forespørsler med denne nøkkelen det siste minuttet. Vent litt og prøv igjen.": (
         "Too many requests with this key in the last minute. Wait a moment and try again."
     ),
+    "for mange forespørsler fra denne tilkoblingen. Vent litt og prøv igjen.": (
+        "Too many requests from this connection. Wait a moment and try again."
+    ),
+    "for mange innkommende e-postforespørsler fra denne tilkoblingen": (
+        "Too many incoming email requests from this connection."
+    ),
+    "Ugyldig landkode (forventet to bokstaver, for eksempel NO eller SE).": (
+        "Invalid country code (expected two letters, for example NO or SE)."
+    ),
     "dette kan ikke gjøres med en integrasjonsnøkkel. Den kan bare lage, utstede og "
     "sende fakturaer, og lese hva som skjedde med dem.": (
         "This cannot be done with an integration key. It can only create, issue, and send "
@@ -548,6 +997,9 @@ _EXACT_EN: dict[str, str] = {
     "kontonummeret må være fire siffer, som i NS 4102": (
         "The account number must be four digits, as in NS 4102."
     ),
+    "oppgi et firesifret kontonummer i parameteren nummer, som i NS 4102": (
+        "Provide a four-digit account number in the 'nummer' query parameter, as in NS 4102."
+    ),
     "kontoen må ha et navn": "The account must have a name.",
     "kontoklasse 1 til 8 kan brukes; klasse 9 er til intern bruk og hører ikke "
     "hjemme i hovedboken": (
@@ -565,6 +1017,57 @@ _EXACT_EN: dict[str, str] = {
     "fakturarabatt i kroner kan ikke være negativ": ("Invoice discount amount cannot be negative."),
     "tittel kan ikke være tom": "Title cannot be empty.",
     "en fast faktura må ha minst en linje": "A recurring invoice must have at least one line.",
+    "ugyldig automatiseringsmodus; velg manuell, auto_utkast eller auto_send": (
+        "Invalid automation mode; choose manuell, auto_utkast, or auto_send."
+    ),
+    "ugyldig leveringskanal; velg auto, ehf, epost, ehf_og_epost eller ingen": (
+        "Invalid delivery channel; choose auto, ehf, epost, ehf_og_epost, or ingen."
+    ),
+    "oppgi mottakerens e-postadresse når den faste fakturaen skal sendes på e-post": (
+        "Enter the recipient email address when the recurring invoice is set to send by email."
+    ),
+    "mottakerens e-postadresse er ikke en gyldig e-postadresse": (
+        "The recipient email address is not a valid email address."
+    ),
+    "kunne ikke slå opp kundens EHF-mottak i Peppol akkurat nå": (
+        "Could not check the customer's EHF reception in Peppol right now."
+    ),
+    "Peppol-tilgangspunkt er ikke konfigurert": "Peppol access point is not configured.",
+    "selskapet må aktivere e-faktura (EHF) før automatisk EHF-sending": (
+        "The company must activate e-invoicing (EHF) before automatic EHF delivery."
+    ),
+    "kunden kan ikke motta EHF over Peppol": "The customer cannot receive EHF over Peppol.",
+    "mottakerens e-postadresse mangler på malen": (
+        "The recipient email address is missing on the template."
+    ),
+    "EØS-dokument-e-post er ikke konfigurert på denne installasjonen": (
+        "EEA document email is not configured on this installation."
+    ),
+    "selskapet må aktivere e-faktura (EHF) før automatisk utsending": (
+        "The company must activate e-invoicing (EHF) before automatic delivery."
+    ),
+    "kunden kan ikke motta EHF og malen mangler e-postadresse for automatisk utsending": (
+        "The customer cannot receive EHF and the template has no email address for "
+        "automatic delivery."
+    ),
+    "EØS-dokument-e-post er ikke konfigurert og kunden kan ikke motta EHF": (
+        "EEA document email is not configured and the customer cannot receive EHF."
+    ),
+    (
+        "en API-nøkkel kan ikke aktivere eller endre en fast faktura med automatisk utsending "
+        "uten godkjenning; bruk PUT …/faste-fakturaer/{recurring_id}/automatisering i stedet"
+    ): (
+        "An API key cannot enable or modify a recurring invoice with automatic sending without "
+        "approval; use PUT .../faste-fakturaer/{recurring_id}/automatisering instead."
+    ),
+    (
+        "en API-nøkkel kan ikke endre en kunde som er knyttet til en aktiv fast faktura med "
+        "automatisk utsending eller en ventende godkjenning for utsending; gjør endringen selv "
+        "i Myntos"
+    ): (
+        "An API key cannot modify a customer linked to an active recurring invoice with "
+        "automatic sending or a pending send approval; make this change yourself in Myntos."
+    ),
     "betalingsfrist må være mellom 0 og 365 dager": (
         "Payment terms must be between 0 and 365 days."
     ),
@@ -643,6 +1146,104 @@ _EXACT_EN: dict[str, str] = {
     "oppgi en gyldig utbetalingsdato (ÅÅÅÅ-MM-DD)": "Enter a valid payday (YYYY-MM-DD).",
     "oppgi et gyldig beløp i kroner": "Enter a valid amount in NOK.",
     "sluttdato kan ikke være før startdato": "End date cannot be earlier than start date.",
+    "finner ikke naturalytelsen": "Benefit in kind not found.",
+    "naturalytelsen må ha en beskrivelse": "The benefit in kind must have a description.",
+    "oppgi en gyldig skattepliktig verdi per måned i kroner": (
+        "Enter a valid monthly taxable value in NOK."
+    ),
+    "oppgi en gyldig listepris for firmabil i kroner": (
+        "Enter a valid company-car list price in NOK."
+    ),
+    "listepris for firmabil må være større enn 0 kr": (
+        "Company-car list price must be greater than 0 NOK."
+    ),
+    "ugyldig førstegangsregistreringsår for firmabil": (
+        "Invalid first-registration year for the company car."
+    ),
+    "månedlig skattepliktig EKOM-verdi kan ikke være negativ": (
+        "Monthly taxable EKOM value cannot be negative."
+    ),
+    "månedlig skattepliktig verdi kan ikke være negativ": (
+        "Monthly taxable value cannot be negative."
+    ),
+    (
+        "firmabil krever enten listepris (car_list_price) eller månedlig skattepliktig "
+        "verdi (monthly_taxable_value)"
+    ): (
+        "Company car requires either a list price (car_list_price) or a monthly taxable "
+        "value (monthly_taxable_value)."
+    ),
+    ("firmabil fra 2027 krever valg av drivlinje (elbil, ladbar_hybrid, diesel eller bensin)"): (
+        "Company car from 2027 requires selecting a drivetrain "
+        "(elbil, ladbar_hybrid, diesel, or bensin)."
+    ),
+    (
+        "firmabil fra 2027 krever valg av drivlinje (elbil, ladbar_hybrid, diesel eller bensin) "
+        "eller en manuelt oppgitt månedlig skattepliktig verdi"
+    ): (
+        "Company car from 2027 requires selecting a drivetrain "
+        "(elbil, ladbar_hybrid, diesel, or bensin) or entering a manual monthly taxable value."
+    ),
+    "naturalytelse krever en ikke-negativ månedlig skattepliktig verdi": (
+        "Benefit in kind requires a non-negative monthly taxable value."
+    ),
+    "finner ikke lønnstrekket": "Payroll deduction not found.",
+    "kreditor / mottaker av trekket må oppgis": (
+        "Creditor / recipient of the deduction must be specified."
+    ),
+    "oppgi et gyldig månedlig trekkbeløp i kroner": (
+        "Enter a valid monthly deduction amount in NOK."
+    ),
+    "oppgi en gyldig trekkprosent mellom 0 og 100": (
+        "Enter a valid deduction percentage between 0 and 100."
+    ),
+    "oppgi et gyldig samlet gjeldsbeløp i kroner": "Enter a valid total debt amount in NOK.",
+    "oppgi et gyldig trukket beløp hittil i kroner": (
+        "Enter a valid deducted-so-far amount in NOK."
+    ),
+    (
+        "trekket må ha enten et fast månedsbeløp (monthly_amount) eller en prosentsats "
+        "(percent_of_gross)"
+    ): (
+        "The deduction must have either a fixed monthly amount (monthly_amount) or a "
+        "percentage of gross pay (percent_of_gross)."
+    ),
+    "oppgi enten fast månedsbeløp eller prosentsats av bruttolønn, ikke begge samtidig": (
+        "Enter either a fixed monthly amount or a percentage of gross pay, not both."
+    ),
+    "månedlig trekkbeløp må være større enn 0 kr": (
+        "Monthly deduction amount must be greater than 0 NOK."
+    ),
+    "trekkprosent må være mellom 0 og 100": "Deduction percentage must be between 0 and 100.",
+    "samlet gjeldsbeløp (total_debt_amount) må være over 0": (
+        "Total debt amount (total_debt_amount) must be greater than 0."
+    ),
+    "trukket hittil (deducted_so_far) kan ikke være negativt": (
+        "Deducted so far (deducted_so_far) cannot be negative."
+    ),
+    "finner ikke lønnsarten": "Pay code not found.",
+    "kode for lønnsart må være 1-32 tegn (bokstaver, tall, bindestrek eller understrek)": (
+        "Pay code must be 1-32 characters (letters, digits, hyphen, or underscore)."
+    ),
+    "lønnsarten må ha et navn": "The pay code must have a name.",
+    "regnskapskonto (gl_account) må være en 4-sifret NS 4102-konto (1000-8999)": (
+        "Ledger account (gl_account) must be a 4-digit NS 4102 account (1000-8999)."
+    ),
+    "amelding_beskrivelse kan ikke være tom": "amelding_beskrivelse cannot be empty.",
+    (
+        "en API-nøkkel kan ikke sette bankkontonummer eller KID for trekkreditor. "
+        "Personen må legge inn betalingsdetaljer selv i Myntos."
+    ): (
+        "An API key cannot set a bank account number or KID for a deduction creditor. "
+        "The person must enter payment details themselves in Myntos."
+    ),
+    (
+        "en API-nøkkel kan ikke sette eller endre bankkontonummer eller KID for trekkreditor. "
+        "Personen må gjøre dette selv i Myntos."
+    ): (
+        "An API key cannot set or change a bank account number or KID for a deduction creditor. "
+        "The person must do this themselves in Myntos."
+    ),
     "OTP-sats må være mellom 0 % og 25 % (0.00 til 0.25)": (
         "OTP pension rate must be between 0% and 25% (0.00 to 0.25)."
     ),
@@ -728,10 +1329,10 @@ _EXACT_EN: dict[str, str] = {
     ),
     (
         "innbetalinger som er omført ved datoendring kan ikke reverseres direkte her: "
-        "reverser det opprinnelige betalingsbilaget under Betaling i stedet"
+        "reverser det opprinnelige betalingsbilaget under Bokfør i stedet"
     ): (
         "Payments reallocated during an invoice date change cannot be reversed directly here: "
-        "reverse the original payment voucher under Payments instead."
+        "reverse the original payment voucher under Post instead."
     ),
     "neste fakturanummer må være minst 1": "Next invoice number must be at least 1.",
     "neste fakturanummer er for høyt": "Next invoice number is too high.",
@@ -946,6 +1547,114 @@ _EXACT_EN: dict[str, str] = {
     "Støttede land for ZTL-selskapstyper er NO, SE og DK.": (
         "Supported countries for ZTL company types are NO, SE, and DK."
     ),
+    # Securities, broker accounts (1960), and foreign bank accounts
+    "OCR/KID-avtale støttes bare for norske bankkontoer": (
+        "OCR/KID agreements are only supported for Norwegian bank accounts."
+    ),
+    "en aksjemegler- eller annen innskuddskonto kan ikke være hovedkonto for faktura": (
+        "A brokerage or other deposit account cannot be the primary invoice payment account."
+    ),
+    "en aksjemegler- eller annen innskuddskonto kan ikke brukes som mottakerkonto på faktura": (
+        "A brokerage or other deposit account cannot be used as the recipient account "
+        "on an invoice."
+    ),
+    "en utenlandsk bankkonto må ha gyldig IBAN for å kunne være hovedkonto for faktura": (
+        "A foreign bank account must have a valid IBAN to be set as the primary invoice account."
+    ),
+    "utenlandsk bankkonto må ha et IBAN eller kontonummer": (
+        "A foreign bank account must include an IBAN or account number."
+    ),
+    (
+        "kontonummeret for utenlandsk bankkonto må være et gyldig IBAN eller et "
+        "kontonummer på minst 3 tegn"
+    ): (
+        "Foreign bank account number must be a valid IBAN or an account number of at "
+        "least 3 characters."
+    ),
+    (
+        "oppgi enten et kontonummer/depotnummer eller et navn på kontoen "
+        "(for eksempel «Nordnet Aksje- og fondskonto»)"
+    ): (
+        "Enter either an account/depot number or an account name "
+        "(for example, 'Nordnet Investment Account')."
+    ),
+    (
+        "kontonummer/referanse kan bare inneholde bokstaver, sifre, punktum, bindestrek, "
+        "skråstrek og mellomrom (maks 64 tegn)"
+    ): (
+        "Account number/reference may only contain letters, digits, dots, hyphens, slashes, "
+        "and spaces (max 64 characters)."
+    ),
+    (
+        "alle standard underkontoer under 1960 (1960-1989) er i bruk. Opprett en ny "
+        "balansekonto i kontoplanen og oppgi kontonummeret manuelt"
+    ): (
+        "All default sub-accounts under 1960 (1960-1989) are in use. Create a new balance-sheet "
+        "account in the chart of accounts and specify its number manually."
+    ),
+    "remittering (pain.001) krever en norsk bankkonto som avsenderkonto": (
+        "ISO 20022 payment batches (pain.001) require a Norwegian bank account "
+        "as the debtor account."
+    ),
+    "egen bank- eller meglerkonto kan bare oppgis når betalingsmåte er bank": (
+        "A specific bank or brokerage account can only be provided when the payment method is bank."
+    ),
+    "verdipapir- og meglerkontobilag reverseres under Verdipapirer og formue, med en begrunnelse": (
+        "Securities and brokerage account vouchers must be reversed under Securities & wealth "
+        "with a written explanation."
+    ),
+    (
+        "verdipapiret har bokførte bilag i hovedboken og kan ikke slettes "
+        "(bokføringsloven § 13). Reverser hendelsene i stedet hvis noe ble ført feil"
+    ): (
+        "This security has posted vouchers in the general ledger and cannot be deleted "
+        "(Bookkeeping Act § 13). Reverse the transactions instead if an entry was booked in error."
+    ),
+    "finner ikke verdipapirhendelsen": "Security transaction not found.",
+    "finner ikke kontooverføringen i verdipapirjournalen": (
+        "Account transfer not found in the securities journal."
+    ),
+    "hendelsen er allerede reversert eller har ikke noe bilag": (
+        "This transaction has already been reversed or has no linked voucher."
+    ),
+    "overføringen er allerede reversert": "This transfer has already been reversed.",
+    "kan ikke reversere kjøpet før salg som bruker disse andelene er reversert": (
+        "Cannot reverse this purchase until later sales using these shares have been reversed."
+    ),
+    "kan ikke reversere verdiendringen fordi bokført verdi da blir negativ": (
+        "Cannot reverse this valuation adjustment because the resulting book value "
+        "would be negative."
+    ),
+    "ny bokført verdi er lik nåværende bokført verdi: ingen verdiendring å bokføre": (
+        "New book value equals current book value; there is no valuation change to post."
+    ),
+    (
+        "finansielle anleggsmidler (13xx) kan ikke oppskrives over historisk kostpris "
+        "(regnskapsloven § 5-3). Bruk 1810 for markedsbaserte aksjer vurdert til virkelig verdi"
+    ): (
+        "Non-current financial assets (13xx) cannot be written up above historical cost "
+        "(Accounting Act § 5-3). Use account 1810 for market-based current securities valued "
+        "at fair value."
+    ),
+    "kildeskatt må være lavere enn brutto utbytte": (
+        "Withholding tax must be less than the gross dividend."
+    ),
+    "fra-konto og til-konto må være to ulike kontoer": (
+        "Source account and destination account must be two different accounts."
+    ),
+    "beregningsmetode må være «fifo» eller «snitt»": (
+        "Cost basis method must be 'fifo' or 'snitt' (average)."
+    ),
+    "bokført verdi (kostpris + verdiendring) kan ikke være negativ": (
+        "Book value (acquisition cost + valuation adjustment) cannot be negative."
+    ),
+    (
+        "salget har både 0,00 kr i netto salgssum og 0,00 kr i bokført verdi og "
+        "gir ingen regnskapsføring"
+    ): (
+        "The sale has both NOK 0.00 net proceeds and NOK 0.00 book value and produces "
+        "no ledger entry."
+    ),
     "Støttede land for ZTL er NO, SE og DK.": "Supported countries for ZTL are NO, SE, and DK.",
     (
         "Kun norske bankkontoer med gyldig 11-sifret kontonummer kan registreres "
@@ -1133,6 +1842,9 @@ _EXACT_EN: dict[str, str] = {
     "Kontoen ble synkronisert nylig og er allerede oppdatert.": (
         "This account was synced recently and is already up to date."
     ),
+    "Kontoen dekkes allerede av et nyere aktivt banksamtykke.": (
+        "This account is already covered by a newer active bank consent."
+    ),
     "filen er en PDF, ikke en CSV-fil. Last ned CSV eller camt.053 (XML) fra nettbanken": (
         "The file is a PDF, not a CSV file. Download CSV or camt.053 (XML) from online banking."
     ),
@@ -1315,6 +2027,9 @@ _EXACT_EN: dict[str, str] = {
     ),
     "kalenderlenken er ugyldig eller deaktivert": "The calendar link is invalid or disabled.",
     "finner ikke dokumentet": "Document not found.",
+    "dokumentet er allerede fjernet fra bilaget": (
+        "This document has already been removed from the voucher."
+    ),
     "ugyldig sha256-verdi (forventet 64 heksadesimale tegn)": (
         "Invalid sha256 value (expected 64 hexadecimal characters)."
     ),
@@ -1410,6 +2125,9 @@ _EXACT_EN: dict[str, str] = {
     "svaradressen er ikke en gyldig e-postadresse": (
         "The reply-to address is not a valid email address."
     ),
+    "blindkopi-adressen er ikke en gyldig e-postadresse": (
+        "The blind copy (BCC) address is not a valid email address."
+    ),
     (
         "bekreft e-postadressen din først (lenken i e-posten fra Myntos) før du registrerer "
         "en passnøkkel"
@@ -1473,6 +2191,9 @@ _EXACT_EN: dict[str, str] = {
     (
         "Myntos støtter bare offentlige OAuth 2.1 + PKCE-klienter (token_endpoint_auth_method=none)"
     ): ("Myntos only supports public OAuth 2.1 + PKCE clients (token_endpoint_auth_method=none)."),
+    "bare offentlige OAuth 2.1 + PKCE-klienter støttes (token_endpoint_auth_method=none)": (
+        "Only public OAuth 2.1 + PKCE clients are supported (token_endpoint_auth_method=none)."
+    ),
     "forespørselen må være et gyldig JSON-objekt": "The request must be a valid JSON object.",
     "ugyldig UTF-8 i token-forespørselen": "Invalid UTF-8 in the token request.",
     "token-forespørselen må sendes som form-urlencoded eller JSON": (
@@ -1481,6 +2202,9 @@ _EXACT_EN: dict[str, str] = {
     "ugyldige parametere i token-forespørselen": "Invalid parameters in the token request.",
     "ugyldig resource-parameter: peker ikke mot denne Myntos MCP-serveren": (
         "Invalid resource parameter: does not match this Myntos MCP server."
+    ),
+    "ugyldig resource-parameter: peker ikke mot denne MCP-serveren": (
+        "Invalid resource parameter: does not match this MCP server."
     ),
     ("for mange OAuth-klientregistreringer fra denne tilkoblingen. Vent litt og prøv igjen."): (
         "Too many OAuth client registrations from this connection. Please wait and try again."
@@ -2263,13 +2987,497 @@ _EXACT_EN: dict[str, str] = {
     "Uventet svar fra NAV ved statussjekk (sykdom i familien).": (
         "Unexpected response from NAV when checking family illness status."
     ),
+    # Aksjonærregisteroppgaven (RF-1086) findings & domain validation errors
+    "En utenlandsk aksjonær uten UTL-ID må ha navn og landkode.": (
+        "A foreign shareholder without a UTL ID must have both a name and a country code."
+    ),
+    "Selskapet har ingen aksjeklasse registrert ennå. Legg til aksjeklassen "
+    "(vanligvis 01 Ordinære aksjer) eller hent fra fjorårets oppgave.": (
+        "No share class is registered yet. Add the share class (usually 01 Ordinary shares) "
+        "or import last year's return."
+    ),
+    "Selskapet har ingen aksjeklasse registrert ennå.": ("No share class is registered yet."),
+    "Ingen kontakt-e-post er satt. Oppgi en e-postadresse før innsending slik "
+    "at Skatteetaten kan sende kvittering og eventuelle tilbakemeldinger.": (
+        "No contact email address is set. Enter an email address before submitting so "
+        "Skatteetaten can send receipts and any follow-up messages."
+    ),
+    "Ved likvidasjon av selskapet må utgående aksjekapital og aksjer være 0.": (
+        "When the company is liquidated, closing share capital and share count must be 0."
+    ),
+    "aksjeklassekode må være en gyldig kode fra Skatteetatens liste (01 til 13)": (
+        "Share class code must be a valid code from Skatteetaten's list (01 to 13)."
+    ),
+    "landkode må være to store bokstaver (for eksempel NO, SE, US)": (
+        "Country code must be two uppercase letters (for example NO, SE, US)."
+    ),
+    "ISIN kan bare inneholde bokstaver og siffer (maks 35 tegn)": (
+        "ISIN may only contain letters and digits (maximum 35 characters)."
+    ),
+    "ISIN ved fusjon/fisjon må ha formatet NO etterfulgt av 10 siffer "
+    "(for eksempel NO0010000001)": (
+        "ISIN for mergers/demergers must follow the format NO followed by 10 digits "
+        "(for example NO0010000001)."
+    ),
+    "klokkeslett må ha formatet TT:MM:SS (for eksempel 12:00:00)": (
+        "Event time must use the format HH:MM:SS (for example 12:00:00)."
+    ),
+    "fødselsnummer eller D-nummer må være 11 siffer": (
+        "Norwegian national ID (fødselsnummer) or D-number must be 11 digits."
+    ),
+    "fødselsnummeret har feil kontrollsiffer": (
+        "The national ID (fødselsnummer) has an invalid check digit."
+    ),
+    "utenlandsk aksjonær-ID må ha formen UTL etterfulgt av 9 siffer": (
+        "Foreign shareholder ID must be formatted as UTL followed by 9 digits."
+    ),
+    "inngående aksjer, pålydende og aksjekapital kan ikke være negative": (
+        "Opening shares, par value, and share capital cannot be negative."
+    ),
+    "navnet på aksjeklassen kan ikke være tomt": "The share class name cannot be empty.",
+    "inngående antall aksjer kan ikke være negativt": (
+        "Opening number of shares cannot be negative."
+    ),
+    "pålydende kan ikke være negativt": "Par value cannot be negative.",
+    "inngående aksjekapital kan ikke være negativ": "Opening share capital cannot be negative.",
+    "inngående overkurs kan ikke være negativ": "Opening share premium cannot be negative.",
+    "aksjeklassen har registrerte hendelser og kan ikke slettes før disse er fjernet": (
+        "This share class has recorded events and cannot be deleted until those events are removed."
+    ),
+    "aksjonærtype må være «person», «selskap» eller «utenlandsk»": (
+        'Shareholder type must be "person", "selskap", or "utenlandsk".'
+    ),
+    "navn på aksjonæren må fylles ut": "Enter the shareholder's name.",
+    "aksjonæren er knyttet til hendelser og kan ikke slettes før hendelsene er fjernet": (
+        "This shareholder is linked to recorded events and cannot be deleted until those events "
+        "are removed."
+    ),
+    "ukjent hendelsestype for aksjeeierboken": (
+        "Unknown corporate event type for the share register."
+    ),
+    "rolle på hendelseslinje må være mottaker eller avgiver": (
+        "Event line role must be buyer/recipient or seller/transferor."
+    ),
+    "antall aksjer på en linje kan ikke være negativt": (
+        "The number of shares on an event line cannot be negative."
+    ),
+    "kildeskatt-prosent må være mellom 0 og 100": (
+        "Withholding tax percentage must be between 0 and 100."
+    ),
+    "Selskapet har flere aksjeklasser. Oppgi hvilken aksjeklasse som skal sendes inn.": (
+        "This company has multiple share classes. Select which share class to submit."
+    ),
+    "Oppgi en kontakt-e-post før innsending av aksjonærregisteroppgaven.": (
+        "Enter a contact email address before submitting the shareholder register return."
+    ),
+    "Selskapet har ikke en godkjent Altinn-systembruker for aksjonærregisteroppgaven "
+    "ennå. Opprett og godkjenn systembrukeren under Innstillinger for selskapet.": (
+        "This company does not yet have an approved Altinn system user for the shareholder "
+        "register return. Create and approve the system user under Company settings."
+    ),
+    "En opplastet fil er for stor (maks 25 MB).": (
+        "One of the uploaded files is too large (maximum 25 MB)."
+    ),
+    "Fant ingen gyldige RF-1086- eller RF-1086-U-skjemaer i de opplastede filene.": (
+        "No valid RF-1086 or RF-1086-U forms were found in the uploaded files."
+    ),
+    # --- Skatteetaten Skattekort & A-melding + Payroll validation ---
+    "Skatteetaten Skattekort API er ikke konfigurert på denne installasjonen.": (
+        "The Skatteetaten Tax Card (Skattekort) API is not configured in this deployment."
+    ),
+    "Skatteetaten Skattekort API er ikke konfigurert i denne installasjonen. "
+    "Registrer skattekort manuelt på den ansatte.": (
+        "The Skatteetaten Tax Card (Skattekort) API is not configured in this deployment. "
+        "Register the tax card manually on the employee."
+    ),
+    "Skatteetaten avviste forespørselen om skattekort (mangler gyldig tilgang). "
+    "Kontroller at selskapets Altinn-systembruker har tilgang til "
+    "«Skattekort til arbeidsgiver» (tilgangspakke Lønn).": (
+        "Skatteetaten refused the tax card request (missing valid access). "
+        "Verify that the company's Altinn system user has access to "
+        '"Skattekort til arbeidsgiver" (access package Lønn).'
+    ),
+    "Skatteetaten avviste skattekortbestillingen fordi opplysningene ikke validerte.": (
+        "Skatteetaten rejected the tax card order because the request data failed validation."
+    ),
+    "Skatteetaten klarte ikke å tolke skattekortbestillingen.": (
+        "Skatteetaten could not parse the tax card order."
+    ),
+    "Ugyldig bestillingsreferanse ved henting av skattekort fra Skatteetaten.": (
+        "Invalid order reference when fetching tax cards from Skatteetaten."
+    ),
+    "Skatteetaten krevde arbeidsgiver i skattekortbestillingen.": (
+        "Skatteetaten required an employer entry in the tax card order."
+    ),
+    "Ugyldig organisasjonsnummer for skattekortbestilling.": (
+        "Invalid organisation number for the tax card order."
+    ),
+    "Ingen gyldige 11-sifrede fødselsnumre å bestille skattekort for.": (
+        "No valid 11-digit national ID numbers to order tax cards for."
+    ),
+    "Skatteetaten har ikke åpnet skattekort for valgt inntektsår ennå, "
+    "eller inntektsåret er ugyldig.": (
+        "Skatteetaten has not opened tax cards for the selected income year yet, "
+        "or the income year is invalid."
+    ),
+    "Skatteetaten avviste forespørselen om skattekort.": (
+        "Skatteetaten rejected the tax card request."
+    ),
+    "Skatteetaten bruker litt tid på å klargjøre skattekortene. Prøv igjen om et øyeblikk.": (
+        "Skatteetaten needs a moment to prepare the tax cards. Please try again shortly."
+    ),
+    "Klarte ikke å nå Skatteetatens tjeneste for skattekort.": (
+        "Could not reach Skatteetaten's tax card service."
+    ),
+    "Klarte ikke å hente bestilte skattekort fra Skatteetaten.": (
+        "Could not fetch ordered tax cards from Skatteetaten."
+    ),
+    "Uventet svar fra Skatteetaten ved bestilling av skattekort.": (
+        "Unexpected response from Skatteetaten when ordering tax cards."
+    ),
+    "Uventet svar fra Skatteetaten ved henting av skattekort.": (
+        "Unexpected response from Skatteetaten when fetching tax cards."
+    ),
+    "Skatteetaten returnerte ingen bestillingsreferanse for skattekortbestillingen.": (
+        "Skatteetaten returned no order reference for the tax card order."
+    ),
+    "Klarte ikke å hente tilgangstoken fra Maskinporten for skattekort.": (
+        "Could not obtain a Maskinporten access token for tax cards."
+    ),
+    "ingen aktive ansatte å hente skattekort for": ("No active employees to fetch tax cards for."),
+    "ugyldig inntektsår for skattekort": "Invalid income year for tax card.",
+    "ugyldig skattekorttype. Velg tabellkort, prosentkort, frikort, kildeskatt eller mangler.": (
+        "Invalid tax card type. Choose tabellkort, prosentkort, frikort, kildeskatt, or mangler."
+    ),
+    "prosentsats for biinntekt må være mellom 0 og 100": (
+        "Secondary income tax percentage must be between 0 and 100."
+    ),
+    "prosentsats må være mellom 0 og 100": "Tax percentage must be between 0 and 100.",
+    "frikortbeløp må være 0 eller større": (
+        "Tax exemption card (frikort) limit must be 0 or higher."
+    ),
+    "brukt frikortbeløp kan ikke være negativt": (
+        "Used tax exemption card (frikort) amount cannot be negative."
+    ),
+    # --- Skatteetaten A-melding / A03 / A07 client & service ---
+    "Skatteetaten A-melding API er ikke konfigurert på denne installasjonen.": (
+        "The Skatteetaten A-melding API is not configured in this deployment."
+    ),
+    "Skatteetaten A-melding API er ikke konfigurert i denne installasjonen": (
+        "The Skatteetaten A-melding API is not configured in this deployment."
+    ),
+    "Skatteetaten A-melding API er ikke konfigurert i denne installasjonen. "
+    "Du kan laste ned A02 XML og levere manuelt i Altinn.": (
+        "The Skatteetaten A-melding API is not configured in this deployment. "
+        "You can download the A02 XML and submit it manually in Altinn."
+    ),
+    "Skatteetaten A-melding API er ikke konfigurert i denne installasjonen. "
+    "Du kan fortsatt laste opp en A07-fil (JSON eller XML) fra Altinn.": (
+        "The Skatteetaten A-melding API is not configured in this deployment. "
+        "You can still upload an A07 file (JSON or XML) from Altinn."
+    ),
+    "Klarte ikke å nå Skatteetatens tjeneste for a-melding.": (
+        "Could not reach Skatteetaten's A-melding service."
+    ),
+    "Uventet svar fra Skatteetaten ved innsending av a-melding.": (
+        "Unexpected response from Skatteetaten when submitting the A-melding."
+    ),
+    "Uventet svarformat fra Skatteetaten ved innsending av a-melding.": (
+        "Unexpected response format from Skatteetaten when submitting the A-melding."
+    ),
+    "Skatteetaten returnerte ingen forsendelsesId etter innsending av a-melding.": (
+        "Skatteetaten returned no submission ID after submitting the A-melding."
+    ),
+    "Klarte ikke å hente tilbakemelding (A03) fra Skatteetaten.": (
+        "Could not fetch A03 feedback from Skatteetaten."
+    ),
+    "Uventet svar fra Skatteetaten ved henting av A03-tilbakemelding.": (
+        "Unexpected response from Skatteetaten when fetching A03 feedback."
+    ),
+    "Uventet svarformat for A03-tilbakemelding.": "Unexpected response format for A03 feedback.",
+    "Uventet svar fra Skatteetaten ved bestilling av avstemmingsrapport (A07).": (
+        "Unexpected response from Skatteetaten when ordering the A07 reconciliation report."
+    ),
+    "Uventet svarformat ved bestilling av avstemmingsrapport (A07).": (
+        "Unexpected response format when ordering the A07 reconciliation report."
+    ),
+    "Skatteetaten returnerte mangelfull bestillingsstatus for avstemmingsrapport (A07).": (
+        "Skatteetaten returned an incomplete order status for the A07 reconciliation report."
+    ),
+    "For mange samtidige bestillinger av avstemmingsrapport (A07) hos Skatteetaten. "
+    "Vent et øyeblikk og prøv igjen.": (
+        "Too many concurrent A07 reconciliation report orders at Skatteetaten. "
+        "Please wait a moment and try again."
+    ),
+    "Avstemmingsrapporten (A07) er fortsatt under utarbeidelse hos Skatteetaten. "
+    "Prøv igjen om et øyeblikk.": (
+        "The A07 reconciliation report is still being prepared by Skatteetaten. "
+        "Please try again shortly."
+    ),
+    "Skatteetaten klarte ikke å generere avstemmingsrapport (A07) for valgt periode.": (
+        "Skatteetaten could not generate the A07 reconciliation report for the selected period."
+    ),
+    "Klarte ikke å hente avstemmingsrapport (A07) fra Skatteetaten.": (
+        "Could not fetch the A07 reconciliation report from Skatteetaten."
+    ),
+    "Uventet svar fra Skatteetaten ved henting av avstemmingsrapport (A07).": (
+        "Unexpected response from Skatteetaten when fetching the A07 reconciliation report."
+    ),
+    "Uventet svarformat for avstemmingsrapport (A07).": (
+        "Unexpected response format for the A07 reconciliation report."
+    ),
+    "Klarte ikke å hente tilgangstoken fra Maskinporten for A03-tilbakemelding.": (
+        "Could not obtain a Maskinporten access token for A03 feedback."
+    ),
+    "Klarte ikke å hente tilgangstoken fra Maskinporten for A07-avstemming.": (
+        "Could not obtain a Maskinporten access token for A07 reconciliation."
+    ),
+    "Klarte ikke å hente tilgangstoken fra Maskinporten for A07-import.": (
+        "Could not obtain a Maskinporten access token for A07 import."
+    ),
+    "finner ikke a-meldingen": "A-melding submission not found.",
+    # --- Payroll (lønn) form & domain validations ---
+    "oppgi en gyldig fødselsdato (ÅÅÅÅ-MM-DD)": "Enter a valid birth date (YYYY-MM-DD).",
+    "oppgi en gyldig fra-dato (ÅÅÅÅ-MM-DD)": "Enter a valid start date (YYYY-MM-DD).",
+    "oppgi en gyldig til-dato (ÅÅÅÅ-MM-DD)": "Enter a valid end date (YYYY-MM-DD).",
+    "oppgi en gyldig bokføringsdato (ÅÅÅÅ-MM-DD)": "Enter a valid posting date (YYYY-MM-DD).",
+    "oppgi en gyldig innsendingsdato (ÅÅÅÅ-MM-DD)": "Enter a valid filing date (YYYY-MM-DD).",
+    "oppgi et gyldig antall timer": "Enter a valid number of hours.",
+    "oppgi en gyldig timesats i kroner": "Enter a valid hourly rate in NOK.",
+    "oppgi et gyldig inntektsår mellom 2020 og 2100": (
+        "Enter a valid income year between 2020 and 2100."
+    ),
+    "oppgi en gyldig måned mellom 1 og 12": "Enter a valid month between 1 and 12.",
+    "standard utbetalingsdag må være mellom 1 og 31": (
+        "Default payday must be between day 1 and day 31."
+    ),
+    "oppgi en gyldig feriepengesats (f.eks. 0.1200 for 12 %)": (
+        "Enter a valid holiday pay rate (e.g. 0.1200 for 12%)."
+    ),
+    "oppgi et gyldig frikortbeløp i kroner (0 eller høyere)": (
+        "Enter a valid tax exemption card (frikort) amount in NOK (0 or higher)."
+    ),
+    "oppgi en gyldig arbeidsgiveravgiftssats (f.eks. 0.1410)": (
+        "Enter a valid employer NIC (AGA) rate (e.g. 0.1410)."
+    ),
+    "en API-nøkkel kan ikke sette bankkontonummer for ansatte. "
+    "Personen må legge inn kontonummer selv i Myntos.": (
+        "An API key cannot set employee bank account numbers. "
+        "The user must enter the bank account directly in Myntos."
+    ),
+    "en API-nøkkel kan ikke sette eller endre bankkontonummer for ansatte. "
+    "Personen må gjøre dette selv i Myntos.": (
+        "An API key cannot set or change employee bank account numbers. "
+        "The user must do this directly in Myntos."
+    ),
+    "finner ikke den ansatte": "Employee not found.",
+    "den ansatte må ha et navn": "The employee must have a name.",
+    "det finnes allerede en ansatt med dette fødselsnummeret i selskapet": (
+        "An employee with this national ID number already exists in this company."
+    ),
+    "månedslønn kan ikke være negativ": "Monthly salary cannot be negative.",
+    "stillingsprosent må være mellom 0 og 100": "FTE percentage must be between 0 and 100.",
+    "antall timer per uke for 100 % stilling må være over 0": (
+        "Hours per week for a 100% position must be greater than 0."
+    ),
+    "finner ikke arbeidsforholdet": "Employment record not found.",
+    "arbeidsforhold-ID kan bare inneholde bokstaver (A-Z), tall og tegnene _, . eller -": (
+        "Employment ID may only contain letters (A-Z), digits, and _, . or -."
+    ),
+    "brukeren må være medlem av selskapet før den kan kobles til en ansatt": (
+        "The user must be a member of the company before being linked to an employee."
+    ),
+    "landkode må være to store bokstaver (for eksempel NO)": (
+        "Country code must be two uppercase letters (for example NO)."
+    ),
+    "yrkeskode (STYRK-08) må være 7 siffer (for eksempel 1120105 for daglig leder)": (
+        "Occupation code (STYRK-08) must be 7 digits (for example 1120105 for managing director)."
+    ),
+    "lønnskjøringen er allerede bokført eller reversert": (
+        "This payroll run has already been posted or reversed."
+    ),
+    "lønnskjøringen har ingen linjer å bokføre": "This payroll run has no lines to post.",
+    "en tilknyttet reiseregning har blitt endret etter at lønnsutkastet ble opprettet. "
+    "Oppdater utkastet før bokføring.": (
+        "A linked travel claim was modified after this payroll draft was created. "
+        "Refresh the draft before posting."
+    ),
+    "utleggstrekk eller fast trekk for en ansatt har endret seg siden utkastet ble opprettet. "
+    "Oppdater utkastet før bokføring.": (
+        "A garnishment or recurring deduction changed after this payroll draft was created. "
+        "Refresh the draft before posting."
+    ),
+    "reversering av en bokført lønnskjøring krever en skriftlig begrunnelse (minst 5 tegn)": (
+        "Reversing a posted payroll run requires a written reason (at least 5 characters)."
+    ),
+    "bare en bokført lønnskjøring som ikke er reversert kan reverseres": (
+        "Only a posted payroll run that has not been reversed can be reversed."
+    ),
+    "finner ikke lønnsslippen": "Payslip not found.",
+    "lønnsslippen genereres når lønnskjøringen er bokført": (
+        "The payslip is generated once the payroll run has been posted."
+    ),
+    "samme reiseregning kan ikke legges til flere ganger i samme lønnskjøring": (
+        "The same travel claim cannot be added more than once to the same payroll run."
+    ),
+    "trekk i nettolønn (is_net_deduction) kan bare brukes når type er «trekk»": (
+        'Net pay deduction (is_net_deduction) can only be used when the type is "trekk".'
+    ),
+    "trekk i nettolønn kan ikke inngå i feriepengegrunnlaget": (
+        "Net pay deductions cannot be included in the holiday pay basis."
+    ),
+    "antall timer på variabel lønnslinje er utenfor gyldig område": (
+        "Number of hours on the variable payroll line is out of range."
+    ),
+    "sats på variabel lønnslinje er utenfor gyldig område": (
+        "Rate on the variable payroll line is out of range."
+    ),
+    "beløp på variabel lønnslinje er utenfor gyldig område": (
+        "Amount on the variable payroll line is out of range."
+    ),
+    "beløp på variabel lønnslinje må være over 0 kr": (
+        "Amount on the variable payroll line must be greater than 0 NOK."
+    ),
+    "timelønn og overtid krever både antall timer (hours) og timesats (rate) større enn 0": (
+        "Hourly wages and overtime require both hours and hourly rate greater than 0."
+    ),
+    "når timer eller sats oppgis, må både hours og rate være større enn 0": (
+        "When hours or rate is provided, both hours and rate must be greater than 0."
+    ),
+    "finner ikke lønnsarten i dette selskapet": "Pay code not found in this company.",
+    "finner ikke reiseregningen i dette selskapet": "Travel claim not found in this company.",
+    "ENK kjørebok kan ikke tas med i lønnskjøring": (
+        "Sole proprietorship (ENK) mileage logs cannot be included in a payroll run."
+    ),
+    "reversering av feriepengejustering krever en skriftlig begrunnelse (minst 5 tegn)": (
+        "Reversing a holiday pay adjustment requires a written reason (at least 5 characters)."
+    ),
+    "finner ikke NAV-refusjonskravet": "NAV refund claim not found.",
+    "feriepengerefusjon kan ikke være negativ": "Holiday pay refund amount cannot be negative.",
+    "AGA-sats må være mellom 0 og 0.30": "Employer NIC (AGA) rate must be between 0 and 0.30.",
+    "AGA-refusjon kan ikke være negativ": "Employer NIC (AGA) refund cannot be negative.",
+    "bare bokførte NAV-refusjonskrav som ikke er utbetalt eller reversert kan "
+    "registreres som utbetalt": (
+        "Only booked NAV refund claims that have not been paid or reversed can be marked as paid."
+    ),
+    "bare bokførte eller utbetalte NAV-refusjoner kan reverseres": (
+        "Only booked or paid NAV refund claims can be reversed."
+    ),
+    "NAV-refusjonskravet har ingen u-reverserte bilag å reversere": (
+        "This NAV refund claim has no unreversed vouchers to reverse."
+    ),
+    **FINDINGS_EXACT_EN,
 }
 
 # Pattern-based translations that preserve dynamic values (numbers, emails, scopes, dates).
 _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
+    *FINDINGS_PATTERNS_EN,
+    (
+        re.compile(r"^manglende påkrevd felt «(.+?)»$"),
+        r"Missing required field '\1'.",
+    ),
+    (
+        re.compile(r"^ugyldig beløp i feltet «(.+?)»$"),
+        r"Invalid amount in field '\1'.",
+    ),
+    (
+        re.compile(r"^ugyldig mva-sats i feltet «(.+?)»$"),
+        r"Invalid VAT rate in field '\1'.",
+    ),
+    (
+        re.compile(r"^ugyldig heltall i feltet «(.+?)»$"),
+        r"Invalid integer in field '\1'.",
+    ),
+    (
+        re.compile(r"^feltet «(.+?)» kan ikke være negativt$"),
+        r"Field '\1' cannot be negative.",
+    ),
+    (
+        re.compile(r"^feltet «(.+?)» må være en liste$"),
+        r"Field '\1' must be a list.",
+    ),
+    (
+        re.compile(r"^hver rad i «(.+?)» må være et JSON-objekt$"),
+        r"Each row in '\1' must be a JSON object.",
+    ),
+    (
+        re.compile(r"^konto (.+?) brukes av Myntos selv og kan ikke velges for et bilag$"),
+        r"Account \1 is reserved by Myntos and cannot be selected for a voucher.",
+    ),
+    (
+        re.compile(
+            r"^inntektskonto (.+?) kan ikke brukes på en leverandørfaktura "
+            r"på konto 2400\. Velg en kostnads- eller balansekonto$"
+        ),
+        r"Income account \1 cannot be used on a supplier invoice on account 2400. "
+        r"Choose an expense or balance-sheet account.",
+    ),
+    (
+        re.compile(
+            r"^inntektskonto (.+?) kan ikke brukes på en innkommende faktura\. "
+            r"Velg en kostnads- eller balansekonto$"
+        ),
+        r"Income account \1 cannot be used on an incoming invoice. "
+        r"Choose an expense or balance-sheet account.",
+    ),
+    (
+        re.compile(
+            r"^«(.+?)» er en Myntos-dump, ikke en Kronel-dump\. "
+            r"Bruk «Automatisk gjenkjenning» eller velg «Myntos regnskapsdump \(ZIP\)» "
+            r"under Eksportformat i stedet\.?$"
+        ),
+        r'"\1" is a Myntos dump, not a Kronel dump. Use "Automatic detection" or '
+        r'choose "Myntos accounting dump (ZIP)" under Export format instead.',
+    ),
+    (
+        re.compile(
+            r"^«(.+?)» er en Kronel-dump, ikke en Myntos-dump\. "
+            r"Bruk «Automatisk gjenkjenning» eller velg «Kronel regnskapsdump \(ZIP\)» "
+            r"under Eksportformat i stedet\.?$"
+        ),
+        r'"\1" is a Kronel dump, not a Myntos dump. Use "Automatic detection" or '
+        r'choose "Kronel accounting dump (ZIP)" under Export format instead.',
+    ),
+    (
+        re.compile(
+            r"^ugyldig naturalytelsestype «(.+?)»\. Velg ekom, firmabil, forsikring, "
+            r"fri_bolig eller annet\.$"
+        ),
+        r'Invalid benefit type "\1". Choose ekom, firmabil, forsikring, fri_bolig, or annet.',
+    ),
+    (
+        re.compile(
+            r"^ugyldig drivlinje for firmabil «(.+?)»\. "
+            r"Velg elbil, ladbar_hybrid, diesel eller bensin\.$"
+        ),
+        r'Invalid company-car drivetrain "\1". Choose elbil, ladbar_hybrid, diesel, or bensin.',
+    ),
+    (
+        re.compile(
+            r"^ugyldig trekktype «(.+?)»\. Velg utleggstrekk, bidragstrekk, "
+            r"fagforening eller annet_trekk\.$"
+        ),
+        r'Invalid deduction type "\1". Choose utleggstrekk, bidragstrekk, '
+        r"fagforening, or annet_trekk.",
+    ),
+    (
+        re.compile(
+            r"^ugyldig kategori «(.+?)»\. Velg lonn, tillegg, styrehonorar, frilanser, "
+            r"kaar eller trekk\.$"
+        ),
+        r'Invalid category "\1". Choose lonn, tillegg, styrehonorar, frilanser, kaar, or trekk.',
+    ),
+    (
+        re.compile(r"^lønnsart med kode «(.+?)» finnes allerede i selskapet$"),
+        r'Pay code "\1" already exists in the company.',
+    ),
     (
         re.compile(r"^etterfakturering av mva krever utgående mva-kode (.+), ikke (.+)$"),
         r"Supplemental VAT invoicing requires output VAT code \1, not \2.",
+    ),
+    (
+        re.compile(r"^etterfakturering av mva krever gyldig salgs-mva-kode \((.+)\), ikke (.+)$"),
+        r"Supplemental VAT invoicing requires a valid sales VAT code (\1), not \2.",
     ),
     (
         re.compile(
@@ -2900,6 +4108,30 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Account \1 is reserved by Myntos and cannot be selected for a payment.",
     ),
     (
+        re.compile(r"^«([^»]+)» føres alltid på konto (\d{4})$"),
+        r"'\1' is always posted to account \2.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) er ikke en kunde på konto (\d{4})\. Velg en kunde for å gjøre opp en "
+            r"kundefordring$"
+        ),
+        (
+            r"\1 is not a customer on account \2. "
+            r"Select a customer to settle an accounts receivable balance."
+        ),
+    ),
+    (
+        re.compile(
+            r"^(.+?) er ikke en leverandør på konto (\d{4})\. Velg en leverandør for å gjøre opp "
+            r"leverandørgjeld$"
+        ),
+        (
+            r"\1 is not a supplier on account \2. "
+            r"Select a supplier to settle an accounts payable balance."
+        ),
+    ),
+    (
         re.compile(
             r"^konto (\d{4}) er en (.+?)skonto, og typen du valgte føres på en (.+?)skonto$"
         ),
@@ -3362,6 +4594,20 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
+            r"^(.+?) har firmabil \(«(.+?)»\) uten registrert drivlinje: "
+            r"tidligere lagret månedlig verdi \(([^ ]+) kr\) er beholdt for (\d{4})\. "
+            r"Velg drivlinje \(elbil, ladbar hybrid, diesel eller bensin\) under "
+            r"Naturalytelser for riktig (\d{4})-beregning\.$"
+        ),
+        (
+            r'\1 has a company car ("\2") without a registered drivetrain: '
+            r"the previously stored monthly value (\3 NOK) was kept for \4. "
+            r"Select a drivetrain (electric, plug-in hybrid, diesel, or petrol) under "
+            r"Benefits in kind for an accurate \5 calculation."
+        ),
+    ),
+    (
+        re.compile(
             r"^Selskapet er oppløst per (\d{2}\.\d{2}\.\d{4}), "
             r"og det kan ikke bokføres etter dette\.$"
         ),
@@ -3618,9 +4864,9 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
             r"(\d+) linje\(r\) med samme dato, retning og beløp hoppes over for å "
             r"unngå duplikater\.$"
         ),
-        r"This account already has \1 transactions in the period \2\u2013\3. "
-        r"\4 line(s) with matching date, direction, and amount will be skipped to avoid "
-        r"duplicates.",
+        "This account already has \\1 transactions in the period \\2\u2013\\3. "
+        "\\4 line(s) with matching date, direction, and amount will be skipped to avoid "
+        "duplicates.",
     ),
     (
         re.compile(
@@ -3628,8 +4874,104 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
             r"(\d{2}\.\d{2}\.\d{4})\u2013(\d{2}\.\d{2}\.\d{4})\. "
             r"Kontroller at du ikke importerer duplikater\.$"
         ),
-        r"This account already has \1 transactions from an earlier import or PSD2 in the period "
-        r"\2\u2013\3. Check carefully that you are not importing duplicates.",
+        "This account already has \\1 transactions from an earlier import or PSD2 in the period "
+        "\\2\u2013\\3. Check carefully that you are not importing duplicates.",
+    ),
+    (
+        re.compile(
+            r"^Leverandøren rapporterte (.+?) % mva, men selskapet er ikke "
+            r"mva-registrert på oppgjørsdatoen\. Kontroller mva-oppsettet i "
+            r"nettbutikken/kassen og bekreft mva-kode før bokføring\.$"
+        ),
+        r"The provider reported \1% VAT, but the company is not VAT-registered on "
+        r"the settlement date. Check VAT settings in your store/POS and confirm the VAT code "
+        r"before booking.",
+    ),
+    (
+        re.compile(
+            r"^Ukjent mva-sats \((.+?) %\) fra leverandøren\. Velg norsk mva-kode "
+            r"manuelt før bokføring\.$"
+        ),
+        r"Unknown VAT rate (\1%) from the provider. Select a Norwegian VAT code "
+        r"manually before booking.",
+    ),
+    (
+        re.compile(
+            r"^Leverandøren foreslo mva-kode (.+?), men selskapet er ikke "
+            r"mva-registrert på oppgjørsdatoen\. Bekreft riktig mva-kode før bokføring\.$"
+        ),
+        r"The provider suggested VAT code \1, but the company is not VAT-registered "
+        r"on the settlement date. Confirm the right VAT code before booking.",
+    ),
+    (
+        re.compile(
+            r"^Standard mva-kode \((.+?)\) på tilkoblingen stemmer ikke med at "
+            r"selskapet ikke er mva-registrert på oppgjørsdatoen\.$"
+        ),
+        r"The default VAT code (\1) on this connection does not match that the company "
+        r"is not VAT-registered on the settlement date.",
+    ),
+    (
+        re.compile(
+            r"^Oppgjøret er i ([A-Z]{3}), ikke NOK\. Valutaoppgjør må kontrolleres "
+            r"og bokføres manuelt med riktig valutakurs før bokføring\.$"
+        ),
+        r"The settlement is in \1, not NOK. Foreign-currency settlements must be "
+        r"reviewed and booked manually with the right exchange rate.",
+    ),
+    (
+        re.compile(r"^Salgslinje (\d+) mangler bekreftet mva-kode\.$"),
+        r"Sales line \1 is missing a confirmed VAT code.",
+    ),
+    (
+        re.compile(
+            r"^Bilaget går ikke opp \(debet (.+?) kr mot kredit (.+?) kr, "
+            r"differanse (.+?) kr\)\. Kontroller oppgjøret hos (.+?)\.$"
+        ),
+        r"The voucher does not balance (debit NOK \1 vs. credit NOK \2, "
+        r"difference NOK \3). Check the settlement with \4.",
+    ),
+    (
+        re.compile(r"^Beregnet netto \((.+?)\) avviker fra utbetalingen \((.+?)\)\.$"),
+        r"Calculated net (\1) differs from the payout (\2).",
+    ),
+    (
+        re.compile(r"^Beregnet netto \((.+?)\) avviker fra Klarnas utbetalingsbeløp \((.+?)\)\.$"),
+        r"Calculated net (\1) differs from Klarna's payout amount (\2).",
+    ),
+    (
+        re.compile(
+            r"^Beregnet netto \((.+?)\) avviker fra rapportert Stripe-utbetaling \((.+?)\)\.$"
+        ),
+        r"Calculated net (\1) differs from the reported Stripe payout (\2).",
+    ),
+    (
+        re.compile(
+            r"^Selskapet er oppløst med siste dag (\d{2}\.\d{2}\.\d{4}); "
+            r"bokføring etter denne datoen blir avvist\.$"
+        ),
+        r"The company is dissolved with last day \1; booking after this date is rejected.",
+    ),
+    (
+        re.compile(
+            r"^Regnskapsåret (\d{4}) er avsluttet og tar ikke imot nye bilag før det "
+            r"eventuelt gjenåpnes under Årsavslutning\.$"
+        ),
+        r"Financial year \1 is closed and will not accept new vouchers unless reopened "
+        r"under Year-end closing.",
+    ),
+    (
+        re.compile(
+            r"^Selskapets første regnskapsår i Myntos er (\d{4}); det går ikke an å bokføre "
+            r"på (\d{4})\.$"
+        ),
+        r"The company's first financial year in Myntos is \1; you cannot book entries in \2.",
+    ),
+    (
+        re.compile(
+            r"^Måneden (\d{4}-\d{2}) er låst under Periodelås\. Lås den opp før du bokfører\.$"
+        ),
+        r"Month \1 is locked under Period lock. Unlock it before booking.",
     ),
     (
         re.compile(
@@ -3687,6 +5029,785 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Line \1 (account \2): invalid NS 4102 account number (four digits in classes 1-2 for "
         r"balance-sheet accounts). Remove the row if it is a summary line, or move the balance "
         r"to the matching balance-sheet account (1000-2999).",
+    ),
+    # Aksjonærregisteroppgaven (RF-1086) pre-flight findings & domain errors
+    (
+        re.compile(
+            r"^Aksjonærregisteroppgaven \(RF-1086\) gjelder aksjeselskap \(AS/ASA\), "
+            r"ikke «ukjent»\.$"
+        ),
+        "The shareholder register return (RF-1086) applies to limited companies (AS/ASA), "
+        'not "unknown".',
+    ),
+    (
+        re.compile(
+            r"^Aksjonærregisteroppgaven \(RF-1086\) gjelder aksjeselskap \(AS/ASA\), "
+            r"ikke «(.+)»\.$"
+        ),
+        r"The shareholder register return (RF-1086) applies to limited companies (AS/ASA), "
+        r'not "\1".',
+    ),
+    (
+        re.compile(
+            r"^Aksjekapitalen i aksjeeierboken \((.+) kr\) avviker fra konto 2000 i regnskapet "
+            r"\((.+) kr\) ved utgangen av (\d{4})\. Kontroller at eventuelle kapitalendringer er "
+            r"registrert begge steder\.$"
+        ),
+        r"Share capital in the shareholder register (NOK \1) differs from account 2000 in the "
+        r"ledger (NOK \2) at the end of \3. Check that any capital changes are recorded in both "
+        r"places.",
+    ),
+    (
+        re.compile(
+            r"^Ingen aksjonærer har aksjer i aksjeklasse (\S+) \(Ordinære aksjer\) i (\d{4})\. "
+            r"Registrer stiftelse under «Hendelser i året» eller fyll inn inngående aksjer på "
+            r"aksjonærene før innsending\.$"
+        ),
+        r"No shareholders hold shares in share class \1 (Ordinary shares) in \2. Record the "
+        r'incorporation under "Corporate events during the year" or enter opening shares on the '
+        r"shareholders before submitting.",
+    ),
+    (
+        re.compile(
+            r"^Ingen aksjonærer har aksjer i aksjeklasse (\S+) \(([^)]+)\) i (\d{4})\. "
+            r"Registrer stiftelse under «Hendelser i året» eller fyll inn inngående aksjer på "
+            r"aksjonærene før innsending\.$"
+        ),
+        r"No shareholders hold shares in share class \1 (\2) in \3. Record the incorporation "
+        r'under "Corporate events during the year" or enter opening shares on the shareholders '
+        r"before submitting.",
+    ),
+    (
+        re.compile(
+            r"^Aksjeklasse (\S+) \(Ordinære aksjer\) har ingen aksjonærer i (\d{4})\. "
+            r"Legg til minst en aksjonær under «Aksjeeierbok» før innsending\.$"
+        ),
+        r"Share class \1 (Ordinary shares) has no shareholders in \2. Add at least one "
+        r'shareholder under "Shareholder register" before submitting.',
+    ),
+    (
+        re.compile(
+            r"^Aksjeklasse (\S+) \(([^)]+)\) har ingen aksjonærer i (\d{4})\. "
+            r"Legg til minst en aksjonær under «Aksjeeierbok» før innsending\.$"
+        ),
+        r"Share class \1 (\2) has no shareholders in \3. Add at least one shareholder under "
+        r'"Shareholder register" before submitting.',
+    ),
+    (
+        re.compile(
+            r"^Aksjeklasse (\S+) \(Ordinære aksjer\) har ingen aksjonærer i (\d{4})\. "
+            r"Skatteetaten krever minst ett underskjema ved innsending\.$"
+        ),
+        r"Share class \1 (Ordinary shares) has no shareholders in \2. Skatteetaten requires at "
+        r"least one sub-form when submitting.",
+    ),
+    (
+        re.compile(
+            r"^Aksjeklasse (\S+) \(([^)]+)\) har ingen aksjonærer i (\d{4})\. "
+            r"Skatteetaten krever minst ett underskjema ved innsending\.$"
+        ),
+        r"Share class \1 (\2) has no shareholders in \3. Skatteetaten requires at least one "
+        r"sub-form when submitting.",
+    ),
+    (
+        re.compile(
+            r"^Aksjonæren «(.+)» har negativ aksjebeholdning \((-?\d+) ved årets start, "
+            r"(-?\d+) ved årets slutt\)\.$"
+        ),
+        r'Shareholder "\1" has a negative share holding (\2 at start of year, \3 at year-end).',
+    ),
+    (
+        re.compile(
+            r"^Aksjeklasse (\S+) har (\d+) aksjer 01\.01\.(\d{4}), men summen på aksjonærene "
+            r"er (-?\d+)\.$"
+        ),
+        r"Share class \1 has \2 shares on 01.01.\3, but the shareholder total is \4.",
+    ),
+    (
+        re.compile(
+            r"^Aksjeklasse (\S+) har (\d+) aksjer 31\.12\.(\d{4}), men summen på aksjonærene "
+            r"er (-?\d+)\.$"
+        ),
+        r"Share class \1 has \2 shares on 31.12.\3, but the shareholder total is \4.",
+    ),
+    (
+        re.compile(
+            r"^Aksjeklasse (\S+): antall aksjer \((\d+)\) ganger pålydende \(([^)]+)\) gir "
+            r"(.+) kr, men aksjekapitalen er (.+) kr\.$"
+        ),
+        r"Share class \1: number of shares (\2) times par value (\3) equals NOK \4, "
+        r"but share capital is NOK \5.",
+    ),
+    (
+        re.compile(
+            r"^Aksjonæren «(.+)» mangler fødselsnummer eller D-nummer\. "
+            r"Skatteetaten krever 11 siffer for norske personlige aksjonærer\.$"
+        ),
+        r'Shareholder "\1" is missing a national ID (fødselsnummer) or D-number. '
+        r"Skatteetaten requires 11 digits for Norwegian individual shareholders.",
+    ),
+    (
+        re.compile(r"^Aksjonæren «(.+)» har et ugyldig fødselsnummer eller D-nummer\.$"),
+        r'Shareholder "\1" has an invalid national ID (fødselsnummer) or D-number.',
+    ),
+    (
+        re.compile(
+            r"^Aksjonæren «(.+)» mangler organisasjonsnummer\. "
+            r"Skatteetaten krever 9 siffer for norske selskaper\.$"
+        ),
+        r'Shareholder "\1" is missing an organisation number. '
+        r"Skatteetaten requires 9 digits for Norwegian companies.",
+    ),
+    (
+        re.compile(r"^Aksjonæren «(.+)» har et ugyldig organisasjonsnummer\.$"),
+        r'Shareholder "\1" has an invalid organisation number.',
+    ),
+    (
+        re.compile(
+            r"^Aksjonæren «(.+)» har en ugyldig utenlandsk ID "
+            r"\(må være UTL etterfulgt av 9 siffer\)\.$"
+        ),
+        r'Shareholder "\1" has an invalid foreign ID (must be UTL followed by 9 digits).',
+    ),
+    (
+        re.compile(
+            r"^Utenlandsk aksjonær «(.+)» mangler gyldig landkode "
+            r"\(to bokstaver, for eksempel SE eller US\)\.$"
+        ),
+        r'Foreign shareholder "\1" is missing a valid country code '
+        r"(two letters, for example SE or US).",
+    ),
+    (
+        re.compile(
+            r"^Overdragelsen (\d{4}-\d{2}-\d{2}) har (\d+) aksjer inn og (\d+) aksjer ut\. "
+            r"Kjøpt og solgt antall må være likt\.$"
+        ),
+        r"Transfer on \1 has \2 shares in and \3 shares out. Bought and sold share counts must "
+        r"be equal.",
+    ),
+    (
+        re.compile(
+            r"^Overdragelsen (\d{4}-\d{2}-\d{2}) har både fødselsnummer og org\.nr\. på "
+            r"motparten\. Fyll bare ut ett av feltene\.$"
+        ),
+        r"Transfer on \1 has both a national ID and an organisation number for the counterparty. "
+        r"Fill in only one of these fields.",
+    ),
+    (
+        re.compile(
+            r"^Overdragelsen (\d{4}-\d{2}-\d{2}) \(([^)]+)\) krever fødselsnummer på "
+            r"avgiver/mottaker\.$"
+        ),
+        r"Transfer on \1 (\2) requires a national ID for the transferor/recipient.",
+    ),
+    (
+        re.compile(
+            r"^Overdragelsen (\d{4}-\d{2}-\d{2}) \(([^)]+)\) krever enten fødselsnummer eller "
+            r"org\.nr\. på avgiver/mottaker\.$"
+        ),
+        r"Transfer on \1 (\2) requires either a national ID or an organisation number for the "
+        r"transferor/recipient.",
+    ),
+    (
+        re.compile(r"^Utbyttet (\d{4}-\d{2}-\d{2}) må ha et beløp større enn 0\.$"),
+        r"Dividend on \1 must have an amount greater than 0.",
+    ),
+    (
+        re.compile(
+            r"^Utbyttet (\d{4}-\d{2}-\d{2}) har samlet beløp (.+) kr, men summen fordelt på "
+            r"aksjonærene er (.+) kr\.$"
+        ),
+        r"Dividend on \1 has a total amount of NOK \2, but the sum allocated across shareholders "
+        r"is NOK \3.",
+    ),
+    (
+        re.compile(
+            r"^Utbyttet (\d{4}-\d{2}-\d{2}) har utbetalt beløp uten antall aksjer på "
+            r"aksjonærlinjen\. Skatteetaten krever antall aksjer som utbyttet gjelder\.$"
+        ),
+        r"Dividend on \1 has a paid amount without a share count on the shareholder line. "
+        r"Skatteetaten requires the number of shares the dividend applies to.",
+    ),
+    (
+        re.compile(
+            r"^Utbyttet (\d{4}-\d{2}-\d{2}) mangler kildeskatt i kroner, prosent eller "
+            r"landkode\. Enten fylles alle tre ut, eller ingen\.$"
+        ),
+        r"Dividend on \1 is missing withholding tax in NOK, percentage, or country code. "
+        r"Either fill in all three or leave all three blank.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har (\d+) nye aksjer, men (\d+) fordelt på "
+            r"aksjonærene\.$"
+        ),
+        r"Event on \1 has \2 new shares, but \3 are allocated across shareholders.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har (\d+) nyutstedte aksjer, men (\d+) fordelt på "
+            r"aksjonærene\.$"
+        ),
+        r"Event on \1 has \2 newly issued shares, but \3 are allocated across shareholders.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har (\d+) slettede aksjer, men (\d+) fordelt på "
+            r"aksjonærene\.$"
+        ),
+        r"Event on \1 has \2 cancelled shares, but \3 are allocated across shareholders.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) mangler overdragende selskaps pålydende per aksje "
+            r"\(påkrevd i post 24 når org\.nr\. er oppgitt\)\.$"
+        ),
+        r"Event on \1 is missing the transferring company's par value per share "
+        r"(required in item 24 when an organisation number is provided).",
+    ),
+    (
+        re.compile(
+            r"^Ved trekantfusjon/-fisjon \((\d{4}-\d{2}-\d{2})\) skal aksjeklasse, ISIN, antall "
+            r"og pålydende på vederlagsaksjer bare fylles ut for overtakende morselskap, ikke "
+            r"begge selskaper\.$"
+        ),
+        r"For a triangular merger/demerger (\1), share class, ISIN, share count, and par value "
+        r"of consideration shares must only be filled in for the acquiring parent company, not "
+        r"both companies.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) mangler pålydende per vederlagsaksje i overtakende "
+            r"morselskap\.$"
+        ),
+        r"Event on \1 is missing the par value per consideration share in the acquiring parent "
+        r"company.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) mangler pålydende per vederlagsaksje i overtakende "
+            r"selskap\.$"
+        ),
+        r"Event on \1 is missing the par value per consideration share in the acquiring company.",
+    ),
+    (
+        re.compile(
+            r"^Utfisjoneringen (\d{4}-\d{2}-\d{2}) må ha en nedsettelse av aksjekapital større "
+            r"enn 0\.$"
+        ),
+        r"Demerger on \1 must have a share capital reduction greater than 0.",
+    ),
+    (
+        re.compile(
+            r"^Ved trekantfisjon \((\d{4}-\d{2}-\d{2})\) kan ISIN, aksjeklasse, vederlagsaksjer "
+            r"og pålydende bare fylles ut for overtakende morselskap\.$"
+        ),
+        r"For a triangular demerger (\1), ISIN, share class, consideration shares, and par value "
+        r"may only be filled in for the acquiring parent company.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har vederlagsaksjer i morselskapet uten pålydende "
+            r"per vederlagsaksje\.$"
+        ),
+        r"Event on \1 has consideration shares in the parent company without a par value per "
+        r"consideration share.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har vederlagsaksjer uten pålydende per "
+            r"vederlagsaksje\.$"
+        ),
+        r"Event on \1 has consideration shares without a par value per consideration share.",
+    ),
+    (
+        re.compile(
+            r"^Utfisjoneringen (\d{4}-\d{2}-\d{2}) har nedsettelse (.+) kr, men summen på "
+            r"aksjonærlinjene er (.+) kr\.$"
+        ),
+        r"Demerger on \1 has a reduction of NOK \2, but the sum on the shareholder lines is "
+        r"NOK \3.",
+    ),
+    (
+        re.compile(
+            r"^Post 30 på aksjonærnivå \((\d{4}-\d{2}-\d{2})\) krever overtakende selskaps "
+            r"\(eller morselskaps\) org\.nr\.$"
+        ),
+        r"Item 30 at the shareholder level (\1) requires the acquiring company's (or parent "
+        r"company's) organisation number.",
+    ),
+    (
+        re.compile(
+            r"^Aksjeklasseendringen (\d{4}-\d{2}-\d{2}) har (\d+) aksjer, men (\d+) fordelt på "
+            r"aksjonærene\.$"
+        ),
+        r"Share class change on \1 has \2 shares, but \3 are allocated across shareholders.",
+    ),
+    (
+        re.compile(
+            r"^Tilbakebetalingen av innbetalt kapital (\d{4}-\d{2}-\d{2}) må ha et beløp større "
+            r"enn 0\.$"
+        ),
+        r"Repayment of paid-in capital on \1 must have an amount greater than 0.",
+    ),
+    (
+        re.compile(
+            r"^Tilbakebetalingen (\d{4}-\d{2}-\d{2}) har samlet beløp (.+) kr, men summen på "
+            r"aksjonærene er (.+) kr\.$"
+        ),
+        r"Repayment on \1 has a total amount of NOK \2, but the shareholder total is NOK \3.",
+    ),
+    # Helper-generated event orgnr / share-class / ISIN findings
+    (
+        re.compile(r"^Hendelsen (\d{4}-\d{2}-\d{2}) mangler overdragende selskaps org\.nr\.$"),
+        r"Event on \1 is missing the transferring company's organisation number.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) mangler overtakende selskaps org\.nr\. "
+            r"\(konsernfusjon/-fisjon\)\.$"
+        ),
+        r"Event on \1 is missing the acquiring company's organisation number "
+        r"(group merger/demerger).",
+    ),
+    (
+        re.compile(r"^Hendelsen (\d{4}-\d{2}-\d{2}) mangler overtakende selskaps org\.nr\.$"),
+        r"Event on \1 is missing the acquiring company's organisation number.",
+    ),
+    (
+        re.compile(r"^Hendelsen (\d{4}-\d{2}-\d{2}) mangler overtakende morselskaps org\.nr\.$"),
+        r"Event on \1 is missing the acquiring parent company's organisation number.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig overdragende selskaps org\.nr\. "
+            r"\((.+)\)\.$"
+        ),
+        r"Event on \1 has an invalid transferring company organisation number (\2).",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig overtakende selskaps org\.nr\. "
+            r"\(konsernfusjon/-fisjon\) \((.+)\)\.$"
+        ),
+        r"Event on \1 has an invalid acquiring company organisation number for group "
+        r"merger/demerger (\2).",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig overtakende selskaps org\.nr\. \((.+)\)\.$"
+        ),
+        r"Event on \1 has an invalid acquiring company organisation number (\2).",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig overtakende morselskaps org\.nr\. "
+            r"\((.+)\)\.$"
+        ),
+        r"Event on \1 has an invalid acquiring parent company organisation number (\2).",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig aksjeklassekode \((.+)\) for "
+            r"overdragende selskap\.$"
+        ),
+        r"Event on \1 has an invalid share class code (\2) for the transferring company.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig aksjeklassekode \((.+)\) for "
+            r"overtakende morselskap\.$"
+        ),
+        r"Event on \1 has an invalid share class code (\2) for the acquiring parent company.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig aksjeklassekode \((.+)\) for "
+            r"overtakende selskap\.$"
+        ),
+        r"Event on \1 has an invalid share class code (\2) for the acquiring company.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig aksjeklassekode \((.+)\) for "
+            r"sammenslåing/deling eller korrigering av aksjeklasse\.$"
+        ),
+        r"Event on \1 has an invalid share class code (\2) for share class merge, split, or "
+        r"correction.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig ISIN \((.+)\) for overdragende "
+            r"selskap\. Skatteetaten krever formatet NO etterfulgt av 10 siffer\.$"
+        ),
+        r"Event on \1 has an invalid ISIN (\2) for the transferring company. "
+        r"Skatteetaten requires the format NO followed by 10 digits.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig ISIN \((.+)\) for overtakende "
+            r"morselskap\. Skatteetaten krever formatet NO etterfulgt av 10 siffer\.$"
+        ),
+        r"Event on \1 has an invalid ISIN (\2) for the acquiring parent company. "
+        r"Skatteetaten requires the format NO followed by 10 digits.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig ISIN \((.+)\) for overtakende "
+            r"selskap\. Skatteetaten krever formatet NO etterfulgt av 10 siffer\.$"
+        ),
+        r"Event on \1 has an invalid ISIN (\2) for the acquiring company. "
+        r"Skatteetaten requires the format NO followed by 10 digits.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) har ugyldig ISIN \((.+)\) for "
+            r"sammenslåing/deling eller korrigering av aksjeklasse\. Skatteetaten krever "
+            r"formatet NO etterfulgt av 10 siffer\.$"
+        ),
+        r"Event on \1 has an invalid ISIN (\2) for share class merge, split, or correction. "
+        r"Skatteetaten requires the format NO followed by 10 digits.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) mangler aksjeklasse \(01 til 13\) eller ISIN for "
+            r"overdragende selskap\.$"
+        ),
+        r"Event on \1 is missing a share class (01 to 13) or ISIN for the transferring company.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) mangler aksjeklasse \(01 til 13\) eller ISIN for "
+            r"overtakende morselskap\.$"
+        ),
+        r"Event on \1 is missing a share class (01 to 13) or ISIN for the acquiring parent "
+        r"company.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) mangler aksjeklasse \(01 til 13\) eller ISIN for "
+            r"overtakende selskap\.$"
+        ),
+        r"Event on \1 is missing a share class (01 to 13) or ISIN for the acquiring company.",
+    ),
+    (
+        re.compile(
+            r"^Hendelsen (\d{4}-\d{2}-\d{2}) mangler aksjeklasse \(01 til 13\) eller ISIN for "
+            r"sammenslåing/deling eller korrigering av aksjeklasse\.$"
+        ),
+        r"Event on \1 is missing a share class (01 to 13) or ISIN for share class merge, split, "
+        r"or correction.",
+    ),
+    (
+        re.compile(r"^aksjeklasse (\S+) finnes allerede i selskapet$"),
+        r"Share class \1 already exists in this company.",
+    ),
+    (
+        re.compile(
+            r"^Skatteetaten har ingen tidligere aksjonærregisteroppgave å hente for (\d{4})\. "
+            r"For nystiftede selskaper legger du inn aksjeklassen og stiftelsen direkte\.$"
+        ),
+        r"Skatteetaten has no prior shareholder register return to fetch for \1. "
+        r"For newly incorporated companies, enter the share class and incorporation event "
+        r"directly.",
+    ),
+    # --- Skatteetaten Skattekort / A-melding & Payroll dynamic patterns ---
+    (
+        re.compile(
+            r"^Skatteetatens tjeneste for skattekort svarte med midlertidig feil "
+            r"\(HTTP (\d+)\)\. Prøv igjen om et øyeblikk\.$"
+        ),
+        r"Skatteetaten's tax card service returned a temporary error (HTTP \1). "
+        r"Please try again shortly.",
+    ),
+    (
+        re.compile(r"^Skatteetaten Skattekort API svarte HTTP (\d+)\.$"),
+        r"Skatteetaten Tax Card API returned HTTP \1.",
+    ),
+    (
+        re.compile(r"^Skatteetaten A-melding API svarte HTTP (\d+)\.$"),
+        r"Skatteetaten A-melding API returned HTTP \1.",
+    ),
+    (
+        re.compile(r"^Skatteetaten tillater høyst (\d+) fødselsnumre per bestilling\.$"),
+        r"Skatteetaten allows at most \1 national ID numbers per tax card order.",
+    ),
+    (
+        re.compile(r"^Uventet bestillingsstatus for avstemmingsrapport \(A07\): (.+?)\.$"),
+        r"Unexpected order status for the A07 reconciliation report: \1.",
+    ),
+    (
+        re.compile(r"^konto (\S+) er deaktivert\. Aktiver den i kontoplanen før bokføring$"),
+        r"Account \1 is deactivated. Reactivate it in the chart of accounts before posting.",
+    ),
+    (
+        re.compile(r"^kontoplanen mangler konto (\S+)$"),
+        r"The chart of accounts is missing account \1.",
+    ),
+    (
+        re.compile(r"^finner ikke bankkonto (\S+) i selskapets kontoplan$"),
+        r"Bank account \1 was not found in the company's chart of accounts.",
+    ),
+    (
+        re.compile(
+            r"^konto (\S+) er ikke en bank- eller kontantkonto\. Bruk 1920, 1900 eller en "
+            r"konto merket som bankkonto i kontoplanen$"
+        ),
+        r"Account \1 is not a bank or cash account. Use 1920, 1900, or an account marked as a "
+        r"bank account in the chart of accounts.",
+    ),
+    (
+        re.compile(r"^ugyldig arbeidsforholdstype «(.+?)»$"),
+        r'Invalid employment type "\1".',
+    ),
+    (
+        re.compile(r"^ugyldig lønnstype «(.+?)»$"),
+        r'Invalid salary type "\1".',
+    ),
+    (
+        re.compile(r"^arbeidsforhold-ID «(.+?)» er allerede i bruk i dette selskapet$"),
+        r'Employment ID "\1" is already in use in this company.',
+    ),
+    (
+        re.compile(r"^ugyldig virksomhetsnummer \(underenhet\): (.+)$"),
+        r"Invalid sub-entity organisation number: \1.",
+    ),
+    (
+        re.compile(r"^ugyldig org\.nr\. for OTP-leverandør: (.+)$"),
+        r"Invalid organisation number for OTP provider: \1.",
+    ),
+    (
+        re.compile(r"^finner ikke aktiv ansatt med id (\d+) i dette selskapet$"),
+        r"Active employee with ID \1 was not found in this company.",
+    ),
+    (
+        re.compile(r"^lønnsart «(.+?)» er deaktivert$"),
+        r'Pay code "\1" is deactivated.',
+    ),
+    (
+        re.compile(r"^lønnsart med kode «(.+?)» finnes allerede i selskapet$"),
+        r'A pay code with code "\1" already exists in this company.',
+    ),
+    (
+        re.compile(
+            r"^ugyldig variabel lønnstype «(.+?)»\. Velg timelonn, overtid, bonus, provisjon, "
+            r"tillegg, trekk, styrehonorar, frilanser eller kaar\.$"
+        ),
+        r'Invalid variable pay type "\1". Choose timelonn, overtid, bonus, provisjon, tillegg, '
+        r"trekk, styrehonorar, frilanser, or kaar.",
+    ),
+    (
+        re.compile(
+            r"^ugyldig kategori «(.+?)»\. Velg lonn, tillegg, styrehonorar, frilanser, "
+            r"kaar eller trekk\.$"
+        ),
+        r'Invalid pay code category "\1". Choose lonn, tillegg, styrehonorar, frilanser, '
+        r"kaar, or trekk.",
+    ),
+    (
+        re.compile(r"^beløp \((.+?) kr\) stemmer ikke med timer \* timesats \((.+?) kr\)$"),
+        r"Amount (\1 NOK) does not match hours * hourly rate (\2 NOK).",
+    ),
+    (
+        re.compile(
+            r"^reiseregning nr\. (\d+) er allerede utbetalt eller reversert og kan ikke "
+            r"bokføres i lønn$"
+        ),
+        r"Travel claim no. \1 has already been paid or reversed and cannot be booked in payroll.",
+    ),
+    (
+        re.compile(
+            r"^reiseregning nr\. (\d+) er allerede koblet til en lønnskjøring og kan ikke "
+            r"utbetales to ganger$"
+        ),
+        r"Travel claim no. \1 is already linked to a payroll run and cannot be paid twice.",
+    ),
+    (
+        re.compile(
+            r"^reiseregning nr\. (\d+) er allerede utbetalt og kan ikke utbetales på nytt via lønn$"
+        ),
+        r"Travel claim no. \1 has already been paid and cannot be paid again via payroll.",
+    ),
+    (
+        re.compile(r"^reiseregning nr\. (\d+) er reversert og kan ikke tas med i lønn$"),
+        r"Travel claim no. \1 has been reversed and cannot be included in payroll.",
+    ),
+    (
+        re.compile(r"^reiseregning nr\. (\d+) må godkjennes før den kan tas med i lønn$"),
+        r"Travel claim no. \1 must be approved before it can be included in payroll.",
+    ),
+    (
+        re.compile(
+            r"^reiseregning nr\. (\d+) \((.+?)\) må kobles til en aktiv ansatt \(employee_id\) "
+            r"før den kan tas med i lønnskjøring$"
+        ),
+        r"Travel claim no. \1 (\2) must be linked to an active employee before it can be "
+        r"included in a payroll run.",
+    ),
+    (
+        re.compile(
+            r"^selskapet var ikke mva-registrert (\d{4}-\d{2}-\d{2}), så mva-kode (\S+) på "
+            r"reiseregning nr\. (\d+) kan ikke gi mva-fradrag ved utbetaling i lønn$"
+        ),
+        r"The company was not VAT-registered on \1, so VAT code \2 on travel claim no. \3 "
+        r"cannot deduct input VAT during payroll payout.",
+    ),
+    (
+        re.compile(r"^selskapet har ingen mva-kode (\S+)$"),
+        r"The company does not have VAT code \1.",
+    ),
+    (
+        re.compile(r"^ugyldig inntektsår: (.+)$"),
+        r"Invalid income year: \1.",
+    ),
+    (
+        re.compile(r"^Feriepengeavsetningen stemmer allerede med valgt sats for (\d{4})\.$"),
+        r"The holiday pay accrual already matches the selected rate for \1.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) har allerede fått utbetalt feriepenger for (\d{4}) i (\d{4}) "
+            r"som overstiger ny avsetning\.$"
+        ),
+        r"\1 has already been paid holiday pay for \2 in \3 exceeding the new accrual.",
+    ),
+    (
+        re.compile(
+            r"^ugyldig ytelsestype «(.+?)»\. Velg sykepenger, foreldrepenger eller pleiepenger$"
+        ),
+        r'Invalid benefit type "\1". Choose sykepenger, foreldrepenger, or pleiepenger.',
+    ),
+    (
+        re.compile(r"^reversering av NAV-refusjon krever en begrunnelse på minst (\d+) tegn$"),
+        r"Reversing a NAV refund claim requires a written reason of at least \1 characters.",
+    ),
+    (
+        re.compile(r"^begrunnelsen kan være høyst (\d+) tegn$"),
+        r"The reason may be at most \1 characters.",
+    ),
+    (
+        re.compile(
+            r"^A-melding for (\d{4}-\d{2}) er merket som sendt fra et annet program\. "
+            r"Angre merkingen først hvis du vil sende en erstatningsmelding fra Myntos\.$"
+        ),
+        r"A-melding for \1 is marked as filed from another program. Undo that mark first "
+        r"if you want to submit a replacement from Myntos.",
+    ),
+    (
+        re.compile(
+            r"^A-melding for (\d{4}-\d{2}) er allerede sendt og godkjent fra Myntos, og kan "
+            r"ikke merkes som sendt fra et annet program\.$"
+        ),
+        r"A-melding for \1 has already been submitted and accepted from Myntos and cannot "
+        r"be marked as filed from another program.",
+    ),
+    (
+        re.compile(
+            r"^A-melding for (\d{4}-\d{2}) er allerede merket som sendt fra et annet program\.$"
+        ),
+        r"A-melding for \1 is already marked as filed from another program.",
+    ),
+    (
+        re.compile(r"^ugyldig år for (a-melding|sammenstillingsoppgave|A07-import): (.+)$"),
+        r"Invalid year for \1: \2.",
+    ),
+    (
+        re.compile(r"^ugyldig måned for a-melding: (.+)$"),
+        r"Invalid month for A-melding: \1.",
+    ),
+    (
+        re.compile(r"^ugyldig kilde for ekstern a-melding: (.+)$"),
+        r"Invalid source for external A-melding: \1.",
+    ),
+    (
+        re.compile(r"^ugyldig (fra-måned|til-måned) for A07-import: (.+)$"),
+        r"Invalid month for A07 import: \2.",
+    ),
+    (
+        re.compile(r"^fra-måned \((\d+)\) kan ikke være etter til-måned \((\d+)\)$"),
+        r"Start month (\1) cannot be after end month (\2).",
+    ),
+    (
+        re.compile(
+            r"^A07-rapporten gjelder organisasjonsnummer (\S+), ikke dette selskapet \((\S+)\)\.$"
+        ),
+        r"The A07 report belongs to organisation number \1, not this company (\2).",
+    ),
+    (
+        re.compile(
+            r"^Myntos leser høyst (\d+) SAF-T-filer, en for hvert år\. "
+            r"Velg et startår under «Flere valg» for å hente inn nyere år\.?$"
+        ),
+        r'Myntos reads at most \1 SAF-T files, one per year. Choose a start year under "More '
+        r'options" to import newer years.',
+    ),
+    (
+        re.compile(
+            r"^Myntos leser høyst (\d+) filer, en per år, på en gang\. "
+            r"Velg et startår for å hente inn nyere år\.?$"
+        ),
+        r"Myntos reads at most \1 files, one per year, at once. Choose a start year to import "
+        r"newer years.",
+    ),
+    (
+        re.compile(
+            r"^[Ii]ngen av SAF-T-filene gjelder fra og med (\d{4}) \(filene gjelder ([^)]+)\)\. "
+            r"Velg et tidligere startår, eller la startår stå tomt\.?$"
+        ),
+        r"None of the SAF-T files cover \1 or later (the files cover \2). Choose an earlier "
+        r"start year, or leave the start year blank.",
+    ),
+    (
+        re.compile(
+            r"^[Ff]ilene gjelder ([^,]+), og ingen av dem er fra og med (\d{4})\. "
+            r"Velg et tidligere startår, eller la startår stå tomt\.?$"
+        ),
+        r"The files cover \1, and none of them are from \2 onwards. Choose an earlier start "
+        r"year, or leave the start year blank.",
+    ),
+    (
+        re.compile(
+            r"^[Ss]tartåret \((\d{4})\) kan ikke være etter «Til og med»-datoen \(([^)]+)\)\.?$"
+        ),
+        r'The start year (\1) cannot be after the "Through date" (\2).',
+    ),
+    (
+        re.compile(
+            r"^[Ff]ilene har til sammen mer enn ([\d\s\u00a0]+) bilagslinjer, som er flere enn "
+            r"Myntos fører i en import\. Velg et senere startår under «Flere valg» for å hente "
+            r"inn færre år om gangen\.?$"
+        ),
+        r"The files have more than \1 voucher lines in total, which is more than Myntos posts "
+        r'in a single import. Choose a later start year under "More options" to import fewer '
+        r"years at a time.",
+    ),
+    (
+        re.compile(
+            r"^EØS-godkjent dokument-e-post er ikke konfigurert på denne installasjonen\. "
+            r"(.+?) sender aldri fakturaer, tilbud, purringer eller lønnsslipper via "
+            r"Cloudflare-kontoepost av hensyn til GDPR og EØS-krav\. "
+            r"Konfigurer en EØS-leverandør i \.env med EEA_DOC_MAIL_SMTP_HOST og "
+            r"EEA_DOC_MAIL_SMTP_FROM \(eventuelt port, brukernavn og passord\), eller "
+            r"EEA_DOC_MAIL_HTTP_URL, EEA_DOC_MAIL_HTTP_API_KEY og EEA_DOC_MAIL_SMTP_FROM\.?$"
+        ),
+        r"EEA-approved document email is not configured on this installation. "
+        r"\1 never sends invoices, quotes, payment reminders, or payslips via "
+        r"Cloudflare account email due to GDPR and EEA requirements. "
+        r"Configure an EEA provider in .env with EEA_DOC_MAIL_SMTP_HOST and "
+        r"EEA_DOC_MAIL_SMTP_FROM (plus optional port, username, and password), or "
+        r"EEA_DOC_MAIL_HTTP_URL, EEA_DOC_MAIL_HTTP_API_KEY, and EEA_DOC_MAIL_SMTP_FROM.",
+    ),
+    (
+        re.compile(
+            r"^en API-nøkkel kan ikke slå på automatisk utsendelse av e-post for purreplan "
+            r"\(regel 5\)\. Personen må slå på e-postutsendelse selv i (.+?)\.?$"
+        ),
+        r"An API key cannot enable automatic email delivery for a reminder plan (rule 5). "
+        r"The person must enable email delivery themselves in \1.",
+    ),
+    (
+        re.compile(r"^Ugyldig .+ for bankoppslag\.?$"),
+        r"Invalid identifier for bank lookup.",
     ),
 )
 
@@ -3882,6 +6003,7 @@ _BY_CODE_EN: dict[str, str] = {
     "company_not_found": "Company not found.",
     "voucher_not_found": "Voucher not found.",
     "attachment_not_found": "Document attachment not found.",
+    "attachment_already_removed": "This document has already been removed from the voucher.",
     "reading_not_found": "AI document reading not found.",
     "party_not_found": "Customer or supplier not found.",
     "bank_account_not_found": "Bank account not found.",
@@ -3901,6 +6023,14 @@ _BY_CODE_EN: dict[str, str] = {
         "This feature requires a 9-digit Norwegian organisation number and is not available "
         "for a private individual profile. If you register a business later, add your "
         "organisation number under Settings -> Company."
+    ),
+    "test_company_forbidden": (
+        "This feature is not available in a test company. Create a real company when you are "
+        "ready for real bookkeeping and external submissions."
+    ),
+    "test_company_limit": (
+        "You have reached the maximum number of active test companies. Delete an existing "
+        "test company before creating a new one."
     ),
     "private_address_required": (
         "A private individual without an organisation number must provide a postal address."
@@ -4037,6 +6167,9 @@ _BY_CODE_EN: dict[str, str] = {
     "invalid_logo": "Invalid logo image.",
     "recurring_invoice_not_found": "Recurring invoice template not found.",
     "invalid_recurring_invoice": "Invalid recurring invoice configuration.",
+    "invalid_recurring_setup": (
+        "Complete recurring invoice setup before creating recurring invoices."
+    ),
     "not_a_customer": "The selected party is not registered as a customer.",
     "unsupported_currency": "Unsupported currency code.",
     "invalid_exchange_rate": "Invalid exchange rate.",
@@ -4208,6 +6341,9 @@ _BY_CODE_EN: dict[str, str] = {
     "mail_document_not_found": "Incoming email document not found.",
     "mail_document_already_booked": "This incoming email document has already been booked.",
     "mail_document_dismissed": "This incoming email document has already been dismissed.",
+    "mail_document_in_spam": (
+        "This incoming email is in Spam. Move it to Inbox before booking it."
+    ),
     "mail_document_invalid": "Invalid booking data for this email document.",
     "ki_plan_not_found": "AI plan not found.",
     "ki_payment_not_found": "AI plan payment not found.",
@@ -4249,7 +6385,6 @@ _BY_CODE_EN: dict[str, str] = {
     "invalid_system_user_resource": "Invalid Altinn 3 system user resource.",
     "system_user_remote": "Could not reach Altinn 3 right now. Please try again shortly.",
     "dialog_not_found": "Altinn dialog not found.",
-    "invalid_dialog_query": "Invalid Altinn dialog query.",
     "dialogporten_remote": (
         "Could not reach Altinn Dialogporten right now. Please try again shortly."
     ),
@@ -4312,6 +6447,8 @@ _BY_CODE_EN: dict[str, str] = {
     "payroll_run_not_found": "Payroll run not found.",
     "payslip_not_found": "Payslip not found.",
     "nav_refund_not_found": "NAV refund claim not found.",
+    "lonn": "Payroll error.",
+    "amelding": "A-melding error.",
     "amelding_not_found": "A-melding submission not found.",
     "duplicate_employee": "An employee with these details already exists.",
     "payroll_run_state": "This payroll run cannot be modified in its current state.",
@@ -4344,6 +6481,8 @@ _BY_CODE_EN: dict[str, str] = {
     "unbalanced_z_report": "The daily cash Z-report does not balance.",
     "owned_security_not_found": "Security holding not found.",
     "formue_valuation_not_found": "Wealth valuation not found.",
+    "security_transaction_not_found": "Security transaction or transfer not found.",
+    "security_state": "This security or transaction cannot be modified in its current state.",
     "invalid_owned_security": "Invalid security holding data.",
     "invalid_formue_valuation": "Invalid wealth valuation data.",
     "skattemelding_attachment_not_found": "Tax return attachment not found.",
@@ -4387,6 +6526,9 @@ _BY_CODE_EN: dict[str, str] = {
     ),
     "invalid_push_device": "Invalid push notification device registration or preference.",
     "push_company_not_found": "Company not found for push notification preferences.",
+    "push_device_rate_limited": (
+        "Too many push device registration requests. Please wait a moment and try again."
+    ),
     "invoice_extra_attachment_not_found": "Invoice attachment not found.",
     "invalid_invoice_attachment": "Invalid invoice attachment.",
     "locked_ehf_attachment": (
@@ -4621,6 +6763,7 @@ _BY_CODE_EN: dict[str, str] = {
     ),
     "printout_wrong_company": "This voucher printout belongs to a different company.",
     "invalid_voucher_import": "The vouchers in this file cannot be posted yet.",
+    "invalid_account_mapping": "The account mapping is invalid.",
     # KI & Analyse plugin error codes
     "chart_request": "Invalid chart request parameters.",
     "ki_revisor_not_available": "AI accounting review is not available right now.",
@@ -4664,6 +6807,24 @@ _BY_CODE_EN: dict[str, str] = {
         "NAV integration or required Altinn system user access is not configured."
     ),
     "nav_inntektsmelding_remote": "Could not complete the request to NAV right now.",
+    "koblinger": "Could not complete the third-party connector request.",
+    "connection_not_found": "Connection not found for this company.",
+    "connector_event_not_found": "Synced settlement not found for this company.",
+    "unknown_connector_provider": "Unknown third-party connector provider.",
+    "invalid_connector_config": "Invalid connector configuration, URL, or accounting mapping.",
+    "connector_auth": "The external provider rejected the credentials or signature.",
+    "connector_sync": "Could not sync data from the external provider right now.",
+    "connector_event_already_booked": "This synced settlement has already been booked.",
+    "connector_event_needs_review": (
+        "This synced settlement requires VAT or balance confirmation before booking."
+    ),
+    "connector_o_auth_not_configured": (
+        "OAuth sign-in is not configured for this provider in this deployment."
+    ),
+    "connector_encryption_unavailable": (
+        "Encryption key for storing third-party connector credentials is not configured."
+    ),
+    "connector_limit_reached": "This company has reached the maximum number of connectors.",
     "internal_error": "Something went wrong on our end.",
 }
 
@@ -4683,20 +6844,75 @@ def _lookup_exact(stripped: str) -> str | None:
     return _EXACT_EN_FOLDED.get(stripped.rstrip(".").casefold())
 
 
-def translate_error_detail(code: str, detail: str, *, language: Language) -> str:
-    """Return an English error ``detail`` when ``language == 'en'``, else ``detail`` unchanged."""
-    if language != "en":
-        return detail
-    stripped = detail.strip()
+_FILENAME_WRAPPER_RE = re.compile(r"^«([^»]+)»:\s+(.+)$")
+_NOTHING_POSTED_RE = re.compile(r"^Ingenting ble ført:\s+(.+)$")
+_NOTHING_ARCHIVED_RE = re.compile(r"^Ingenting ble lagt i bilagsarkivet:\s+(.+)$")
+_DOCS_STOPPED_POSTED_RE = re.compile(
+    r"^Regnskapet er ført, men ikke alle dokumentene i eksporten ble tatt vare på\.\s+"
+    r"(.+?)\s+Det som er tatt vare på, blir ikke lagt inn to ganger\.?$"
+)
+_DOCS_STOPPED_ONLY_RE = re.compile(
+    r"^Ikke alle dokumentene i eksporten ble tatt vare på\.\s+"
+    r"(.+?)\s+Det som er tatt vare på, blir ikke lagt inn to ganger\.?$"
+)
+
+
+def _translate_known_en(stripped: str, *, _depth: int = 0) -> str | None:
+    """Translate ``stripped`` via exact lookup, regex patterns, or recursive job wrappers."""
     exact = _lookup_exact(stripped)
     if exact is not None:
         return exact
     for pattern, replacement in _PATTERNS_EN:
         if pattern.match(stripped):
             return pattern.sub(replacement, stripped)
+    if _depth >= 3:
+        return None
+    if match := _FILENAME_WRAPPER_RE.match(stripped):
+        inner = match.group(2).strip()
+        translated = _translate_known_en(inner, _depth=_depth + 1)
+        if translated is not None:
+            return f"'{match.group(1)}': {translated}"
+        if not looks_like_untranslated_norwegian(inner):
+            return f"'{match.group(1)}': {inner}"
+        return None
+    for wrapper_re, en_prefix, en_suffix in (
+        (_NOTHING_POSTED_RE, "Nothing was posted: ", ""),
+        (_NOTHING_ARCHIVED_RE, "Nothing was added to the voucher archive: ", ""),
+        (
+            _DOCS_STOPPED_POSTED_RE,
+            "The books are posted, but not all documents in the export were saved. ",
+            " Documents already saved will not be added twice.",
+        ),
+        (
+            _DOCS_STOPPED_ONLY_RE,
+            "Not all documents in the export were saved. ",
+            " Documents already saved will not be added twice.",
+        ),
+    ):
+        if match := wrapper_re.match(stripped):
+            inner = match.group(1).strip()
+            translated = _translate_known_en(inner, _depth=_depth + 1)
+            if translated is not None:
+                return f"{en_prefix}{translated}{en_suffix}"
+            if not looks_like_untranslated_norwegian(inner):
+                return f"{en_prefix}{inner}{en_suffix}"
+            return None
+    return None
+
+
+def translate_error_detail(code: str, detail: str, *, language: Language) -> str:
+    """Return an English error ``detail`` when ``language == 'en'``, else ``detail`` unchanged."""
+    if language != "en":
+        return detail
+    stripped = detail.strip()
+    translated = _translate_known_en(stripped)
+    if translated is not None:
+        return translated
     mapped = _BY_CODE_EN.get(code)
     if mapped is not None:
         return mapped
+    source = "error_detail" if code else "localize_text"
+    report_untranslated_text(stripped, source=source, code=code or None)
     return detail
 
 
@@ -4723,10 +6939,8 @@ def translate_http_detail(detail: object, *, language: Language) -> object:
     if language != "en" or not isinstance(detail, str):
         return detail
     stripped = detail.strip()
-    exact = _lookup_exact(stripped)
-    if exact is not None:
-        return exact
-    for pattern, replacement in _PATTERNS_EN:
-        if pattern.match(stripped):
-            return pattern.sub(replacement, stripped)
+    translated = _translate_known_en(stripped)
+    if translated is not None:
+        return translated
+    report_untranslated_text(stripped, source="http_detail")
     return detail

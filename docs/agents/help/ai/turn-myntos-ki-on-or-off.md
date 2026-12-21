@@ -45,7 +45,10 @@ pages: /organisasjon/
 - Only an «Eier» or «Administrator» can change this setting.
 - It applies to one company only: the one shown at the top right.
 - It does not affect external AI assistants connected with a key. Those are
-  switched off under «Innstillinger for selskapet» → «Tilgang»:
+  managed under «Innstillinger for selskapet» → «Tilgang» (you can jump straight
+  there via «Inviter en KI →» inside «KI i Myntos», which opens
+  `https://myntos.no/organisasjon/?focus=ki-invite#tilgang` with «Inviter en KI»
+  highlighted in green):
   https://myntos.no/llms/help/ai/turn-off-keys-for-the-company.md.
 - No key can change this switch; only a person can.
 - Directly above the switch, a small banner also links to **Kronel.no** (our

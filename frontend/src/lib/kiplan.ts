@@ -6,8 +6,9 @@
  * weekly quota percentages, and billing terms that must match the backend.
  */
 
-import { planPrice, type PrintedKiPlan } from '../data/kiplaner';
-import type { KiBillingInvoice, KiPeriod, KiStatus } from './api';
+import { KI_PLANS, planPrice, type PrintedKiPlan } from '../data/kiplaner';
+import type { KiBillingInterval, KiBillingInvoice, KiPeriod, KiStatus } from './api';
+import { t } from './i18n';
 import { formatLevelList } from './kibackend';
 import { formatDay, formatPercent } from './kiinput';
 
@@ -76,17 +77,25 @@ export function monthLine(status: KiStatus): string {
   if (sub !== null && weekly !== null) {
     const resetDay = formatDay(weekly.resets_at);
     const periodEnd = formatDay(sub.current_period_end);
+    const subInterval: KiBillingInterval = sub.billing_interval === 'yearly' ? 'yearly' : 'monthly';
+    const intervalTag =
+      subInterval === 'yearly' ? t(' (årsplan)', ' (yearly plan)') : '';
     const renewal = sub.cancel_at_period_end
       ? ` Avsluttes ${periodEnd}.`
-      : ` Neste fakturaperiode starter ${periodEnd}.`;
+      : sub.current_period_interval === 'yearly' && subInterval === 'monthly'
+        ? t(
+            ` Årsperioden løper til ${periodEnd}, deretter månedlig fakturering.`,
+            ` Yearly period runs until ${periodEnd}, then monthly billing.`,
+          )
+        : ` Neste fakturaperiode starter ${periodEnd}.`;
     if (weekly.remaining_percent <= 0) {
       return (
-        `${sub.plan_name}: ukekvoten er brukt opp (0 % igjen). ` +
+        `${sub.plan_name}${intervalTag}: ukekvoten er brukt opp (0 % igjen). ` +
         `«Lite» svarer til mandag ${resetDay}.${renewal}`
       );
     }
     return (
-      `${sub.plan_name}: ${formatPercent(weekly.remaining_percent)} igjen denne uken ` +
+      `${sub.plan_name}${intervalTag}: ${formatPercent(weekly.remaining_percent)} igjen denne uken ` +
       `(nullstilles mandag ${resetDay}).${renewal}`
     );
   }
@@ -242,11 +251,35 @@ export function formatSignedOreKr(ore: number): string {
   return '0 kr';
 }
 
-export type PlanChangeKind = 'new' | 'upgrade' | 'downgrade' | 'reactivate' | 'same';
+/** Whole calendar day index in Europe/Oslo (exact, DST-safe). */
+function osloDayNumber(input: string | Date): number {
+  const date = typeof input === 'string' ? new Date(input) : input;
+  if (Number.isNaN(date.getTime())) return 0;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Oslo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const year = Number(parts.find((p) => p.type === 'year')?.value ?? '1970');
+  const month = Number(parts.find((p) => p.type === 'month')?.value ?? '1');
+  const day = Number(parts.find((p) => p.type === 'day')?.value ?? '1');
+  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+}
+
+/** Exact integer half-up pro-rata calculation in øre (zero float drift). */
+export function prorateOre(fullOre: number, remainingDays: number, totalDays: number): number {
+  if (fullOre <= 0 || remainingDays <= 0 || totalDays <= 0) return 0;
+  if (remainingDays >= totalDays) return fullOre;
+  return Math.floor((fullOre * remainingDays * 2 + totalDays) / (2 * totalDays));
+}
+
+export type PlanChangeKind = 'new' | 'upgrade' | 'downgrade' | 'reactivate' | 'same' | 'interval';
 
 /** Exact pricing delta and agreement copy for choosing ``plan`` given ``status``. */
 export interface PlanChangeQuote {
   kind: PlanChangeKind;
+  interval: KiBillingInterval;
   isBillingCompany: boolean;
   monthlyDeltaExclOre: number | null;
   dueNowExclOre: number;
@@ -261,7 +294,7 @@ export interface PlanChangeQuote {
   dialogTitle: string;
   /** «Faktureres nå» row inside the confirmation dialog. */
   dueNowLine: string;
-  /** «Månedspris videre» row inside the confirmation dialog. */
+  /** «Videre» row inside the confirmation dialog. */
   monthlyLine: string;
   /** Primary submit button inside the confirmation dialog (explicit payment obligation). */
   confirmButtonLabel: string;
@@ -269,17 +302,30 @@ export interface PlanChangeQuote {
 
 /**
  * Compute exact price differences (relative to any running subscription) and
- * Norwegian agreement summary text for a candidate plan.
+ * Norwegian agreement summary text for a candidate plan and billing interval.
  */
-export function planChangeQuote(plan: PrintedKiPlan, status: KiStatus): PlanChangeQuote {
+export function planChangeQuote(
+  plan: PrintedKiPlan,
+  status: KiStatus,
+  interval: KiBillingInterval = 'monthly',
+  now: Date = new Date(),
+): PlanChangeQuote {
   const sub = status.subscription;
   const isBillingCompany = status.is_billing_company === true;
-  const targetExclOre = parseOre(plan.priceExclVat);
-  const targetInclOre = parseOre(plan.priceInclVat);
+  const isYearly = interval === 'yearly';
+  const targetMonthlyExclOre = parseOre(plan.priceExclVat);
+  const targetYearlyExclOre = parseOre(plan.yearlyPriceExclVat);
+  const targetExclStr = isYearly ? plan.yearlyPriceExclVat : plan.priceExclVat;
+  const targetInclStr = isYearly ? plan.yearlyPriceInclVat : plan.priceInclVat;
+  const targetExclOre = isYearly ? targetYearlyExclOre : targetMonthlyExclOre;
+  const targetInclOre = parseOre(targetInclStr);
+  const unitShort = isYearly ? t('/ år', '/ yr') : t('/ md', '/ mo');
+  const unitSuffix = isYearly ? t('/år', '/yr') : t('/md', '/mo');
 
   if (sub === null) {
     return {
       kind: 'new',
+      interval,
       isBillingCompany,
       monthlyDeltaExclOre: null,
       dueNowExclOre: isBillingCompany ? 0 : targetExclOre,
@@ -287,27 +333,53 @@ export function planChangeQuote(plan: PrintedKiPlan, status: KiStatus): PlanChan
       cardDeltaBadge: null,
       cardDeltaNote: null,
       buttonLabel: `Velg ${plan.name}`,
-      dialogTitle: `Bekreft ${plan.name}`,
+      dialogTitle: isYearly
+        ? t(`Bekreft ${plan.name} (årlig)`, `Confirm ${plan.name} (yearly)`)
+        : `Bekreft ${plan.name}`,
       dueNowLine: isBillingCompany
         ? '0 kr (ingen faktura)'
-        : `${planPrice(plan.priceExclVat)} eks. mva (${planPrice(plan.priceInclVat)} inkl. mva)`,
+        : `${planPrice(targetExclStr)} eks. mva (${planPrice(targetInclStr)} inkl. mva)`,
       monthlyLine: isBillingCompany
-        ? '0 kr / md (ingen faktura)'
-        : `${planPrice(plan.priceExclVat)} / md eks. mva (${planPrice(plan.priceInclVat)} inkl. mva)`,
+        ? isYearly
+          ? t('0 kr / år (ingen faktura)', 'NOK 0 / yr (no invoice)')
+          : '0 kr / md (ingen faktura)'
+        : isYearly
+          ? t(
+              `${planPrice(targetExclStr)} / år eks. mva (${planPrice(targetInclStr)} inkl. mva, 1 mnd gratis)`,
+              `${planPrice(targetExclStr)} / yr excl. VAT (${planPrice(targetInclStr)} incl. VAT, 1 month free)`,
+            )
+          : `${planPrice(plan.priceExclVat)} / md eks. mva (${planPrice(plan.priceInclVat)} inkl. mva)`,
       confirmButtonLabel: isBillingCompany
         ? `Aktiver ${plan.name}`
-        : `Bekreft bestilling (${planPrice(plan.priceInclVat)}/md inkl. mva)`,
+        : isYearly
+          ? t(
+              `Bekreft årsbestilling (${planPrice(targetInclStr)}/år inkl. mva)`,
+              `Confirm yearly order (${planPrice(targetInclStr)}/yr incl. VAT)`,
+            )
+          : `Bekreft bestilling (${planPrice(plan.priceInclVat)}/md inkl. mva)`,
     };
   }
 
   const nextPeriodDay = formatDay(sub.current_period_end);
-  const currentExclOre = parseOre(sub.price_excl_vat);
-  const monthlyDeltaExclOre = targetExclOre - currentExclOre;
+  const subInterval: KiBillingInterval = sub.billing_interval === 'yearly' ? 'yearly' : 'monthly';
+  const periodIsYearly =
+    sub.current_period_interval === 'yearly' ||
+    osloDayNumber(sub.current_period_end) - osloDayNumber(sub.current_period_start) >= 300;
+  const currentPlan = KI_PLANS.find((p) => p.code === sub.plan);
+  const currentMonthlyExclOre =
+    currentPlan !== undefined ? parseOre(currentPlan.priceExclVat) : parseOre(sub.price_excl_vat);
+  const currentYearlyExclOre =
+    currentPlan !== undefined
+      ? parseOre(currentPlan.yearlyPriceExclVat)
+      : parseOre(sub.price_excl_vat);
+  const monthlyDeltaExclOre = targetMonthlyExclOre - currentMonthlyExclOre;
 
-  if (sub.plan === plan.code) {
+  // Same plan AND same renewal interval.
+  if (sub.plan === plan.code && subInterval === interval) {
     if (sub.cancel_at_period_end) {
       return {
         kind: 'reactivate',
+        interval,
         isBillingCompany,
         monthlyDeltaExclOre: 0,
         dueNowExclOre: 0,
@@ -318,15 +390,16 @@ export function planChangeQuote(plan: PrintedKiPlan, status: KiStatus): PlanChan
         dialogTitle: `Fortsett ${plan.name}`,
         dueNowLine: isBillingCompany ? '0 kr (ingen faktura)' : '0 kr nå',
         monthlyLine: isBillingCompany
-          ? '0 kr / md (ingen faktura)'
-          : `${planPrice(plan.priceExclVat)} / md eks. mva fra ${nextPeriodDay}`,
+          ? `0 kr ${unitShort} (ingen faktura)`
+          : `${planPrice(targetExclStr)} ${unitShort} eks. mva fra ${nextPeriodDay}`,
         confirmButtonLabel: isBillingCompany
           ? `Fortsett ${plan.name}`
-          : `Fortsett abonnement (${planPrice(plan.priceInclVat)}/md fra ${nextPeriodDay})`,
+          : `Fortsett abonnement (${planPrice(targetInclStr)}${unitSuffix} fra ${nextPeriodDay})`,
       };
     }
     return {
       kind: 'same',
+      interval,
       isBillingCompany,
       monthlyDeltaExclOre: 0,
       dueNowExclOre: 0,
@@ -336,23 +409,135 @@ export function planChangeQuote(plan: PrintedKiPlan, status: KiStatus): PlanChan
       buttonLabel: plan.name,
       dialogTitle: plan.name,
       dueNowLine: '0 kr nå',
-      monthlyLine: `${planPrice(plan.priceExclVat)} / md eks. mva (${planPrice(plan.priceInclVat)} inkl. mva)`,
+      monthlyLine: `${planPrice(targetExclStr)} ${unitShort} eks. mva (${planPrice(targetInclStr)} inkl. mva)`,
       confirmButtonLabel: `Bekreft ${plan.name}`,
     };
   }
 
-  if (targetExclOre > currentExclOre) {
+  // Active monthly period switching to yearly: starts a fresh 12-month period today
+  // with unused days of the running monthly invoice credited pro-rata.
+  if (!periodIsYearly && isYearly) {
+    const totalDays = Math.max(
+      osloDayNumber(sub.current_period_end) - osloDayNumber(sub.current_period_start),
+      1,
+    );
+    const remainingDays = Math.max(
+      Math.min(osloDayNumber(sub.current_period_end) - osloDayNumber(now), totalDays),
+      0,
+    );
     const billedOre =
-      sub.billed_excl_vat !== undefined ? parseOre(sub.billed_excl_vat) : currentExclOre;
-    const coveredOre = Math.max(billedOre, currentExclOre);
-    const diffNowExclOre = Math.max(0, targetExclOre - coveredOre);
+      sub.billed_excl_vat !== undefined ? parseOre(sub.billed_excl_vat) : parseOre(sub.price_excl_vat);
+    const rawCredit = billedOre > 0 ? prorateOre(billedOre, remainingDays, totalDays) : 0;
+    const creditOre = Math.min(rawCredit, Math.max(0, targetYearlyExclOre - 1));
+    const dueNowExclOre = isBillingCompany ? 0 : Math.max(1, targetYearlyExclOre - creditOre);
+    const dueNowInclOre = isBillingCompany ? 0 : addVatOre(dueNowExclOre);
+    const isUpgrade = targetMonthlyExclOre > currentMonthlyExclOre;
+
+    return {
+      kind: isUpgrade ? 'upgrade' : 'interval',
+      interval,
+      isBillingCompany,
+      monthlyDeltaExclOre,
+      dueNowExclOre,
+      dueNowInclOre,
+      cardDeltaBadge: t('1 mnd gratis', '1 month free'),
+      cardDeltaNote: isBillingCompany
+        ? t('Årsplan (ingen faktura)', 'Yearly plan (no invoice)')
+        : creditOre > 0
+          ? t(
+              `${formatOreKr(dueNowExclOre)} eks. mva nå (fratrukket ${formatOreKr(creditOre)} for ubrukt måned)`,
+              `${formatOreKr(dueNowExclOre)} excl. VAT now (minus ${formatOreKr(creditOre)} unused month credit)`,
+            )
+          : t(
+              `${formatOreKr(dueNowExclOre)} eks. mva (${formatOreKr(dueNowInclOre)} med mva) for 12 mnd`,
+              `${formatOreKr(dueNowExclOre)} excl. VAT (${formatOreKr(dueNowInclOre)} incl. VAT) for 12 mo`,
+            ),
+      buttonLabel: isUpgrade
+        ? t(`Oppgrader til ${plan.name} (årlig)`, `Upgrade to ${plan.name} (yearly)`)
+        : t(`Bytt til ${plan.name} (årlig)`, `Switch to ${plan.name} (yearly)`),
+      dialogTitle: isUpgrade
+        ? t(`Oppgrader til ${plan.name} (årlig)`, `Upgrade to ${plan.name} (yearly)`)
+        : t(`Bytt til årsbetaling (${plan.name})`, `Switch to yearly billing (${plan.name})`),
+      dueNowLine: isBillingCompany
+        ? '0 kr (ingen faktura)'
+        : creditOre > 0
+          ? t(
+              `${formatOreKr(dueNowExclOre)} eks. mva (${formatOreKr(dueNowInclOre)} inkl. mva) etter ${formatOreKr(creditOre)} fradrag for ubrukt måned`,
+              `${formatOreKr(dueNowExclOre)} excl. VAT (${formatOreKr(dueNowInclOre)} incl. VAT) after ${formatOreKr(creditOre)} unused-month credit`,
+            )
+          : `${formatOreKr(dueNowExclOre)} eks. mva (${formatOreKr(dueNowInclOre)} inkl. mva)`,
+      monthlyLine: isBillingCompany
+        ? t('0 kr / år (ingen faktura)', 'NOK 0 / yr (no invoice)')
+        : t(
+            `${planPrice(plan.yearlyPriceExclVat)} / år eks. mva (${planPrice(plan.yearlyPriceInclVat)} inkl. mva, 1 mnd gratis)`,
+            `${planPrice(plan.yearlyPriceExclVat)} / yr excl. VAT (${planPrice(plan.yearlyPriceInclVat)} incl. VAT, 1 month free)`,
+          ),
+      confirmButtonLabel: isBillingCompany
+        ? t(`Aktiver ${plan.name} (årlig)`, `Activate ${plan.name} (yearly)`)
+        : t(
+            `Bekreft årsabonnement (${formatOreKr(dueNowInclOre)} inkl. mva nå)`,
+            `Confirm yearly plan (${formatOreKr(dueNowInclOre)} incl. VAT now)`,
+          ),
+    };
+  }
+
+  // Same plan inside a prepaid yearly period switching next renewal to monthly (or back to yearly).
+  if (sub.plan === plan.code && periodIsYearly && subInterval !== interval) {
+    return {
+      kind: 'interval',
+      interval,
+      isBillingCompany,
+      monthlyDeltaExclOre: 0,
+      dueNowExclOre: 0,
+      dueNowInclOre: 0,
+      cardDeltaBadge: isYearly ? t('Årlig fornyelse', 'Yearly renewal') : t('Månedlig fra fornyelse', 'Monthly at renewal'),
+      cardDeltaNote: isBillingCompany
+        ? t('0 kr nå (ingen faktura)', 'NOK 0 now (no invoice)')
+        : t(`0 kr nå, ${isYearly ? 'årlig' : 'månedlig'} fra ${nextPeriodDay}`, `NOK 0 now, ${isYearly ? 'yearly' : 'monthly'} from ${nextPeriodDay}`),
+      buttonLabel: isYearly
+        ? t(`Behold ${plan.name} årlig`, `Keep ${plan.name} yearly`)
+        : t('Bytt til månedlig ved fornyelse', 'Switch to monthly at renewal'),
+      dialogTitle: isYearly
+        ? t(`Forny ${plan.name} årlig`, `Renew ${plan.name} yearly`)
+        : t(`Bytt til månedlig (${plan.name})`, `Switch to monthly (${plan.name})`),
+      dueNowLine: isBillingCompany ? '0 kr (ingen faktura)' : '0 kr nå',
+      monthlyLine: isBillingCompany
+        ? `0 kr ${unitShort} (ingen faktura)`
+        : `${planPrice(targetExclStr)} ${unitShort} eks. mva (${planPrice(targetInclStr)} inkl. mva) fra ${nextPeriodDay}`,
+      confirmButtonLabel: isBillingCompany
+        ? t('Bekreft endring', 'Confirm change')
+        : t(`Bekreft bytte (0 kr nå)`, `Confirm switch (NOK 0 now)`),
+    };
+  }
+
+  // Tier upgrade inside running monthly OR yearly period.
+  if (targetMonthlyExclOre > currentMonthlyExclOre) {
+    let diffNowExclOre: number;
+    if (periodIsYearly) {
+      const fullDiffOre = Math.max(0, targetYearlyExclOre - currentYearlyExclOre);
+      const totalDays = Math.max(
+        osloDayNumber(sub.current_period_end) - osloDayNumber(sub.current_period_start),
+        1,
+      );
+      const remainingDays = Math.max(
+        Math.min(osloDayNumber(sub.current_period_end) - osloDayNumber(now), totalDays),
+        1,
+      );
+      diffNowExclOre = prorateOre(fullDiffOre, remainingDays, totalDays);
+    } else {
+      const billedOre =
+        sub.billed_excl_vat !== undefined ? parseOre(sub.billed_excl_vat) : currentMonthlyExclOre;
+      const coveredOre = Math.max(billedOre, currentMonthlyExclOre);
+      diffNowExclOre = Math.max(0, targetMonthlyExclOre - coveredOre);
+    }
     const diffNowInclOre = addVatOre(diffNowExclOre);
     const dueNowExclOre = isBillingCompany ? 0 : diffNowExclOre;
     const dueNowInclOre = isBillingCompany ? 0 : diffNowInclOre;
 
-    const cardDeltaBadge = `${formatSignedOreKr(monthlyDeltaExclOre)} / md`;
+    const deltaForBadge = isYearly ? targetYearlyExclOre - currentYearlyExclOre : monthlyDeltaExclOre;
+    const cardDeltaBadge = `${formatSignedOreKr(deltaForBadge)} ${unitShort}`;
     const cardDeltaNote = isBillingCompany
-      ? `${formatSignedOreKr(monthlyDeltaExclOre)} / md (ingen faktura)`
+      ? `${formatSignedOreKr(deltaForBadge)} ${unitShort} (ingen faktura)`
       : dueNowExclOre > 0
         ? `+${formatOreKr(dueNowExclOre)} eks. mva (+${formatOreKr(dueNowInclOre)} med mva) nå`
         : `0 kr ekstra nå, ny pris fra ${nextPeriodDay}`;
@@ -363,9 +548,14 @@ export function planChangeQuote(plan: PrintedKiPlan, status: KiStatus): PlanChan
         : `Oppgrader til ${plan.name}`;
 
     const dueNowLine = isBillingCompany
-      ? `0 kr (ingen faktura, prisforskjell ${formatSignedOreKr(monthlyDeltaExclOre)}/md)`
+      ? `0 kr (ingen faktura, prisforskjell ${formatSignedOreKr(deltaForBadge)}${unitSuffix})`
       : dueNowExclOre > 0
-        ? `+${formatOreKr(dueNowExclOre)} eks. mva (+${formatOreKr(dueNowInclOre)} inkl. mva) i mellomlegg`
+        ? periodIsYearly
+          ? t(
+              `+${formatOreKr(dueNowExclOre)} eks. mva (+${formatOreKr(dueNowInclOre)} inkl. mva) i forholdsmessig mellomlegg ut årsperioden`,
+              `+${formatOreKr(dueNowExclOre)} excl. VAT (+${formatOreKr(dueNowInclOre)} incl. VAT) pro-rata for the rest of the year`,
+            )
+          : `+${formatOreKr(dueNowExclOre)} eks. mva (+${formatOreKr(dueNowInclOre)} inkl. mva) i mellomlegg`
         : '0 kr nå (allerede fakturert denne perioden)';
 
     const confirmButtonLabel = isBillingCompany
@@ -376,6 +566,7 @@ export function planChangeQuote(plan: PrintedKiPlan, status: KiStatus): PlanChan
 
     return {
       kind: 'upgrade',
+      interval,
       isBillingCompany,
       monthlyDeltaExclOre,
       dueNowExclOre,
@@ -386,20 +577,22 @@ export function planChangeQuote(plan: PrintedKiPlan, status: KiStatus): PlanChan
       dialogTitle: `Oppgrader til ${plan.name}`,
       dueNowLine,
       monthlyLine: isBillingCompany
-        ? '0 kr / md (ingen faktura)'
-        : `${planPrice(plan.priceExclVat)} / md eks. mva (${planPrice(plan.priceInclVat)} inkl. mva) fra ${nextPeriodDay}`,
+        ? `0 kr ${unitShort} (ingen faktura)`
+        : `${planPrice(targetExclStr)} ${unitShort} eks. mva (${planPrice(targetInclStr)} inkl. mva) fra ${nextPeriodDay}`,
       confirmButtonLabel,
     };
   }
 
-  // Downgrade (targetExclOre < currentExclOre)
-  const cardDeltaBadge = `${formatSignedOreKr(monthlyDeltaExclOre)} / md`;
+  // Downgrade (targetMonthlyExclOre < currentMonthlyExclOre)
+  const deltaForBadge = isYearly ? targetYearlyExclOre - currentYearlyExclOre : monthlyDeltaExclOre;
+  const cardDeltaBadge = `${formatSignedOreKr(deltaForBadge)} ${unitShort}`;
   const cardDeltaNote = isBillingCompany
-    ? `${formatSignedOreKr(monthlyDeltaExclOre)} / md (ingen faktura)`
+    ? `${formatSignedOreKr(deltaForBadge)} ${unitShort} (ingen faktura)`
     : `0 kr nå, ny pris fra ${nextPeriodDay}`;
 
   return {
     kind: 'downgrade',
+    interval,
     isBillingCompany,
     monthlyDeltaExclOre,
     dueNowExclOre: 0,
@@ -410,8 +603,8 @@ export function planChangeQuote(plan: PrintedKiPlan, status: KiStatus): PlanChan
     dialogTitle: `Bytt til ${plan.name}`,
     dueNowLine: isBillingCompany ? '0 kr (ingen faktura)' : '0 kr nå',
     monthlyLine: isBillingCompany
-      ? '0 kr / md (ingen faktura)'
-      : `${planPrice(plan.priceExclVat)} / md eks. mva (${planPrice(plan.priceInclVat)} inkl. mva) fra ${nextPeriodDay}`,
+      ? `0 kr ${unitShort} (ingen faktura)`
+      : `${planPrice(targetExclStr)} ${unitShort} eks. mva (${planPrice(targetInclStr)} inkl. mva) fra ${nextPeriodDay}`,
     confirmButtonLabel: isBillingCompany
       ? `Bytt til ${plan.name}`
       : `Bekreft bytte til ${plan.name} (0 kr nå)`,

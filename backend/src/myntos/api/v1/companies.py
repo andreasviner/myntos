@@ -20,13 +20,10 @@ chooses between asking for access there and confirming anyway
 """
 
 import contextlib
-from collections.abc import Sequence
-from dataclasses import asdict
-from datetime import date, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Query, Request, status
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel
 
 from myntos import ext
 from myntos.api.deps import (
@@ -37,21 +34,46 @@ from myntos.api.deps import (
     OutgoingMail,
     Storage,
     can_see_psd2,
-    key_write,
 )
-from myntos.api.v1.enhetsregisteret import RegisteredUnitResponse, RoleResponse
+from myntos.api.v1.companies_schemas import (
+    BankAccountResponse as BankAccountResponse,
+)
+from myntos.api.v1.companies_schemas import (
+    CompanyLogoItemResponse as CompanyLogoItemResponse,
+)
+from myntos.api.v1.companies_schemas import (
+    CompanyLogosResponse as CompanyLogosResponse,
+)
+from myntos.api.v1.companies_schemas import (
+    CompanyResponse as CompanyResponse,
+)
+from myntos.api.v1.companies_schemas import (
+    CompanySetupResponse as CompanySetupResponse,
+)
+from myntos.api.v1.companies_schemas import (
+    CompanySetupStepResponse as CompanySetupStepResponse,
+)
+from myntos.api.v1.companies_schemas import (
+    ConfirmCompanyRequest as ConfirmCompanyRequest,
+)
+from myntos.api.v1.companies_schemas import (
+    CreateCompanyRequest as CreateCompanyRequest,
+)
+from myntos.api.v1.companies_schemas import (
+    UpdateCompanyRequest as UpdateCompanyRequest,
+)
 from myntos.api.v1.skatt import authorized_parties_for
+from myntos.auth.company_2fa import non_2fa_compliant_company_ids
 from myntos.auth.idporten import client as idporten_client
 from myntos.auth.idporten import vault as idporten_vault
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
+from myntos.domain.bank import service as bank_service
 from myntos.domain.data_sharing import service as data_sharing_service
 from myntos.domain.data_sharing.models import DataSharingLevel
 from myntos.domain.faktura import kid as faktura_kid
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import service as faktura_service
-from myntos.domain.faktura.models import PdfStyle
-from myntos.domain.identity import register_match
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.access import (
     Permission,
@@ -60,221 +82,17 @@ from myntos.domain.identity.access import (
     require_permission,
 )
 from myntos.domain.identity.models import CompanyMembership
-from myntos.domain.identity.register_match import RegisterAccess
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger import setup as setup_service
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.mottak import service as mottak_service
-from myntos.integrations import ademico, brreg, open_banking
+from myntos.integrations import ademico, open_banking
 from myntos.integrations.altinn.authorized_parties import flatten
 from myntos.integrations.brreg import BrregError
 
 router = APIRouter(tags=["companies"])
-
-
-class BankAccountResponse(BaseModel):
-    """One kontonummer, as stored.
-
-    ``account`` is eleven digits with no separators, the form the EHF file and
-    the PDF use. The interface groups it for reading (``1506.20.33158``); the
-    wire does not, because a grouped number is a display of a value rather than
-    the value.
-    """
-
-    id: int
-    account: str
-    label: str | None
-    iban: str | None = None
-    bic: str | None = None
-    # The one an invoice is paid into when it names none itself. Exactly one
-    # account carries it, for as long as the company has any at all.
-    is_primary: bool
-    # Whether this Norwegian bank account has an active Nets OCR/KID agreement.
-    # Outgoing invoices default to automatic KID only when this is true.
-    ocr_enabled: bool = False
-    # Automatic KID format: "unik" (default — unique non-pattern opaque digits
-    # + check, fixed length, default 10), "dato_faktura" (YYYYMMDD + invoice
-    # number + check), "aar_faktura" (YYYY + invoice number + check), or
-    # "faktura" (invoice number + check).
-    ocr_kid_format: Literal["dato_faktura", "aar_faktura", "faktura", "unik"] = "unik"
-    # Optional fixed total KID digit length (4-25 for "faktura", 6-25 for
-    # "aar_faktura", 8-25 for "unik" [defaults to 10], 10-25 for
-    # "dato_faktura", including check digit). Null means variable length (or 10 for "unik").
-    ocr_kid_length: int | None = 10
-    # Check-digit modulus agreed in the bank's OCR contract ("mod10" or "mod11").
-    ocr_kid_modulus: Literal["mod10", "mod11"] = "mod10"
-
-
-class CompanyResponse(BaseModel):
-    id: int
-    organization_id: int
-    orgnr: str | None
-    is_private: bool = False
-    name: str
-    address_line: str | None
-    postal_code: str | None
-    city: str | None
-    currency_code: str
-    # What a salgsdokument has to be able to state about the seller (see
-    # bokføringsforskriften § 5-1-2 and myntos.domain.faktura).
-    vat_registered: bool
-    # The day the registration took effect, when later than the start of the
-    # books. Decides the VAT defaults of new entries dated before it; null is
-    # "registered for as long as these books go back".
-    vat_registered_from: date | None
-    # The last day the company was registered in Merverdiavgiftsregisteret
-    # (inclusive), when it has deregistered or is deregistering. Entries dated
-    # on or before this day keep full VAT codes even after vat_registered is
-    # false; entries after it cannot use VAT codes.
-    vat_registered_until: date | None
-    in_foretaksregisteret: bool
-    organisation_form: str | None
-    # Every account the company is paid into, primary first. A list and not a
-    # field: a business with a driftskonto and a skattetrekkskonto has two, and
-    # which one an invoice names is a per-invoice choice with this default.
-    # Empty is the ordinary state of new books, and it is what stops a
-    # salgsdokument being issued (see myntos.domain.faktura.compliance).
-    bank_accounts: list[BankAccountResponse]
-    # Whether this company's bilag may be shown to a model. See
-    # myntos.domain.ledger.models.Company.
-    ki_enabled: bool
-    # Whether keys for agents and integrations may be made for and used in these
-    # books. Switched by PUT /companies/{id}/agent-access, never by the PATCH
-    # below: it is access, and it has its own permission. See
-    # myntos.domain.ledger.models.Company.
-    agent_access_enabled: bool
-    # What these books let Myntos use to improve Myntos, ``none`` unless an
-    # owner or admin chose otherwise. Changed by PUT /companies/{id}/datadeling,
-    # never by the PATCH below. See docs/data-sharing.md.
-    data_sharing: DataSharingLevel
-    # --- Copied from Enhetsregisteret ---
-    # Refreshed by POST /companies/{id}/hent and by a confirmation. The register
-    # is the authority for all of them, so these are a cache with a timestamp
-    # rather than a second opinion; register_synced_at is null until it has
-    # been read for this company at least once.
-    industry_code: str | None
-    industry_description: str | None
-    website: str | None
-    phone: str | None
-    email: str | None
-    parent_orgnr: str | None
-    register_synced_at: datetime | None
-    # Whether somebody has proved through Altinn that they may act for this
-    # orgnr. False is the ordinary state for books somebody just typed an orgnr
-    # into, and the interface says "ubekreftet" rather than hiding anything:
-    # bookkeeping is not gated on it, ownership is.
-    verified: bool
-    verified_at: datetime | None
-    # Always "free": the books cost nothing (see Company.plan). Kept in the
-    # response so a client that reads it does not break. A company's KI plan is
-    # a month at a time, so it is read from GET …/ki, not from here.
-    plan: str
-    # The last day of the books when the company has been dissolved (oppløst),
-    # and null while it is in business. Set by POST
-    # /companies/{id}/arsavslutning/opplosning; nothing may be posted after it,
-    # and its year's skattemelding is a forhåndsfastsetting.
-    wound_up_on: date | None = None
-    # Earliest open financial year in Myntos («Første regnskapsår i Myntos»),
-    # derived from min(FinancialYear.year). Redacted to null for zero-books
-    # roles without ledger:read.
-    first_financial_year: int | None = None
-    # True when the company has uploaded a logo (GET/PUT/DELETE …/faktura/logo).
-    has_logo: bool = False
-    # Opaque 12-char cache tag that changes whenever the logo is replaced, or null when unset.
-    logo_version: str | None = None
-    # How the uploaded logo is arranged on outgoing PDFs (PATCH …/faktura/logo).
-    logo_layout: logo_service.LogoLayout = logo_service.LogoLayout.SIDE_BY_SIDE
-    # Default visual style preset for newly created invoice PDFs (PATCH …/faktura/utseende).
-    invoice_pdf_style: PdfStyle = PdfStyle.STANDARD
-    # Number of unhandled (``ny``) incoming EHF + e-mail invoices waiting in
-    # Mottatt (/innkommende/). Populated on GET /companies and
-    # GET /companies/{company_id} so the top navigation badge paints with zero
-    # extra round trips; redacted to 0 for zero-books roles without ledger:read.
-    unbooked_incoming_count: int = 0
-    # Actionable pending setup step codes (``bankkonto``, ``adresse``,
-    # ``bekreft_selskap``, ``efaktura``, ``altinn_systembruker``, and
-    # ``bankintegrasjon`` when a paid tier unlocks live PSD2) so the header
-    # setup badge paints with zero extra round trips. Empty for roles without
-    # ``organization:manage``, synthetic sandboxes, and wound-up companies.
-    setup_pending_steps: list[str] = Field(default_factory=list)
-    role: str
-    permissions: list[str]
-
-
-class CreateCompanyRequest(BaseModel):
-    organization_id: int
-    # Nine digits for a registered business; omit or pass null together with
-    # address_line (and optionally is_private=true or organisation_form="PRIVAT")
-    # to set up books for a private individual without an orgnr.
-    orgnr: str | None = Field(default=None, max_length=11)
-    is_private: bool = False
-    name: str = Field(min_length=1, max_length=255)
-    address_line: str | None = Field(default=None, max_length=255)
-    postal_code: str | None = Field(default=None, max_length=16)
-    city: str | None = Field(default=None, max_length=128)
-    # Which year the books start in. Everything before it is refused, because
-    # the seeded VAT rates are only asserted from this year onwards.
-    first_financial_year: int | None = Field(default=None, ge=2000, le=2100)
-    # Normally taken from Enhetsregisteret by the signup flow rather than typed.
-    vat_registered: bool = False
-    in_foretaksregisteret: bool = False
-    organisation_form: str | None = Field(default=None, max_length=16)
-    # The account the signup form asks for, which becomes the company's primary.
-    # It has no counterpart on the update below: accounts are a collection, and
-    # /companies/{id}/bankkontoer owns them. Kept here because a new company has
-    # no accounts to add one *to* yet, and asking for the first one while the
-    # person is already filling in a form is the cheap moment.
-    bank_account: str | None = Field(default=None, max_length=34)
-    # Optional subscription plan code and agreement confirmation used by
-    # commercial deployments that require selecting a plan at company setup.
-    plan: str | None = Field(default=None, max_length=32)
-    terms_accepted: bool = Field(default=False)
-    # Validated in the route via identity_service.validate_email_address() so
-    # typos return localized 422 invalid_email rather than raw Pydantic 422s.
-    billing_email: str | None = Field(
-        default=None, max_length=320, json_schema_extra={"format": "email"}
-    )
-
-
-class ConfirmCompanyRequest(BaseModel):
-    """What the person has already said yes to. Optional: no body is all false."""
-
-    even_if_claimed: bool = Field(
-        default=False,
-        description=(
-            "True when the person has been told that another account in Myntos "
-            "has confirmed this company already, and wants to confirm it here too. "
-            "Send it only after showing them that, never on the first attempt."
-        ),
-    )
-
-
-class UpdateCompanyRequest(BaseModel):
-    """Every field omitted is left alone.
-
-    The orgnr is here, unlike the other keys in this system, because it is nine
-    digits somebody typed and a typo in it is worth being able to correct. It
-    stops being editable the moment ownership is confirmed (see
-    :func:`myntos.domain.ledger.service.update_company_profile`).
-    """
-
-    orgnr: str | None = Field(default=None, min_length=9, max_length=11)
-    name: str | None = Field(default=None, min_length=1, max_length=255)
-    address_line: str | None = Field(default=None, max_length=255)
-    postal_code: str | None = Field(default=None, max_length=16)
-    city: str | None = Field(default=None, max_length=128)
-    vat_registered: bool | None = None
-    # Sent as null to clear it, which is why the route reads whether the key
-    # was present rather than whether it is None.
-    vat_registered_from: date | None = None
-    vat_registered_until: date | None = None
-    in_foretaksregisteret: bool | None = None
-    organisation_form: str | None = Field(default=None, max_length=16)
-    ki_enabled: bool | None = None
-    # Earliest financial year in Myntos. Changing it is subject to bookkeeping
-    # safeguards (see :func:`myntos.domain.ledger.service.change_first_financial_year`).
-    first_financial_year: int | None = Field(default=None, ge=2000, le=2100)
 
 
 def _setup_capabilities() -> setup_service.SetupDeploymentCapabilities:
@@ -300,14 +118,19 @@ def _company_response(
     unbooked_incoming_count: int = 0,
     first_financial_year: int | None = None,
     setup_pending_steps: list[str] | None = None,
+    connected_bank_names: tuple[dict[int, str], dict[str, str]] | None = None,
+    books_accessible: bool = True,
 ) -> CompanyResponse:
-    can_read_books = has_permission(membership.role, Permission.LEDGER_READ)
-    can_manage = has_permission(membership.role, Permission.ORGANIZATION_MANAGE)
+    can_read_books = books_accessible and has_permission(membership.role, Permission.LEDGER_READ)
+    can_manage = books_accessible and has_permission(
+        membership.role, Permission.ORGANIZATION_MANAGE
+    )
     return CompanyResponse(
         id=company.id,
         organization_id=company.organization_id,
         orgnr=company.orgnr,
         is_private=company.is_private,
+        is_test=bool(getattr(company, "is_test", False)),
         name=company.name,
         address_line=company.address_line,
         postal_code=company.postal_code,
@@ -329,9 +152,15 @@ def _company_response(
                 BankAccountResponse(
                     id=account.id,
                     account=account.account,
+                    account_kind=getattr(account, "account_kind", "norsk_bank") or "norsk_bank",
                     label=account.label,
+                    bank_name=bank_service.resolve_connected_bank_name(
+                        account.id, account.account, connected_bank_names
+                    ),
                     iban=account.iban,
                     bic=account.bic,
+                    currency=getattr(account, "currency", "NOK") or "NOK",
+                    ledger_account_number=getattr(account, "ledger_account_number", None),
                     is_primary=account.is_primary,
                     ocr_enabled=bool(getattr(account, "ocr_enabled", False)),
                     ocr_kid_format=faktura_kid.config_from_bank_account(account).kid_format,
@@ -374,6 +203,16 @@ def _company_response(
         logo_version=logo_service.logo_version(company),
         logo_layout=logo_service.logo_layout_of(company),
         invoice_pdf_style=faktura_service.company_pdf_style_of(company),
+        invoice_email_style=faktura_service.company_email_style_of(company),
+        email_logo_layout=logo_service.email_logo_layout_of(company),
+        invoice_bcc_email=company.invoice_bcc_email if can_read_books else None,
+        recurring_default_channel=_recurring_channel_of(company),
+        recurring_setup_completed=company.is_recurring_setup_complete if can_read_books else False,
+        recurring_setup_completed_at=(
+            None
+            if not can_read_books or company.recurring_setup_completed_at is None
+            else as_utc(company.recurring_setup_completed_at)
+        ),
         unbooked_incoming_count=unbooked_incoming_count if can_read_books else 0,
         setup_pending_steps=list(setup_pending_steps or []) if can_manage else [],
         role=membership.role.value,
@@ -404,12 +243,18 @@ async def _company_response_with_counts(
         capabilities=_setup_capabilities(),
         include_psd2=include_psd2,
     )
+    bank_names_map = (
+        await bank_service.connected_bank_names_by_company(db, [company.id])
+        if can_read_books and include_psd2
+        else {}
+    )
     return _company_response(
         company,
         membership,
         unbooked_incoming_count=unbooked_incoming_count,
         first_financial_year=first_financial_year,
         setup_pending_steps=setup_pending_map.get(company.id, []),
+        connected_bank_names=bank_names_map.get(company.id),
     )
 
 
@@ -425,18 +270,25 @@ async def list_companies(user: CurrentUser, db: DbSession) -> list[CompanyRespon
     ``GET /api/v1/agent/me`` instead.
     """
     companies = await ledger_service.list_companies(db, user_id=user.id)
+    locked_2fa_ids = await non_2fa_compliant_company_ids(db, companies, user)
+    accessible_companies = [
+        (company, membership)
+        for company, membership in companies
+        if company.id not in locked_2fa_ids
+    ]
     readable_ids = [
         company.id
-        for company, membership in companies
+        for company, membership in accessible_companies
         if has_permission(membership.role, Permission.LEDGER_READ)
     ]
     incoming_counts = await mottak_service.count_unbooked_incoming_by_company(db, readable_ids)
     first_years = await ledger_service.first_financial_years_by_company(db, readable_ids)
     setup_pending_map = await setup_service.pending_setup_steps_by_company(
         db,
-        companies,
+        accessible_companies,
         capabilities=_setup_capabilities(),
     )
+    bank_names_map = await bank_service.connected_bank_names_by_company(db, readable_ids)
     return [
         _company_response(
             company,
@@ -444,27 +296,29 @@ async def list_companies(user: CurrentUser, db: DbSession) -> list[CompanyRespon
             unbooked_incoming_count=incoming_counts.get(company.id, 0),
             first_financial_year=first_years.get(company.id),
             setup_pending_steps=setup_pending_map.get(company.id, []),
+            connected_bank_names=bank_names_map.get(company.id),
+            books_accessible=company.id not in locked_2fa_ids,
         )
         for company, membership in companies
     ]
 
 
-class CompanyLogoItemResponse(BaseModel):
-    """One company's logo packaged as a data URL for the multi-company selector."""
-
-    company_id: int
-    logo_version: str
-    content_type: str
-    data_url: str
-
-
-class CompanyLogosResponse(BaseModel):
-    """Logos for the caller's companies that have one uploaded."""
-
-    logos: list[CompanyLogoItemResponse]
-
-
 _MAX_LOGO_BATCH_IDS = 50
+
+
+def _recurring_channel_of(
+    company: Company,
+) -> Literal["auto", "ehf", "epost", "ehf_og_epost", "ingen"]:
+    raw = (getattr(company, "recurring_default_channel", None) or "auto").strip()
+    if raw == "ehf":
+        return "ehf"
+    if raw == "epost":
+        return "epost"
+    if raw == "ehf_og_epost":
+        return "ehf_og_epost"
+    if raw == "ingen":
+        return "ingen"
+    return "auto"
 
 
 def _parse_company_ids_param(raw: str | None) -> set[int] | None:
@@ -564,8 +418,10 @@ async def create_company(
     )
     creation_options = ext.CompanyCreationOptions(
         plan=payload.plan,
+        billing_interval=payload.billing_interval,
         terms_accepted=payload.terms_accepted,
         billing_email=validated_billing_email,
+        is_test=payload.is_test,
     )
     ext.validate_company_creation(options=creation_options)
 
@@ -577,6 +433,7 @@ async def create_company(
         created_by_user_id=user.id,
         orgnr=payload.orgnr,
         is_private=payload.is_private,
+        is_test=payload.is_test,
         name=payload.name,
         first_financial_year=payload.first_financial_year or utc_now().year,
         address_line=payload.address_line,
@@ -612,287 +469,10 @@ async def create_company(
     created_for = await identity_service.get_company_membership(
         db, company_id=company.id, user_id=user.id
     )
-    if company.has_orgnr:
+    if company.has_orgnr and not company.is_test:
         with contextlib.suppress(BrregError):
             await _refresh(db, company, created_for)
     return await _company_response_with_counts(db, company, created_for)
-
-
-class RoleAccessResponse(RoleResponse):
-    """A registered role, plus whether that person can open these books.
-
-    The board list and the member list are two answers to almost the same
-    question, and until this field existed nothing said whether they agreed. A
-    daglig leder nobody ever invited looked exactly like one who logs in daily.
-
-    Deliberately a subclass rather than three more fields on
-    :class:`~myntos.api.v1.enhetsregisteret.RoleResponse`, for a reason that
-    would otherwise bite silently: the stored register snapshot is a dump of
-    ``RoleResponse``, so anything added there would be *written into the
-    snapshot* and served back weeks later as though the register had said it.
-    Access is resolved fresh on every read, from the membership table, which is
-    the only way it can be right.
-
-    ``access`` is never a permission and never enforces anything. See
-    :mod:`myntos.domain.identity.register_match` for what a name match is
-    actually worth.
-    """
-
-    access: RegisterAccess = RegisterAccess.NONE
-    # The organization role they hold, or would hold on accepting. Null when
-    # nobody was matched.
-    access_role: str | None = None
-    # The Myntos-side name, when it differs from the register's, so an
-    # administrator can see why two spellings were treated as one person.
-    access_name: str | None = None
-    # Where a pending invitation went, so "invitert" can say to which address.
-    access_email: str | None = None
-
-
-class RegisterResponse(BaseModel):
-    """What Enhetsregisteret says about a company, and when it said it.
-
-    Served by two endpoints with the same shape on purpose. ``GET .../register``
-    hands back what is stored, without leaving the building; ``POST .../hent``
-    asks Brønnøysund and hands back the answer it stored. The page that renders
-    one renders the other, and does not need to know which it got.
-    """
-
-    unit: RegisteredUnitResponse
-    roles: list[RoleAccessResponse]
-    # When the register was asked. Shown beside the data, because a cached
-    # answer that does not say how old it is invites being read as current.
-    fetched_at: datetime
-
-
-class RefreshResponse(RegisterResponse):
-    """A register answer that was just fetched, and what it moved on the way in."""
-
-    company: CompanyResponse
-    # Field names, in the response model's own vocabulary, so the interface can
-    # name what changed rather than saying "something did". Empty when the
-    # register agreed with everything already stored, which is the ordinary case
-    # and worth saying plainly.
-    changed: list[str]
-
-
-async def _with_access(
-    db: DbSession,
-    *,
-    company_id: int,
-    roles: Sequence[RoleResponse],
-    may_manage_members: bool,
-) -> list[RoleAccessResponse]:
-    """Say, for each registered role holder, whether they can see these books.
-
-    One query for the members and one for the pending invitations, then a pure
-    match per role, rather than a lookup per name, which on a board of nine is
-    nine round trips for an answer that changes when somebody is invited.
-
-    Nothing is short-circuited when the list is empty: a company with no
-    pending invitations still has members, and one with no roles simply
-    produces no rows.
-
-    Both lists are the *company's*, because that is what access now means: a
-    board member who can open these books has a membership on them, and a
-    pending invitation names them too. Somebody who keeps the account's other
-    companies does not appear here at all, which is the point.
-
-    ``may_manage_members`` decides whether the *address* a pending invitation
-    went to travels with it. This list is readable by everyone who can open the
-    company, a viewer included; the invitation list is not
-    (``MEMBER_MANAGE``), and answering with an invited address here would route
-    around that. The state still shows, because "this person has been asked" is
-    a fact about the board. Only the address is withheld.
-    """
-    if not roles:
-        return []
-    members = [
-        register_match.MemberName(
-            user_id=member.user_id,
-            role=member.role,
-            account_name=member.user.full_name,
-            verified_name=(
-                member.user.government_identity.full_name
-                if member.user.government_identity is not None
-                else None
-            ),
-        )
-        for member in await identity_service.list_company_members(db, company_id)
-    ]
-    invitations = [
-        register_match.InvitedName(
-            invitation_id=invitation.id,
-            role=invitation.role,
-            email=invitation.email,
-            full_name=invitation.full_name,
-        )
-        for invitation in await identity_service.list_invitations(db, company_id)
-    ]
-    decorated: list[RoleAccessResponse] = []
-    for role in roles:
-        found = register_match.match_person(
-            role.name, orgnr=role.orgnr, members=members, invitations=invitations
-        )
-        decorated.append(
-            RoleAccessResponse(
-                **role.model_dump(),
-                access=found.access,
-                access_role=None if found.role is None else found.role.value,
-                access_name=found.matched_name,
-                access_email=found.email if may_manage_members else None,
-            )
-        )
-    return decorated
-
-
-def _role_response(role: brreg.Role) -> RoleResponse:
-    return RoleResponse(
-        group=role.group,
-        group_description=role.group_description,
-        code=role.code,
-        description=role.description,
-        name=role.name,
-        orgnr=role.orgnr,
-        elected_by=role.elected_by,
-    )
-
-
-async def _refresh(
-    db: DbSession, company: Company, membership: CompanyMembership
-) -> RefreshResponse:
-    """Read the register and copy what it says onto ``company``.
-
-    Every failure here is :mod:`myntos.integrations.brreg`'s own error, which
-    the error handler renders: 404 for a number the register does not know,
-    410 for a deleted unit, 502 for a register that would not answer. None of
-    them is dressed up as success: a refresh that quietly did nothing would
-    leave the interface claiming the company was up to date.
-    """
-    orgnr = require_company_orgnr(company, feature="Oppslag mot Enhetsregisteret")
-    unit = await brreg.lookup_unit(orgnr)
-    changed = await ledger_service.refresh_company_from_register(db, company=company, unit=unit)
-    # The roles ride along on the unit's success rather than gating it: they are
-    # a second request, and letting it throw the first one's result away would
-    # mean a company with an odd role list could never be refreshed at all.
-    # ``None`` rather than ``[]`` is the difference between "the register says
-    # this company has no roles" and "we did not get to ask", and only the first
-    # should replace what is already stored.
-    roles: list[brreg.Role] | None = None
-    with contextlib.suppress(BrregError):
-        roles = await brreg.fetch_roles(orgnr, parent_orgnr=unit.parent_orgnr)
-
-    unit_response = RegisteredUnitResponse(**asdict(unit))
-    role_responses = None if roles is None else [_role_response(role) for role in roles]
-    # Stored in the shape it is served in, so the cached answer and this one are
-    # the same document. See ledger_service.store_register_snapshot.
-    snapshot = await ledger_service.store_register_snapshot(
-        db,
-        company=company,
-        unit=unit_response.model_dump(mode="json"),
-        roles=(
-            None
-            if role_responses is None
-            else [item.model_dump(mode="json") for item in role_responses]
-        ),
-    )
-    return RefreshResponse(
-        company=await _company_response_with_counts(db, company, membership),
-        changed=changed,
-        unit=unit_response,
-        # What was just stored, which after a failed role lookup is what was
-        # stored before, the board we last knew about rather than none. The
-        # access marks are resolved here rather than stored, for the reason
-        # RoleAccessResponse gives.
-        roles=await _with_access(
-            db,
-            company_id=company.id,
-            roles=[RoleResponse(**item) for item in snapshot.roles],
-            # Every route that reaches here has already required
-            # ORGANIZATION_MANAGE, which only admins and owners hold and which
-            # carries MEMBER_MANAGE with it, so there is no viewer on this path
-            # to withhold an invited address from.
-            may_manage_members=True,
-        ),
-        fetched_at=as_utc(snapshot.fetched_at),
-    )
-
-
-@router.get("/companies/{company_id}/register")
-async def read_register(context: CurrentCompany, db: DbSession) -> RegisterResponse | None:
-    """What the register last said about this company, without asking it again.
-
-    ``null`` when nothing has been stored yet, or when everything stored was
-    fetched under an orgnr this company no longer has.
-
-    This is what a page load should use. Asking Brønnøysund on every visit
-    spends a round trip on an answer that changes a few times a year, and makes
-    the page depend on a service that has nothing to do with whether the books
-    work. ``POST .../hent`` stays the way to ask for a fresh one.
-
-    Readable by anyone with ``ledger:read``, unlike the refresh: this is a lookup
-    of what is already stored, and it writes nothing. Zero-books roles
-    (``ansatt``) are refused with 403 because this endpoint maps registered
-    board members onto company access.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    snapshot = await ledger_service.get_register_snapshot(db, company=context.company)
-    if snapshot is None:
-        return None
-    try:
-        unit = RegisteredUnitResponse(**snapshot.unit)
-        stored = [RoleResponse(**role) for role in snapshot.roles]
-    except ValidationError:
-        # A snapshot stored before a field was added or renamed. Answering
-        # "nothing stored" sends the caller to the refresh, which replaces it,
-        # a better outcome than a 500 on a cache.
-        return None
-    return RegisterResponse(
-        unit=unit,
-        # Resolved now, not when the snapshot was stored: who can see the books
-        # changes when somebody is invited, and the register's answer does not.
-        roles=await _with_access(
-            db,
-            company_id=context.company.id,
-            roles=stored,
-            may_manage_members=has_permission(context.membership.role, Permission.MEMBER_MANAGE),
-        ),
-        fetched_at=as_utc(snapshot.fetched_at),
-    )
-
-
-@router.post(
-    "/companies/{company_id}/hent",
-    openapi_extra=key_write("hente selskapets opplysninger fra Enhetsregisteret på nytt"),
-)
-async def refresh_company(context: CurrentCompany, db: DbSession) -> RefreshResponse:
-    """Re-read everything Enhetsregisteret says about this company.
-
-    The register is the authority for the address, the organisasjonsform, the
-    næringskode, the contact details and (the two that decide what an invoice
-    may claim) the VAT and Foretaksregisteret markings. Businesses move, cross
-    the VAT threshold and change their næring, and none of those events tells
-    Myntos anything. This is how the copy catches up.
-
-    ``ORGANIZATION_MANAGE`` because it can change what every future
-    salgsdokument claims about the seller, which is the same reason editing
-    those fields by hand needs it.
-
-    The name is deliberately not touched (see
-    :func:`myntos.domain.ledger.service.refresh_company_from_register`).
-
-    With a key, ``roles`` comes back empty. Signed in, each board member
-    carries whether they have access to these books, and who has access is
-    never a key's to read (docs/agents-and-api.md rule 5, the reason
-    ``GET …/register`` is closed to keys). The board itself is public: read it
-    from ``GET /api/v1/enhetsregisteret/{orgnr}/roller``.
-    """
-    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    require_company_orgnr(context.company, feature="Oppslag mot Enhetsregisteret")
-    refreshed = await _refresh(db, context.company, context.membership)
-    if context.agent_key is not None:
-        refreshed.roles = []
-    return refreshed
 
 
 @router.post("/companies/{company_id}/bekreft")
@@ -921,12 +501,15 @@ async def verify_company(
       which confirms these books too. Both sets can then file for the company,
       which is why nobody gets the second without being asked. The other way
       forward is asking an administrator there for access.
+    - **409 ``test_company_forbidden``**: test companies cannot be confirmed in
+      Altinn.
 
     ``ORGANIZATION_MANAGE``, the same permission as creating a set of books:
     settling whose company this is is an administrative act, and the personal
     ID-porten login it rests on belongs to the person making it.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_non_test_company(context.company, feature="Eierskapsbekreftelse i Altinn")
     require_company_orgnr(context.company, feature="Eierskapsbekreftelse i Altinn")
     parties = await authorized_parties_for(db, user)
     # Subunits included, and flattened the same way the picker shows them: a
@@ -1001,36 +584,21 @@ async def get_company(request: Request, context: CurrentCompany, db: DbSession) 
     )
 
 
-class CompanySetupStepResponse(BaseModel):
-    """One setup step in a company's guided account setup checklist («Oppsett»)."""
-
-    code: str
-    title: str
-    description: str
-    completed: bool
-    status: Literal["ferdig", "pagaar", "mangler", "krever_plan"]
-    status_note: str | None = None
-    href: str
-    action_label: str
-    required_permission: str
-    can_complete: bool
-    info_href: str | None = None
-    info_label: str | None = None
-
-
-class CompanySetupResponse(BaseModel):
-    """Guided account setup checklist («Oppsett») for one company."""
-
-    company_id: int
-    paid_plan_active: bool
-    paid_plan_label: str | None = None
-    bank_integration_available: bool
-    total_count: int
-    completed_count: int
-    remaining_count: int
-    actionable_remaining_count: int
-    all_done: bool
-    steps: list[CompanySetupStepResponse]
+def _setup_step_response(step: setup_service.CompanySetupStep) -> CompanySetupStepResponse:
+    return CompanySetupStepResponse(
+        code=step.code.value,
+        title=step.title,
+        description=step.description,
+        completed=step.completed,
+        status=step.status,
+        status_note=step.status_note,
+        href=step.href,
+        action_label=step.action_label,
+        required_permission=step.required_permission,
+        can_complete=step.can_complete,
+        info_href=step.info_href,
+        info_label=step.info_label,
+    )
 
 
 @router.get(
@@ -1049,7 +617,8 @@ async def get_company_setup(
     ``altinn_systembruker``, and live PSD2 ``bankintegrasjon``) with its
     completion state (``ferdig``, ``pagaar``, ``mangler``, or ``krever_plan``),
     a plain-language Norwegian explanation, and the exact app deep link to
-    complete it.
+    complete it, plus optional ``advanced_steps`` (such as recurring invoice
+    setup ``faste_fakturaer``).
 
     Only steps whose backing integration is configured on this deployment are
     included. When Open Banking is configured, paying companies receive
@@ -1082,23 +651,8 @@ async def get_company_setup(
         remaining_count=status_obj.remaining_count,
         actionable_remaining_count=status_obj.actionable_remaining_count,
         all_done=status_obj.all_done,
-        steps=[
-            CompanySetupStepResponse(
-                code=step.code.value,
-                title=step.title,
-                description=step.description,
-                completed=step.completed,
-                status=step.status,
-                status_note=step.status_note,
-                href=step.href,
-                action_label=step.action_label,
-                required_permission=step.required_permission,
-                can_complete=step.can_complete,
-                info_href=step.info_href,
-                info_label=step.info_label,
-            )
-            for step in status_obj.steps
-        ],
+        steps=[_setup_step_response(step) for step in status_obj.steps],
+        advanced_steps=[_setup_step_response(step) for step in status_obj.advanced_steps],
     )
 
 
@@ -1126,6 +680,12 @@ async def update_company(
     # two normalised numbers afterwards is the only way to tell a real move from
     # a form resubmitting the same orgnr with spaces in it.
     was = context.company.orgnr
+    email_sent = "email" in payload.model_fields_set
+    raw_email = (payload.email or "").strip() if email_sent else ""
+    validated_email = identity_service.validate_email_address(raw_email) if raw_email else None
+    bcc_sent = "invoice_bcc_email" in payload.model_fields_set
+    raw_bcc = (payload.invoice_bcc_email or "").strip() if bcc_sent else ""
+    validated_bcc = identity_service.validate_email_address(raw_bcc) if raw_bcc else None
     company = await ledger_service.update_company_profile(
         db,
         company=context.company,
@@ -1134,6 +694,12 @@ async def update_company(
         address_line=payload.address_line,
         postal_code=payload.postal_code,
         city=payload.city,
+        email=validated_email,
+        clear_email=email_sent and validated_email is None,
+        invoice_bcc_email=validated_bcc,
+        clear_invoice_bcc_email=bcc_sent and validated_bcc is None,
+        recurring_default_channel=payload.recurring_default_channel,
+        complete_recurring_setup=payload.complete_recurring_setup,
         vat_registered=payload.vat_registered,
         in_foretaksregisteret=payload.in_foretaksregisteret,
         organisation_form=payload.organisation_form,
@@ -1155,7 +721,7 @@ async def update_company(
             company=company,
             new_year=payload.first_financial_year,
         )
-    if company.has_orgnr and company.orgnr != was:
+    if company.has_orgnr and company.orgnr != was and not company.is_test:
         # The stored address, næringskode and contact details describe the orgnr
         # that was there a moment ago. Leaving them would be worse than never
         # having had them: they would read as this company's details while
@@ -1210,148 +776,11 @@ async def set_data_sharing(
     return await _company_response_with_counts(db, company, context.membership)
 
 
-# --- Bank accounts ----------------------------------------------------------------
-#
-# Every one of these answers with the whole :class:`CompanyResponse` rather than
-# with the account that changed. Deliberate: the frontend keeps one record per
-# company (docs/company-isolation.md), and handing back half a company would
-# leave the page merging two shapes and deciding which is newer. Promoting an
-# account changes another account's row as well, so "the account that changed"
-# was never one row in the first place.
+# --- Sub-routers mounted onto the companies router --------------------------------
 
+from myntos.api.v1.companies_bank import router as _bank_router  # noqa: E402
+from myntos.api.v1.companies_register import _refresh  # noqa: E402
+from myntos.api.v1.companies_register import router as _register_router  # noqa: E402
 
-class CreateBankAccountRequest(BaseModel):
-    # Eleven digits; separators and a Norwegian IBAN prefix are accepted and
-    # stripped, and the mod-11 check digit is verified in the domain, so the
-    # bound here is only the upper shape. Empty strings flow into
-    # :func:`validate_bank_account` so callers receive a domain 422
-    # ``invalid_bank_account`` refusal rather than a raw Pydantic validation error.
-    account: str = Field(max_length=34)
-    label: str | None = Field(default=None, max_length=64)
-    # Optional ISO 13616 IBAN and ISO 9362 BIC/SWIFT for international and
-    # foreign-currency invoices (validated in domain/ledger/bankkonto.py).
-    iban: str | None = Field(default=None, max_length=42)
-    bic: str | None = Field(default=None, max_length=16)
-    # Omitted means "not the default", except on the first account, where the
-    # domain makes it primary regardless: a company with accounts and no default
-    # is a company whose next invoice has nowhere to be paid.
-    is_primary: bool = False
-    # Set true only when this bank account has an active Nets OCR/KID agreement
-    # with the bank; without one, Norwegian banks reject KID payments.
-    ocr_enabled: bool = False
-    ocr_kid_format: str = Field(default="unik", max_length=24)
-    ocr_kid_length: int | None = None
-    ocr_kid_modulus: str = Field(default="mod10", max_length=8)
-
-
-class UpdateBankAccountRequest(BaseModel):
-    """Every field omitted is left alone.
-
-    An empty ``label``, ``iban``, or ``bic`` clears the field. An empty
-    ``account`` is refused, because an account row with no number is not a thing
-    that can exist: deleting it is. Setting ``ocr_kid_length`` explicitly to
-    ``null`` switches back to variable KID length.
-    """
-
-    account: str | None = Field(default=None, max_length=34)
-    label: str | None = Field(default=None, max_length=64)
-    iban: str | None = Field(default=None, max_length=42)
-    bic: str | None = Field(default=None, max_length=16)
-    # ``true`` promotes this account and demotes whichever held it. ``false`` is
-    # accepted on any other account, so a form that resubmits every field it
-    # shows goes on working, and refused on the primary itself with
-    # ``primary_bank_account_required``.
-    is_primary: bool | None = None
-    ocr_enabled: bool | None = None
-    ocr_kid_format: str | None = Field(default=None, max_length=24)
-    ocr_kid_length: int | None = None
-    ocr_kid_modulus: str | None = Field(default=None, max_length=8)
-
-
-@router.post("/companies/{company_id}/bankkontoer", status_code=status.HTTP_201_CREATED)
-async def add_bank_account(
-    payload: CreateBankAccountRequest, context: CurrentCompany, db: DbSession
-) -> CompanyResponse:
-    """Add a kontonummer the company is paid into.
-
-    ``ORGANIZATION_MANAGE`` and not ``LEDGER_WRITE``, for the same reason as the
-    company's own details: this is not a bookkeeping entry, it is where every
-    future invoice tells the customer to send money, and an issued
-    salgsdokument can only be corrected with a kreditnota.
-
-    Two refusals worth telling apart: 422 ``invalid_bank_account`` for a number,
-    IBAN, BIC, or OCR KID setting that fails validation, and 409
-    ``duplicate_bank_account`` for a Norwegian account number the company
-    already holds.
-    """
-    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    await ledger_service.add_bank_account(
-        db,
-        company=context.company,
-        account=payload.account,
-        label=payload.label,
-        iban=payload.iban,
-        bic=payload.bic,
-        is_primary=payload.is_primary,
-        ocr_enabled=payload.ocr_enabled,
-        ocr_kid_format=payload.ocr_kid_format,
-        ocr_kid_length=(
-            payload.ocr_kid_length
-            if "ocr_kid_length" in payload.model_fields_set
-            else ledger_service.UNSET
-        ),
-        ocr_kid_modulus=payload.ocr_kid_modulus,
-    )
-    return await _company_response_with_counts(db, context.company, context.membership)
-
-
-@router.patch("/companies/{company_id}/bankkontoer/{bank_account_id}")
-async def update_bank_account(
-    payload: UpdateBankAccountRequest,
-    bank_account_id: int,
-    context: CurrentCompany,
-    db: DbSession,
-) -> CompanyResponse:
-    """Correct a number, rename an account, update IBAN/BIC/OCR KID settings, or set primary.
-
-    An account belonging to another company is a 404 and not a 403, like every
-    other sub-resource here: these ids are sequential, and confirming which of
-    them exist would turn the API into a way to count somebody else's accounts.
-    """
-    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    fields = payload.model_fields_set
-    await ledger_service.update_bank_account(
-        db,
-        company=context.company,
-        bank_account_pk=bank_account_id,
-        account=payload.account,
-        label=payload.label,
-        iban=payload.iban,
-        bic=payload.bic,
-        is_primary=payload.is_primary,
-        ocr_enabled=payload.ocr_enabled,
-        ocr_kid_format=payload.ocr_kid_format,
-        ocr_kid_length=(
-            payload.ocr_kid_length if "ocr_kid_length" in fields else ledger_service.UNSET
-        ),
-        ocr_kid_modulus=payload.ocr_kid_modulus,
-    )
-    return await _company_response_with_counts(db, context.company, context.membership)
-
-
-@router.delete("/companies/{company_id}/bankkontoer/{bank_account_id}")
-async def delete_bank_account(
-    bank_account_id: int, context: CurrentCompany, db: DbSession
-) -> CompanyResponse:
-    """Close an account. Issued documents keep the number they were issued with.
-
-    Nothing is refused: a salgsdokument carries its own snapshot, and a draft
-    pointed at this account falls back to the primary the next time it is saved.
-    Deleting the primary promotes the oldest account that remains, so the
-    company never ends up with several accounts and no default.
-    """
-    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    await ledger_service.delete_bank_account(
-        db, company=context.company, bank_account_pk=bank_account_id
-    )
-    return await _company_response_with_counts(db, context.company, context.membership)
+router.include_router(_register_router)
+router.include_router(_bank_router)

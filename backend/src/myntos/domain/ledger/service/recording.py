@@ -10,7 +10,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.domain.ledger import cashflow, dimensions, landbruk, parties, posting
+from myntos.domain.ledger import cashflow, dimensions, kontoplan, landbruk, parties, posting
 from myntos.domain.ledger.chart import (
     ACCRUAL_JOURNAL_ID,
     BAD_DEBT_VOUCHER_TYPE,
@@ -29,10 +29,12 @@ from myntos.domain.ledger.chart import (
     PAYMENT_SETTLEMENT_VOUCHER_TYPE,
     PAYROLL_JOURNAL_ID,
     PURCHASE_JOURNAL_ID,
+    RECEIVABLES_ACCOUNT,
     REISE_JOURNAL_ID,
     REMINDER_VOUCHER_TYPE,
     SETTLEMENT_JOURNAL_ID,
     SUPPLIER_PAYMENT_VOUCHER_TYPE,
+    VERDIPAPIR_JOURNAL_ID,
     WITHDRAWAL_JOURNAL_ID,
     Z_REPORT_VOUCHER_TYPE,
 )
@@ -143,10 +145,28 @@ async def record_cash_flow(
             f"konto {payment_account.account_number} er deaktivert. Aktiver den i kontoplanen, "
             "eller velg en annen betalingsmåte"
         )
+    if (
+        payment_account_number
+        and payment_account_number.strip()
+        and payment_account.account_number != payment_method.account_number
+    ):
+        if payment_method is not PaymentMethod.BANK:
+            raise InvalidAccountNumberError(
+                "egen bank- eller meglerkonto kan bare oppgis når betalingsmåte er bank"
+            )
+        if not kontoplan.counts_as_bank(payment_account):
+            raise InvalidAccountNumberError(
+                f"konto {payment_account.account_number} er ikke en bank- eller meglerkonto "
+                "(bruk 1920, 1900 eller en konto merket som bankkonto i kontoplanen, f.eks. 1960)"
+            )
     effective_basis_no = account_number or entry_type.account_number
     if payment_method is PaymentMethod.KREDITTKORT and effective_basis_no == CREDIT_CARD_ACCOUNT:
         raise InvalidAccountNumberError(
             "betaling av kredittkort må føres via bankkonto eller kontant, ikke kredittkort"
+        )
+    if payment_method is PaymentMethod.KREDITTKORT and effective_basis_no == RECEIVABLES_ACCOUNT:
+        raise InvalidAccountNumberError(
+            "innbetaling på kundefordring må føres via bankkonto eller kontant, ikke kredittkort"
         )
     # Resolved through the company, so a party id belonging to another tenant
     # is not found rather than quietly attached.
@@ -299,12 +319,33 @@ async def record_composite(
             f"konto {payment_account.account_number} er deaktivert. Aktiver den i kontoplanen, "
             "eller velg en annen betalingsmåte"
         )
+    if (
+        payment_account_number
+        and payment_account_number.strip()
+        and payment_account.account_number != payment_method.account_number
+    ):
+        if payment_method is not PaymentMethod.BANK:
+            raise InvalidAccountNumberError(
+                "egen bank- eller meglerkonto kan bare oppgis når betalingsmåte er bank"
+            )
+        if not kontoplan.counts_as_bank(payment_account):
+            raise InvalidAccountNumberError(
+                f"konto {payment_account.account_number} er ikke en bank- eller meglerkonto "
+                "(bruk 1920, 1900 eller en konto merket som bankkonto i kontoplanen, f.eks. 1960)"
+            )
     if payment_method is PaymentMethod.KREDITTKORT and any(
         (part.account_number or entry_type.account_number) == CREDIT_CARD_ACCOUNT
         for entry_type, part in zip(types, parts, strict=True)
     ):
         raise InvalidAccountNumberError(
             "betaling av kredittkort må føres via bankkonto eller kontant, ikke kredittkort"
+        )
+    if payment_method is PaymentMethod.KREDITTKORT and any(
+        (part.account_number or entry_type.account_number) == RECEIVABLES_ACCOUNT
+        for entry_type, part in zip(types, parts, strict=True)
+    ):
+        raise InvalidAccountNumberError(
+            "innbetaling på kundefordring må føres via bankkonto eller kontant, ikke kredittkort"
         )
     party = (
         None
@@ -504,6 +545,11 @@ async def reverse_cash_flow(
     if journal_code == LAAN_JOURNAL_ID:
         raise CannotReverseHereError(
             "lån og utbytte reverseres under Lån og utbytte, med en begrunnelse"
+        )
+    if journal_code == VERDIPAPIR_JOURNAL_ID:
+        raise CannotReverseHereError(
+            "verdipapir- og meglerkontobilag reverseres under Verdipapirer og formue, "
+            "med en begrunnelse"
         )
     if journal_code == "SALG" and original.voucher_type not in {
         REMINDER_VOUCHER_TYPE,

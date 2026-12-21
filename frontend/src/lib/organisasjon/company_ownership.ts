@@ -6,9 +6,10 @@ import { ApiError, type Company, governmentLoginStartUrl, type GovernmentLoginSt
 import { reportUnexpectedError } from '../clienterrors';
 import { currentCompany, mountChromeCompanyMenu, refreshSetupBadge } from '../company';
 import { el, setStatus, show } from '../dom';
+import { t } from '../i18n';
 import { isoDate } from '../format';
 import { confirmOwnership } from '../ownership';
-import { canInCompany, setActiveCompany } from '../session';
+import { canInCompany, isTestCompany, setActiveCompany } from '../session';
 import { rememberConfirm, takeConfirm, type OrgContext } from './state';
 
 export function createCompanyOwnership(ctx: OrgContext) {
@@ -18,8 +19,15 @@ export function createCompanyOwnership(ctx: OrgContext) {
   function showSelskapDetaljer(company: Company): void {
     const merke = el<HTMLSpanElement>('#selskap-merke');
     show(merke, true);
-    merke.dataset.tone = company.verified ? 'ok' : 'vent';
-    merke.textContent = company.verified ? 'Bekreftet' : 'Ubekreftet';
+    if (isTestCompany(company)) {
+      merke.dataset.tone = 'vent';
+      merke.textContent = t('Testforetak', 'Test company');
+    } else {
+      merke.dataset.tone = company.verified ? 'ok' : 'vent';
+      merke.textContent = company.verified
+        ? t('Bekreftet', 'Confirmed')
+        : t('Ubekreftet', 'Unconfirmed');
+    }
 
     ctx.actions.renderSelskapFields(company);
     ctx.actions.showKontoer(company);
@@ -59,7 +67,13 @@ export function createCompanyOwnership(ctx: OrgContext) {
     // stored answer and a plain lookup. Asking Brønnøysund for a *new* one can
     // move the VAT flag, which is a change to every future invoice, so that
     // button needs the permission editing needs.
-    show(el('#register-hent'), ctx.mayAdmin() && ctx.state.selskap !== null && ctx.state.selskap.orgnr !== null);
+    show(
+      el('#register-hent'),
+      ctx.mayAdmin() &&
+        ctx.state.selskap !== null &&
+        ctx.state.selskap.orgnr !== null &&
+        !isTestCompany(ctx.state.selskap),
+    );
     // No books at all is the one case this page cannot answer, so it points at
     // the page that can. Only for someone whose *account* could set one up: an
     // invitation to a refusal is worse than silence, and somebody invited to a
@@ -208,6 +222,16 @@ export function createCompanyOwnership(ctx: OrgContext) {
     show(login, false);
     show(confirm, false);
     syncEierskapAltinnLink();
+
+    if (isTestCompany(company)) {
+      text.dataset.tone = 'plain';
+      text.textContent = t(
+        'Dette er et testforetak med syntetisk organisasjonsnummer (999-serien). Eierskapsbekreftelse i Altinn brukes ikke for testforetak.',
+        'This is a test company with a synthetic organisation number (999 series). Altinn ownership verification is not used for test companies.',
+      );
+      showVarsel(null);
+      return;
+    }
 
     if (company.verified) {
       text.dataset.tone = 'ok';

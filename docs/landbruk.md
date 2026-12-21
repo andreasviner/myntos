@@ -25,7 +25,7 @@ service description. [Sources](#sources) at the end.
 
 ### 1. An add-on, never a kind of company
 
-- Every farm category carries `segment="landbruk"` (`domain/ledger/cashflow.py`)
+- Every farm category carries `segment="landbruk"` (`domain/ledger/cashflow/landbruk_types.py`)
   and is offered, proposed by the model and accepted for posting only when
   `landbruk.is_enabled(company)`. `types_for()` without segments is the
   catalogue every business has always seen, in the same order; a test holds it.

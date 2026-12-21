@@ -86,12 +86,3 @@ async def usable_tax_codes_with_rates(
     if missing_seeded_rate:
         logger.error("standard tax code missing active rate on open financial year")
     return usable
-
-
-async def usable_tax_codes(db: AsyncSession, *, company: Company, on: date) -> list[TaxCode]:
-    """The company's VAT codes a manual voucher dated ``on`` may carry.
-
-    The same rules the review applies, so the page offers nothing the review
-    would refuse (docs/frontend-conventions.md: don't warn where you can decide).
-    """
-    return [tax for tax, _ in await usable_tax_codes_with_rates(db, company=company, on=on)]

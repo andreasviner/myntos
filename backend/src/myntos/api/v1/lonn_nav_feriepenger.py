@@ -22,7 +22,22 @@ from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.lonn import nav_refund, service
 from myntos.domain.lonn.models import NavRefundClaim
 
-from .lonn_schemas import PlannedVoucherLineResponse, ReversePayrollRunRequest
+from .lonn_helpers import (
+    _AGA_RATE_ERROR,
+    _AMOUNT_ERROR,
+    _BOOKED_DATE_ERROR,
+    _FERIEPENGER_RATE_ERROR,
+    _PAYDAY_DATE_ERROR,
+    _PERIOD_FROM_ERROR,
+    _PERIOD_TO_ERROR,
+    _YEAR_ERROR,
+    _parse_employment_date,
+    _parse_employment_decimal,
+    _parse_int_in_range,
+    _parse_optional_date,
+    _parse_optional_decimal,
+)
+from .lonn_schemas import _BOUNDED_INPUT_STR, PlannedVoucherLineResponse, ReversePayrollRunRequest
 
 router = APIRouter()
 
@@ -30,24 +45,24 @@ router = APIRouter()
 class CreateNavRefundRequest(BaseModel):
     employee_id: int
     kind: str = Field(max_length=24)
-    period_from: date
-    period_to: date
-    refund_amount: Decimal
-    feriepenger_refund_amount: Decimal = Decimal("0.00")
-    aga_rate: Decimal | None = None
-    aga_refund_amount: Decimal | None = None
-    booked_date: date | None = None
+    period_from: date | _BOUNDED_INPUT_STR
+    period_to: date | _BOUNDED_INPUT_STR
+    refund_amount: Decimal | _BOUNDED_INPUT_STR
+    feriepenger_refund_amount: Decimal | _BOUNDED_INPUT_STR = Decimal("0.00")
+    aga_rate: Decimal | _BOUNDED_INPUT_STR | None = None
+    aga_refund_amount: Decimal | _BOUNDED_INPUT_STR | None = None
+    booked_date: date | _BOUNDED_INPUT_STR | None = None
     reference: str | None = Field(default=None, max_length=128)
     note: str | None = Field(default=None, max_length=500)
 
 
 class MarkNavRefundPaidRequest(BaseModel):
-    paid_date: date
+    paid_date: date | _BOUNDED_INPUT_STR
     payment_account_code: str = Field(default="1920", max_length=16)
 
 
 class ReverseNavRefundRequest(BaseModel):
-    reason: str = Field(min_length=5, max_length=4000)
+    reason: str = Field(max_length=4000)
 
 
 class NavRefundClaimResponse(BaseModel):
@@ -83,9 +98,9 @@ class NavRefundListResponse(BaseModel):
 
 
 class FeriepengerAdjustmentPreviewRequest(BaseModel):
-    year: int = Field(ge=2020, le=2100)
-    entry_date: date | None = None
-    target_rate: Decimal | None = None
+    year: int | _BOUNDED_INPUT_STR
+    entry_date: date | _BOUNDED_INPUT_STR | None = None
+    target_rate: Decimal | _BOUNDED_INPUT_STR | None = None
     employee_ids: list[int] | None = None
 
 
@@ -255,18 +270,29 @@ async def create_nav_refund(
     keys need ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    period_from = _parse_employment_date(payload.period_from, error_message=_PERIOD_FROM_ERROR)
+    period_to = _parse_employment_date(payload.period_to, error_message=_PERIOD_TO_ERROR)
+    refund_amount = _parse_employment_decimal(payload.refund_amount, error_message=_AMOUNT_ERROR)
+    fp_refund_amount = _parse_optional_decimal(
+        payload.feriepenger_refund_amount, error_message=_AMOUNT_ERROR
+    ) or Decimal("0.00")
+    aga_rate = _parse_optional_decimal(payload.aga_rate, error_message=_AGA_RATE_ERROR)
+    aga_refund_amount = _parse_optional_decimal(
+        payload.aga_refund_amount, error_message=_AMOUNT_ERROR
+    )
+    booked_date = _parse_optional_date(payload.booked_date, error_message=_BOOKED_DATE_ERROR)
     row = await nav_refund.create_nav_refund(
         db,
         company=context.company,
         employee_id=payload.employee_id,
         kind=payload.kind,
-        period_from=payload.period_from,
-        period_to=payload.period_to,
-        refund_amount=payload.refund_amount,
-        feriepenger_refund_amount=payload.feriepenger_refund_amount,
-        aga_rate=payload.aga_rate,
-        aga_refund_amount=payload.aga_refund_amount,
-        booked_date=payload.booked_date,
+        period_from=period_from,
+        period_to=period_to,
+        refund_amount=refund_amount,
+        feriepenger_refund_amount=fp_refund_amount,
+        aga_rate=aga_rate,
+        aga_refund_amount=aga_refund_amount,
+        booked_date=booked_date,
         reference=payload.reference,
         note=payload.note,
         user_id=user.id,
@@ -293,11 +319,12 @@ async def mark_nav_refund_paid(
     ``ledger:write``; keys need ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    paid_date = _parse_employment_date(payload.paid_date, error_message=_PAYDAY_DATE_ERROR)
     row = await nav_refund.mark_nav_refund_paid(
         db,
         company=context.company,
         claim_id=claim_id,
-        paid_date=payload.paid_date,
+        paid_date=paid_date,
         payment_account_code=payload.payment_account_code,
         user_id=user.id,
     )
@@ -356,12 +383,19 @@ async def preview_feriepenger_adjustment(
     keys need ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    year = _parse_int_in_range(
+        payload.year, min_value=2020, max_value=2100, error_message=_YEAR_ERROR
+    )
+    entry_date = _parse_optional_date(payload.entry_date, error_message=_BOOKED_DATE_ERROR)
+    target_rate = _parse_optional_decimal(
+        payload.target_rate, error_message=_FERIEPENGER_RATE_ERROR
+    )
     prev = await service.preview_feriepenger_adjustment(
         db,
         company=context.company,
-        year=payload.year,
-        entry_date=payload.entry_date,
-        target_rate=payload.target_rate,
+        year=year,
+        entry_date=entry_date,
+        target_rate=target_rate,
         employee_ids=payload.employee_ids,
     )
     return FeriepengerAdjustmentPreviewResponse(
@@ -431,12 +465,19 @@ async def post_feriepenger_adjustment(
     ``invalid_payroll_data``. Needs ``ledger:write``; keys need ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    year = _parse_int_in_range(
+        payload.year, min_value=2020, max_value=2100, error_message=_YEAR_ERROR
+    )
+    entry_date = _parse_optional_date(payload.entry_date, error_message=_BOOKED_DATE_ERROR)
+    target_rate = _parse_optional_decimal(
+        payload.target_rate, error_message=_FERIEPENGER_RATE_ERROR
+    )
     result = await service.post_feriepenger_adjustment(
         db,
         company=context.company,
-        year=payload.year,
-        entry_date=payload.entry_date,
-        target_rate=payload.target_rate,
+        year=year,
+        entry_date=entry_date,
+        target_rate=target_rate,
         employee_ids=payload.employee_ids,
         apply_rate_to_settings=payload.apply_rate_to_settings,
         note=payload.note,

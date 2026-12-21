@@ -61,7 +61,7 @@ them which number to use.
 - Without a choice of post, every open year gets the post Myntos proposes for
   the number. A post chosen by hand is used for every open year and carried
   into later ones. Closed years get none: the account did not exist then.
-- To use the new account on a payment, register it under «Betaling» and pick
+- To use the new account on a payment, register it under «Bokfør» and pick
   the account in the field «Konto», which appears when the kontoplan has more
   than one account of the same kind as the category.
 - An account added by mistake can be deleted as long as nothing has been

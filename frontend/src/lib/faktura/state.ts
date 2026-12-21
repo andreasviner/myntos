@@ -31,11 +31,16 @@ import {
   type FakturaSortState,
 } from '../faktura-filter';
 import type { FillableField } from '../invoice-proposal';
+import type { KiHandoff } from '../kirouter';
 import type { mountKiInputs } from '../kiinput';
+import type { mountCompanyEmailStylePicker } from '../emailstyle';
 import type { mountLogoLayoutPicker } from '../logolayout';
+import type { KidSettingsController } from '../ocr_kid_settings';
 import type { mountCompanyPdfStylePicker, wirePdfStylePreview } from '../pdfstyle';
 import type { Delivery, ExternalReceivingState } from '../peppol';
 import type { bindDocumentSpellcheck } from '../spellcheck';
+import type { BuyerDraft } from './buyer_fields';
+import { emptyBuyerDraft } from './buyer_fields';
 import type { FakturaDom } from './dom';
 
 export interface BuyerOptionItem {
@@ -62,6 +67,7 @@ export interface FakturaState {
   buyerEditOpen: boolean;
   buyerSearchOpen: boolean;
   buyerEditedFromSaved: boolean;
+  buyerDraft: BuyerDraft;
   draftAttachments: InvoiceAttachmentSummary[];
   pendingAttachments: File[];
   viewingAttachments: Faktura | null;
@@ -74,7 +80,6 @@ export interface FakturaState {
   mayWrite: boolean;
   mayRegister: boolean;
   kiOffered: boolean;
-  consumerOnly: boolean;
   editing: Faktura | null;
   documents: Faktura[];
   peppol: PeppolStanding | null;
@@ -88,6 +93,7 @@ export interface FakturaState {
   kidManual: boolean;
   kidTouchedByUser: boolean;
   untouched: Partial<Record<FillableField, string>>;
+  untouchedPartyId?: string;
   buyerOptions: BuyerOptionItem[];
   buyerActiveIndex: number;
   buyerSearchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -99,6 +105,8 @@ export interface FakturaState {
   setupReceivingTouched: boolean;
   listFilter: FakturaFilterState;
   listSort: FakturaSortState;
+  listLoaded: boolean;
+  listLoading: boolean;
   serverSearchDocs: Faktura[] | null;
   listHasMore: boolean;
   serverSearchHasMore: boolean;
@@ -121,9 +129,11 @@ export interface FakturaState {
   activeProducts: Product[];
   recurringTemplates: RecurringInvoice[];
   editingRecurringId: number | null;
+  pendingRecurringHandoff: Extract<KiHandoff, { kind: 'fast_faktura_fyll' }> | null;
   currentLogoUrl: string | null;
   currentLogoDataUrl: string | null;
   currentSeries: InvoiceNumberSeries | null;
+  settingsKidController: KidSettingsController | null;
   activeTab: FakturaTab;
 }
 
@@ -136,7 +146,9 @@ export interface FakturaWidgets {
   previewDetail: PdfPreviewHandle;
   advancedStylePreview: ReturnType<typeof wirePdfStylePreview>;
   settingsPdfStylePicker: ReturnType<typeof mountCompanyPdfStylePicker>;
+  settingsEmailStylePicker: ReturnType<typeof mountCompanyEmailStylePicker>;
   logoLayoutPicker: ReturnType<typeof mountLogoLayoutPicker>;
+  emailLogoLayoutPicker: ReturnType<typeof mountLogoLayoutPicker>;
   advancedLogoLayoutPicker: ReturnType<typeof mountLogoLayoutPicker>;
 }
 
@@ -164,6 +176,8 @@ export interface FakturaActions {
   kontoPayload: () => { bank_account_id?: number };
   linesAreBlank: () => boolean;
   loadIntoForm: (document_: Faktura) => void;
+  lookupBuyerOrgnr: (rawOrgnr: string) => void;
+  openDraftReview: (document_: Faktura) => void;
   openAttachments: (item: Faktura) => void;
   openCredit: (item: Faktura) => void;
   openDetail: (item: Faktura) => void;
@@ -176,6 +190,7 @@ export interface FakturaActions {
   populateRecurringParties: () => void;
   rateFor: (taxCode: string) => number;
   recalculate: () => void;
+  renumber: () => void;
   refresh: () => Promise<void>;
   refreshAfterPayment: () => Promise<void>;
   refreshKidPreview: () => Promise<void>;
@@ -193,12 +208,13 @@ export interface FakturaActions {
   renderKontoer: () => void;
   renderProductPickers: () => void;
   renderReadOnlyAttachmentList: (target: HTMLUListElement, doc: Faktura, items: InvoiceAttachmentSummary[], onDelete?: (att: InvoiceAttachmentSummary) => void) => void;
-  renderReview: (saved: Faktura, violations: Violation[]) => void;
+  renderReview: (saved: Faktura, violations: Violation[], options?: { fromKi?: boolean }) => void;
   renderSeriesKidSummary: () => void;
   renderSetupCard: () => void;
   requestProposal: (explicitLevel?: KiLevel) => Promise<void>;
   resetForm: () => void;
   resetRecurringForm: () => void;
+  saveDraft: (body: FakturaPayload) => Promise<Faktura>;
   selectKonto: (bankAccountId: number | null) => void;
   selectedBankAccount: () => Company['bank_accounts'][number] | undefined;
   selectedFormPdfStyle: () => PdfStyle;
@@ -207,6 +223,7 @@ export interface FakturaActions {
   setFormPdfStyle: (style: PdfStyle) => void;
   showStep: (step: 'form' | 'review' | 'done') => void;
   syncAdvancedDefaultStyleAction: () => void;
+  syncAutoKidForPaymentContext: () => void;
   syncDocumentDiscountUI: () => void;
   syncFxUI: () => void;
   syncInvoiceVatState: () => void;
@@ -238,6 +255,7 @@ export function createFakturaState(): FakturaState {
     buyerEditOpen: false,
     buyerSearchOpen: false,
     buyerEditedFromSaved: false,
+    buyerDraft: emptyBuyerDraft(),
     draftAttachments: [],
     pendingAttachments: [],
     viewingAttachments: null,
@@ -250,7 +268,6 @@ export function createFakturaState(): FakturaState {
     mayWrite: false,
     mayRegister: false,
     kiOffered: false,
-    consumerOnly: false,
     editing: null,
     documents: [],
     peppol: null,
@@ -275,6 +292,8 @@ export function createFakturaState(): FakturaState {
     setupReceivingTouched: false,
     listFilter: { ...DEFAULT_FAKTURA_FILTER },
     listSort: { ...DEFAULT_FAKTURA_SORT },
+    listLoaded: false,
+    listLoading: false,
     serverSearchDocs: null,
     listHasMore: false,
     serverSearchHasMore: false,
@@ -297,9 +316,11 @@ export function createFakturaState(): FakturaState {
     activeProducts: [],
     recurringTemplates: [],
     editingRecurringId: null,
+    pendingRecurringHandoff: null,
     currentLogoUrl: null,
     currentLogoDataUrl: null,
     currentSeries: null,
+    settingsKidController: null,
     activeTab: 'ny',
   };
 }

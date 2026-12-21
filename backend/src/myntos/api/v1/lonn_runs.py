@@ -23,9 +23,12 @@ from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.lonn import aga, service
 
 from .lonn_helpers import (
+    _MONTH_ERROR,
     _PAYDAY_DATE_ERROR,
+    _YEAR_ERROR,
     _linked_claim_response,
-    _parse_employment_date,
+    _parse_int_in_range,
+    _parse_optional_date,
     _run_response,
     _to_draft_override_patches,
     _to_overrides,
@@ -138,16 +141,18 @@ async def preview_payroll_run(
     agent keys run this immediately with ``write`` scope (preview).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    payday = (
-        _parse_employment_date(payload.payday, error_message=_PAYDAY_DATE_ERROR)
-        if payload.payday is not None
-        else None
+    year = _parse_int_in_range(
+        payload.year, min_value=2020, max_value=2100, error_message=_YEAR_ERROR
     )
+    month = _parse_int_in_range(
+        payload.month, min_value=1, max_value=12, error_message=_MONTH_ERROR
+    )
+    payday = _parse_optional_date(payload.payday, error_message=_PAYDAY_DATE_ERROR)
     prev = await service.preview_payroll_run(
         db,
         company=context.company,
-        year=payload.year,
-        month=payload.month,
+        year=year,
+        month=month,
         payday=payday,
         is_june_settlement=payload.is_june_settlement,
         halv_skatt=payload.halv_skatt,
@@ -295,17 +300,19 @@ async def create_payroll_run(
     ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    payday = (
-        _parse_employment_date(payload.payday, error_message=_PAYDAY_DATE_ERROR)
-        if payload.payday is not None
-        else None
+    year = _parse_int_in_range(
+        payload.year, min_value=2020, max_value=2100, error_message=_YEAR_ERROR
     )
+    month = _parse_int_in_range(
+        payload.month, min_value=1, max_value=12, error_message=_MONTH_ERROR
+    )
+    payday = _parse_optional_date(payload.payday, error_message=_PAYDAY_DATE_ERROR)
     run = await service.create_payroll_run_draft(
         db,
         company=context.company,
         user_id=user.id,
-        year=payload.year,
-        month=payload.month,
+        year=year,
+        month=month,
         payday=payday,
         is_june_settlement=payload.is_june_settlement,
         halv_skatt=payload.halv_skatt,
@@ -368,11 +375,7 @@ async def update_payroll_run(
     ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    payday = (
-        _parse_employment_date(payload.payday, error_message=_PAYDAY_DATE_ERROR)
-        if payload.payday is not None
-        else None
-    )
+    payday = _parse_optional_date(payload.payday, error_message=_PAYDAY_DATE_ERROR)
     overrides = (
         _to_draft_override_patches(payload.overrides) if payload.overrides is not None else None
     )

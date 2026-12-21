@@ -1,6 +1,6 @@
 """Bug reports, improvements and wishes from anybody, anonymous by default.
 
-Three routes, all public, and none of them asks who is calling: there is no
+Five routes, all public, and none of them asks who is calling: there is no
 ``CurrentUser``, ``CurrentCaller`` or ``CurrentCompany`` anywhere in this
 file, and that is the whole of how a signed-in person stays anonymous here.
 Their browser sends the session cookie with the request like any other, and
@@ -23,14 +23,17 @@ import logging
 from datetime import datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Path, status
+from fastapi import APIRouter, BackgroundTasks, File, Path, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
-from myntos.api.deps import NO_KEY_NEEDED, DbSession, OutgoingMail
+from myntos.api.deps import NO_KEY_NEEDED, DbSession, OutgoingMail, Storage
+from myntos.api.files import file_response
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.mail import Mailer
-from myntos.domain.feedback import service
+from myntos.db.session import release_db_before_io
+from myntos.domain.feedback import attachments, service
+from myntos.domain.feedback.errors import InvalidFeedbackError
 from myntos.domain.feedback.mail import feedback_notice
 from myntos.domain.feedback.models import (
     AGENT_NAME_LENGTH,
@@ -152,6 +155,9 @@ class FeedbackItem(BaseModel):
     created_at: datetime
     changed_at: datetime | None
     resolved_at: datetime | None
+    has_screenshot: bool = False
+    screenshot_content_type: str | None = None
+    screenshot_byte_size: int | None = None
 
 
 def _status_url(reference: str) -> str:
@@ -173,6 +179,9 @@ def _as_item(item: Feedback) -> FeedbackItem:
         created_at=as_utc(item.created_at),
         changed_at=as_utc(item.changed_at) if item.changed_at else None,
         resolved_at=as_utc(item.resolved_at) if item.resolved_at else None,
+        has_screenshot=item.screenshot_storage_key is not None,
+        screenshot_content_type=item.screenshot_content_type,
+        screenshot_byte_size=item.screenshot_byte_size,
     )
 
 
@@ -278,9 +287,75 @@ async def get_feedback(reference: Reference, db: DbSession) -> FeedbackItem:
     return _as_item(await service.find(db, reference))
 
 
+@router.put("/{reference}/skjermbilde", openapi_extra=NO_KEY_NEEDED)
+async def attach_feedback_screenshot(
+    reference: Reference,
+    db: DbSession,
+    storage: Storage,
+    file: Annotated[
+        UploadFile,
+        File(
+            ...,
+            description="Optional screenshot (PNG, JPEG, or WebP, max 5 MB). "
+            "Re-encoded in an isolated process to strip all EXIF/GPS metadata.",
+        ),
+    ],
+) -> FeedbackItem:
+    """Attach or replace one optional screenshot on a new feedback item.
+
+    Authorised only by the one-time secret ``reference`` returned by
+    ``POST /api/v1/tilbakemeldinger``: no login, cookie, or API key is read,
+    and the route is kept out of the server's access log. The image is
+    re-encoded in an isolated subprocess to strip all EXIF/ICC/text metadata,
+    stored encrypted in the EEA document store, never sent over e-mail, and
+    deleted whenever the item is withdrawn or purged after closing.
+
+    Refusals: 404 ``feedback_not_found`` for an unknown reference; 422
+    ``invalid_feedback`` when the item is no longer ``new``, the file exceeds
+    5 MB, or the image is not a valid PNG, JPEG, or WebP.
+    """
+    item = await service.find(db, reference)
+    if item.status is not FeedbackStatus.NEW:
+        raise InvalidFeedbackError(
+            "Skjermbilde kan bare legges til mens tilbakemeldingen fortsatt er ny."
+        )
+    service.check_screenshot_upload_rate_limit(max_per_hour=get_settings().feedback_max_per_hour)
+    # Release the checked-out DB connection before reading upload bytes,
+    # spawning the EXIF-stripping subprocess, or uploading to R2 so concurrent
+    # anonymous uploads cannot exhaust the PostgreSQL connection pool.
+    await release_db_before_io(db)
+    raw = await file.read(attachments.MAX_SCREENSHOT_BYTES + 1)
+    updated = await attachments.attach_screenshot(db, storage, item, raw)
+    return _as_item(updated)
+
+
+@router.get("/{reference}/skjermbilde", openapi_extra=NO_KEY_NEEDED)
+async def get_feedback_screenshot(
+    reference: Reference, db: DbSession, storage: Storage
+) -> Response:
+    """Download the sanitised screenshot attached to ``reference``.
+
+    Only whoever holds the one-time secret ``reference`` can fetch this image.
+    Refusals: 404 ``feedback_not_found`` when the reference is unknown or the
+    item has no screenshot attached.
+    """
+    item = await service.find(db, reference)
+    await release_db_before_io(db)
+    data, content_type = await attachments.load_screenshot(storage, item)
+    ext = "png" if content_type == "image/png" else "jpg"
+    return file_response(
+        data,
+        media_type=content_type,
+        filename=f"tilbakemelding-skjermbilde.{ext}",
+        disposition="inline",
+        fallback=f"tilbakemelding-skjermbilde.{ext}",
+        extra_headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.delete("/{reference}", status_code=status.HTTP_204_NO_CONTENT, openapi_extra=NO_KEY_NEEDED)
-async def withdraw_feedback(reference: Reference, db: DbSession) -> None:
-    """Withdraw what was sent: the item is deleted, including any contact e-mail.
+async def withdraw_feedback(reference: Reference, db: DbSession, storage: Storage) -> None:
+    """Withdraw what was sent: the item is deleted, including any contact e-mail and screenshot.
 
     For the holder of the reference only, and the only way to erase an item,
     since nothing else ties it to anybody. Cannot be undone. An agent should
@@ -288,4 +363,4 @@ async def withdraw_feedback(reference: Reference, db: DbSession) -> None:
 
     Refusals: 404 ``feedback_not_found``, as for reading it.
     """
-    await service.withdraw(db, reference)
+    await service.withdraw(db, reference, storage=storage)

@@ -1,7 +1,7 @@
 /**
  * Shared English dictionary covering BaseLayout chrome, navigation, footer,
- * modals, help drawer, feedback dialog, cookie consent, roles, common forms,
- * accounting vocabulary, status badges, and reusable dynamic patterns.
+ * modals, help drawer, feedback dialog, roles, common forms, accounting
+ * vocabulary, status badges, and reusable dynamic patterns.
  */
 
 import type { PatternRule, TranslationBundle } from '../types';
@@ -509,8 +509,8 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Reading $1 …',
   },
   {
-    pattern: /^(\d+) ubehandlede fakturaer i Mottatt$/,
-    replace: '$1 unprocessed invoices in Received',
+    pattern: /^(\d+) ubehandlede fakturaer i Innboks$/,
+    replace: '$1 unprocessed invoices in Inbox',
   },
   {
     pattern: /^Bokførte betalingen som bilag (.+)\.$/,
@@ -519,6 +519,10 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Skatteetaten · MVA (.+)$/,
     replace: 'Skatteetaten · VAT $1',
+  },
+  {
+    pattern: /^Slettes om (\d+) dager$/,
+    replace: 'Deleted in $1 days',
   },
 ];
 
@@ -551,6 +555,7 @@ const EXACT: Record<string, string> = {
   Klientoversikt: 'Client overview',
   'Legg til selskap': 'Add company',
   'Henter …': 'Loading …',
+  'Ikke nå': 'Not now',
   'Selskap og konto': 'Company & account',
   'Innstillinger for selskapet': 'Company settings',
   Utviklerinnstillinger: 'Developer settings',
@@ -585,6 +590,9 @@ const EXACT: Record<string, string> = {
   'Sammenlign regnskapsprogrammer →': 'Compare accounting programs →',
   'Sammenlign med Fiken og Tripletex →': 'Compare with Fiken and Tripletex →',
   'Gratis regnskapsprogrammer': 'Free accounting programs',
+  'Beste gratis regnskapsprogram': 'Best free accounting software',
+  'Lønn og ansatte': 'Payroll & employees',
+  '31. desember': '31 December',
   'For AS, ENK og holding': 'For AS, ENK & holding',
   Regnskapsordbok: 'Accounting glossary',
   Regnskapskalkulatorer: 'Accounting calculators',
@@ -609,7 +617,8 @@ const EXACT: Record<string, string> = {
   Oversikt: 'Overview',
   Betaling: 'Payments',
   Faktura: 'Invoices',
-  Mottatt: 'Inbox',
+  Innboks: 'Inbox',
+  Mottatt: 'Received',
   Analyse: 'Analysis',
   KI: 'AI',
   Godkjenning: 'Approvals',
@@ -624,6 +633,7 @@ const EXACT: Record<string, string> = {
   Leverandørfakturaer: 'Supplier invoices',
   'Automatisk bokføring': 'Automatic posting',
   Attestering: 'Purchase approvals',
+  Oppgjør: 'Settlements',
   'Oppgjør og Z-rapport': 'Settlements & Z-reports',
   'Salg, lager og timer': 'Sales, inventory & time',
   'Tilbud og ordre': 'Quotes & orders',
@@ -697,9 +707,13 @@ const EXACT: Record<string, string> = {
   Ressurser: 'Resources',
   Driftsstatus: 'System status',
   'Sikkerhet og kryptering': 'Security & encryption',
+  Kvantesikkerhet: 'Post-quantum security',
   'Bankpriser for bedrift': 'Business bank pricing',
   'Offentlig kildekode': 'Public source code',
   'Selvhosting av Myntos': 'Self-hosting Myntos',
+  'LLM-dokumentasjon': 'LLM documentation',
+  'LLM-dokumentasjon og KI-støtte': 'LLM documentation and AI support',
+  'Les om LLM-dokumentasjon og KI-støtte': 'Read about LLM documentation and AI support',
   'Meld feil eller ønsker': 'Report a bug or request',
   'Vurder Myntos på Trustpilot ↗': 'Rate Myntos on Trustpilot ↗',
   Juridisk: 'Legal',
@@ -708,7 +722,6 @@ const EXACT: Record<string, string> = {
   Databehandleravtale: 'Data processing agreement',
   Datadeling: 'Data sharing',
   Ansvarsfraskrivelse: 'Disclaimer',
-  Informasjonskapsler: 'Cookies',
   'Myntos er en tjeneste fra Lindeman Technologies. © 2026.':
     'Myntos is a service by Lindeman Technologies. © 2026.',
   'Kildekoden er offentlig': 'The source code is publicly available',
@@ -777,12 +790,20 @@ const EXACT: Record<string, string> = {
   'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.':
     'Could not send your feedback. Please try again.',
   'Lenken er kopiert.': 'Link copied.',
+  'Legg ved skjermbilde (valgfritt)': 'Attach screenshot (optional)',
+  'Skjul sensitive regnskapstall før du sender. EXIF-metadata fjernes automatisk, bildet sendes aldri på e-post, og det slettes sammen med tilbakemeldingen.':
+    'Hide sensitive accounting figures before sending. EXIF metadata is stripped automatically, the image is never emailed, and it is deleted together with the feedback.',
+  'Velg bilde': 'Choose image',
+  'eller lim inn med Ctrl+V / ⌘V (PNG, JPEG, WebP, maks 5 MB)':
+    'or paste with Ctrl+V / ⌘V (PNG, JPEG, WebP, max 5 MB)',
+  'Forhåndsvisning av skjermbilde med mulighet for å sladde områder':
+    'Screenshot preview with drag-to-redact overlay',
+  'Dra over bildet for å sladde navn, beløp eller kontonummer før du sender.':
+    'Drag over the image to redact names, amounts, or account numbers before sending.',
+  'Angre sladd': 'Undo redaction',
+  'Fjern bilde': 'Remove image',
 
-  // --- Cookie consent banner ---
-  'Vi bruker informasjonskapsler': 'We use cookies',
-  'Vi bruker en nødvendig informasjonskapsel for innlogging, og med ditt samtykke annonsekapsler for å måle effekten av egne søkeannonser. Uten samtykke settes ingen annonsekapsler (kun kapselløse signaler på offentlige sider). Les mer om':
-    'We use one essential cookie for sign-in and, with your consent, ad cookies to measure our search ads. Without consent, no ad cookies are set (only cookieless signals on public pages). Read more about',
-  informasjonskapsler: 'cookies',
+  // --- Shared short words / buttons ---
   og: 'and',
   personvern: 'privacy',
   Avvis: 'Reject',
@@ -819,10 +840,10 @@ const EXACT: Record<string, string> = {
     'Verifying the company in Altinn and activating e-invoicing …',
   'Organisasjonsnummeret er allerede registrert for mottak av e-faktura i et annet regnskapsprogram. Slå av mottak der først for å flytte leverandørfakturaene til Myntos. Sending kan aktiveres med en gang.':
     'This organisation number is already registered to receive e-invoices in another accounting program. Turn off receiving there first to move supplier invoices to Myntos. Sending can be activated right away.',
-  'E-faktura (EHF) er aktivert for både sending og mottak. Leverandørfakturaer kommer nå rett inn under Mottatt.':
-    'E-invoicing (EHF) is activated for both sending and receiving. Supplier invoices will now arrive straight in Received.',
-  'Eierskapet er bekreftet i Altinn, og e-faktura (EHF) er aktivert for både sending og mottak. Leverandørfakturaer kommer nå rett inn under Mottatt.':
-    'Ownership is verified in Altinn, and e-invoicing (EHF) is activated for both sending and receiving. Supplier invoices will now arrive straight in Received.',
+  'E-faktura (EHF) er aktivert for både sending og mottak. Leverandørfakturaer kommer nå rett inn under Innboks.':
+    'E-invoicing (EHF) is activated for both sending and receiving. Supplier invoices will now arrive straight in Inbox.',
+  'Eierskapet er bekreftet i Altinn, og e-faktura (EHF) er aktivert for både sending og mottak. Leverandørfakturaer kommer nå rett inn under Innboks.':
+    'Ownership is verified in Altinn, and e-invoicing (EHF) is activated for both sending and receiving. Supplier invoices will now arrive straight in Inbox.',
   'Sending av e-faktura (EHF) er aktivert. Mottak kunne ikke slås på ennå fordi organisasjonsnummeret allerede mottar e-faktura i et annet regnskapsprogram. Slå av mottak der først, og slå det på under Innstillinger for selskapet → Tilkoblinger → E-faktura.':
     'Sending of e-invoices (EHF) is activated. Receiving could not be turned on yet because this organisation number already receives e-invoices in another accounting program. Turn off receiving there first, then enable it under Company settings → Connections → E-invoicing.',
   'Eierskapet er bekreftet i Altinn, og sending av e-faktura (EHF) er aktivert. Mottak kunne ikke slås på ennå fordi organisasjonsnummeret allerede mottar e-faktura i et annet regnskapsprogram. Slå av mottak der først, og slå det på under Innstillinger for selskapet → Tilkoblinger → E-faktura.':
@@ -1172,6 +1193,7 @@ const EXACT: Record<string, string> = {
   Inngående: 'Incoming',
   Inntektsår: 'Income year',
   Integrasjoner: 'Integrations',
+  'Inviter en KI': 'Invite an AI',
   'KI-innstillinger': 'AI settings',
   'Koble til e-post': 'Connect email',
   'Tilkoblet e-post': 'Connected email',
@@ -1200,6 +1222,7 @@ const EXACT: Record<string, string> = {
   Leverandørfaktura: 'Supplier invoice',
   Linjer: 'Lines',
   'Lukk bekreftelse': 'Close confirmation',
+  'Lukk vindu': 'Close dialog',
   'Lukket toppmodell i EU. Krever KI Pro eller KI Ekspert.': 'Closed-weights flagship model in the EU. Requires AI Pro or AI Expert.',
   'Lønn og a-melding': 'Payroll and A-melding',
   MVA: 'VAT',
@@ -1566,6 +1589,7 @@ const EXACT: Record<string, string> = {
   'Gå til oversikten': 'Go to overview',
   'Til oversikten': 'To overview',
   'Vis flere': 'Show more',
+  'Fjern alle': 'Deselect all',
 
   // --- Shared src/lib/*.ts helpers & multi-bundle dynamic script strings ---
   'Laster hjelpeartikkel …': 'Loading help article …',
@@ -1595,16 +1619,17 @@ const EXACT: Record<string, string> = {
   Prosent: 'Percent',
   Andel: 'Share',
   'Ingen bilag': 'No vouchers',
-  '1 ubehandlet faktura i Mottatt': '1 unprocessed invoice in Received',
+  '1 ubehandlet faktura i Innboks': '1 unprocessed invoice in Inbox',
+  Søppelpost: 'Spam',
+  'Slettes automatisk etter 30 dager': 'Deleted automatically after 30 days',
+  'Slettes innen 1 dag': 'Deleted within 1 day',
+  'Når du godkjenner, godkjennes avsenderen for fremtidige e-poster til Innboks (også e-post uten PDF-vedlegg). Ingen innloggingstilgang til regnskapet gis.':
+    'When you approve, this sender is approved for future emails to Inbox (including emails without a PDF attachment). No login access to the ledger is granted.',
+  'Denne sikkerhetsendringen krever alltid din godkjenning før den utføres.':
+    'This security change always requires your approval before it runs.',
   'Ikke lest ennå': 'Not read yet',
   'Blir ikke gjort': 'Will not do',
   'Krever handling': 'Action required',
-  'Du har godtatt informasjonskapsler for annonsemåling på offentlige sider og ved opprettelse av konto.':
-    'You have accepted cookies for ad measurement on public pages and when creating an account.',
-  'Du har avvist annonsekapsler. Myntos setter ingen annonsekapsler, og på offentlige sider sendes bare anonyme, kapselløse signaler i Google Consent Mode v2 (Advanced-modus).':
-    'You have declined advertising cookies. Myntos sets no advertising cookies, and on public pages only anonymous, cookieless signals are sent via Google Consent Mode v2 (Advanced mode).',
-  'Du har ikke tatt stilling til annonsekapsler ennå. Ingen annonsekapsler settes før du eventuelt trykker «Godta»; inntil da sendes bare anonyme, kapselløse signaler på offentlige sider.':
-    'You have not chosen your advertising cookie preference yet. No advertising cookies are set unless you click "Accept"; until then only anonymous, cookieless signals are sent on public pages.',
   '1 tilkoblet bankkonto': '1 connected bank account',
   'BankID QR-kode for godkjenning': 'BankID QR code for approval',
   'QR-kode for tofaktorautentisering': 'QR code for two-factor authentication',
@@ -1642,6 +1667,41 @@ const EXACT: Record<string, string> = {
   'Innstillinger for selskapet → Tilkoblinger → Tilkoblet e-post for KI':
     'Company settings → Connections → Connected email for AI',
   Fakturanummerering: 'Invoice numbering',
+  'Format, sifferlengde og neste løpenummer for faktura og kreditnota.':
+    'Format, digit count, and next sequence number for invoices and credit notes.',
+  'KID og OCR på faktura': 'KID and OCR on invoices',
+  'OCR-avtale, KID-stil, lengde (4–25 siffer) og kontrollsiffer per bankkonto.':
+    'OCR agreement, KID style, length (4–25 digits), and check digit per bank account.',
+  'OCR av': 'OCR off',
+  'Stil på faktura og plassering av firmalogo på PDF-toppen.':
+    'Invoice style and company logo placement on the PDF header.',
+  'Stil på faktura-PDF': 'Invoice PDF style',
+  'Standard utseende for nye fakturaer. Enkeltfakturaer kan overstyres under Avansert.':
+    'Default style for new invoices. Individual invoices can be overridden under Advanced.',
+  'Firmalogo på PDF-toppen': 'Company logo on PDF header',
+  'Utseende på e-post': 'Email style',
+  'Stil på utgående e-poster og plassering av firmalogo i e-posttoppen.':
+    'Style for outgoing emails and company logo placement in the email header.',
+  'Stil på faktura-e-post': 'Invoice email style',
+  'Standard utseende for utgående faktura-, tilbuds- og purrings-e-poster.':
+    'Default look for outgoing invoice, quote, and reminder emails.',
+  'Firmalogo i e-post': 'Company logo in emails',
+  'Plassering av firmalogo og selskapsnavn øverst i utgående e-poster.':
+    'Placement of the company logo and name at the top of outgoing emails.',
+  'Bare logo øverst, navn i signaturen.': 'Logo only at top, name in signature.',
+  'Logo øverst til høyre': 'Logo top right',
+  'Tekst som uten logo, med logoen øverst til høyre.':
+    'Same text as no logo, with the logo in the top right.',
+  'Kun selskapsnavnet i e-postene.': 'Company name only in emails.',
+  'Nordisk grønntone, toppstripe og grønn oppsummeringsboks.':
+    'Nordic green accent, top bar, and tinted summary box.',
+  'Seriffskrift, varm papirbakgrunn og doble skillelinjer.':
+    'Serif typography, warm paper background, and double rules.',
+  'Rammeløst hvitt oppsett med lette skillelinjer.':
+    'Frameless white layout with light hairline dividers.',
+  'Mørk marineblå e-posttopp, tydelig oppsummering og knapp.':
+    'Deep navy email header, crisp summary, and action button.',
+  'Endre logo': 'Edit logo',
   'Velg format for faktura- og kreditnotanummer. Allerede utstedte dokumenter endres ikke, og løpenummeret kan bare flyttes fremover (bokføringsforskriften § 5-1-3).':
     'Choose the format for invoice and credit note numbers. Already-issued documents are not changed, and the sequence number can only move forward (Bookkeeping Regulations § 5-1-3).',
   'Neste fakturanummer': 'Next invoice number',
@@ -1703,6 +1763,52 @@ const EXACT: Record<string, string> = {
   'Se mva-veiviser →': 'Open VAT wizard →',
   'Skjul mål': 'Hide goal',
   'Mva-registrering': 'VAT registration',
+  Til: 'To',
+  '0 valgt': '0 selected',
+  'f.eks. post@firma.no': 'e.g. post@company.com',
+  'Legg til kontonummer under Selskapet': 'Add bank account number under The company',
+  'Handel med utlandet: utenlandske leverandører og kunder':
+    'Cross-border trade: foreign suppliers and customers',
+  'Bokfør leverandørfaktura i utenlandsk valuta':
+    'Book a foreign-currency supplier invoice',
+  'Fakturer i utenlandsk valuta': 'Invoice in a foreign currency',
+  'Lag faktura på engelsk': 'Issue an invoice in English',
+  'Konsulenttjenester og frilansere fra utlandet':
+    'Consultants and freelancers from abroad',
+  'Salg og fakturering til kunder i utlandet (eksport)':
+    'Sales and invoicing to foreign customers (export)',
+  'konsulent utland': 'foreign consultant',
+  eksport: 'export',
+  'KI-analyse': 'AI analysis',
+  'Fra banken': 'From bank',
+  Testforetak: 'Test company',
+  'Testforetak for øving og testing (fakturaer uten fakturanummer, ingen innsending til Altinn).':
+    'Test company for practice and testing (invoices without statutory numbers, no Altinn submissions).',
+  'Fakturaer får ikke fakturanummer, og innsending til Altinn, Skatteetaten, EHF, bank og e-post er deaktivert.':
+    'Invoices do not receive statutory invoice numbers, and submissions to Altinn, Skatteetaten, EHF, bank, and email are disabled.',
+  'Opprett ekte selskap': 'Create real company',
+  'Slett testforetak': 'Delete test company',
+  'Prøv med et testforetak': 'Try with a test company',
+  'Opprett et testforetak': 'Create a test company',
+  'Opprett testforetak': 'Create test company',
+  Testnummer: 'Test number',
+  Tilkoblinger: 'Connections',
+  'Bankintegrasjon (PSD2)': 'Bank integration (PSD2)',
+  'Nettbutikk, betaling og kassasystem': 'Webshop, payment, and POS',
+  'Faktura 1042': 'Invoice 1042',
+  Mottaker: 'Recipient',
+  'Send som EHF': 'Send as EHF',
+  'Bekreft og bokfør': 'Confirm and post',
+  'Bekreft bokføring': 'Confirm posting',
+  'Tilbake til kompakt visning': 'Back to compact view',
+  'Alle detaljer': 'All details',
+  'Fylt ut med KI': 'Filled in with AI',
+  'Myntos KI leste bilaget': 'Myntos AI read the document',
+  'Forhåndsvisning av utkast': 'Draft preview',
+  'Forhåndsvisning av bilag': 'Document preview',
+  Fakturalinjer: 'Invoice lines',
+  'Nettleseren kan ikke vise PDF direkte inne i vinduet. Bruk «Last ned PDF» over for å åpne utkastet.':
+    'Your browser cannot display PDFs directly inside this window. Use "Download PDF" above to open the draft.',
 };
 
 export const EN_COMMON: TranslationBundle = {

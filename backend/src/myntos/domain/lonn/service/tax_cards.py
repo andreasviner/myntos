@@ -118,15 +118,31 @@ async def set_manual_skattekort(
     return emp
 
 
+def _is_primary_employer_for_year(emp: Employee, year: int) -> bool:
+    """Whether this company is the employee's primary employer (hovedarbeidsgiver) in ``year``."""
+    active_in_year = [
+        af
+        for af in emp.employments
+        if af.start_date.year <= year and (af.end_date is None or af.end_date.year >= year)
+    ]
+    candidates = active_in_year or list(emp.employments)
+    if not candidates:
+        return True
+    return any(af.is_primary for af in candidates)
+
+
 async def fetch_skattekort_from_skatteetaten(
     db: AsyncSession,
     *,
     company: Company,
     year: int,
     employee_ids: list[int] | None = None,
+    contact_email: str | None = None,
     settings: Settings | None = None,
 ) -> tuple[list[Employee], int]:
     """Fetch electronic tax cards from Skatteetaten via Maskinporten systembruker."""
+    if not 2020 <= year <= 2100:
+        raise InvalidPayrollDataError("ugyldig inntektsår for skattekort")
     orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     cfg = settings or get_settings()
     if not _pkg_is_skattekort_available(cfg):
@@ -150,16 +166,20 @@ async def fetch_skattekort_from_skatteetaten(
         .where(Employee.company_id == company.id, Employee.is_active.is_(True))
         .order_by(Employee.id)
     )
-    if employee_ids:
+    if employee_ids is not None:
+        if not employee_ids:
+            raise InvalidPayrollDataError("ingen aktive ansatte å hente skattekort for")
         query = query.where(Employee.id.in_(employee_ids))
     employees = list(await db.scalars(query))
     if not employees:
         raise InvalidPayrollDataError("ingen aktive ansatte å hente skattekort for")
 
     fnr_to_emp: dict[str, Employee] = {}
+    primary_by_fnr: dict[str, bool] = {}
     for emp in employees:
         plain_fnr = pii.open_fnr(emp.fnr_encrypted, settings=cfg)
         fnr_to_emp[plain_fnr] = emp
+        primary_by_fnr[plain_fnr] = _is_primary_employer_for_year(emp, year)
 
     try:
         token = await _pkg_get_token_provider().get_access_token(
@@ -172,40 +192,77 @@ async def fetch_skattekort_from_skatteetaten(
             orgnr=orgnr,
             year=year,
             fnrs=list(fnr_to_emp.keys()),
+            contact_email=contact_email,
+            primary_by_fnr=primary_by_fnr,
             settings=cfg,
         )
     except MaskinportenError as err:
-        logger.exception("Maskinporten token failed for Skattekort (company %s)", company.id)
+        # Maskinporten client already logged the upstream failure at ERROR, and
+        # domain_error_handler records the HTTP 502 SkattekortRemoteError; keep
+        # this contextual line at WARNING to avoid duplicate /drift rows.
+        logger.warning(
+            "Maskinporten token failed for Skattekort (company=%s year=%d)",
+            company.id,
+            year,
+        )
         raise SkattekortRemoteError(
             "Klarte ikke å hente tilgangstoken fra Maskinporten for skattekort."
         ) from err
     except ske_skattekort.SkatteetatenSkattekortError as err:
-        logger.exception(
-            "Skatteetaten Skattekort failed for company %s (status=%s code=%s)",
+        if err.code == "UGYLDIG_INNTEKTSAAR":
+            logger.warning(
+                "Skatteetaten Skattekort refused year=%d for company=%s (code=%s)",
+                year,
+                company.id,
+                err.code,
+            )
+            raise InvalidPayrollDataError(err.message) from err
+        logger.warning(
+            "Skatteetaten Skattekort failed for company=%s year=%d "
+            "(status=%s code=%s correlation_id=%s)",
             company.id,
+            year,
             err.status_code,
-            err.code,
+            err.code or "-",
+            err.correlation_id or "-",
         )
         raise SkattekortRemoteError(err.message) from err
 
     now = utc_now()
     updated_count = 0
     for card in cards:
+        if not card.deliverable:
+            logger.warning(
+                "Skatteetaten Skattekort non-deliverable result=%s for company=%s year=%d",
+                card.resultat,
+                company.id,
+                year,
+            )
+            continue
         matched_emp = fnr_to_emp.get(card.fnr)
         if matched_emp is None:
             continue
+        target_year = card.year or year
+        previous_year = matched_emp.skattekort_year
+        clean_prosent: Decimal | None = None
+        if card.prosent is not None and ZERO <= card.prosent <= Decimal("100"):
+            clean_prosent = card.prosent.quantize(Decimal("0.01"))
+        clean_frikort: Decimal | None = None
+        if card.frikort_belop is not None and card.frikort_belop >= ZERO:
+            clean_frikort = quantize_money(card.frikort_belop)
+
         matched_emp.skattekort_type = card.skattekort_type.value
-        matched_emp.skattekort_year = card.year or year
-        matched_emp.skattekort_tabell = card.tabellnummer
-        matched_emp.skattekort_prosent = (
-            card.prosent.quantize(Decimal("0.01")) if card.prosent is not None else None
-        )
-        matched_emp.skattekort_frikort_belop = (
-            quantize_money(card.frikort_belop) if card.frikort_belop is not None else None
-        )
+        matched_emp.skattekort_year = target_year
+        matched_emp.skattekort_tabell = card.tabellnummer[:16] if card.tabellnummer else None
+        matched_emp.skattekort_prosent = clean_prosent
+        matched_emp.skattekort_frikort_belop = clean_frikort
+        if previous_year is not None and previous_year != target_year:
+            matched_emp.skattekort_frikort_brukt = ZERO
         matched_emp.skattekort_source = "skatteetaten"
         matched_emp.skattekort_fetched_at = now
-        matched_emp.skattekort_identifikator = card.identifikator
+        matched_emp.skattekort_identifikator = (
+            card.identifikator[:64] if card.identifikator else None
+        )
         # Deliberately preserve extra_tax_amount and extra_tax_min_percent
         # (skattebetalingsloven § 5-5 andre ledd) across Skatteetaten refreshes.
         matched_emp.updated_at = now

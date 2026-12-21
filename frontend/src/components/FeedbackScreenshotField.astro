@@ -1,0 +1,62 @@
+---
+/* Valgfritt skjermbilde til tilbakemeldinger: sammenklappet som standard slik
+   at tekst-tilbakemeldinger forblir rolige og ryddige. Åpnes automatisk hvis
+   noen limer inn et bilde med Ctrl+V / Cmd+V, med enkel sladding rett på bildet. */
+interface Props {
+  idPrefix: string;
+}
+
+const { idPrefix } = Astro.props;
+---
+
+<details class="feedback-screenshot-details" data-fb-shot-details>
+  <summary class="feedback-screenshot-summary">
+    <span>Legg ved skjermbilde (valgfritt)</span>
+    <span class="feedback-screenshot-badge" data-fb-shot-badge hidden></span>
+  </summary>
+
+  <div class="feedback-screenshot-body">
+    <div class="feedback-screenshot-drop" data-fb-shot-drop>
+      <input
+        type="file"
+        id={`${idPrefix}-screenshot-input`}
+        accept="image/png,image/jpeg,image/webp"
+        data-fb-shot-input
+        hidden
+      />
+      <button type="button" class="btn btn-ghost btn-small" data-fb-shot-pick>
+        Velg bilde
+      </button>
+      <span class="feedback-screenshot-hint">
+        eller lim inn med Ctrl+V / ⌘V (PNG, JPEG, WebP, maks 5 MB)
+      </span>
+    </div>
+
+    <div class="feedback-screenshot-preview" data-fb-shot-preview hidden>
+      <p class="feedback-screenshot-redact-tip">
+        Dra over bildet for å sladde navn, beløp eller kontonummer før du sender.
+      </p>
+      <div class="feedback-screenshot-canvas-wrap">
+        <canvas
+          class="feedback-screenshot-canvas"
+          data-fb-shot-canvas
+          aria-label="Forhåndsvisning av skjermbilde med mulighet for å sladde områder"
+        ></canvas>
+      </div>
+      <div class="feedback-screenshot-controls">
+        <button type="button" class="btn btn-ghost btn-small" data-fb-shot-undo disabled>
+          Angre sladd
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" data-fb-shot-remove>
+          Fjern bilde
+        </button>
+      </div>
+    </div>
+
+    <p class="feedback-screenshot-error" data-fb-shot-error role="alert" hidden></p>
+    <p class="field-hint feedback-screenshot-privacy">
+      Skjul sensitive regnskapstall før du sender. EXIF-metadata fjernes automatisk, bildet sendes
+      aldri på e-post, og det slettes sammen med tilbakemeldingen.
+    </p>
+  </div>
+</details>

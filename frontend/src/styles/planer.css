@@ -1,0 +1,833 @@
+/* Styles for /planer/ (KI plans, monthly/yearly billing toggle, honest * discount
+   infobox, active subscription status, contract confirmation dialog, and invoices). */
+
+.planer-hero {
+  padding: 1.25rem 0 0.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.planer-hero h1 {
+  margin-top: 0;
+}
+
+.planer-hero .lead {
+  max-width: 48ch;
+  margin-bottom: 0;
+}
+
+/* Segmented billing interval toggle (Månedlig / Årlig · 1 mnd gratis). */
+.billing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1.25rem;
+  margin: 0 0 1.25rem;
+}
+
+.billing-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem;
+  gap: 0.25rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+}
+
+.billing-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.5rem;
+  padding: 0.45rem 1rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 640;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.billing-toggle-btn:hover {
+  color: var(--fg-strong);
+}
+
+.billing-toggle-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.billing-toggle-btn[aria-pressed='true'] {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--fg-strong);
+  box-shadow: var(--shadow);
+}
+
+.billing-save-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.billing-bar-note {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+/* Honest * disclosure infobox explaining why yearly billing has a 1-month discount. */
+.billing-discount-info {
+  margin: 0 0 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  padding: 0.78rem 1.05rem;
+}
+
+.billing-discount-info summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 640;
+  color: var(--fg-strong);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.billing-discount-info summary::-webkit-details-marker {
+  display: none;
+}
+
+.billing-discount-info summary::after {
+  content: '+';
+  flex: none;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.billing-discount-info[open] summary::after {
+  content: '−';
+}
+
+.billing-discount-info summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-small);
+}
+
+.billing-discount-body {
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.89rem;
+  line-height: 1.58;
+  color: var(--muted);
+  max-width: 72ch;
+}
+
+.billing-discount-body p {
+  margin: 0;
+}
+
+.billing-discount-body p + p {
+  margin-top: 0.45rem;
+}
+
+.billing-discount-body strong {
+  color: var(--fg-strong);
+}
+
+.plans-grid {
+  display: grid;
+  gap: 1.15rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  margin: 0 0 1.35rem;
+}
+
+@media (max-width: 64rem) {
+  .plans-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 36rem) {
+  .plans-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.plan {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1.4rem 1.35rem 1.35rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms ease;
+}
+
+.plan:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-lifted);
+}
+
+/* Eksklusivt løft for «KI Pro» og «KI Ekspert» som inkluderer toppnivået Ultra. */
+.plan[data-ultra='true'] {
+  border-color: var(--ultra-line);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ultra) 18%, transparent), var(--shadow);
+  background: linear-gradient(
+    175deg,
+    color-mix(in srgb, var(--ultra-soft) 68%, var(--surface)) 0%,
+    var(--surface) 44%
+  );
+}
+
+.plan[data-active='true'] {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent),
+    var(--shadow);
+}
+
+.plan[data-ultra='true'][data-active='true'] {
+  border-color: var(--ultra);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--ultra) 26%, transparent),
+    var(--shadow);
+}
+
+.plan p,
+.plan h2 {
+  margin: 0;
+}
+
+.plan-top {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.plan-head-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.plan-name {
+  font-size: 1.2rem;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+}
+
+.plan-ultra-row,
+.plan-standard-row {
+  min-height: 1.75rem;
+  display: flex;
+  align-items: center;
+}
+
+.plan-standard-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.68rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 640;
+  line-height: 1.2;
+}
+
+.plan-badge {
+  font-size: 0.74rem;
+  font-weight: 720;
+  padding: 0.16rem 0.58rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.plan-diff-badge {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 0.16rem 0.56rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+  white-space: nowrap;
+}
+
+.plan[data-ultra='true'] .plan-diff-badge:not([data-direction='downgrade']) {
+  border-color: var(--ultra-line);
+  background: var(--ultra-soft);
+  color: var(--ultra-ink);
+}
+
+.plan-diff-badge[data-direction='downgrade'] {
+  border-color: var(--border-strong);
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.plan-pricing {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-price {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.plan-amount {
+  font-size: 1.85rem;
+  font-weight: 820;
+  letter-spacing: -0.03em;
+  color: var(--fg-strong);
+  line-height: 1.05;
+}
+
+.plan-unit,
+.plan-incl {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.plan-yearly-savings {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--accent);
+}
+
+.plan-diff-note {
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+}
+
+.plan[data-ultra='true'] .plan-diff-note:not([data-direction='downgrade']) {
+  background: var(--ultra-soft);
+  border-color: var(--ultra-line);
+  color: var(--ultra-ink);
+}
+
+.plan-diff-note[data-direction='downgrade'] {
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+.plan-quota-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.6rem 0.78rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.plan[data-ultra='true'] .plan-quota-box {
+  border-color: var(--ultra-line);
+  background: color-mix(in srgb, var(--ultra-soft) 72%, var(--surface));
+}
+
+.plan-quota-label {
+  font-weight: 720;
+  font-size: 0.94rem;
+  color: var(--fg-strong);
+}
+
+.plan[data-ultra='true'] .plan-quota-label {
+  color: var(--ultra-ink);
+}
+
+.plan-quota-reset {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.plan-summary {
+  font-size: 0.91rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.plan-features {
+  list-style: none;
+  padding: 0.85rem 0 0;
+  margin: 0;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 0.5rem;
+  flex: 1;
+  align-content: start;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--fg);
+}
+
+.plan-features li {
+  position: relative;
+  padding-left: 1.35rem;
+}
+
+.plan-features li::before {
+  content: '✓';
+  position: absolute;
+  left: 0;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.plan[data-ultra='true'] .plan-features li::before {
+  color: var(--ultra);
+}
+
+.plan-cta {
+  margin-top: 0.25rem;
+}
+
+.plan-cta .btn {
+  white-space: normal;
+  text-align: center;
+  padding: 0.65rem 0.9rem;
+  font-size: 0.93rem;
+  line-height: 1.3;
+}
+
+.btn-ultra {
+  background: var(--ultra);
+  color: var(--ultra-fg);
+}
+
+.btn-ultra:hover:not(:disabled) {
+  background: var(--ultra-hover);
+}
+
+/* Innlogget abonnementsstatus og ukekvote-bar over planene. */
+.plan-company {
+  padding: 1.1rem 1.25rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: linear-gradient(150deg, var(--accent-soft), var(--surface) 65%);
+  margin-bottom: 1.4rem;
+  box-shadow: var(--shadow);
+}
+
+.plan-company p {
+  margin: 0;
+}
+
+.plan-company p + p,
+.plan-company meter + p {
+  margin-top: 0.45rem;
+}
+
+.plan-month {
+  font-weight: 680;
+  color: var(--fg-strong);
+}
+
+.plan-company meter {
+  display: block;
+  width: 100%;
+  height: 0.65rem;
+  margin-top: 0.55rem;
+}
+
+.plan-note {
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.plan-notice-actions {
+  margin-top: 0.8rem;
+}
+
+.plan-manage {
+  margin-top: 0.9rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.plan-email-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  min-width: min(15rem, 100%);
+  flex: 1;
+}
+
+.plan-email-field input {
+  max-width: 22rem;
+}
+
+.plan-manage-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* Avtaledialog (ehandelsloven §§ 11-12). */
+.plan-dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.25rem 1.35rem 1.35rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  overflow-y: auto;
+}
+
+.plan-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+.plan-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.plan-dialog-head h2 {
+  margin: 0;
+  font-size: 1.22rem;
+}
+
+.plan-dialog-close {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 0.25rem;
+}
+
+.plan-dialog-lead {
+  margin: 0 0 0.85rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.plan-confirm-summary {
+  margin: 0 0 0.95rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  display: grid;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-confirm-summary > div {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 0.2rem 0.75rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--border);
+}
+
+.plan-confirm-summary > div:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.plan-confirm-summary dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.plan-confirm-summary dd {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.plan-confirm-strong {
+  font-weight: 700;
+  color: var(--fg-strong);
+}
+
+.plan-confirm-email {
+  margin-bottom: 0.85rem;
+}
+
+.plan-confirm-email input {
+  max-width: 100%;
+}
+
+.plan-confirm-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.7rem 0.85rem;
+  margin-bottom: 0.85rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--bg);
+  font-size: 0.88rem;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.plan-confirm-consent input[type='checkbox'] {
+  flex: none;
+  margin-top: 0.18rem;
+  width: 1rem;
+  height: 1rem;
+}
+
+.plan-confirm-consent:has(input:focus-visible) {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.plan-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+}
+
+.plan-dialog-actions .btn {
+  white-space: normal;
+  text-align: center;
+}
+
+@media (max-width: 34rem) {
+  .plan-confirm-summary > div {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Fakturatabell for KI-planer (innlogget). */
+.plan-invoices {
+  margin-top: 1.5rem;
+}
+
+.plan-invoices h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.15rem;
+}
+
+.invoice-table-wrap {
+  overflow-x: auto;
+}
+
+.invoice-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.invoice-table th,
+.invoice-table td {
+  text-align: left;
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.invoice-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* Felles garanti-kort for personvern, sikker KI og ingen bindingstid. */
+.planer-trust {
+  margin: 1.5rem 0 0;
+  border-color: var(--accent-line);
+  background: linear-gradient(155deg, var(--accent-soft), var(--surface) 62%);
+}
+
+.planer-trust-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+  margin-bottom: 1rem;
+}
+
+.planer-trust-head h2 {
+  margin: 0;
+  font-size: 1.12rem;
+}
+
+.planer-trust-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 1.75rem;
+  font-size: 0.89rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+@media (max-width: 52rem) {
+  .planer-trust-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+.planer-trust-list li {
+  position: relative;
+  padding-left: 1.4rem;
+}
+
+.planer-trust-list li::before {
+  content: '✓';
+  position: absolute;
+  left: 0;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.planer-trust-list strong {
+  color: var(--fg-strong);
+}
+
+.planer-clarity {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.05rem;
+  margin: 1.5rem 0 0;
+}
+
+@media (max-width: 58rem) {
+  .planer-clarity {
+    grid-template-columns: 1fr;
+  }
+}
+
+.clarity-card {
+  padding: 1.25rem 1.35rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.clarity-tag {
+  margin: 0 0 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.clarity-card h2 {
+  margin: 0 0 0.45rem;
+  font-size: 1.02rem;
+}
+
+.clarity-card p:last-child {
+  margin: 0;
+  font-size: 0.89rem;
+  line-height: 1.52;
+  color: var(--muted);
+}
+
+.planer-foot {
+  margin-top: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.15rem 2rem;
+  background: var(--surface-2);
+}
+
+.planer-foot-copy {
+  flex: 1 1 24rem;
+  max-width: 58ch;
+}
+
+.planer-foot-copy p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--fg);
+}
+
+.planer-foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.plan-bank-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.9rem;
+  color: var(--fg);
+}

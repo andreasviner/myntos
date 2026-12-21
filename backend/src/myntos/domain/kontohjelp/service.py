@@ -24,6 +24,7 @@ from myntos.domain.kontohjelp.catalogue import (
     ScenarioEntry,
     TaxDeductible,
 )
+from myntos.domain.kontohjelp.en_synonyms import expand_query_token_groups
 from myntos.domain.ledger.chart import (
     KNOWN_ACCOUNTS,
     LANDBRUK_ACCOUNTS_BY_NUMBER,
@@ -200,7 +201,11 @@ def _match_token_in_forms(token: str, forms: tuple[str, str, str]) -> int:
             words = [w for w in _NON_WORD_RE.split(haystack) if w]
             if candidate in words:
                 return 75
-            if any(w.startswith(candidate) for w in words):
+            # Guard 2-letter alphabetic prefixes so tokens like "uk" do not
+            # falsely match unrelated Norwegian words like "uker" (weeks).
+            if (len(candidate) >= 3 or candidate.isdigit()) and any(
+                w.startswith(candidate) for w in words
+            ):
                 return 55
             if len(candidate) >= 3 and candidate in haystack:
                 return 30
@@ -293,7 +298,7 @@ def _enrich_scenario(
 
 def _score_scenario(
     entry: ScenarioEntry,
-    tokens: tuple[str, ...],
+    token_groups: tuple[tuple[str, ...], ...],
     raw_query: str,
     org_form: Literal["AS", "ENK"] | None,
 ) -> int:
@@ -304,11 +309,11 @@ def _score_scenario(
     keyword_forms = tuple(_field_forms(kw) for kw in entry.keywords)
 
     total = 0
-    matched_tokens = 0
+    matched_groups = 0
 
     # Full phrase boost when the user types a multi-word query matching title or keyword.
     norm_query = _normalize_text(raw_query)
-    if norm_query and len(tokens) >= 2:
+    if norm_query and len(token_groups) >= 2:
         for qv in (
             norm_query,
             _fold_norwegian_digraph(norm_query),
@@ -321,48 +326,49 @@ def _score_scenario(
                 total += 100
                 break
 
-    for tok in tokens:
+    for group in token_groups:
         best = 0
-        if tok == entry.recommended_account:
-            best = max(best, 220)
-        elif tok in entry.alternative_accounts:
-            best = max(best, 150)
-        elif tok.isdigit() and len(tok) in {2, 3}:
-            if entry.recommended_account.startswith(tok):
-                best = max(best, 110)
-            elif any(alt.startswith(tok) for alt in entry.alternative_accounts):
-                best = max(best, 80)
+        for tok in group:
+            if tok == entry.recommended_account:
+                best = max(best, 220)
+            elif tok in entry.alternative_accounts:
+                best = max(best, 150)
+            elif tok.isdigit() and len(tok) in {2, 3}:
+                if entry.recommended_account.startswith(tok):
+                    best = max(best, 110)
+                elif any(alt.startswith(tok) for alt in entry.alternative_accounts):
+                    best = max(best, 80)
 
-        t_score = _match_token_in_forms(tok, title_forms)
-        if t_score:
-            best = max(best, int(t_score * 1.6))
+            t_score = _match_token_in_forms(tok, title_forms)
+            if t_score:
+                best = max(best, int(t_score * 1.6))
 
-        for kf in keyword_forms:
-            kw_score = _match_token_in_forms(tok, kf)
-            if kw_score:
-                best = max(best, int(kw_score * 1.4))
+            for kf in keyword_forms:
+                kw_score = _match_token_in_forms(tok, kf)
+                if kw_score:
+                    best = max(best, int(kw_score * 1.4))
 
-        s_score = _match_token_in_forms(tok, summary_forms)
-        if s_score:
-            best = max(best, int(s_score * 0.7))
+            s_score = _match_token_in_forms(tok, summary_forms)
+            if s_score:
+                best = max(best, int(s_score * 0.7))
 
-        v_score = _match_token_in_forms(tok, vat_forms)
-        if v_score:
-            best = max(best, int(v_score * 0.6))
+            v_score = _match_token_in_forms(tok, vat_forms)
+            if v_score:
+                best = max(best, int(v_score * 0.6))
 
-        l_score = _match_token_in_forms(tok, legal_forms)
-        if l_score:
-            best = max(best, int(l_score * 0.5))
+            l_score = _match_token_in_forms(tok, legal_forms)
+            if l_score:
+                best = max(best, int(l_score * 0.5))
 
         if best > 0:
-            matched_tokens += 1
+            matched_groups += 1
             total += best
 
-    if matched_tokens == 0:
+    if matched_groups == 0:
         return 0
 
-    # Reward matching all query tokens so multi-word queries rank exact hits at the top.
-    if matched_tokens == len(tokens) and len(tokens) > 1:
+    # Reward matching all query concepts so multi-word queries rank exact hits at the top.
+    if matched_groups == len(token_groups) and len(token_groups) > 1:
         total += 80
 
     if org_form is not None and entry.applies_to == org_form:
@@ -404,57 +410,62 @@ def _account_from_company(account: Account, *, score: int = 0) -> AccountMatch:
 
 
 def _score_account(
-    number: str, description: str, account_type: str, tokens: tuple[str, ...]
+    number: str,
+    description: str,
+    account_type: str,
+    token_groups: tuple[tuple[str, ...], ...],
 ) -> int:
     desc_forms = _field_forms(description)
     type_forms = _field_forms(account_type)
     total = 0
     matched = 0
-    for tok in tokens:
+    for group in token_groups:
         best = 0
-        if tok == number:
-            best = 260
-        elif tok.isdigit() and number.startswith(tok):
-            best = 140 + len(tok) * 20
-        d_score = _match_token_in_forms(tok, desc_forms)
-        if d_score:
-            best = max(best, int(d_score * 1.4))
-        t_score = _match_token_in_forms(tok, type_forms)
-        if t_score:
-            best = max(best, int(t_score * 0.5))
+        for tok in group:
+            if tok == number:
+                best = max(best, 260)
+            elif tok.isdigit() and number.startswith(tok):
+                best = max(best, 140 + len(tok) * 20)
+            d_score = _match_token_in_forms(tok, desc_forms)
+            if d_score:
+                best = max(best, int(d_score * 1.4))
+            t_score = _match_token_in_forms(tok, type_forms)
+            if t_score:
+                best = max(best, int(t_score * 0.5))
         if best > 0:
             matched += 1
             total += best
     if matched == 0:
         return 0
-    if matched == len(tokens) and len(tokens) > 1:
+    if matched == len(token_groups) and len(token_groups) > 1:
         total += 60
     return total
 
 
-def _score_glossary(term: GlossaryTerm, tokens: tuple[str, ...]) -> int:
+def _score_glossary(term: GlossaryTerm, token_groups: tuple[tuple[str, ...], ...]) -> int:
     term_forms = _field_forms(term.term)
     def_forms = _field_forms(term.short_definition)
     ex_forms = _field_forms(term.example)
     total = 0
     matched = 0
-    for tok in tokens:
+    for group in token_groups:
         best = 0
-        t_score = _match_token_in_forms(tok, term_forms)
-        if t_score:
-            best = max(best, int(t_score * 1.7))
-        d_score = _match_token_in_forms(tok, def_forms)
-        if d_score:
-            best = max(best, int(d_score * 0.9))
-        e_score = _match_token_in_forms(tok, ex_forms)
-        if e_score:
-            best = max(best, int(e_score * 0.6))
+        for tok in group:
+            t_score = _match_token_in_forms(tok, term_forms)
+            if t_score:
+                best = max(best, int(t_score * 1.7))
+            d_score = _match_token_in_forms(tok, def_forms)
+            if d_score:
+                best = max(best, int(d_score * 0.9))
+            e_score = _match_token_in_forms(tok, ex_forms)
+            if e_score:
+                best = max(best, int(e_score * 0.6))
         if best > 0:
             matched += 1
             total += best
     if matched == 0:
         return 0
-    if matched == len(tokens) and len(tokens) > 1:
+    if matched == len(token_groups) and len(token_groups) > 1:
         total += 60
     return total
 
@@ -548,6 +559,7 @@ def search_kontohjelp(
         resolved_category = "ordbok"
     cleaned_query = query.strip()[:MAX_QUERY_LENGTH].strip()
     tokens = tuple(dict.fromkeys(tokenize_norwegian(cleaned_query)))[:MAX_QUERY_TOKENS]
+    token_groups = expand_query_token_groups(tokens, _normalize_text(cleaned_query))
     org_form = _normalize_org_form(organisation_form)
     company_by_number = (
         {acc.account_number: acc for acc in company_accounts}
@@ -570,7 +582,7 @@ def search_kontohjelp(
         for entry in SCENARIOS:
             if apply_form_filter and entry.applies_to not in {"alle", org_form}:
                 continue
-            if not tokens:
+            if not token_groups:
                 scenario_results.append(
                     _enrich_scenario(
                         entry,
@@ -581,7 +593,7 @@ def search_kontohjelp(
                     )
                 )
             else:
-                score = _score_scenario(entry, tokens, cleaned_query, org_form)
+                score = _score_scenario(entry, token_groups, cleaned_query, org_form)
                 if score > 0:
                     scenario_results.append(
                         _enrich_scenario(
@@ -592,7 +604,7 @@ def search_kontohjelp(
                             score=score,
                         )
                     )
-        if tokens:
+        if token_groups:
             scenario_results.sort(
                 key=lambda item: (-item.score, item.recommended_account, item.title)
             )
@@ -602,17 +614,17 @@ def search_kontohjelp(
     if resolved_category in {"alle", "konto"}:
         if company_accounts is not None:
             for acc in sorted(company_accounts, key=lambda a: a.account_number):
-                if not tokens:
+                if not token_groups:
                     account_results.append(_account_from_company(acc, score=0))
                 else:
                     score = _score_account(
-                        acc.account_number, acc.description, acc.account_type.value, tokens
+                        acc.account_number, acc.description, acc.account_type.value, token_groups
                     )
                     if score > 0:
                         if acc.is_active:
                             score += 15
                         account_results.append(_account_from_company(acc, score=score))
-            if tokens:
+            if token_groups:
                 account_results.sort(
                     key=lambda item: (-item.score, not item.is_active, item.number)
                 )
@@ -620,33 +632,33 @@ def search_kontohjelp(
                 # Put active accounts ahead of deactivated ones when browsing.
                 account_results.sort(key=lambda item: (not item.is_active, item.number))
         else:
-            include_farm = bool(tokens) or bool(landbruk)
+            include_farm = bool(token_groups) or bool(landbruk)
             for number in sorted(KNOWN_ACCOUNTS):
                 if not include_farm and number in LANDBRUK_ACCOUNTS_BY_NUMBER:
                     continue
                 seed = KNOWN_ACCOUNTS[number]
-                if not tokens:
+                if not token_groups:
                     account_results.append(_account_from_seed(seed, score=0))
                 else:
                     score = _score_account(
-                        seed.number, seed.description, seed.account_type.value, tokens
+                        seed.number, seed.description, seed.account_type.value, token_groups
                     )
                     if score > 0:
                         if seed.number in _STANDARD_NUMBERS:
                             score += 10
                         account_results.append(_account_from_seed(seed, score=score))
-            if tokens:
+            if token_groups:
                 account_results.sort(key=lambda item: (-item.score, item.number))
 
     # --- Glossary ---
     glossary_results: list[GlossaryTerm] = []
     if resolved_category in {"alle", "ordbok"}:
-        if not tokens:
+        if not token_groups:
             glossary_results = list(GLOSSARY_TERMS)
         else:
             scored_terms: list[tuple[int, GlossaryTerm]] = []
             for term in GLOSSARY_TERMS:
-                score = _score_glossary(term, tokens)
+                score = _score_glossary(term, token_groups)
                 if score > 0:
                     scored_terms.append((score, term))
             scored_terms.sort(key=lambda pair: (-pair[0], pair[1].term))

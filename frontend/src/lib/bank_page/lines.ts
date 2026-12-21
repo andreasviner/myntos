@@ -1,22 +1,26 @@
-import {
-  applyBankRuleToLine,
-  applyBankRulesBatch,
-  confirmBankMatch,
-  listBankLines,
-  removeBankMatch,
-  settleInvoiceFromBankLine,
-  settleSupplierInvoiceFromBankLine,
-  type BankLine,
-} from '../api';
-import { bookPsd2PaymentInstruction } from '../api_bank_payments';
+import { applyBankRulesBatch, listBankLines, removeBankMatch, type BankLine } from '../api';
 import { el, setStatus, show } from '../dom';
-import { isoDate, kroner } from '../format';
+import { isoDate } from '../format';
 import { t, translateText } from '../i18n';
-import { createActionControls } from './line_create_form';
+import { createActionControls, type LineActionControls } from './line_create_form';
 import {
+  computeVisibleCount,
+  formatLineDisplay,
+  resolveSuggestionVisibility,
+} from './line_display';
+import {
+  invoiceNote,
+  invoiceSettle,
+  psd2BookingRow,
+  ruleSuggestionRow,
+  suggestionList,
+  supplierInvoiceSuggestionList,
+} from './line_suggestions';
+import {
+  LINES_INITIAL_VISIBLE,
   LINES_PAGE_SIZE,
+  LINES_VISIBLE_STEP,
   activeLineFilterOptions,
-  describe,
   hasActiveLineFilters,
   isLineMatched,
   mayWrite,
@@ -25,40 +29,173 @@ import {
   signed,
   type BankPageContext,
 } from './state';
+import {
+  bankAccountPill,
+  createTriagePanelController,
+  internalTransferRow,
+  kiProposalRow,
+  refundHintRow,
+  smartSuggestionRow,
+} from './triage';
+import { filterLinesForTriage } from './triage_logic';
 
 export interface LinesController {
-  refreshLines(append?: boolean): Promise<void>;
+  refreshLines(options?: { append?: boolean; resetVisible?: boolean }): Promise<void>;
   rerenderLinesOnLangChange(): void;
   updateBatchRulesBar(): void;
   updateLinesPager(): void;
 }
 
 export function createLinesController(ctx: BankPageContext): LinesController {
-  function matchedRow(line: BankLine): HTMLElement {
-    const row = node('div', undefined, 'match');
-    let label: string;
+  const linesListEl = el<HTMLUListElement>('#lines');
+  const triagePanel = createTriagePanelController(ctx, () => renderCurrentLines(true));
+
+  function filteredLines(): BankLine[] {
+    if (ctx.filter.value !== 'uavstemt') return ctx.currentLines;
+    return filterLinesForTriage(ctx.currentLines, ctx.triageFilter);
+  }
+
+  function renderCurrentLines(resetVisible = false): void {
+    triagePanel.updateTriagePanel();
+    const pool = filteredLines();
+    if (resetVisible) {
+      ctx.linesVisibleCount = computeVisibleCount(
+        ctx.linesVisibleCount,
+        pool.length,
+        LINES_INITIAL_VISIBLE,
+        LINES_VISIBLE_STEP,
+        'reset',
+      );
+    }
+    const visible = pool.slice(0, ctx.linesVisibleCount);
+    linesListEl.replaceChildren(...visible.map(lineItem));
+    updateBatchRulesBar();
+    updateLinesPager();
+    const empty = el<HTMLDivElement>('#lines-empty');
+    const filtered = hasActiveLineFilters(ctx) || ctx.triageFilter !== 'alle';
+    el('#lines-empty-text').textContent = filtered
+      ? t('Ingen bevegelser passer med valgt filter.', 'No transactions match the selected filter.')
+      : ctx.filter.value === 'uavstemt'
+        ? t('Alt som er importert, er avstemt.', 'Everything imported has been reconciled.')
+        : t(
+            'Ingen bevegelser å vise. Importer en kontoutskrift først.',
+            'No transactions to display. Import a bank statement first.',
+          );
+    show(empty, pool.length === 0);
+  }
+
+  function closeOtherMenus(except?: HTMLDetailsElement): void {
+    for (const openMenu of linesListEl.querySelectorAll<HTMLDetailsElement>(
+      'details.line-menu[open]',
+    )) {
+      if (openMenu !== except) openMenu.open = false;
+    }
+  }
+
+  // Lukk åpne radmenyer ved klikk utenfor eller Escape, uten å feste lyttere per rad.
+  document.addEventListener('click', (event) => {
+    const target = event.target as Node | null;
+    for (const openMenu of linesListEl.querySelectorAll<HTMLDetailsElement>(
+      'details.line-menu[open]',
+    )) {
+      if (target === null || !openMenu.contains(target)) {
+        openMenu.open = false;
+      }
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeOtherMenus();
+  });
+
+  function matchedLabel(line: BankLine): string {
+    if (line.match_kind === 'overforing') {
+      if (line.voucher_no) {
+        return t(
+          `Intern overføring · bilag ${line.voucher_no}`,
+          `Internal transfer · voucher ${line.voucher_no}`,
+        );
+      }
+      return t(
+        'Intern overføring (samme hovedbokskonto)',
+        'Internal transfer (same ledger account)',
+      );
+    }
+    if (line.match_kind === 'splittet_bilag') {
+      const no = line.voucher_no ?? '';
+      if (line.split_line_count && line.split_line_count > 1) {
+        return t(
+          `Ført samlet i bilag ${no} (${line.split_line_count} linjer)`,
+          `Posted together in voucher ${no} (${line.split_line_count} lines)`,
+        ).trim();
+      }
+      return t(`Avstemt mot bilag ${no}`, `Reconciled against voucher ${no}`).trim();
+    }
     if (line.match_kind === 'flere_bilag' || line.matched_vouchers.length > 1) {
       const numbers = line.matched_vouchers.map((v) => v.voucher_no).join(', ');
-      label = t(
+      return t(
         `Avstemt mot ${line.matched_vouchers.length} bilag: ${numbers}`,
         `Reconciled against ${line.matched_vouchers.length} vouchers: ${numbers}`,
       );
-    } else {
-      const no = line.voucher_no ?? '';
-      label =
-        line.match_kind === 'opprettet'
-          ? t(
-              `Ført fra denne linjen som bilag ${no}`,
-              `Posted from this line as voucher ${no}`,
-            ).trim()
-          : t(`Avstemt mot bilag ${no}`, `Reconciled against voucher ${no}`).trim();
     }
-    row.append(node('span', label));
-    if (line.voucher_reversed) {
+    const no = line.voucher_no ?? '';
+    return line.match_kind === 'opprettet'
+      ? t(
+          `Ført fra denne linjen som bilag ${no}`,
+          `Posted from this line as voucher ${no}`,
+        ).trim()
+      : t(`Avstemt mot bilag ${no}`, `Reconciled against voucher ${no}`).trim();
+  }
+
+  function bankDetailsButton(line: BankLine): HTMLButtonElement | null {
+    if (!line.connected_account_id || !line.bank_reference) return null;
+    const btn = node('button', t('Bankdetaljer', 'Bank details'), 'btn btn-ghost btn-tiny');
+    btn.type = 'button';
+    btn.addEventListener('click', () => {
+      void ctx.actions.openEntryDetailsDialog(line);
+    });
+    return btn;
+  }
+
+  function lineItem(line: BankLine): HTMLLIElement {
+    const item = node('li', undefined, 'line');
+    const matched = isLineMatched(line);
+    const display = formatLineDisplay(
+      line,
+      ctx.company?.name,
+      t('Uten tekst fra banken', 'No description from bank'),
+    );
+
+    const top = node('div', undefined, 'line-top');
+    const dateEl = node('span', isoDate(line.booking_date), 'line-date');
+
+    const what = node('div', undefined, 'line-what');
+    const titleRow = node('div', undefined, 'line-title-row');
+    titleRow.append(node('span', display.title, 'line-title'));
+    const acctPill = bankAccountPill(ctx, line);
+    if (acctPill !== null) titleRow.append(acctPill);
+    if (line.psd2_payment) {
+      titleRow.append(node('span', t('Betalt via PSD2', 'Paid via PSD2'), 'psd2-pill'));
+    }
+    if (matched) {
+      titleRow.append(node('span', matchedLabel(line), 'matched-pill'));
+    }
+    what.append(titleRow);
+
+    if (display.metaParts.length > 0) {
+      what.append(node('div', display.metaParts.join(' · '), 'muted line-meta'));
+    }
+    const refundNote = matched ? null : refundHintRow(line);
+    if (refundNote !== null) what.append(refundNote);
+
+    const invoiceStrip = matched ? null : invoiceSettle(ctx, line);
+    if (line.invoice !== null && invoiceStrip === null) {
+      what.append(node('div', invoiceNote(line), 'muted line-meta'));
+    }
+    if (matched && line.voucher_reversed) {
       // Lenken står, men minst ett bilag er reversert: linjen er ikke lenger forklart.
-      row.append(
+      what.append(
         node(
-          'span',
+          'div',
           line.matched_vouchers.length > 1
             ? t(
                 'Minst ett av bilagene er reversert, så bevegelsen er ikke forklart lenger.',
@@ -68,441 +205,202 @@ export function createLinesController(ctx: BankPageContext): LinesController {
                 'Bilaget er reversert, så bevegelsen er ikke forklart lenger.',
                 'The voucher has been reversed, so the transaction is no longer explained.',
               ),
-          'warning',
+          'warning line-matched-warning',
         ),
       );
     }
-    if (mayWrite(ctx)) {
-      const undo = node(
-        'button',
-        t('Fjern avstemmingen', 'Remove reconciliation'),
-        'btn btn-ghost btn-small',
-      );
-      undo.type = 'button';
-      undo.addEventListener('click', () => {
-        undo.disabled = true;
-        removeBankMatch(ctx.company.id, line.id)
-          .then(() => refreshLines())
-          .catch((error: unknown) => {
-            undo.disabled = false;
-            setStatus(
-              ctx.linesStatus,
-              message(
-                error,
-                t('Vi fikk ikke fjernet avstemmingen.', 'Could not remove the reconciliation.'),
-              ),
-            );
-          });
-      });
-      row.append(undo);
-    }
-    return row;
-  }
 
-  function suggestionList(line: BankLine): HTMLElement {
-    const list = node('ul', undefined, 'suggestions');
-    for (const suggestion of line.suggestions) {
-      const item = node('li', undefined, 'suggestion');
-      const text = node('div');
-      const title = node(
-        'div',
-        t(
-          `${suggestion.confidence === 'sterk' ? 'Trolig' : 'Mulig'}: bilag ${suggestion.voucher_no}, ${isoDate(suggestion.occurred_on)}, ${suggestion.description}`,
-          `${suggestion.confidence === 'sterk' ? 'Likely' : 'Possible'}: voucher ${suggestion.voucher_no}, ${isoDate(suggestion.occurred_on)}, ${suggestion.description}`,
-        ),
-      );
-      text.append(
-        title,
-        node(
-          'div',
-          suggestion.reasons.map((r) => translateText(r)).join(' · '),
-          'muted suggestion-reasons',
-        ),
-      );
-      item.append(text);
-      if (mayWrite(ctx)) {
-        const confirm = node('button', t('Bekreft', 'Confirm'), 'btn btn-primary btn-small');
-        confirm.type = 'button';
-        confirm.addEventListener('click', () => {
-          confirm.disabled = true;
-          confirmBankMatch(ctx.company.id, line.id, suggestion.voucher_id)
-            .then(() => refreshLines())
-            .catch((error: unknown) => {
-              confirm.disabled = false;
-              setStatus(
-                ctx.linesStatus,
-                message(error, t('Vi fikk ikke avstemt linjen.', 'Could not reconcile the line.')),
-              );
-            });
-        });
-        item.append(confirm);
-      }
-      list.append(item);
-    }
-    return list;
-  }
-
-  function ruleSuggestionRow(line: BankLine): HTMLElement | null {
-    const suggestion = line.rule_suggestion;
-    if (suggestion === null) return null;
-    const box = node('div', undefined, 'rule-proposal');
-    const info = node('div');
-    const head = node('div');
-    head.append(
-      node('span', t('Regelforslag', 'Rule suggestion'), 'rule-badge'),
-      node('strong', suggestion.rule_name),
-      document.createTextNode(` · ${translateText(suggestion.type_label)}`),
-    );
-    const details = [t(`«${suggestion.description}»`, `"${suggestion.description}"`)];
-    if (suggestion.tax_code) {
-      details.push(t(`mva-kode ${suggestion.tax_code}`, `VAT code ${suggestion.tax_code}`));
-    }
-    if (suggestion.party_name) details.push(suggestion.party_name);
-    info.append(head, node('div', details.join(' · '), 'muted suggestion-reasons'));
-    box.append(info);
-
-    if (mayWrite(ctx)) {
-      const apply = node(
-        'button',
-        t('Bokfør forslag', 'Post suggestion'),
-        'btn btn-primary btn-small',
-      );
-      apply.type = 'button';
-      apply.addEventListener('click', () => {
-        const confirmed = window.confirm(
-          t(
-            `Bokføre ${signed(line)} fra ${isoDate(line.booking_date)} etter regelen «${suggestion.rule_name}»?\n\n` +
-              `Kategori: ${suggestion.type_label}\n` +
-              `Beskrivelse: ${suggestion.description}\n\n` +
-              'Det føres et bilag på bankens dato og beløp, og linjen blir avstemt mot det.',
-            `Post ${signed(line)} from ${isoDate(line.booking_date)} using rule "${suggestion.rule_name}"?\n\n` +
-              `Category: ${translateText(suggestion.type_label)}\n` +
-              `Description: ${suggestion.description}\n\n` +
-              'A voucher will be posted with the bank date and amount, and the line will be reconciled against it.',
-          ),
-        );
-        if (!confirmed) return;
-        apply.disabled = true;
-        applyBankRuleToLine(ctx.company.id, line.id, { rule_id: suggestion.rule_id })
-          .then(() => refreshLines())
-          .catch((error: unknown) => {
-            apply.disabled = false;
-            setStatus(
-              ctx.linesStatus,
-              message(error, t('Vi fikk ikke bokført forslaget.', 'Could not post the suggestion.')),
-            );
-          });
-      });
-      box.append(apply);
-    }
-    return box;
-  }
-
-  /** Hva KID-en på linjen sier om fakturaen den hører til, slik serveren leste det. */
-  function invoiceNote(line: BankLine): string {
-    const invoice = line.invoice;
-    if (invoice === null) return '';
-    const which = t(
-      `KID-en hører til faktura ${invoice.document_number ?? ''} til ${invoice.buyer_name}.`,
-      `The KID belongs to invoice ${invoice.document_number ?? ''} for ${invoice.buyer_name}.`,
-    );
-    if (isLineMatched(line)) return which;
-    switch (invoice.payment_state) {
-      case 'ubetalt':
-        return `${which} ${t('Den er ikke betalt.', 'It is unpaid.')}`;
-      case 'delvis_betalt':
-        return `${which} ${t(
-          `Den er delvis betalt, og det står ${kroner(invoice.outstanding)} igjen.`,
-          `It is partially paid, with ${kroner(invoice.outstanding)} remaining.`,
-        )}`;
-      case 'betalt':
-        return `${which} ${t(
-          'Den er betalt fra før. Er det denne innbetalingen, bekrefter du bilaget den ble ført på.',
-          'It is already paid. If this is that payment, confirm the voucher it was posted to.',
-        )}`;
-      case 'kreditert':
-        return `${which} ${t(
-          'Den er kreditert, så kunden skylder ingenting på den.',
-          'It has been credited, so the customer owes nothing on it.',
-        )}`;
-      case 'tapsfort':
-        return `${which} ${t(
-          'Den er tapsført som tap på fordring. Reverser tapsføringen dersom kunden likevel har betalt.',
-          'It was written off as a bad debt. Reverse the write-off if the customer paid anyway.',
-        )}`;
-    }
-  }
-
-  function invoiceSettle(line: BankLine): HTMLElement | null {
-    const invoice = line.invoice;
-    if (invoice === null || line.direction !== 'inn' || !mayWrite(ctx)) return null;
-    if (invoice.payment_state !== 'ubetalt' && invoice.payment_state !== 'delvis_betalt') {
-      return null;
-    }
-    const row = node('div', undefined, 'match');
-    const number = invoice.document_number ?? '';
-    const settle = node(
-      'button',
-      t(
-        `Før som innbetaling på faktura ${number}`,
-        `Post as incoming payment for invoice ${number}`,
-      ),
-      'btn btn-primary btn-small',
-    );
-    settle.type = 'button';
-    settle.addEventListener('click', () => {
-      const confirmed = window.confirm(
-        t(
-          `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} som innbetaling på faktura ` +
-            `${number} til ${invoice.buyer_name}?\n\n` +
-            'Det føres et bilag på datoen og beløpet fra banken, og linjen blir avstemt mot det. ' +
-            'Er det feil, reverserer du bilaget.',
-          `Post ${kroner(line.amount)} from ${isoDate(line.booking_date)} as an incoming payment for invoice ` +
-            `${number} to ${invoice.buyer_name}?\n\n` +
-            'A voucher will be posted with the bank date and amount, and the line will be reconciled against it. ' +
-            'If this is wrong, you can reverse the voucher.',
-        ),
-      );
-      if (!confirmed) return;
-      settle.disabled = true;
-      settleInvoiceFromBankLine(ctx.company.id, line.id, invoice.document_id)
-        .then(() => refreshLines())
-        .catch((error: unknown) => {
-          settle.disabled = false;
-          setStatus(
-            ctx.linesStatus,
-            message(
-              error,
-              t('Vi fikk ikke ført innbetalingen.', 'Could not post the incoming payment.'),
-            ),
-          );
-        });
-    });
-    row.append(settle);
-    return row;
-  }
-
-  function supplierInvoiceSuggestionList(line: BankLine): HTMLElement | null {
-    if (line.direction !== 'ut' || line.supplier_invoice_suggestions.length === 0) return null;
-    const list = node('ul', undefined, 'suggestions');
-    for (const suggestion of line.supplier_invoice_suggestions) {
-      const item = node('li', undefined, 'suggestion');
-      const text = node('div');
-      const title = node(
-        'div',
-        t(
-          `${suggestion.confidence === 'sterk' ? 'Trolig' : 'Mulig'} leverandørfaktura: nr. ${suggestion.invoice_number} fra ${suggestion.supplier_name}, forfall ${isoDate(suggestion.due_date)}, utestående ${kroner(suggestion.outstanding)}`,
-          `${suggestion.confidence === 'sterk' ? 'Likely' : 'Possible'} supplier invoice: no. ${suggestion.invoice_number} from ${suggestion.supplier_name}, due ${isoDate(suggestion.due_date)}, outstanding ${kroner(suggestion.outstanding)}`,
-        ),
-      );
-      text.append(
-        title,
-        node(
-          'div',
-          suggestion.reasons.map((r) => translateText(r)).join(' · '),
-          'muted suggestion-reasons',
-        ),
-      );
-      item.append(text);
-      if (mayWrite(ctx)) {
-        const settle = node(
-          'button',
-          t(
-            `Før som betaling av leverandørfaktura ${suggestion.invoice_number}`,
-            `Post as payment of supplier invoice ${suggestion.invoice_number}`,
-          ),
-          'btn btn-primary btn-small',
-        );
-        settle.type = 'button';
-        settle.addEventListener('click', () => {
-          const confirmed = window.confirm(
-            t(
-              `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} som betaling av ` +
-                `leverandørfaktura ${suggestion.invoice_number} fra ${suggestion.supplier_name}?\n\n` +
-                'Det føres et betalingsbilag mot konto 2400 på datoen og beløpet fra banken, og ' +
-                'linjen blir avstemt mot det. Er det feil, reverserer du bilaget.',
-              `Post ${kroner(line.amount)} from ${isoDate(line.booking_date)} as payment of ` +
-                `supplier invoice ${suggestion.invoice_number} from ${suggestion.supplier_name}?\n\n` +
-                'A payment voucher will be posted against account 2400 with the bank date and amount, and ' +
-                'the line will be reconciled against it. If this is wrong, you can reverse the voucher.',
-            ),
-          );
-          if (!confirmed) return;
-          settle.disabled = true;
-          settleSupplierInvoiceFromBankLine(
-            ctx.company.id,
-            line.id,
-            suggestion.supplier_invoice_id,
-          )
-            .then(() => refreshLines())
-            .catch((error: unknown) => {
-              settle.disabled = false;
-              setStatus(
-                ctx.linesStatus,
-                message(error, t('Vi fikk ikke ført betalingen.', 'Could not post the payment.')),
-              );
-            });
-        });
-        item.append(settle);
-      }
-      list.append(item);
-    }
-    return list;
-  }
-
-  function psd2BookingRow(line: BankLine): HTMLElement | null {
-    const p = line.psd2_payment;
-    if (!p || !p.can_book || !mayWrite(ctx)) return null;
-    const bar = node('div', undefined, 'psd2-book-bar');
-    const info = node('div');
-    const head = node(
-      'strong',
-      t(
-        `Fullført PSD2-betaling til ${p.creditor_name}`,
-        `Completed PSD2 payment to ${p.creditor_name}`,
-      ),
-    );
-    const details: string[] = [];
-    if (p.currency !== 'NOK') {
-      details.push(`${p.currency} ${p.amount}`);
-      if (p.cost_amount) {
-        const ccy = p.cost_currency || 'NOK';
-        const costText = ccy === 'NOK' ? kroner(p.cost_amount) : `${ccy} ${p.cost_amount}`;
-        details.push(t(`Belastet ${costText}`, `Debited ${costText}`));
-      }
-      if (p.exchange_rate) details.push(t(`Kurs ${p.exchange_rate}`, `Rate ${p.exchange_rate}`));
-    } else {
-      details.push(kroner(p.amount));
-    }
-    if (p.supplier_invoice_id !== null) details.push(t('Leverandørfaktura', 'Supplier invoice'));
-    else if (p.mva_filing_id !== null) details.push(t('MVA-oppgjør', 'VAT settlement'));
-    else if (p.payroll_run_id !== null || p.kind === 'payroll') {
-      details.push(t('Lønnsutbetaling', 'Payroll payment'));
-    }
-    info.append(head, node('div', details.join(' · '), 'muted psd2-book-meta'));
-
-    const btn = node(
-      'button',
-      t('Bokfør PSD2-betaling', 'Post PSD2 payment'),
-      'btn btn-primary btn-small',
-    );
-    btn.type = 'button';
-    btn.addEventListener('click', async () => {
-      btn.disabled = true;
-      btn.textContent = t('Bokfører …', 'Posting …');
-      setStatus(ctx.linesStatus, '');
-      try {
-        const res = await bookPsd2PaymentInstruction(ctx.company.id, p.instruction_id, {
-          paid_on: line.booking_date,
-        });
-        setStatus(
-          ctx.linesStatus,
-          t(
-            `Bokførte PSD2-betalingen som bilag ${res.voucher_no}.`,
-            `Posted the PSD2 payment as voucher ${res.voucher_no}.`,
-          ),
-          'ok',
-        );
-        await refreshLines();
-      } catch (error: unknown) {
-        btn.disabled = false;
-        btn.textContent = t('Bokfør PSD2-betaling', 'Post PSD2 payment');
-        setStatus(
-          ctx.linesStatus,
-          message(
-            error,
-            t('Vi fikk ikke bokført PSD2-betalingen.', 'Could not post the PSD2 payment.'),
-          ),
-        );
-      }
-    });
-
-    bar.append(info, btn);
-    return bar;
-  }
-
-  function bankDetailsControl(line: BankLine): HTMLElement | null {
-    if (!line.connected_account_id || !line.bank_reference) return null;
-    const row = node('div', undefined, 'line-extra-actions');
-    const btn = node('button', t('Bankdetaljer', 'Bank details'), 'btn btn-ghost btn-small');
-    btn.type = 'button';
-    btn.addEventListener('click', () => {
-      void ctx.actions.openEntryDetailsDialog(line);
-    });
-    row.append(btn);
-    return row;
-  }
-
-  function lineItem(line: BankLine): HTMLLIElement {
-    const item = node('li', undefined, 'line');
-    const top = node('div', undefined, 'line-top');
-    const what = node('div', undefined, 'line-what');
-    const titleRow = node('div', undefined, 'line-title-row');
-    titleRow.append(node('strong', describe(line)));
-    if (line.psd2_payment) {
-      titleRow.append(node('span', t('Betalt via PSD2', 'Paid via PSD2'), 'psd2-pill'));
-    }
-    what.append(titleRow);
-    const meta = [isoDate(line.booking_date)];
-    if (line.remittance && line.counterparty_name) meta.push(line.remittance);
-    if (line.kid) meta.push(`KID ${line.kid}`);
-    if (line.additional_info && line.additional_info !== describe(line)) {
-      meta.push(line.additional_info);
-    }
-    what.append(node('div', meta.join(' · '), 'muted line-meta'));
-    if (line.invoice !== null) what.append(node('div', invoiceNote(line), 'muted line-meta'));
     const amount = node(
       'span',
       signed(line),
       `line-amount ${line.direction === 'inn' ? 'amount-in' : 'amount-out'}`,
     );
-    top.append(what, amount);
+
+    const rowActions = node('div', undefined, 'line-row-actions');
+    let createForm: HTMLFormElement | null = null;
+    let controls: LineActionControls | null = null;
+
+    if (matched) {
+      if (mayWrite(ctx)) {
+        const undo = node(
+          'button',
+          t('Fjern avstemmingen', 'Remove reconciliation'),
+          'btn btn-ghost btn-tiny',
+        );
+        undo.type = 'button';
+        undo.addEventListener('click', () => {
+          undo.disabled = true;
+          removeBankMatch(ctx.company.id, line.id)
+            .then(() => refreshLines())
+            .catch((error: unknown) => {
+              undo.disabled = false;
+              setStatus(
+                ctx.linesStatus,
+                message(
+                  error,
+                  t('Vi fikk ikke fjernet avstemmingen.', 'Could not remove the reconciliation.'),
+                ),
+              );
+            });
+        });
+        rowActions.append(undo);
+      }
+      const detailsBtn = bankDetailsButton(line);
+      if (detailsBtn !== null) rowActions.append(detailsBtn);
+    } else if (mayWrite(ctx)) {
+      controls = createActionControls(ctx, line);
+      const activeControls = controls;
+      activeControls.menu.addEventListener('toggle', () => {
+        if (activeControls.menu.open) closeOtherMenus(activeControls.menu);
+      });
+      rowActions.append(activeControls.toggleBtn, activeControls.menu);
+      createForm = activeControls.form;
+    } else {
+      const detailsBtn = bankDetailsButton(line);
+      if (detailsBtn !== null) rowActions.append(detailsBtn);
+    }
+
+    top.append(dateEl, what, amount, rowActions);
     item.append(top);
 
-    const detailsRow = bankDetailsControl(line);
+    if (matched) return item;
 
-    if (isLineMatched(line)) {
-      item.append(matchedRow(line));
-      if (detailsRow !== null) item.append(detailsRow);
-      return item;
-    }
-    const psd2BookBar = psd2BookingRow(line);
-    if (psd2BookBar !== null) item.append(psd2BookBar);
-    const invoice = invoiceSettle(line);
-    if (invoice !== null) item.append(invoice);
-    const supplierSuggestions = supplierInvoiceSuggestionList(line);
-    if (supplierSuggestions !== null) item.append(supplierSuggestions);
-    if (line.suggestions.length > 0) {
-      item.append(suggestionList(line));
-    }
-    const incomingEhfs = ctx.actions.incomingEhfSuggestionList(line);
-    if (incomingEhfs !== null) item.append(incomingEhfs);
-    const incomingMails = ctx.actions.incomingMailSuggestionList(line);
-    if (incomingMails !== null) item.append(incomingMails);
-    const ruleProposal = ruleSuggestionRow(line);
-    if (ruleProposal !== null) item.append(ruleProposal);
-    if (
-      psd2BookBar === null &&
-      line.suggestions.length === 0 &&
-      supplierSuggestions === null &&
-      incomingEhfs === null &&
-      incomingMails === null &&
-      invoice === null &&
-      ruleProposal === null
-    ) {
-      item.append(
-        node(
-          'p',
-          t(
-            'Ingen ført betaling har samme beløp i nærheten av datoen.',
-            'No posted payment has the same amount near this date.',
-          ),
-          'muted line-meta',
-        ),
+    const extras: HTMLElement[] = [];
+    const secondaryExtras: HTMLElement[] = [];
+    let secondaryCount = 0;
+
+    const psd2BookBar = psd2BookingRow(ctx, line);
+    if (psd2BookBar !== null) extras.push(psd2BookBar);
+    if (invoiceStrip !== null) extras.push(invoiceStrip);
+
+    const strongSuppliers = line.supplier_invoice_suggestions.filter(
+      (s) => s.confidence === 'sterk',
+    );
+    const weakSuppliers = line.supplier_invoice_suggestions.filter((s) => s.confidence !== 'sterk');
+    const strongVouchers = line.suggestions.filter((s) => s.confidence === 'sterk');
+    const weakVouchers = line.suggestions.filter((s) => s.confidence !== 'sterk');
+    const strongEhfs = line.incoming_ehf_suggestions.filter((s) => s.confidence === 'sterk');
+    const weakEhfs = line.incoming_ehf_suggestions.filter((s) => s.confidence !== 'sterk');
+    const strongMails = line.incoming_mail_suggestions.filter((s) => s.confidence === 'sterk');
+    const weakMails = line.incoming_mail_suggestions.filter((s) => s.confidence !== 'sterk');
+
+    const vis = resolveSuggestionVisibility({
+      hasPsd2Bookable: psd2BookBar !== null,
+      hasKidInvoiceSettle: invoiceStrip !== null,
+      strongVoucherCount: strongVouchers.length,
+      weakVoucherCount: weakVouchers.length,
+      strongSupplierCount: line.direction === 'ut' ? strongSuppliers.length : 0,
+      weakSupplierCount: line.direction === 'ut' ? weakSuppliers.length : 0,
+      strongMottakCount: strongEhfs.length + strongMails.length,
+      weakMottakCount: weakEhfs.length + weakMails.length,
+    });
+
+    if (vis.foldAllSecondaryUnderPsd2) {
+      const suppAll = supplierInvoiceSuggestionList(ctx, line);
+      if (suppAll !== null) {
+        secondaryExtras.push(suppAll);
+        secondaryCount += line.supplier_invoice_suggestions.length;
+      }
+      const vouchAll = suggestionList(ctx, line);
+      if (vouchAll !== null) {
+        secondaryExtras.push(vouchAll);
+        secondaryCount += line.suggestions.length;
+      }
+      const ehfAll = ctx.actions.incomingEhfSuggestionList(
+        line,
+        line.incoming_ehf_suggestions,
+        false,
       );
+      if (ehfAll !== null) {
+        secondaryExtras.push(ehfAll);
+        secondaryCount += line.incoming_ehf_suggestions.length;
+      }
+      const mailAll = ctx.actions.incomingMailSuggestionList(
+        line,
+        line.incoming_mail_suggestions,
+        false,
+      );
+      if (mailAll !== null) {
+        secondaryExtras.push(mailAll);
+        secondaryCount += line.incoming_mail_suggestions.length;
+      }
+    } else if (vis.foldWeakSuggestions) {
+      const suppPrimary = supplierInvoiceSuggestionList(ctx, line, strongSuppliers);
+      if (suppPrimary !== null) extras.push(suppPrimary);
+      const vouchPrimary = suggestionList(ctx, line, strongVouchers);
+      if (vouchPrimary !== null) extras.push(vouchPrimary);
+      const ehfPrimary = ctx.actions.incomingEhfSuggestionList(line, strongEhfs, true);
+      if (ehfPrimary !== null) extras.push(ehfPrimary);
+      const mailPrimary = ctx.actions.incomingMailSuggestionList(line, strongMails, true);
+      if (mailPrimary !== null) extras.push(mailPrimary);
+
+      const suppWeak = supplierInvoiceSuggestionList(ctx, line, weakSuppliers);
+      if (suppWeak !== null) {
+        secondaryExtras.push(suppWeak);
+        secondaryCount += weakSuppliers.length;
+      }
+      const vouchWeak = suggestionList(ctx, line, weakVouchers);
+      if (vouchWeak !== null) {
+        secondaryExtras.push(vouchWeak);
+        secondaryCount += weakVouchers.length;
+      }
+      const ehfWeak = ctx.actions.incomingEhfSuggestionList(line, weakEhfs, false);
+      if (ehfWeak !== null) {
+        secondaryExtras.push(ehfWeak);
+        secondaryCount += weakEhfs.length;
+      }
+      const mailWeak = ctx.actions.incomingMailSuggestionList(line, weakMails, false);
+      if (mailWeak !== null) {
+        secondaryExtras.push(mailWeak);
+        secondaryCount += weakMails.length;
+      }
+    } else {
+      const suppAll = supplierInvoiceSuggestionList(ctx, line);
+      if (suppAll !== null) extras.push(suppAll);
+      const vouchAll = suggestionList(ctx, line);
+      if (vouchAll !== null) extras.push(vouchAll);
+      const ehfAll = ctx.actions.incomingEhfSuggestionList(line);
+      if (ehfAll !== null) extras.push(ehfAll);
+      const mailAll = ctx.actions.incomingMailSuggestionList(line);
+      if (mailAll !== null) extras.push(mailAll);
     }
-    if (mayWrite(ctx)) item.append(createActionControls(ctx, line));
-    if (detailsRow !== null) item.append(detailsRow);
+
+    const transferProposal = internalTransferRow(ctx, line);
+    if (transferProposal !== null) extras.push(transferProposal);
+
+    const ruleProposal = ruleSuggestionRow(ctx, line);
+    if (ruleProposal !== null) extras.push(ruleProposal);
+
+    const smartProposal = smartSuggestionRow(ctx, line);
+    if (smartProposal !== null) extras.push(smartProposal);
+
+    const kiProposal = kiProposalRow(ctx, line, (proposal) => {
+      controls?.openWithKiProposal(proposal);
+    });
+    if (kiProposal !== null) extras.push(kiProposal);
+
+    if (secondaryExtras.length > 0) {
+      const more = node('details', undefined, 'line-other-suggestions');
+      const summary = node(
+        'summary',
+        secondaryCount === 1
+          ? t('Vis 1 annet forslag', 'Show 1 other suggestion')
+          : t(`Vis ${secondaryCount} andre forslag`, `Show ${secondaryCount} other suggestions`),
+        'mottak-more-summary',
+      );
+      const body = node('div', undefined, 'line-other-suggestions-body');
+      body.append(...secondaryExtras);
+      more.append(summary, body);
+      extras.push(more);
+    }
+
+    if (extras.length > 0) {
+      const extrasWrap = node('div', undefined, 'line-extras');
+      extrasWrap.append(...extras);
+      item.append(extrasWrap);
+    }
+
+    if (createForm !== null) item.append(createForm);
     return item;
   }
 
@@ -528,14 +426,63 @@ export function createLinesController(ctx: BankPageContext): LinesController {
     show(bar, true);
   }
 
+  function updateLinesCountPill(): void {
+    const count = ctx.currentLines.length;
+    if (count === 0) {
+      show(ctx.linesCountPill, false);
+      return;
+    }
+    const plus = ctx.linesHasMore ? '+' : '';
+    const status = ctx.filter.value;
+    let label: string;
+    if (status === 'uavstemt') {
+      label =
+        count === 1 && !ctx.linesHasMore
+          ? t('1 uavstemt', '1 unreconciled')
+          : t(`${count}${plus} uavstemte`, `${count}${plus} unreconciled`);
+      ctx.linesCountPill.dataset.tone = 'active';
+    } else if (status === 'avstemt') {
+      label =
+        count === 1 && !ctx.linesHasMore
+          ? t('1 avstemt', '1 reconciled')
+          : t(`${count}${plus} avstemte`, `${count}${plus} reconciled`);
+      delete ctx.linesCountPill.dataset.tone;
+    } else {
+      label =
+        count === 1 && !ctx.linesHasMore
+          ? t('1 bevegelse', '1 transaction')
+          : t(`${count}${plus} bevegelser`, `${count}${plus} transactions`);
+      delete ctx.linesCountPill.dataset.tone;
+    }
+    ctx.linesCountPill.textContent = label;
+    show(ctx.linesCountPill, true);
+  }
+
   function updateLinesPager(): void {
-    const showPager = ctx.linesHasMore && ctx.currentLines.length > 0;
-    show(ctx.linesPager, showPager);
-    if (showPager) {
-      ctx.linesPagerInfo.textContent = t(
-        `Viser ${ctx.currentLines.length} bevegelser. Flere kan lastes inn.`,
-        `Showing ${ctx.currentLines.length} transactions. More can be loaded.`,
-      );
+    updateLinesCountPill();
+    const pool = filteredLines();
+    const totalLoaded = pool.length;
+    const shown = Math.min(ctx.linesVisibleCount, totalLoaded);
+    const remainingLoaded = totalLoaded - shown;
+    const hasMore = remainingLoaded > 0 || (ctx.triageFilter === 'alle' && ctx.linesHasMore);
+    show(ctx.linesPager, hasMore && totalLoaded > 0);
+    if (!hasMore || totalLoaded === 0) return;
+
+    ctx.linesPagerInfo.textContent =
+      ctx.triageFilter === 'alle' && ctx.linesHasMore
+        ? t(
+            `Viser ${shown} av ${totalLoaded}+ bevegelser`,
+            `Showing ${shown} of ${totalLoaded}+ transactions`,
+          )
+        : t(
+            `Viser ${shown} av ${totalLoaded} bevegelser`,
+            `Showing ${shown} of ${totalLoaded} transactions`,
+          );
+
+    const canShowAll = !(ctx.triageFilter === 'alle' && ctx.linesHasMore) && remainingLoaded > 0;
+    show(ctx.linesAllBtn, canShowAll);
+    if (canShowAll) {
+      ctx.linesAllBtn.textContent = t(`Vis alle (${totalLoaded})`, `Show all (${totalLoaded})`);
     }
   }
 
@@ -598,7 +545,12 @@ export function createLinesController(ctx: BankPageContext): LinesController {
       });
   });
 
-  async function refreshLines(append = false): Promise<void> {
+  async function refreshLines(options?: {
+    append?: boolean;
+    resetVisible?: boolean;
+  }): Promise<void> {
+    const append = options?.append === true;
+    const resetVisible = options?.resetVisible === true;
     setStatus(ctx.linesStatus, '');
     const opts = activeLineFilterOptions(ctx);
     const requestSeq = ++ctx.linesRequestSeq;
@@ -618,27 +570,21 @@ export function createLinesController(ctx: BankPageContext): LinesController {
         const seen = new Set(ctx.currentLines.map((item) => item.id));
         const fresh = page.filter((item) => !seen.has(item.id));
         ctx.currentLines = [...ctx.currentLines, ...fresh];
-        el('#lines').append(...fresh.map(lineItem));
         ctx.linesOffset = nextOffset + page.length;
+        ctx.linesHasMore = page.length === LINES_PAGE_SIZE;
+        renderCurrentLines(false);
       } else {
         ctx.currentLines = page;
         ctx.linesOffset = page.length;
-        el('#lines').replaceChildren(...page.map(lineItem));
+        ctx.linesHasMore = page.length === LINES_PAGE_SIZE;
+        // Prune stale KI proposals for lines that are now matched or gone.
+        const openIds = new Set(page.filter((ln) => !isLineMatched(ln)).map((ln) => ln.id));
+        for (const id of Array.from(ctx.kiProposals.keys())) {
+          if (!openIds.has(id)) ctx.kiProposals.delete(id);
+        }
+        renderCurrentLines(resetVisible);
       }
-      ctx.linesHasMore = page.length === LINES_PAGE_SIZE;
-      updateBatchRulesBar();
-      updateLinesPager();
-      const empty = el<HTMLDivElement>('#lines-empty');
-      const filtered = hasActiveLineFilters(ctx);
-      el('#lines-empty-text').textContent = filtered
-        ? t('Ingen bevegelser passer med valgt filter.', 'No transactions match the selected filter.')
-        : opts.status === 'uavstemt'
-          ? t('Alt som er importert, er avstemt.', 'Everything imported has been reconciled.')
-          : t(
-              'Ingen bevegelser å vise. Importer en kontoutskrift først.',
-              'No transactions to display. Import a bank statement first.',
-            );
-      show(empty, ctx.currentLines.length === 0);
+      ctx.actions.syncImportDisclosureDefault();
     } catch (error: unknown) {
       if (requestSeq !== ctx.linesRequestSeq) return;
       setStatus(
@@ -653,21 +599,61 @@ export function createLinesController(ctx: BankPageContext): LinesController {
     }
   }
 
-  function rerenderLinesOnLangChange(): void {
-    if (ctx.currentLines.length > 0) {
-      el('#lines').replaceChildren(...ctx.currentLines.map(lineItem));
+  function showMoreLines(): void {
+    const pool = filteredLines();
+    const prevRendered = linesListEl.childElementCount;
+    ctx.linesVisibleCount = computeVisibleCount(
+      ctx.linesVisibleCount,
+      pool.length,
+      LINES_INITIAL_VISIBLE,
+      LINES_VISIBLE_STEP,
+      'more',
+    );
+    if (prevRendered < pool.length) {
+      const nextSlice = pool.slice(prevRendered, ctx.linesVisibleCount);
+      linesListEl.append(...nextSlice.map(lineItem));
+      updateLinesPager();
+    }
+    if (ctx.triageFilter === 'alle' && ctx.linesVisibleCount > pool.length && ctx.linesHasMore) {
+      void refreshLines({ append: true });
     }
   }
 
-  ctx.filter.addEventListener('change', () => void refreshLines(false));
-  ctx.linesFromInput.addEventListener('change', () => void refreshLines(false));
-  ctx.linesToInput.addEventListener('change', () => void refreshLines(false));
-  ctx.linesAccountSelect.addEventListener('change', () => void refreshLines(false));
+  function showAllLines(): void {
+    const pool = filteredLines();
+    const prevRendered = linesListEl.childElementCount;
+    ctx.linesVisibleCount = computeVisibleCount(
+      ctx.linesVisibleCount,
+      pool.length,
+      LINES_INITIAL_VISIBLE,
+      LINES_VISIBLE_STEP,
+      'all',
+    );
+    if (prevRendered < pool.length) {
+      const nextSlice = pool.slice(prevRendered, ctx.linesVisibleCount);
+      linesListEl.append(...nextSlice.map(lineItem));
+    }
+    updateLinesPager();
+  }
+
+  function rerenderLinesOnLangChange(): void {
+    if (ctx.currentLines.length > 0) {
+      renderCurrentLines(false);
+    } else {
+      triagePanel.updateTriagePanel();
+      updateLinesPager();
+    }
+  }
+
+  ctx.filter.addEventListener('change', () => void refreshLines({ resetVisible: true }));
+  ctx.linesFromInput.addEventListener('change', () => void refreshLines({ resetVisible: true }));
+  ctx.linesToInput.addEventListener('change', () => void refreshLines({ resetVisible: true }));
+  ctx.linesAccountSelect.addEventListener('change', () => void refreshLines({ resetVisible: true }));
   ctx.linesSearchInput.addEventListener('input', () => {
     if (ctx.linesSearchTimer !== null) window.clearTimeout(ctx.linesSearchTimer);
     ctx.linesSearchTimer = window.setTimeout(() => {
       ctx.linesSearchTimer = null;
-      void refreshLines(false);
+      void refreshLines({ resetVisible: true });
     }, 250);
   });
   ctx.linesSearchInput.addEventListener('keydown', (event) => {
@@ -677,7 +663,7 @@ export function createLinesController(ctx: BankPageContext): LinesController {
         window.clearTimeout(ctx.linesSearchTimer);
         ctx.linesSearchTimer = null;
       }
-      void refreshLines(false);
+      void refreshLines({ resetVisible: true });
     }
   });
   ctx.linesFilterResetBtn.addEventListener('click', () => {
@@ -685,9 +671,11 @@ export function createLinesController(ctx: BankPageContext): LinesController {
     ctx.linesFromInput.value = '';
     ctx.linesToInput.value = '';
     ctx.linesAccountSelect.value = '';
-    void refreshLines(false);
+    ctx.triageFilter = 'alle';
+    void refreshLines({ resetVisible: true });
   });
-  ctx.linesMoreBtn.addEventListener('click', () => void refreshLines(true));
+  ctx.linesMoreBtn.addEventListener('click', () => showMoreLines());
+  ctx.linesAllBtn.addEventListener('click', () => showAllLines());
 
   return {
     refreshLines,

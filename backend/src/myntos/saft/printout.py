@@ -394,6 +394,9 @@ def _voucher_from_dict(data: dict[str, object]) -> PrintedVoucher:
 
 async def _run_child(mode: str, name: str, payload: bytes) -> bytes:
     """Run ``read`` or ``cut`` inside a memory- and time-bounded child interpreter."""
+    from myntos.core.media_subprocess import safe_media_subprocess_env
+
+    safe_name = name.replace("\x00", "")
     async with _limiter():
         process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -401,10 +404,11 @@ async def _run_child(mode: str, name: str, payload: bytes) -> bytes:
             "-m",
             "myntos.saft.printout",
             mode,
-            name,
+            safe_name,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=safe_media_subprocess_env(),
         )
         try:
             stdout, stderr = await asyncio.wait_for(
@@ -484,9 +488,9 @@ async def cut_isolated(
 
 
 def _main() -> int:
-    import resource
+    from myntos.core.media_subprocess import apply_media_worker_limits
 
-    resource.setrlimit(resource.RLIMIT_AS, (_CHILD_ADDRESS_SPACE, _CHILD_ADDRESS_SPACE))
+    apply_media_worker_limits(_CHILD_ADDRESS_SPACE)
     if len(sys.argv) != 3 or sys.argv[1] not in ("read", "cut"):
         return 1
     mode, name = sys.argv[1], sys.argv[2]

@@ -1,0 +1,1060 @@
+/* Globale stiler for /bank/ (forankret under .bank-page og .bank-dialog).
+   Importeres fra bank.astro etter BaseLayout fordi dynamiske rader laget med
+   document.createElement ikke får Astro sitt scope-attributt. */
+
+.bank-page .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem 1rem;
+  margin-bottom: 0.65rem;
+}
+
+.bank-page .page-head h1 {
+  margin: 0;
+  font-size: clamp(1.5rem, 1.15rem + 1.2vw, 1.95rem);
+}
+
+.bank-page .orgnr {
+  margin: 0.15rem 0 0;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bank-page .head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.bank-page .bank-intro-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 1.25rem;
+  margin-bottom: 0.9rem;
+}
+
+.bank-page .bank-lead {
+  margin: 0;
+  font-size: 0.93rem;
+  line-height: 1.5;
+  color: var(--muted);
+  max-width: 52rem;
+}
+
+.bank-page .bank-intro-row .page-guide {
+  margin: 0;
+}
+
+.bank-page .card {
+  padding: 1.15rem 1.35rem;
+}
+
+.bank-page .card + .card {
+  margin-top: 0.85rem;
+}
+
+.bank-page .section-sub {
+  margin: 0.2rem 0 0;
+  font-size: 0.86rem;
+  max-width: 48rem;
+}
+
+/* --- Sammenleggbare kort (Import, Bankregler, Kontoutskrifter) ---------- */
+
+.bank-page .card.bank-acc-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.bank-page .bank-acc {
+  scroll-margin-top: 5.5rem;
+}
+
+.bank-page .bank-acc-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  min-height: 3.15rem;
+  padding: 0.68rem 1.25rem;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 140ms ease;
+}
+
+.bank-page .bank-acc-summary::-webkit-details-marker {
+  display: none;
+}
+
+.bank-page .bank-acc-summary:hover {
+  background: var(--surface-2);
+}
+
+.bank-page .bank-acc-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.bank-page .bank-acc[open] > .bank-acc-summary {
+  background: var(--surface-2);
+}
+
+.bank-page .bank-acc-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.65rem;
+  min-width: 0;
+}
+
+.bank-page .bank-acc-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 660;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--fg-strong);
+}
+
+.bank-page .bank-acc-desc {
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.bank-page .bank-acc-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex: 0 0 auto;
+}
+
+.bank-page .bank-count-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.58rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 620;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bank-page .bank-count-pill[data-tone='active'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.bank-page .bank-acc-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex: 0 0 auto;
+  transition: transform 160ms ease-out;
+}
+
+.bank-page .bank-acc[open] > .bank-acc-summary .bank-acc-chevron {
+  transform: rotate(180deg);
+}
+
+.bank-page .bank-acc-body {
+  padding: 0.95rem 1.25rem 1.15rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+/* --- Kompakt PSD2-stripe ------------------------------------------------ */
+
+.bank-page .bank-psd2-card {
+  padding: 0.85rem 1.25rem;
+}
+
+.bank-page .psd2-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.9rem;
+}
+
+.bank-page .psd2-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.65rem;
+  min-width: 0;
+}
+
+.bank-page .psd2-head-title .card-title {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.bank-page .psd2-head-note {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.bank-page .psd2-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bank-page .psd2-accounts {
+  list-style: none;
+  margin: 0.55rem 0 0;
+  padding: 0;
+}
+
+.bank-page .psd2-acct-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.85rem;
+  padding: 0.46rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.bank-page .psd2-acct-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.65rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bank-page .psd2-acct-name {
+  font-size: 0.9rem;
+  color: var(--fg-strong);
+}
+
+.bank-page .psd2-acct-meta {
+  font-size: 0.83rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bank-page .psd2-acct-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+
+/* --- Bevegelser på kontoen (hovedarbeidsflate) -------------------------- */
+
+.bank-page .lines-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.9rem;
+}
+
+.bank-page .lines-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+}
+
+.bank-page .lines-head-title .card-title {
+  margin: 0;
+}
+
+.bank-page .filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+}
+
+.bank-page .filter select {
+  width: auto;
+  max-width: 100%;
+  padding: 0.38rem 0.65rem;
+  font-size: 0.88rem;
+}
+
+.bank-page .lines-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 0.65rem;
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+}
+
+.bank-page .lines-filter-bar .field {
+  margin-bottom: 0;
+}
+
+.bank-page .lines-filter-bar .field > span {
+  font-size: 0.78rem;
+  margin-bottom: 0.2rem;
+}
+
+.bank-page .lines-filter-bar input[type='search'],
+.bank-page .lines-filter-bar input[type='date'],
+.bank-page .lines-filter-bar select {
+  min-height: 2.35rem;
+  padding: 0.4rem 0.68rem;
+  font-size: 0.88rem;
+}
+
+.bank-page .lines-filter-search {
+  flex: 1 1 15rem;
+  min-width: 11.5rem;
+}
+
+.bank-page .lines-filter-date {
+  flex: 0 1 9.8rem;
+}
+
+.bank-page .lines-filter-account {
+  flex: 0 1 13.5rem;
+  min-width: 10.5rem;
+}
+
+.bank-page .lines-filter-reset {
+  margin-bottom: 0.06rem;
+}
+
+.bank-page .batch-bar:not([hidden]) {
+  margin-top: 0.65rem;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  border-radius: var(--radius-small);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.9rem;
+  font-size: 0.88rem;
+}
+
+.bank-page .lines,
+.bank-page .rules-list {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+}
+
+/* --- Kompakte transaksjonsrader ----------------------------------------- */
+
+.bank-page .line {
+  border-top: 1px solid var(--border);
+  padding: 0.56rem 0.45rem;
+  margin: 0 -0.45rem;
+  border-radius: var(--radius-small);
+  transition: background-color 120ms ease;
+}
+
+.bank-page .line:hover {
+  background: var(--surface-2);
+}
+
+.bank-page .line-top {
+  display: grid;
+  grid-template-columns: 6.1rem minmax(0, 1fr) auto auto;
+  align-items: start;
+  gap: 0.25rem 0.85rem;
+}
+
+.bank-page .line-date {
+  padding-top: 0.14rem;
+  font-size: 0.83rem;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.bank-page .line-what {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bank-page .line-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.45rem;
+}
+
+.bank-page .line-title {
+  font-size: 0.93rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--fg-strong);
+}
+
+.bank-page .line-meta {
+  font-size: 0.82rem;
+  line-height: 1.38;
+  color: var(--muted);
+}
+
+.bank-page .line-amount {
+  padding-top: 0.1rem;
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  font-weight: 620;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.bank-page .line-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.bank-page .btn-tiny {
+  padding: 0.26rem 0.62rem;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  border-radius: 8px;
+}
+
+.bank-page .line-create-toggle[aria-expanded='true'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* --- Flere valg-meny per rad -------------------------------------------- */
+
+.bank-page .line-menu {
+  position: relative;
+}
+
+.bank-page .line-menu-trigger {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.bank-page .line-menu-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.bank-page .line-menu[open] > .line-menu-trigger {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.bank-page .line-menu-icon {
+  width: 0.85rem;
+  height: 0.85rem;
+  flex: 0 0 auto;
+  transition: transform 150ms ease-out;
+}
+
+.bank-page .line-menu[open] .line-menu-icon {
+  transform: rotate(180deg);
+}
+
+.bank-page .line-menu-list {
+  position: absolute;
+  top: calc(100% + 0.3rem);
+  right: 0;
+  z-index: 25;
+  min-width: 14.5rem;
+  padding: 0.3rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  box-shadow: var(--shadow-lifted);
+  display: grid;
+  gap: 0.12rem;
+}
+
+.bank-page .line-menu-item {
+  width: 100%;
+  text-align: left;
+  appearance: none;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 520;
+  line-height: 1.35;
+  padding: 0.44rem 0.65rem;
+  cursor: pointer;
+  transition: background-color 110ms ease;
+}
+
+.bank-page .line-menu-item:hover {
+  background: var(--surface-2);
+  color: var(--fg-strong);
+}
+
+.bank-page .line-menu-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.bank-page .line-menu-sep {
+  height: 1px;
+  margin: 0.22rem 0.35rem;
+  background: var(--border);
+}
+
+/* --- Statusmerker og kompakte forslagsstriper --------------------------- */
+
+.bank-page .psd2-pill,
+.bank-page .matched-pill,
+.bank-page .rule-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 640;
+  line-height: 1.25;
+  padding: 0.1rem 0.46rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.bank-page .rule-badge {
+  background: var(--surface);
+  color: var(--fg-strong);
+  margin-right: 0.4rem;
+}
+
+.bank-page .warning {
+  color: var(--negative);
+  font-size: 0.82rem;
+  font-weight: 550;
+}
+
+.bank-page .line-extras {
+  margin-top: 0.4rem;
+  margin-left: 6.95rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.bank-page .line-matched-warning {
+  margin-top: 0.2rem;
+}
+
+.bank-page .suggestions,
+.bank-page .mottak-suggestions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.bank-page .suggestion,
+.bank-page .match-strip,
+.bank-page .rule-proposal,
+.bank-page .psd2-book-bar {
+  padding: 0.44rem 0.68rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.8rem;
+  font-size: 0.85rem;
+}
+
+.bank-page .suggestion[data-confidence='sterk'],
+.bank-page .match-strip,
+.bank-page .rule-proposal,
+.bank-page .psd2-book-bar {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.bank-page .suggestion-body {
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.bank-page .suggestion-title {
+  color: var(--fg-strong);
+  font-weight: 550;
+  line-height: 1.35;
+}
+
+.bank-page .suggestion-reasons,
+.bank-page .psd2-book-meta {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Mottatt-forslag (kompakt stripe, skjema åpnes ved klikk) ----------- */
+
+.bank-page .mottak-card {
+  padding: 0.46rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  display: grid;
+  gap: 0.45rem;
+}
+
+.bank-page .mottak-card[data-confidence='sterk'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.bank-page .mottak-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.7rem;
+}
+
+.bank-page .mottak-card-info {
+  min-width: 0;
+  flex: 1 1 16rem;
+  display: grid;
+  gap: 0.14rem;
+}
+
+.bank-page .mottak-card-title-row {
+  display: block;
+  line-height: 1.38;
+}
+
+.bank-page .mottak-card-title-row .mottak-badge {
+  margin-right: 0.35rem;
+  vertical-align: 0.04em;
+}
+
+.bank-page .mottak-card-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+
+.bank-page .mottak-card-meta {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bank-page .mottak-card-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.bank-page .mottak-badge {
+  display: inline-block;
+  font-size: 0.71rem;
+  font-weight: 650;
+  padding: 0.08rem 0.44rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-strong);
+  white-space: nowrap;
+}
+
+.bank-page .mottak-badge[data-source='ehf'] {
+  border-color: var(--accent-line);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.bank-page .mottak-badge[data-source='opplasting'] {
+  border-color: var(--accent-line);
+  background: var(--surface);
+  color: var(--fg-strong);
+}
+
+.bank-page .mottak-badge[data-source='epost'],
+.bank-page .mottak-badge[data-tone='warn'] {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+
+.bank-page .mottak-badge[data-tone='danger'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.bank-page .mottak-warnings {
+  margin: 0.15rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.8rem;
+  color: var(--negative);
+}
+
+.bank-page .mottak-more,
+.bank-page .line-other-suggestions {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.bank-page .line-other-suggestions-body {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.bank-page .mottak-more-summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: fit-content;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 0.15rem 0.3rem;
+  border-radius: 6px;
+}
+
+.bank-page .mottak-more-summary::-webkit-details-marker {
+  display: none;
+}
+
+.bank-page .mottak-more-summary:hover {
+  background: var(--accent-soft);
+}
+
+.bank-page .mottak-more-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.bank-page .mottak-inline-form:not([hidden]) {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
+}
+
+.bank-page .mottak-inline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+  gap: 0.45rem 0.6rem;
+}
+
+.bank-page .mottak-inline-grid .field {
+  margin-bottom: 0;
+}
+
+.bank-page .mottak-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bank-page .ki-inline-note {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+/* --- Inline skjema: Før som nytt bilag ---------------------------------- */
+
+.bank-page .create-form:not([hidden]) {
+  margin-top: 0.55rem;
+  margin-left: 6.95rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+  display: grid;
+  gap: 0.6rem;
+  max-width: 100%;
+}
+
+.bank-page .create-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.5rem 0.7rem;
+}
+
+.bank-page .create-grid .field {
+  margin-bottom: 0;
+}
+
+.bank-page .create-grid .create-desc-field {
+  grid-column: 1 / -1;
+}
+
+.bank-page .create-submit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.bank-page .line-dropzone {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  padding: 0.52rem 0.7rem;
+  display: grid;
+  gap: 0.4rem;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.bank-page .line-dropzone:hover,
+.bank-page .line-dropzone:focus-within,
+.bank-page .line-dropzone[data-dragging='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.bank-page .line-dropzone-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.7rem;
+}
+
+.bank-page .line-dropzone-copy {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.bank-page .line-dropzone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.bank-page .line-file-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.bank-page .line-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.14rem 0.45rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-tint);
+  font-size: 0.79rem;
+  color: var(--fg);
+}
+
+.bank-page .line-file-remove {
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.2rem;
+}
+
+.bank-page .line-file-remove:hover {
+  color: var(--negative);
+}
+
+.bank-page .line-file-remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.bank-page .mottak-pick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.45rem 0.65rem;
+}
+
+.bank-page .mottak-pick-field {
+  flex: 1 1 16rem;
+  margin-bottom: 0;
+}
+
+.bank-page .tax-reverse-hint {
+  margin-top: 0.35rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+
+.bank-page .party-balance-hint {
+  font-variant-numeric: tabular-nums;
+}
+
+.bank-page .party-balance-hint[data-tone='settled'] {
+  color: var(--accent);
+  font-weight: 560;
+}
+
+.bank-page .party-balance-hint[data-tone='over'] {
+  color: var(--gold-ink);
+  font-weight: 560;
+}
+
+.bank-page .party-empty-hint a {
+  color: var(--accent);
+  font-weight: 560;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* --- Sideveksler (Vis flere / Vis alle) --------------------------------- */
+
+.bank-page .list-pager:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bank-page .list-pager-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+
+/* --- Responsivt --------------------------------------------------------- */
+
+@media (max-width: 56rem) {
+  .bank-page .line-top {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.25rem 0.75rem;
+  }
+
+  .bank-page .line-date {
+    grid-column: 1 / -1;
+    font-size: 0.79rem;
+  }
+
+  .bank-page .line-what {
+    grid-column: 1;
+  }
+
+  .bank-page .line-amount {
+    grid-column: 2;
+  }
+
+  .bank-page .line-row-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    margin-top: 0.25rem;
+  }
+
+  .bank-page .line-extras,
+  .bank-page .create-form:not([hidden]) {
+    margin-left: 0;
+  }
+
+  .bank-page .line-menu-list {
+    left: 0;
+    right: auto;
+  }
+}
+
+@media (max-width: 46rem) {
+  .bank-page .card {
+    padding: 0.95rem 1rem;
+  }
+
+  .bank-page .bank-psd2-card {
+    padding: 0.8rem 1rem;
+  }
+
+  .bank-page .bank-acc-summary {
+    padding: 0.65rem 1rem;
+  }
+
+  .bank-page .bank-acc-body {
+    padding: 0.85rem 1rem 1rem;
+  }
+
+  .bank-page .lines-filter-bar input[type='search'],
+  .bank-page .lines-filter-bar input[type='date'],
+  .bank-page .lines-filter-bar select,
+  .bank-page .btn-tiny,
+  .bank-page .line-menu-item,
+  .bank-page .mottak-inline-actions .btn,
+  .bank-page .create-submit-row .btn,
+  .bank-page .line-dropzone-actions .btn,
+  .bank-page .mottak-card-links .btn {
+    min-height: 2.75rem;
+  }
+
+  .bank-page .head-actions .btn-small {
+    padding: 0.38rem 0.72rem;
+    font-size: 0.84rem;
+    min-height: 2.75rem;
+  }
+
+  .bank-page .line-file-remove {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+  }
+
+}

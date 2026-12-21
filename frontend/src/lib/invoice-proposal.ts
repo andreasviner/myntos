@@ -4,13 +4,15 @@
  *
  * The box at the top of the form takes whatever the seller pastes, usually the
  * customer's own e-mail with their invoice details, and the backend answers
- * with the buyer, the terms and the lines it found there. Writing that into the
- * form is a rule, and the rule is the part that can quietly go wrong: a
- * proposal that overwrites a buyer the person already typed, or mixes the
- * proposed street with a typed name, puts a buyer on the invoice that nobody
- * wrote. So it lives here, where it is asserted.
+ * with the buyer, the terms, optional free text, and the lines it found there.
+ * Writing that into the form is a rule, and the rule is the part that can
+ * quietly go wrong: a proposal that overwrites a buyer the person already
+ * typed, or mixes the proposed street with a typed name, puts a buyer on the
+ * invoice that nobody wrote; and a proposal that appends its lines again on
+ * every click multiplies the invoice total. So all of it lives here, where it
+ * is asserted.
  *
- * Two rules:
+ * Three rules:
  *
  * - **A field is the form's to fill only while it holds what the form put
  *   there.** Empty, the default the form starts with (today's date, the
@@ -20,9 +22,14 @@
  * - **The buyer is one thing.** Either the whole buyer is filled in, or none of
  *   it: if the person has chosen a customer or typed any part of a buyer, the
  *   proposal's buyer is left out entirely and the page says so.
+ * - **Lines from an earlier KI fill are replaced, never stacked.** Blank rows
+ *   and untouched KI-proposed rows are replaced by the new proposal's lines so
+ *   clicking «Fyll ut fakturaen» again updates rather than duplicates. Rows the
+ *   person typed, copied, or edited are kept, and exact duplicates of kept rows
+ *   are not appended a second time.
  */
 
-import type { FakturaDraft, Party } from './api';
+import type { DraftedLine, FakturaDraft, Party } from './api';
 
 /** The form's fields a proposal may fill, by their `name` in the form. */
 export type FillableField =
@@ -35,7 +42,8 @@ export type FillableField =
   | 'delivery_place'
   | 'due_date'
   | 'buyer_reference'
-  | 'order_reference';
+  | 'order_reference'
+  | 'note';
 
 const BUYER_FIELDS = [
   'buyer_name',
@@ -51,14 +59,21 @@ const TERM_FIELDS = [
   'delivery_place',
   'buyer_reference',
   'order_reference',
+  'note',
 ] as const satisfies readonly FillableField[];
 
-/** Every field a proposal may fill, buyer first and then the terms. */
+/** Every field a proposal may fill, buyer first and then the terms and free text. */
 export const FILLABLE_FIELDS: readonly FillableField[] = [...BUYER_FIELDS, ...TERM_FIELDS];
 
 export interface FormState {
   /** The «Kunde» select's value: '' while the buyer is typed in. */
   partyId: string;
+  /**
+   * The «Kunde» select's value when an earlier KI proposal chose it. A matching
+   * `partyId` is treated as untouched so re-clicking «Fyll ut fakturaen» does
+   * not report a conflict against its own earlier selection.
+   */
+  untouchedPartyId?: string;
   /** What each fillable field holds now. */
   values: Record<FillableField, string>;
   /**
@@ -71,12 +86,32 @@ export interface FormState {
 export interface FillPlan {
   /** A registered customer to choose in «Kunde», or null to leave it. */
   partyId: number | null;
+  /** True when an earlier KI-selected customer should be cleared for manual buyer fields. */
+  clearParty?: boolean;
   /** The fields to set, and to what. */
   fields: Partial<Record<FillableField, string>>;
   /** «Kjøperen er bokføringspliktig» to tick or untick, or null to leave it. */
   business: boolean | null;
   /** The text named a buyer, and the form already had one, so it was kept. */
   buyerKept: boolean;
+}
+
+export interface ExistingFormLine {
+  description: string;
+  quantity: string;
+  unit_code: string;
+  unit_price: string;
+  tax_code: string;
+  source?: string;
+}
+
+export interface LineFillPlan {
+  /** 0-based indices in `existingLines` to remove before inserting `linesToAdd`. */
+  removeIndices: number[];
+  /** Proposed lines to insert as KI-sourced rows. */
+  linesToAdd: DraftedLine[];
+  /** True when untouched rows from an earlier KI fill are being replaced. */
+  replacedKiLines: boolean;
 }
 
 function isUntouched(form: FormState, name: FillableField): boolean {
@@ -100,24 +135,29 @@ function namesBuyer(proposal: FakturaDraft): boolean {
 export function planFill(proposal: FakturaDraft, form: FormState, parties: Party[]): FillPlan {
   const plan: FillPlan = { partyId: null, fields: {}, business: null, buyerKept: false };
 
-  const buyerFree =
-    form.partyId === '' && BUYER_FIELDS.every((name) => isUntouched(form, name));
+  const partyUntouched = form.partyId === '' || form.partyId === form.untouchedPartyId;
+  const buyerFree = partyUntouched && BUYER_FIELDS.every((name) => isUntouched(form, name));
   if (buyerFree) {
     const party =
       proposal.party_id === null ? undefined : parties.find((p) => p.id === proposal.party_id);
     if (party !== undefined) {
-      plan.partyId = party.id;
-    } else {
+      if (String(party.id) !== form.partyId) {
+        plan.partyId = party.id;
+      }
+    } else if (BUYER_FIELDS.some((name) => proposal[name] !== null)) {
+      if (form.partyId !== '') plan.clearParty = true;
       for (const name of BUYER_FIELDS) {
         const value = proposal[name];
-        if (value !== null) plan.fields[name] = value;
+        if (value !== null && value !== form.values[name]) plan.fields[name] = value;
       }
     }
     if (plan.partyId !== null || Object.keys(plan.fields).length > 0) {
       plan.business = proposal.buyer_is_business;
     }
   } else {
-    plan.buyerKept = namesBuyer(proposal);
+    const sameSelectedParty =
+      form.partyId !== '' && proposal.party_id !== null && String(proposal.party_id) === form.partyId;
+    plan.buyerKept = !sameSelectedParty && namesBuyer(proposal);
   }
 
   for (const name of TERM_FIELDS) {
@@ -131,6 +171,24 @@ export function planFill(proposal: FakturaDraft, form: FormState, parties: Party
 }
 
 const digitsOnly = (value: string | null | undefined): string => (value ?? '').replace(/\D+/g, '');
+
+/**
+ * Whether a register AS suggestion matches the organisation number already in
+ * the form (for example after the user confirmed it on a previous click).
+ *
+ * Auto-accepting avoids asking the same "Did you mean '<name> AS'?" prompt a
+ * second time and prevents the bare name from overwriting the confirmed name.
+ */
+export function shouldAutoAcceptRegisterBuyerSuggestion(
+  proposal: FakturaDraft,
+  form: FormState,
+): boolean {
+  const suggestion = proposal.buyer_register_suggestion;
+  if (suggestion == null) return false;
+  const suggestedDigits = digitsOnly(suggestion.orgnr);
+  if (suggestedDigits.length !== 9) return false;
+  return digitsOnly(form.values.buyer_orgnr) === suggestedDigits;
+}
 
 /**
  * Whether the form should pause and ask "Did you mean '<name> AS' (org.nr. …)?"
@@ -206,12 +264,93 @@ export function dismissRegisterBuyerSuggestion(proposal: FakturaDraft): FakturaD
   return { ...proposal, buyer_register_suggestion: null };
 }
 
+function normaliseNumericKey(raw: string): string {
+  const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.');
+  if (cleaned === '') return '0';
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? String(num) : cleaned;
+}
+
+function isBlankLine(line: ExistingFormLine): boolean {
+  return (
+    line.description.trim() === '' &&
+    Number(line.unit_price.trim().replace(/\s+/g, '').replace(',', '.') || '0') === 0
+  );
+}
+
+function lineSignature(line: {
+  description: string;
+  quantity: string;
+  unit_code: string;
+  unit_price: string;
+  tax_code: string;
+}): string {
+  return [
+    line.description.trim().replace(/\s+/g, ' ').toLocaleLowerCase('nb'),
+    normaliseNumericKey(line.quantity),
+    line.unit_code.trim().toUpperCase(),
+    normaliseNumericKey(line.unit_price),
+    line.tax_code.trim(),
+  ].join('\u0000');
+}
+
+/**
+ * Reconcile existing form lines with a new KI proposal's lines.
+ *
+ * Blank rows and unmodified rows from an earlier KI fill (`source === 'ki'`)
+ * are replaced whenever the new proposal carries lines, so pressing
+ * «Fyll ut fakturaen» repeatedly stays idempotent instead of stacking 5x copies.
+ * Rows the user typed, copied, loaded from a saved draft, or edited are kept,
+ * and proposed lines that already match a kept row identically are not
+ * duplicated on top of it.
+ */
+export function planLineFill(
+  existingLines: readonly ExistingFormLine[],
+  proposedLines: readonly DraftedLine[],
+): LineFillPlan {
+  if (proposedLines.length === 0) {
+    return { removeIndices: [], linesToAdd: [], replacedKiLines: false };
+  }
+
+  const removeIndices: number[] = [];
+  let replacedKiLines = false;
+  const keptCounts = new Map<string, number>();
+
+  existingLines.forEach((row, index) => {
+    if (row.source === 'ki') {
+      removeIndices.push(index);
+      replacedKiLines = true;
+      return;
+    }
+    if (isBlankLine(row)) {
+      removeIndices.push(index);
+      return;
+    }
+    const sig = lineSignature(row);
+    keptCounts.set(sig, (keptCounts.get(sig) ?? 0) + 1);
+  });
+
+  const linesToAdd: DraftedLine[] = [];
+  for (const line of proposedLines) {
+    const sig = lineSignature(line);
+    const alreadyKept = keptCounts.get(sig) ?? 0;
+    if (alreadyKept > 0) {
+      keptCounts.set(sig, alreadyKept - 1);
+      continue;
+    }
+    linesToAdd.push(line);
+  }
+
+  return { removeIndices, linesToAdd, replacedKiLines };
+}
+
 const FIELD_WORDS: Record<(typeof TERM_FIELDS)[number], string> = {
   delivery_date: 'leveringsdatoen',
   due_date: 'forfallsdatoen',
   delivery_place: 'leveringsstedet',
   buyer_reference: 'referansen',
   order_reference: 'bestillingsnummeret',
+  note: 'friteksten',
 };
 
 /** «a», «a og b», «a, b og c». */

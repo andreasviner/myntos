@@ -535,7 +535,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { el, setStatus, show } from '../lib/dom';
   import { documentsButtonLabel, documentsFor, replaceFiled } from '../lib/dokumentarkiv';
   import { buildDocumentPanel } from '../lib/dokumentpanel';
-  import { companyOrgnrLabel, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, formatDecimalInput, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
@@ -1043,7 +1043,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then((res) =>
         setStatus(
           st,
-          `Beregnet ny husleie: ${kroner(res.new_monthly_rent_nok)} (endring ${kroner(res.change_nok)} / ${res.change_percent} %).`,
+          `Beregnet ny husleie: ${kroner(res.new_monthly_rent_nok)} (endring ${kroner(res.change_nok)} / ${formatDecimalInput(res.change_percent)} %).`,
           'ok',
         ),
       )
@@ -1067,7 +1067,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         show(el('#kpi-form'), false);
         setStatus(
           el('#ls-status'),
-          `Husleien er justert til ${kroner(res.new_monthly_rent_nok)} (${res.change_percent} %).`,
+          `Husleien er justert til ${kroner(res.new_monthly_rent_nok)} (${formatDecimalInput(res.change_percent)} %).`,
           'ok',
         );
         return refreshLeases();

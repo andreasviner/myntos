@@ -17,11 +17,12 @@ Resolution precedence for any HTTP request:
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Mapping
 from contextvars import ContextVar
 from typing import Literal
 
-from fastapi import Request, Response
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 Language = Literal["nb", "en"]
 
@@ -95,12 +96,12 @@ def _clamp_supported(lang: Language) -> Language:
     return lang if lang in supported else DEFAULT_LANGUAGE
 
 
-def resolve_request_language(request: Request) -> tuple[Language, bool]:
-    """Return ``(language, was_explicit_header)`` from request headers."""
-    explicit = parse_language_tag(request.headers.get("X-Myntos-Language"))
+def resolve_request_language_from_headers(headers: Mapping[str, str]) -> tuple[Language, bool]:
+    """Return ``(language, was_explicit_header)`` from HTTP headers."""
+    explicit = parse_language_tag(headers.get("X-Myntos-Language"))
     if explicit is not None:
         return _clamp_supported(explicit), True
-    from_accept = parse_accept_language(request.headers.get("Accept-Language"))
+    from_accept = parse_accept_language(headers.get("Accept-Language"))
     if from_accept is not None:
         return _clamp_supported(from_accept), True
     return DEFAULT_LANGUAGE, False
@@ -147,15 +148,27 @@ def pick_language(
     return _clamp_supported(_current_lang.get())
 
 
-async def request_language_middleware(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]]
-) -> Response:
-    """Bind the request's language headers into contextvars for the request lifetime."""
-    lang, explicit = resolve_request_language(request)
-    lang_token = _current_lang.set(lang)
-    explicit_token = _explicit_header.set(explicit)
-    try:
-        return await call_next(request)
-    finally:
-        _current_lang.reset(lang_token)
-        _explicit_header.reset(explicit_token)
+class RequestLanguageMiddleware:
+    """Pure ASGI middleware binding request language headers into contextvars.
+
+    Pure ASGI (rather than Starlette's ``BaseHTTPMiddleware``) avoids spawning
+    a per-request task group and avoids raising ``RuntimeError("No response
+    returned.")`` when an inner handler or ``UnhandledErrorMiddleware`` returns
+    cleanly on ``ClientDisconnect``.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        lang, explicit = resolve_request_language_from_headers(Headers(scope=scope))
+        lang_token = _current_lang.set(lang)
+        explicit_token = _explicit_header.set(explicit)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _current_lang.reset(lang_token)
+            _explicit_header.reset(explicit_token)

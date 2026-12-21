@@ -3,16 +3,11 @@
 from __future__ import annotations
 
 import re
-from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.faktura.models import DEFAULT_UNIT_CODE
 from myntos.domain.faktura.totals import line_net
 from myntos.domain.ledger import period_locks, posting
-from myntos.domain.ledger.models import Company, FinancialYear
 from myntos.domain.ledger.posting import ORE, ZERO, quantize_money
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.skatt_ekstra.errors import InvalidMigrationDataError
@@ -177,38 +172,7 @@ def _derive_unit_price_from_gross(
     return unit_price
 
 
-async def _check_date_postable_readonly(db: AsyncSession, company: Company, on: date) -> str | None:
-    """Read-only check mirroring ``ensure_financial_year`` for accurate ``dry_run`` previews."""
-    wound_up = company.wound_up_on
-    if wound_up is not None and (on.year > wound_up.year or on > wound_up):
-        return (
-            f"selskapet er oppløst, og regnskapet sluttet {wound_up:%d.%m.%Y}; "
-            "det går ikke an å føre etter det"
-        )
-    existing = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id,
-            FinancialYear.year == on.year,
-        )
-    )
-    if existing is not None:
-        if existing.closed_at is not None:
-            return f"regnskapsåret {on.year} er avsluttet"
-    else:
-        earliest = await db.scalar(
-            select(func.min(FinancialYear.year)).where(FinancialYear.company_id == company.id)
-        )
-        if earliest is not None and on.year < int(earliest):
-            return (
-                f"selskapets første regnskapsår i Myntos er {int(earliest)}; "
-                f"det går ikke an å føre på {on.year}"
-            )
-    if await period_locks.is_period_locked(db, company=company, year=on.year, month=on.month):
-        return (
-            f"perioden {on.year:04d}-{on.month:02d} er låst. Lås den opp under Periodelås "
-            "før du bokfører i denne måneden"
-        )
-    return None
+_check_date_postable_readonly = period_locks.check_date_postable_readonly
 
 
 def _validate_raw_spreadsheet(raw_bytes: bytes) -> None:

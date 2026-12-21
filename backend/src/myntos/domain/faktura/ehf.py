@@ -55,6 +55,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Final
 
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.bilag.models import sniff_content_type
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
@@ -283,16 +284,19 @@ def _sub(parent: ET.Element, tag: str, text: str | None = None, **attrs: str) ->
     children off something that is not in the tree, so an empty text is only
     allowed for the container elements that pass ``None`` deliberately.
     """
-    element = ET.SubElement(parent, tag, {k: v for k, v in attrs.items() if v})
+    clean_attrs = {k: strip_illegal_xml_chars(v) for k, v in attrs.items() if v}
+    element = ET.SubElement(parent, tag, clean_attrs)
     if text is not None:
-        element.text = text
+        element.text = strip_illegal_xml_chars(text)
     return element
 
 
 def _optional(parent: ET.Element, tag: str, text: str | None, **attrs: str) -> None:
     """Append a child only when there is something to put in it."""
     if text:
-        _sub(parent, tag, text, **attrs)
+        cleaned = strip_illegal_xml_chars(text)
+        if cleaned:
+            _sub(parent, tag, cleaned, **attrs)
 
 
 def _cbc(name: str) -> str:
@@ -584,10 +588,33 @@ def _payment(parent: ET.Element, document: SalesDocument) -> None:
     Emitted only when there is somewhere to pay. An empty ``PaymentMeans`` fails
     BR-49, which wants a means code on any that is present, so the choice is
     between a complete block and none, never a placeholder.
+
+    Domestic Norwegian NOK invoices (``NO`` seller, ``NO`` buyer, ``NOK``) always
+    emit the 11-digit Norwegian BBAN in ``cac:PayeeFinancialAccount/cbc:ID`` and
+    omit ``cac:FinancialInstitutionBranch`` (BIC). Putting a Norwegian IBAN in
+    ``PayeeFinancialAccount/ID`` alongside a Norwegian KID (``cbc:PaymentID``)
+    causes receiving Norwegian ERPs and banks to classify the payment as an IBAN
+    transfer and reject the KID as incompatible. Foreign-currency and
+    cross-border invoices emit IBAN and BIC/SWIFT instead (falling back to the
+    Norwegian BBAN when no IBAN is stored).
     """
+    seller_country = (getattr(document, "seller_country", None) or "NO").strip().upper()
+    buyer_country = (getattr(document, "buyer_country", None) or "NO").strip().upper()
+    currency = (getattr(document, "currency_code", None) or "NOK").strip().upper()
     seller_iban = getattr(document, "seller_iban", None)
     seller_bic = getattr(document, "seller_bic", None)
-    account_id = seller_iban or document.seller_bank_account
+    is_domestic_nok = (
+        seller_country == "NO"
+        and buyer_country == "NO"
+        and currency == "NOK"
+        and bool(document.seller_bank_account)
+    )
+    if is_domestic_nok:
+        account_id = document.seller_bank_account
+        branch_bic = None
+    else:
+        account_id = seller_iban or document.seller_bank_account
+        branch_bic = seller_bic
     if account_id:
         means = _sub(parent, _cac("PaymentMeans"))
         _sub(means, _cbc("PaymentMeansCode"), PAYMENT_MEANS_CREDIT_TRANSFER)
@@ -596,9 +623,9 @@ def _payment(parent: ET.Element, document: SalesDocument) -> None:
         _optional(means, _cbc("PaymentID"), document.payment_reference)
         account = _sub(means, _cac("PayeeFinancialAccount"))
         _sub(account, _cbc("ID"), account_id)
-        if seller_bic:
+        if branch_bic:
             branch = _sub(account, _cac("FinancialInstitutionBranch"))
-            _sub(branch, _cbc("ID"), seller_bic)
+            _sub(branch, _cbc("ID"), branch_bic)
 
     if document.due_date is not None and not document.is_credit_note:
         terms = _sub(parent, _cac("PaymentTerms"))

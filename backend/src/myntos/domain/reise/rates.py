@@ -4,21 +4,23 @@ Pure data and pure :class:`~decimal.Decimal` arithmetic: nothing here touches
 the database, so every rate and calculation is inspectable and unit-testable
 without a company.
 
-**Verified 2026 Norwegian statutory rates:**
+**Verified 2026-2027 Norwegian statutory rates:**
 
 - **Kilometergodtgjørelse** (private car, including EV):
-  - Skatteetaten tax-free (trekkfri): ``3.50 kr/km``
+  - Skatteetaten tax-free (trekkfri): ``3.50 kr/km`` (2026 & 2027)
   - Statens reiseregulativ: ``5.30 kr/km`` (excess ``1.80 kr/km`` is taxable
-    and subject to employer national insurance / AGA)
+    and subject to employer national insurance / AGA; Statens særavtale extended
+    through 2027-12-31)
   - Tax-free supplements: passenger ``+1.00 kr/km`` per passenger,
     trailer/equipment ``+1.00 kr/km``, forest/construction road ``+1.00 kr/km``
-- **Diett / kostgodtgjørelse & nattillegg (2026):**
+- **Diett / kostgodtgjørelse & nattillegg (2026 → 2027):**
   - Day trip 6 to 12 hours: tax-free ``200 kr``, Statens ``397 kr`` (excess ``197 kr``)
   - Day trip > 12 hours: tax-free ``400 kr``, Statens ``736 kr`` (excess ``336 kr``)
-  - Overnight hotel (no meals): tax-free ``693 kr/døgn``, Statens ``1 012 kr/døgn``
-    (excess ``319 kr``)
+  - Overnight hotel (no meals): tax-free ``693 kr/døgn`` (2026) / ``712 kr/døgn``
+    (2027), Statens ``1 012 kr/døgn`` (excess ``319 kr`` in 2026, ``300 kr`` in 2027)
   - Overnight hybel without cooking / pensjonat / brakke: tax-free ``400 kr/døgn``
-  - Overnight hybel with cooking or private: tax-free ``107 kr/døgn``
+  - Overnight hybel with cooking or private: tax-free ``107 kr/døgn`` (2026) /
+    ``110 kr/døgn`` (2027)
   - Long-haul truck driver (langtransport): tax-free ``400 kr/døgn``
   - Unsubstantiated overnight (ulegitimert nattillegg, domestic): ``452 kr/natt``
   - Meal deductions (måltidstrekk): ``-20 %`` breakfast, ``-30 %`` lunch,
@@ -44,7 +46,7 @@ from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.reise.errors import InvalidTravelClaimError, UnsupportedRateYearError
 
 FIRST_RATE_YEAR = 2026
-LATEST_CONFIRMED_YEAR = 2026
+LATEST_CONFIRMED_YEAR = 2027
 ENK_ANNUAL_KM_CAP = Decimal("6000.00")
 ENK_APPROACHING_KM_THRESHOLD = Decimal("5000.00")
 
@@ -204,8 +206,30 @@ RATES_2026 = TravelRateTable(
     meal_deduction_dinner=Decimal("0.50"),
 )
 
+RATES_2027 = replace(
+    RATES_2026,
+    year=2027,
+    provisional=False,
+    diett={
+        **RATES_2026.diett,
+        DiettType.OVER_HOTELL: DiettRate(
+            code=DiettType.OVER_HOTELL,
+            label="Overnatting på hotell (uten måltider)",
+            tax_free=Decimal("712.00"),
+            statens=Decimal("1012.00"),
+        ),
+        DiettType.OVER_HYBEL_MED_KOK: DiettRate(
+            code=DiettType.OVER_HYBEL_MED_KOK,
+            label="Overnatting på hybel med kokemulighet eller privat",
+            tax_free=Decimal("110.00"),
+            statens=Decimal("110.00"),
+        ),
+    },
+)
+
 RATES_BY_YEAR: dict[int, TravelRateTable] = {
     2026: RATES_2026,
+    2027: RATES_2027,
 }
 
 #: 2026 Norwegian Statens utenlandsdietter (særavtale for reiser utenlands, NOK/døgn).

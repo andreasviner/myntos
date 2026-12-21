@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from datetime import date
 
 from sqlalchemy import func, select
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.arsoppgjor import opening
 from myntos.domain.arsoppgjor.findings import Finding, feil, merknad
+from myntos.domain.ledger import landbruk
 from myntos.domain.ledger.chart import (
     IMPORT_JOURNAL_ID,
     IMPORT_VOUCHER_TYPE,
@@ -28,6 +30,11 @@ from myntos.domain.ledger.models import (
     Transaction,
 )
 from myntos.saft.errors import SaftWrongYearError
+from myntos.saft.mapping import (
+    AccountMappingChoice,
+    load_company_mappings,
+    locked_reason_for,
+)
 from myntos.saft.opening_import import (
     PartyToAdd,
     chart_of,
@@ -46,6 +53,7 @@ from myntos.saft.voucher_import.dimensions import (
     account_map,
 )
 from myntos.saft.voucher_import.types import (
+    _FARM_ACCOUNT,
     _NAMED,
     _RATE,
     _SILENT_CODES,
@@ -65,8 +73,8 @@ from myntos.saft.voucher_import.types import (
     voucher_number,
 )
 from myntos.saft.voucher_import.vat import (
-    normalize_standard_tax_code,
-    split_code,
+    is_placeholder_tax_code,
+    resolve_tax_code,
     vat_as_kept,
     vat_home,
     vat_parts,
@@ -81,6 +89,7 @@ async def plan(
     til: date | None = None,
     year: int | None = None,
     require_opening: bool = True,
+    account_mappings: Mapping[str, AccountMappingChoice] | None = None,
 ) -> VoucherImport:
     """What posting ``found``'s vouchers through ``til`` would do. Stores nothing.
 
@@ -188,7 +197,15 @@ async def plan(
         else set()
     )
     accounts, groupings = await chart_of(db, company, first)
-    moved = account_map(standing.standing, balances.accounts)
+    is_farm = landbruk.is_enabled(company)
+    ib_moved = account_map(standing.standing, balances.accounts)
+    if account_mappings is None:
+        saved_mappings = await load_company_mappings(db, company)
+        effective_choices: Mapping[str, AccountMappingChoice] = saved_mappings
+        moved = {**ib_moved, **{k: v.target_number for k, v in saved_mappings.items()}}
+    else:
+        effective_choices = account_mappings
+        moved = {k: v.target_number for k, v in account_mappings.items()}
     source_accounts = {account.account_id: account for account in balances.accounts}
     sorting = _Dimensions(
         company, balances.analysis, source_accounts, await _company_dimensions(db, company)
@@ -217,6 +234,8 @@ async def plan(
     unknown_codes: set[str] = set()
     vat_folded: set[str] = set()
     several_codes: list[str] = []
+    source_line_counts: dict[str, int] = defaultdict(int)
+    sources_by_target: dict[str, set[str]] = defaultdict(set)
     missing: dict[str, dict[str, SourceAccount]] = defaultdict(dict)
     parties_to_add: list[PartyToAdd] = []
     party_pks: dict[tuple[PartyKind, str], int | None] = {}
@@ -294,15 +313,23 @@ async def plan(
                         for written, kept in pairs
                     )
                     based += any(written.base != kept.base for written, kept in pairs)
-                account_number = moved.get(line.account_id) or target_account(line.account_id)
+                source_line_counts[line.account_id] += 1
+                source_acct = source_accounts.get(line.account_id)
+                locked = locked_reason_for(line.account_id, source_acct, is_farm=is_farm)
+                default_target = target_account(line.account_id)
+                account_number = (
+                    moved.get(line.account_id) if locked is None else None
+                ) or default_target
                 if account_number is None:
                     unknown_accounts.add(line.account_id)
                     continue
                 if vat_home(account_number) != account_number:
                     vat_folded.add(line.account_id)
                     account_number = vat_home(account_number)
+                if locked is None:
+                    sources_by_target[account_number].add(line.account_id)
                 if account_number not in accounts:
-                    named = source_accounts.get(line.account_id) or SourceAccount(
+                    named = source_acct or SourceAccount(
                         account_id=line.account_id,
                         description="",
                         grouping_category=None,
@@ -339,15 +366,20 @@ async def plan(
                     tax_code: str | None = None
                     spesifikasjon: str | None = None
                     if taxed is not None:
-                        stripped, spesifikasjon = split_code(taxed.code)
-                        standard = normalize_standard_tax_code(
-                            file_codes.get(taxed.code) or stripped
+                        standard, spesifikasjon, mapped_to_na = resolve_tax_code(
+                            taxed.code, file_codes
                         )
                         code = tax_codes.get(standard)
                         no_vat = taxed.debit_tax == taxed.credit_tax == ZERO
-                        if taxed.code.upper().endswith("-K") or (
-                            code is None and not (no_vat and standard in _SILENT_CODES)
-                        ):
+                        is_compensation = taxed.code.strip().upper().endswith("-K")
+                        is_silent = no_vat and (
+                            standard in _SILENT_CODES
+                            or (
+                                taxed.percentage == ZERO
+                                and (mapped_to_na or is_placeholder_tax_code(standard))
+                            )
+                        )
+                        if is_compensation or (code is None and not is_silent):
                             unknown_codes.add(taxed.code)
                         elif code is None:
                             dropped_codes += 1
@@ -444,7 +476,12 @@ async def plan(
         )
     by_number = {number: list(sources.values()) for number, sources in missing.items()}
     accounts_to_add, notes = propose_accounts(
-        first, by_number, accounts, groupings, compare_existing=False
+        first,
+        by_number,
+        accounts,
+        groupings,
+        compare_existing=False,
+        account_mappings=effective_choices,
     )
     findings.extend(notes)
     if accounts_to_add:
@@ -453,6 +490,26 @@ async def plan(
                 "kontoer_mangler",
                 f"Bilagene fører på {len(accounts_to_add)} kontoer som ikke finnes i kontoplanen "
                 "ennå. Legg dem til med navnet og grupperingen fra filen.",
+            )
+        )
+    merged_non_farm = sorted(
+        number
+        for number, src_ids in sources_by_target.items()
+        if len(src_ids) > 1
+        and not all(_FARM_ACCOUNT.match(src_id) is not None for src_id in src_ids)
+    )
+    if merged_non_farm:
+        findings.append(
+            merknad(
+                "kontoer_slatt_sammen",
+                "Filen har flere underkontoer under samme firesifrede konto ("
+                + ", ".join(
+                    f"{number}: " + ", ".join(sorted(sources_by_target[number]))
+                    for number in merged_non_farm[:4]
+                )
+                + (" …" if len(merged_non_farm) > 4 else "")
+                + "). De føres på samme konto med koden fra filen i teksten; du kan skille dem "
+                "ut til egne kontoer i gjennomgangen før føring.",
             )
         )
     findings.extend(sorting.findings())
@@ -464,12 +521,19 @@ async def plan(
                 "Myntos ennå. Legg dem til, så får linjene dem.",
             )
         )
-    if moved:
+    ib_only_moved = {
+        src: tgt
+        for src, tgt in ib_moved.items()
+        if src not in effective_choices and target_account(src) != tgt
+    }
+    if ib_only_moved:
         findings.append(
             merknad(
                 "konto_som_inngaende_balanse",
                 "Inngående balanse fører "
-                + ", ".join(f"{source} på {target}" for source, target in sorted(moved.items()))
+                + ", ".join(
+                    f"{source} på {target}" for source, target in sorted(ib_only_moved.items())
+                )
                 + ", og bilagene følger den.",
             )
         )
@@ -596,4 +660,5 @@ async def plan(
         parties_to_add=parties_to_add,
         findings=findings,
         dimensions_to_add=sorting.to_add(),
+        source_line_counts=dict(source_line_counts),
     )

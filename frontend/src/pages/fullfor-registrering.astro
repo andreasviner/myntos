@@ -29,6 +29,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <BaseLayout
   title="Fullfør registreringen | Myntos"
   description="Skriv inn e-postadressen til den nye Myntos-kontoen din."
+  chrome="minimal"
 >
   <div class="auth-page">
     <div class="auth-head">
@@ -45,7 +46,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div class="loading-box" id="laster">
         <Loader variant="inline" label="Henter registreringen …" />
       </div>
-      <p class="status" id="status" hidden></p>
+      <p class="status" id="status" role="alert" hidden></p>
 
       <form id="signup-form" novalidate hidden>
         <label class="field">
@@ -81,7 +82,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
 
     {/* Samtykket står der kontoen faktisk opprettes, som på /registrer/. */}
-    <p class="consent" id="samtykke" hidden>
+    <p class="terms-note" id="samtykke" hidden>
       Ved å opprette en konto godtar du <a href="/vilkar/">bruksvilkårene</a> og
       <a href="/personvern/">personvernerklæringen</a>.
     </p>
@@ -104,20 +105,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0.9rem 0 0;
     font-size: 0.9rem;
   }
-  .consent {
+  .terms-note {
     text-align: center;
     margin-top: 1rem;
     font-size: 0.85rem;
     color: var(--muted);
   }
-  .consent a {
+  .terms-note a {
     color: var(--muted);
   }
 </style>
 
 <script>
   import { ApiError, completeProviderSignup, lookupProviderSignup } from '../lib/api';
-  import { el, setStatus, show } from '../lib/dom';
+  import { el, maybe, setStatus, show } from '../lib/dom';
+  import { t } from '../lib/i18n';
   import { forgetFragment, tokenFromFragment } from '../lib/links';
   import { rememberAuth, safeNext } from '../lib/session';
 
@@ -137,7 +139,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#laster'), false);
     show(form, false);
     show(el('#finnes'), false);
-    show(el('#samtykke'), false);
+    const terms = maybe('#samtykke');
+    if (terms !== null) show(terms, false);
     setStatus(status, '');
     greeting.textContent = 'Registreringen kan ikke fullføres herfra.';
     show(el('#dead'), true);
@@ -153,7 +156,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         greeting.textContent = `${held.provider_label} bekreftet at du er ${held.full_name}. Hvilken e-postadresse skal kontoen ha?`;
         next = safeNext(held.redirect_to);
         show(form, true);
-        show(el('#samtykke'), true);
+        const terms = maybe('#samtykke');
+        if (terms !== null) show(terms, true);
         el<HTMLInputElement>('input[name="email"]').focus();
       })
       .catch((error: unknown) => {
@@ -180,29 +184,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
 
+    const submitLabel = submit.textContent ?? t('Opprett konto', 'Create account');
     submit.disabled = true;
+    submit.textContent = t('Oppretter konto …', 'Creating account …');
     setStatus(status, '');
     show(el('#finnes'), false);
     void completeProviderSignup({
       token,
       email,
     })
-      .then(async () => {
+      .then(() => {
         forgetFragment();
         rememberAuth('inn');
-        // Laster aldri Google-taggen på denne siden mens #token= står i URL-en;
-        // ved vanlig registrering (til /) legges en engangsmarkør i sessionStorage
-        // på produksjonsbygg med Google-tagg, og nettleseren går innom
-        // /registrert/ (uten regnskaps-DOM) før / i Advanced Consent Mode v2.
-        // Lastes dynamisk så en blokkert modul aldri kan stoppe registreringen.
-        let destination = next;
-        if (next === '/') {
-          const queued = await import('../lib/siteprefs')
-            .then(({ queuePendingSignup }) => queuePendingSignup('bankid'))
-            .catch(() => false);
-          if (queued) destination = '/registrert/';
-        }
-        window.location.href = destination;
+        window.location.href = next === '/' ? '/nytt-selskap/' : next;
       })
       .catch((error: unknown) => {
         if (error instanceof ApiError && error.code === 'invalid_provider_signup') {
@@ -216,6 +210,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           error instanceof ApiError ? error.message : 'Vi fikk ikke opprettet kontoen. Prøv en gang til.',
         );
         show(el('#finnes'), error instanceof ApiError && error.code === 'email_already_registered');
+        submit.textContent = submitLabel;
         submit.disabled = false;
       });
   });

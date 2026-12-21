@@ -71,11 +71,21 @@ describe('clearClientSessionState', () => {
       ['myntos.chrome', '{"user":"Ola"}'],
       ['myntos.analyse.1', 'cached'],
       ['myntos.analyse.2', 'cached'],
+      ['myntos.altinn-return', '{"companyId":1,"at":123}'],
+      ['myntos.faktura-list-state.v1:1', '{"status":"alle"}'],
+      ['myntos.setup-dismissed.1', '1'],
+      ['myntos_hide_agent_invite_warning:42', '1'],
+      ['myntos_hide_psd2_fee_confirm:42', '1'],
       ['myntos.theme', 'dark'],
     ]);
     const sess = new Map<string, string>([
       ['myntos.pending-invite', 'tok-123'],
-      ['myntos.pending-signup', 'email'],
+      ['myntos.ki.handoff', '{"kind":"ki_chat"}'],
+      ['myntos.ehf-oppsett', '{"companyId":1}'],
+      ['myntos.bekreft-selskap', '1'],
+      ['myntos_psd2_return_ctx', '{"companyId":1}'],
+      ['myntos.psd2-auto-fetch:1', '12345'],
+      ['myntos.psd2-auto-fetch:2', '67890'],
       ['unrelated', 'keep'],
     ]);
     const mk = (m: Map<string, string>): Storage => ({
@@ -105,9 +115,19 @@ describe('clearClientSessionState', () => {
     expect(local.has('myntos.chrome')).toBe(false);
     expect(local.has('myntos.analyse.1')).toBe(false);
     expect(local.has('myntos.analyse.2')).toBe(false);
+    expect(local.has('myntos.altinn-return')).toBe(false);
+    expect(local.has('myntos.faktura-list-state.v1:1')).toBe(false);
+    expect(local.has('myntos.setup-dismissed.1')).toBe(false);
+    expect(local.has('myntos_hide_agent_invite_warning:42')).toBe(false);
+    expect(local.has('myntos_hide_psd2_fee_confirm:42')).toBe(false);
     expect(local.get('myntos.theme')).toBe('dark');
     expect(sess.has('myntos.pending-invite')).toBe(false);
-    expect(sess.has('myntos.pending-signup')).toBe(false);
+    expect(sess.has('myntos.ki.handoff')).toBe(false);
+    expect(sess.has('myntos.ehf-oppsett')).toBe(false);
+    expect(sess.has('myntos.bekreft-selskap')).toBe(false);
+    expect(sess.has('myntos_psd2_return_ctx')).toBe(false);
+    expect(sess.has('myntos.psd2-auto-fetch:1')).toBe(false);
+    expect(sess.has('myntos.psd2-auto-fetch:2')).toBe(false);
     expect(sess.get('unrelated')).toBe('keep');
   });
 });
@@ -264,7 +284,7 @@ describe('session resilience during transient network / 5xx outages', () => {
     expect(env.local.get('myntos.signed-in')).toBe('1');
     expect(env.local.get('myntos.chrome')).toBe('{"user":"Ada","companies":1}');
     expect(env.local.get('myntos.company')).toBe('{"id":7,"name":"Eksempel AS","verified":true}');
-    // SEC-31: must not announce signed-out to siteprefs.ts.
+    // Must not announce signed-out when the API is merely unreachable.
     expect(env.dataset.sessionReady).toBeUndefined();
     expect(env.dispatched).toEqual([]);
     // Connection banner is shown.
@@ -421,5 +441,26 @@ describe('session resilience during transient network / 5xx outages', () => {
     const second = await mod.retrySessionConnection();
     expect(second).toBe(true);
     expect(env.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('scrubs per-company and per-user mottak/onboarding localStorage hints on sign-out', async () => {
+    setupSessionDom({ signedIn: true, pathname: '/innkommende/' });
+    window.localStorage.setItem('myntos.mottak.recent_accounts.7', '["6800"]');
+    window.localStorage.setItem('myntos.mottak.direct_account.42', '1');
+    window.localStorage.setItem('myntos.first-run-dismissed', '{"7":true}');
+    window.localStorage.setItem('myntos.import-invite-dismissed', '{"7":true}');
+    window.localStorage.setItem('myntos.ehf-nudge-skjult', '["7"]');
+    vi.resetModules();
+
+    const mod = await import('./session');
+    mod.clearClientSessionState({ keepCompanyId: true });
+    expect(window.localStorage.getItem('myntos.mottak.recent_accounts.7')).toBe('["6800"]');
+
+    mod.clearClientSessionState();
+    expect(window.localStorage.getItem('myntos.mottak.recent_accounts.7')).toBeNull();
+    expect(window.localStorage.getItem('myntos.mottak.direct_account.42')).toBeNull();
+    expect(window.localStorage.getItem('myntos.first-run-dismissed')).toBeNull();
+    expect(window.localStorage.getItem('myntos.import-invite-dismissed')).toBeNull();
+    expect(window.localStorage.getItem('myntos.ehf-nudge-skjult')).toBeNull();
   });
 });

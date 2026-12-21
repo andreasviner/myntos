@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  APP_NAME,
+  BRREG_ENTITY_URL,
+  GITHUB_REPO_URL,
+  LINKEDIN_URL,
+  SAASHUB_URL,
+  buildBaseStructuredData,
+  isCoreSoftwareSchemaPath,
+} from './structured_data';
+
+function collectNames(node: unknown, out: string[] = []): string[] {
+  if (Array.isArray(node)) {
+    for (const item of node) collectNames(item, out);
+  } else if (node && typeof node === 'object') {
+    const rec = node as Record<string, unknown>;
+    if (typeof rec.name === 'string') out.push(rec.name);
+    for (const val of Object.values(rec)) collectNames(val, out);
+  }
+  return out;
+}
+
+describe('buildBaseStructuredData', () => {
+  it('keeps every base-graph name equal to APP_NAME for OAuth brand review', () => {
+    for (const lang of ['nb', 'en'] as const) {
+      const data = buildBaseStructuredData({
+        canonical: 'https://myntos.no/',
+        description: 'Test description',
+        lang,
+        kiFromPrice: '49',
+        trustpilotUrl: 'https://no.trustpilot.com/review/myntos.no',
+      });
+      const names = collectNames(data);
+      expect(names.length).toBeGreaterThan(0);
+      expect(names.every((n) => n === APP_NAME)).toBe(true);
+    }
+  });
+
+  it('keeps sameAs strictly scoped per entity without sister or corporate sites', () => {
+    const trustpilotUrl = 'https://no.trustpilot.com/review/myntos.no';
+    const data = buildBaseStructuredData({
+      canonical: 'https://myntos.no/',
+      description: 'Test',
+      lang: 'nb',
+      kiFromPrice: '49',
+      trustpilotUrl,
+    });
+    const graph = data['@graph'] as Record<string, unknown>[];
+    const org = graph.find((n) => n['@type'] === 'Organization')!;
+    const site = graph.find((n) => n['@type'] === 'WebSite')!;
+    const software = graph.find((n) => n['@type'] === 'SoftwareApplication')!;
+    const source = graph.find((n) => n['@type'] === 'SoftwareSourceCode')!;
+
+    expect(org.sameAs).toEqual([BRREG_ENTITY_URL, LINKEDIN_URL, trustpilotUrl]);
+    expect(software.sameAs).toEqual([GITHUB_REPO_URL, LINKEDIN_URL, SAASHUB_URL, trustpilotUrl]);
+    expect(site.alternateName).toBe('myntos.no');
+    expect(source.codeRepository).toBe(GITHUB_REPO_URL);
+    expect(source.targetProduct).toEqual({ '@id': 'https://myntos.no/#software' });
+  });
+
+  it('omits Trustpilot from sameAs when unset (self-hosted builds)', () => {
+    const data = buildBaseStructuredData({
+      canonical: 'https://myntos.no/',
+      description: 'Test',
+      lang: 'nb',
+      kiFromPrice: '49',
+      trustpilotUrl: null,
+    });
+    const graph = data['@graph'] as Record<string, unknown>[];
+    const org = graph.find((n) => n['@type'] === 'Organization')!;
+    const software = graph.find((n) => n['@type'] === 'SoftwareApplication')!;
+
+    expect(org.sameAs).toEqual([BRREG_ENTITY_URL, LINKEDIN_URL]);
+    expect(software.sameAs).toEqual([GITHUB_REPO_URL, LINKEDIN_URL, SAASHUB_URL]);
+  });
+
+  it('avoids em dashes and open-source wording in localized descriptions', () => {
+    const nbData = buildBaseStructuredData({
+      canonical: 'https://myntos.no/',
+      description: 'Test',
+      lang: 'nb',
+      kiFromPrice: '49',
+      trustpilotUrl: null,
+    });
+    const enData = buildBaseStructuredData({
+      canonical: 'https://myntos.no/about/',
+      description: 'Test',
+      lang: 'en',
+      kiFromPrice: '49',
+      trustpilotUrl: null,
+    });
+    const nbSoftware = (nbData['@graph'] as Record<string, unknown>[]).find(
+      (n) => n['@type'] === 'SoftwareApplication',
+    )!;
+    const enSoftware = (enData['@graph'] as Record<string, unknown>[]).find(
+      (n) => n['@type'] === 'SoftwareApplication',
+    )!;
+
+    expect(String(nbSoftware.disambiguatingDescription)).not.toContain('—');
+    expect(String(nbSoftware.disambiguatingDescription).toLowerCase()).not.toContain('åpen kildekode');
+    expect(String(enSoftware.disambiguatingDescription).toLowerCase()).not.toContain('open source');
+  });
+
+  it('omits bulky software nodes on secondary pages when includeFullSoftware is false', () => {
+    expect(isCoreSoftwareSchemaPath('/')).toBe(true);
+    expect(isCoreSoftwareSchemaPath('/gratis-regnskapsprogram/')).toBe(true);
+    expect(isCoreSoftwareSchemaPath('/regnskapsprogram/enk/')).toBe(true);
+    expect(isCoreSoftwareSchemaPath('/sammenlign/easypeasy/')).toBe(true);
+    expect(isCoreSoftwareSchemaPath('/ordbok/mva/')).toBe(false);
+    expect(isCoreSoftwareSchemaPath('/kalkulator/mva/')).toBe(false);
+
+    const compact = buildBaseStructuredData({
+      canonical: 'https://myntos.no/ordbok/mva/',
+      description: 'Test',
+      lang: 'nb',
+      kiFromPrice: '49',
+      trustpilotUrl: null,
+      includeFullSoftware: false,
+    });
+    const types = (compact['@graph'] as Record<string, unknown>[]).map((n) => n['@type']);
+    expect(types).toContain('Organization');
+    expect(types).toContain('WebSite');
+    expect(types).toContain('WebPage');
+    expect(types).not.toContain('SoftwareApplication');
+    expect(types).not.toContain('SoftwareSourceCode');
+  });
+});

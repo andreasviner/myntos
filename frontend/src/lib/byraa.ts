@@ -139,6 +139,7 @@ export interface ParsedOAuthQuery {
   codeChallengeMethod: 'S256';
   requestedScopes: string[];
   state: string | null;
+  resource: string | null;
 }
 
 export function parseOAuthQueryParams(
@@ -151,6 +152,8 @@ export function parseOAuthQueryParams(
   const codeChallenge = (params.get('code_challenge') ?? '').trim();
   const method = (params.get('code_challenge_method') ?? '').trim();
   const state = params.get('state');
+  const rawResource = params.get('resource')?.trim() ?? '';
+  const resource = rawResource !== '' ? rawResource : null;
   const rawScope = (params.get('scope') ?? 'read').trim();
 
   if (responseType !== '' && responseType !== 'code') {
@@ -195,13 +198,14 @@ export function parseOAuthQueryParams(
       codeChallengeMethod: 'S256',
       requestedScopes: Array.from(new Set(scopes)),
       state,
+      resource,
     },
   };
 }
 
 export function buildOAuthCallbackUrl(
   redirectUri: string,
-  params: { code?: string; error?: string; state?: string | null },
+  params: { code?: string; error?: string; state?: string | null; iss?: string | null },
 ): string {
   if (!isValidOAuthRedirectUri(redirectUri)) {
     throw new Error('Ugyldig OAuth redirect_uri.');
@@ -210,6 +214,7 @@ export function buildOAuthCallbackUrl(
   if (params.code) url.searchParams.set('code', params.code);
   if (params.error) url.searchParams.set('error', params.error);
   if (params.state) url.searchParams.set('state', params.state);
+  if (params.iss) url.searchParams.set('iss', params.iss);
   return url.toString();
 }
 

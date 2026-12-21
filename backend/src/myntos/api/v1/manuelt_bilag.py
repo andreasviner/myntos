@@ -40,6 +40,8 @@ from myntos.api.deps import (
 )
 from myntos.api.v1.arsoppgjor import FindingResponse
 from myntos.api.v1.cashflow import AttachmentResponse, TaxCodeResponse
+from myntos.api.v1.cashflow.helpers import _removed_attachment_response
+from myntos.api.v1.cashflow.schemas import RemovedAttachmentResponse
 from myntos.core.clock import oslo_today as _today
 from myntos.domain.arsoppgjor.findings import Finding
 from myntos.domain.bilag import service as bilag_service
@@ -173,6 +175,7 @@ class ManualVoucherResponse(BaseModel):
     created_by_name: str | None
     created_via: str | None
     attachments: list[AttachmentResponse]
+    removed_attachments: list[RemovedAttachmentResponse] = []
 
 
 class ManualListResponse(BaseModel):
@@ -242,8 +245,14 @@ def _attachment(attachment: Attachment) -> AttachmentResponse:
 
 
 def _voucher(
-    company_id: int, view: service.ManualVoucher, attachments: list[Attachment] | None
+    company_id: int,
+    view: service.ManualVoucher,
+    attachments: list[Attachment] | None,
+    *,
+    removed_attachments: list[Attachment] | None = None,
+    removed_by_names: dict[int, str] | None = None,
 ) -> ManualVoucherResponse:
+    names = removed_by_names or {}
     return ManualVoucherResponse(
         company_id=company_id,
         id=view.id,
@@ -276,15 +285,32 @@ def _voucher(
         created_by_name=view.created_by_name,
         created_via=view.created_via,
         attachments=[_attachment(a) for a in attachments or []],
+        removed_attachments=[
+            _removed_attachment_response(
+                a,
+                names.get(a.removed_by_user_id) if a.removed_by_user_id is not None else None,
+            )
+            for a in removed_attachments or []
+        ],
     )
 
 
 async def _one(context: CurrentCompany, db: DbSession, voucher_pk: int) -> ManualVoucherResponse:
     view = await service.get(db, company=context.company, voucher_pk=voucher_pk)
-    attachments = await bilag_service.list_attachments(
-        db, company=context.company, voucher_pks=[view.id]
+    all_attachments = await bilag_service.list_attachments(
+        db, company=context.company, voucher_pks=[view.id], include_removed=True
     )
-    return _voucher(context.company.id, view, attachments.get(view.id))
+    active_atts, removed_atts = bilag_service.split_active_and_removed(all_attachments.get(view.id))
+    removed_names = await bilag_service.actor_names(
+        db, [a.removed_by_user_id for a in removed_atts]
+    )
+    return _voucher(
+        context.company.id,
+        view,
+        active_atts,
+        removed_attachments=removed_atts,
+        removed_by_names=removed_names,
+    )
 
 
 _Year = Annotated[int | None, Query(ge=2000, le=2100)]
@@ -332,8 +358,20 @@ async def list_manual_vouchers(
     today = _today()
     year = aar if aar is not None else today.year
     views = await service.list_vouchers(db, company=context.company, year=year)
-    attachments = await bilag_service.list_attachments(
-        db, company=context.company, voucher_pks=[view.id for view in views]
+    all_attachments = await bilag_service.list_attachments(
+        db,
+        company=context.company,
+        voucher_pks=[view.id for view in views],
+        include_removed=True,
+    )
+    removed_names = await bilag_service.actor_names(
+        db,
+        [
+            a.removed_by_user_id
+            for items in all_attachments.values()
+            for a in items
+            if a.removed_at is not None
+        ],
     )
     closed_at = await db.scalar(
         select(FinancialYear.closed_at).where(
@@ -342,6 +380,20 @@ async def list_manual_vouchers(
     )
     on = today if today.year == year else date(year, 12, 31)
     codes_with_rates = await service.usable_tax_codes_with_rates(db, company=context.company, on=on)
+    entries: list[ManualVoucherResponse] = []
+    for view in views:
+        active_atts, removed_atts = bilag_service.split_active_and_removed(
+            all_attachments.get(view.id)
+        )
+        entries.append(
+            _voucher(
+                context.company.id,
+                view,
+                active_atts,
+                removed_attachments=removed_atts,
+                removed_by_names=removed_names,
+            )
+        )
     return ManualListResponse(
         company_id=context.company.id,
         year=year,
@@ -355,7 +407,7 @@ async def list_manual_vouchers(
             )
             for tax, rate in codes_with_rates
         ],
-        entries=[_voucher(context.company.id, view, attachments.get(view.id)) for view in views],
+        entries=entries,
     )
 
 

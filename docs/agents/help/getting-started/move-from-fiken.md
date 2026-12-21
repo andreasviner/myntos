@@ -16,6 +16,7 @@ subscription while the duty to keep the books does not.
 
 - «Hvordan flytter jeg regnskapet fra Fiken til Myntos?»
 - «Hva må jeg laste ned fra Fiken før jeg sier opp?»
+- «Jeg har flere bankkontoer i Fiken (1920:01 og 1920:02), hvordan blir de i Myntos?»
 - "How do I move from Fiken to Myntos?"
 
 ## Before they start
@@ -65,6 +66,23 @@ article's steps 6 to 9.
   invoices and Excel overviews; payslips, if they ran payroll.
 - **Starting on 1 January**, the SAF-T file up to and including 31 December
   the year before is the starting point.
+- **Multiple bank accounts in Fiken (`1920:01`, `1920:02`, …) stay separate automatically.**
+  Fiken exports multiple bank accounts with colon suffixes under `1920`. When
+  the person uploads the SAF-T files or complete export on «Hent regnskapet fra
+  et annet program», Myntos detects the colliding bank sub-accounts and shows
+  **«Bankkontoer i filen»** in the review, automatically proposing separate
+  four-digit bank accounts (`1920`, `1921`, `1922`, …) so every bank keeps its
+  own opening balance, vouchers, and inter-bank transfers. Before pressing
+  «Før … bilag», they can accept the split as proposed, press **«Endre»** on
+  any row to pick another four-digit number or account name, or press **«Slå
+  alle sammen på 1920»** (and **«Skill ut som egne kontoer»** to split again),
+  then press **«Oppdater gjennomgang»** (or **«Avbryt endringer»**). Non-bank
+  sub-accounts appear under **«Andre underkontoer som slås sammen»**, and every
+  active account in the export can be inspected or remapped under **«Alle
+  kontoer i filen»**. Confirmed mappings are remembered automatically for later
+  years and parallel-run comparisons. Afterwards, link each physical 11-digit
+  bank account number to `1920`, `1921`, … under «Innstillinger for selskapet»
+  (`/organisasjon/#selskap`) for bank reconciliation and invoicing.
 - **Myntos brings the books over from the SAF-T files, earlier years too.** On
   «Hent regnskapet fra et annet program», upload one file per year, as far
   back as they want the books in Myntos, and the running year's file up to

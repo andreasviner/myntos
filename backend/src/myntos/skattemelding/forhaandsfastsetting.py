@@ -324,8 +324,3 @@ def resolve_format(fetched: envelope.FetchedMelding, *, final: bool, year: int) 
         "Myntos ikke støtter. Lever skattemeldingen gjennom et annet regnskaps- eller "
         "årsoppgjørsprogram, eller kontakt Skatteetaten om utsatt frist."
     )
-
-
-def is_early(fetched: envelope.FetchedMelding, *, final: bool, year: int) -> bool:
-    """Whether the melding is a forhåndsfastsetting, refused where Myntos cannot file it so."""
-    return resolve_format(fetched, final=final, year=year).early

@@ -1023,12 +1023,20 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Fetched from Brønnøysund: $1',
   },
   {
-    pattern: /^Aksjeklasse (.+)$/,
+    pattern: /^Aksjeklasse (\S+)$/,
     replace: 'Share class $1',
   },
   {
     pattern: /^Inngående aksjer i (.+)$/,
     replace: 'Opening shares in $1',
+  },
+  {
+    pattern: /^Rediger aksjeklasse (\d{2}) Ordinære aksjer$/,
+    replace: 'Edit share class $1 Ordinary shares',
+  },
+  {
+    pattern: /^Rediger aksjeklasse (.+)$/,
+    replace: 'Edit share class $1',
   },
   {
     pattern: /^Rediger (.+)$/,
@@ -1847,6 +1855,8 @@ const EXACT: Record<string, string> = {
     'No share class registered yet. Create 01 Ordinary shares or fetch details above.',
   'Ny aksjeklasse': 'New share class',
   'Inngående år (tomt for nystiftet)': 'Opening year (blank if newly incorporated)',
+  'Inngående balanse per 31.12 (år, tomt for nystiftet)':
+    'Opening balance as of 31.12 (year, blank if newly incorporated)',
   'Inngående pålydende (kr)': 'Opening par value (NOK)',
   'Inngående innbetalt AK (kr)': 'Opening paid-in share capital (NOK)',
   'Inngående overkurs (kr)': 'Opening share premium (NOK)',
@@ -1953,6 +1963,12 @@ const EXACT: Record<string, string> = {
   'Last ned hovedskjema (RF-1086 XML)': 'Download main form (RF-1086 XML)',
   'Send inn aksjonærregisteroppgaven': 'Submit shareholder register return',
   'Innsendinger for året': 'Submissions for the year',
+  'Må rettes før innsending av RF-1086': 'Must be fixed before submitting RF-1086',
+  'Må rettes før innsending av årsregnskapet':
+    'Must be fixed before submitting the annual accounts',
+  'Må rettes før innsending av skattemeldingen':
+    'Must be fixed before submitting the tax return',
+  'Merknader til kontroll': 'Notes to review',
 
   // Dynamic strings for /aksjonaer/
   'Beløp (kr)': 'Amount (NOK)',
@@ -2531,7 +2547,7 @@ const EXACT: Record<string, string> = {
   'ingen avvik': 'no discrepancies',
   Fritatt: 'Exempt',
   Advarsel: 'Warning',
-  'Åpne Mottatt': 'Open Inbox',
+  'Åpne Innboks': 'Open Inbox',
   'Hent tidligere mva-meldinger fra Altinn': 'Import previous VAT returns from Altinn',
   'Bytter du til Myntos midt i året, eller vil avstemme historiske terminer? Synkroniser leverte terminer for':
     'Switching to Myntos mid-year or reconciling historical periods? Sync submitted periods for',
@@ -3334,7 +3350,7 @@ const EXACT: Record<string, string> = {
   'Last ned hele regnskapet som en portabel ZIP-pakke uten SAF-T: alle bilag med tilhørende PDF-er og kvitteringsbilder, utstedte fakturaer og kreditnotaer (PDF og EHF), produkter, parter, kontoplan, CSV-rapporter (saldobalanse, hovedbok og bilagsjournal) og maskinlesbare JSON-filer. Pakken kan leses rett inn i':
     'Download your entire set of books as a portable ZIP archive without SAF-T: all vouchers with their PDFs and receipt images, issued invoices and credit notes (PDF and EHF), products, parties, chart of accounts, CSV reports (trial balance, general ledger, and voucher journal), and machine-readable JSON files. The archive imports straight into',
   '(«Flytt fra Myntos») eller tilbake i': '("Move from Myntos") or back into',
-  '(«Importer Myntos-dump»).': '("Import Myntos dump").',
+  'under «Hent regnskapet fra et annet program».': 'under "Import your books from another program".',
   'Last ned regnskapsdump (ZIP)': 'Download accounting dump (ZIP)',
   'Last ned dump for valgt år (ZIP)': 'Download dump for selected year (ZIP)',
   'Fungerer uavhengig av SAF-T-kontroll og inkluderer alle bilagsbilder og PDF-er. Fødselsnumre eksporteres aldri i klartekst (kun maskert).':

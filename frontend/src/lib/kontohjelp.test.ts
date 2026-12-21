@@ -33,7 +33,7 @@ describe('normalizeRoutePath and fallbackRouteHelp', () => {
   });
 
   it('resolves exact working pages and falls back cleanly for unknown paths', () => {
-    expect(fallbackRouteHelp('/kontantstrom/').pageTitle).toBe('Betaling (kontantstrøm)');
+    expect(fallbackRouteHelp('/kontantstrom/').pageTitle).toBe('Bokfør (kontantstrøm)');
     expect(fallbackRouteHelp('/reise').pageTitle).toBe('Reise, utlegg og kjørebok');
     expect(fallbackRouteHelp('/periodisering/').suggestedQueries).toContain('periodisering');
     expect(fallbackRouteHelp('/ukjent/sti/').route).toBe('/');
@@ -95,6 +95,12 @@ describe('Norwegian search normalisation and offline fallback', () => {
     );
     expect(searchOfflineScenarios('7770').map((s) => s.id)).toContain('bankgebyr-kortgebyr');
     expect(searchOfflineScenarios('mva oppgjor').map((s) => s.id)).toContain('mva-oppgjor');
+    expect(searchOfflineScenarios('UK freelance consultant').map((s) => s.id)).toContain(
+      'konsulent-utland',
+    );
+    expect(searchOfflineScenarios('UK customer export GBP').map((s) => s.id)).toContain(
+      'eksport-utland',
+    );
   });
 });
 
@@ -128,6 +134,18 @@ describe('build-time help article index (docs/agents/help/)', () => {
     const hits = searchHelpArticles(ALL_HELP_ARTICLES, 'kreditnota');
     expect(hits.length).toBeGreaterThan(0);
     expect(hits.some((a) => a.slug === 'invoices/credit-an-invoice')).toBe(true);
+
+    const ukHits = searchHelpArticles(
+      ALL_HELP_ARTICLES,
+      'UK freelance consultants paid from Norway cross-border',
+    );
+    expect(ukHits.length).toBeGreaterThan(0);
+    expect(ukHits[0]?.slug).toBe('invoices/handle-cross-border-suppliers-and-customers');
+
+    const nbCrossBorder = searchHelpArticles(ALL_HELP_ARTICLES, 'utenlandsk konsulent GBP');
+    expect(nbCrossBorder.some((a) => a.slug === 'invoices/handle-cross-border-suppliers-and-customers')).toBe(
+      true,
+    );
   });
 });
 
@@ -194,7 +212,7 @@ describe('shouldHandleHelpShortcut and UI labels', () => {
     expect(taxDeductibleLabel('nei')).toBe('Skattefradrag: Nei');
     expect(appliesToLabel('AS')).toBe('Gjelder AS');
     expect(appliesToLabel('ENK')).toBe('Gjelder ENK');
-    expect(appPathLabel('/kontantstrom/')).toBe('Før under Betaling');
+    expect(appPathLabel('/kontantstrom/')).toBe('Før under Bokfør');
   });
 
   it('strips AI routing prompts and trims long help-article summaries cleanly', () => {

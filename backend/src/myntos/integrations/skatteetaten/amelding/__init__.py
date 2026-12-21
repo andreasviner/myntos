@@ -77,7 +77,6 @@ from .types import (
     _VALID_EMPLOYMENT_TYPES,
     _XML_LIST_TAGS,
     _YEAR_MONTH_RE,
-    AVSTEMMING_RESOURCE,
     MAX_A07_FILE_BYTES,
     RESOURCE,
     SCOPE,
@@ -103,7 +102,6 @@ from .types import (
 )
 
 __all__ = [
-    "AVSTEMMING_RESOURCE",
     "MAX_A07_FILE_BYTES",
     "RESOURCE",
     "SCOPE",

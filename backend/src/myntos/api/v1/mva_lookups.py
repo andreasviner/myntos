@@ -21,6 +21,7 @@ from myntos.core.clock import oslo_today as _today
 from myntos.core.config import get_settings
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.mva import altinn_import, service
 from myntos.domain.mva import naering as naering_module
 from myntos.integrations.skatteetaten import mva_lookup
@@ -160,6 +161,14 @@ async def get_mva_register_status(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
+    if getattr(company, "is_test", False):
+        return _local_register_fallback(
+            company,
+            oppslag_status="ikke_konfigurert",
+            melding=(
+                "Oppslag mot Merverdiavgiftsregisteret er ikke tilgjengelig i et testforetak."
+            ),
+        )
     if not company.has_orgnr or company.orgnr is None:
         return _local_register_fallback(
             company,
@@ -238,6 +247,16 @@ async def get_mva_submission_status(
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
     target_year = year or _today().year
+    if getattr(company, "is_test", False):
+        return await _local_submission_status_fallback(
+            db,
+            company,
+            target_year,
+            oppslag_status="ikke_konfigurert",
+            melding=(
+                "Oppslag mot Skatteetatens innsendingsstatus er ikke tilgjengelig i et testforetak."
+            ),
+        )
     if not company.has_orgnr or company.orgnr is None:
         return await _local_submission_status_fallback(
             db,
@@ -348,6 +367,7 @@ async def sync_mva_from_altinn(
     ``unknown_naering``; 422 on ``year`` outside 2020-2100.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Henting av mva-meldinger fra Altinn")
     result = await altinn_import.sync_mva_from_altinn(
         db,
         company=context.company,

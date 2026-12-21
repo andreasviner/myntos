@@ -1,0 +1,344 @@
+---
+import {
+  formaterBelop,
+  formaterKr,
+  formaterOre,
+  gebyrRangering,
+  type Bank,
+  type SkjulteGebyrer,
+} from '../data/bankpriser';
+
+interface Props {
+  banks: Bank[];
+  apiMin: number;
+  apiMax: number;
+}
+
+const { banks, apiMin, apiMax } = Astro.props;
+
+const gebyrKlasse = (niva: SkjulteGebyrer) => `gebyr-niva gebyr-niva-${gebyrRangering[niva]}`;
+const meterBars = (niva: SkjulteGebyrer) => gebyrRangering[niva];
+---
+
+{/* Native modal for bank fees & full KID/OCR breakdown; sibling panels toggle with `hidden`. */}
+<dialog
+  id="bank-detaljer-dialog"
+  class="bank-modal"
+  aria-label="Gebyrer og OCR-detaljer for banken"
+>
+  <div class="bank-modal-panels">
+    {
+      banks.map((b) => {
+        const bars = meterBars(b.skjulteGebyrer);
+        return (
+          <article class="bank-modal-panel" data-bank-panel={b.id} hidden>
+            <header class="bank-modal-head">
+              <div class="bank-modal-head-copy">
+                <div class="bank-modal-title-row">
+                  <h3 class="bank-modal-title">{b.navn}</h3>
+                  <span class={gebyrKlasse(b.skjulteGebyrer)}>
+                    <svg class="gebyr-meter" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                      <rect x="1" y="8" width="3" height="5" rx="0.8" fill="currentColor" opacity={bars >= 1 ? '1' : '0.22'} />
+                      <rect x="5.5" y="5" width="3" height="8" rx="0.8" fill="currentColor" opacity={bars >= 2 ? '1' : '0.22'} />
+                      <rect x="10" y="2" width="3" height="11" rx="0.8" fill="currentColor" opacity={bars >= 3 ? '1' : '0.22'} />
+                    </svg>
+                    <span>{b.skjulteGebyrer}</span>
+                  </span>
+                  {!b.norskBank && (
+                    <span class="bank-merke-utland">Ikke norsk bank</span>
+                  )}
+                </div>
+                {b.tidligere && <p class="bank-modal-sub">{b.tidligere}</p>}
+              </div>
+              <button
+                type="button"
+                class="bank-modal-close"
+                data-modal-close
+                aria-label="Lukk vindu"
+              >
+                <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                  <path d="M4.5 4.5 13.5 13.5M13.5 4.5 4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                </svg>
+              </button>
+            </header>
+
+            <div class="bank-modal-body">
+              <dl class="bank-modal-metrics">
+                <div class="bank-modal-metric">
+                  <dt>Kun nettbank</dt>
+                  <dd>
+                    <span class="bank-modal-metric-val">
+                      <span class={b.nettbank.nok === null ? 'belop belop-mangler' : 'belop'}>
+                        {formaterKr(b.nettbank)}
+                      </span>
+                      {b.nettbank.nok !== null && <span class="enhet">/mnd</span>}
+                    </span>
+                    {b.nettbank.note && (
+                      <span class="bank-modal-metric-note">{b.nettbank.note}</span>
+                    )}
+                  </dd>
+                </div>
+                <div class="bank-modal-metric">
+                  <dt>Nettbank + API</dt>
+                  <dd>
+                    <span class="bank-modal-metric-val">
+                      <span class={b.nettbankApi.nok === null ? 'belop belop-mangler' : 'belop'}>
+                        {formaterKr(b.nettbankApi)}
+                      </span>
+                      {b.nettbankApi.nok !== null && <span class="enhet">/mnd</span>}
+                    </span>
+                    {b.nettbankApi.note && (
+                      <span class="bank-modal-metric-note">{b.nettbankApi.note}</span>
+                    )}
+                    {b.nettbankApi.nok !== null && (
+                      <button
+                        type="button"
+                        class="api-unneeded-btn api-unneeded-btn-modal"
+                        data-open-api-info
+                        aria-haspopup="dialog"
+                        aria-controls="api-forklaring-dialog"
+                      >
+                        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.5" />
+                          <path d="M8 7.2v3.6M8 4.9h.01" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                        </svg>
+                        <span>Ikke nødvendig i Myntos</span>
+                      </button>
+                    )}
+                  </dd>
+                </div>
+                <div class="bank-modal-metric">
+                  <dt>Oppstart</dt>
+                  <dd>
+                    <span class="bank-modal-metric-val">
+                      <span class={b.oppstart.nok === null ? 'belop belop-mangler' : 'belop'}>
+                        {formaterKr(b.oppstart)}
+                      </span>
+                      {b.oppstart.nok !== null && <span class="enhet">engangs</span>}
+                    </span>
+                    {b.oppstart.note && (
+                      <span class="bank-modal-metric-note">{b.oppstart.note}</span>
+                    )}
+                  </dd>
+                </div>
+                <div class="bank-modal-metric">
+                  <dt>KID og OCR</dt>
+                  <dd>
+                    {b.ocr.stottet ? (
+                      <>
+                        <span class="bank-modal-metric-val">
+                          <span class="belop">{formaterBelop(b.ocr.maned)}</span>
+                          {b.ocr.maned !== null && <span class="enhet">/mnd</span>}
+                        </span>
+                        <span class="bank-modal-metric-note">
+                          <span>{formaterOre(b.ocr.perKid)}</span>{' '}
+                          <span>per KID</span>
+                          {' · '}
+                          <span>{formaterBelop(b.ocr.etablering)}</span>{' '}
+                          <span>etablering</span>
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span class="belop belop-mangler">Ikke støttet</span>
+                        <span class="bank-modal-metric-note">Ingen norsk OCR-avtale</span>
+                      </>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+
+              <section class="bank-modal-section">
+                <h4>KID og OCR-avtale</h4>
+                {b.ocr.stottet && (
+                  <dl class="ocr-ledger">
+                    <div class="ocr-ledger-item">
+                      <dt>Etablering</dt>
+                      <dd>{formaterBelop(b.ocr.etablering)}</dd>
+                    </div>
+                    <div class="ocr-ledger-item">
+                      <dt>Månedspris</dt>
+                      <dd>
+                        <span>{formaterBelop(b.ocr.maned)}</span>
+                        <span class="enhet">/mnd</span>
+                      </dd>
+                    </div>
+                    <div class="ocr-ledger-item">
+                      <dt>Med KID</dt>
+                      <dd>{formaterOre(b.ocr.perKid)}</dd>
+                    </div>
+                    {b.ocr.perUtenKid !== undefined && b.ocr.perUtenKid !== null && (
+                      <div class="ocr-ledger-item ocr-ledger-item-warn">
+                        <dt>Uten KID (eGiro/Total)</dt>
+                        <dd>{formaterOre(b.ocr.perUtenKid)}</dd>
+                      </div>
+                    )}
+                    {b.ocr.filgebyr !== undefined && b.ocr.filgebyr !== null && (
+                      <div class="ocr-ledger-item">
+                        <dt>Filforsendelse (MPS)</dt>
+                        <dd>{formaterBelop(b.ocr.filgebyr)}</dd>
+                      </div>
+                    )}
+                  </dl>
+                )}
+                {b.ocr.detaljer && b.ocr.detaljer.length > 0 && (
+                  <ul class="bank-modal-list">
+                    {b.ocr.detaljer.map((punkt) => (
+                      <li>{punkt}</li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section class="bank-modal-section">
+                <h4>Hva ligger utenfor månedsprisen</h4>
+                <p class="bank-modal-why">{b.skjulteGebyrerHvorfor}</p>
+                <ul class="bank-modal-list">
+                  {b.detaljer.map((d) => (
+                    <li>{d}</li>
+                  ))}
+                </ul>
+              </section>
+
+              <div class="bank-modal-sources">
+                <a
+                  class="bank-modal-source-link"
+                  href={b.kilde}
+                  rel="noopener nofollow external"
+                >
+                  <span>Åpne hovedprisliste</span>
+                  <svg class="bank-ext-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M6.5 3.5h6v6M12.5 3.5 6 10M11 10.5v2H3.5V5h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </a>
+                {b.ocr.kilde && (
+                  <a
+                    class="bank-modal-source-link"
+                    href={b.ocr.kilde}
+                    rel="noopener nofollow external"
+                  >
+                    <span>Åpne prisliste for innbetalinger og OCR</span>
+                    <svg class="bank-ext-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M6.5 3.5h6v6M12.5 3.5 6 10M11 10.5v2H3.5V5h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </a>
+                )}
+              </div>
+            </div>
+          </article>
+        );
+      })
+    }
+  </div>
+
+  <footer class="bank-modal-foot">
+    <div class="bank-modal-nav">
+      <button
+        type="button"
+        class="btn btn-ghost btn-small"
+        id="bank-modal-prev"
+        aria-label="Forrige bank"
+      >
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M10 3.5 5.5 8 10 12.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>Forrige</span>
+      </button>
+      <button
+        type="button"
+        class="btn btn-ghost btn-small"
+        id="bank-modal-next"
+        aria-label="Neste bank"
+      >
+        <span>Neste</span>
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+    </div>
+    <button type="button" class="btn btn-primary btn-small" id="bank-modal-close-foot">
+      Lukk
+    </button>
+  </footer>
+</dialog>
+
+{/* Popup som forklarer hvorfor Myntos ikke bruker bankenes månedlige API-pakker. */}
+<dialog
+  id="api-forklaring-dialog"
+  class="bank-modal api-info-modal"
+  aria-labelledby="api-info-title"
+>
+  <header class="bank-modal-head">
+    <div class="bank-modal-head-copy">
+      <div class="bank-modal-title-row">
+        <h3 class="bank-modal-title" id="api-info-title">
+          Hvorfor bankens API-pakke ikke er nødvendig
+        </h3>
+      </div>
+      <p class="bank-modal-sub">
+        Myntos støtter ikke bankenes egne månedlige API-pakker i dag.
+      </p>
+    </div>
+    <button
+      type="button"
+      class="bank-modal-close"
+      data-api-modal-close
+      aria-label="Lukk vindu"
+    >
+      <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+        <path d="M4.5 4.5 13.5 13.5M13.5 4.5 4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+      </svg>
+    </button>
+  </header>
+
+  <div class="bank-modal-body">
+    <div class="api-info-callout">
+      <p>
+        <strong>Hva du egentlig betaler {apiMin}–{apiMax} kr/mnd for hos banken:</strong> I praksis
+        gir bankens månedlige «API-integrasjon» bare en permanent kobling som står på hele tiden, i
+        stedet for at du fornyer et vanlig PSD2-samtykke med BankID hver <strong>180. dag</strong>{' '}
+        (to ganger i året).
+      </p>
+    </div>
+
+    <section class="bank-modal-section">
+      <h4>Slik fungerer bankkobling i Myntos i stedet</h4>
+      <ul class="bank-modal-list">
+        <li>
+          <strong>Direkte PSD2-bankkobling (90 norske banker):</strong> Koble kontoen gjennom ZTL
+          Payment (inngår i valgfrie betalte planer, ikke prøveperiode). Du får automatisk
+          kontoutskrift, sanntidssaldo og BankID-betalinger (2,50 kr innenlands, 5,00 kr lønn, 0 kr
+          utland eks. mva), og bekrefter bare samtykket på nytt hver 180. dag. Enkelte banker krever
+          likevel en ordinær bedriftsnettbank før PSD2-samtykke kan aktiveres.
+        </li>
+        <li>
+          <strong>Filbasert bankavstemming (0 kr for alltid):</strong> Last ned kontoutskrift
+          (<code>camt.053</code>, <code>CSV</code> eller OCR/<code>camt.054</code>) og last opp
+          betalingsfil (<code>pain.001</code>) i nettbanken din helt gratis, uten verken bankens
+          API-pakke eller betalt plan i Myntos.
+        </li>
+      </ul>
+    </section>
+
+    <section class="bank-modal-section">
+      <h4>Hvorfor prisene likevel står i tabellen</h4>
+      <p class="bank-modal-why">
+        Mange sammenligner totalkostnaden på tvers av regnskapsprogrammer eller kommer fra et system
+        som krever bankens egen ERP-pakke (som Fiken, Tripletex, PowerOffice Go eller Visma).
+        Tallene viser hva du sparer hver måned ved å slippe bankens API-påslag.
+      </p>
+    </section>
+  </div>
+
+  <footer class="bank-modal-foot">
+    <a class="bank-modal-source-link" href="/betalte-tillegg/#bankintegrasjon">
+      <span>Les mer om PSD2 i Myntos</span>
+      <svg class="bank-ext-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </a>
+    <button type="button" class="btn btn-primary btn-small" data-api-modal-close>
+      Lukk
+    </button>
+  </footer>
+</dialog>

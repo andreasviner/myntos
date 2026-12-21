@@ -79,6 +79,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   } from '../lib/api';
   import { escapeHtml, renderMarkdownSimple } from '../lib/format';
   import { t, withLangParam } from '../lib/i18n';
+  import { createEmployeeThinkingBlock } from '../lib/ki_thinking';
   import { isKiAvailable, requirePortalContext, safeNext } from '../lib/session';
 
   let company: Company | null = null;
@@ -143,7 +144,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       row.className = `thread-item${t.id === activeThreadId ? ' active' : ''}`;
       row.innerHTML = `
         <button class="thread-open" type="button">
-          <div class="thread-title">${escapeHtml(t.title)}</div>
+          <div class="thread-title" data-no-translate>${escapeHtml(t.title)}</div>
           <div class="thread-prev" data-no-translate>${escapeHtml(t.preview ?? '')}</div>
         </button>
         <button class="thread-del" type="button" title="Slett samtale">×</button>
@@ -176,8 +177,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     card.className = 'action-card';
     const resultPath = safeNext(action.result_url, '/');
     card.innerHTML = `
-      <div class="action-title">${escapeHtml(action.title)}</div>
-      <div class="muted-sm">${escapeHtml(action.summary)}</div>
+      <div class="action-title" data-no-translate>${escapeHtml(action.title)}</div>
+      <div class="muted-sm" data-no-translate>${escapeHtml(action.summary)}</div>
       <div class="action-footer">
         ${
           action.executed
@@ -270,16 +271,25 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
       const aDiv = document.createElement('div');
       aDiv.className = 'msg msg-assistant';
+      const thinking = createEmployeeThinkingBlock();
       const aBody = document.createElement('div');
       aBody.className = 'msg-body';
       aBody.dataset.noTranslate = '';
-      aBody.textContent = t('Tenker …', 'Thinking …');
-      aDiv.appendChild(aBody);
+      aBody.hidden = true;
+      aDiv.append(thinking.element, aBody);
       box.appendChild(aDiv);
       box.scrollTop = box.scrollHeight;
 
       let streamed = '';
       let userPersisted = false;
+      let thinkingSettled = false;
+      const settleThinking = () => {
+        if (thinkingSettled) return;
+        thinkingSettled = true;
+        const done = thinking.finish();
+        if (!done.hasContent) thinking.element.remove();
+        aBody.hidden = false;
+      };
       const controller = new AbortController();
       activeStreamController = controller;
       try {
@@ -291,22 +301,33 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
             onStart: () => {
               userPersisted = true;
             },
+            onStatus: (st) => {
+              if (controller.signal.aborted) return;
+              thinking.pushStatus(st.detalj);
+            },
+            onThinking: (piece) => {
+              if (controller.signal.aborted) return;
+              thinking.appendThinking(piece);
+            },
             onDelta: (piece) => {
               if (controller.signal.aborted) return;
+              settleThinking();
               streamed += piece;
               aBody.innerHTML = renderMarkdownSimple(streamed);
               box.scrollTop = box.scrollHeight;
             },
             onDone: (turn) => {
               if (controller.signal.aborted) return;
+              settleThinking();
               aBody.innerHTML = renderMarkdownSimple(turn.assistant_message.content);
-              for (const act of turn.assistant_message.proposed_actions) {
+              for (const act of turn.assistant_message.proposed_actions ?? []) {
                 aDiv.appendChild(buildActionCard(act, tid));
               }
               $('active-thread-title').textContent = turn.thread.title;
               box.scrollTop = box.scrollHeight;
             },
             onError: (msg) => {
+              thinking.stop();
               if (streamed === '') aDiv.remove();
               showErr(msg);
             },
@@ -314,10 +335,12 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           controller.signal,
         );
       } catch (streamErr) {
+        thinking.stop();
         if (!userPersisted) uDiv.remove();
         if (streamed === '') aDiv.remove();
         throw streamErr;
       } finally {
+        thinking.stop();
         if (activeStreamController === controller) activeStreamController = null;
       }
       if (controller.signal.aborted) return;
@@ -430,6 +453,23 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   .messages-box :global(.msg-assistant) { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--border); color: var(--fg); }
   .messages-box :global(.msg-body p) { margin: 0 0 0.45rem; }
   .messages-box :global(.msg-body p:last-child) { margin-bottom: 0; }
+  .messages-box :global(.emp-ki-think) { margin-bottom: 0.45rem; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--surface); font-size: 0.82rem; }
+  .messages-box :global(.emp-ki-think[data-active='true']) { border-color: var(--accent-line); }
+  .messages-box :global(.emp-ki-think-summary) { display: flex; align-items: center; gap: 0.45rem; padding: 0.35rem 0.6rem; cursor: pointer; list-style: none; color: var(--fg-strong); font-weight: 600; }
+  .messages-box :global(.emp-ki-think-summary::-webkit-details-marker) { display: none; }
+  .messages-box :global(.emp-ki-think[data-active='false'] .emp-ki-think-summary) { color: var(--muted); font-weight: 500; }
+  .messages-box :global(.emp-ki-think-dot) { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex-shrink: 0; animation: emp-ki-pulse 1.3s ease-in-out infinite; }
+  .messages-box :global(.emp-ki-think[data-active='false'] > summary .emp-ki-think-dot) { animation: none; opacity: 0.55; }
+  .messages-box :global(.emp-ki-think-label) { flex: 1; min-width: 0; }
+  .messages-box :global(.emp-ki-think-chev) { color: var(--muted); transition: transform 150ms ease; }
+  .messages-box :global(.emp-ki-think[open] .emp-ki-think-chev) { transform: rotate(180deg); }
+  .messages-box :global(.emp-ki-think-panel) { padding: 0.35rem 0.65rem 0.55rem; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 0.4rem; }
+  .messages-box :global(.emp-ki-think-steps) { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.22rem; }
+  .messages-box :global(.emp-ki-think-step) { display: flex; align-items: center; gap: 0.4rem; color: var(--muted); }
+  .messages-box :global(.emp-ki-think-step svg) { color: var(--accent); flex-shrink: 0; }
+  .messages-box :global(.emp-ki-think-trace) { padding-left: 0.65rem; border-left: 2px solid var(--accent-line); color: var(--muted); white-space: pre-wrap; max-height: 12rem; overflow-y: auto; }
+  @keyframes emp-ki-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .messages-box :global(.emp-ki-think-dot) { animation: none; } }
   .messages-box :global(.action-card) { margin-top: 0.65rem; padding: 0.7rem 0.85rem; border-radius: var(--radius-small); border: 1px solid var(--accent-line); background: var(--surface); }
   .messages-box :global(.action-title) { font-weight: 700; color: var(--fg-strong); margin-bottom: 0.2rem; }
   .messages-box :global(.action-footer) { margin-top: 0.55rem; display: flex; align-items: center; gap: 0.55rem; }

@@ -1,10 +1,11 @@
-"""Anonymous, zero-PII browser runtime error reporting (``POST /api/v1/klientfeil``).
+"""Anonymous, zero-PII client runtime error reporting (``POST /api/v1/klientfeil``).
 
 Captures unhandled JS errors, unhandled promise rejections, corrupt SSE frames,
-non-JSON 5xx responses, and cross-company response guards from the three Myntos
-frontends (``myntos.no``, ``timelister.myntos.no``, ``ansatt.myntos.no``) so
-client-side defects reach ``/drift/`` and the hourly operator notice alongside
-server errors (docs/operator.md).
+non-JSON 5xx responses, local upload failures, and cross-company response
+guards from the three Myntos web frontends (``myntos.no``,
+``timelister.myntos.no``, ``ansatt.myntos.no``) and the native mobile app
+(``mobile``) so client-side defects reach ``/drift/`` and the hourly operator
+notice alongside server errors (docs/operator.md).
 
 Privacy and anti-abuse invariants:
 - No authentication, no cookies read, no user or company IDs, no IP stored.
@@ -16,9 +17,11 @@ Privacy and anti-abuse invariants:
 - Every persisted field is strictly allowlisted: ``template`` comes from a
   server-owned table keyed by ``kind``, ``exception`` must be a short code
   identifier, ``page`` is normalized to a relative path without query/hash/IDs,
-  frames accept only Myntos-owned asset/page paths with ``code=None``.
-- Enforces trusted ``Origin`` against ``settings.all_cors_origins`` and a
-  global in-memory rate limit (no IP addresses tracked).
+  frames accept only Myntos-owned asset/page/mobile paths with ``code=None``.
+- Web apps require a trusted ``Origin`` in ``settings.all_cors_origins``; the
+  native ``mobile`` app requires no ``Origin`` header and
+  ``X-Myntos-Client: mobile_app``. Both share a global in-memory rate limit
+  (no IP addresses tracked).
 """
 
 from __future__ import annotations
@@ -51,9 +54,10 @@ MAX_FRAMES = 25
 _RATE_WINDOW_SECONDS = 60.0
 _MAX_REPORTS_PER_WINDOW = 60
 
-_ALLOWED_APPS = frozenset({"web", "timelister", "ansatt"})
+_WEB_APPS = frozenset({"web", "timelister", "ansatt"})
+_ALLOWED_APPS = _WEB_APPS | frozenset({"mobile"})
 
-# Server-owned static templates keyed by allowlisted ``kind``. The browser never
+# Server-owned static templates keyed by allowlisted ``kind``. The client never
 # supplies arbitrary text that reaches ``server_error.template``.
 _TEMPLATES: dict[str, str] = {
     "unhandled_error": "Unhandled error in browser",
@@ -63,6 +67,20 @@ _TEMPLATES: dict[str, str] = {
     "sse_corrupt_frame": "Corrupt SSE frame in browser",
     "wrong_company": "Cross-company API response mismatch in browser",
     "caught_error": "Unexpected runtime error in browser",
+    "upload_error": "File upload failed in browser",
+    "untranslated_en_ui": "Untranslated or mixed Norwegian text in English UI",
+}
+
+_MOBILE_TEMPLATES: dict[str, str] = {
+    "unhandled_error": "Unhandled error in mobile app",
+    "unhandled_rejection": "Unhandled promise rejection in mobile app",
+    "api_invalid_json": "API returned invalid JSON in mobile app",
+    "api_unexpected_5xx": "API returned non-JSON 5xx in mobile app",
+    "sse_corrupt_frame": "Corrupt SSE frame in mobile app",
+    "wrong_company": "Cross-company API response mismatch in mobile app",
+    "caught_error": "Unexpected runtime error in mobile app",
+    "upload_error": "File upload failed in mobile app",
+    "untranslated_en_ui": "Untranslated or mixed Norwegian text in mobile app",
 }
 
 # Explicit allowlist of standard JS/DOM and Myntos exception class names (SEC-29).
@@ -82,6 +100,7 @@ _ALLOWED_EXCEPTIONS = frozenset(
         "AbortError",
         "SecurityError",
         "NetworkError",
+        "FetchError",
         "NotAllowedError",
         "InvalidStateError",
         "QuotaExceededError",
@@ -93,11 +112,15 @@ _ALLOWED_EXCEPTIONS = frozenset(
         "PromiseRejection",
         "ApiError",
         "WrongCompanyError",
+        "CompanyMismatchError",
+        "I18nLeakError",
     }
 )
 
 _PAGE_CHAR_RE = re.compile(r"^/[A-Za-z0-9/_.{}\-]*$")
-_FILE_RE = re.compile(r"^(?:/|(/_astro/|frontend/|timelister/|ansatt/|/)[A-Za-z0-9/_.\-]{1,199})$")
+_FILE_RE = re.compile(
+    r"^(?:/|(/_astro/|frontend/|timelister/|ansatt/|mobile/|/)[A-Za-z0-9/_.\-()]{1,199})$"
+)
 _FUNC_RE = re.compile(r"^[A-Za-z0-9_$.<>/@\-]{1,120}$")
 _NUMERIC_SEGMENT_RE = re.compile(r"/\d+(?=/|$)")
 _UUID_SEGMENT_RE = re.compile(
@@ -153,6 +176,18 @@ def _origin_allowed(origin: str | None) -> bool:
     return any(candidate.strip().rstrip("/").lower() == normalized for candidate in allowed)
 
 
+def _is_mobile_client_request(request: Request) -> bool:
+    """Whether ``request`` came from the native mobile companion app.
+
+    Native iOS/Android ``fetch`` omits browser ``Origin`` headers and sends
+    ``X-Myntos-Client: mobile_app``. Rejecting any request carrying an
+    untrusted ``Origin`` stops cross-site web pages from targeting ``mobile``.
+    """
+    if request.headers.get("origin") is not None:
+        return False
+    return (request.headers.get("x-myntos-client") or "").strip().lower() == "mobile_app"
+
+
 def _sanitize_page(raw: object) -> str | None:
     if not isinstance(raw, str):
         return None
@@ -200,7 +235,7 @@ def _sanitize_frames(raw: object, *, page: str) -> list[dict[str, Any]]:
         ):
             continue
         if not (
-            file_path.startswith(("/_astro/", "frontend/", "timelister/", "ansatt/"))
+            file_path.startswith(("/_astro/", "frontend/", "timelister/", "ansatt/", "mobile/"))
             or file_path == page
         ):
             continue
@@ -266,7 +301,10 @@ async def report_client_error(request: Request) -> Response:
     and counts it into the operator error log without storing cookies, user or
     company IDs, or client IP addresses. Not callable by API keys.
     """
-    if not _origin_allowed(request.headers.get("origin")):
+    origin = request.headers.get("origin")
+    trusted_browser = _origin_allowed(origin)
+    trusted_mobile = _is_mobile_client_request(request)
+    if not trusted_browser and not trusted_mobile:
         return Response(status_code=status.HTTP_403_FORBIDDEN)
 
     raw_body = await request.body()
@@ -285,6 +323,11 @@ async def report_client_error(request: Request) -> Response:
     if not isinstance(app_name, str) or app_name not in _ALLOWED_APPS:
         return Response(status_code=status.HTTP_400_BAD_REQUEST)
 
+    if app_name == "mobile" and not trusted_mobile:
+        return Response(status_code=status.HTTP_403_FORBIDDEN)
+    if app_name in _WEB_APPS and not trusted_browser:
+        return Response(status_code=status.HTTP_403_FORBIDDEN)
+
     kind = payload.get("kind")
     if not isinstance(kind, str) or kind not in _TEMPLATES:
         return Response(status_code=status.HTTP_400_BAD_REQUEST)
@@ -296,15 +339,18 @@ async def report_client_error(request: Request) -> Response:
     exception_name = _sanitize_exception(payload.get("exception"))
     frames = _sanitize_frames(payload.get("frames"), page=page)
 
-    if _is_anonymous_document_line_one_injection(kind=kind, frames=frames, page=page):
+    if app_name in _WEB_APPS and _is_anonymous_document_line_one_injection(
+        kind=kind, frames=frames, page=page
+    ):
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     if not _allow_rate():
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    template = _MOBILE_TEMPLATES[kind] if app_name == "mobile" else _TEMPLATES[kind]
     recorder.record_client_error(
         logger_name=f"myntos.frontend.{app_name}",
-        template=_TEMPLATES[kind],
+        template=template,
         route=page,
         exception=exception_name,
         frames=frames,

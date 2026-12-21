@@ -119,7 +119,7 @@ const schema = [
 
   <div class="columns">
     <section class="card card-dem" aria-labelledby="dem-foran">
-      <h2 class="card-title" id="dem-foran">Det {s.navn} har som Myntos ikke har ennå</h2>
+      <h2 class="card-title" id="dem-foran">Det {s.navn} har som Myntos ikke har i dag</h2>
       <ul>
         {s.demForan.map((punkt) => <li>{punkt}</li>)}
       </ul>
@@ -148,12 +148,12 @@ const schema = [
     </div>
   </div>
   <p class="muted">
-    Alt Myntos gjør, og det som ikke er bygget ennå, står på
+    Hele oversikten over hva Myntos gjør i dag, står på
     <a href="/funksjoner/">funksjonssiden</a>.
   </p>
 
   <h2>Flytte fra {s.navn}</h2>
-  <p>
+  <p class="flytt-tekst">
     {s.navn} gir deg regnskapet som SAF-T-filer, en per år. Last dem opp i Myntos, så kommer
     kontoene, kundene og leverandørene, inngående balanse og bilagene med, også for tidligere år.
     <a href={s.flytteguide}>Se flytteguiden for {s.navn}</a>, med menyveiene og det du bør laste
@@ -169,7 +169,7 @@ const schema = [
     {
       [...s.kilder, ...lovkilder].map((kilde) => (
         <li>
-          <a href={kilde.href} rel="noopener nofollow" target="_blank">
+          <a href={kilde.href} rel="noopener noreferrer nofollow" target="_blank">
             {kilde.tekst}
           </a>
         </li>
@@ -294,9 +294,14 @@ const schema = [
     }
   }
   .sum {
-    max-width: 48rem;
+    max-width: 58ch;
     color: var(--muted);
     margin: 0.9rem 0 0;
+    text-wrap: pretty;
+  }
+  .flytt-tekst {
+    max-width: 58ch;
+    text-wrap: pretty;
   }
   .columns {
     display: grid;
@@ -310,10 +315,10 @@ const schema = [
     margin-top: 0;
   }
   .card-dem {
-    border-top: 3px solid var(--border-strong);
+    border-color: var(--border-strong);
   }
   .card-myntos {
-    border-top: 3px solid var(--accent);
+    border-color: var(--accent-line);
     background: linear-gradient(
       175deg,
       color-mix(in srgb, var(--accent-soft) 45%, var(--surface)) 0%,
@@ -328,6 +333,9 @@ const schema = [
     margin: 0.8rem 0 0;
     display: grid;
     gap: 0.45rem;
+  }
+  .columns li {
+    text-wrap: pretty;
   }
   .columns ul.ticks {
     list-style: none;
@@ -352,7 +360,8 @@ const schema = [
     margin: 0;
   }
   .kilde-intro {
-    max-width: 44rem;
+    max-width: 58ch;
+    text-wrap: pretty;
   }
   .kilder {
     padding-left: 1.1rem;

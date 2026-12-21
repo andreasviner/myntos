@@ -134,12 +134,12 @@ describe('VAT helpers and account defaults', () => {
     expect(availableSalesTaxCodes(true).map((o) => o.code)).toContain('33');
   });
 
-  it('picks 3000 for VAT-taxable codes and 3100 for 0 % / non-VAT codes', () => {
+  it('picks 3000 for VAT-taxable codes, 3200 for exempt code 6, and 3100 for 0 % / non-VAT codes', () => {
     expect(defaultIncomeAccountForTaxCode('3')).toBe('3000');
     expect(defaultIncomeAccountForTaxCode('31')).toBe('3000');
     expect(defaultIncomeAccountForTaxCode('33')).toBe('3000');
     expect(defaultIncomeAccountForTaxCode('5')).toBe('3100');
-    expect(defaultIncomeAccountForTaxCode('6')).toBe('3100');
+    expect(defaultIncomeAccountForTaxCode('6')).toBe('3200');
     expect(defaultIncomeAccountForTaxCode('0')).toBe('3100');
   });
 

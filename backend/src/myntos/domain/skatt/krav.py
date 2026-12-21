@@ -225,6 +225,14 @@ async def fetch_for_company(
     cfg = settings or get_settings()
     start, end = validate_period(today=today, fra_dato=fra_dato, til_dato=til_dato)
 
+    if getattr(company, "is_test", False):
+        return _unavailable(
+            status="ikke_konfigurert",
+            message="Krav og betalinger fra Skatteetaten er ikke tilgjengelig i et testforetak.",
+            systembruker_godkjent=False,
+            fra_dato=start,
+            til_dato=end,
+        )
     if not company.has_orgnr or company.orgnr is None:
         return _unavailable(
             status="ikke_konfigurert",

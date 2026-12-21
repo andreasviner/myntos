@@ -87,6 +87,7 @@ def _user_response(
         preferred_language=normalize_language(user.preferred_language),
         hide_agent_invite_warning=bool(user.hide_agent_invite_warning),
         hide_psd2_payment_fee_confirm=bool(user.hide_psd2_payment_fee_confirm),
+        mottak_direct_account=bool(user.mottak_direct_account),
     )
 
 
@@ -125,7 +126,7 @@ async def _session_response(
 async def _sign_in(
     db: DbSession, request: Request, response: Response, user: User, *, want_token: bool
 ) -> SessionResponse:
-    """Issue a session for ``user`` and build the response body."""
+    """Issue a session for ``user``, commit it, and build the response body."""
     issued = await issue_session(
         db,
         user,
@@ -133,7 +134,9 @@ async def _sign_in(
         ip_address=request.client.host if request.client else None,
     )
     set_session_cookie(response, issued.token)
-    return await _session_response(db, user, session_token=issued.token if want_token else None)
+    body = await _session_response(db, user, session_token=issued.token if want_token else None)
+    await db.commit()
+    return body
 
 
 def _frontend_link(path: str, token: str) -> str:
@@ -267,13 +270,13 @@ def _safe_redirect_path(candidate: str | None) -> str | None:
     if parsed.scheme in {"http", "https"} and parsed.netloc:
         origin = f"{parsed.scheme}://{parsed.netloc}".lower()
         if origin in _trusted_redirect_origins():
-            return candidate[:512]
+            return parsed._replace(scheme=parsed.scheme.lower()).geturl()[:512]
     return None
 
 
 def _frontend_url(path: str) -> str:
     """Build a trusted redirect URL from either a site-relative path or trusted portal URL."""
-    if path.startswith(("http://", "https://")):
+    if path.lower().startswith(("http://", "https://")):
         safe = _safe_redirect_path(path)
         if safe is not None:
             return safe

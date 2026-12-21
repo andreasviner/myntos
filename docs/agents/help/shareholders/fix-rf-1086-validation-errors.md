@@ -29,8 +29,14 @@ yellow warnings let you file after verifying the reason.
 
 ## Steps
 
-1. Read every red item in the validation banner at the top of `/aksjonaer/`.
-   Work through them one by one:
+1. Read every red item under «Må rettes før innsending av RF-1086» at the top
+   of `/aksjonaer/`. Work through them one by one:
+   - **No shareholders with shares in the class:** If the shareholder is already
+     listed under «Aksjeeierbok» with `0` shares (for example before recording
+     incorporation or after deleting a «Stiftelse» event), click «Forhåndsutfyll
+     stiftelse» or add the event under «Hendelser i året», or edit the
+     shareholder to fill in opening shares. If no shareholders are listed yet,
+     click «Legg til aksjonær» under «Aksjeeierbok».
    - **Missing personal or company ID:** Open the shareholder under
      «Aksjeeierbok» and fill in the 11-digit fødselsnummer / D-nummer (for
      «Norsk person»), 9-digit «Organisasjonsnummer (9 siffer)» (for «Norsk
@@ -45,8 +51,9 @@ yellow warnings let you file after verifying the reason.
    - **Missing contact details:** Under «Kontroll og innsending til
      Skatteetaten», expand «Endre kontaktopplysninger» and fill in
      «Kontakt-e-post til Skatteetaten» and «Kontaktperson (navn)».
-2. Review any yellow warning (most commonly a difference between «Aksjekapital
-   31.12» and «Konto 2000 (31.12)» in the top summary bar):
+2. Review any yellow note under «Merknader til kontroll» (most commonly a
+   difference between «Aksjekapital 31.12» and «Konto 2000 (31.12)» in the top
+   summary bar):
    - If the ledger is missing the founding capital or a capital increase, book
      it on account `2000` (via «Inngående balanse» or «Manuelt bilag»).
    - If the ledger is right and the share class was typed wrong, edit the share

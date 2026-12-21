@@ -10,10 +10,11 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Sequence
 from urllib.parse import urlsplit
 
-from fastapi import Request, Response
+from fastapi import Request
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from myntos.core.config import Settings, get_settings
@@ -37,28 +38,47 @@ _SECURITY_HEADERS: dict[str, str] = {
 }
 
 
-def _resolve_request_id(request: Request) -> str:
-    incoming = (request.headers.get("X-Request-Id") or "").strip()
+def _resolve_request_id(headers: Headers) -> str:
+    incoming = (headers.get("X-Request-Id") or "").strip()
     if incoming and _REQUEST_ID_PATTERN.match(incoming):
         return incoming
     return f"req_{uuid.uuid4().hex[:16]}"
 
 
-async def security_headers_middleware(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]]
-) -> Response:
-    request_id = _resolve_request_id(request)
-    request.state.request_id = request_id
-    response = await call_next(request)
-    for header, value in _SECURITY_HEADERS.items():
-        response.headers.setdefault(header, value)
-    response.headers.setdefault("X-Request-Id", request_id)
-    rate_limit = getattr(request.state, "rate_limit", None)
-    if rate_limit is not None:
-        response.headers["X-RateLimit-Limit"] = str(rate_limit.limit)
-        response.headers["X-RateLimit-Remaining"] = str(rate_limit.remaining)
-        response.headers["X-RateLimit-Reset"] = str(rate_limit.reset_seconds)
-    return response
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware adding security, correlation, and rate-limit headers.
+
+    Pure ASGI avoids ``BaseHTTPMiddleware``'s per-request task group and ensures
+    clean ``ClientDisconnect`` returns from inner middleware never raise
+    ``RuntimeError("No response returned.")``.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        state = scope.setdefault("state", {})
+        request_id = _resolve_request_id(Headers(scope=scope))
+        state["request_id"] = request_id
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for header, value in _SECURITY_HEADERS.items():
+                    headers.setdefault(header, value)
+                headers.setdefault("X-Request-Id", request_id)
+                rate_limit = state.get("rate_limit")
+                if rate_limit is not None:
+                    headers["X-RateLimit-Limit"] = str(rate_limit.limit)
+                    headers["X-RateLimit-Remaining"] = str(rate_limit.remaining)
+                    headers["X-RateLimit-Reset"] = str(rate_limit.reset_seconds)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
 
 class BodySizeLimitMiddleware:
@@ -194,7 +214,7 @@ def _named(limit: int) -> str:
 
 
 def _scope_is_english(scope: Scope | None) -> bool:
-    """Resolve request language from raw ASGI headers (runs outside request_language_middleware)."""
+    """Resolve request language from raw ASGI headers (runs outside RequestLanguageMiddleware)."""
     if scope is None:
         return False
     from myntos.core.i18n import is_english, parse_accept_language, parse_language_tag

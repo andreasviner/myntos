@@ -1,6 +1,7 @@
 import type { FeedbackKind, FeedbackStatus } from '../feedback';
+import { t } from '../i18n';
 import type { PublicIncidentView, StatusIncidentImpact, StatusIncidentState } from './auth';
-import { request } from './core';
+import { ApiError, request, requestBlob } from './core';
 
 // --- Tilbakemelding: feedback from anybody, kept without a name --------------------
 //
@@ -31,6 +32,9 @@ export interface FeedbackItem {
   created_at: string;
   changed_at: string | null;
   resolved_at: string | null;
+  has_screenshot?: boolean;
+  screenshot_content_type?: string | null;
+  screenshot_byte_size?: number | null;
 }
 
 const FEEDBACK = '/api/v1/tilbakemeldinger';
@@ -60,6 +64,40 @@ export const withdrawFeedback = (reference: string): Promise<void> =>
     credentials: 'omit',
   });
 
+export const attachFeedbackScreenshot = (
+  reference: string,
+  file: Blob,
+  filename = 'skjermbilde.png',
+): Promise<FeedbackItem> => {
+  const form = new FormData();
+  form.append('file', file, filename);
+  return request<FeedbackItem>(`${FEEDBACK}/${encodeURIComponent(reference)}/skjermbilde`, {
+    method: 'PUT',
+    credentials: 'omit',
+    body: form,
+  });
+};
+
+const ALLOWED_SCREENSHOT_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+async function requestSafeScreenshotBlob(path: string, init: RequestInit): Promise<Blob> {
+  const blob = await requestBlob(path, init);
+  const mime = blob.type.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (!ALLOWED_SCREENSHOT_TYPES.has(mime)) {
+    throw new ApiError(
+      415,
+      t('Ugyldig bildeformat for skjermbilde.', 'Invalid screenshot image format.'),
+      'invalid_image_type',
+    );
+  }
+  return new Blob([blob], { type: mime });
+}
+
+export const fetchFeedbackScreenshot = (reference: string): Promise<Blob> =>
+  requestSafeScreenshotBlob(`${FEEDBACK}/${encodeURIComponent(reference)}/skjermbilde`, {
+    credentials: 'omit',
+  });
+
 // --- The operator's page (/drift/, docs/operator.md) ---------------------------------
 //
 // Opened by the deployment's operator key and by nothing else: not a session,
@@ -85,6 +123,7 @@ export interface OperatorFeedback {
   created_at: string;
   changed_at: string | null;
   resolved_at: string | null;
+  has_screenshot?: boolean;
 }
 
 /**
@@ -288,6 +327,9 @@ export const listOperatorFeedback = (
 ): Promise<OperatorFeedback[]> =>
   request<OperatorFeedback[]>(`${DRIFT}/tilbakemeldinger?status=${status}`, asOperator(key));
 
+export const fetchOperatorFeedbackScreenshot = (key: string, number: number): Promise<Blob> =>
+  requestSafeScreenshotBlob(`${DRIFT}/tilbakemeldinger/${number}/skjermbilde`, asOperator(key));
+
 export const setOperatorFeedbackStatus = (
   key: string,
   number: number,
@@ -347,9 +389,12 @@ export interface OperatorKiQuestionTurn {
   text: string;
 }
 
+export type KiQuestionClient = 'web' | 'app';
+
 export interface OperatorKiQuestion {
   number: number;
   surface: KiQuestionSurface;
+  client?: KiQuestionClient;
   question: string;
   answer: string | null;
   previous_messages: OperatorKiQuestionTurn[];
@@ -373,6 +418,7 @@ export interface OperatorKiQuestionsView {
   limit: number;
   offset: number;
   by_surface: Record<string, number>;
+  by_client?: Record<string, number>;
   by_outcome: Record<string, number>;
   by_triage_status: Record<string, number>;
   items: OperatorKiQuestion[];
@@ -382,6 +428,7 @@ export const listOperatorKiQuestions = (
   key: string,
   options: {
     surface?: KiQuestionSurface | 'all';
+    client?: KiQuestionClient | 'all';
     outcome?: string;
     triage_status?: KiQuestionTriageStatus | 'all';
     q?: string;
@@ -392,6 +439,7 @@ export const listOperatorKiQuestions = (
 ): Promise<OperatorKiQuestionsView> => {
   const params = new URLSearchParams();
   if (options.surface && options.surface !== 'all') params.set('surface', options.surface);
+  if (options.client && options.client !== 'all') params.set('client', options.client);
   if (options.outcome) params.set('outcome', options.outcome);
   if (options.triage_status !== undefined && options.triage_status !== 'all') {
     params.set('triage_status', String(options.triage_status));

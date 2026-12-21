@@ -420,7 +420,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     encodeCategory,
     yearToOpen,
   } from '../lib/farm';
-  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, formatDecimalInput, isoDate, kroner, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -688,8 +688,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const skForm = el<HTMLFormElement>('#skattekort-form');
 
   function formatEditable(raw: string): string {
-    const clean = raw.endsWith('.00') ? raw.slice(0, -3) : raw.replace('.', ',');
-    return clean;
+    return formatDecimalInput(raw);
   }
 
   function renderSummaryPairs(target: HTMLElement, rows: [string, string][]): void {
@@ -730,8 +729,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLInputElement>('#sk-jk-overfort').value = formatEditable(jk.overfoert_fra_drift);
     el<HTMLInputElement>('#sk-jk-sats').value = formatEditable(jk.valgt_sats);
     el('#sk-jk-hint').textContent =
-      `Lovfestet sats for ${card.year}: minst ${jk.lovfestet_sats.replace('.', ',')} % ved positivt grunnlag ` +
-      `(tillatt ${jk.min_sats.replace('.', ',')}–${jk.max_sats.replace('.', ',')} %). Regnskapsresultat: ${kroner(card.regnskapsresultat)}.`;
+      `Lovfestet sats for ${card.year}: minst ${formatDecimalInput(jk.lovfestet_sats)} % ved positivt grunnlag ` +
+      `(tillatt ${formatDecimalInput(jk.min_sats)}–${formatDecimalInput(jk.max_sats)} %). Regnskapsresultat: ${kroner(card.regnskapsresultat)}.`;
     renderSummaryPairs(el('#sk-jk-summary'), [
       ['Grunnlag på jordbrukskonto', kroner(jk.grunnlag)],
       [
@@ -749,7 +748,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLInputElement>('#sk-tk-overfort').value = formatEditable(tk.overfoert_fra_skogbruk);
     el<HTMLInputElement>('#sk-tk-sats').value = formatEditable(tk.valgt_sats);
     el('#sk-tk-hint').textContent =
-      `Tillatt sats ved dette grunnlaget: ${tk.min_sats.replace('.', ',')}–${tk.max_sats.replace('.', ',')} % ` +
+      `Tillatt sats ved dette grunnlaget: ${formatDecimalInput(tk.min_sats)}–${formatDecimalInput(tk.max_sats)} % ` +
       '(minst 20 % ved grunnlag fra 30 000 kr; 100 % hvis positivt grunnlag er under 30 000 kr).';
     renderSummaryPairs(el('#sk-tk-summary'), [
       ['Grunnlag på tømmerkonto', kroner(tk.grunnlag)],
@@ -767,16 +766,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       jf.grunnlag_overstyrt === null ? '' : formatEditable(jf.grunnlag_overstyrt);
     el<HTMLInputElement>('#sk-jf-ektefelle').value = formatEditable(jf.ektefelle_andel_prosent);
     el('#sk-jf-hint').textContent =
-      `${jf.satser.kilde}: bunnfradrag ${kroner(jf.satser.bunnfradrag)} + ${jf.satser.tilleggssats_prosent.replace('.', ',')} % av overskytende, ` +
+      `${jf.satser.kilde}: bunnfradrag ${kroner(jf.satser.bunnfradrag)} + ${formatDecimalInput(jf.satser.tilleggssats_prosent)} % av overskytende, ` +
       `maksimalt ${kroner(jf.satser.maksimalt_fradrag)}. Beregnet grunnlag fra regnskapet: ${kroner(jf.grunnlag_fra_regnskap)}.`;
     const jfRows: [string, string][] = [
       ['Grunnlag for beregning', kroner(jf.grunnlag)],
       ['Estimert jordbruksfradrag totalt', kroner(jf.totalt_fradrag)],
-      [`Innehavers andel (${jf.innehaver_andel_prosent.replace('.', ',')} %)`, kroner(jf.innehaver_fradrag)],
+      [`Innehavers andel (${formatDecimalInput(jf.innehaver_andel_prosent)} %)`, kroner(jf.innehaver_fradrag)],
     ];
-    if (jf.ektefelle_andel_prosent !== '0.00') {
+    if (Number(jf.ektefelle_andel_prosent) !== 0) {
       jfRows.push([
-        `Ektefelles andel (${jf.ektefelle_andel_prosent.replace('.', ',')} %)`,
+        `Ektefelles andel (${formatDecimalInput(jf.ektefelle_andel_prosent)} %)`,
         kroner(jf.ektefelle_fradrag),
       ]);
     }

@@ -443,3 +443,45 @@ def test_kontohjelp_handles_long_natural_language_questions_without_validation_e
     recorded_long = RECORDER.take()
     assert len(recorded_long) == 1
     assert recorded_long[0].exception == "fastapi.exceptions.RequestValidationError"
+
+
+def test_kontohjelp_english_and_cross_border_queries(client: TestClient) -> None:
+    """English cross-border queries surface consultant, export, and reverse-charge guides."""
+    uk_only = search_kontohjelp("UK")
+    uk_scenario_ids = [s.id for s in uk_only.scenarios[:4]]
+    assert "konsulent-utland" in uk_scenario_ids
+    assert "eksport-utland" in uk_scenario_ids
+    # 2-letter "UK" must not falsely prefix-match Norwegian "uker" inside feriepenger.
+    assert all(g.id != "feriepenger" for g in uk_only.glossary)
+    assert any(g.id == "omvendt-avgiftsplikt" for g in uk_only.glossary)
+
+    freelance = search_kontohjelp("UK freelance consultants")
+    assert freelance.scenarios[0].id == "konsulent-utland"
+    assert freelance.scenarios[0].recommended_account == "6700"
+
+    export_hits = search_kontohjelp("UK customers export GBP")
+    assert export_hits.scenarios[0].id == "eksport-utland"
+    assert export_hits.scenarios[0].recommended_account == "3120"
+
+    rev_charge = search_kontohjelp("reverse charge VAT")
+    assert any(s.id == "konsulent-utland" for s in rev_charge.scenarios[:3])
+    assert any(s.id == "programvare-utland" for s in rev_charge.scenarios[:3])
+    assert rev_charge.glossary[0].id == "omvendt-avgiftsplikt"
+
+    # Public API endpoint exposes the same English search and curated cross-border article.
+    res = client.get(
+        "/api/v1/kontohjelp",
+        params={"q": "invoicing from UK suppliers to Norway", "side": "/leverandorfaktura/"},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert any(s["id"] == "konsulent-utland" for s in body["scenarios"][:3])
+    route_articles = [a["slug"] for a in body["route_context"]["help_articles"]]
+    assert "invoices/handle-cross-border-suppliers-and-customers" in route_articles
+
+    faktura_ctx = context_for_route("/faktura/")
+    assert any(s.id == "eksport-utland" for s in faktura_ctx.scenarios)
+    assert any(
+        a.slug == "invoices/handle-cross-border-suppliers-and-customers"
+        for a in faktura_ctx.help_articles
+    )

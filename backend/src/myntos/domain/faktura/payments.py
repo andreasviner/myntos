@@ -809,7 +809,7 @@ _NON_PAYMENT_VOUCHER_TYPES: frozenset[str] = frozenset(
 
 _REALLOCATION_REVERSAL_MSG = (
     "innbetalinger som er omført ved datoendring kan ikke reverseres direkte her: "
-    "reverser det opprinnelige betalingsbilaget under Betaling i stedet"
+    "reverser det opprinnelige betalingsbilaget under Bokfør i stedet"
 )
 
 

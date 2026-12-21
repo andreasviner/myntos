@@ -209,33 +209,32 @@ export function isTextAttachmentFile(file: Pick<File, 'name' | 'type'>): boolean
   return TEXT_ATTACHMENT_EXT.test(file.name);
 }
 
+const SUPPORTED_RASTER_IMAGE_MIME = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+]);
+
 export function isSupportedKiAttachmentFile(file: Pick<File, 'name' | 'type'>): boolean {
   const type = file.type.toLowerCase();
-  if (type === 'application/pdf' || type.startsWith('image/')) return true;
+  if (type === 'application/pdf' || SUPPORTED_RASTER_IMAGE_MIME.has(type)) return true;
   if (isTextAttachmentFile(file)) return true;
   return ACCEPTED_ATTACHMENT_EXT.test(file.name);
 }
 
 export function isImageAttachment(contentType: string | null | undefined, filename: string): boolean {
-  if (contentType && contentType.toLowerCase().startsWith('image/')) return true;
+  if (contentType && SUPPORTED_RASTER_IMAGE_MIME.has(contentType.toLowerCase())) return true;
   return /\.(?:png|jpe?g|webp|gif|heic|heif)$/i.test(filename);
 }
 
 /** Whether `file` is a PDF or raster image that the bilag archive accepts. */
 export function isVoucherAttachmentFile(file: Pick<File, 'name' | 'type'>): boolean {
   const type = file.type.toLowerCase();
-  if (type === 'application/pdf') return true;
-  if (
-    type === 'image/png' ||
-    type === 'image/jpeg' ||
-    type === 'image/jpg' ||
-    type === 'image/webp' ||
-    type === 'image/gif' ||
-    type === 'image/heic' ||
-    type === 'image/heif'
-  ) {
-    return true;
-  }
+  if (type === 'application/pdf' || SUPPORTED_RASTER_IMAGE_MIME.has(type)) return true;
   return /\.(?:pdf|png|jpe?g|webp|gif|heic|heif)$/i.test(file.name);
 }
 

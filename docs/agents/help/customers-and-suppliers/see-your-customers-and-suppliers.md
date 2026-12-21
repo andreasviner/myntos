@@ -26,7 +26,7 @@ The number never changes, because entries in the books refer to it.
 ## Steps
 
 1. Open «Faktura» in the top menu and press «Kunder og leverandører» at the
-   top right (`https://myntos.no/parter/`). From the «Betaling» page, «Se
+   top right (`https://myntos.no/parter/`). From the «Bokfør» page, «Se
    motpartene dine» goes to the same place.
 2. The table shows «Nr.» (the number), «Navn», «Type» («Kunde» or
    «Leverandør», plus an `EN` badge when English invoice language is set),
@@ -54,7 +54,7 @@ The number never changes, because entries in the books refer to it.
 ## Good to know
 
 - The page is not in the top menu; it is reached from «Faktura» and
-  «Betaling», where customers and suppliers are used.
+  «Bokfør», where customers and suppliers are used.
 - The list belongs to one company. Each company in Myntos has its own.
 
 ## Related

@@ -18,7 +18,8 @@ import {
   sjekkpunkter,
   sporsmal as gratisSporsmal,
 } from '../data/gratisRegnskap';
-import { ordbokBegreper, ordbokKategorier, ordbokMetaBeskrivelse } from '../data/ordbok';
+import { ordbokBegreper, ordbokKategorier, ordbokMetaBeskrivelse, ordbokRelaterte } from '../data/ordbok';
+import { ordbokUtdypning } from '../data/ordbok_utdypning';
 import { myntosFelles, sammenligninger } from '../data/sammenligning';
 import { selskapsformer } from '../data/selskapsformer';
 
@@ -47,6 +48,7 @@ describe('public GEO/SEO content modules', () => {
       sammenligninger,
       ordbokKategorier,
       ordbokBegreper,
+      ordbokUtdypning,
     ]);
     expect(allStrings.length).toBeGreaterThan(100);
     expect(allStrings.filter((s) => BANNED_SOURCE_TERMS.test(s))).toEqual([]);
@@ -75,13 +77,36 @@ describe('public GEO/SEO content modules', () => {
       expect(slugs.has(b.slug)).toBe(false);
       slugs.add(b.slug);
 
+      const extra = ordbokUtdypning[b.slug];
+      expect(extra, `missing ordbokUtdypning for ${b.slug}`).toBeDefined();
+      expect(extra.regler.length).toBeGreaterThan(40);
+      expect(extra.tips.length).toBeGreaterThan(40);
+      expect(extra.iMyntos.length).toBeGreaterThan(40);
+
       const title = `${b.begrep} – ordbok | Myntos`;
       expect(title.length).toBeLessThanOrEqual(70);
 
       const desc = ordbokMetaBeskrivelse(b);
       expect(desc.length).toBeLessThanOrEqual(170);
+      expect(desc.endsWith('…')).toBe(false);
       expect(descriptions.has(desc)).toBe(false);
       descriptions.add(desc);
+    }
+  });
+
+  it('distributes sibling glossary links evenly so no term is isolated', () => {
+    const inboundCount = new Map<string, number>();
+    for (const b of ordbokBegreper) inboundCount.set(b.slug, 0);
+    for (const b of ordbokBegreper) {
+      const related = ordbokRelaterte(b, 6);
+      expect(related.length).toBeGreaterThanOrEqual(4);
+      expect(related.some((other) => other.slug === b.slug)).toBe(false);
+      for (const other of related) {
+        inboundCount.set(other.slug, (inboundCount.get(other.slug) ?? 0) + 1);
+      }
+    }
+    for (const [slug, count] of inboundCount) {
+      expect(count, `glossary term ${slug} has too few sibling inbound links`).toBeGreaterThanOrEqual(4);
     }
   });
 

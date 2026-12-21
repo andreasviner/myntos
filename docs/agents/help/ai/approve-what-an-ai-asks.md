@@ -44,6 +44,25 @@ approve them.
      (Open Banking) for denne forespørselen.» (marked with the badge
      «PSD2-bankopplysninger») marks a request to read or sync Open Banking
      (PSD2) bank details;
+   - «Når du godkjenner, får nøkkelen lese e-poster, vedlegg og søppelpost i
+     Innboks for denne forespørselen. E-post fra eksterne avsendere kan
+     inneholde upålitelig tekst.» (marked with the badge «E-postmottak
+     (Innboks)») marks a request from an external API key to read received
+     e-mails, attachments, or «Søppelpost» in «Innboks» (checking total counts
+     alone requires no approval, and Myntos's built-in website KI reads
+     «Innboks» directly without approval);
+   - «Når du godkjenner, godkjennes avsenderen for fremtidige e-poster til
+     Innboks (også e-post uten PDF-vedlegg). Ingen innloggingstilgang til
+     regnskapet gis.» marks a request from an AI to whitelist an inbound e-mail
+     sender for «Innboks» (this always waits on «Godkjenning» even when the key
+     has direct `write` rights, and automatically moves matching items from
+     «Søppelpost» into «Innboks» once approved);
+   - «Når du godkjenner, fjernes timegrensen på e-postmottak midlertidig for
+     valgt tidsrom (opptil 72 timer) slik at mange bilag kan videresendes
+     samtidig. Grensen slår seg på igjen automatisk.» marks a request from an AI
+     to temporarily lift the hourly e-mail intake limit for a bulk forwarding
+     window (always waits on «Godkjenning» even when the key has direct `write`
+     rights);
    - «Gjelder» names what the request acts on, read by Myntos from the books:
      the voucher a reversal reverses («Bilag 2026-0014, 14.03.2026:
      Kontorrekvisita, 1 250,00 kr»), the invoice it issues, the account it
@@ -54,8 +73,9 @@ approve them.
    - the files sent with it (a receipt, say): press a file name to open it;
    - «Det som blir sendt»: open it to see every field the request carries;
    - «Se …» links to the page where the result will show.
-4. Press «Godkjenn» (or, on a PSD2 bank-data request, «Godkjenn og tillat
-   fremover» to let this key fetch PSD2 bank details automatically next time):
+4. Press «Godkjenn» (or, on a PSD2 bank-data or «E-postmottak (Innboks)»
+   request, «Godkjenn og tillat fremover» to let this key read that data
+   automatically going forward without new approval):
    - For **PSD2 bank-data requests**, pressing «Godkjenn» or «Godkjenn og tillat
      fremover» always opens the external-AI privacy notice («Viktig om
      personvern for eksterne KI-modeller») with «Greit, avbryt» and «Fortsett».
@@ -90,12 +110,19 @@ approve them.
 - Requests expire after 14 days without an answer and are never carried out.
 - A receipt sent with a payment goes into the bilag archive on the new
   voucher when the payment is approved.
-- Anything an AI wants to send out of Myntos waits here every time, even
-  from a key allowed to post on its own («Selv»).
-- Requests to read or sync PSD2 (Open Banking) bank details wait here by
-  default even on a read-only key, unless you granted ongoing access via
-  «Godkjenn og tillat fremover». You can turn off ongoing PSD2 bank access at
-  any time on «Innstillinger → Tilgang» with «Slå av banktilgang».
+- Anything an AI wants to send out of Myntos, as well as security-sensitive
+  requests such as adding an approved e-mail sender for «Innboks» or temporarily
+  lifting the hourly e-mail intake limit for bulk bursts, waits here every time,
+  even from a key allowed to write or post on its own («Selv»). Approving an
+  e-mail sender for «Innboks» never grants login access or company membership.
+- Requests to read or sync PSD2 (Open Banking) bank details, and requests to
+  read received e-mail contents, attachments, or «Søppelpost» in «Innboks»,
+  wait here by default even on a read-only key, unless you granted ongoing
+  access via «Godkjenn og tillat fremover». You can turn off ongoing access at
+  any time on «Innstillinger → Tilgang» with «Slå av banktilgang» or «Slå av
+  e-postlesing». Checking only total counts in «Innboks» and «Søppelpost»
+  never requires approval, and built-in KI inside Myntos reads «Innboks»
+  directly without approval.
 - Checks and filings with Skatteetaten, and requests to file them yourself:
   https://myntos.no/llms/help/ai/file-what-an-ai-asks-you-to-file.md.
 

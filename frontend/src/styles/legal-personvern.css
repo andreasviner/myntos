@@ -1,0 +1,276 @@
+/* Scoped styles for /personvern/ (extracted from personvern.astro for modularity). */
+
+.privacy-page .legal-head {
+  padding: 1.5rem 0 0.5rem;
+  margin-bottom: 1.5rem;
+}
+.privacy-page .legal-head h1 {
+  margin-top: 0;
+}
+.privacy-page .trust-strip {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 0.7rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+  color: var(--muted);
+  font-size: 0.87rem;
+  font-weight: 560;
+}
+.privacy-page .trust-strip li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.privacy-page .trust-strip li::before {
+  content: '';
+  width: 0.36rem;
+  height: 0.36rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  opacity: 0.75;
+}
+.privacy-page .meta-line {
+  color: var(--faint);
+  font-size: 0.88rem;
+  margin: 0.2rem 0 0;
+}
+.privacy-page .section-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  max-width: 65ch;
+  margin-top: 2.5rem;
+}
+.privacy-page .section-bar h2 {
+  margin: 0;
+}
+.privacy-page .section-intro {
+  margin: 0.45rem 0 1rem;
+  color: var(--muted);
+  font-size: 0.92rem;
+  max-width: 65ch;
+}
+.privacy-page .privacy-accordions {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 68ch;
+}
+.privacy-page .privacy-accordions details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  scroll-margin-top: 5.5rem;
+  transition: border-color 140ms ease;
+}
+.privacy-page .privacy-accordions details:hover,
+.privacy-page .privacy-accordions details[open] {
+  border-color: var(--border-strong);
+}
+.privacy-page .privacy-accordions summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 1rem;
+  row-gap: 0.16rem;
+  align-items: center;
+  padding: 0.85rem 1.05rem;
+  cursor: pointer;
+  list-style: none;
+}
+.privacy-page .privacy-accordions summary::-webkit-details-marker {
+  display: none;
+}
+.privacy-page .privacy-accordions summary::after {
+  content: '+';
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+}
+.privacy-page .privacy-accordions details[open] summary::after {
+  content: '−';
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.privacy-page .acc-title {
+  grid-column: 1;
+  grid-row: 1;
+  font-weight: 660;
+  color: var(--fg-strong);
+  font-size: 0.95rem;
+}
+.privacy-page .acc-hint {
+  grid-column: 1;
+  grid-row: 2;
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+.privacy-page .acc-body {
+  padding: 0.1rem 1.05rem 1.05rem;
+  border-top: 1px solid var(--border);
+}
+.privacy-page .acc-body > p:first-child {
+  margin-top: 0.85rem;
+}
+.privacy-page .acc-body > :last-child {
+  margin-bottom: 0;
+}
+.privacy-page .legal-layout {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  gap: 2.25rem 3.25rem;
+  align-items: start;
+}
+.privacy-page .legal-toc-col {
+  position: sticky;
+  top: 5.25rem;
+}
+.privacy-page .legal-toc {
+  padding: 1.1rem 1.15rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  max-height: calc(100vh - 6.75rem);
+  overflow-y: auto;
+}
+.privacy-page .legal-toc-title {
+  margin: 0 0 0.65rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.privacy-page .legal-toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.15rem;
+}
+.privacy-page .legal-toc-list a {
+  display: block;
+  padding: 0.34rem 0.55rem;
+  border-radius: var(--radius-small);
+  font-size: 0.86rem;
+  line-height: 1.35;
+  color: var(--muted);
+  text-decoration: none;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.privacy-page .legal-toc-list a:hover,
+.privacy-page .legal-toc-list a:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.privacy-page .legal-body {
+  min-width: 0;
+}
+.privacy-page .legal-body > p,
+.privacy-page .legal-body > ul,
+.privacy-page .legal-body > h2,
+.privacy-page .legal-body > h3,
+.privacy-page .legal-body > .summary,
+.privacy-page .legal-body > .note {
+  max-width: 65ch;
+}
+.privacy-page .legal-body > .table-scroll {
+  margin: 1rem 0 1.4rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.privacy-page .summary {
+  border-color: var(--accent-line);
+  background: linear-gradient(160deg, var(--accent-soft), var(--surface) 65%);
+  margin-top: 0;
+  margin-bottom: 1.25rem;
+}
+.privacy-page .summary-title {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.privacy-page .ticks {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.privacy-page .ticks li {
+  position: relative;
+  padding-left: 1.5rem;
+  font-size: 0.95rem;
+}
+.privacy-page .ticks li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.5em;
+  width: 0.66rem;
+  height: 0.36rem;
+  border-left: 2px solid var(--accent);
+  border-bottom: 2px solid var(--accent);
+  transform: rotate(-45deg);
+}
+/* «Personvernerklæring» er ett langt ord og stakk 2 px utenfor på 360 px
+   bredde med standard h1-størrelse (2.1rem). Litt mindre nedre grense holder
+   ordet på en linje ned til 360 px uten sidelengs rulling, og bryter det pent
+   på enda smalere skjermer. */
+.privacy-page h1 {
+  font-size: clamp(1.8rem, 1.2rem + 2.8vw, 3.4rem);
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+.privacy-page h2 {
+  margin-top: 2.5rem;
+  scroll-margin-top: 5.5rem;
+}
+.privacy-page h3 {
+  margin-top: 1.75rem;
+  scroll-margin-top: 5.5rem;
+}
+.privacy-page ul:not(.ticks):not(.trust-strip) {
+  display: grid;
+  gap: 0.45rem;
+}
+.privacy-page code {
+  font-family: var(--font-numeric);
+  font-size: 0.9em;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.05rem 0.3rem;
+  overflow-wrap: anywhere;
+}
+@media (width < 60rem) {
+  .privacy-page .legal-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.75rem;
+  }
+  .privacy-page .legal-toc-col {
+    position: static;
+  }
+  .privacy-page .legal-toc {
+    max-height: none;
+  }
+  .privacy-page .legal-toc-list {
+    grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
+    gap: 0.2rem 0.75rem;
+  }
+}
+

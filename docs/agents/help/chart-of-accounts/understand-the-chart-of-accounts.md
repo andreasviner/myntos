@@ -22,6 +22,7 @@ post is written into the SAF-T file.
 - «Hvor finner jeg kontoplanen i Myntos?»
 - «Hva betyr «Brukes av Myntos» i kontoplanen?»
 - «Hvilken post i næringsspesifikasjonen havner konto 6810 i?»
+- «Hvorfor er det bare to mva-kontoer (2700 og 2710) i kontoplanen?»
 - "Where is the chart of accounts in Myntos?"
 
 ## Before they start
@@ -70,6 +71,15 @@ post is written into the SAF-T file.
   in the person's other companies.
 - Every account, deactivated ones too, stays in the list for good once
   anything has been posted to it.
+- Myntos intentionally uses two running NS 4102 VAT accounts: **2700 Utgående
+  merverdiavgift** (output VAT on sales) and **2710 Inngående merverdiavgift**
+  (input VAT on purchases), plus **2740 Oppgjørskonto merverdiavgift** (and
+  on-demand **2711** for customs import VAT on `/toll-og-mva/`), instead of
+  separate sub-accounts per VAT rate (`2701`, `2702`, `2713`, `2714`). Every
+  voucher line stores its exact Skatteetaten SAF-T MVA code (`tax_code`), so
+  the MVA-melding and SAF-T group each rate accurately without extra VAT
+  accounts. Do not create extra VAT-rate sub-accounts or post manually to 2700,
+  2710, or 2740 (and note that 2500 is corporate tax, not VAT).
 - A farm or forest owner can add the farm sector's accounts (NIBIO's chart)
   with the card «Landbruk» at the bottom of the page:
   [Turn on farming](https://myntos.no/llms/help/farming/turn-on-farming.md).

@@ -143,9 +143,10 @@ Always back up **all three** together on an automated schedule:
    ```
 2. **Bilag archive:** `./data/bilag` (every uploaded PDF and receipt photo).
 3. **Encryption keys:** your `.env` (especially `TOTP_ENCRYPTION_KEY`,
-   `GOVERNMENT_TOKEN_KEY`, and `PAYROLL_PII_ENCRYPTION_KEY`) and `./secrets/`:
-   losing the Fernet keys makes encrypted TOTP seeds and employee national IDs
-   unreadable.
+   `GOVERNMENT_TOKEN_KEY`, `PAYROLL_PII_ENCRYPTION_KEY`,
+   `STORAGE_ENCRYPTION_KEY`, and `DATA_ENCRYPTION_KEY`) and `./secrets/`:
+   losing these keys makes encrypted bilag files, TOTP seeds, and sensitive
+   database fields unreadable.
 
 ---
 
@@ -167,7 +168,8 @@ If you prefer running directly on Ubuntu/Debian without Docker:
 
 1. Install Python 3.12+, `uv`, Node 22+, `pnpm`, PostgreSQL 16+, and Caddy.
 2. Copy `.env.example` to `.env`, set `DATABASE_URL` and Fernet keys
-   (`TOTP_ENCRYPTION_KEY`, `GOVERNMENT_TOKEN_KEY`, `PAYROLL_PII_ENCRYPTION_KEY`).
+   (`TOTP_ENCRYPTION_KEY`, `GOVERNMENT_TOKEN_KEY`, `PAYROLL_PII_ENCRYPTION_KEY`,
+   `STORAGE_ENCRYPTION_KEY`, `DATA_ENCRYPTION_KEY`).
 3. Backend:
    ```bash
    cd backend

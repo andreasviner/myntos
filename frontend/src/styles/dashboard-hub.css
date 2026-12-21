@@ -1,0 +1,534 @@
+/* Two-column adaptive dashboard hub («Trenger handling» + «Bank i sanntid» / «Bank og kasse»).
+   Imported directly after BaseLayout.astro so global styles reach script-built DOM nodes cleanly. */
+
+#dashboard .dash-hub {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+  align-items: stretch;
+}
+
+@media (max-width: 66rem) {
+  #dashboard .dash-hub {
+    grid-template-columns: 1fr;
+  }
+}
+
+#dashboard .dash-hub > .card + .card {
+  margin-top: 0;
+}
+
+#dashboard .dash-hub-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#dashboard .dash-hub-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  margin-bottom: 0.9rem;
+}
+
+#dashboard .dash-hub-head .overview-card-head-copy {
+  min-width: 0;
+}
+
+#dashboard .dash-hub-head .card-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+}
+
+#dashboard .dash-hub-head .card-hint {
+  margin: 0.2rem 0 0;
+  font-size: 0.85rem;
+}
+
+#dashboard .dash-hub-head .overview-card-link {
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+#dashboard .dash-hub-head .overview-card-link:hover {
+  text-decoration: underline;
+}
+
+#dashboard .dash-hub-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.65rem;
+  min-width: 0;
+}
+
+#dashboard .dash-hub-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.56rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+#dashboard .dash-hub-badge[data-tone='ok'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#dashboard .dash-hub-badge[data-tone='warn'] {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+
+#dashboard .dash-hub-badge[data-tone='over'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--negative);
+}
+
+#dashboard .dash-hub-bank-sub {
+  font-variant-numeric: tabular-nums;
+}
+
+#dashboard .dash-hub-bank-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.85rem;
+  flex-shrink: 0;
+}
+
+#dashboard .dash-hub-status {
+  margin: 0 0 0.75rem;
+}
+
+/* --- Left card: Action Queue --------------------------------------------- */
+
+#dashboard .dash-action-list {
+  list-style: none;
+  margin: 0 0 0.95rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+#dashboard .dash-action-skeleton {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.85rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+
+#dashboard .dash-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  min-height: 2.85rem;
+  padding: 0.58rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  color: var(--fg-strong);
+  text-decoration: none;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+#dashboard .dash-action-row:hover,
+#dashboard .dash-action-row:focus-visible {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+
+#dashboard .dash-action-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+#dashboard .dash-action-row:hover .dash-action-title,
+#dashboard .dash-action-row:focus-visible .dash-action-title {
+  color: var(--accent);
+}
+
+#dashboard .dash-action-row[data-tone='warn'] {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+
+#dashboard .dash-action-row[data-tone='warn'] .dash-action-title,
+#dashboard .dash-action-row[data-tone='warn'] .dash-action-value {
+  color: var(--gold-ink);
+}
+
+#dashboard .dash-action-row[data-tone='warn'] .dash-action-meta {
+  color: var(--gold-ink);
+  opacity: 0.86;
+}
+
+#dashboard .dash-action-row[data-tone='warn']:hover,
+#dashboard .dash-action-row[data-tone='warn']:focus-visible {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+}
+
+#dashboard .dash-action-row[data-tone='over'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--negative);
+}
+
+#dashboard .dash-action-row[data-tone='over'] .dash-action-title,
+#dashboard .dash-action-row[data-tone='over'] .dash-action-value {
+  color: var(--negative);
+}
+
+#dashboard .dash-action-row[data-tone='over'] .dash-action-meta {
+  color: var(--negative);
+  opacity: 0.88;
+}
+
+#dashboard .dash-action-row[data-tone='over']:hover,
+#dashboard .dash-action-row[data-tone='over']:focus-visible {
+  border-color: var(--negative);
+  background: var(--danger-bg);
+}
+
+#dashboard .dash-action-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+#dashboard .dash-action-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.32;
+  color: var(--fg-strong);
+  transition: color 140ms ease;
+}
+
+#dashboard .dash-action-meta {
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+#dashboard .dash-action-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+#dashboard .dash-action-value {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.84rem;
+  font-weight: 640;
+  color: var(--fg-strong);
+  white-space: nowrap;
+}
+
+#dashboard .dash-hub-arrow {
+  flex-shrink: 0;
+  color: var(--accent);
+  transition: transform 140ms ease;
+}
+
+#dashboard .dash-action-row[data-tone='warn'] .dash-hub-arrow {
+  color: var(--gold-ink);
+}
+
+#dashboard .dash-action-row[data-tone='over'] .dash-hub-arrow {
+  color: var(--negative);
+}
+
+#dashboard .dash-action-row:hover .dash-hub-arrow,
+#dashboard .dash-action-row:focus-visible .dash-hub-arrow {
+  transform: translateX(2px);
+}
+
+/* Calm all-clear state */
+
+#dashboard .dash-actions-empty {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  flex: 0 0 auto;
+  gap: 1rem;
+  margin-bottom: 0.95rem;
+  padding-top: 0.25rem;
+}
+
+#dashboard .dash-actions-empty-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+}
+
+#dashboard .dash-actions-ok-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+}
+
+#dashboard .dash-actions-empty-title {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 640;
+  color: var(--fg-strong);
+}
+
+#dashboard .dash-actions-empty-hint {
+  margin: 0.18rem 0 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* --- Right card: Adaptive Bank & Cash ------------------------------------ */
+
+#dashboard .dash-acct-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+
+#dashboard .dash-acct-list > li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.45rem 1rem;
+  padding: 0.68rem 0;
+}
+
+#dashboard .dash-acct-list > li + li {
+  border-top: 1px solid var(--border);
+}
+
+#dashboard .dash-acct-skeleton {
+  align-items: center;
+}
+
+#dashboard .dash-acct-id {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+#dashboard .dash-acct-name {
+  font-size: 0.94rem;
+  font-weight: 620;
+  color: var(--fg-strong);
+  overflow-wrap: break-word;
+}
+
+#dashboard .dash-acct-meta {
+  font-size: 0.81rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#dashboard .dash-acct-bal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.1rem;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+#dashboard .dash-acct-primary {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.96rem;
+  font-weight: 660;
+  color: var(--fg-strong);
+  white-space: nowrap;
+}
+
+#dashboard .dash-acct-secondary {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.79rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Cash clarity strip (reconciliation health + free after VAT / 90d forecast) */
+
+#dashboard .dash-hub-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 1.25rem;
+  margin: 0.25rem 0 0.95rem;
+  padding: 0.9rem 0 0;
+  border-top: 1px solid var(--border);
+}
+
+#dashboard .dash-hub-metrics:has(> .dash-hub-metric:only-child) {
+  grid-template-columns: 1fr;
+}
+
+#dashboard .dash-hub-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  min-width: 0;
+}
+
+#dashboard .dash-hub-metric dt {
+  font-size: 0.73rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+#dashboard .dash-hub-metric-val {
+  margin: 0;
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.04rem;
+  font-weight: 680;
+  line-height: 1.28;
+  color: var(--fg-strong);
+  white-space: nowrap;
+}
+
+#dashboard .dash-hub-metric-val a {
+  color: inherit;
+  text-decoration: none;
+}
+
+#dashboard .dash-hub-metric-val a:hover,
+#dashboard .dash-hub-metric-val a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 0.18rem;
+}
+
+#dashboard .dash-hub-metric[data-tone='ok'] .dash-hub-metric-val {
+  color: var(--positive);
+}
+
+#dashboard .dash-hub-metric[data-tone='warn'] .dash-hub-metric-val {
+  color: var(--gold-ink);
+}
+
+#dashboard .dash-hub-metric[data-tone='danger'] .dash-hub-metric-val {
+  color: var(--negative);
+}
+
+#dashboard .dash-hub-metric-note {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.38;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Shared footer links row */
+
+#dashboard .dash-hub-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1.25rem;
+  margin-top: auto;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+#dashboard .dash-acct-list:has(+ #hub-bank-metrics[hidden]) {
+  margin-bottom: 0.95rem;
+}
+
+#dashboard .dash-hub-foot a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+#dashboard .dash-hub-foot a:hover,
+#dashboard .dash-hub-foot a:focus-visible {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+#dashboard .dash-hub-foot a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #dashboard .dash-action-row,
+  #dashboard .dash-action-title,
+  #dashboard .dash-hub-arrow {
+    transition: none;
+  }
+  #dashboard .dash-action-row:hover .dash-hub-arrow,
+  #dashboard .dash-action-row:focus-visible .dash-hub-arrow {
+    transform: none;
+  }
+}
+
+@media (max-width: 34rem) {
+  #dashboard .dash-action-row {
+    min-height: 3rem;
+    padding: 0.65rem 0.78rem;
+  }
+  #dashboard .dash-hub-metrics {
+    grid-template-columns: 1fr;
+    gap: 0.7rem;
+  }
+  #dashboard .dash-hub-bank-actions .btn {
+    min-height: 2.75rem;
+  }
+  #dashboard .dash-hub-foot a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.25rem;
+  }
+}

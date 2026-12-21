@@ -9,13 +9,16 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { FakturaDraft, Party, RegisterBuyerSuggestion } from './api';
+import type { DraftedLine, FakturaDraft, Party, RegisterBuyerSuggestion } from './api';
 import {
   acceptRegisterBuyerSuggestion,
   describeFill,
   dismissRegisterBuyerSuggestion,
   planFill,
+  planLineFill,
   shouldAskRegisterBuyerSuggestion,
+  shouldAutoAcceptRegisterBuyerSuggestion,
+  type ExistingFormLine,
   type FormState,
 } from './invoice-proposal';
 
@@ -54,6 +57,7 @@ function blankForm(overrides: Partial<FormState['values']> = {}): FormState {
       buyer_city: '',
       buyer_reference: '',
       order_reference: '',
+      note: '',
       ...defaults,
       ...overrides,
     },
@@ -320,5 +324,134 @@ describe('register AS buyer suggestion', () => {
     expect(dismissed.buyer_name).toBe('Lindeman Technologies');
     expect(dismissed.buyer_orgnr).toBeNull();
     expect(dismissed.buyer_register_suggestion).toBeNull();
+  });
+
+  it('auto-accepts the AS suggestion when the form already holds that confirmed orgnr', () => {
+    const bare = proposal({
+      buyer_name: 'Lindeman Technologies',
+      buyer_register_suggestion: AS_SUGGESTION,
+    });
+    const alreadyConfirmed = blankForm({
+      buyer_name: 'LINDEMAN TECHNOLOGIES AS',
+      buyer_orgnr: '938 193 045',
+    });
+    alreadyConfirmed.untouched.buyer_name = 'LINDEMAN TECHNOLOGIES AS';
+    alreadyConfirmed.untouched.buyer_orgnr = '938 193 045';
+
+    expect(shouldAutoAcceptRegisterBuyerSuggestion(bare, alreadyConfirmed)).toBe(true);
+    expect(shouldAutoAcceptRegisterBuyerSuggestion(bare, blankForm())).toBe(false);
+  });
+});
+
+describe('free text (note) fill', () => {
+  it('fills note, refills untouched KI note, and never overwrites a user-typed note', () => {
+    const said = proposal({ note: 'Her kommer den månedelige kostnaden for Qwen 3.8' });
+
+    const fresh = planFill(said, blankForm(), []);
+    expect(fresh.fields).toEqual({ note: 'Her kommer den månedelige kostnaden for Qwen 3.8' });
+    expect(describeFill(fresh, 1)).toBe('Fylte inn friteksten og en linje.');
+
+    const fromEarlierKi = blankForm({ note: 'Gammel KI-tekst' });
+    fromEarlierKi.untouched.note = 'Gammel KI-tekst';
+    expect(planFill(said, fromEarlierKi, []).fields).toEqual({
+      note: 'Her kommer den månedelige kostnaden for Qwen 3.8',
+    });
+
+    const userTyped = blankForm({ note: 'Min egen melding' });
+    expect(planFill(said, userTyped, []).fields).toEqual({});
+  });
+
+  it('does not treat an earlier KI-selected customer as a conflict on re-click', () => {
+    const parties = [customer(7, 'Fjord Aluminium AS', '910000039')];
+    const form: FormState = { ...blankForm(), partyId: '7', untouchedPartyId: '7' };
+    const plan = planFill({ ...FROM_EMAIL, party_id: 7, party_match: 'orgnr' }, form, parties);
+
+    expect(plan.partyId).toBeNull();
+    expect(plan.buyerKept).toBe(false);
+  });
+});
+
+describe('planLineFill', () => {
+  const kiLine: DraftedLine = {
+    description: 'månedelig ki',
+    quantity: '1',
+    unit_code: 'MON',
+    unit_price: '10',
+    tax_code: '3',
+  };
+
+  it('replaces blank rows on first click and replaces untouched KI rows across repeated clicks', () => {
+    // Click 1: form starts with one blank row.
+    let rows: ExistingFormLine[] = [
+      { description: '', quantity: '1', unit_code: 'EA', unit_price: '', tax_code: '3' },
+    ];
+    for (let click = 1; click <= 5; click += 1) {
+      const plan = planLineFill(rows, [kiLine]);
+      const next = rows.filter((_, idx) => !plan.removeIndices.includes(idx));
+      for (const added of plan.linesToAdd) {
+        next.push({ ...added, source: 'ki' });
+      }
+      rows = next;
+    }
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      description: 'månedelig ki',
+      unit_price: '10',
+      source: 'ki',
+    });
+  });
+
+  it('keeps user-typed or edited lines while replacing previous KI lines', () => {
+    const rows: ExistingFormLine[] = [
+      {
+        description: 'Oppsett',
+        quantity: '1',
+        unit_code: 'EA',
+        unit_price: '500',
+        tax_code: '3',
+      },
+      {
+        description: 'månedelig ki',
+        quantity: '1',
+        unit_code: 'MON',
+        unit_price: '10',
+        tax_code: '3',
+        source: 'ki',
+      },
+    ];
+    const updated: DraftedLine = { ...kiLine, unit_price: '25' };
+
+    const plan = planLineFill(rows, [updated]);
+    expect(plan.removeIndices).toEqual([1]);
+    expect(plan.linesToAdd).toEqual([updated]);
+    expect(plan.replacedKiLines).toBe(true);
+  });
+
+  it('does not append exact duplicates over lines loaded from a saved draft', () => {
+    // Loaded draft rows have no data-source="ki", yet re-running the same prompt must not double them.
+    const rows: ExistingFormLine[] = [
+      {
+        description: 'månedelig ki',
+        quantity: '1,00',
+        unit_code: 'MON',
+        unit_price: '10,00',
+        tax_code: '3',
+      },
+    ];
+
+    const plan = planLineFill(rows, [kiLine]);
+    expect(plan.removeIndices).toEqual([]);
+    expect(plan.linesToAdd).toEqual([]);
+  });
+
+  it('leaves existing lines untouched when a proposal carries no lines', () => {
+    const rows: ExistingFormLine[] = [
+      { ...kiLine, source: 'ki' },
+    ];
+    const plan = planLineFill(rows, []);
+    expect(plan.removeIndices).toEqual([]);
+    expect(plan.linesToAdd).toEqual([]);
+    expect(plan.replacedKiLines).toBe(false);
   });
 });

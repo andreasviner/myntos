@@ -239,7 +239,12 @@ export function loadSession(force = false): Promise<Session | null> {
 
 /** Update an in-memory user preference on the cached session after a successful save. */
 export function patchCachedSessionUser(
-  patch: Partial<Pick<User, 'hide_agent_invite_warning' | 'hide_psd2_payment_fee_confirm'>>,
+  patch: Partial<
+    Pick<
+      User,
+      'hide_agent_invite_warning' | 'hide_psd2_payment_fee_confirm' | 'mottak_direct_account'
+    >
+  >,
 ): void {
   if (lastSession !== null) {
     lastSession = {
@@ -255,10 +260,9 @@ export function applyChrome(session: Session | null): void {
   if (session === null && lastStatus === 'unreachable') {
     // Do not wipe the signed-in hint, chrome hint, or company name when the API
     // could not be reached: the httpOnly session cookie was never rejected, and
-    // flipping to `data-auth="ut"` would both look like a forced sign-out and
-    // let `siteprefs.ts` mistake an authenticated user for a signed-out visitor
-    // (SEC-31). Keep the current shell and show a calm retry notice when this
-    // browser was signed in.
+    // flipping to `data-auth="ut"` would look like a forced sign-out. Keep the
+    // current shell and show a calm retry notice when this browser was signed
+    // in.
     if (signedInHint()) {
       setAuthState('inn');
       showSessionUnreachableNotice();
@@ -273,7 +277,6 @@ export function applyChrome(session: Session | null): void {
     // or dispatching SESSION_EVENT to `bootstrapHeaderCompany`.
     if (hydrateSignedInChrome()) {
       bindSignOutButtons();
-      watchCompanyListForSandbox();
     }
   }
   setAuthState(session === null ? 'ut' : 'inn');
@@ -291,6 +294,9 @@ export function applyChrome(session: Session | null): void {
     paintCompanyLogo(null);
     for (const badge of document.querySelectorAll<HTMLElement>('[data-session-sandbox]')) {
       badge.hidden = true;
+    }
+    for (const banner of document.querySelectorAll<HTMLElement>('[data-test-company-banner]')) {
+      banner.hidden = true;
     }
   } else {
     if (session.features !== undefined) {
@@ -328,56 +334,18 @@ export function applyChrome(session: Session | null): void {
 }
 
 /**
- * Whether an organisation number belongs to Myntos Developer Sandbox
- * (synthetic `999xxxxxx` range, never a real Brønnøysund entity).
+ * Whether an organisation number belongs to the synthetic test/sandbox range
+ * (`999xxxxxx`, never a real Brønnøysund entity).
  */
 export function isSandboxOrgnr(orgnr: string | null | undefined): boolean {
   return /^999\d{6}$/.test((orgnr ?? '').replace(/\s+/g, ''));
 }
 
-function createSandboxBadge(): HTMLSpanElement {
-  const badge = document.createElement('span');
-  badge.className = 'nav-sandbox-badge';
-  badge.dataset.sandboxBadge = 'true';
-  badge.textContent = t('Sandkasse', 'Sandbox');
-  badge.title = t(
-    'Sandkasse-selskap for testing og utvikling (orgnr i 999-serien).',
-    'Sandbox company for testing and development (org. no. in the 999 series).',
-  );
-  return badge;
-}
-
-/**
- * Decorate any sandbox company rows (`999xxxxxx` orgnr) rendered inside the
- * header company switcher list so test books are visibly distinguished from
- * production books.
- */
-export function annotateSandboxCompanyRows(list: ParentNode | null): void {
-  if (list === null) return;
-  for (const row of list.querySelectorAll<HTMLElement>('.nav-selskap-rad')) {
-    const orgnrEl = row.querySelector<HTMLElement>('.nav-selskap-orgnr');
-    const nameEl = row.querySelector<HTMLElement>('.nav-selskap-navn');
-    if (orgnrEl === null || nameEl === null) continue;
-    const sandbox = isSandboxOrgnr(orgnrEl.textContent);
-    const existing = nameEl.querySelector<HTMLElement>('[data-sandbox-badge]');
-    if (sandbox && existing === null) {
-      nameEl.append(createSandboxBadge());
-    } else if (!sandbox && existing !== null) {
-      existing.remove();
-    }
-  }
-}
-
-function watchCompanyListForSandbox(): void {
-  const list = document.querySelector<HTMLElement>('[data-company-list]');
-  if (list === null || list.dataset.sandboxWatched === 'true') return;
-  list.dataset.sandboxWatched = 'true';
-  annotateSandboxCompanyRows(list);
-  if (typeof MutationObserver === 'undefined') return;
-  const observer = new MutationObserver(() => {
-    annotateSandboxCompanyRows(list);
-  });
-  observer.observe(list, { childList: true });
+/** Whether a company is a practice test company (`is_test` or synthetic `999xxxxxx`). */
+export function isTestCompany(
+  company: Pick<Company, 'is_test' | 'orgnr'> | null | undefined,
+): boolean {
+  return company?.is_test === true || isSandboxOrgnr(company?.orgnr);
 }
 
 function bindSignOutButtons(): void {
@@ -395,7 +363,6 @@ function bindSignOutButtons(): void {
 /** Wire up the shared header. Called once from the layout on every page. */
 export function bootstrapChrome(): void {
   bindSignOutButtons();
-  watchCompanyListForSandbox();
   watchForForeignSwitch();
   watchSessionUnreachable();
   void loadSession()
@@ -462,11 +429,20 @@ function clearAnalyseCache(): void {
 function clearSessionStorageKeys(): void {
   try {
     window.sessionStorage.removeItem('myntos.pending-invite');
-    window.sessionStorage.removeItem('myntos.pending-signup');
-    window.sessionStorage.removeItem('myntos.ki-handoff');
+    window.sessionStorage.removeItem('myntos.ki.handoff');
     window.sessionStorage.removeItem('myntos.etter-id-porten');
-    window.sessionStorage.removeItem('myntos.peppol.pending-ehf');
+    window.sessionStorage.removeItem('myntos.ehf-oppsett');
     window.sessionStorage.removeItem('myntos.operator-key');
+    window.sessionStorage.removeItem('myntos.bekreft-selskap');
+    window.sessionStorage.removeItem('myntos_psd2_return_ctx');
+    const psd2Keys: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const key = window.sessionStorage.key(i);
+      if (key !== null && key.startsWith('myntos.psd2-auto-fetch:')) {
+        psd2Keys.push(key);
+      }
+    }
+    for (const key of psd2Keys) window.sessionStorage.removeItem(key);
   } catch {
     // Ignore locked-down storage errors.
   }
@@ -481,11 +457,40 @@ export function clearClientSessionState(options: { keepCompanyId?: boolean } = {
   lastStatus = 'unauthenticated';
   hideSessionUnreachableNotice();
   rememberAuth('ut');
-  if (typeof document !== 'undefined') setAuthState('ut');
+  if (typeof document !== 'undefined') {
+    setAuthState('ut');
+    delete document.documentElement.dataset.books;
+  }
   if (options.keepCompanyId) forgetActiveCompanyName();
   else clearActiveCompany();
   forgetChrome();
   clearAnalyseCache();
+  try {
+    const store = storage();
+    store?.removeItem('myntos.altinn-return');
+    if (!options.keepCompanyId && store) {
+      store.removeItem('myntos.first-run-dismissed');
+      store.removeItem('myntos.import-invite-dismissed');
+      store.removeItem('myntos.ehf-nudge-skjult');
+      const scopedKeys: string[] = [];
+      for (let i = 0; i < store.length; i += 1) {
+        const key = store.key(i);
+        if (
+          key !== null &&
+          (key.startsWith('myntos.mottak.') ||
+            key.startsWith('myntos.faktura-list-state.') ||
+            key.startsWith('myntos.setup-dismissed.') ||
+            key.startsWith('myntos_hide_agent_invite_warning:') ||
+            key.startsWith('myntos_hide_psd2_fee_confirm:'))
+        ) {
+          scopedKeys.push(key);
+        }
+      }
+      for (const key of scopedKeys) store.removeItem(key);
+    }
+  } catch {
+    // Ignore locked-down storage errors.
+  }
   clearCompanyLogoCache();
   clearSessionStorageKeys();
   setClientErrorReportingEnabled(false);
@@ -599,8 +604,10 @@ const NEXT_BASE = 'https://myntos.invalid';
 export function setActiveCompany(company: Company): void {
   writeActiveCompany(company);
   setClientErrorReportingEnabled(Boolean(company.data_sharing && company.data_sharing !== 'none'));
-  const hideUnverified = company.verified || company.orgnr === null || company.is_private === true;
-  paintCompany(company.name, hideUnverified, isSandboxOrgnr(company.orgnr));
+  const isTest = isTestCompany(company);
+  const hideUnverified =
+    company.verified || company.orgnr === null || company.is_private === true || isTest;
+  paintCompany(company.name, hideUnverified, isTest);
 }
 
 /**
@@ -627,7 +634,7 @@ export function paintCompanyLogo(dataUrl: string | null, companyName = ''): void
   }
 }
 
-function paintCompany(name: string, verified: boolean, sandbox = false): void {
+function paintCompany(name: string, verified: boolean, testCompany = false): void {
   for (const node of document.querySelectorAll<HTMLElement>('[data-session-company]')) {
     node.textContent = name;
   }
@@ -637,7 +644,10 @@ function paintCompany(name: string, verified: boolean, sandbox = false): void {
     mark.hidden = verified || name === '';
   }
   for (const badge of document.querySelectorAll<HTMLElement>('[data-session-sandbox]')) {
-    badge.hidden = !sandbox || name === '';
+    badge.hidden = !testCompany || name === '';
+  }
+  for (const banner of document.querySelectorAll<HTMLElement>('[data-test-company-banner]')) {
+    banner.hidden = !testCompany || name === '';
   }
 }
 
@@ -712,6 +722,9 @@ export function rememberChrome(session: Session, companyCount: number): void {
     user: session.user.full_name || session.user.email,
     companies: companyCount,
   };
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.books = companyCount > 0 ? 'ja' : 'nei';
+  }
   try {
     storage()?.setItem(CHROME_KEY, JSON.stringify(hint));
   } catch {

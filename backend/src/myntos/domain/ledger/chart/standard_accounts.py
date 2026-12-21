@@ -8,6 +8,7 @@ from .constants import (
     ADVANCE_TAX_ACCOUNT,
     AGA_PAYABLE_ACCOUNT,
     CREDIT_CARD_ACCOUNT,
+    EXEMPT_SALES_ACCOUNT,
     SALARY_PAYABLE_ACCOUNT,
     TAX_PAYABLE_ACCOUNT,
     SeedAccount,
@@ -134,13 +135,20 @@ STANDARD_ACCOUNTS: tuple[SeedAccount, ...] = (
     ),
     SeedAccount(
         "3100",
-        "Salgsinntekt, utenfor merverdiavgiftsloven",
+        "Salgsinntekt, avgiftsfri (0 % mva)",
         AccountType.INNTEKT,
         "salgsinntekt",
         "3100",
     ),
     SeedAccount(
         "3120", "Salgsinntekt, utførsel (avgiftsfri)", AccountType.INNTEKT, "salgsinntekt", "3100"
+    ),
+    SeedAccount(
+        EXEMPT_SALES_ACCOUNT,
+        "Salgsinntekt, unntatt merverdiavgift",
+        AccountType.INNTEKT,
+        "salgsinntekt",
+        "3200",
     ),
     SeedAccount("3900", "Annen driftsinntekt", AccountType.INNTEKT, "annenDriftsinntekt", "3900"),
     SeedAccount("8050", "Renteinntekt", AccountType.INNTEKT, "finansinntekt", "8050"),

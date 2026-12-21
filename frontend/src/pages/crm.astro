@@ -674,7 +674,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     groupDealsByStage,
     isActivityOverdue,
   } from '../lib/erp';
-  import { isoDate, kroner, todayIso } from '../lib/format';
+  import { formatDecimalInput, isoDate, kroner, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -778,7 +778,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#kpi-won').textContent = kroner(summary.won_value_nok);
     el('#kpi-winrate').textContent =
       summary.win_rate_percent !== null
-        ? `Vinnrate: ${summary.win_rate_percent.replace('.', ',')} % (${summary.won_deal_count} vunnet / ${summary.lost_deal_count} tapt)`
+        ? `Vinnrate: ${formatDecimalInput(summary.win_rate_percent)} % (${summary.won_deal_count} vunnet / ${summary.lost_deal_count} tapt)`
         : 'Vinnrate: -';
     el('#kpi-overdue').textContent = String(summary.overdue_activities_count);
     el('#kpi-upcoming').textContent = `${summary.upcoming_activities_count} kommende oppgaver`;

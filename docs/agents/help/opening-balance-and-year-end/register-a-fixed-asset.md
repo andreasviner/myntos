@@ -11,7 +11,7 @@ Something bought to keep for at least three years that cost 30 000 kroner or
 more is a driftsmiddel (skatteloven § 14-40, from 2024). It is not a cost in
 the year it is bought: it goes into the anleggsregister, and part of it is
 deducted each year as depreciation. Registering it posts nothing; the payment
-is recorded on its own, normally under «Betaling» with the category «Større
+is recorded on its own, normally under «Bokfør» with the category «Større
 anskaffelse (driftsmiddel)».
 
 ## They might ask

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
 import httpx
+
+_SAFE_DETAIL_KEY_RE = re.compile(r"^[A-Za-z0-9_.\[\]-]{1,64}$")
 
 
 @dataclass(frozen=True)
@@ -17,14 +20,16 @@ class ParsedErrorPayload:
     message: str
     correlation_id: str | None
     payload: dict[str, Any] | None
+    detail_keys: tuple[str, ...] = ()
 
 
 def parse_error_payload(response: httpx.Response, *, default_message: str) -> ParsedErrorPayload:
-    """Parse Skatteetaten's JSON error body (``kode``/``melding``/``korrelasjonsid``)."""
+    """Parse Skatteetaten JSON error bodies (``kode``/``feilkode``, ``melding``/``feilmelding``)."""
     code: str | None = None
     message = default_message
     correlation_id: str | None = None
     payload: dict[str, Any] | None = None
+    detail_keys: tuple[str, ...] = ()
 
     try:
         raw: Any = response.json()
@@ -33,8 +38,13 @@ def parse_error_payload(response: httpx.Response, *, default_message: str) -> Pa
 
     if isinstance(raw, dict):
         payload = raw
-        raw_code = raw.get("kode") or raw.get("code")
-        raw_msg = raw.get("melding") or raw.get("message")
+        raw_code = raw.get("kode") or raw.get("code") or raw.get("feilkode")
+        raw_msg = (
+            raw.get("melding")
+            or raw.get("message")
+            or raw.get("beskrivelse")
+            or raw.get("feilmelding")
+        )
         raw_corr = raw.get("korrelasjonsid") or raw.get("correlationId")
         if isinstance(raw_code, str) and raw_code.strip():
             code = raw_code.strip()
@@ -42,12 +52,28 @@ def parse_error_payload(response: httpx.Response, *, default_message: str) -> Pa
             message = raw_msg.strip()
         if isinstance(raw_corr, str) and raw_corr.strip():
             correlation_id = raw_corr.strip()
+        raw_details = raw.get("detaljer")
+        if isinstance(raw_details, dict):
+            safe_keys = [
+                str(k).strip()
+                for k in raw_details
+                if isinstance(k, str) and _SAFE_DETAIL_KEY_RE.match(k.strip())
+            ]
+            detail_keys = tuple(safe_keys[:8])
+
+    if not correlation_id:
+        for hdr in ("x-correlation-id", "korrelasjonsid", "correlation-id"):
+            val = response.headers.get(hdr)
+            if isinstance(val, str) and val.strip():
+                correlation_id = val.strip()[:64]
+                break
 
     return ParsedErrorPayload(
         code=code,
         message=message,
         correlation_id=correlation_id,
         payload=payload,
+        detail_keys=detail_keys,
     )
 
 

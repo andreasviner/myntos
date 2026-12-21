@@ -13,6 +13,7 @@ from myntos.auth.maskinporten.client import MaskinportenError
 from myntos.domain.arsoppgjor.findings import Severity
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.verdipapirer import service as verdipapirer_service
 from myntos.integrations.skatteetaten import client as skattemelding_integration
 from myntos.skattemelding import (
@@ -115,6 +116,7 @@ async def validate_year(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
+    require_non_test_company(company, feature="Kontroll av skattemelding hos Skatteetaten")
     orgnr = require_company_orgnr(company, feature="Skattemelding for næringsdrivende (AS/ENK)")
     year = payload.aar
     today = _call_today()
@@ -629,6 +631,7 @@ async def poll_validation_job(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
+    require_non_test_company(company, feature="Kontroll av skattemelding hos Skatteetaten")
     er_enk = service.is_enk(company)
     job = await service.get_validation_job(db, company=company, year=year, job_id=job_id)
     if job.status == "completed" and job.filing_id is not None:

@@ -1,13 +1,13 @@
 ---
 title: Read the payment register
-description: What the register on the Betaling page in Myntos shows: the columns «Dato», «Bilag», «Beskrivelse», «Beløp», «Bilagsfil», the details behind «Vis info», greyed-out reversed payments, folded corrections with «Rettet» and «Motpostert», and how many entries it lists. Use when someone asks how to see what has been booked, what a line in the register means, or how to find a payment.
+description: What the register on the Bokfør page in Myntos shows: the columns «Dato», «Bilag», «Beskrivelse», «Beløp», «Bilagsfil», the details behind «Vis info», greyed-out reversed payments, folded corrections with «Rettet» and «Motpostert», and how many entries it lists. Use when someone asks how to see what has been booked, what a line in the register means, or how to find a payment.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
 
 # Read the payment register
 
-Below the form on the «Betaling» page is the register: every payment in and
+Below the form on the «Bokfør» page is the register: every payment in and
 out of the company's bank account and cash box, newest first. Nothing ever
 disappears from it, because a posted entry stays in the books by law. A
 corrected or reversed payment therefore leaves several entries behind, and the
@@ -28,7 +28,7 @@ role. It is the register of the company named at the top right of the screen.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`) and
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`) and
    scroll below the form. The overview's «Se hele kontantstrømmen →» leads
    here too.
 2. Each line is one payment:

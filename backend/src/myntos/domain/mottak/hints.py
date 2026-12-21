@@ -135,6 +135,12 @@ _GENERIC_NAMES = frozenset(
         "ordre",
         "bekreftelse",
         "confirmation",
+        "forwarded message",
+        "videresendt melding",
+        "original message",
+        "opprinnelig melding",
+        "epostkvittering",
+        "e-postkvittering",
     }
 )
 
@@ -281,12 +287,29 @@ _COMPANY_LINE_RE = re.compile(
 def _vendor_from_text(text: str) -> str | None:
     if not text:
         return None
-    labeled = _LABELED_VENDOR_RE.search(text[:2000])
+    # Skip Myntos's own email-to-PDF wrapper header ("Fra: <forwarding user>")
+    # when searching for a labeled seller/from line inside forwarded receipts.
+    search_text = text[:2500]
+    forwarded_marker = re.search(
+        r"(?im)^-+\s*(?:forwarded\s+message|videresendt\s+melding)\s*-+\s*$",
+        search_text,
+    )
+    if forwarded_marker is not None:
+        search_text = search_text[forwarded_marker.end() :]
+    elif search_text.lstrip().startswith("E-postkvittering"):
+        lines = search_text.splitlines()
+        search_text = "\n".join(
+            ln
+            for ln in lines
+            if not re.match(r"(?i)^\s*(?:fra|til|emne|kontroll|sendt|mottatt)\s*:", ln)
+        )
+    labeled = _LABELED_VENDOR_RE.search(search_text)
     if labeled is not None:
-        candidate = _clean_vendor_candidate(labeled.group(1))
+        raw_val = re.sub(r"\s*<[^>\n]+>\s*", " ", labeled.group(1)).strip()
+        candidate = _clean_vendor_candidate(raw_val)
         if candidate is not None:
             return candidate
-    for raw_line in text.splitlines()[:12]:
+    for raw_line in search_text.splitlines()[:12]:
         line = " ".join(raw_line.split()).strip(" -_|·:")
         if not line or ":" in line or len(line) > 80:
             continue

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, BackgroundTasks, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
 
 from myntos.api.deps import CurrentUser, DbSession, OutgoingMail
 from myntos.auth import agent_keys, idempotency, rate_limit
@@ -47,7 +47,11 @@ router = APIRouter(tags=["auth"])
 # nobody has shown is theirs.
 
 
-@router.post("/email/verify", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/email/verify",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
 async def verify_email(payload: EmailTokenRequest, db: DbSession) -> None:
     """Confirm an address with the link that was mailed to it.
 
@@ -56,12 +60,14 @@ async def verify_email(payload: EmailTokenRequest, db: DbSession) -> None:
     POST with the token in the body, for the reason the invitation lookup gives.
     """
     await email_tokens.verify_email(db, token=payload.token)
+    await db.commit()
 
 
 @router.post(
     "/email/release",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Release an unconfirmed email address from a BankID account",
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
 )
 async def release_unconfirmed_email(payload: EmailTokenRequest, db: DbSession) -> None:
     """Release an unconfirmed email address held by a BankID signup («Frigjør e-postadresse»).
@@ -89,6 +95,7 @@ async def release_unconfirmed_email(payload: EmailTokenRequest, db: DbSession) -
       been confirmed (verified BankID addresses can never be released).
     """
     await email_tokens.release_unconfirmed_bankid_email(db, token=payload.token)
+    await db.commit()
 
 
 @router.post("/email/verification", status_code=status.HTTP_202_ACCEPTED)
@@ -104,6 +111,7 @@ async def send_verification(
     if not post.configured:
         raise EmailDeliveryUnavailableError("denne installasjonen sender ikke e-post")
     link = await email_tokens.issue_verification_link(db, user, enforce_cooldown=True)
+    await db.commit()
     delivery = await post.send(_verification_message(link))
     return MailSentResponse(sent=delivery.sent)
 
@@ -181,6 +189,7 @@ async def forgot_password(
                 language=mail_lang,
             ),
         )
+        await db.commit()
         return Response(status_code=status.HTTP_202_ACCEPTED)
     mail_lang = normalize_language(link.user.preferred_language)
     if current_language() == "en":
@@ -196,10 +205,15 @@ async def forgot_password(
             language=mail_lang,
         ),
     )
+    await db.commit()
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
-@router.post("/password/reset", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/password/reset",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
 async def reset_password(payload: ResetPasswordRequest, db: DbSession) -> None:
     """Set a new password with a reset link, and sign the account out everywhere.
 
@@ -227,9 +241,14 @@ async def reset_password(payload: ResetPasswordRequest, db: DbSession) -> None:
     # made one, and a key outlives the session it was made in.
     await agent_keys.stop_keys(db, reason=AgentKeyStop.PASSWORD_RESET, user_id=user.id)
     await idempotency.purge_for_user(db, user_id=user.id)
+    await db.commit()
 
 
-@router.post("/switch-to-email/confirm", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/switch-to-email/confirm",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
 async def confirm_switch_to_email(payload: ResetPasswordRequest, db: DbSession) -> None:
     """Finish moving a BankID account to e-mail and password, with the mailed link.
 
@@ -257,9 +276,13 @@ async def confirm_switch_to_email(payload: ResetPasswordRequest, db: DbSession) 
         kind=AgentKeyKind.AGENT,
     )
     await idempotency.purge_for_user(db, user_id=user.id)
+    await db.commit()
 
 
-@router.post("/invitations/lookup")
+@router.post(
+    "/invitations/lookup",
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
 async def lookup_invitation(
     payload: AcceptInvitationRequest, db: DbSession
 ) -> InvitationLookupResponse:

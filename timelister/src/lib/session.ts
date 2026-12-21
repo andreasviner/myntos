@@ -4,7 +4,7 @@
 
 import { ANSATT_BASE_URL, ApiError, MYNTOS_BASE_URL, api, type Company, type Session } from './api';
 import { setClientErrorReportingEnabled } from './clienterrors';
-import { LANG_EVENT, syncLanguageFromSession, withLangParam } from './i18n';
+import { LANG_EVENT, syncLanguageFromSession, t, withLangParam } from './i18n';
 import {
   activeCompany,
   clearActiveCompany,
@@ -55,6 +55,36 @@ function clearPortalLogoCache(): void {
     for (const k of keys) window.sessionStorage.removeItem(k);
   } catch {
     // Ignore storage failures.
+  }
+}
+
+/**
+ * Scrub cached company selection, logo cache, error reporting toggle, and auth
+ * state when signing out of the timesheet portal.
+ */
+export function clearPortalSessionState(options: { keepPendingInvite?: boolean } = {}): void {
+  clearActiveCompany();
+  clearPortalLogoCache();
+  setClientErrorReportingEnabled(false);
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k !== null && k.startsWith('myntos_hide_agent_invite_warning:')) keys.push(k);
+    }
+    for (const k of keys) window.localStorage.removeItem(k);
+  } catch {
+    // Ignore storage failures.
+  }
+  if (!options.keepPendingInvite) {
+    try {
+      window.sessionStorage.removeItem('myntos.pending-invite');
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+  if (typeof document !== 'undefined') {
+    delete document.documentElement.dataset.auth;
   }
 }
 
@@ -274,6 +304,9 @@ export function paintChrome(ctx: PortalContext): void {
   const userEl = document.getElementById('chrome-user');
   if (userEl) userEl.textContent = ctx.session.user.full_name || ctx.session.user.email;
 
+  const isTestCo = (c: Company | null | undefined): boolean =>
+    Boolean(c && (c.is_test === true || /^999\d{6}$/.test((c.orgnr ?? '').replace(/\s+/g, ''))));
+
   const picker = document.getElementById('chrome-company-select') as HTMLSelectElement | null;
   const single = document.getElementById('chrome-company-name');
   if (picker && single) {
@@ -282,7 +315,7 @@ export function paintChrome(ctx: PortalContext): void {
       for (const c of ctx.companies) {
         const opt = document.createElement('option');
         opt.value = String(c.id);
-        opt.textContent = c.name;
+        opt.textContent = isTestCo(c) ? `${c.name} (${t('Testforetak', 'Test company')})` : c.name;
         if (ctx.company && c.id === ctx.company.id) opt.selected = true;
         picker.appendChild(opt);
       }
@@ -299,6 +332,17 @@ export function paintChrome(ctx: PortalContext): void {
       single.textContent = ctx.company.name;
       single.hidden = false;
       picker.hidden = true;
+    }
+    const existingBadge = document.getElementById('chrome-company-test');
+    if (isTestCo(ctx.company)) {
+      const badge = existingBadge ?? document.createElement('span');
+      badge.id = 'chrome-company-test';
+      badge.textContent = t('Testforetak', 'Test company');
+      badge.style.cssText =
+        'display:inline-flex;align-items:center;padding:0.08rem 0.44rem;border-radius:999px;border:1px solid #d4b06a;background:#fcf3e3;color:#7c490d;font-size:0.72rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;white-space:nowrap;';
+      if (!existingBadge) picker.insertAdjacentElement('afterend', badge);
+    } else if (existingBadge) {
+      existingBadge.remove();
     }
   }
   paintPortalCompanyLogo(ctx.company);
@@ -338,15 +382,7 @@ export function paintChrome(ctx: PortalContext): void {
       try {
         await api.logout();
       } finally {
-        clearActiveCompany();
-        clearPortalLogoCache();
-        setClientErrorReportingEnabled(false);
-        delete document.documentElement.dataset.auth;
-        try {
-          window.sessionStorage.removeItem('myntos.pending-invite');
-        } catch {
-          // Ignore storage failures.
-        }
+        clearPortalSessionState();
         window.location.replace('/logg-inn/');
       }
     };

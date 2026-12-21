@@ -32,6 +32,7 @@ from myntos.domain.faktura.pdf import (
 )
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.test_company import is_test_document_number
 from myntos.domain.tilbud.models import Quote
 
 if TYPE_CHECKING:
@@ -411,6 +412,7 @@ def _render_packing_data(
     *,
     include_prices: bool = False,
     logo: LogoImage | None = None,
+    is_test: bool = False,
 ) -> bytes:
     probe = _Page()
     start_y = _table_head(
@@ -444,6 +446,13 @@ def _render_packing_data(
     right = PAGE_WIDTH - MARGIN
     for idx, chunk in enumerate(chunks):
         page = _Page()
+        if is_test:
+            page.diagonal_watermark("TEST")
+            page.test_banner(
+                "TEST DOCUMENT - PACKING SLIP FROM A TEST COMPANY"
+                if data.language == "en"
+                else "TESTDOKUMENT - PAKKSEDDEL FRA TESTFORETAK"
+            )
         pages.append(page)
         cursor_y = _table_head(
             page,
@@ -479,12 +488,14 @@ def render_for_invoice(
     *,
     include_prices: bool = False,
     logo: LogoImage | None = None,
+    is_test: bool = False,
 ) -> bytes:
     """Render an A4 packing slip PDF for a sales invoice (omitting prices by default)."""
     return _render_packing_data(
         _data_from_invoice(document),
         include_prices=include_prices,
         logo=logo,
+        is_test=is_test or is_test_document_number(document.document_number),
     )
 
 
@@ -500,6 +511,7 @@ def render_for_quote(
         _data_from_quote(quote, company),
         include_prices=include_prices,
         logo=logo,
+        is_test=bool(getattr(company, "is_test", False)),
     )
 
 

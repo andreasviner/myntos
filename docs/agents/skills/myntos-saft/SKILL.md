@@ -20,7 +20,8 @@ Beside single-year SAF-T, this area provides three more read-only downloads:
   CSV reports, and machine-readable JSON (`regnskap-dump` v1.0). Works without
   SAF-T eligibility checks (including for private individuals without an orgnr)
   and imports directly into **Kronel** («Flytt fra Myntos») or **Myntos**
-  («Importer Myntos-dump») with attachments bound back onto their vouchers.
+  (auto-detected under «Hent regnskapet fra et annet program») with attachments
+  bound back onto their vouchers.
 - **Complete export (ZIP)**: every year's SAF-T XML together with all archived
   bilag (receipts and PDFs), issued sales invoices (PDF and frozen EHF XML),
   bank statements, statutory filings and receipts (MVA, skattemelding, RF-1086,

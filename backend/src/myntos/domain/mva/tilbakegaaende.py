@@ -40,7 +40,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.ledger import kontoplan, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
@@ -84,7 +84,6 @@ ZERO = Decimal("0.00")
 _ORE = Decimal("0.01")
 _HUNDRED = Decimal("100")
 _STD_RATE = Decimal("0.25")
-_STD_DIVISOR = Decimal("1.25")
 
 #: Voucher type for tilbakegående avgiftsoppgjør postings in journal MVAJ.
 RETROACTIVE_VOUCHER_TYPE = "mva_tilbakegaaende"
@@ -206,15 +205,6 @@ class RetroactiveState:
     suggested_melding_merknad: str | None
 
 
-def _is_candidate_account(account: Account) -> bool:
-    num = account.account_number
-    if num in _AUTO_EXCLUDED_ACCOUNTS or num in _BLOCKED_CONTRA_ACCOUNTS:
-        return False
-    if account.account_type not in {AccountType.KOSTNAD, AccountType.EIENDEL}:
-        return False
-    return num.startswith(_CANDIDATE_ACCOUNT_PREFIXES)
-
-
 def _format_kr_nb(amount: Decimal) -> str:
     whole = int(amount.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     return f"{whole:,}".replace(",", " ") + " kr"
@@ -254,7 +244,7 @@ async def list_retroactive_state(
     register_unit: Mapping[str, object] | None = None,
 ) -> RetroactiveState:
     """Scan eligible pre-registration purchases (3-year § 8-6 window) and list posted claims."""
-    today = as_of or utc_now().date()
+    today = as_of or oslo_today()
     reg_from = effective_registered_from(company, register_unit)
     if company.vat_registered and reg_from is not None:
         window_end = reg_from

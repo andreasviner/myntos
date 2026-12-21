@@ -15,6 +15,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.aksjonaer.codes import mask_national_id
 from myntos.aksjonaer.compute import ComputedYear
+from myntos.core.clock import oslo_today
 from myntos.core.formatting import format_kroner
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import (
@@ -136,7 +137,7 @@ def render_aksjeeierbok_pdf(
     generated_on: date | None = None,
 ) -> bytes:
     """Render a statutory A4 Aksjeeierbok PDF for ``computed.year`` (zero raw FNR)."""
-    today = generated_on or date.today()
+    today = generated_on or oslo_today()
     orgnr_part = f"  |  Org.nr. {_fmt_orgnr(company.orgnr)}" if company.orgnr else ""
     subtitle = f"{company.name}{orgnr_part}  |  Inntektsår {computed.year}"
     doc = _PdfBuilder("AKSJEEIERBOK (aksjeloven § 4-5)", subtitle)

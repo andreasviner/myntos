@@ -1,6 +1,6 @@
 ---
 title: Answer the questions about a receipt
-description: How a person answers the questions Myntos asks after reading a bilag on the Betaling page, one at a time with «Neste», with the answer buttons or by writing the answer under the question, and what happens to the answers. Use when someone asks how to answer Myntos's AI, what «Spørsmål 1 av 2» or «Spurt av KI» means, or why the form changed after they answered.
+description: How a person answers the questions Myntos asks after reading a bilag on the Bokfør page, one at a time with «Neste», with the answer buttons or by writing the answer under the question, and what happens to the answers. Use when someone asks how to answer Myntos's AI, what «Spørsmål 1 av 2» or «Spurt av KI» means, or why the form changed after they answered.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---

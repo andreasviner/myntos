@@ -1,6 +1,6 @@
 ---
 title: Book a settlement from the dairy or slaughterhouse
-description: How a farmer registers a settlement (melkeoppgjør from Tine, slakteoppgjør from Nortura, kornoppgjør, tømmeroppgjør) on the Betaling page in Myntos, one line per post - the sale, omsetningsavgift, andelsinnskudd, kraftfôr set off - so the sale, the VAT and the deductions each land right. Use when someone asks how to book a settlement, an oppgjør or an avregning from a cooperative.
+description: How a farmer registers a settlement (melkeoppgjør from Tine, slakteoppgjør from Nortura, kornoppgjør, tømmeroppgjør) on the Bokfør page in Myntos, one line per post - the sale, omsetningsavgift, andelsinnskudd, kraftfôr set off - so the sale, the VAT and the deductions each land right. Use when someone asks how to book a settlement, an oppgjør or an avregning from a cooperative.
 pages: /kontantstrom/
 skill: myntos-landbruk
 ---
@@ -31,7 +31,7 @@ VAT printed on the settlement.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`).
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
 2. Upload the settlement. Myntos reads it as money in («Penger inn») and says
    «Dette ser ut som et oppgjør kjøperen har skrevet ut for deg. Det er
    salgsdokumentet ditt, ikke en regning.»

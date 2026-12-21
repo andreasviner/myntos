@@ -96,6 +96,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     fmtDays,
     isoDate,
   } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { requirePortalContext } from '../lib/session';
 
   let company: Company | null = null;
@@ -151,12 +152,18 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
     body.querySelectorAll<HTMLButtonElement>('[data-cancel]').forEach((btn) => {
       btn.onclick = async () => {
+        if (btn.disabled) return;
+        const idle = btn.textContent ?? '';
+        btn.disabled = true;
+        btn.textContent = t('Trekker tilbake …', 'Cancelling …');
         try {
           await api.cancelAbsence(cid, Number(btn.dataset.cancel));
           showBanner('Søknaden ble trukket tilbake.');
           await refresh();
         } catch (err) {
           showBanner(err instanceof Error ? err.message : 'Kunne ikke trekke tilbake.', 'err');
+          btn.disabled = false;
+          btn.textContent = idle;
         }
       };
     });

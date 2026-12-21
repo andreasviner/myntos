@@ -28,6 +28,7 @@ from typing import Any
 import httpx
 
 from myntos.core.config import get_settings
+from myntos.domain.ledger.country import resolve_country_code
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +156,8 @@ class RegisteredUnit:
     # often than people expect.
     municipality: str | None = None
     municipality_number: str | None = None
+    # Two-letter ISO 3166-1 alpha-2 country code (from ``landkode``, with a
+    # display-name fallback from ``land`` when ``landkode`` is absent).
     country: str | None = None
     # The postal address, when it differs from the one above (typically a PO
     # box). Kept apart rather than merged: an invoice must carry the business
@@ -236,6 +239,8 @@ class _Address:
     city: str | None = None
     municipality: str | None = None
     municipality_number: str | None = None
+    # Two-letter ISO 3166-1 alpha-2 country code (from ``landkode``, with a
+    # display-name fallback from ``land`` when ``landkode`` is absent).
     country: str | None = None
 
 
@@ -243,13 +248,24 @@ def _address_block(value: Any) -> _Address:
     if not isinstance(value, dict):
         return _Address()
     lines = [line for line in (value.get("adresse") or []) if isinstance(line, str) and line]
+    raw_code = value.get("landkode") if isinstance(value.get("landkode"), str) else None
+    raw_name = value.get("land") if isinstance(value.get("land"), str) else None
+    country = resolve_country_code(raw_code, name=raw_name)
+    if country is None and ((raw_code and raw_code.strip()) or (raw_name and raw_name.strip())):
+        # Static zero-PII template (docs/operator.md): warn in the journal if
+        # Enhetsregisteret ever introduces an unmapped country format.
+        logger.warning("Enhetsregisteret returned an unrecognised address country value")
     return _Address(
         line=", ".join(lines) or None,
         postal_code=value.get("postnummer"),
         city=value.get("poststed"),
         municipality=value.get("kommune"),
         municipality_number=value.get("kommunenummer"),
-        country=value.get("land"),
+        # Enhetsregisteret returns both ``landkode`` ("NO") and ``land`` ("Norge").
+        # Parties, invoices, and SAF-T all require ISO 3166-1 alpha-2 codes, so
+        # resolve ``landkode`` first instead of leaking a display name like "Norge"
+        # into party/invoice forms.
+        country=country,
     )
 
 

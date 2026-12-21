@@ -35,6 +35,7 @@ from myntos.domain.altinn.errors import SystemUserNotApprovedError
 from myntos.domain.arsoppgjor.findings import Severity
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import aksjonaer as ske_aksjonaer
 
@@ -94,6 +95,7 @@ async def send_aksjonaer(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
+    require_non_test_company(company, feature="Innsending av aksjonærregisteroppgaven (RF-1086)")
     if not body.bekreftet:
         raise AksjonaerConfirmationRequiredError(
             "Bekreft at opplysningene i aksjonærregisteroppgaven er kontrollert før innsending."

@@ -7,6 +7,7 @@
 
 import { normaliseAmount } from './amount';
 import type { PayrollRunPaymentItemStatus, PayrollRunPaymentStatus } from './api';
+import { formatDecimalDisplay, formatDecimalInput } from './format';
 
 export const BANK_KID_WARNING =
   'Viktig ved betaling til Skatteetaten (7694 05 24802): Merk aldri bankoverføringen med ' +
@@ -80,15 +81,15 @@ export function formatSkattekort(card: {
   const yr = card.skattekort_year ? ` (${card.skattekort_year})` : '';
   switch (card.skattekort_type) {
     case 'tabellkort': {
-      const pct = card.skattekort_prosent ? ` / ${card.skattekort_prosent} %` : '';
+      const pct = card.skattekort_prosent ? ` / ${formatDecimalInput(card.skattekort_prosent)} %` : '';
       return `Tabell ${card.skattekort_tabell ?? '8000'}${pct}${yr}`;
     }
     case 'prosentkort':
-      return `Prosentkort ${card.skattekort_prosent ?? '0'} %${yr}`;
+      return `Prosentkort ${formatDecimalInput(card.skattekort_prosent ?? '0')} %${yr}`;
     case 'frikort':
-      return `Frikort (${card.skattekort_frikort_belop ?? '0'} kr)${yr}`;
+      return `Frikort (${formatDecimalDisplay(card.skattekort_frikort_belop ?? '0')} kr)${yr}`;
     case 'kildeskatt':
-      return `Kildeskatt ${card.skattekort_prosent ?? '25'} %${yr}`;
+      return `Kildeskatt ${formatDecimalInput(card.skattekort_prosent ?? '25')} %${yr}`;
     case 'mangler':
     default:
       return 'Mangler skattekort (50 % trekk)';

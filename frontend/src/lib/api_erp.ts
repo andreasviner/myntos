@@ -285,9 +285,6 @@ export const updateWarehouse = (
 export const deleteWarehouse = (companyId: number, warehouseId: number): Promise<void> =>
   request<void>(`/api/v1/companies/${companyId}/lager/lagre/${warehouseId}`, { method: 'DELETE' });
 
-export const listStockSettings = (companyId: number): Promise<StockItemSettings[]> =>
-  request<StockItemSettings[]>(`/api/v1/companies/${companyId}/lager/innstillinger`);
-
 export const upsertStockSettings = (
   companyId: number,
   productId: number,
@@ -298,18 +295,6 @@ export const upsertStockSettings = (
     'PUT',
     payload,
   );
-
-export const listStockMovements = (
-  companyId: number,
-  params?: { warehouse_id?: number; product_id?: number; movement_kind?: MovementKind },
-): Promise<StockMovement[]> => {
-  const qs = new URLSearchParams();
-  if (params?.warehouse_id !== undefined) qs.set('warehouse_id', String(params.warehouse_id));
-  if (params?.product_id !== undefined) qs.set('product_id', String(params.product_id));
-  if (params?.movement_kind !== undefined) qs.set('movement_kind', params.movement_kind);
-  const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  return request<StockMovement[]>(`/api/v1/companies/${companyId}/lager/bevegelser${suffix}`);
-};
 
 export const createStockMovement = (
   companyId: number,

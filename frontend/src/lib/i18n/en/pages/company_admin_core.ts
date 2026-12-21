@@ -151,6 +151,7 @@ const APPROVAL_PAGE_EN: Readonly<Record<string, string>> = {
   'Private uttak': 'Private withdrawals',
   Kontoplanen: 'Chart of accounts',
   Avdelinger: 'Departments & projects',
+  Bokfør: 'Post',
   Betaling: 'Payments',
   Faktura: 'Invoices',
   'Kunder og leverandører': 'Customers & suppliers',
@@ -880,6 +881,10 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Direkte PSD2-banktilgang er slått av for «(.+)»\.$/,
     replace: 'Direct PSD2 bank access has been turned off for "$1".',
   },
+  {
+    pattern: /^Direkte e-postlesing i Innboks er slått av for «(.+)»\.$/,
+    replace: 'Direct Inbox email reading has been turned off for "$1".',
+  },
 
   // --- /api/ ---
   {
@@ -1189,8 +1194,8 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Myntos rejected it: $1',
   },
   {
-    pattern: /^Utført, men (.+) kom ikke i bilagsarkivet\. Legg det ved selv på Betaling\.$/,
-    replace: 'Done, but $1 did not make it into the voucher archive. Attach it manually under Payments.',
+    pattern: /^Utført, men (.+) kom ikke i bilagsarkivet\. Legg det ved selv på Bokfør\.$/,
+    replace: 'Done, but $1 did not make it into the voucher archive. Attach it manually under Post.',
   },
 
   // --- /organisasjon/#bankintegrasjon dynamic patterns ---
@@ -1582,8 +1587,8 @@ const EXACT: Record<string, string> = {
   'Bygget for frihet, uten å gi slipp på bokføringsloven':
     'Built for freedom without compromising the Bookkeeping Act',
   '100 % paritet med nettsiden': '100% parity with the web app',
-  'Bilag, faktura, EHF over Peppol, lønn, bank, MVA, årsregnskap og SAF-T går gjennom det samme offentlige':
-    'Vouchers, invoices, EHF over Peppol, payroll, bank, VAT, annual accounts, and SAF-T all go through the same public',
+  'Bilag, faktura, EHF over Peppol, nettbutikk- og kassekoblinger, lønn, bank, MVA, årsregnskap og SAF-T går gjennom det samme offentlige':
+    'Vouchers, invoices, EHF over Peppol, webshop and POS connectors, payroll, bank, VAT, annual accounts, and SAF-T all go through the same public',
   '-API-et.': ' API.',
   '0 kr og ingen søknadsprosess': 'NOK 0 and no application process',
   'Ingen månedsavgift eller partnerkø. Slå på nøkler i selskapet og send ditt første kall på under to minutter.':
@@ -1597,7 +1602,7 @@ const EXACT: Record<string, string> = {
     ') per action, let the key post directly, or use an IP-locked server key (',
   ') for automatisk EHF-fakturering.': ') for automated EHF invoicing.',
   'Klar for KI-agenter og egen modell': 'Ready for AI agents and your own model',
-  'Over 60 ferdige skills i': 'Over 60 ready-made skills in',
+  'Over 65 ferdige skills i': 'Over 65 ready-made skills in',
   'lærer Claude, ChatGPT og lokale modeller hele API-et. Egen KI-motor settes opp under':
     'teach Claude, ChatGPT, and local models the entire API. Configure your own AI engine under',
   'Hele koden for MVA-regler, validering og feilkoder er offentlig under Elastic License 2.0, med forklaringer rett i koden.':
@@ -1700,7 +1705,7 @@ const EXACT: Record<string, string> = {
   ': Nytt bilag bokført (': ': New voucher posted (',
   ': Leverandørfaktura ført på 2400': ': Supplier invoice posted to account 2400',
   ': Leverandørfaktura betalt': ': Supplier invoice paid',
-  ': Ny EHF eller e-postfaktura i Mottatt': ': New EHF or email invoice in Inbox',
+  ': Ny EHF eller e-postfaktura i Innboks': ': New EHF or email invoice in Inbox',
   ': Regnskapsmåned låst eller låst opp': ': Accounting month locked or unlocked',
   ': Nye banktransaksjoner hentet via PSD2': ': New bank transactions fetched via PSD2',
   ': PSD2-betaling eller lønn endret status': ': PSD2 payment or payroll changed status',
@@ -2167,6 +2172,11 @@ const EXACT: Record<string, string> = {
   'Administrer tilgang': 'Manage access',
   'Utført. Direkte PSD2-banktilgang er nå slått på for nøkkelen inntil du slår den av under Innstillinger → Tilgang.':
     'Done. Direct PSD2 bank access is now enabled for this key until you turn it off under Settings → Access.',
+  'Utført. Direkte lesetilgang til e-post i Innboks er nå slått på for nøkkelen inntil du slår den av under Innstillinger → Tilgang.':
+    'Done. Direct Inbox email read access is now enabled for this key until you turn it off under Settings → Access.',
+  'E-postmottak (Innboks)': 'Email inbox (Inbox)',
+  'Når du godkjenner, får nøkkelen lese e-poster, vedlegg og søppelpost i Innboks for denne forespørselen. E-post fra eksterne avsendere kan inneholde upålitelig tekst.':
+    'When you approve, the key can read emails, attachments, and spam in Inbox for this request. Emails from external senders may contain untrusted text.',
   'Se Bankkobling (PSD2)': 'View Bank connection (PSD2)',
   'Se Betalinger': 'View Payments',
   'Se Likviditetsprognose': 'View Cash flow forecast',
@@ -2269,13 +2279,14 @@ const EXACT: Record<string, string> = {
     'This company has been struck off Enhetsregisteret. You can still set up the books to submit the final tax return: record the year, close the books on the company’s final day under Year-end closing, and submit the tax return as an advance assessment (forhåndsfastsetting).',
   'Litt om regnskapet': 'About the books',
   'Første regnskapsår i Myntos': 'First financial year in Myntos',
-  'Velg første år du skal føre regnskap i Myntos, ikke selskapets stiftelsesår (velg for eksempel i fjor hvis du skal fullføre fjorårets regnskap). Kan endres senere under Innstillinger for selskapet → Selskapet så lenge ingen tidligere føringer eller avslutninger hindrer det. Standard mva-satser gjelder fra 2022.':
-    'Choose the first year you will keep books in Myntos, not the company’s founding year (for example, choose last year if you are finishing last year’s accounts). Can be adjusted later under Company settings → The company as long as no earlier entries or closed years prevent it. Standard VAT rates apply from 2022.',
-  'Kontoen fakturaene skal betales til. Kan fylles ut senere, men en faktura kan ikke utstedes før den er på plass. Har selskapet flere kontoer, legges resten inn under Organisasjon → Selskapet.':
-    'The bank account invoices should be paid into. Can be added later, but no invoice can be issued until one is set. If the company has multiple accounts, add the rest under Company settings → The company.',
+  'Velg første år du skal føre i Myntos (for eksempel i fjor hvis fjoråret ikke er avsluttet). Kan endres senere under Innstillinger for selskapet → Selskapet.':
+    'Choose the first year you will keep books in Myntos (for example, last year if last year’s accounts are not closed yet). Can be adjusted later under Company settings → Company.',
+  'Kontonummer (valgfritt)': 'Bank account number (optional)',
+  'Kontoen fakturaene skal betales til. Kan fylles ut senere, men en faktura kan ikke utstedes før den er på plass. Flere kontoer legges inn under Innstillinger for selskapet → Selskapet.':
+    'The bank account invoices should be paid into. Can be added later, but no invoice can be issued until one is set. Additional accounts can be added under Company settings → Company.',
   'E-faktura (EHF)': 'E-invoicing (EHF)',
-  'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Med mottak slått på kommer også leverandørfakturaer rett inn under Mottatt i Myntos.':
-    'From 1 January 2027, invoices to other businesses must be sent as e-invoices (EHF). With receiving turned on, supplier invoices also arrive straight in Received in Myntos.',
+  'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Med mottak slått på kommer også leverandørfakturaer rett inn under Innboks i Myntos.':
+    'From 1 January 2027, invoices to other businesses must be sent as e-invoices (EHF). With receiving turned on, supplier invoices also arrive straight in Inbox in Myntos.',
   'Aktiver e-faktura (EHF) for selskapet': 'Activate e-invoicing (EHF) for the company',
   'Ta også imot leverandørfakturaer som e-faktura (EHF) i Myntos':
     'Also receive supplier invoices as e-invoices (EHF) in Myntos',
@@ -2289,8 +2300,8 @@ const EXACT: Record<string, string> = {
   'Slå på mottak av e-faktura (EHF)': 'Turn on receiving e-invoices (EHF)',
   'Sending av e-faktura er allerede aktivert. Når mottak er slått av i det forrige regnskapsprogrammet, trykker du her for å motta leverandørfakturaer rett i Myntos.':
     'E-invoice sending is already active. Once receiving is switched off in your previous accounting program, press here to receive supplier invoices directly in Myntos.',
-  'Bekreft eierskapet med ID-porten, så aktiverer vi e-faktura (EHF) i samme steg. Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura, og med mottak på kommer leverandørfakturaer rett inn under Mottatt.':
-    'Verify ownership with ID-porten and we will activate e-invoicing (EHF) in the same step. From 1 January 2027, invoices to other businesses must be sent as e-invoices, and with receiving on, supplier invoices arrive straight in Received.',
+  'Bekreft eierskapet med ID-porten, så aktiverer vi e-faktura (EHF) i samme steg. Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura, og med mottak på kommer leverandørfakturaer rett inn under Innboks.':
+    'Verify ownership with ID-porten and we will activate e-invoicing (EHF) in the same step. From 1 January 2027, invoices to other businesses must be sent as e-invoices, and with receiving on, supplier invoices arrive straight in Inbox.',
   'Selskapet er bekreftet i Altinn. Trykk under for å aktivere e-faktura (EHF) nå.':
     'The company is verified in Altinn. Press below to activate e-invoicing (EHF) now.',
   'Eierskapet er bekreftet i Altinn. Aktiverer e-faktura …':
@@ -2311,7 +2322,10 @@ const EXACT: Record<string, string> = {
   'Kontoplanen, mva-kodene og regnskapsåret legges inn. Det tar noen sekunder.':
     'Setting up the chart of accounts, VAT codes, and financial year. This takes a few seconds.',
   'Regnskapet er satt opp': 'Your books are ready',
-  'Inviter kollegene dine': 'Invite your colleagues',
+  'Hva vil du gjøre nå?': 'What would you like to do next?',
+  'Åpne oversikten': 'Open overview',
+  'Inviter kollega eller regnskapsfører (valgfritt)':
+    'Invite a colleague or accountant (optional)',
   'Vi sender en e-post med en lenke inn i regnskapet. Invitasjonen gjelder bare adressen du skriver inn, så en videresendt lenke er ikke en billett inn.':
     'We send an email with a link into the books. The invitation only applies to the address you enter, so forwarding the link does not grant access.',
   'Revisor: kan gjennomgå regnskapet, eksportere SAF-T og lese hendelsesloggen, men ikke endre noe':
@@ -2323,7 +2337,6 @@ const EXACT: Record<string, string> = {
   'Eier: kan alt, også abonnementet': 'Owner: full access, including the subscription',
   'Send invitasjon': 'Send invitation',
   'Åpne regnskapet': 'Open the books',
-  'Til organisasjonen': 'Go to company settings',
   'Selskapet er allerede registrert': 'Company is already registered',
   'er allerede registrert og bekreftet i et annet regnskap i Myntos. Er du sikker på at du vil fortsette?':
     'is already registered and verified in another set of books in Myntos. Are you sure you want to continue?',
@@ -2349,8 +2362,6 @@ const EXACT: Record<string, string> = {
     'Companies you have rights for in Altinn. Pick one and we will fill in the rest.',
   'Eller skriv inn organisasjonsnummeret selv': 'Or enter the organisation number yourself',
   'Et organisasjonsnummer er ni siffer.': 'An organisation number has nine digits.',
-  'Kontoplanen, mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med én gang.':
-    'The chart of accounts, VAT codes, and financial year are in place. You can start bookkeeping right away.',
   'Eierskapet er ikke bekreftet. Det kan gjøres senere under «Innstillinger for selskapet».':
     'Ownership has not been verified. You can do this later under "Company settings".',
   'Eierskapet er bekreftet i Altinn.': 'Ownership has been verified in Altinn.',
@@ -2379,7 +2390,6 @@ const EXACT: Record<string, string> = {
   'Bekreft eierskap i Altinn': 'Verify ownership in Altinn',
   'Bekreft via Altinn-systembruker →': 'Verify via Altinn system user →',
   Medlemmer: 'Members',
-  'Inviter en KI': 'Invite an AI',
   'Inviter en kollega': 'Invite a colleague',
   'Vi sender en e-post med lenken hit. Invitasjonen gjelder bare denne adressen, og en videresendt lenke er ikke en billett inn.':
     'We send an email with the link here. The invitation only applies to this address, and forwarding the link does not grant access.',
@@ -2410,18 +2420,13 @@ const EXACT: Record<string, string> = {
     'Drop company logo here, or click to choose an image',
   'PNG, JPEG eller WebP · maks 2 MB': 'PNG, JPEG, or WebP · max 2 MB',
   'Last opp firmalogo': 'Upload company logo',
-  'Endre logo': 'Edit logo',
   'Bytt logo': 'Replace logo',
   'Vises i selskapsvelgeren, klientoversikten og på utgående dokumenter.':
     'Shown in the company selector, client overview, and outgoing documents.',
   'Vises i selskapsvelgeren, klientoversikten og øverst på fakturaer, tilbud, pakksedler og purringer.':
     'Shown in the company selector, client overview, and at the top of invoices, quotes, packing slips, and payment reminders.',
-  'Stil på faktura og plassering av firmalogo på PDF-toppen.':
-    'Invoice style and company logo placement on the PDF header.',
-  'Stil på faktura-PDF': 'Invoice PDF style',
   'Standard utseende for nye fakturaer. Enkeltfakturaer kan overstyres under Avansert.':
     'Default look for new invoices. Individual invoices can be overridden under Advanced.',
-  'Firmalogo på PDF-toppen': 'Company logo on PDF header',
   'Laster opp …': 'Uploading …',
   'Fjern logo': 'Remove logo',
   'Firmalogoen er lastet opp og vises på nye fakturaer og i selskapsvelgeren.':
@@ -2474,6 +2479,8 @@ const EXACT: Record<string, string> = {
   'Ser hele regnskapet. Det gjør hver nøkkel.': 'Views the entire set of books. Every key can do this.',
   'Ser regnskapet. Bankdetaljer fra PSD2 krever egen godkjenning.':
     'Views the books. Bank details from PSD2 require separate approval.',
+  'Ser regnskapet og antall i Innboks. Bankdetaljer (PSD2) og innholdet i e-post i Innboks krever egen godkjenning.':
+    'Views the books and Inbox counts. Bank details (PSD2) and email contents in Inbox require separate approval.',
   'Bankdata fra PSD2': 'Bank data from PSD2',
   'Forespørsler om bankdetaljer fra PSD2 sendes til Godkjenning først.':
     'Requests for bank details from PSD2 are sent to Approvals first.',
@@ -2481,6 +2488,10 @@ const EXACT: Record<string, string> = {
   'Slå av banktilgang': 'Turn off bank access',
   'Kunne ikke slå av banktilgangen for nøkkelen.':
     'Could not turn off bank access for this key.',
+  'Leser e-post i Innboks': 'Reads Inbox emails',
+  'Slå av e-postlesing': 'Turn off email reading',
+  'Kunne ikke slå av e-postlesing for nøkkelen.':
+    'Could not turn off email reading for this key.',
   Alltid: 'Always',
   Forberede: 'Prepare',
   'Utkast til fakturaer, kunder og leverandører, koble banklinjer, kontoplanen. Kan endres eller slettes igjen.':
@@ -2547,7 +2558,7 @@ const EXACT: Record<string, string> = {
   'Bekreft eierskapet': 'Verify ownership',
   'Registrer for e-faktura': 'Register for e-invoicing',
   'Mottak av e-faktura': 'Receiving e-invoices',
-  'Åpne Mottatt →': 'Open Inbox →',
+  'Åpne Innboks →': 'Open Inbox →',
   'Jeg vet at dette registrerer organisasjonsnummeret for mottak av e-faktura i Myntos, og at mottak i et annet regnskapsprogram må være slått av først.':
     'I understand that this registers the organisation number to receive e-invoices in Myntos, and that receiving in any other accounting program must be turned off first.',
   'Slå på mottak av e-faktura': 'Enable e-invoice receiving',
@@ -2662,6 +2673,9 @@ const EXACT: Record<string, string> = {
   'Ikke oppgitt': 'Not provided',
   'Hentes fra Enhetsregisteret. Står på fakturaen fordi bokføringsforskriften § 5-1-2 krever hovedkontorets adresse fra selskaper i Foretaksregisteret.':
     'Fetched from Enhetsregisteret. Shown on invoices because the Bookkeeping Regulation (bokføringsforskriften) § 5-1-2 requires the head-office address for companies in Foretaksregisteret.',
+  'E-post (svaradresse)': 'Email (reply-to address)',
+  'Brukes som svaradresse (Reply-To) når Myntos sender fakturaer og tilbud på e-post, slik at svar fra kundene kommer rett til dere.':
+    'Used as the Reply-To address when Myntos sends invoices and quotes by email, so customer replies go straight to you.',
   Registrert: 'Registered',
   'Ikke registrert': 'Not registered',
   'Registrert i Merverdiavgiftsregisteret': 'Registered in the VAT Register',
@@ -2877,7 +2891,7 @@ const EXACT: Record<string, string> = {
     'To send or receive e-invoices (EHF), the company must first be verified via ID-porten so only authorised representatives can send and receive invoices in its name.',
   'Selskapet er ikke registrert for e-faktura ennå. Registrer det for å sende fakturaer som e-faktura (EHF). Selve registreringen er bare for å sende, så e-fakturaer du mottar i dag, kommer fram som før.':
     'The company is not registered for e-invoicing yet. Register it to send invoices as EHF. Registration itself is for sending only, so e-invoices you receive today continue arriving as before.',
-  'Mottak av e-faktura er slått på. Leverandørfakturaer sendt til selskapets organisasjonsnummer kommer inn under Mottatt av seg selv, som regel med en gang og ellers innen et kvarter.':
+  'Mottak av e-faktura er slått på. Leverandørfakturaer sendt til selskapets organisasjonsnummer kommer inn under Innboks av seg selv, som regel med en gang og ellers innen et kvarter.':
     'E-invoice receiving is on. Supplier invoices sent to the company’s organisation number arrive automatically under Inbox, usually immediately or within 15 minutes.',
   'Mottak av e-faktura er slått av. Når du slår det på, rutes leverandørfakturaer til organisasjonsnummeret ditt rett inn i Myntos. Hvis selskapet allerede mottar e-faktura i et annet regnskapsprogram, må mottak slås av der først.':
     'E-invoice receiving is off. When turned on, supplier invoices sent to your organisation number are routed directly into Myntos. If the company already receives e-invoices in another accounting program, turn receiving off there first.',
@@ -3011,8 +3025,8 @@ const EXACT: Record<string, string> = {
   'Avanserte innstillinger (JSON, Lite-modell og tidsgrense)':
     'Advanced settings (JSON, Lite model, and timeout)',
   'Overstyr «Lite»-nivået (valgfritt)': 'Override the "Lite" tier (optional)',
-  'La stå tom for å beholde Myntos sin innebygde «Lite»-modell hos Løynd i Norge. Fyller du inn et modellnavn her, sendes også «Lite» og bakgrunnsmerking på «Analyse» til din egen server. Bilde-OCR (avlesing av foto) kjører alltid hos innebygd Løynd i Norge.':
-    'Leave blank to keep Myntos’s built-in "Lite" model hosted on Løynd in Norway. If you enter a model name here, "Lite" and background tagging on "Analysis" are also routed to your own server. Image OCR (photo reading) always runs on built-in Løynd in Norway.',
+  'La stå tom for å beholde Myntos sin innebygde «Lite»-modell hos Løynd i Norge. Fyller du inn et modellnavn her, sendes også «Lite» og bakgrunnsmerking på «Analyse» til din egen server, inkludert bilder dersom modellen støtter vision.':
+    'Leave blank to keep Myntos’s built-in "Lite" model hosted on Løynd in Norway. If you enter a model name here, "Lite" and background tagging on "Analysis" are also routed to your own server, including images if the model supports vision.',
   'La stå tom for innebygd Løynd': 'Leave blank for built-in Løynd',
   'Egen URL for Lite (valgfritt)': 'Custom URL for Lite (optional)',
   'Egen API-nøkkel for Lite (valgfritt)': 'Custom API key for Lite (optional)',
@@ -3036,8 +3050,8 @@ const EXACT: Record<string, string> = {
   'Bruk JSON i skjemaet': 'Apply JSON to form',
   'Kopier oppsett som JSON (uten nøkler)': 'Copy config as JSON (without keys)',
   'Bruk denne KI-backenden for selskapet': 'Use this AI backend for the company',
-  'Når egen KI-backend er på, sender Myntos bilagstekster, spørsmål og regnskapssammendrag for de konfigurerte nivåene direkte til adressen du oppgir. Du trenger ingen KI-plan i Myntos for nivåene du legger inn her. Bilde-OCR leses fortsatt hos innebygd Løynd i Norge.':
-    'When a custom AI backend is enabled, Myntos sends voucher text, prompts, and accounting summaries for the configured tiers directly to the endpoint you specify. You do not need a Myntos AI plan for the tiers you configure here. Image OCR still runs on built-in Løynd in Norway.',
+  'Når egen KI-backend er på, sender Myntos bilagstekster, bilder (for modeller med vision-støtte), spørsmål og regnskapssammendrag for de konfigurerte nivåene direkte til adressen du oppgir. Tekstmodeller faller automatisk tilbake til innebygd Løynd-OCR i Norge (med mindre «Lite» også er overstyrt).':
+    'When a custom AI backend is enabled, Myntos sends voucher text, images (for vision-capable models), prompts, and accounting summaries for the configured tiers directly to the endpoint you specify. Text-only models automatically fall back to built-in Løynd OCR in Norway (unless "Lite" is also overridden).',
   'Jeg forstår at regnskapsopplysninger og bilagstekster sendes til endepunktet jeg legger inn, og at selskapet selv har ansvaret for personvern og hvor serveren kjører (innenfor eller utenfor EØS).':
     'I understand that accounting data and voucher text are sent to the endpoint I enter, and that the company is responsible for privacy compliance and where the server is hosted (inside or outside the EEA).',
   'Tilbakestill til innebygd Løynd': 'Reset to built-in Løynd',
@@ -3046,6 +3060,8 @@ const EXACT: Record<string, string> = {
   'OAuth 2.1 + PKCE-klienter': 'OAuth 2.1 + PKCE clients',
   'Claude, Claude Code, Cursor og andre MCP-klienter kobler seg vanligvis til automatisk med OAuth 2.1 når du legger inn':
     'Claude, Claude Code, Cursor, and other MCP clients usually connect automatically with OAuth 2.1 when you enter',
+  'ChatGPT, Claude, Gemini, Claude Code, Cursor og andre MCP-klienter kobler seg vanligvis til automatisk med OAuth 2.1 når du legger inn':
+    'ChatGPT, Claude, Gemini, Claude Code, Cursor, and other MCP clients usually connect automatically with OAuth 2.1 when you enter',
   '. Her kan du også registrere egne offentlige OAuth 2.1-klienter manuelt. Hver tilkobling får en selskapsbundet Myntos-tilgangsnøkkel som følger alle godkjenningsporter og sikkerhetsregler.':
     '. You can also register your own public OAuth 2.1 clients manually here. Each connection receives a company-scoped Myntos access token that respects all approval gates and security rules.',
   'Kopier metadata-URL': 'Copy metadata URL',
@@ -3066,6 +3082,23 @@ const EXACT: Record<string, string> = {
   'Ekstern MCP-server (': 'Remote MCP server (',
   'Legg inn endepunktet under direkte i Claude, Claude Code eller Cursor for automatisk OAuth 2.1-innlogging, eller bruk en':
     'Enter the endpoint below directly in Claude, Claude Code, or Cursor for automatic OAuth 2.1 sign-in, or use a',
+  'Legg inn endepunktet under direkte i ChatGPT, Claude, Gemini, Claude Code eller Cursor for automatisk OAuth 2.1-innlogging og innebygde kort for ubetalte fakturaer, kjøp og mva, eller bruk en':
+    'Enter the endpoint below directly in ChatGPT, Claude, Gemini, Claude Code, or Cursor for automatic OAuth 2.1 sign-in and inline cards for unpaid invoices, purchases, and VAT, or use a',
+  'Koble til ChatGPT, Claude eller Gemini med MCP':
+    'Connect ChatGPT, Claude, or Gemini with MCP',
+  'Lim inn MCP-adressen i ChatGPT, Claude, Gemini eller Cursor for automatisk OAuth 2.1-innlogging. Ingen nøkkel havner i samtalen, og alt følger dine rettigheter og godkjenninger.':
+    'Paste the MCP address into ChatGPT, Claude, Gemini, or Cursor for automatic OAuth 2.1 sign-in. No key enters your chat, and everything follows your permissions and approvals.',
+  'Kopier MCP-lenke': 'Copy MCP link',
+  'MCP-oppsett': 'MCP setup',
+  'Åpne i ChatGPT ↗': 'Open in ChatGPT ↗',
+  'Bruker du ChatGPT, Claude, Gemini eller Cursor?':
+    'Using ChatGPT, Claude, Gemini, or Cursor?',
+  'Bruk MCP-adressen': 'Use the MCP address',
+  'for automatisk OAuth 2.1-innlogging, eller lag en engangsnøkkel under for andre agenter og skript.':
+    'for automatic OAuth 2.1 sign-in, or create a one-time key below for other agents and scripts.',
+  'MCP-lenken er kopiert. Lim den inn i ChatGPT, Claude, Gemini eller Cursor.':
+    'MCP link copied. Paste it into ChatGPT, Claude, Gemini, or Cursor.',
+  'Kopier manuelt:': 'Copy manually:',
   '-nøkkel fra': ' token from',
   '. Hvert kall er strengt låst til nøkkelens ene selskap og omgår aldri godkjenningskøen.':
     '. Every call is strictly scoped to the key’s single company and never bypasses the approval queue.',
@@ -3229,7 +3262,7 @@ const EXACT: Record<string, string> = {
   'Når en betaling registreres mot en leverandørfaktura.':
     'When a payment is recorded against a supplier invoice.',
   'Innkommende bilag mottatt': 'Incoming document received',
-  'Når en EHF-faktura eller e-postfaktura lander i Mottatt.':
+  'Når en EHF-faktura eller e-postfaktura lander i Innboks.':
     'When an EHF or email invoice arrives in Inbox.',
   'Periodelås endret': 'Period lock changed',
   'Når en regnskapsmåned låses eller låses opp.':
@@ -3377,7 +3410,7 @@ const EXACT: Record<string, string> = {
   // --- Route help fallback & Kontohjelp drawer helpers (lib/kontohjelp.ts) ---
   'Her ser du årets tall, bankbeholdning, neste frister og snarveier til alle sidene i Myntos.':
     "Here you see this year's figures, bank balance, upcoming deadlines, and shortcuts to every page in Myntos.",
-  'Betaling (kontantstrøm)': 'Payments (cash flow)',
+  'Bokfør (kontantstrøm)': 'Post (cash flow)',
   'Før inn- og utbetalinger med bilag. Last opp kvittering eller PDF for forslag, eller søk under for å finne riktig konto og mva-kode.':
     'Record incoming and outgoing payments with receipts. Upload a receipt or PDF for suggestions, or search below to find the right account and VAT code.',
   'Lag og send salgsfakturaer (PDF og EHF), lag kreditnota, følg innbetalinger, send purring og bokfør tap på fordring.':
@@ -3390,7 +3423,7 @@ const EXACT: Record<string, string> = {
     'Log hours per project, add expenses with markup, and invoice unbilled time.',
   'Registrer ubetalte leverandørfakturaer på 2400 og hold oversikt over forfall og betaling.':
     'Record unpaid supplier invoices on account 2400 and track due dates and payments.',
-  'Mottatt (EHF og e-post)': 'Inbox (EHF and email)',
+  'Innboks (EHF og e-post)': 'Inbox (EHF and email)',
   'Kontroller og bokfør leverandørfakturaer mottatt som e-faktura (EHF) eller på e-post.':
     'Review and post supplier invoices received as e-invoices (EHF) or by email.',
   'Importer camt.053 fra banken, koble linjer til bilag/fakturaer og lag bankregler.':
@@ -4019,7 +4052,6 @@ const EXACT: Record<string, string> = {
   'Ingen innstillinger passer søket.': 'No settings match your search.',
   'Vises øverst på fakturaer, kreditnotaer, tilbud, pakksedler og purringer, og i selskapsvelgeren.':
     'Shown at the top of invoices, credit notes, quotes, packing slips, and reminders, and in the company selector.',
-  'KID og OCR på faktura': 'KID and OCR on invoices',
   'Utseende på dokumenter': 'Document appearance',
   'Firmalogo og PDF-topp': 'Company logo and PDF header',
   'Logo på faktura, tilbud, pakkseddel, purring og i selskapsvelgeren.':
@@ -4027,16 +4059,12 @@ const EXACT: Record<string, string> = {
   'Standard stil for nye fakturaer, med live eksempelfaktura.':
     'Default style for new invoices, with a live sample invoice.',
   'Fakturering og betaling': 'Invoicing and payment',
-  'Format, sifferlengde og neste løpenummer for faktura og kreditnota.':
-    'Format, digit count, and next sequence number for invoices and credit notes.',
-  'OCR-avtale, KID-stil, lengde (4–25 siffer) og kontrollsiffer per bankkonto.':
-    'OCR agreement, KID style, length (4–25 digits), and check digit per bank account.',
-  'OCR av': 'OCR off',
   'Dager for betalingspåminnelse, formell purring, inkassovarsel og forsinkelsesrente.':
     'Days for payment reminder, formal reminder, debt collection notice, and default interest.',
   'Funksjoner og tillegg': 'Features and add-ons',
   'Innebygd bilagslesing, KI-chat og Dyp KI-analyse for dette selskapet.':
     'Built-in receipt reading, AI chat, and Deep AI analysis for this company.',
+  'Inviter en KI →': 'Invite an AI →',
   'Tilkoblet e-post for KI →': 'Connected email for AI →',
   'NIBIO-kontoplan, melke- og slakteoppgjør og gårdens årsoppgjør.':
     'NIBIO farm chart of accounts, milk and slaughter settlements, and farm year-end tools.',
@@ -4075,6 +4103,9 @@ const EXACT: Record<string, string> = {
   '28 · Modell for svak (behandlet)': '28 · Model too weak (done)',
   'Ingen KI-spørsmål i denne visningen.': 'No AI questions in this view.',
   'Get a camt.053 or CSV file from the bank': 'Get a camt.053 or CSV file from the bank',
+  'Avansert oppsett': 'Advanced setup',
+  'Valgfrie funksjoner du kan fullføre før du tar dem i bruk, som faste fakturaer og senere KID-oppsett.':
+    'Optional features you can complete before using them, such as recurring invoices and future KID setup.',
 };
 
 const bundle: TranslationBundle = {

@@ -100,8 +100,11 @@ export default {
     }
 
     const timestamp = String(Math.floor(Date.now() / 1000));
-    const envelopeFrom = (message.from || "").replace(/[\r\n]/g, "").trim();
-    const envelopeTo = (message.to || "").replace(/[\r\n]/g, "").trim();
+    // Restrict envelope headers to printable ASCII so Fetch Headers never
+    // throws TypeError on non-ISO-8859-1 SMTPUTF8 addresses and signing
+    // delimiters (\r/\n) can never be smuggled.
+    const envelopeFrom = (message.from || "").replace(/[^\x20-\x7e]/g, "").trim();
+    const envelopeTo = (message.to || "").replace(/[^\x20-\x7e]/g, "").trim();
     const prefix = new TextEncoder().encode(
       `${timestamp}\n${envelopeTo.toLowerCase()}\n${envelopeFrom.toLowerCase()}\n`,
     );
@@ -124,6 +127,7 @@ export default {
         "X-Myntos-Envelope-To": envelopeTo,
       },
       body: payload.rawView,
+      redirect: "error",
       signal: AbortSignal.timeout(25_000),
     });
 

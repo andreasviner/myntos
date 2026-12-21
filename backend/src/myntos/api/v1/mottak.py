@@ -6,27 +6,32 @@ creation (for example ``Test AS`` -> ``test@myntos.no``, falling back to
 Email Worker forwards inbound messages to ``POST /api/v1/webhooks/inbound-email``
 signed with HMAC-SHA256.
 
-Changing the company's email intake switch, sender policy or approved-sender
-allowlist is admin-only (``ORGANIZATION_MANAGE``) and closed to agent keys:
-deciding which external senders may feed invoices into the books is the
-company's own security decision. Reading received email invoices and their
-attachments is ``KEY_READ``; booking one into the ledger is ``key_post``
-(immutable once posted); dismissing or reopening an unbooked email attachment
-is ``key_write``.
+Changing the company's email intake switch, sender policy or bulk allowlist is
+admin-only (``ORGANIZATION_MANAGE``) and closed to agent keys. Approving a
+single external sender (``POST …/mottak/godkjente-avsendere``) or temporarily
+disabling the hourly email rate limit for a bulk import window
+(``POST …/mottak/masseimport``) is allowed for agent keys ONLY through
+``always_approve=True`` (held on ``/godkjenning/`` until an admin approves).
+Reading total counts (``GET …/mottak/antall``) and inbox settings
+(``GET …/mottak/epost-innstillinger``) is ``KEY_READ`` (no approval required).
+Reading received email contents, Søppelpost items, or attachments
+(``GET …/mottak/epost*``) uses ``key_mottak_mail_read`` so external agent keys
+wait on ``/godkjenning/`` until their person approves (with an optional
+«Godkjenn og tillat fremover» opt-in), while signed-in human sessions and
+built-in website KI read directly without approval. Booking one into the ledger
+is ``key_post`` (immutable once posted); dismissing, reopening, or directly
+uploading receipts (``POST …/mottak/last-opp``) is ``key_write``.
 """
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import time
-from datetime import date, datetime
-from decimal import Decimal
-from typing import Annotated, Literal
+from datetime import date
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
     BackgroundTasks,
+    Depends,
     File,
     Form,
     Query,
@@ -35,7 +40,6 @@ from fastapi import (
     UploadFile,
     status,
 )
-from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
     KEY_READ,
@@ -43,318 +47,55 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     Storage,
+    can_see_mottak_mail,
+    key_mottak_mail_read,
     key_post,
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.api.v1 import mottak_helpers
+from myntos.api.v1.mottak_schemas import (
+    AddAllowedSenderRequest,
+    AddAllowedSenderResponse,
+    BookIncomingMailRequest,
+    BulkImportModeRequest,
+    BulkImportModeResponse,
+    InboundEmailSettingsResponse,
+    InboundEmailWebhookResponse,
+    IncomingCountsResponse,
+    IncomingMailDetailResponse,
+    IncomingMailSummaryResponse,
+    UpdateInboundEmailSettingsRequest,
+)
+from myntos.auth import rate_limit
+from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
-from myntos.domain.ledger.service import PaymentMethod
+from myntos.domain.ledger.models import Company
 from myntos.domain.leverandor import service as leverandor_service
-from myntos.domain.mottak import address as address_rules
+from myntos.domain.mottak import auto_ki as mottak_auto_ki
 from myntos.domain.mottak import parser as email_parser
 from myntos.domain.mottak import service as mottak_service
 from myntos.domain.mottak.errors import (
     InboxNotAvailableError,
     InvalidInboundEmailError,
-    InvalidWebhookSignatureError,
     MailDocumentInvalidError,
+    MailDocumentNotFoundError,
 )
-from myntos.domain.mottak.models import (
-    CompanyInboxAddress,
-    IncomingMailDocument,
-    MailDocumentStatus,
-    SenderPolicy,
-)
-from myntos.domain.mottak.service import SenderTrust
+from myntos.domain.mottak.models import MailDocumentStatus, SenderPolicy
 from myntos.domain.notifications import service as notifications_service
 from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["mottak"])
 
-_WEBHOOK_MAX_SKEW_SECONDS = 300
-_HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 
-
-class IncomingCountsResponse(BaseModel):
-    """Unhandled (``ny``) incoming invoice counts waiting in Mottatt."""
-
-    # Total unhandled (``ny``) incoming invoices across EHF and e-mail.
-    total: int
-    # Unhandled (``ny``) EHF invoices and credit notes received over Peppol.
-    ehf: int
-    # Unhandled (``ny``) e-mail invoice attachments received at ``@myntos.no``.
-    epost: int
-
-
-class InboundEmailWebhookResponse(BaseModel):
-    status: str
-    stored: int
-    skipped_attachments: int = 0
-    reason: str | None = None
-
-
-class InboundEmailSettingsResponse(BaseModel):
-    # Whether this Myntos deployment has inbound email intake configured.
-    available: bool
-    # Full email address assigned to this company (e.g. ``test@myntos.no``).
-    address: str
-    local_part: str
-    domain: str
-    # Whether the company's email inbox currently accepts incoming mail.
-    enabled: bool
-    # ``alle_med_varsel`` (default) or ``kun_godkjente`` (strict allowlist).
-    sender_policy: SenderPolicy
-    # Approved external sender emails (``faktura@leverandor.no``) and domain
-    # rules (``@leverandor.no``).
-    allowed_senders: list[str]
-    # Verified email addresses of active company members, always recognised as
-    # trusted senders in both policies.
-    member_emails: list[str]
-
-
-class UpdateInboundEmailSettingsRequest(BaseModel):
-    enabled: bool | None = None
-    sender_policy: SenderPolicy | None = None
-    allowed_senders: list[str] | None = Field(default=None, max_length=250)
-
-
-class IncomingMailSummaryResponse(BaseModel):
-    id: int
-    # "epost" for attachments received via @myntos.no, "opplasting" for direct uploads.
-    source_kind: Literal["epost", "opplasting"] = "epost"
-    sender_email: str
-    sender_name: str | None
-    envelope_from: str
-    reply_to: str | None
-    recipient_address: str
-    subject: str
-    spf_result: str | None
-    dkim_result: str | None
-    dmarc_result: str | None
-    sender_trust: SenderTrust
-    security_warnings: list[str]
-    filename: str
-    content_type: str
-    byte_size: int
-    # Local deterministic hints extracted on ingest (zero AI, zero network).
-    hint_gross_amount: Decimal | None = None
-    hint_date: date | None = None
-    hint_vendor: str | None = None
-    hint_invoice_number: str | None = None
-    hint_kid: str | None = None
-    hint_is_credit_note: bool = False
-    status: MailDocumentStatus
-    voucher_id: int | None
-    supplier_invoice_id: int | None = None
-    received_at: datetime
-    booked_at: datetime | None
-    dismissed_at: datetime | None
-
-
-class IncomingMailDetailResponse(IncomingMailSummaryResponse):
-    message_id: str
-    attachment_index: int
-    body_excerpt: str | None
-    sha256: str
-
-
-class BookIncomingMailRequest(BaseModel):
-    # Category from GET /api/v1/companies/{company_id}/cashflow/types
-    # (for example ``varekjop`` or ``datakostnad``).
-    type_code: str = Field(min_length=1, max_length=64)
-    # Payment or invoice date (YYYY-MM-DD).
-    occurred_on: date
-    # Gross amount in NOK (VAT included), as a decimal string.
-    gross_amount: Decimal = Field(gt=0)
-    # Voucher text. Defaults to the email subject or attachment filename.
-    description: str | None = Field(default=None, min_length=1, max_length=255)
-    # Input VAT code override (e.g. "1", "11", "13", "0"). Defaults to the
-    # category's default.
-    tax_code: str | None = Field(default=None, max_length=32)
-    payment_method: PaymentMethod = PaymentMethod.BANK
-    party_id: int | None = None
-    account_number: str | None = Field(default=None, max_length=32)
-    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
-    # Book onto 2400 Leverandørgjeld as an unpaid supplier invoice instead of a
-    # paid cash-flow entry against 1920/1900. Requires party_id and invoice_number.
-    as_supplier_invoice: bool = False
-    invoice_number: str | None = Field(default=None, max_length=128)
-    due_date: date | None = None
-    payment_reference: str | None = Field(default=None, max_length=64)
-    supplier_bank_account: str | None = Field(default=None, max_length=32)
-    is_credit_note: bool = False
-
-
-def _settings_response(
-    inbox: CompanyInboxAddress, *, member_emails: frozenset[str]
-) -> InboundEmailSettingsResponse:
-    settings = get_settings()
-    domain = settings.inbound_email_domain.strip().lower()
-    return InboundEmailSettingsResponse(
-        available=settings.inbound_email_configured,
-        address=address_rules.format_inbox_address(inbox.local_part, domain),
-        local_part=inbox.local_part,
-        domain=domain,
-        enabled=inbox.enabled,
-        sender_policy=inbox.sender_policy,
-        allowed_senders=mottak_service.parse_allowed_senders(inbox.allowed_senders_json),
-        member_emails=sorted(member_emails),
-    )
-
-
-def _mail_summary(
-    doc: IncomingMailDocument,
-    *,
-    member_emails: frozenset[str],
-    allowed_senders: list[str],
-    supplier_invoice_by_voucher: dict[int, int] | None = None,
-) -> IncomingMailSummaryResponse:
-    resolved_source: Literal["epost", "opplasting"] = (
-        "opplasting" if doc.source_kind == "opplasting" else "epost"
-    )
-    assessment = mottak_service.evaluate_sender_trust(
-        sender_email=doc.sender_email,
-        envelope_from=doc.envelope_from,
-        reply_to=doc.reply_to,
-        spf_result=doc.spf_result,
-        dkim_result=doc.dkim_result,
-        dmarc_result=doc.dmarc_result,
-        member_emails=member_emails,
-        allowed_senders=allowed_senders,
-        source_kind=resolved_source,
-    )
-    return IncomingMailSummaryResponse(
-        id=doc.id,
-        source_kind=resolved_source,
-        sender_email=doc.sender_email,
-        sender_name=doc.sender_name,
-        envelope_from=doc.envelope_from,
-        reply_to=doc.reply_to,
-        recipient_address=doc.recipient_address,
-        subject=doc.subject,
-        spf_result=doc.spf_result,
-        dkim_result=doc.dkim_result,
-        dmarc_result=doc.dmarc_result,
-        sender_trust=assessment.trust,
-        security_warnings=list(assessment.warnings),
-        filename=doc.filename,
-        content_type=doc.content_type,
-        byte_size=doc.byte_size,
-        hint_gross_amount=doc.hint_gross_amount,
-        hint_date=doc.hint_date,
-        hint_vendor=doc.hint_vendor,
-        hint_invoice_number=doc.hint_invoice_number,
-        hint_kid=doc.hint_kid,
-        hint_is_credit_note=bool(doc.hint_is_credit_note),
-        status=doc.status,
-        voucher_id=doc.voucher_id,
-        supplier_invoice_id=(
-            (supplier_invoice_by_voucher or {}).get(doc.voucher_id)
-            if doc.voucher_id is not None
-            else None
-        ),
-        received_at=doc.received_at,
-        booked_at=doc.booked_at,
-        dismissed_at=doc.dismissed_at,
-    )
-
-
-def _mail_detail(
-    doc: IncomingMailDocument,
-    *,
-    member_emails: frozenset[str],
-    allowed_senders: list[str],
-    supplier_invoice_by_voucher: dict[int, int] | None = None,
-) -> IncomingMailDetailResponse:
-    summary = _mail_summary(
-        doc,
-        member_emails=member_emails,
-        allowed_senders=allowed_senders,
-        supplier_invoice_by_voucher=supplier_invoice_by_voucher,
-    )
-    return IncomingMailDetailResponse(
-        **summary.model_dump(),
-        message_id=doc.message_id,
-        attachment_index=doc.attachment_index,
-        body_excerpt=doc.body_excerpt,
-        sha256=doc.sha256,
-    )
-
-
-def _parse_webhook_auth_headers(
-    *,
-    timestamp_header: str | None,
-    signature_header: str | None,
-) -> tuple[int, str]:
-    """Validate timestamp skew and signature format BEFORE reading the request body."""
-    if not timestamp_header or not signature_header:
-        raise InvalidWebhookSignatureError("manglende signatur eller tidsstempel")
-    try:
-        sent_at = int(timestamp_header.strip())
-    except ValueError as error:
-        raise InvalidWebhookSignatureError("ugyldig tidsstempel-header") from error
-    if abs(int(time.time()) - sent_at) > _WEBHOOK_MAX_SKEW_SECONDS:
-        raise InvalidWebhookSignatureError("webhook-tidsstempelet er utløpt")
-
-    prefix, sep, digest_hex = signature_header.strip().partition("=")
-    if (
-        prefix.lower() != "sha256"
-        or not sep
-        or len(digest_hex) != 64
-        or any(ch not in _HEX_CHARS for ch in digest_hex)
-    ):
-        raise InvalidWebhookSignatureError("ugyldig signaturformat")
-    return sent_at, digest_hex.lower()
-
-
-def _verify_webhook_signature(
-    *,
-    secret: str,
-    sent_at: int,
-    digest_hex: str,
-    envelope_to: str,
-    envelope_from: str,
-    raw_body: bytes,
-) -> None:
-    if "\r" in envelope_to or "\n" in envelope_to or "\r" in envelope_from or "\n" in envelope_from:
-        raise InvalidWebhookSignatureError("ugyldige konvolutt-headere")
-    signing_prefix = f"{sent_at}\n{envelope_to.strip().lower()}\n{envelope_from.strip().lower()}\n"
-    expected = hmac.new(
-        secret.encode("utf-8"),
-        signing_prefix.encode("utf-8") + raw_body,
-        hashlib.sha256,
-    ).hexdigest()
-    if not hmac.compare_digest(expected, digest_hex):
-        raise InvalidWebhookSignatureError("ugyldig webhook-signatur")
-
-
-async def _read_bounded_body(request: Request, *, max_bytes: int) -> bytes:
-    """Read the request body up to ``max_bytes``, checking Content-Length first."""
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            declared = int(content_length.strip())
-        except ValueError as error:
-            raise InvalidInboundEmailError("ugyldig Content-Length-header") from error
-        if declared < 0 or declared > max_bytes:
-            raise InvalidInboundEmailError("e-posten overskrider maksgrensen på 26 MB")
-
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        total += len(chunk)
-        if total > max_bytes:
-            raise InvalidInboundEmailError("e-posten overskrider maksgrensen på 26 MB")
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
-@router.post("/webhooks/inbound-email", include_in_schema=False)
+@router.post(
+    "/webhooks/inbound-email",
+    include_in_schema=False,
+    dependencies=[Depends(rate_limit.check_inbound_email_webhook_rate_limit)],
+)
 async def inbound_email_webhook(
     request: Request, background: BackgroundTasks, db: DbSession, storage: Storage
 ) -> InboundEmailWebhookResponse:
@@ -367,7 +108,8 @@ async def inbound_email_webhook(
     intake is not configured, 401 ``invalid_webhook_signature`` on bad or
     expired signatures, 422 ``invalid_inbound_email`` when envelope headers or
     body are malformed or oversized, and 429 ``inbound_email_rate_limited`` if
-    the recipient company exceeded its hourly limit.
+    the recipient company exceeded its non-spam hourly limit (and temporary
+    bulk-import mode is not active).
     """
     settings = get_settings()
     if not settings.inbound_email_configured or settings.inbound_email_webhook_secret is None:
@@ -375,15 +117,17 @@ async def inbound_email_webhook(
             "e-postmottak er ikke konfigurert i denne installasjonen av Myntos"
         )
 
-    sent_at, digest_hex = _parse_webhook_auth_headers(
+    sent_at, digest_hex = mottak_helpers.parse_webhook_auth_headers(
         timestamp_header=request.headers.get("X-Myntos-Timestamp"),
         signature_header=request.headers.get("X-Myntos-Signature"),
     )
-    raw_body = await _read_bounded_body(request, max_bytes=email_parser.MAX_RAW_EMAIL_BYTES)
+    raw_body = await mottak_helpers.read_bounded_body(
+        request, max_bytes=email_parser.MAX_RAW_EMAIL_BYTES
+    )
 
     envelope_to = (request.headers.get("X-Myntos-Envelope-To") or "").strip()
     envelope_from = (request.headers.get("X-Myntos-Envelope-From") or "").strip()
-    _verify_webhook_signature(
+    mottak_helpers.verify_webhook_signature(
         secret=settings.inbound_email_webhook_secret.get_secret_value().strip(),
         sent_at=sent_at,
         digest_hex=digest_hex,
@@ -402,6 +146,7 @@ async def inbound_email_webhook(
         envelope_to=envelope_to,
         domain=settings.inbound_email_domain,
         max_per_hour=settings.inbound_email_max_per_hour,
+        spam_retention_days=settings.inbound_email_spam_retention_days,
     )
     if result.company_id is not None:
         for doc_id in result.document_ids:
@@ -424,6 +169,14 @@ async def inbound_email_webhook(
                 document_id=result.document_ids[0],
                 count=len(result.document_ids),
             )
+        if result.auto_analyze_document_ids:
+            await mottak_auto_ki.schedule_mottak_auto_analysis(
+                db,
+                request,
+                background,
+                company_id=result.company_id,
+                mail_ids=result.auto_analyze_document_ids,
+            )
     return InboundEmailWebhookResponse(
         status=result.outcome,
         stored=result.stored,
@@ -434,36 +187,80 @@ async def inbound_email_webhook(
 
 @router.get("/companies/{company_id}/mottak/antall", openapi_extra=KEY_READ)
 async def get_incoming_counts(context: CurrentCompany, db: DbSession) -> IncomingCountsResponse:
-    """Count unhandled (``ny``) incoming invoices waiting in Mottatt across EHF and e-mail.
+    """Count incoming invoices in Mottatt (EHF + e-mail) and quarantined emails in Søppelpost.
 
-    Returns ``total``, ``ehf`` (Peppol EHF invoices and credit notes with
-    ``status=ny``), and ``epost`` (``@myntos.no`` email invoice attachments
-    with ``status=ny``). Counts decrease as soon as an invoice is booked
-    (``bokfort``) or dismissed (``avvist``), and increase again if a dismissed
-    invoice is reopened. Designed for the top-navigation badge and quick agent
-    checks without downloading full invoice lists.
+    Runs directly with ``read`` scope and **requires no human approval** for
+    external AI agents, so an agent can immediately see where forwarded mail
+    landed before requesting approval to read the actual emails.
+
+    Returns ``total`` (unhandled ``ny`` across EHF and Mottatt e-mail,
+    excluding Søppelpost), ``ehf`` (unhandled Peppol EHF), ``epost`` (unhandled
+    ``ny`` Mottatt e-mail items), ``spam`` (unconfirmed HTML/text-only emails
+    currently sitting in **Søppelpost**, auto-deleted after 30 days),
+    ``epost_totalt`` (all Mottatt e-mail items across ``ny``, ``bokfort``, and
+    ``avvist``), ``epost_bokfort``, ``epost_avvist``, and
+    ``epost_mulige_duplikater`` (unhandled ``ny`` items flagged as possible
+    duplicates).
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     counts = await mottak_service.count_unbooked_incoming(db, company_id=context.company.id)
-    return IncomingCountsResponse(total=counts.total, ehf=counts.ehf, epost=counts.epost)
+    return IncomingCountsResponse(
+        total=counts.total,
+        ehf=counts.ehf,
+        epost=counts.epost,
+        spam=counts.spam,
+        epost_totalt=counts.epost_totalt,
+        epost_bokfort=counts.epost_bokfort,
+        epost_avvist=counts.epost_avvist,
+        epost_mulige_duplikater=counts.epost_mulige_duplikater,
+    )
+
+
+async def _allowed_senders_for(db: DbSession, company: Company) -> list[str]:
+    if getattr(company, "is_test", False):
+        return []
+    inbox = await mottak_service.ensure_inbox_address(db, company=company)
+    return mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
 
 
 @router.get("/companies/{company_id}/mottak/epost-innstillinger", openapi_extra=KEY_READ)
 async def get_email_inbox_settings(
-    context: CurrentCompany, db: DbSession
+    request: Request, context: CurrentCompany, db: DbSession
 ) -> InboundEmailSettingsResponse:
-    """Read this company's ``@myntos.no`` email inbox address and sender security settings.
+    """Read this company's ``@myntos.no`` email inbox address, limits, and sender security settings.
 
+    Runs directly with ``read`` scope and **requires no human approval**.
     Returns the company's unique ``<slug>@myntos.no`` address, whether email
-    intake is enabled, the active ``sender_policy`` (``alle_med_varsel`` or
-    ``kun_godkjente``), the approved-sender allowlist, and the verified email
-    addresses of active company members (which are always recognised as trusted
-    senders).
+    intake is enabled, ``sender_policy`` (``alle_med_varsel`` or
+    ``kun_godkjente``), the approved-sender allowlist, verified member emails
+    (omitted for agent keys so company access lists stay private),
+    ``spam_count``, ``spam_cluster_count``, ``hourly_limit`` (default 500
+    non-spam emails/hour), ``spam_max_items`` (300 FIFO ring buffer), and
+    ``bulk_import_until`` when temporary bulk-import mode is active.
+    ``spam_sender_clusters`` (specific unapproved sender addresses with 3+
+    emails in Søppelpost) is included for signed-in users and agent keys with
+    ongoing Mottatt email-read access, and returned empty for unapproved agent
+    keys so untrusted external addresses are not exposed before approval.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    if getattr(context.company, "is_test", False):
+        return InboundEmailSettingsResponse(
+            available=False,
+            address="",
+            local_part="",
+            domain="",
+            enabled=False,
+            sender_policy=SenderPolicy.ALLE_MED_VARSEL,
+            allowed_senders=[],
+            member_emails=[],
+        )
     inbox = await mottak_service.ensure_inbox_address(db, company=context.company)
-    members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    return _settings_response(inbox, member_emails=members)
+    return await mottak_helpers.load_settings_response(
+        db,
+        inbox=inbox,
+        include_spam_sender_details=can_see_mottak_mail(request, context),
+        include_member_emails=context.agent_key is None,
+    )
 
 
 @router.put("/companies/{company_id}/mottak/epost-innstillinger")
@@ -486,15 +283,129 @@ async def update_email_inbox_settings(
         enabled=payload.enabled,
         sender_policy=payload.sender_policy,
         allowed_senders=payload.allowed_senders,
+        auto_analyze_enabled=payload.auto_analyze_enabled,
+        auto_analyze_level=payload.auto_analyze_level,
     )
-    members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    return _settings_response(inbox, member_emails=members)
+    return await mottak_helpers.load_settings_response(db, inbox=inbox)
+
+
+@router.post(
+    "/companies/{company_id}/mottak/godkjente-avsendere",
+    openapi_extra=key_write("godkjenne en e-postavsender for Innboks", always_approve=True),
+)
+async def add_approved_email_sender(
+    payload: AddAllowedSenderRequest,
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    db: DbSession,
+) -> AddAllowedSenderResponse:
+    """Add an approved external email address or domain for Mottatt invoice/receipt intake.
+
+    Approves a specific email address (``receipts@stripe.com``) or whole domain
+    (``@stripe.com``) so future emails from that sender, including HTML/plain-text
+    receipts without a PDF attachment, land directly in **Mottatt** (``status=ny``)
+    instead of being quarantined in **Søppelpost** (``status=spam``). Does **not**
+    grant login access or membership to the company's books.
+
+    When ``move_spam_to_inbox`` is true (default), any emails currently waiting in
+    Søppelpost from that sender or domain are immediately rescued to Mottatt
+    (``status=ny``) and exempted from the 30-day automatic spam cleanup.
+
+    Requires ``organization:manage`` (Administrator or Eier). **Always waits for
+    human approval on ``/godkjenning/`` when called by an AI agent key**
+    (``202 approval_pending``), even if the key holds ``write`` directly.
+    Refusals: 422 ``invalid_allowed_sender`` (malformed email/domain or allowlist
+    cap reached), 403 ``permission_denied`` (not Administrator/Eier).
+    """
+    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    added = await mottak_service.add_allowed_sender(
+        db,
+        company=context.company,
+        sender=payload.sender,
+        move_spam_to_inbox=payload.move_spam_to_inbox,
+    )
+    settings_resp = await mottak_helpers.load_settings_response(
+        db,
+        inbox=added.inbox,
+        include_spam_sender_details=can_see_mottak_mail(request, context),
+        include_member_emails=context.agent_key is None,
+    )
+    if added.rescued_doc_ids:
+        await mottak_auto_ki.schedule_mottak_auto_analysis(
+            db,
+            request,
+            background,
+            company_id=context.company.id,
+            mail_ids=added.rescued_doc_ids,
+        )
+    return AddAllowedSenderResponse(
+        sender=added.sender,
+        already_approved=added.already_approved,
+        rescued_from_spam=added.rescued_from_spam,
+        settings=settings_resp,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/mottak/masseimport",
+    openapi_extra=key_write(
+        "slå på eller av midlertidig masseimport uten timegrense for e-postmottak",
+        always_approve=True,
+    ),
+)
+async def set_inbound_bulk_import_mode(
+    payload: BulkImportModeRequest,
+    request: Request,
+    context: CurrentCompany,
+    db: DbSession,
+) -> BulkImportModeResponse:
+    """Temporarily disable (or re-enable) the hourly email intake limit for bulk bursts.
+
+    Normally, confirmed and non-spam email intake is capped at 500 emails/hour
+    (loop protection; excess emails return retryable HTTP 429 rather than being
+    dropped). Call this endpoint with ``enabled=true`` and ``hours`` (1-72,
+    default 24) when you need to forward a large batch of emails straight to
+    ``<slug>@myntos.no`` (for example before MVA or year-end deadlines). The
+    window expires automatically after ``hours`` hours, or immediately when
+    called with ``enabled=false``.
+
+    **Recommended alternative for AI agents and bulk uploads:** Instead of
+    forwarding hundreds of emails through SMTP, upload PDFs and receipt images
+    directly via ``POST /api/v1/companies/{company_id}/mottak/last-opp`` (1-10
+    files per call, zero SPF/DKIM delays, no email hourly cap), or use the
+    connected company mailbox / historical ZIP import.
+
+    Requires ``organization:manage`` (Administrator or Eier). **Always waits for
+    human approval on ``/godkjenning/`` when called by an AI agent key**
+    (``202 approval_pending``). Refusals: 422 ``mail_document_invalid`` (hours
+    outside 1-72), 403 ``permission_denied`` (not Administrator/Eier).
+    """
+    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    inbox = await mottak_service.set_bulk_import_window(
+        db,
+        company=context.company,
+        enabled=payload.enabled,
+        hours=payload.hours,
+    )
+    active = mottak_service.is_bulk_import_active(inbox)
+    until = as_utc(inbox.bulk_import_until) if active and inbox.bulk_import_until else None
+    return BulkImportModeResponse(
+        enabled=active,
+        bulk_import_until=until,
+        settings=await mottak_helpers.load_settings_response(
+            db,
+            inbox=inbox,
+            include_spam_sender_details=can_see_mottak_mail(request, context),
+            include_member_emails=context.agent_key is None,
+        ),
+    )
 
 
 @router.post(
     "/companies/{company_id}/mottak/last-opp",
     status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_write("laste opp bilag til Mottatt"),
+    openapi_extra=key_write("laste opp bilag til Innboks"),
 )
 async def upload_mottak_files(
     request: Request,
@@ -508,16 +419,15 @@ async def upload_mottak_files(
 ) -> list[IncomingMailSummaryResponse]:
     """Upload 1 to 10 receipts or PDF invoices directly into the company's Mottatt inbox.
 
-    Lets a company member (or an agent key with ``write`` scope) drop receipt
-    photos or supplier PDFs straight into ``Mottatt`` (``status=ny``) without
-    booking immediately or emailing themselves. Uploaded documents are stored
-    in EU storage, validated strictly by magic bytes (PDF, PNG, JPEG, WebP,
-    GIF, HEIC; max 25 MB each), marked with ``source_kind="opplasting"`` and
-    ``sender_trust="egen_opplasting"`` (zero SPF/DKIM warnings), and scanned
-    locally (without AI or network calls) for deterministic matching hints
-    (amount, date, vendor, invoice number, KID) so they appear immediately as
-    matching candidates on ``/bank/`` and can be booked from either ``/bank/``
-    or ``/innkommende/``.
+    **Recommended bulk-upload path for AI agents and users:** Lets a company
+    member (or an agent key with ``write`` scope) drop receipt photos or
+    supplier PDFs straight into ``Mottatt`` (``status=ny``) without emailing
+    ``@myntos.no`` or touching the hourly email limit. Uploaded documents are
+    stored in EU storage, validated strictly by magic bytes (PDF, PNG, JPEG,
+    WebP, GIF, HEIC; max 25 MB each), marked with ``source_kind="opplasting"``
+    and ``sender_trust="egen_opplasting"`` (zero SPF/DKIM warnings), checked
+    deterministically for duplicates (``possible_duplicate_*``), and scanned
+    locally for matching hints (amount, date, vendor, invoice number, KID).
 
     Nothing is posted to the ledger here; uploaded items can be dismissed with
     ``POST …/mottak/epost/{mail_id}/avvis`` (append-only retention under
@@ -530,7 +440,7 @@ async def upload_mottak_files(
     if len(files) > mottak_service.MAX_DIRECT_UPLOAD_FILES:
         raise MailDocumentInvalidError(
             f"du kan laste opp høyst {mottak_service.MAX_DIRECT_UPLOAD_FILES} filer samtidig til "
-            "Mottatt"
+            "Innboks"
         )
     uploads: list[tuple[str | None, bytes]] = []
     for upload in files:
@@ -558,13 +468,27 @@ async def upload_mottak_files(
             resource_type="incoming_document",
             resource_id=doc.id,
         )
-    inbox = await mottak_service.ensure_inbox_address(db, company=context.company)
-    allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
+    allowed = await _allowed_senders_for(db, context.company)
     members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    return [_mail_summary(doc, member_emails=members, allowed_senders=allowed) for doc in docs]
+    summaries = [
+        mottak_helpers.build_mail_summary(doc, member_emails=members, allowed_senders=allowed)
+        for doc in docs
+    ]
+    if not getattr(context.company, "is_test", False):
+        await mottak_auto_ki.schedule_mottak_auto_analysis(
+            db,
+            request,
+            background,
+            company_id=context.company.id,
+            mail_ids=[doc.id for doc in docs],
+        )
+    return summaries
 
 
-@router.get("/companies/{company_id}/mottak/epost", openapi_extra=KEY_READ)
+@router.get(
+    "/companies/{company_id}/mottak/epost",
+    openapi_extra=key_mottak_mail_read("lese e-postbilag og søppelpost i Innboks"),
+)
 async def list_incoming_mail(
     context: CurrentCompany,
     db: DbSession,
@@ -575,22 +499,32 @@ async def list_incoming_mail(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[IncomingMailSummaryResponse]:
-    """List invoice and receipt attachments received at the company's ``@myntos.no`` address.
+    """List invoice, receipt, and rendered email documents in Mottatt or Søppelpost.
 
-    Ordered newest first. Pass ``status=ny`` for unbooked email invoices,
-    ``status=bokfort`` for booked ones, or ``status=avvist`` for dismissed ones.
+    **Approval gate for external AI agent keys:** Received emails and Søppelpost
+    contain untrusted external text, so external agent keys receive ``202
+    approval_pending`` until the key's person approves on ``/godkjenning/``
+    (or chooses «Godkjenn og tillat fremover» to allow ongoing direct reading
+    until disabled under ``Innstillinger → Tilgang``). To check only how many
+    emails are waiting in Mottatt vs. Søppelpost without approval, call
+    ``GET /api/v1/companies/{company_id}/mottak/antall`` first. Signed-in users
+    and Myntos's built-in website KI read directly without approval.
+
+    Ordered newest first. Pass ``status=ny`` for unbooked invoices, ``status=bokfort``
+    for booked ones, ``status=avvist`` for dismissed ones, or ``status=spam`` for
+    unconfirmed HTML/text-only emails quarantined in **Søppelpost** (auto-deleted
+    after 30 days unless moved to Mottatt). Omitting ``status`` returns all Mottatt
+    items (``ny``, ``bokfort``, ``avvist``) and excludes ``spam``.
     Optionally filter by case-insensitive substring ``sok`` (sender email,
     sender name, subject, or attachment filename) and received date range
     ``fra``..``til`` (inclusive, ``YYYY-MM-DD``).
-    Every item includes full sender transparency: ``sender_email``,
-    ``sender_name``, ``envelope_from``, ``reply_to``, ``spf_result``,
-    ``dkim_result``, ``dmarc_result``, ``sender_trust`` (``egen_bruker``,
-    ``godkjent``, ``ukjent``, or ``advarsel``), and concrete
-    ``security_warnings`` when anything looks suspicious or unrecognised.
+    Every item includes full sender transparency, ``rendered_from_body``,
+    ``spam_expires_at``, ``possible_duplicate_reason`` /
+    ``possible_duplicate_of_mail_id`` / ``possible_duplicate_of_voucher_id`` when
+    a duplicate was detected on ingest, and concrete ``security_warnings``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    inbox = await mottak_service.ensure_inbox_address(db, company=context.company)
-    allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
+    allowed = await _allowed_senders_for(db, context.company)
     members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
     items = await mottak_service.list_mail_documents(
         db,
@@ -608,7 +542,7 @@ async def list_incoming_mail(
         voucher_pks=[doc.voucher_id for doc in items if doc.voucher_id is not None],
     )
     return [
-        _mail_summary(
+        mottak_helpers.build_mail_summary(
             doc,
             member_emails=members,
             allowed_senders=allowed,
@@ -618,28 +552,36 @@ async def list_incoming_mail(
     ]
 
 
-@router.get("/companies/{company_id}/mottak/epost/{mail_id}", openapi_extra=KEY_READ)
+@router.get(
+    "/companies/{company_id}/mottak/epost/{mail_id}",
+    openapi_extra=key_mottak_mail_read("åpne et e-postbilag i Innboks"),
+)
 async def get_incoming_mail(
     mail_id: int, context: CurrentCompany, db: DbSession
 ) -> IncomingMailDetailResponse:
     """Read one received email invoice attachment in full, including sender security details.
 
+    **Approval gate for external AI agent keys:** Waits on ``/godkjenning/``
+    (``202 approval_pending``) until the key's person approves or enables
+    ongoing Mottatt email reading («Godkjenn og tillat fremover»). Signed-in
+    users and built-in website KI read directly without approval.
+
     Includes the plain-text email excerpt (never HTML), attachment SHA-256
-    digest, SMTP envelope/reply-to metadata, SPF/DKIM/DMARC results, and
-    computed ``sender_trust`` + ``security_warnings``. Returns 404
-    ``mail_document_not_found`` when the id does not belong to this company.
+    digest, SMTP envelope/reply-to metadata, SPF/DKIM/DMARC results, computed
+    ``sender_trust`` + ``security_warnings``, and any ``possible_duplicate_*``
+    pointer. Returns 404 ``mail_document_not_found`` when the id does not belong
+    to this company.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     doc = await mottak_service.get_mail_document(db, company=context.company, mail_id=mail_id)
-    inbox = await mottak_service.ensure_inbox_address(db, company=context.company)
-    allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
+    allowed = await _allowed_senders_for(db, context.company)
     members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
     ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
         db,
         company=context.company,
         voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
     )
-    return _mail_detail(
+    return mottak_helpers.build_mail_detail(
         doc,
         member_emails=members,
         allowed_senders=allowed,
@@ -647,11 +589,19 @@ async def get_incoming_mail(
     )
 
 
-@router.get("/companies/{company_id}/mottak/epost/{mail_id}/fil", openapi_extra=KEY_READ)
+@router.get(
+    "/companies/{company_id}/mottak/epost/{mail_id}/fil",
+    openapi_extra=key_mottak_mail_read("laste ned filen fra et e-postbilag i Innboks"),
+)
 async def download_incoming_mail_file(
     mail_id: int, context: CurrentCompany, db: DbSession, storage: Storage
 ) -> Response:
     """Download the validated PDF or image attachment from a received email invoice.
+
+    **Approval gate for external AI agent keys:** Waits on ``/godkjenning/``
+    (``202 approval_pending``) until the key's person approves or enables
+    ongoing Mottatt email reading («Godkjenn og tillat fremover»). Signed-in
+    users and built-in website KI read directly without approval.
 
     Served as an attachment with ``X-Content-Type-Options: nosniff``, a
     sandboxed ``Content-Security-Policy``, and the magic-byte verified MIME
@@ -670,10 +620,41 @@ async def download_incoming_mail_file(
     )
 
 
+@router.get(
+    "/companies/{company_id}/mottak/epost/{mail_id}/eml",
+    openapi_extra=key_mottak_mail_read("laste ned original e-post (.eml) fra Innboks"),
+)
+async def download_incoming_mail_eml(
+    mail_id: int, context: CurrentCompany, db: DbSession, storage: Storage
+) -> Response:
+    """Download the archived original RFC 5322 ``.eml`` source for a body-rendered email receipt.
+
+    Stored alongside every HTML/plain-text email rendered to PDF so an auditor
+    or Skatteetaten can cryptographically verify the full 64-character SHA-256
+    hash printed in the PDF footer. Uses the same ``key_mottak_mail_read``
+    approval gate as ``/fil``. Returns 404 ``mail_document_not_found`` when the
+    item does not exist or has no raw ``.eml`` archive.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    doc = await mottak_service.get_mail_document(db, company=context.company, mail_id=mail_id)
+    if not doc.raw_eml_storage_key:
+        raise MailDocumentNotFoundError("denne e-postfakturaen har ingen lagret original .eml-fil")
+    raw = await storage.load(doc.raw_eml_storage_key)
+    stem = doc.filename.rsplit(".", 1)[0] if "." in doc.filename else doc.filename
+    eml_name = f"{stem}.eml" if stem else f"epost-{doc.id}.eml"
+    return file_response(
+        raw,
+        media_type="message/rfc822",
+        filename=eml_name,
+        disposition="attachment",
+        fallback=f"epost-{doc.id}.eml",
+    )
+
+
 @router.post(
     "/companies/{company_id}/mottak/epost/{mail_id}/bokfor",
     status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_post("bokføre en e-postfaktura"),
+    openapi_extra=key_post("bokføre en e-postfaktura", mottak_mail=True),
 )
 async def book_incoming_mail(
     mail_id: int,
@@ -689,14 +670,21 @@ async def book_incoming_mail(
     1920/1900 (default, same rules as ``POST …/cashflow``), or when
     ``as_supplier_invoice=true`` as an unpaid supplier invoice (or credit note)
     onto 2400 Leverandørgjeld in journal ``KJOP`` (requiring ``party_id`` and
-    ``invoice_number``). Files the received PDF or image into the append-only
-    bilag archive attached to that voucher, and marks the email item ``bokfort``
-    with its ``voucher_id`` (and ``supplier_invoice_id`` when booked onto 2400).
+    ``invoice_number``). Supply either ``type_code`` (a cash-flow category from
+    ``GET …/cashflow/types``) or ``account_number`` alone to book directly
+    against any active, non-locked account in the company's kontoplan (for
+    example ``"6600"`` or ``"1700"``). Files the received PDF or image into the
+    append-only bilag archive attached to that voucher, and marks the email
+    item ``bokfort`` with its ``voucher_id`` (and ``supplier_invoice_id`` when
+    booked onto 2400).
 
     Irreversible once posted (needs ``post`` scope for keys; may answer 202
     ``approval_pending``). Refuses 409 ``mail_document_already_booked``, 409
-    ``mail_document_dismissed``, 404 ``mail_document_not_found``, 422
-    ``mail_document_invalid``, or any ledger/VAT refusal from booking.
+    ``mail_document_dismissed``, 409 ``mail_document_in_spam`` (move out of
+    Søppelpost with ``POST …/gjenapne`` first), 404 ``mail_document_not_found``,
+    404 ``account_not_found``, 409 ``inactive_account``, 422
+    ``invalid_account_number``, 422 ``mail_document_invalid``, or any
+    ledger/VAT refusal from booking.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     if context.agent_key is not None and (payload.supplier_bank_account or "").strip():
@@ -727,15 +715,14 @@ async def book_incoming_mail(
         created_by_user_id=user.id,
         created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
     )
-    inbox = await mottak_service.ensure_inbox_address(db, company=context.company)
-    allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
+    allowed = await _allowed_senders_for(db, context.company)
     members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
     ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
         db,
         company=context.company,
         voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
     )
-    return _mail_detail(
+    return mottak_helpers.build_mail_detail(
         doc,
         member_emails=members,
         allowed_senders=allowed,
@@ -745,7 +732,7 @@ async def book_incoming_mail(
 
 @router.post(
     "/companies/{company_id}/mottak/epost/{mail_id}/avvis",
-    openapi_extra=key_write("avvise en e-postfaktura"),
+    openapi_extra=key_write("avvise en e-postfaktura", mottak_mail=True),
 )
 async def dismiss_incoming_mail(
     mail_id: int, context: CurrentCompany, db: DbSession
@@ -758,26 +745,43 @@ async def dismiss_incoming_mail(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     doc = await mottak_service.dismiss_mail_document(db, company=context.company, mail_id=mail_id)
-    inbox = await mottak_service.ensure_inbox_address(db, company=context.company)
-    allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
+    allowed = await _allowed_senders_for(db, context.company)
     members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    return _mail_detail(doc, member_emails=members, allowed_senders=allowed)
+    return mottak_helpers.build_mail_detail(doc, member_emails=members, allowed_senders=allowed)
 
 
 @router.post(
     "/companies/{company_id}/mottak/epost/{mail_id}/gjenapne",
-    openapi_extra=key_write("åpne en avvist e-postfaktura på nytt"),
+    openapi_extra=key_write("åpne en avvist e-postfaktura på nytt", mottak_mail=True),
 )
 async def reopen_incoming_mail(
-    mail_id: int, context: CurrentCompany, db: DbSession
+    mail_id: int,
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    db: DbSession,
 ) -> IncomingMailDetailResponse:
-    """Move a dismissed email attachment back to ``ny`` so it can be reviewed and booked.
+    """Move a dismissed (``avvist``) or quarantined Søppelpost (``spam``) email to ``ny``.
 
+    When called on a ``spam`` email, clears its 30-day automatic deletion timer
+    so the receipt is kept in **Mottatt** and can be reviewed and booked.
     Refuses 409 ``mail_document_already_booked`` when already booked.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     doc = await mottak_service.reopen_mail_document(db, company=context.company, mail_id=mail_id)
-    inbox = await mottak_service.ensure_inbox_address(db, company=context.company)
-    allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
+    allowed = await _allowed_senders_for(db, context.company)
     members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    return _mail_detail(doc, member_emails=members, allowed_senders=allowed)
+    detail = mottak_helpers.build_mail_detail(doc, member_emails=members, allowed_senders=allowed)
+    if (
+        doc.status is MailDocumentStatus.NY
+        and doc.ai_analyzed_at is None
+        and not getattr(context.company, "is_test", False)
+    ):
+        await mottak_auto_ki.schedule_mottak_auto_analysis(
+            db,
+            request,
+            background,
+            company_id=context.company.id,
+            mail_ids=(doc.id,),
+        )
+    return detail

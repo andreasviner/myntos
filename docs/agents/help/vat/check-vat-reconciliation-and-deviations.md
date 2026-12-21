@@ -1,6 +1,6 @@
 ---
 title: Check VAT reconciliation and deviations before filing
-description: How a person reviews the automatic «Avstemming og avvikskontroll» card on the «Mva-meldingen» page in Myntos before checking and sending a VAT return, including ledger vs return balance checks, unsettled prior terms, open balance on 2740, unusual swings against earlier terms, exempt sales and unbooked invoices in «Mottatt». Use when someone asks how to verify their mva-melding before submitting or what a warning on «Avstemming og avvikskontroll» means.
+description: How a person reviews the automatic «Avstemming og avvikskontroll» card on the «Mva-meldingen» page in Myntos before checking and sending a VAT return, including ledger vs return balance checks, unsettled prior terms, open balance on 2740, unusual swings against earlier terms, exempt sales and unbooked invoices in «Innboks». Use when someone asks how to verify their mva-melding before submitting or what a warning on «Avstemming og avvikskontroll» means.
 pages: /mva/
 skill: myntos-mva
 ---
@@ -11,7 +11,7 @@ Whenever a person opens a termin on **«Mva-meldingen»**
 (`https://myntos.no/mva/`), Myntos automatically runs a rule-based check and
 shows **«Avstemming og avvikskontroll»** right above «Kontroller og send
 mva-meldingen (…)» and «Kun kontroller hos Skatteetaten». It uses only the company's
-ledger, earlier VAT returns and «Mottatt» inbox (no AI is needed, so it works
+ledger, earlier VAT returns and «Innboks» inbox (no AI is needed, so it works
 just the same when KI is switched off).
 
 ## They might ask
@@ -19,7 +19,7 @@ just the same when KI is switched off).
 - «Hvordan avstemmer jeg mva-meldingen før innsending?»
 - «Hva betyr advarselen under «Avstemming og avvikskontroll» på mva-siden?»
 - «Hvorfor står det uventet åpen saldo på 2740?»
-- «Hvorfor varsler mva-meldingen om ubokførte leverandørfakturaer i Mottatt?»
+- «Hvorfor varsler mva-meldingen om ubokførte leverandørfakturaer i Innboks?»
 
 ## Before they start
 
@@ -51,9 +51,9 @@ just the same when KI is switched off).
      regular SAF-T VAT code dropped to 0.
    - **Exempt or zero-rated sales** (code `5` or `6`): reminder to verify that
      documentation for the VAT exemption or exception is in place.
-   - **Unbooked supplier bills in «Mottatt»**: supplier invoices received via
+   - **Unbooked supplier bills in «Innboks»**: supplier invoices received via
      EHF or e-mail dated inside the termin are still unbooked. Click
-     **«Åpne Mottatt →»** to book them first if they carry deductible input VAT
+     **«Åpne Innboks →»** to book them first if they carry deductible input VAT
      for this termin.
 5. Once every warning is understood or corrected, tick the confirmation box and
    continue with **«Kontroller og send mva-meldingen (…)»** (or **«Kun

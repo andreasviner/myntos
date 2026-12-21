@@ -19,6 +19,7 @@ from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.timer import self_service as timer_self_service
 from myntos.domain.timer import service as timer_service
 from myntos.domain.timer import timelister as timelister_service
+from myntos.domain.timer.duration import format_duration
 
 from .helpers import _clock_response, _entry_response, _period_response, _settings_response
 from .schemas import (
@@ -197,9 +198,10 @@ async def stopp_stempling(
 ) -> TimeEntryResponse:
     """Stop the running clock-in (stempling) and save the elapsed time as a ``TimeEntry``.
 
-    Subtracts ``break_minutes`` from the elapsed duration and rounds the exact
-    ``Decimal`` hours half-up to 2 decimal places (minimum ``0.01`` h for a
-    brief positive session, maximum ``24.00`` h). Refuses with 409
+    Subtracts ``break_minutes`` (and any paused intervals) from the elapsed
+    duration and stores exact integer ``duration_seconds`` alongside 2-decimal
+    ``hours`` (minimum ``1`` second / ``0.01`` h for a brief positive session,
+    maximum ``24:00`` / ``86400`` s). Refuses with 409
     ``timesheet_period_locked`` if the workday falls inside an already approved
     or payroll-transferred timesheet period for that employee.
 
@@ -274,6 +276,8 @@ async def get_timeliste_uke(
         week_end=weekly.week_end,
         normal_hours_per_week=weekly.normal_hours_per_week,
         total_worked_hours=weekly.total_worked_hours,
+        total_worked_duration_seconds=weekly.total_worked_duration_seconds,
+        total_worked_duration_display=format_duration(weekly.total_worked_duration_seconds),
         normal_hours=weekly.normal_hours,
         overtime_50_hours=weekly.overtime_50_hours,
         overtime_100_hours=weekly.overtime_100_hours,
@@ -295,6 +299,8 @@ async def get_timeliste_uke(
                 evening_weekend_hours=day.evening_weekend_hours,
                 avspasering_hours=day.avspasering_hours,
                 total_worked_hours=day.total_worked_hours,
+                total_worked_duration_seconds=day.total_worked_duration_seconds,
+                total_worked_duration_display=format_duration(day.total_worked_duration_seconds),
                 flex_delta_hours=day.flex_delta_hours,
                 entries=[_entry_response(e, names) for e in day.entries],
             )
@@ -533,6 +539,8 @@ async def get_timelister_team(
         approved_count=overview.approved_count,
         missing_count=overview.missing_count,
         total_hours=overview.total_hours,
+        total_duration_seconds=overview.total_duration_seconds,
+        total_duration_display=format_duration(overview.total_duration_seconds),
         members=[
             TeamMemberWeekResponse(
                 user_id=m.user_id,
@@ -542,6 +550,8 @@ async def get_timelister_team(
                 role=m.role,
                 normal_hours_per_week=m.normal_hours_per_week,
                 total_worked_hours=m.total_worked_hours,
+                total_worked_duration_seconds=m.total_worked_duration_seconds,
+                total_worked_duration_display=format_duration(m.total_worked_duration_seconds),
                 normal_hours=m.normal_hours,
                 overtime_hours=m.overtime_hours,
                 avspasering_hours=m.avspasering_hours,

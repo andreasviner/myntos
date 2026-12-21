@@ -54,7 +54,7 @@ account 2400, never stored separately.
 ## Good to know
 
 - To undo a payment recorded by mistake, reverse the payment voucher under
-  «Betaling» (`https://myntos.no/kontantstrom/`): see
+  «Bokfør» (`https://myntos.no/kontantstrom/`): see
   [Reverse a payment](https://myntos.no/llms/help/payments/reverse-a-payment.md).
   The supplier invoice automatically becomes open again.
 

@@ -8,6 +8,7 @@ import {
   fakturaPdfUrl,
   type Faktura,
 } from '../api';
+import { bankAccountDisplayName, resolveInvoiceBankAccount } from '../bank_account_kinds';
 import { countryDisplayName } from '../countries';
 import { el, setStatus, show } from '../dom';
 import {
@@ -423,7 +424,13 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
     }
   }
   if (item.seller_bank_account !== null) {
-    appendDetailRow(metaBox, t('Betales til', 'Pay to'), kontonummer(item.seller_bank_account), {
+    const accountName = bankAccountDisplayName(
+      resolveInvoiceBankAccount(item, ctx.state.company.bank_accounts),
+    );
+    const payTo = accountName
+      ? `${kontonummer(item.seller_bank_account)} · ${accountName}`
+      : kontonummer(item.seller_bank_account);
+    appendDetailRow(metaBox, t('Betales til', 'Pay to'), payTo, {
       mono: true,
     });
   }

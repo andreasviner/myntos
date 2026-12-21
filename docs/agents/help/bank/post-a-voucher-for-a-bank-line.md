@@ -18,6 +18,7 @@ the button: there is no confirmation step.
 ## They might ask
 
 - «Hvordan fører jeg et bankgebyr fra kontoutskriften?»
+- «Hvordan fører jeg en innbetaling mot kundefordring (konto 1500) fra inngående balanse?»
 - «Det står en betaling i banken som ikke er ført, hvordan fører jeg den?»
 - «Hva gjør «Før som nytt bilag»?»
 - "How do I book a bank transaction that isn't in my books yet?"
@@ -36,34 +37,43 @@ the button: there is no confirmation step.
 1. Open «Oversikt» in the top menu, then the link «Bankavstemming»
    (`https://myntos.no/bank/`).
 2. Under «Bevegelser på kontoen», with «Vis» on «Ikke avstemt», find the line.
-   - If Myntos already matched an unhandled EHF or receipt waiting in «Mottatt»
-     («Trolig mottatt EHF …» or «Trolig bilag i Mottatt …»), you can inspect it
+   - If Myntos already matched an unhandled EHF or receipt waiting in «Innboks»
+     («Trolig mottatt EHF …» or «Trolig bilag i Innboks …»), you can inspect it
      with «Åpne PDF» / «Åpne vedlegg», optionally click «Les med KI» (when KI
      is enabled), check «Kategori», «Mva-kode», and «Beskrivelse», and press
      **«Bokfør og avstem»** right on the card to book the voucher, archive the
      receipt, and reconcile the line in one step.
 3. Otherwise press «Før som nytt bilag» under the line. A compact form opens.
-4. Optional receipt or Mottatt link:
+4. Optional receipt or Innboks link:
    - Drop or pick 1-10 receipt files under «Slipp kvittering eller PDF her
      (valgfritt, maks 10 filer)» / «Velg kvittering». When KI is enabled for the
      company, Myntos automatically reads the dropped file with KI to pre-fill
      category, VAT code, party, and description (never posting automatically),
      or you can press «Les med KI» manually.
-   - Or choose an unhandled item from «Eller koble til bilag i Mottatt» to link
-     and archive an existing EHF or uploaded/e-mailed receipt from «Mottatt».
+   - Or choose an unhandled item from «Eller koble til bilag i Innboks» to link
+     and archive an existing EHF or uploaded/e-mailed receipt from «Innboks».
 5. At «Hva var dette?», choose what the payment was, for example «Bank- og
    kortgebyr». Only categories going the same way as the money are offered.
    The hint under the field explains the chosen category.
+   - To settle an open customer receivable from an opening balance (`IB`) or
+     SAF-T import (not an invoice issued in Myntos), choose **«Kundefordring
+     (innbetaling, konto 1500)»** on an incoming line and select the customer
+     under **«Kunde (konto 1500)»**. Customers with open balances appear first
+     with their open amount, VAT locks to code `0`, and Myntos shows how the
+     payment updates the customer's open balance.
+   - Symmetrically, to settle open supplier payables from an opening balance on
+     an outgoing line, choose **«Leverandørgjeld (betaling, konto 2400)»** and
+     select the supplier under **«Leverandør (konto 2400)»**.
 6. Check «Mva-kode», optional «Motpart (valgfritt)», and «Beskrivelse» (filled
    in from the bank text, receipt, or KI suggestion; edit it so it clearly says
    what the payment was).
 7. Read «Beløp, dato og retning kommer fra banken: …». Those cannot be
    changed here.
 8. Press «Før og avstem». The voucher is posted, any attached receipt or
-   selected Mottatt document is archived in the bilag archive, and the line says
+   selected Innboks document is archived in the bilag archive, and the line says
    «Ført fra denne linjen som bilag …».
 9. If you posted without attaching a receipt and get one later, attach it to
-   the new voucher under «Betaling» in the top menu: find the voucher number in
+   the new voucher under «Bokfør» in the top menu: find the voucher number in
    the list and choose «Legg ved bilag».
 
 ## If something stops them
@@ -73,7 +83,7 @@ the button: there is no confirmation step.
 | No «Før som nytt bilag» | Their role is «Leser», or the line is already reconciled | Ask a «Medlem» or more; check «Vis» |
 | «String should have at least 1 character» | «Beskrivelse» is empty | Write what the payment was |
 | «konto … er deaktivert. Aktiver den i kontoplanen, eller velg en annen konto» | The category's account has been switched off in the chart of accounts | Choose another category, or ask an «Administrator» to reactivate the account: [Deactivate or reactivate an account](https://myntos.no/llms/help/chart-of-accounts/deactivate-an-account.md) |
-| «selskapet var ikke mva-registrert …» | The category assumes VAT the company could not deduct on that date | Choose a category without VAT, or enter it under «Betaling» with mva-kode 0 |
+| «selskapet var ikke mva-registrert …» | The category assumes VAT the company could not deduct on that date | Choose a category without VAT, or enter it under «Bokfør» with mva-kode 0 |
 | «regnskapsåret … er avsluttet» | The bank's date is in a closed year | Nothing can be posted into a closed year |
 | «selskapets første regnskapsår i Myntos er …» | The date is before the books in Myntos start | It belongs to the opening balance, not to Myntos's books |
 | «banklinjen er allerede avstemt» | Someone reconciled the line meanwhile | Reload the page |
@@ -83,9 +93,9 @@ the button: there is no confirmation step.
 - The form defaults to the category's usual VAT code and account, and lets you
   pick another «Mva-kode», an optional «Motpart (valgfritt)», active
   dimensions, and 1-10 receipt files (or link an unhandled item from
-  «Mottatt») directly before pressing «Før og avstem». To book to a custom
+  «Innboks») directly before pressing «Før og avstem». To book to a custom
   account you added to the chart of accounts, enter the payment under
-  «Betaling» («Registrer betaling», with «Betalt via» «Bankkonto», the bank's
+  «Bokfør» («Registrer betaling», with «Betalt via» «Bankkonto», the bank's
   date and exactly the bank's amount), then come back and press «Bekreft» on
   the suggestion.
 - A posted voucher cannot be edited or deleted. If it was wrong:

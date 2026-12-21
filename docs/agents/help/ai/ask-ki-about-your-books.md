@@ -10,8 +10,9 @@ skill: myntos-ki
 The **KI** tab in the top menu (`https://myntos.no/ki/`) opens a chat window
 titled «Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.». Every
 question is answered directly from the company's live books (income statement,
-balance sheet, unpaid invoices, incoming unbooked bills, deadlines, and up to
-25 relevant posted vouchers looked up automatically for the question), and the
+balance sheet, unpaid invoices, incoming unbooked EHF and Innboks e-mail
+invoices, «Søppelpost» quarantine items, deadlines, and relevant posted
+vouchers or attachments looked up on demand for the question), and the
 chat can also show interactive charts (columns, lines, donuts, horizontal bars,
 and tables) drawn directly from the books using the same chart backend as
 «Analyse», as well as generate A4 PDF documents (custom summaries, tables,
@@ -21,6 +22,7 @@ directly inside the chat window or downloaded via «Last ned PDF».
 ## They might ask
 
 - «Kan jeg chatte med regnskapet mitt i Myntos?»
+- «Kan KI-chatten lese e-postfakturaer og kvitteringer i Innboks og Søppelpost?»
 - «Kan KI-chatten lage grafer og diagrammer av regnskapet mitt?»
 - «Kan KI-chatten lage og forhåndsvise en PDF jeg kan laste ned?»
 - «Hvor er KI-chat i Myntos?»
@@ -89,16 +91,29 @@ directly inside the chat window or downloaded via «Last ned PDF».
 - Saved threads belong strictly to one company, stay in Myntos's database in
   the EEA, and are deleted if you delete the thread or when the company is
   deleted.
+- **Direct reading of Innboks e-post & Søppelpost:** When you are signed in on
+  the website, Myntos's built-in KI can directly check counts and read received
+  e-mail invoices, receipts, «Søppelpost» items, and their extracted PDF text
+  without asking for separate approval first. (Connected external AI assistants
+  using an API key can always see counts via `mottak/antall`, but must wait on
+  «Godkjenning» before reading actual e-mail contents unless you press
+  «Godkjenn og tillat fremover».)
 - Built-in KI runs strictly inside Norway and the EU/EEA (Løynd in Norway and
   OVHcloud in France for «Lite», «Medium» and «Smart»; Google Cloud Vertex AI
   in the EU with ephemeral RAM-only caching and no disk retention for «Ultra»
   on KI Pro/Ekspert), with zero model training, unless an owner/admin
-  explicitly configures a custom AI backend under `/utvikler/`. PDFs and
-  receipt images are not sent in KI chat, only structured figures and voucher
-  text.
+  explicitly configures a custom AI backend under `/utvikler/`. When you ask
+  about a specific voucher attachment or Innboks receipt, Myntos reads PDF text
+  locally and processes any images exclusively on Løynd's servers in Norway.
+
+- **Connect your own AI assistant:** The bottom-left sidebar also includes
+  **Inviter en KI** (`https://myntos.no/organisasjon/?focus=ki-invite#tilgang`),
+  which opens «Tilgang» with the «Inviter en KI» button highlighted in green so
+  you can create an API key for ChatGPT, Claude, or a local model.
 
 ## Related
 
+- [Invite an AI to work in the books](https://myntos.no/llms/help/ai/invite-an-ai.md)
 - [What Myntos's own KI does](https://myntos.no/llms/help/ai/what-myntos-ki-does.md)
 - [Choose the KI level, and add a picture to a KI box](https://myntos.no/llms/help/ai/choose-a-ki-level.md)
 - [Buy a KI plan for a company](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)

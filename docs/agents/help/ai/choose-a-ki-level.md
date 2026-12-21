@@ -1,6 +1,6 @@
 ---
 title: Choose the KI level, and add a picture to a KI box
-description: How a person chooses «Lite», «Medium», «Smart» or «Ultra» under «KI-nivå» beside a KI text box in Myntos (the bilag on «Betaling», both boxes on «Faktura») or on «Analyse» and «Mottatt», what each level is, what the line under the box means, why an answer can come from a lower level anyway, and how «Legg ved bilde» turns a screenshot into text in the box. Use when someone asks which KI level to choose, why «Medium», «Smart» or «Ultra» cannot be chosen, why the answer came from a lower level, or whether they can paste a screenshot into the KI box.
+description: How a person chooses «Lite», «Medium», «Smart» or «Ultra» under «KI-nivå» beside a KI text box in Myntos (the bilag on «Bokfør», both boxes on «Faktura») or on «Analyse» and «Innboks», what each level is, what the line under the box means, why an answer can come from a lower level anyway, and how «Legg ved bilde» turns a screenshot into text in the box. Use when someone asks which KI level to choose, why «Medium», «Smart» or «Ultra» cannot be chosen, why the answer came from a lower level, or whether they can paste a screenshot into the KI box.
 pages: /analyse/ /faktura/ /innkommende/ /ki/ /kontantstrom/
 skill: myntos-ki
 ---
@@ -9,11 +9,11 @@ skill: myntos-ki
 
 Every box where a person writes to Myntos's own KI has the same bar under the
 text: a picture button, the choice «KI-nivå» and the page's own button. There
-are three such boxes: the bilag on «Betaling» (`https://myntos.no/kontantstrom/`)
+are three such boxes: the bilag on «Bokfør» (`https://myntos.no/kontantstrom/`)
 and both boxes on «Faktura» (`https://myntos.no/faktura/`). The same «KI-nivå»
 choice also sits where KI is used without a text box: on «Analyse»
 (`https://myntos.no/analyse/`) under «Gå dypere» for «Dyp KI-analyse», and on
-«Mottatt» (`https://myntos.no/innkommende/`) under «Bokfør som bilag» for
+«Innboks» (`https://myntos.no/innkommende/`) under «Bokfør som bilag» for
 «Les vedlegg med KI».
 
 | Level | What it is | Needs |
@@ -63,7 +63,7 @@ only «Medium», «Smart» and «Ultra» count against the plan's weekly quota.
      with the link «Bytt plan» (`/planer/`, for owners) or «Om KI-nivåene»
      (`/ki/about/#nivaer`), when the weekly quota is spent.
 4. Press the page's button («Fyll ut fakturaen», «Foreslå linjer», or, on
-   «Betaling», «Fyll ut med KI» / «Oppdater»). Before anyone picks a specific level, Myntos
+   «Bokfør», «Fyll ut med KI» / «Oppdater»). Before anyone picks a specific level, Myntos
    defaults to the highest level the company's current plan supports («Ultra» on
    KI Pro/Ekspert, «Smart» on KI Start/Pluss, or «Lite» without a plan/quota).
    Any explicit choice is remembered in this browser for every KI box in Myntos,
@@ -83,7 +83,7 @@ sale.
    den før du sender.».
 3. Read it through and correct it, then press the page's button as usual.
 
-On «Betaling», the same place says «Legg ved bilag». Choosing a file there, or
+On «Bokfør», the same place says «Legg ved bilag». Choosing a file there, or
 pasting an image straight into «Beskrivelse» (Ctrl+V / Cmd+V), adds the file
 as the payment's bilag, the same as «Last opp faktura, kvittering eller
 skjermbilder»
@@ -113,10 +113,13 @@ in «Beskrivelse».
 - «Medium» and «Smart» run on Løynd's own machines in Norway when they are
   free, and otherwise on extra KI capacity in the EU that Løynd uses. Nothing
   leaves the EEA, nothing is stored there, and nothing trains a model.
-- A picture added with «Legg ved bilde» is always read on Løynd's own machines
-  in Norway, whatever the level, and counts against no quota. It is not stored: only the
-  text it became goes on, once they press the button. An iPhone photo (HEIC)
-  is read through a copy without its location data.
+- Pictures and scanned PDFs are read natively by the KI level chosen (with
+  EXIF/GPS location data stripped first; iPhone HEIC photos are converted to
+  EXIF-stripped JPEG). Digital PDFs extract locally in Myntos without using any
+  AI model. Nothing is stored by the AI provider.
+- «Legg ved bilde» on «Faktura» extracts text into the text box before you
+  press the button; in KI chat (`/ki/`) and on «Bokfør» (`/kontantstrom/`),
+  images are read directly by the selected KI level.
 - A KI plan is the company's, so everyone who may write in it can choose
   «Medium» or «Smart», not only the owner who bought it.
 

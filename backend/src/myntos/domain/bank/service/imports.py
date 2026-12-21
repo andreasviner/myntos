@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -42,12 +41,12 @@ from ._common import (
     _CSV_FALLBACK_FILENAME,
     _CSV_PREVIEW_SAMPLE_LIMIT,
     _FALLBACK_FILENAME,
-    _ORE,
     CSV_CAMT_VERSION,
     CSV_CONTENT_TYPE,
     XML_CONTENT_TYPE,
     logger,
 )
+from .dedup import plan_bank_lines
 
 # --- Import ------------------------------------------------------------------------
 
@@ -229,26 +228,28 @@ async def import_statement_file(
     ]
 
     # Keyed per account, across every statement in the file, so a file holding
-    # two overlapping days of the same account dedups against itself as well as
-    # against what was imported before.
+    # two overlapping days of the same account dedups against itself, against
+    # earlier camt.053 statements, and against cross-source PSD2/CSV imports.
     planned: list[tuple[camt.ParsedStatement, list[tuple[str, camt.ParsedEntry, bool]]]] = []
-    claimed: dict[tuple[int, str], camt.ParsedEntry] = {}
+    claimed_by_account: dict[int, dict[str, camt.ParsedEntry]] = {}
+    consumed_by_account: dict[int, set[int]] = {}
     for statement in resolved_statements:
         account = accounts[statement.account_number]
-        keys = camt.dedup_keys(statement.entries)
-        held = await _held_lines(db, account.id, keys)
-        rows: list[tuple[str, camt.ParsedEntry, bool]] = []
-        for key, entry in zip(keys, statement.entries, strict=True):
-            previous = held.get(key)
-            earlier = claimed.get((account.id, key))
-            if previous is not None:
-                _assert_same(key, entry, previous.booking_date, previous.amount, previous.direction)
-            elif earlier is not None:
-                _assert_same(key, entry, earlier.booking_date, earlier.amount, earlier.direction)
-            known = previous is not None or earlier is not None
-            if not known:
-                claimed[(account.id, key)] = entry
-            rows.append((key, entry, known))
+        account_claimed = claimed_by_account.setdefault(account.id, {})
+        account_consumed = consumed_by_account.setdefault(account.id, set())
+        plan = await plan_bank_lines(
+            db,
+            company_id=company.id,
+            bank_account_id=account.id,
+            entries=statement.entries,
+            source="camt053",
+            skip_semantic_matches=True,
+            mutate_existing=False,
+            heal_duplicates=False,
+            claimed_keys=account_claimed,
+            consumed_db_ids=account_consumed,
+        )
+        rows = [(item.dedup_key, item.entry, item.known) for item in plan.rows]
         planned.append((statement, rows))
 
     display_name = _display_name(filename)
@@ -383,73 +384,29 @@ async def _plan_csv_rows(
 ) -> tuple[list[tuple[str, camt.ParsedEntry, CsvPreviewLineStatus]], int]:
     """Classify CSV entries as ``ny``, ``finnes`` (exact key), or ``overlapp`` (cross-source).
 
-    When ``account`` already has lines in ``[min_date, max_date]`` from another
-    import source (such as PSD2 or ``camt.053`` whose ``ref:`` keys differ from
-    a CSV's ``fp:`` fingerprints), matching ``(booking_date, direction, amount)``
-    triples by multiset prevents duplicate bank lines across the boundary while
-    preserving multiple genuinely identical bookings on the same day.
+    Delegates to :func:`plan_bank_lines` with ``mutate_existing=False`` so both
+    CSV dry-run previews and imports share identical 1-to-1 multiset overlap
+    matching against existing ``camt.053`` and PSD2 lines while refusing to
+    collapse entries carrying distinct KIDs or EndToEndIds.
     """
-    keys = camt.dedup_keys(entries)
     if account is None or not entries:
+        keys = camt.dedup_keys(entries)
         return [(key, entry, "ny") for key, entry in zip(keys, entries, strict=True)], 0
 
-    held = await _held_lines(db, account.id, keys)
-    min_date = min(e.booking_date for e in entries)
-    max_date = max(e.booking_date for e in entries)
-
-    period_lines = list(
-        await db.scalars(
-            select(BankStatementLine).where(
-                BankStatementLine.company_id == company.id,
-                BankStatementLine.bank_account_id == account.id,
-                BankStatementLine.booking_date >= min_date,
-                BankStatementLine.booking_date <= max_date,
-            )
-        )
+    plan = await plan_bank_lines(
+        db,
+        company_id=company.id,
+        bank_account_id=account.id,
+        entries=entries,
+        source="csv-v1",
+        skip_semantic_matches=skip_existing_matches,
+        mutate_existing=False,
+        heal_duplicates=False,
     )
-    existing_in_period = len(period_lines)
-
-    # First pass: resolve exact dedup_key matches (and enforce bank_reference conflict checks).
-    exact_keys_matched: set[str] = set()
-    claimed: dict[str, camt.ParsedEntry] = {}
-    preliminary: list[tuple[str, camt.ParsedEntry, bool]] = []
-    for key, entry in zip(keys, entries, strict=True):
-        previous = held.get(key)
-        earlier = claimed.get(key)
-        if previous is not None:
-            _assert_same(key, entry, previous.booking_date, previous.amount, previous.direction)
-            exact_keys_matched.add(key)
-        elif earlier is not None:
-            _assert_same(key, entry, earlier.booking_date, earlier.amount, earlier.direction)
-        exact_known = previous is not None or earlier is not None
-        if not exact_known:
-            claimed[key] = entry
-        preliminary.append((key, entry, exact_known))
-
-    # Build a multiset of remaining DB lines in the same date range that were NOT
-    # already explained by exact dedup_key matches (e.g. PSD2 or camt.053 lines).
-    overlap_pool: Counter[tuple[date, CashFlowDirection, Decimal]] = Counter()
-    if skip_existing_matches and period_lines:
-        for line in period_lines:
-            if line.dedup_key in exact_keys_matched:
-                continue
-            overlap_pool[
-                (line.booking_date, line.direction, Decimal(str(line.amount)).quantize(_ORE))
-            ] += 1
-
-    planned: list[tuple[str, camt.ParsedEntry, CsvPreviewLineStatus]] = []
-    for key, entry, exact_known in preliminary:
-        if exact_known:
-            planned.append((key, entry, "finnes"))
-            continue
-        triple = (entry.booking_date, entry.direction, entry.amount.quantize(_ORE))
-        if skip_existing_matches and overlap_pool[triple] > 0:
-            overlap_pool[triple] -= 1
-            planned.append((key, entry, "overlapp"))
-            continue
-        planned.append((key, entry, "ny"))
-
-    return planned, existing_in_period
+    planned: list[tuple[str, camt.ParsedEntry, CsvPreviewLineStatus]] = [
+        (item.dedup_key, item.entry, item.status) for item in plan.rows
+    ]
+    return planned, plan.existing_in_period
 
 
 async def _resolve_csv_statement_fx(
@@ -775,40 +732,3 @@ async def import_statement_csv(
 
 def _cut(value: str | None, length: int) -> str | None:
     return value[:length] if value else None
-
-
-async def _held_lines(
-    db: AsyncSession, bank_account_pk: int, keys: Sequence[str]
-) -> dict[str, BankStatementLine]:
-    if not keys:
-        return {}
-    rows = await db.scalars(
-        select(BankStatementLine).where(
-            BankStatementLine.bank_account_id == bank_account_pk,
-            BankStatementLine.dedup_key.in_(list(set(keys))),
-        )
-    )
-    return {line.dedup_key: line for line in rows}
-
-
-def _assert_same(
-    key: str,
-    entry: camt.ParsedEntry,
-    booking_date: date,
-    amount: Decimal,
-    direction: CashFlowDirection,
-) -> None:
-    """A line we already hold must say what it said the first time.
-
-    Only reachable for a bank reference: a fingerprint *is* those fields, so a
-    changed one is a different fingerprint and simply a new line.
-    """
-    if (entry.booking_date, entry.amount, entry.direction) == (booking_date, amount, direction):
-        return
-    reference = key.removeprefix("ref:")
-    raise BankStatementConflictError(
-        f"bankreferansen {reference} er allerede importert med {direction.value} {amount} "
-        f"kroner bokført {booking_date.isoformat()}, men denne filen sier "
-        f"{entry.direction.value} {entry.amount} kroner bokført {entry.booking_date.isoformat()}. "
-        "Filen er ikke importert. Kontakt banken om utskriften er rettet"
-    )

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
-from urllib.parse import quote
 
 from myntos.domain.bank.errors import OpenBankingRemoteError
 
@@ -16,6 +15,7 @@ from .errors import (
     _parse_payment_status,
     _parse_sca,
     _redact_log_message,
+    _safe_path_segment,
     _translate_field_errors,
 )
 from .transport import _ZtlTransportBase
@@ -127,7 +127,7 @@ class _ZtlPaymentsMixin(_ZtlTransportBase):
     async def get_payment_status(self, payment_id: str) -> ZtlPaymentStatus:
         raw, req_id = await self._request(
             "GET",
-            f"/api/v2/payments/{quote(payment_id, safe='')}/status",
+            f"/api/v2/payments/{_safe_path_segment(payment_id, label='betalings-ID')}/status",
             action_nb="statusoppslag på betaling",
         )
         return _parse_payment_status(raw, ztl_request_id=req_id)
@@ -136,7 +136,7 @@ class _ZtlPaymentsMixin(_ZtlTransportBase):
         """Download ZTL cross-border payment progress PDF (``GET .../progress-pdf``)."""
         raw, req_id = await self._request(
             "GET",
-            f"/api/v2/payments/{quote(payment_id, safe='')}/progress-pdf",
+            f"/api/v2/payments/{_safe_path_segment(payment_id, label='betalings-ID')}/progress-pdf",
             action_nb="henting av betalingsbevis (PDF)",
             expect_bytes=True,
         )
@@ -285,7 +285,7 @@ class _ZtlPaymentsMixin(_ZtlTransportBase):
     ) -> ZtlApprovalResult:
         raw, req_id = await self._request(
             "GET",
-            f"/api/v2/payments/approve/{quote(approval_id, safe='')}",
+            f"/api/v2/payments/approve/{_safe_path_segment(approval_id, label='godkjennings-ID')}",
             action_nb="statusoppslag på betalingsgodkjenning",
             extra_headers={"consent-id": consent_id},
             psu=psu,
@@ -395,7 +395,7 @@ class _ZtlPaymentsMixin(_ZtlTransportBase):
     ) -> tuple[tuple[ZtlPayrollTxStatus, ...], str | None]:
         raw, req_id = await self._request(
             "GET",
-            f"/api/v2/payroll/{quote(payroll_id, safe='')}/status",
+            f"/api/v2/payroll/{_safe_path_segment(payroll_id, label='lønnsutbetalings-ID')}/status",
             action_nb="statusoppslag på lønnsutbetaling",
         )
         rows = raw.get("transactions") if isinstance(raw, dict) else []

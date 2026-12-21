@@ -213,9 +213,6 @@ export const listQuotes = (
   return request<QuoteResponse[]>(`/api/v1/companies/${companyId}/tilbud${qs ? `?${qs}` : ''}`);
 };
 
-export const getQuote = (companyId: number, quoteId: number): Promise<QuoteResponse> =>
-  request<QuoteResponse>(`/api/v1/companies/${companyId}/tilbud/${quoteId}`);
-
 export const createQuote = (
   companyId: number,
   payload: CreateQuotePayload,

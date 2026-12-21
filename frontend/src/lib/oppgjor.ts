@@ -53,7 +53,7 @@ export const SALES_TAX_CODE_OPTIONS: readonly TaxCodeOption[] = [
   {
     code: '6',
     label: 'Kode 6: Unntatt fra mva-loven (0 %)',
-    defaultIncomeAccount: '3100',
+    defaultIncomeAccount: '3200',
     requiresVatRegistration: true,
   },
   {

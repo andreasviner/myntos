@@ -17,8 +17,14 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.saft.errors import InvalidSaftFileError
+from myntos.saft.formats.vat import (
+    STANDARD_SAFT_VAT_CODES,
+    infer_vat_code_from_rate,
+    normalize_vat_code,
+    resolve_tabular_vat_code,
+    vat_rate_for_code,
+)
 
 ZERO = Decimal("0.00")
 ORE = Decimal("0.01")
@@ -31,9 +37,10 @@ _SPACES_RE = re.compile(r"[\s\u00a0\u2009\u202f]+")
 _DIGITS_RE = re.compile(r"\D")
 _ISO_DATE_RE = re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$")
 _COMPACT_DATE_RE = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
-_NO_DATE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$")
-_SLASH_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{2,4})$")
+_NO_DATE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{2,4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$")
+_SLASH_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{2,4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$")
 _TEXT_MONTH_RE = re.compile(r"^(\d{1,2})[\s.-]+([A-Za-zæøåÆØÅ]{3,12})[\s.,-]+(\d{2,4})$")
+_MONTH_DAY_YEAR_RE = re.compile(r"^([A-Za-zæøåÆØÅ]{3,12})[\s.-]+(\d{1,2})[\s.,-]+(\d{2,4})$")
 
 _MONTH_NAMES: dict[str, int] = {
     "jan": 1,
@@ -789,6 +796,15 @@ def parse_date(raw: str, *, prefer_day_first: bool = True) -> date | None:
             year += 2000 if year < 70 else 1900
         if month_opt is not None:
             return _checked_date(year, month_opt, day)
+    m = _MONTH_DAY_YEAR_RE.match(text)
+    if m is not None:
+        month_opt = _MONTH_NAMES.get(m.group(1).lower())
+        day = int(m.group(2))
+        year = int(m.group(3))
+        if year < 100:
+            year += 2000 if year < 70 else 1900
+        if month_opt is not None:
+            return _checked_date(year, month_opt, day)
     return None
 
 
@@ -805,7 +821,7 @@ def normalize_account_id(raw: str) -> str:
     text = raw.strip()
     if not text:
         return ""
-    token = text.split(" ", 1)[0].strip()
+    token = text.split(None, 1)[0].strip()
     # Dotted sub-accounts like Tripletex's 1570.10 or 3041.20.512 -> 157010 / 304120512
     if re.fullmatch(r"\d{4}(?:\.\d+)+", token):
         return token.replace(".", "")
@@ -818,57 +834,11 @@ def normalize_account_id(raw: str) -> str:
     return token
 
 
-def normalize_vat_code(raw: str | None) -> str:
-    """Normalize a standard Norwegian MVA code, stripping leading zeros on numeric codes."""
-    if not raw:
-        return ""
-    cleaned = raw.strip()
-    if not cleaned:
-        return ""
-    # Strip prefixes like "MVA 3" or "Kode 1" -> "3" / "1"
-    m = re.fullmatch(r"(?:mva|kode|vat)?[\s:-]*0*(\d{1,2})", cleaned, re.IGNORECASE)
-    if m is not None:
-        return m.group(1)
-    # Strip leading zeros on pure numeric strings ("03" -> "3", "00" -> "0")
-    if cleaned.isdigit():
-        return cleaned.lstrip("0") or "0"
-    return cleaned
-
-
-def vat_rate_for_code(code: str) -> Decimal:
-    """Standard percentage rate (e.g. ``Decimal('25.00')``) for a Norwegian standard VAT code."""
-    norm = normalize_vat_code(code)
-    known = TAX_CODES_BY_CODE.get(norm)
-    if known is not None:
-        return (known.rate * Decimal("100")).quantize(ORE)
-    return ZERO
-
-
-def infer_vat_code_from_rate(
-    *, account_number: str, amount: Decimal, vat_amount: Decimal
-) -> tuple[str, Decimal] | None:
-    """Infer standard Norwegian VAT code and rate when only net amount and VAT amount exist."""
-    if ZERO in (amount, vat_amount):
-        return None
-    ratio = (abs(vat_amount) / abs(amount) * Decimal("100")).quantize(Decimal("0.1"))
-    is_sale = account_number.startswith("3") or (
-        not account_number.startswith(("4", "5", "6", "7")) and amount < ZERO
-    )
-    if Decimal("24.5") <= ratio <= Decimal("25.5"):
-        return ("3" if is_sale else "1"), Decimal("25.00")
-    if Decimal("14.5") <= ratio <= Decimal("15.5"):
-        return ("31" if is_sale else "11"), Decimal("15.00")
-    if Decimal("11.5") <= ratio <= Decimal("12.5"):
-        return ("33" if is_sale else "13"), Decimal("12.00")
-    if Decimal("10.8") <= ratio <= Decimal("11.4"):
-        return ("32" if is_sale else "12"), Decimal("11.11")
-    return None
-
-
 __all__ = [
     "ORE",
     "PROGRAMS",
     "PROGRAMS_BY_SLUG",
+    "STANDARD_SAFT_VAT_CODES",
     "ZERO",
     "AccountingProgram",
     "clean_orgnr",
@@ -882,5 +852,6 @@ __all__ = [
     "parse_amount",
     "parse_csv_matrix",
     "parse_date",
+    "resolve_tabular_vat_code",
     "vat_rate_for_code",
 ]

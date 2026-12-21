@@ -25,13 +25,16 @@ export async function loadRouteBundle(pathname: string): Promise<TranslationBund
     path === '/planer/' ||
     path === '/bankpriser/' ||
     path === '/kid-og-ocr/' ||
+    path === '/voec-og-importmva/' ||
     path === '/ki/about/' ||
     path === '/ki/selvhosting/' ||
+    path === '/llms/' ||
     path === '/selvhosting/' ||
     path === '/datadeling/' ||
     path === '/personvern/' ||
     path === '/databehandleravtale/' ||
     path === '/sikkerhet/' ||
+    path === '/kvantesikkerhet/' ||
     path === '/status/' ||
     path === '/vilkar/' ||
     path === '/ansvar/' ||
@@ -51,7 +54,6 @@ export async function loadRouteBundle(pathname: string): Promise<TranslationBund
   if (
     path === '/logg-inn/' ||
     path === '/registrer/' ||
-    path === '/registrert/' ||
     path === '/glemt-passord/' ||
     path === '/nytt-passord/' ||
     path === '/bekreft-epost/' ||

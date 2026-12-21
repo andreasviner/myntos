@@ -1,0 +1,219 @@
+{/* ======================================================================== */}
+  {/* FANE 2: Dagsoppgjør (Z-rapport)                                          */}
+  {/* ======================================================================== */}
+  <section
+    class="tab-panel"
+    id="panel-zrapport"
+    role="tabpanel"
+    aria-labelledby="tab-zrapport"
+    hidden
+  >
+    <div class="card">
+      <h2 class="card-title">Dagsoppgjør (Z-rapport)</h2>
+      <p class="card-hint">
+        Registrer dagens salg per mva-sats og opptalte betalinger fra kassasystemets Z-rapport.
+        Netto omsetning og utgående mva (konto 2700) beregnes automatisk, og en mindre
+        kassedifferanse føres mot konto 7790 (manko) eller 3900 (overskudd).
+      </p>
+
+      <p class="readonly-hint" id="z-readonly-hint" hidden>
+        Du har lesetilgang til dette regnskapet. Du kan forhåndsvise dagsoppgjør, men ikke bokføre
+        bilag.
+      </p>
+
+      <div class="posted-receipt" id="z-receipt" role="status" aria-live="polite" hidden>
+        <div class="posted-receipt-main">
+          <span class="posted-receipt-icon" aria-hidden="true">
+            <svg viewBox="0 0 20 20" width="18" height="18" focusable="false">
+              <path
+                d="M4.5 10.5 8.2 14.2 15.5 6.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"></path>
+            </svg>
+          </span>
+          <div class="posted-receipt-body">
+            <p class="posted-receipt-title" id="z-receipt-title"></p>
+            <p class="posted-receipt-meta" id="z-receipt-meta"></p>
+            <p class="posted-receipt-actions">
+              <a class="btn-link" id="z-receipt-link" href="/bilag/">Åpne i bilagsregisteret</a>
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="posted-receipt-close"
+          id="z-receipt-close"
+          aria-label="Lukk bekreftelse"
+        >
+          ×
+        </button>
+      </div>
+
+      <p class="status" id="z-status" hidden></p>
+
+      <form id="z-form" novalidate>
+        <div class="form-grid">
+          <label class="field">
+            <span>Oppgjørsdato</span>
+            <input type="date" id="z-date" required />
+          </label>
+
+          <label class="field">
+            <span>Z-rapportnummer</span>
+            <input type="text" id="z-number" maxlength="35" placeholder="Z-0042" />
+          </label>
+
+          <label class="field field-wide">
+            <span>Beskrivelse</span>
+            <input
+              type="text"
+              id="z-description"
+              maxlength="255"
+              placeholder="Dagsoppgjør kasse 1"
+            />
+          </label>
+        </div>
+
+        {/* Salg per mva-sats */}
+        <div class="dyn-section">
+          <div class="dyn-head">
+            <div>
+              <h3 class="sub-title">Salg per mva-sats (brutto inkl. mva)</h3>
+              <p class="muted small-note">
+                Oppgi brutto salgstall direkte fra Z-rapporten for hver mva-sats.
+              </p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-small" id="btn-add-sale">
+              Legg til salgslinje
+            </button>
+          </div>
+          <div class="dyn-rows" id="z-sales-rows"></div>
+        </div>
+
+        {/* Betalingsmåter */}
+        <div class="dyn-section">
+          <div class="dyn-head">
+            <div>
+              <h3 class="sub-title">Betalingsmåter</h3>
+              <p class="muted small-note">
+                Kontant føres på 1900, bankkort og Vipps på 1580 eller 1920, gavekort på 2900.
+              </p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-small" id="btn-add-payment">
+              Legg til betalingsmåte
+            </button>
+          </div>
+          <div class="dyn-rows" id="z-payment-rows"></div>
+        </div>
+
+        {/* Direkte balanseindikator */}
+        <div class="balance-banner" id="z-balance-banner" data-state="empty" role="status" aria-live="polite">
+          <div class="balance-metrics">
+            <span>
+              Sum salg (brutto): <strong class="num" id="z-live-sales">kr 0,00</strong>
+            </span>
+            <span>
+              Sum betalinger: <strong class="num" id="z-live-payments">kr 0,00</strong>
+            </span>
+          </div>
+          <div class="balance-verdict">
+            <span class="balance-pill" id="z-live-pill">Ikke utfylt</span>
+            <span class="balance-note" id="z-live-note">
+              Fyll inn salg og betalingsmåter for å kontrollere balansen.
+            </span>
+          </div>
+        </div>
+
+        {/* Kassedifferanse-valg */}
+        <div class="variance-controls">
+          <label class="checkbox-field">
+            <input type="checkbox" id="z-allow-variance" checked />
+            <span>Tillat kassedifferanse (manko på konto 7790 / overskudd på konto 3900)</span>
+          </label>
+          <label class="field" id="z-variance-reason-wrap" hidden>
+            <span>Begrunnelse for kassedifferanse (påkrevd ved avvik over 100 kr)</span>
+            <input
+              type="text"
+              id="z-variance-reason"
+              maxlength="255"
+              placeholder="For eksempel tellefeil i kasse ved skiftbytte"
+            />
+          </label>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="btn-preview-z">
+            Forhåndsvis bilag
+          </button>
+          <button type="button" class="btn btn-ghost" id="btn-reset-z">Nullstill skjema</button>
+        </div>
+      </form>
+    </div>
+
+    {/* Forhåndsvisning av dagsoppgjøret */}
+    <div class="card preview-card" id="z-preview-card" hidden>
+      <div class="preview-head">
+        <div>
+          <h2 class="card-title" id="z-preview-title">Forhåndsvisning av dagsoppgjør</h2>
+          <p class="card-hint" id="z-preview-meta"></p>
+        </div>
+        <span class="pill pill-positive" id="z-preview-badge">I balanse</span>
+      </div>
+
+      <div class="kpi-grid kpi-grid-5">
+        <div class="kpi">
+          <span class="kpi-label">Brutto salg</span>
+          <strong class="kpi-value num" id="z-kpi-gross"></strong>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Netto salg eks. mva</span>
+          <strong class="kpi-value num" id="z-kpi-net"></strong>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Utgående mva (2700)</span>
+          <strong class="kpi-value num" id="z-kpi-vat"></strong>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Sum betalinger</span>
+          <strong class="kpi-value num" id="z-kpi-payments"></strong>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Kassedifferanse</span>
+          <strong class="kpi-value num" id="z-kpi-variance"></strong>
+        </div>
+      </div>
+
+      <div class="notice notice-warn" id="z-warnings" hidden></div>
+      <div class="notice notice-info" id="z-autocreate" hidden></div>
+
+      <h3 class="sub-title">Bilagslinjer (debet = kredit)</h3>
+      <div class="table-scroll">
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th>Konto</th>
+              <th>Tekst</th>
+              <th>MVA</th>
+              <th class="num">Debet</th>
+              <th class="num">Kredit</th>
+            </tr>
+          </thead>
+          <tbody id="z-lines-body"></tbody>
+          <tfoot>
+            <tr class="sum-row">
+              <td colspan="3">Sum bilag</td>
+              <td class="num" id="z-sum-debit"></td>
+              <td class="num" id="z-sum-credit"></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <div class="form-actions preview-actions">
+        <button type="button" class="btn btn-primary" id="btn-book-z">Bokfør dagsoppgjør</button>
+      </div>
+    </div>
+  </section>

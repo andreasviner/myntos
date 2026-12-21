@@ -154,6 +154,8 @@ async def record(
     2700/2710/2711 onto 2740 Oppgjørskonto mva in the same transaction so the
     VAT accounts close cleanly and a bank payment on 2740 balances.
     """
+    # Lock the company row so concurrent "filed elsewhere" and settlement writes serialize.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     filings = await service.filings_for(db, company, termin, naering, setup)
     if service.latest_filed(filings) is not None:
         raise AlreadyFiledError(

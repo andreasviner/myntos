@@ -1,6 +1,6 @@
 ---
 title: Book production subsidies
-description: How a farmer registers produksjonstilskudd, avløsertilskudd and other farm subsidies from Landbruksdirektoratet on the Betaling page in Myntos - which year they belong to, that they carry no VAT, and how to split the payment by subsidy type with the bunnfradrag as its own line. Use when someone asks how to book tilskudd, produksjonstilskudd or avløsertilskudd.
+description: How a farmer registers produksjonstilskudd, avløsertilskudd and other farm subsidies from Landbruksdirektoratet on the Bokfør page in Myntos - which year they belong to, that they carry no VAT, and how to split the payment by subsidy type with the bunnfradrag as its own line. Use when someone asks how to book tilskudd, produksjonstilskudd or avløsertilskudd.
 pages: /kontantstrom/
 skill: myntos-landbruk
 ---
@@ -28,7 +28,7 @@ type for each, so the books show what the farm received for what.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`).
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
 2. Upload the tilskuddsbrev, or click «Ingen bilag? Fyll inn manuelt». Choose
    «Penger inn», and set «Dato» to the day the money arrived.
 3. With one type of subsidy, choose it under «Hva gjaldt det?»

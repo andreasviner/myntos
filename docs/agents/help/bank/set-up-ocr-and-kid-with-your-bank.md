@@ -96,6 +96,18 @@ agreement and Myntos match:
 Always choose **Modulus 10** for a new agreement unless an existing bank
 agreement requires Modulus 11 (Myntos supports both).
 
+### Switching from another invoicing program with an existing OCR agreement
+
+If your bank account already had an active OCR agreement from another program
+(such as Fiken, Tripletex, Conta, PowerOffice, or Visma), you do not need a new
+bank agreement on the same account, **but** the KID length and modulus in
+Myntos must match the existing bank agreement, or your customers' banks will
+reject payments. Open «KID-innstillinger» (on `/faktura/`, `/betalinger/`, or
+`/kid-og-ocr/`) and expand **«Bytter du fra et annet fakturaprogram? Sjekk
+gammel KID»**, paste one or two old KID numbers from previous invoices, and
+press **«Bruk dette oppsettet»** (then «Lagre KID-innstillinger») to match the
+exact digit length and modulus automatically.
+
 ## Four rules for every bank's OCR order form
 
 1. **Set «Må alle betalinger ha KID?» / «Tvungen KID» to «Nei».** If forced KID

@@ -23,7 +23,7 @@ from fastapi import APIRouter, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
-from myntos.api.v1.companies import _refresh as refresh_company_register
+from myntos.api.v1.companies_register import _refresh as refresh_company_register
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.auth.rate_limit import check_system_user_rate_limit
 from myntos.core.config import Settings, get_settings
@@ -40,11 +40,16 @@ from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.orgnr import require_company_orgnr
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations.altinn import systemregister, systemuser
 from myntos.integrations.brreg import BrregError
 
 router = APIRouter(tags=["altinn"])
 logger = logging.getLogger(__name__)
+
+# Altinn returns HTTP 400 AUTH-00001 when a requested right is missing from the
+# vendor's live Systemregister entry (or not delegable in Altinn).
+_AUTH_RIGHT_MISSING_CODE = "AUTH-00001"
 
 # Resources requested by default when a company connects Myntos in Altinn:
 # narrow to what Myntos actually calls through systembruker today (RF-1086,
@@ -155,6 +160,27 @@ def _to_item(row: CompanySystemUser) -> SystemUserItemResponse:
     )
 
 
+async def _try_sync_system_rights(
+    *,
+    requested_resources: tuple[str, ...],
+    settings: Settings,
+) -> bool:
+    """Add any missing ``SYSTEM_RESOURCES`` to Altinn's live system registration."""
+    try:
+        reg_token = await get_token_provider().get_access_token([systemregister.SCOPE])
+        return await systemregister.sync_missing_rights(
+            reg_token,
+            required_resources=requested_resources,
+            settings=settings,
+        )
+    except (MaskinportenError, systemregister.SystemRegisterError):
+        logger.warning(
+            "Altinn systemregister auto-sync skipped after %s",
+            _AUTH_RIGHT_MISSING_CODE,
+        )
+        return False
+
+
 def _status_response(
     company_id: int,
     row: CompanySystemUser | None,
@@ -212,7 +238,7 @@ async def get_system_user_status(
         context.company.id,
         row,
         get_settings(),
-        has_orgnr=context.company.has_orgnr,
+        has_orgnr=context.company.has_orgnr and not getattr(context.company, "is_test", False),
         company_verified=context.company.is_verified,
     )
 
@@ -250,6 +276,7 @@ async def create_system_user_request(
     Maskinporten rejects the request. Closed to API keys.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_non_test_company(context.company, feature="Altinn 3 systembruker")
     orgnr = require_company_orgnr(context.company, feature="Altinn 3 systembruker")
     settings = get_settings()
     if not is_systemuser_available(settings):
@@ -275,13 +302,33 @@ async def create_system_user_request(
     external_ref = systemuser_service.new_external_ref(context.company)
     try:
         token = await get_token_provider().get_access_token([systemuser.SCOPE_WRITE])
-        created = await systemuser.request_system_user(
-            token,
-            customer_orgnr=orgnr,
-            external_ref=external_ref,
-            resources=requested_resources,
-            settings=settings,
-        )
+        try:
+            created = await systemuser.request_system_user(
+                token,
+                customer_orgnr=orgnr,
+                external_ref=external_ref,
+                resources=requested_resources,
+                settings=settings,
+                suppress_error_codes=frozenset({_AUTH_RIGHT_MISSING_CODE}),
+            )
+        except systemuser.SystemUserError as first_err:
+            if (
+                first_err.status_code == 400
+                and first_err.error_code == _AUTH_RIGHT_MISSING_CODE
+                and await _try_sync_system_rights(
+                    requested_resources=requested_resources,
+                    settings=settings,
+                )
+            ):
+                created = await systemuser.request_system_user(
+                    token,
+                    customer_orgnr=orgnr,
+                    external_ref=external_ref,
+                    resources=requested_resources,
+                    settings=settings,
+                )
+            else:
+                raise
     except (
         MaskinportenError,
         systemuser.SystemUserError,
@@ -341,6 +388,7 @@ async def refresh_system_user_status(
     to API keys.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_non_test_company(context.company, feature="Altinn 3 systembruker")
     orgnr = require_company_orgnr(context.company, feature="Altinn 3 systembruker")
     settings = get_settings()
     if not is_systemuser_available(settings):

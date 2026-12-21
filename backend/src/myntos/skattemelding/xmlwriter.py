@@ -23,6 +23,7 @@ from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.xml_safe import parse_xml_clark, strip_illegal_xml_chars
 from myntos.skattemelding.schema import Child, Schema
 
 # A value is a str, int, bool, Decimal or date; a structure is a mapping of
@@ -49,7 +50,7 @@ def _text(value: object, path: str) -> str:
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, str):
-        return value
+        return strip_illegal_xml_chars(value)
     raise DocumentError(f"{path}: {type(value).__name__} is not a value")
 
 
@@ -177,8 +178,7 @@ def merge(schema: Schema, content: bytes, additions: Node) -> tuple[bytes, tuple
     filed. Skatteetaten derives them again from what is sent. A figure the
     person overrode on skatteetaten.no (``erOverstyrt``) is theirs and stays.
     """
-    # The stdlib parser: a document Skatteetaten served us, as in envelope.py.
-    root = ET.fromstring(content)  # noqa: S314
+    root = parse_xml_clark(content)
     if root.tag != f"{{{schema.namespace}}}{schema.root}":
         raise DocumentError(
             f"{_local(root.tag)} in {root.tag} is not a {schema.root} for this schema"

@@ -95,7 +95,13 @@ def _call_get_token_provider() -> Any:
 
 
 def _finding(f: Finding) -> FindingResponse:
-    return FindingResponse(severity=f.severity.value, code=f.code, message=f.message)
+    from myntos.core.error_messages_en import localize_text
+
+    return FindingResponse(
+        severity=f.severity.value,
+        code=f.code,
+        message=localize_text(f.message),
+    )
 
 
 def _snapshot(snap: compute.ClassSnapshot) -> ClassSnapshotResponse:

@@ -229,6 +229,7 @@ export type ChatActionType =
   | 'utkast_manuelt_bilag'
   | 'utkast_kontantstrom'
   | 'reverser_bilag'
+  | 'forhandsfyll_fast_faktura'
   | 'api_utfor';
 
 export interface ChatActionProposal {

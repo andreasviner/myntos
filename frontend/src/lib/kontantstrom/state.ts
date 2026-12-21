@@ -55,6 +55,7 @@ export const SOURCE_LABEL: Record<FieldSource, string> = {
   dokument: 'Fra bilaget',
   ki: 'Foreslått av KI',
   beregnet: 'Regnet om',
+  bank: 'Fra banken',
 };
 
 export interface LineValues {
@@ -140,6 +141,13 @@ export interface KontantstromActions {
 
   // Bulk import
   setBulkPanelOpen(open: boolean, focusHeading?: boolean): void;
+
+  // Compact booking confirmation card
+  syncCompactCard(): void;
+  refreshCompactCard(): void;
+  openCompactEditor(focusField?: boolean): void;
+  hideCompactCard(): void;
+  setCompactBusy(label: string | null): void;
 }
 
 export interface KontantstromContext {
@@ -276,6 +284,7 @@ export interface KontantstromContext {
   editing: CashFlowEntry | null;
   lastPosted: CashFlowEntry | null;
   lastCreditCardBalance: string;
+  compactEditorOpened: boolean;
 
   actions: KontantstromActions;
 }
@@ -414,6 +423,7 @@ export function createKontantstromContext(): KontantstromContext {
     editing: null,
     lastPosted: null,
     lastCreditCardBalance: '0.00',
+    compactEditorOpened: false,
 
     actions: {} as KontantstromActions,
   };

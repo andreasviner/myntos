@@ -1,6 +1,6 @@
 ---
 title: Choose what a payment was for
-description: How a person picks the right type in «Hva gjaldt det?» on the Betaling page in Myntos, including refunds, credit notes, money the owner puts in or takes out, loans, VAT settlements and large purchases, and what the type decides (account and VAT code). Use when someone asks which category to choose, how to record a refund, an owner's deposit or withdrawal, why the VAT code changed, or why VAT on an AliExpress (VOEC) invoice is not deducted.
+description: How a person picks the right type in «Hva gjaldt det?» on the Bokfør page in Myntos, including refunds, credit notes, money the owner puts in or takes out, loans, VAT settlements and large purchases, and what the type decides (account and VAT code). Use when someone asks which category to choose, how to record a refund, an owner's deposit or withdrawal, why the VAT code changed, or why VAT on an AliExpress (VOEC) invoice is not deducted.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -54,7 +54,7 @@ They need the role «Medlem» or more, and the form open on
 
 | The payment | Direction | Choose |
 | --- | --- | --- |
-| A customer paid for goods or services, with no invoice issued in Myntos | «Penger inn» | «Salg med 25 % mva» (or 15 %, 12 %, «Salg uten mva», «Salg til utlandet (utførsel)») |
+| A customer paid for goods or services, with no invoice issued in Myntos | «Penger inn» | «Salg med 25 % mva» (or 15 %, 12 %, «Salg uten mva» on `3100`, «Salg unntatt mva (utenfor mva-loven)» on `3200`, «Salg til utlandet (utførsel)») |
 | A supplier refunded a purchase | «Penger inn» | In the group «Penger tilbake på et kjøp», the same type the purchase was booked as |
 | The company paid money back to a customer | «Penger ut» | In the group «Kreditnota til en kunde», the same type the sale was booked as |
 | The owner put their own money in | «Penger inn» | «Innskudd fra eier» |

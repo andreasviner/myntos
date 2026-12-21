@@ -865,7 +865,11 @@ async def deliver_queued_by_ids(
                 if delivery is None or delivery.status == "delivered":
                     continue
                 endpoint = await db.get(WebhookEndpoint, delivery.endpoint_id)
-                if endpoint is None or not endpoint.active:
+                if (
+                    endpoint is None
+                    or not endpoint.active
+                    or endpoint.company_id != delivery.company_id
+                ):
                     continue
                 snap_company_id = delivery.company_id
                 snap_endpoint_id = endpoint.id

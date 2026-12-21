@@ -522,7 +522,14 @@ def test_private_recurring_and_mass_invoicing_50_ground_leases_bypasses_ehf_gate
         kids.add(body["payment_reference"])
     assert len(kids) == 3
 
-    # Recurring invoice template: VAT > 0 % blocked, 0 % succeeds and generates draft
+    # Recurring invoice template: complete recurring setup, then VAT > 0 % blocked and 0 % succeeds
+    rec_setup = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{cid}/faste-fakturaer/oppsett",
+        json={"email": "grunneier@example.no", "recurring_default_channel": "epost"},
+    )
+    assert rec_setup.status_code == 200, rec_setup.text
     bad_rec = write(
         client,
         "POST",

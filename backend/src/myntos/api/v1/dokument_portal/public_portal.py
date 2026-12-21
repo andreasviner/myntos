@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 
 from myntos.api.deps import DbSession, Storage
 from myntos.api.files import file_response
+from myntos.auth import rate_limit
 from myntos.domain.faktura import portal as portal_service
 
 from .helpers import _public_view_response
 from .schemas import PublicDocumentResponse, PublicQuoteRespondRequest
 
-public_router = APIRouter(tags=["vis_dokument"])
+public_router = APIRouter(
+    tags=["vis_dokument"],
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
 
 
 @public_router.get(

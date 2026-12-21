@@ -57,7 +57,7 @@ the «Utbytte (AS)» tab on `/laan/` without VAT.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Utbytte gjelder aksjeselskap (AS)» | The company is registered as an ENK | Use «Betaling» (`/kontantstrom/`) to record private withdrawals against `2060` |
+| «Utbytte gjelder aksjeselskap (AS)» | The company is registered as an ENK | Use «Bokfør» (`/kontantstrom/`) to record private withdrawals against `2060` |
 | Cannot press «Reverser avsetning» | One or more bank payouts are still active on the dividend | Open «Utbetalingshistorikk», press «Reverser utbetaling» on each payout first (with at least 10 characters reason), then press «Reverser avsetning» |
 | Year `31.12` is already closed when booking «Ordinært utbytte» | The financial year was closed on `/arsavslutning/` before the dividend provision was booked | Reopen the year on `/arsavslutning/` (if årsregnskapet is not adopted yet), book `8920`/`2800`, and close again |
 

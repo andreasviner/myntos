@@ -5,7 +5,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 <AnsattLayout title="Min lønn | Myntos Ansattportal">
   <header class="page-head">
     <div>
-      <p id="lonn-company" class="page-eyebrow"></p>
+      <p id="lonn-company" class="page-eyebrow" data-no-translate></p>
       <h1>Min lønn</h1>
     </div>
   </header>
@@ -95,8 +95,18 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   async function init() {
     try {
       const ctx = await requirePortalContext();
-      if (!ctx || !ctx.company) {
+      if (!ctx) {
         $('lonn-loading').hidden = true;
+        return;
+      }
+      if (!ctx.company) {
+        $('lonn-loading').hidden = true;
+        showErr(
+          t(
+            'Brukerkontoen din er ikke koblet til et selskap ennå. Be arbeidsgiver om en invitasjon.',
+            'Your account is not linked to a company yet. Ask your employer for an invitation.',
+          ),
+        );
         return;
       }
       const cid = ctx.company.id;
@@ -109,23 +119,38 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       $('lonn-loading').hidden = true;
       $('lonn-root').hidden = false;
 
+      const formatPct = (raw: string | null | undefined, fallback = ''): string => {
+        if (!raw) return fallback;
+        return raw.replace(/\.00$/, '').replace('.', ',');
+      };
+      const formatBank = (raw: string | null | undefined): string => {
+        if (!raw) return t('Ikke registrert', 'Not registered');
+        const digits = raw.replace(/\D/g, '');
+        return digits.length === 11
+          ? `${digits.slice(0, 4)} ${digits.slice(4, 6)} ${digits.slice(6)}`
+          : raw;
+      };
       const skattLabel =
         profile.skattekort_type === 'tabell' || profile.skattekort_type === 'tabellkort'
-          ? `Tabell ${profile.skattekort_tabell ?? ''}`
+          ? profile.skattekort_prosent
+            ? `Tabell ${profile.skattekort_tabell ?? ''} / ${formatPct(profile.skattekort_prosent)} %`
+            : `Tabell ${profile.skattekort_tabell ?? ''}`
           : profile.skattekort_type === 'prosent' || profile.skattekort_type === 'prosentkort'
-            ? `Prosentkort ${profile.skattekort_prosent ?? ''}%`
+            ? `Prosentkort ${formatPct(profile.skattekort_prosent)} %`
             : profile.skattekort_type === 'frikort'
-              ? `Frikort (${fmtNok(profile.skattekort_frikort_brukt)} brukt)`
+              ? profile.skattekort_frikort_belop
+                ? `Frikort (${fmtNok(profile.skattekort_frikort_brukt)} av ${fmtNok(profile.skattekort_frikort_belop)} brukt)`
+                : `Frikort (${fmtNok(profile.skattekort_frikort_brukt)} brukt)`
               : profile.skattekort_type === 'kildeskatt'
-                ? `Kildeskatt ${profile.skattekort_prosent ?? '25'} %`
-                : profile.skattekort_type;
+                ? `Kildeskatt ${formatPct(profile.skattekort_prosent, '25')} %`
+                : t('Mangler skattekort (50 % trekk)', 'No tax card (50% withholding)');
 
       const extraTaxParts: string[] = [];
       if (profile.extra_tax_amount && Number(profile.extra_tax_amount) > 0) {
         extraTaxParts.push(`+${fmtNok(profile.extra_tax_amount)}/mnd`);
       }
       if (profile.extra_tax_min_percent && Number(profile.extra_tax_min_percent) > 0) {
-        extraTaxParts.push(`Min. ${profile.extra_tax_min_percent.replace(/\.00$/, '').replace('.', ',')} %`);
+        extraTaxParts.push(`Min. ${formatPct(profile.extra_tax_min_percent)} %`);
       }
       const extraTaxNote =
         extraTaxParts.length > 0
@@ -135,7 +160,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       $('profile-grid').innerHTML = `
         <div><span class="muted-sm">Navn</span><div><strong data-no-translate>${escapeHtml(profile.full_name)}</strong></div></div>
         <div><span class="muted-sm">Fødselsnummer (maskert)</span><div class="num">${escapeHtml(profile.fnr_masked)}</div></div>
-        <div><span class="muted-sm">Kontonummer</span><div class="num">${escapeHtml(profile.bank_account ?? 'Ikke registrert')}</div></div>
+        <div><span class="muted-sm">Kontonummer</span><div class="num">${escapeHtml(formatBank(profile.bank_account))}</div></div>
         <div><span class="muted-sm">Skattekort (${escapeHtml(String(profile.skattekort_year ?? '–'))})</span><div><strong>${escapeHtml(skattLabel)}</strong>${extraTaxNote}</div></div>
       `;
 
@@ -147,9 +172,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'btn btn-ghost btn-sm';
-          btn.textContent = `Last ned ${yr} (PDF)`;
+          btn.textContent = t(`Last ned ${yr} (PDF)`, `Download ${yr} (PDF)`);
           btn.onclick = async () => {
-            const idle = btn.textContent ?? '';
             btn.disabled = true;
             btn.textContent = t('Laster ned …', 'Downloading …');
             $('lonn-err').hidden = true;
@@ -165,7 +189,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
               );
             } finally {
               btn.disabled = false;
-              btn.textContent = idle;
+              btn.textContent = t(`Last ned ${yr} (PDF)`, `Download ${yr} (PDF)`);
             }
           };
           sBtns.appendChild(btn);
@@ -192,7 +216,6 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
         body.querySelectorAll<HTMLButtonElement>('[data-pdf]').forEach((btn) => {
           btn.onclick = async () => {
-            const idle = btn.textContent ?? '';
             btn.disabled = true;
             btn.textContent = t('Laster ned …', 'Downloading …');
             $('lonn-err').hidden = true;
@@ -208,7 +231,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
               );
             } finally {
               btn.disabled = false;
-              btn.textContent = idle;
+              btn.textContent = t('Last ned PDF', 'Download PDF');
             }
           };
         });

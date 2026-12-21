@@ -1,0 +1,364 @@
+---
+import EmailStylePicker from './EmailStylePicker.astro';
+import LogoLayoutPicker from './LogoLayoutPicker.astro';
+import PdfStylePicker from './PdfStylePicker.astro';
+---
+
+<section class="org-tilpasning-group" aria-labelledby="tilpasning-grp-fakturering">
+  <h2 class="org-tilpasning-group-title" id="tilpasning-grp-fakturering">
+    Fakturering og betaling
+  </h2>
+  <div class="card org-acc-card">
+    <details class="org-acc" id="nummerserie">
+      <summary class="org-acc-summary">
+        <span class="org-acc-main">
+          <span class="org-acc-title">Fakturanummerering</span>
+          <span class="org-acc-desc">
+            Format, sifferlengde og neste løpenummer for faktura og kreditnota.
+          </span>
+        </span>
+        <span class="org-acc-end">
+          <span class="org-acc-value org-acc-value-mono" id="tilpasning-summary-nummerserie">
+            Henter …
+          </span>
+          <span class="org-acc-chevron" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </span>
+        </span>
+      </summary>
+
+      <div class="org-acc-body">
+        <p class="card-hint org-tilpasning-hint">
+          Velg format for faktura- og kreditnotanummer. Allerede utstedte dokumenter endres ikke, og
+          løpenummeret kan bare flyttes fremover (bokføringsforskriften § 5-1-3).
+        </p>
+        <p class="status" id="org-series-status" role="status" hidden></p>
+
+        <div class="org-series-preview" id="org-series-preview" hidden>
+          <div class="org-series-preview-item">
+            <span class="org-series-preview-label">Neste fakturanummer</span>
+            <strong class="org-series-mono" id="org-series-preview-number"></strong>
+          </div>
+          <div class="org-series-preview-item">
+            <span class="org-series-preview-label">Forventet KID i dag</span>
+            <span class="org-series-mono" id="org-series-preview-kid"></span>
+          </div>
+        </div>
+
+        <form id="org-series-form" novalidate>
+          <fieldset class="org-series-fieldset">
+            <legend class="org-series-legend">Nummerformat</legend>
+            <div class="org-series-format-grid">
+              <label class="org-series-option">
+                <input
+                  type="radio"
+                  name="org_number_format"
+                  value="year_sequence"
+                  id="org-series-fmt-year"
+                />
+                <span class="org-series-option-body">
+                  <span class="org-series-option-head">
+                    <strong>Årstall og løpenummer</strong>
+                    <code class="org-series-example" id="org-series-example-year">2026-0001</code>
+                  </span>
+                  <span class="org-series-option-hint">
+                    Nullstilles ved hvert årsskifte med årstall først.
+                  </span>
+                </span>
+              </label>
+              <label class="org-series-option">
+                <input
+                  type="radio"
+                  name="org_number_format"
+                  value="sequential"
+                  id="org-series-fmt-seq"
+                />
+                <span class="org-series-option-body">
+                  <span class="org-series-option-head">
+                    <strong>Fortløpende nummer</strong>
+                    <code class="org-series-example" id="org-series-example-seq">1, 2, 3 …</code>
+                  </span>
+                  <span class="org-series-option-hint">
+                    Løper videre uten å nullstilles ved årsskifte.
+                  </span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="org-series-options-row">
+            <label class="field org-series-option-field">
+              <span>Antall sifre</span>
+              <select id="org-series-digits-select"></select>
+            </label>
+            <label class="field org-series-option-field" id="org-series-separator-field">
+              <span>Skilletegn</span>
+              <select id="org-series-separator-select">
+                <option value="-">Bindestrek (2026-0001)</option>
+                <option value="">Ingen skilletegn (20260001)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="org-series-next-row">
+            <label class="field org-series-next-field">
+              <span id="org-series-next-label">Neste løpenummer</span>
+              <input
+                type="number"
+                id="org-series-next-input"
+                min="1"
+                max="999999999"
+                step="1"
+                inputmode="numeric"
+              />
+            </label>
+            <p class="card-hint org-series-next-hint" id="org-series-next-hint"></p>
+          </div>
+
+          <div class="org-knapperad" id="org-series-actions" hidden>
+            <button type="submit" class="btn btn-primary" id="org-series-submit">
+              Lagre fakturanummerering
+            </button>
+          </div>
+        </form>
+      </div>
+    </details>
+
+    <details class="org-acc" id="kid">
+      <summary class="org-acc-summary">
+        <span class="org-acc-main">
+          <span class="org-acc-title">KID og OCR på faktura</span>
+          <span class="org-acc-desc">
+            OCR-avtale, KID-stil, lengde (4–25 siffer) og kontrollsiffer per bankkonto.
+          </span>
+        </span>
+        <span class="org-acc-end">
+          <span class="org-acc-value" id="tilpasning-summary-kid">OCR av</span>
+          <span class="org-acc-chevron" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </span>
+        </span>
+      </summary>
+
+      <div class="org-acc-body">
+        <div id="org-kid-editor"></div>
+      </div>
+    </details>
+
+    <details class="org-acc" id="purreplan">
+      <summary class="org-acc-summary">
+        <span class="org-acc-main">
+          <span class="org-acc-title">Automatisk purreplan</span>
+          <span class="org-acc-desc">
+            Dager for betalingspåminnelse, formell purring, inkassovarsel og forsinkelsesrente.
+          </span>
+        </span>
+        <span class="org-acc-end">
+          <span class="org-acc-value" id="tilpasning-summary-purreplan">Av</span>
+          <span class="org-acc-chevron" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </span>
+        </span>
+      </summary>
+
+      <div class="org-acc-body">
+        <p class="card-hint org-tilpasning-hint">
+          Planen følger norske frister i inkassoforskriften §§ 1-2 og 1-3 og inkassoloven § 9:
+          purregebyr tidligst 14 dager etter forfall og minst 14 dager mellom formell purring og
+          inkassovarsel.
+        </p>
+        <p class="status" id="org-purreplan-status" role="status" hidden></p>
+
+        <form id="org-purreplan-form" class="org-purreplan-form" novalidate>
+          <label class="org-agent-check">
+            <input type="checkbox" name="enabled" id="org-plan-enabled" />
+            <span>Aktiver planlagt purreløp</span>
+          </label>
+
+          <div class="org-purreplan-grid">
+            <label class="field">
+              <span>Betalingspåminnelse (dager etter forfall)</span>
+              <input
+                type="number"
+                name="reminder_days_after_due"
+                id="org-plan-reminder-days"
+                min="1"
+                max="180"
+                value="7"
+                inputmode="numeric"
+              />
+            </label>
+            <label class="field">
+              <span>Formell purring med gebyr (minst 14 dager)</span>
+              <input
+                type="number"
+                name="purring_days_after_due"
+                id="org-plan-purring-days"
+                min="14"
+                max="365"
+                value="15"
+                inputmode="numeric"
+              />
+            </label>
+            <label class="field">
+              <span>Inkassovarsel (minst 14 dager etter purring)</span>
+              <input
+                type="number"
+                name="inkassovarsel_days_after_due"
+                id="org-plan-inkasso-days"
+                min="14"
+                max="365"
+                value="30"
+                inputmode="numeric"
+              />
+            </label>
+          </div>
+
+          <div class="org-purreplan-checks">
+            <label class="org-agent-check">
+              <input
+                type="checkbox"
+                name="include_default_interest"
+                id="org-plan-interest"
+                checked
+              />
+              <span>Beregn lovbestemt forsinkelsesrente automatisk</span>
+            </label>
+            <label class="org-agent-check">
+              <input type="checkbox" name="auto_email_via_eea" id="org-plan-auto-email" />
+              <span>Send varsler på e-post via EØS-post når aktivert</span>
+            </label>
+          </div>
+
+          <div class="org-acc-footer">
+            <div class="org-knapperad" id="org-purreplan-actions" hidden>
+              <button type="submit" class="btn btn-primary" id="org-save-purreplan-btn">
+                Lagre purreplan
+              </button>
+            </div>
+            <a class="btn btn-ghost btn-small" href="/massefakturering/#purreplan">
+              Forfalte fakturaer og inkasso →
+            </a>
+          </div>
+        </form>
+      </div>
+    </details>
+
+    <details class="org-acc" id="utseende">
+      <summary class="org-acc-summary">
+        <span class="org-acc-main">
+          <span class="org-acc-title">Utseende på faktura-PDF</span>
+          <span class="org-acc-desc">
+            Stil på faktura og plassering av firmalogo på PDF-toppen.
+          </span>
+        </span>
+        <span class="org-acc-end">
+          <span class="org-acc-value" id="tilpasning-summary-utseende">Standard</span>
+          <span class="org-acc-chevron" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </span>
+        </span>
+      </summary>
+
+      <div class="org-acc-body">
+        <PdfStylePicker
+          idPrefix="org-style"
+          heading="Stil på faktura-PDF"
+          hint="Standard utseende for nye fakturaer. Enkeltfakturaer kan overstyres under Avansert."
+        />
+
+        <LogoLayoutPicker
+          idPrefix="org-logo"
+          embedded
+          heading="Firmalogo på PDF-toppen"
+          editLogoHref="#selskap-logo"
+        />
+      </div>
+    </details>
+
+    <details class="org-acc" id="epost-utseende">
+      <summary class="org-acc-summary">
+        <span class="org-acc-main">
+          <span class="org-acc-title">Utseende på e-post</span>
+          <span class="org-acc-desc">
+            Stil på utgående e-poster og plassering av firmalogo i e-posttoppen.
+          </span>
+        </span>
+        <span class="org-acc-end">
+          <span class="org-acc-value" id="tilpasning-summary-epost-utseende">Standard</span>
+          <span class="org-acc-chevron" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </span>
+        </span>
+      </summary>
+
+      <div class="org-acc-body">
+        <EmailStylePicker idPrefix="org-email-style" />
+
+        <LogoLayoutPicker
+          idPrefix="org-email-logo"
+          embedded
+          context="email"
+          heading="Firmalogo i e-post"
+          hint="Plassering av firmalogo og selskapsnavn øverst i utgående e-poster."
+          editLogoHref="#selskap-logo"
+        />
+      </div>
+    </details>
+  </div>
+</section>

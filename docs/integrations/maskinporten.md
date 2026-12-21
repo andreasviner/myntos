@@ -520,6 +520,14 @@ What production taught that TT02 had not:
   instead.
 - **The register takes a plain Maskinporten token** with
   `altinn:authentication/systemregister.write`. There is no exchange step.
+- **Self-healing additive rights sync on `AUTH-00001`:** When new delegable
+  resources are added to `systemregister.SYSTEM_RESOURCES` in code before a
+  manual `update_system` has been run, a customer requesting one of them receives
+  HTTP 400 `AUTH-00001` from Altinn. `POST /companies/{id}/altinn/systembruker`
+  detects `AUTH-00001`, calls `systemregister.sync_missing_rights()` (an
+  additive-only `PUT` that merges live rights, packages, client IDs, and redirect
+  URLs without ever shrinking them or auto-registering an absent system), and
+  retries the request once.
 
 ### The approval is the customer's, in Altinn, and cannot be ours
 

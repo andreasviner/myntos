@@ -1,6 +1,6 @@
 ---
 title: Correct a payment
-description: How a person fixes a registered payment whose amount, date, type, VAT code, counterparty or description is wrong, with «Rediger» and «Lagre endringer» on the Betaling page in Myntos, and why the books then keep three entries. Use when someone asks how to change, edit or fix a payment, or why a corrected payment shows «Rettet».
+description: How a person fixes a registered payment whose amount, date, type, VAT code, counterparty or description is wrong, with «Rediger» and «Lagre endringer» on the Bokfør page in Myntos, and why the books then keep three entries. Use when someone asks how to change, edit or fix a payment, or why a corrected payment shows «Rettet».
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -32,7 +32,7 @@ and only a detail is wrong; a payment that should not be there at all is
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`).
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
 2. Find the payment in the register and click «Rediger» at the end of its
    row. Nothing changes in the books yet.
 3. The form at the top fills with the payment. Its heading becomes «Rediger

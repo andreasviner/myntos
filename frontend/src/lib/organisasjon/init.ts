@@ -13,13 +13,18 @@ import {
   hasBankIntegrationCallbackParams,
   mountOrgBankIntegration,
 } from '../org_bank_integration';
-import { tabForOrgHash } from '../orgsearch';
-import { loadSession, redirectToLogin, setActiveCompany } from '../session';
+import { parseOrgFocusParam, tabForOrgFocus, tabForOrgHash } from '../orgsearch';
+import { isTestCompany, loadSession, redirectToLogin, setActiveCompany } from '../session';
 import { createAgentsIntegrations } from './agents_integrations';
 import { createAltinnEfaktura } from './altinn_efaktura';
 import { createBankAccounts } from './bank_accounts';
+import {
+  createCommerceConnectors,
+  hasCommerceCallbackParams,
+} from './commerce_connectors';
 import { createCompanyFields } from './company_fields';
 import { createCompanyOwnership } from './company_ownership';
+import { applyOrgFocus } from './focus';
 import { createKiMailSharing } from './ki_mail_sharing';
 import { createMembers } from './members';
 import { createRegister } from './register';
@@ -42,6 +47,7 @@ export function initOrganisasjonPage(): void {
   const agentsIntegrations = createAgentsIntegrations(ctx);
   const altinnEfaktura = createAltinnEfaktura(ctx);
   const kiMailSharing = createKiMailSharing(ctx);
+  const commerceConnectors = createCommerceConnectors(ctx);
 
   Object.assign(ctx.actions, {
     syncOrgTabs: tabsOppsett.syncOrgTabs,
@@ -72,6 +78,7 @@ export function initOrganisasjonPage(): void {
     showEfaktura: altinnEfaktura.showEfaktura,
     showKi: kiMailSharing.showKi,
     showDatadeling: kiMailSharing.showDatadeling,
+    loadCommerceConnectors: commerceConnectors.load,
   });
 
   // --- Oppstart -------------------------------------------------------------------
@@ -135,7 +142,7 @@ export function initOrganisasjonPage(): void {
       // see the note on those two, and the visit that opened read-only because
       // this order was the other way round.
       companyOwnership.showSelskap();
-      show(el('#invite-vis'), ctx.mayManage());
+      show(el('#invite-vis'), ctx.mayManage() && !isTestCompany(ctx.state.selskap));
       show(el('#invite'), false);
       show(el('#invite-for'), false);
     };
@@ -195,11 +202,13 @@ export function initOrganisasjonPage(): void {
     kiMailSharing.wireKi();
     kiMailSharing.wireKiMailboxes();
     kiMailSharing.wireDatadeling();
+    commerceConnectors.wire();
 
     applyPermissions();
     registerCtrl.showRegister();
     ctx.reportCallbackError();
     kiMailSharing.reportKiMailCallback();
+    commerceConnectors.reportOAuthCallback();
     // The register panel fills itself in without anybody asking, from what was
     // stored the last time it was fetched. No round trip to Brønnøysund on an
     // ordinary visit, and nothing to go blank when Brønnøysund is slow.
@@ -222,8 +231,10 @@ export function initOrganisasjonPage(): void {
     try {
       await membersCtrl.refresh();
       const initialHash = window.location.hash;
+      const initialFocus = parseOrgFocusParam(window.location.search);
       const isBankCallback = hasBankIntegrationCallbackParams(window.location.search);
       const isMailboxCallback = hasMailboxCallbackParams(window.location.search);
+      const isCommerceCallback = hasCommerceCallbackParams(window.location.search);
       // Altinn's registered redirectUrl is https://myntos.no/organisasjon/ (no
       // hash), so returning from approving a system user lands without #altinn.
       // Detect that return via the short-lived marker or altinn.no referrer,
@@ -232,18 +243,19 @@ export function initOrganisasjonPage(): void {
         initialHash === '' &&
         !isBankCallback &&
         !isMailboxCallback &&
+        !isCommerceCallback &&
         altinnEfaktura.consumeAltinnReturn(ctx.state.selskap?.id);
-      const initialTab = isMailboxCallback
-        ? 'tilkoblinger'
-        : isBankCallback || isAltinnReturn
+      const initialTab =
+        isMailboxCallback || isCommerceCallback || isBankCallback || isAltinnReturn
           ? 'tilkoblinger'
-          : (tabForOrgHash(initialHash) ?? 'selskap');
+          : (tabForOrgHash(initialHash) ?? tabForOrgFocus(initialFocus) ?? 'selskap');
       ctx.state.activeOrgTab = initialTab;
       if (initialTab === 'tilkoblinger') {
         await Promise.all([
           ctx.state.altinnTegnet,
           ctx.state.efakturaTegnet,
           ctx.state.bankTegnet,
+          ctx.state.selskap !== null ? commerceConnectors.load(ctx.state.selskap) : Promise.resolve(),
         ]);
       }
       if (initialTab === 'tilpasning' && ctx.state.selskap !== null) {
@@ -260,12 +272,21 @@ export function initOrganisasjonPage(): void {
       const handledBankCallback = ctx.state.bankIntegration
         ? await ctx.state.bankIntegration.handleCallbackQuery()
         : false;
-      if (!handledBankCallback) {
+      if (handledBankCallback) {
+        const bankDetails = document.getElementById('bankintegrasjon');
+        if (bankDetails instanceof HTMLDetailsElement && !bankDetails.hidden) {
+          bankDetails.open = true;
+        }
+      } else if (initialFocus === 'ki-invite' && initialTab === 'tilgang') {
+        applyOrgFocus(initialFocus, { instant: true });
+      } else {
         const targetHash = isMailboxCallback
           ? '#ki-epost'
-          : isAltinnReturn
-            ? '#altinn'
-            : initialHash;
+          : isCommerceCallback
+            ? '#tredjepart'
+            : isAltinnReturn
+              ? '#altinn'
+              : initialHash;
         tabsOppsett.scrollToOrgSubAnchor(targetHash, { instant: true });
       }
       if (isAltinnReturn) {

@@ -67,7 +67,7 @@ that were not invoiced through Myntos (for example claims imported in an opening
 
 A write-off is a posted voucher and cannot be deleted. If the customer later pays:
 
-1. Open «Bilag» (`/bilag/`) or «Betaling» and find the «Tap på fordring» voucher.
+1. Open «Bilag» (`/bilag/`) or «Bokfør» and find the «Tap på fordring» voucher.
 2. Reverse the voucher (`Reverser`). Reversing it automatically reopens the invoice on
    «Faktura» and cancels the `tapPåKrav` VAT deduction.
 3. Register the customer's payment on the invoice as usual:

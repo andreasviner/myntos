@@ -64,7 +64,7 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
      from Myntos.
    - Every accepted or filed-elsewhere A-melding card also offers one-click
      **«Før forskuddstrekk»** (`2600`) and **«Før arbeidsgiveravgift»** (`2770`)
-     links that pre-fill the payment form under «Betaling» (`/kontantstrom/`).
+     links that pre-fill the payment form under «Bokfør» (`/kontantstrom/`).
 5. Under «Avstemming mot regnskapet (A07)», pick «År», «Fra mnd», and «Til
    mnd». Click «Vis avstemming» for a local check against accepted A-meldinger,
    or click «Hent A07 fra Skatteetaten» to pull Skatteetaten's official A07

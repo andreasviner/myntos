@@ -144,9 +144,9 @@ async def _finish_link(
                 language=normalize_language(signed_in.preferred_language),
             ),
         )
-    return RedirectResponse(
-        _frontend_url(attempt.redirect_to or "/konto/"), status_code=status.HTTP_303_SEE_OTHER
-    )
+    redirect_url = _frontend_url(attempt.redirect_to or "/konto/")
+    await db.commit()
+    return RedirectResponse(redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
 
 async def _unlinked(
@@ -165,6 +165,7 @@ async def _unlinked(
     if attempt.intent is not OAuthIntent.SIGNUP:
         return _failed(error_code(NoLinkedAccountError), _FAILURE_PAGE[attempt.intent])
     token = await provider_signup.hold(db, provider, profile, redirect_to=attempt.redirect_to)
+    await db.commit()
     return RedirectResponse(
         _frontend_url(f"/fullfor-registrering/#token={token}"),
         status_code=status.HTTP_303_SEE_OTHER,
@@ -335,7 +336,11 @@ async def _complete_provider_callback(
                 db, attempt, identity_provider, profile, signed_in, current, post, background
             )
         if client.asserts_email:
-            signed = await service.sign_in_with_provider(db, identity_provider, profile)
+            # Mobile companion OAuth flows only sign into existing accounts and
+            # never register new accounts or organizations on-device.
+            signed = await service.sign_in_with_provider(
+                db, identity_provider, profile, allow_create=mobile_challenge is None
+            )
             user = signed.user
             created = signed.created
             reclaimed = signed.reclaimed
@@ -381,6 +386,7 @@ async def _complete_provider_callback(
         challenge = await totp_service.issue_login_challenge(
             db, user, issue_bearer_token=mobile_challenge is not None
         )
+        await db.commit()
         if mobile_challenge is not None:
             return RedirectResponse(
                 f"{core_brand.mobile_callback_uri()}#totp_challenge={challenge.token}",
@@ -409,7 +415,7 @@ async def _complete_provider_callback(
                 user_id=user.id,
             )
         )
-        await db.flush()
+        await db.commit()
         return RedirectResponse(
             f"{core_brand.mobile_callback_uri()}#code={exchange_code}",
             status_code=status.HTTP_303_SEE_OTHER,
@@ -423,14 +429,13 @@ async def _complete_provider_callback(
     )
     target = attempt.redirect_to or "/"
     if created and target == "/":
-        # Dedicated zero-accounting hand-off page so opt-in Google Ads
-        # conversion measurement can run for newly created OAuth accounts
-        # without ever loading gtm.js on the signed-in `/` dashboard (SEC-31).
-        # The fragment is never sent to servers or Referer and is stripped
-        # before any script loads; returning sign-ins skip `/registrert/`.
-        target = f"/registrert/#ny-konto={identity_provider.value}"
+        # Send brand-new OAuth accounts straight to company setup instead of
+        # landing on an empty overview; returning sign-ins and explicit
+        # redirect targets (such as invitations) keep their destination.
+        target = "/nytt-selskap/"
     response = RedirectResponse(_frontend_url(target), status_code=status.HTTP_303_SEE_OTHER)
     set_session_cookie(response, issued.token)
+    await db.commit()
     return response
 
 

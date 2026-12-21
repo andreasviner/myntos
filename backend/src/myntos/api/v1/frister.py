@@ -25,10 +25,11 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
+from myntos.auth import rate_limit
 from myntos.core.clock import oslo_today as _today
 from myntos.core.config import get_settings
 from myntos.core.formatting import filename_orgnr
@@ -185,7 +186,12 @@ async def frister(
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
     today = _today()
-    found = await service.for_company(db, company, today, hent_fra_skatteetaten=fra_skatteetaten)
+    found = await service.for_company(
+        db,
+        company,
+        today,
+        hent_fra_skatteetaten=fra_skatteetaten and not getattr(company, "is_test", False),
+    )
     return FristerResponse(
         company_id=company.id,
         today=found.today,
@@ -297,7 +303,10 @@ async def revoke_calendar_feed(context: CurrentCompany, db: DbSession) -> Respon
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/frister/kalender/{token}.ics")
+@router.get(
+    "/frister/kalender/{token}.ics",
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
 async def public_calendar_feed(token: str, db: DbSession) -> Response:
     """Public read-only RFC 5545 iCal (.ics) subscription feed for one company's deadlines.
 

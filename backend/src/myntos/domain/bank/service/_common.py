@@ -15,7 +15,12 @@ from sqlalchemy.sql.base import ExecutableOption
 from sqlalchemy.sql.elements import ColumnElement
 
 from myntos.domain.bank.errors import BankLineNotFoundError, BankStatementNotFoundError
-from myntos.domain.bank.models import BankLineVoucherMatch, BankStatement, BankStatementLine
+from myntos.domain.bank.models import (
+    BankLineTransferPair,
+    BankLineVoucherMatch,
+    BankStatement,
+    BankStatementLine,
+)
 from myntos.domain.bank.payment_models import BankVoucherSplitLine
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura.models import SalesDocument
@@ -37,12 +42,13 @@ MATCH_CONFIRMED = "bekreftet"
 MATCH_CREATED = "opprettet"
 MATCH_MULTI_VOUCHER = "flere_bilag"
 MATCH_SPLIT_VOUCHER = "splittet_bilag"
+MATCH_INTERNAL_TRANSFER = "overforing"
 MAX_MULTI_VOUCHER_MATCHES = 100
 _ORE = Decimal("0.01")
 
 
 def is_line_matched_clause() -> ColumnElement[bool]:
-    """SQL predicate matching lines reconciled to one, several, or a split voucher."""
+    """SQL predicate matching lines reconciled via voucher, multi-voucher, split, or transfer."""
     return or_(
         BankStatementLine.transaction_pk.is_not(None),
         select(BankLineVoucherMatch.id)
@@ -50,6 +56,14 @@ def is_line_matched_clause() -> ColumnElement[bool]:
         .exists(),
         select(BankVoucherSplitLine.id)
         .where(BankVoucherSplitLine.bank_line_id == BankStatementLine.id)
+        .exists(),
+        select(BankLineTransferPair.id)
+        .where(
+            or_(
+                BankLineTransferPair.from_line_id == BankStatementLine.id,
+                BankLineTransferPair.to_line_id == BankStatementLine.id,
+            )
+        )
         .exists(),
     )
 

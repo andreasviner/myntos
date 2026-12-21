@@ -17,6 +17,7 @@ so plaintext national IDs never enter JSON responses.
 from __future__ import annotations
 
 import calendar
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -42,6 +43,9 @@ from myntos.domain.lonn.models import (
     PayrollVariableKind,
 )
 from myntos.domain.reise.models import ItemKind, TravelClaim
+
+# Matches Skatteetaten's A02 XSD pattern for arbeidsforholdId.
+_ARBEIDSFORHOLD_ID_RE = re.compile(r"^[0-9a-zA-Z_.-]{1,64}$")
 
 _VARIABLE_KIND_TO_A02: dict[str, str] = {
     PayrollVariableKind.TIMELONN.value: "timeloenn",
@@ -312,6 +316,27 @@ async def build_amelding(
         if not active_employments and not emp_lines and not emp_claims:
             continue
 
+        for af in active_employments:
+            if not _ARBEIDSFORHOLD_ID_RE.match((af.arbeidsforhold_id or "").strip()):
+                findings.append(
+                    AmeldingFinding(
+                        code="ugyldig_arbeidsforhold_id",
+                        blocking=True,
+                        message=(
+                            (
+                                f"{emp.full_name} has an employment ID that contains invalid "
+                                "characters for A-melding (only A-Z, digits, _, . and - are "
+                                "allowed)."
+                            )
+                            if en
+                            else (
+                                f"{emp.full_name} har en arbeidsforhold-ID med ugyldige tegn for "
+                                "a-melding (kun bokstavene A-Z, tall og _, . eller - er tillatt)."
+                            )
+                        ),
+                    )
+                )
+
         af_items = tuple(
             AmeldingArbeidsforhold(
                 arbeidsforhold_id=e.arbeidsforhold_id,
@@ -412,7 +437,14 @@ async def build_amelding(
         if sum_holiday > ZERO:
             # Prior-year holiday pay triggers AGA, does not accrue new feriepenger,
             # and is exempt from withholding tax EXCEPT for kildeskatt (PAYE 25%).
-            is_kildeskatt = emp.skattekort_type == "kildeskatt"
+            # Use the snapshotted tax-card type on the posted payroll run lines so
+            # later tax-card updates never alter historical A-melding taxability.
+            holiday_lines = [ln for ln in emp_lines if ln.holiday_pay_payout > ZERO]
+            is_kildeskatt = (
+                any(ln.skattekort_type == "kildeskatt" for ln in holiday_lines)
+                if holiday_lines
+                else emp.skattekort_type == "kildeskatt"
+            )
             inntekter.append(
                 AmeldingInntekt("feriepenger", sum_holiday, True, False, is_kildeskatt)
             )

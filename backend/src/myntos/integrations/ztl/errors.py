@@ -6,12 +6,12 @@ import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 
 from myntos.core.clock import as_utc
-from myntos.domain.bank.errors import OpenBankingRemoteError
+from myntos.domain.bank.errors import InvalidOpenBankingRequestError, OpenBankingRemoteError
 from myntos.domain.ledger.posting import ORE
 
 from .types import (
@@ -590,3 +590,30 @@ def _friendly_ztl_error_message(detail: ZtlErrorDetail, *, action_nb: str) -> st
         f"Fikk ikke kontakt med ZTL Payment ved {action_nb}. "
         "Kontroller tilkobling og nøkler, og prøv igjen."
     )
+
+
+_COUNTRY_CODE_RE = re.compile(r"^[A-Z]{2}$")
+
+
+def _safe_country_code(country_code: str) -> str:
+    """Validate an ISO 3166-1 alpha-2 country code before interpolating into a ZTL path."""
+    cc = country_code.strip().upper()
+    if not _COUNTRY_CODE_RE.fullmatch(cc):
+        raise InvalidOpenBankingRequestError(
+            "Ugyldig landkode (forventet to bokstaver, for eksempel NO eller SE)."
+        )
+    return cc
+
+
+def _safe_path_segment(value: str, *, label: str = "identifikator") -> str:
+    """Validate and percent-encode one ZTL URL path segment, blocking dot-segment traversal."""
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or cleaned in {".", ".."}
+        or "/" in cleaned
+        or "\\" in cleaned
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
+    ):
+        raise InvalidOpenBankingRequestError(f"Ugyldig {label} for bankoppslag.")
+    return quote(cleaned, safe="")

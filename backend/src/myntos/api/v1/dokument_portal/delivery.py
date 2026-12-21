@@ -38,6 +38,22 @@ from .schemas import (
 
 router = APIRouter(tags=["utsendelse"])
 
+_UPLOAD_CHUNK_BYTES = 64 * 1024
+
+
+async def _read_upload_capped(upload: UploadFile, *, max_bytes: int) -> bytes:
+    """Read at most ``max_bytes + 1`` bytes in chunks so oversized files never slurp RAM."""
+    limit = max_bytes + 1
+    chunks: list[bytes] = []
+    total = 0
+    while total < limit:
+        chunk = await upload.read(min(_UPLOAD_CHUNK_BYTES, limit - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
+
 
 # --- Company Routes: Share Links --------------------------------------------------------
 
@@ -160,6 +176,14 @@ async def get_epost_status(context: CurrentCompany) -> EeaEmailStatusResponse:
     bookkeeping data never leaves the EEA. Never exposes credentials. Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    if getattr(context.company, "is_test", False):
+        return EeaEmailStatusResponse(
+            company_id=context.company.id,
+            configured=False,
+            provider="none",
+            uses_cloudflare=False,
+            guidance="Testforetak kan ikke sende fakturaer, tilbud eller purringer på e-post.",
+        )
     configured = is_eea_doc_mail_configured()
     provider = eea_doc_mail_provider()
     guidance = (
@@ -214,6 +238,7 @@ async def send_dokument_epost(
         document_kind=DocumentEmailKind(payload.document_kind),
         document_ref_id=payload.document_ref_id,
         recipient_email=payload.recipient_email,
+        bcc_email=payload.bcc_email,
         subject=payload.subject,
         message=payload.message,
         include_share_link=payload.include_share_link,
@@ -388,7 +413,7 @@ async def upload_faktura_vedlegg(
     Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    raw = await file.read()
+    raw = await _read_upload_capped(file, max_bytes=portal_service.MAX_EXTRA_ATTACHMENT_BYTES)
     attachment = await portal_service.upload_extra_attachment(
         db,
         storage,

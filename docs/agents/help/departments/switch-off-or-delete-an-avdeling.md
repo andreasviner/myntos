@@ -43,7 +43,7 @@ The role «Administrator» or «Eier».
 | What they see | Why | What to do |
 | --- | --- | --- |
 | No «Slett» button | Something is posted to it | Press «Deaktiver» instead |
-| On «Betaling»: «… er deaktivert og brukes ikke i nye føringer» | The value or its dimension is switched off | Choose another, leave it at «Ingen», or switch it on again here |
+| On «Bokfør»: «… er deaktivert og brukes ikke i nye føringer» | The value or its dimension is switched off | Choose another, leave it at «Ingen», or switch it on again here |
 
 ## Related
 

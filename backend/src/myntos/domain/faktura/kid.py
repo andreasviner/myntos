@@ -90,7 +90,6 @@ MIN_FIXED_LENGTH = 4
 # most common OCR agreement length) so banks only need one fixed KID length.
 MIN_OPAQUE_LENGTH = 8
 DEFAULT_OPAQUE_LENGTH = 10
-DEFAULT_KID_LENGTH = DEFAULT_OPAQUE_LENGTH
 
 # Nets' limit for the field. Leaves sixteen digits for the invoice number beside
 # the eight-digit date and check digit. That is unreachable with sequential numbering,

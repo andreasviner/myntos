@@ -52,7 +52,7 @@ ACCOUNTS = {
     "31": "3010",
     "33": "3020",
     "5": "3100",
-    "6": "3100",
+    "6": "3200",
     "52": "3120",
     "0": "3100",
 }
@@ -425,6 +425,29 @@ def test_peppol_setup_blocks_business_invoice_but_not_consumer_or_credit_note() 
         buyer_is_business=True,
     )
     assert blocking(check(credit, today=TODAY, peppol_setup_required=True)) == []
+
+
+def test_foreign_business_buyer_is_exempt_from_norwegian_e_invoice_mandate() -> None:
+    """Foreign B2B buyers (e.g. UK) lack a Norwegian orgnr and are outside lov 2026-06-19."""
+    uk_business = make_document(
+        buyer_name="Thames Advisory Ltd",
+        buyer_orgnr=None,
+        buyer_address_line="10 Whitehall",
+        buyer_postal_code="SW1A 2DY",
+        buyer_city="London",
+        buyer_country="GB",
+        buyer_is_business=True,
+        currency_code="GBP",
+        exchange_rate=Decimal("13.85"),
+    )
+    # Neither missing Norwegian orgnr nor missing Peppol registration blocks or warns.
+    before_cutover = check(uk_business, today=date(2026, 12, 31), peppol_setup_required=True)
+    assert [v for v in before_cutover if v.field in {"buyer_orgnr", "peppol_registration"}] == []
+    assert blocking(before_cutover) == []
+
+    from_cutover = check(uk_business, today=E_INVOICE_MANDATORY_FROM, peppol_setup_required=True)
+    assert [v for v in from_cutover if v.field in {"buyer_orgnr", "peppol_registration"}] == []
+    assert blocking(from_cutover) == []
 
 
 def test_foreign_currency_requires_exchange_rate_for_nok_vat_restatement() -> None:

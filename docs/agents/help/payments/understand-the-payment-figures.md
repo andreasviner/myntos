@@ -1,13 +1,13 @@
 ---
 title: Understand the figures beside the register
-description: What the «Oversikt» card beside the form on the Betaling page in Myntos shows: «Kasse og bank», «Inn», «Ut», «Netto», the estimated «Mva», the count of entries, the line about payments missing a bilag, and «Kan jeg endre eller slette en betaling?». Use when someone asks what these numbers mean, why the VAT figure differs from the VAT return, or what «anslått å betale» means.
+description: What the «Oversikt» card beside the form on the Bokfør page in Myntos shows: «Kasse og bank», «Inn», «Ut», «Netto», the estimated «Mva», the count of entries, the line about payments missing a bilag, and «Kan jeg endre eller slette en betaling?». Use when someone asks what these numbers mean, why the VAT figure differs from the VAT return, or what «anslått å betale» means.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
 
 # Understand the figures beside the register
 
-Next to the form on the «Betaling» page, the card «Oversikt» shows the figures
+Next to the form on the «Bokfør» page, the card «Oversikt» shows the figures
 a payment is about to change: what the bank account and cash box hold, the
 year's money in and out, and the VAT building up. They are worked out from the
 payments registered, and they are a summary for keeping an eye on things, not
@@ -26,7 +26,7 @@ Anyone with access to the company sees the card, whatever their role.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`). The
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`). The
    card «Oversikt» is to the right of the form, or below it on a phone.
 2. Read the figures:
    - «… føringer i 2026»: how many entries this calendar year.

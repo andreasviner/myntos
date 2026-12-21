@@ -19,11 +19,9 @@ The mechanism is :mod:`myntos.auth.approvals`; the rules are rule 13.
 
 from __future__ import annotations
 
-import json
 import logging
-from datetime import datetime, timedelta
-from typing import Annotated, Any, Literal
-from zoneinfo import ZoneInfo
+from datetime import timedelta
+from typing import Annotated, Literal
 
 from fastapi import (
     APIRouter,
@@ -36,13 +34,12 @@ from fastapi import (
     UploadFile,
     status,
 )
-from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 
 from myntos.api.deps import (
     KEY_APPROVAL_ATTACHMENTS_EXTENSION,
     KEY_ID_PORTEN_EXTENSION,
-    KEY_ID_PORTEN_PURPOSE_EXTENSION,
+    KEY_MOTTAK_MAIL_EXTENSION,
     KEY_PSD2_EXTENSION,
     KEY_READ,
     KEY_SEND_EXTENSION,
@@ -53,17 +50,51 @@ from myntos.api.deps import (
     DbSession,
 )
 from myntos.api.files import file_response
+from myntos.api.v1.approvals_filing import (
+    mva_filing_request as _mva_request,
+)
+from myntos.api.v1.approvals_filing import (
+    skattemelding_filing_request as _skattemelding_request,
+)
+from myntos.api.v1.approvals_render import (
+    build_response as _response,
+)
+from myntos.api.v1.approvals_render import (
+    build_shown_response as _shown,
+)
+from myntos.api.v1.approvals_render import (
+    declared_operation as _declared,
+)
+from myntos.api.v1.approvals_render import (
+    id_porten_purpose as _id_porten_purpose,
+)
+from myntos.api.v1.approvals_schemas import (
+    ApprovalFileResponse as ApprovalFileResponse,
+)
+from myntos.api.v1.approvals_schemas import (
+    ApprovalResponse as ApprovalResponse,
+)
+from myntos.api.v1.approvals_schemas import (
+    ApprovalState as ApprovalState,
+)
+from myntos.api.v1.approvals_schemas import (
+    ApproveRequest as ApproveRequest,
+)
+from myntos.api.v1.approvals_schemas import (
+    DeclineRequest as DeclineRequest,
+)
+from myntos.api.v1.approvals_schemas import (
+    FilingRequest as FilingRequest,
+)
 from myntos.api.v1.skatt import has_usable_login
-from myntos.auth import approval_targets, approvals
-from myntos.auth.idporten.client import IDPORTEN_PURPOSES, IdPortenPurpose
-from myntos.core.clock import as_utc, utc_now
+from myntos.auth import approvals
+from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import sniff_content_type
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.identity.errors import (
     AgentKeyRequiredError,
-    AlreadyFiledError,
     ApprovalChangedError,
     ApprovalNotFoundError,
     ApprovalNotPendingError,
@@ -83,216 +114,10 @@ from myntos.domain.identity.models import (
     FilingType,
     User,
 )
-from myntos.domain.ledger.models import Company
-from myntos.domain.ledger.orgnr import require_company_orgnr
-from myntos.domain.mva import naering as mva_naering
-from myntos.domain.mva import service as mva_service
-from myntos.domain.mva.errors import (
-    FiledElsewhereError,
-    InvalidPeriodError,
-    NotVatRegisteredError,
-    PeriodNotOverError,
-)
 from myntos.domain.notifications import service as notifications_service
-from myntos.skattemelding import service as skattemelding_service
-from myntos.skattemelding.errors import SkattemeldingYearNotSupportedError
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["godkjenning"])
-
-_OSLO = ZoneInfo("Europe/Oslo")
-
-ApprovalState = Literal[
-    "pending", "running", "done", "failed", "declined", "withdrawn", "expired", "key_stopped"
-]
-
-
-class ApprovalFileResponse(BaseModel):
-    id: int
-    filename: str
-    content_type: str
-    size: int
-    # A file of the request's own form (false), or a bilag added to it, for the
-    # voucher it will make (true).
-    attach: bool
-    # Whether it can still be downloaded. Emptied once the request no longer
-    # waits: run, it is in the bilag archive.
-    available: bool
-
-
-class FilingRequest(BaseModel):
-    type: FilingType
-    aar: int
-    # The MVA termin. Left out for the skattemelding, which is yearly.
-    termin: int | None = None
-    # Which melding, by category, for a company that files two
-    # (docs/integrations/mva.md «Two returns»); the main one when left out.
-    naering: str | None = Field(default=None, max_length=32)
-
-
-class ApprovalResponse(BaseModel):
-    id: int
-    company_id: int
-    # request: a call the key made, run when approved. filing: the key asking
-    # its person to file something to the state, which the person does on the
-    # page that files.
-    kind: Literal["request", "filing"]
-    status: ApprovalState
-    # "write" or "post" for a request; empty for a filing.
-    scope: str
-    # What is asked, in bokmål, as the end of «<key> vil …»: «føre en betaling».
-    label: str
-    # Whether running it sends something out of Myntos (to Skatteetaten, so
-    # far). Such a request waits for its person even when the key may post on
-    # its own, and cannot be called back once it has run.
-    sends_out: bool
-    # Whether it goes with the person's own ID-porten login, which they must
-    # hold when they approve (409 id_porten_login_required until they do).
-    needs_id_porten: bool
-    # Which purpose-scoped ID-porten login this approval requires (for example
-    # ``mva``, ``skattemelding``, ``aarsregnskap``), or null when not applicable.
-    id_porten_purpose: str | None = None
-    # Whether this request accesses or syncs Open Banking / PSD2 bank details.
-    # Always triggers the external-AI data-training warning on /godkjenning/.
-    is_psd2: bool = False
-    # Whether the key behind this approval currently has ongoing PSD2 bank
-    # access enabled (``AgentKey.psd2_read_allowed``).
-    key_psd2_read_allowed: bool = False
-    # The agent's own sentence about it. Written by the agent, and so to be
-    # read as the agent's claim, beside what was actually sent.
-    note: str | None
-    # What it acts on, one line per record its path names, written by Myntos
-    # from the books: «Bilag 2026-0014, 14.03.2026: Kontorrekvisita, 1 250,00
-    # kr» for a reversal. Filled while it waits (myntos.auth.approval_targets).
-    target: list[str]
-    method: str
-    path: str
-    query: str
-    # The JSON the key sent, when it sent JSON.
-    body: Any | None
-    # A form's text fields, when it sent a form.
-    form: dict[str, list[str]] | None
-    files: list[ApprovalFileResponse]
-    filing: FilingRequest | None
-    key_id: int
-    key_name: str
-    person_name: str
-    # Whether the caller is the key's person, who alone may approve.
-    is_own: bool
-    created_at: datetime
-    expires_at: datetime
-    decided_at: datetime | None
-    decision_note: str | None
-    # What the route answered when it ran, and what each attached bilag did.
-    result_status: int | None
-    result: Any | None
-    attachments: list[dict[str, Any]]
-    # The page where the person sees it.
-    url: str
-
-
-def _body_of(approval: AgentApproval) -> Any | None:
-    if approval.body is None:
-        return None
-    if "json" in (approval.content_type or "").lower():
-        try:
-            return json.loads(approval.body)
-        except ValueError:
-            pass
-    # Never leave a non-empty held body invisible on /godkjenning/.
-    preview = approval.body[:2048].decode("utf-8", errors="replace")
-    return {"_raw_body": preview}
-
-
-def _declared(app: Any, approval: AgentApproval) -> dict[str, Any]:
-    """What the route a request goes to says about itself; nothing for a request to file."""
-    if approval.kind is AgentApprovalKind.FILING:
-        return {}
-    return approvals.operation_for(app, approval.method, approval.path) or {}
-
-
-def _id_porten_purpose(declared: dict[str, Any]) -> IdPortenPurpose | None:
-    raw = declared.get(KEY_ID_PORTEN_PURPOSE_EXTENSION)
-    if isinstance(raw, str) and raw in IDPORTEN_PURPOSES:
-        return raw
-    return None
-
-
-def _response(
-    approval: AgentApproval,
-    *,
-    user_id: int | None,
-    app: Any,
-    target: list[str] | None = None,
-) -> ApprovalResponse:
-    stored: dict[str, Any] = json.loads(approval.result) if approval.result else {}
-    declared = _declared(app, approval)
-    base = get_settings().frontend_base_url.rstrip("/")
-    filing = None
-    if approval.kind is AgentApprovalKind.FILING and approval.filing_type is not None:
-        filing = FilingRequest(
-            type=FilingType(approval.filing_type),
-            aar=approval.filing_year or 0,
-            termin=approval.filing_period,
-            naering=approval.filing_category,
-        )
-    return ApprovalResponse(
-        id=approval.id,
-        company_id=approval.company_id,
-        kind=approval.kind.value,
-        status=approvals.status_of(approval, now=utc_now()),
-        scope=approval.scope,
-        label=approval.label,
-        sends_out=declared.get(KEY_SEND_EXTENSION) is True,
-        needs_id_porten=declared.get(KEY_ID_PORTEN_EXTENSION) is True,
-        id_porten_purpose=_id_porten_purpose(declared),
-        is_psd2=bool(approval.is_psd2 or declared.get(KEY_PSD2_EXTENSION) is True),
-        key_psd2_read_allowed=bool(approval.key.psd2_read_allowed),
-        note=approval.note,
-        target=target or [],
-        method=approval.method,
-        path=approval.path,
-        query=approval.query,
-        body=_body_of(approval),
-        form=json.loads(approval.form) if approval.form else None,
-        files=[
-            ApprovalFileResponse(
-                id=item.id,
-                filename=item.filename,
-                content_type=item.content_type,
-                size=item.size,
-                attach=item.attach,
-                available=item.content is not None,
-            )
-            for item in approval.files
-        ],
-        filing=filing,
-        key_id=approval.key_id,
-        key_name=approval.key.name,
-        person_name=approval.key.user.full_name,
-        is_own=user_id is not None and approval.key.user_id == user_id,
-        created_at=as_utc(approval.created_at),
-        expires_at=as_utc(approval.expires_at),
-        decided_at=None if approval.decided_at is None else as_utc(approval.decided_at),
-        decision_note=approval.decision_note,
-        result_status=approval.result_status,
-        result=stored.get("body", stored.get("filing_id")),
-        attachments=stored.get("attachments", []),
-        url=f"{base}/godkjenning/#godkjenning-{approval.id}",
-    )
-
-
-async def _shown(
-    db: DbSession, app: Any, company: Company, approval: AgentApproval, *, user_id: int | None
-) -> ApprovalResponse:
-    """:func:`_response`, with what a waiting request acts on looked up in the books."""
-    target: list[str] = []
-    if (
-        approval.kind is AgentApprovalKind.REQUEST
-        and approvals.status_of(approval, now=utc_now()) == "pending"
-    ):
-        target = await approval_targets.describe(db, app, company, approval.method, approval.path)
-    return _response(approval, user_id=user_id, app=app, target=target)
 
 
 def _may_see(approval: AgentApproval, caller: CurrentCaller, context: CompanyContext) -> bool:
@@ -391,7 +216,7 @@ async def list_approvals(
     await approvals.settle_filings(db, found)
     await db.flush()
     shown = [
-        await _shown(db, request.app, context.company, item, user_id=_user_id(caller, user))
+        await _shown(db, request.app, context, item, user_id=_user_id(caller, user))
         for item in found
     ]
     if status_filter == "pending":
@@ -422,7 +247,7 @@ async def get_approval(
     approval = await _visible(db, caller, context, approval_id)
     await approvals.settle_filings(db, [approval])
     await db.flush()
-    return await _shown(db, request.app, context.company, approval, user_id=_user_id(caller, user))
+    return await _shown(db, request.app, context, approval, user_id=_user_id(caller, user))
 
 
 @router.get("/companies/{company_id}/godkjenninger/{approval_id}/fil", openapi_extra=KEY_READ)
@@ -554,7 +379,7 @@ async def add_attachment(
         )
     )
     await db.flush()
-    return await _shown(db, request.app, context.company, approval, user_id=_user_id(caller, user))
+    return await _shown(db, request.app, context, approval, user_id=_user_id(caller, user))
 
 
 @router.post("/companies/{company_id}/godkjenninger/innsending", openapi_extra=KEY_READ)
@@ -666,71 +491,7 @@ async def request_filing(
     return _response(approval, user_id=None, app=request.app)
 
 
-async def _mva_request(
-    db: DbSession, company: Company, payload: FilingRequest
-) -> tuple[int, int, str | None, str]:
-    """The termin an MVA request names, refused as the MVA page would refuse filing it."""
-    require_company_orgnr(company, feature="MVA-melding")
-    if not company.vat_registered:
-        raise NotVatRegisteredError(
-            "selskapet er ikke registrert i Merverdiavgiftsregisteret, så det sendes ingen "
-            "mva-melding"
-        )
-    if payload.termin is None:
-        raise InvalidPeriodError("si hvilken termin mva-meldingen gjelder")
-    setup = await mva_naering.load(db, company)
-    chosen = setup.get(payload.naering)
-    termin = chosen.termin(payload.aar, payload.termin)
-    # NULL is the main melding, which is all a company with one ever has, so
-    # a request from before two meldinger existed still means what it meant.
-    category = None if chosen.is_main else chosen.category.value
-    # Oslo's date, as the MVA page has it: a termin ends at midnight here.
-    if not mva_service.is_past(termin, utc_now().astimezone(_OSLO).date()):
-        raise PeriodNotOverError(
-            f"terminen slutter {termin.end.strftime('%d.%m.%Y')}; meldingen kan sendes fra "
-            "dagen etter"
-        )
-    filings = await mva_service.filings_for(db, company, termin, chosen, setup)
-    if mva_service.latest_filed(filings) is not None:
-        raise AlreadyFiledError(f"{termin.index}. termin {termin.year} er allerede sendt")
-    if mva_service.standing_elsewhere(filings) is not None:
-        raise FiledElsewhereError(
-            f"{termin.index}. termin {termin.year} er merket som sendt fra et annet program"
-        )
-    label = f"at du sender mva-meldingen for {termin.index}. termin {termin.year}" + (
-        "" if category is None else f" ({chosen.label.lower()})"
-    )
-    return termin.year, termin.index, category, label
-
-
-async def _skattemelding_request(
-    db: DbSession, company: Company, payload: FilingRequest
-) -> tuple[int, None, None]:
-    """The income year a skattemelding request names, refused as the page would refuse it."""
-    require_company_orgnr(company, feature="Skattemelding for næringsdrivende (AS/ENK)")
-    year = payload.aar
-    skattemelding_service.require_supported(year, company=company)
-    if not skattemelding_service.is_over(company, year, utc_now().astimezone(_OSLO).date()):
-        first = skattemelding_service.last_day(company, year) + timedelta(days=1)
-        raise SkattemeldingYearNotSupportedError(
-            f"skattemeldingen for {year} kan sendes fra {first:%d.%m.%Y}"
-        )
-    filings = await skattemelding_service.filings_for(db, company, year)
-    if skattemelding_service.latest_filed(filings) is not None:
-        raise AlreadyFiledError(f"skattemeldingen for {year} er allerede sendt")
-    return year, None, None
-
-
 # --- A person's end ---------------------------------------------------------------
-
-
-class ApproveRequest(BaseModel):
-    # Every file the person was shown with the request, by the ``id`` in
-    # ``files``; an empty list when there were none. See ApprovalChangedError.
-    files: list[int] = Field(max_length=500)
-    # Optional opt-in on a PSD2 bank-data approval: grants ongoing direct PSD2
-    # bank access to this agent key until the user disables it under Tilgang.
-    allow_psd2_future: bool = False
 
 
 @router.post("/companies/{company_id}/godkjenninger/{approval_id}/godkjenn")
@@ -772,8 +533,12 @@ async def approve(
     For a PSD2 bank-data approval (``is_psd2=true`` and ``sends_out=false``),
     setting ``allow_psd2_future=true`` also enables ongoing PSD2 bank access on
     the key so future PSD2 bank-data fetches run without waiting for approval
-    until disabled under Innstillinger → Tilgang. Refused with 422
-    ``invalid_agent_scope`` on non-PSD2 or outbound ``sends_out`` requests.
+    until disabled under Innstillinger → Tilgang. Likewise, for a Mottatt
+    email-read approval (``is_mottak_mail=true`` and ``sends_out=false``),
+    setting ``allow_mottak_mail_future=true`` enables ongoing direct Mottatt
+    email reading on the key until disabled under Innstillinger → Tilgang.
+    Refused with 422 ``invalid_agent_scope`` on mismatched or outbound
+    ``sends_out`` requests.
     """
     approval = await _visible(db, caller, context, approval_id)
     if approval.kind is AgentApprovalKind.FILING:
@@ -794,10 +559,20 @@ async def approve(
     app = request.app
     declared = _declared(app, approval)
     is_psd2 = bool(approval.is_psd2 or declared.get(KEY_PSD2_EXTENSION) is True)
+    is_mottak_mail = bool(
+        approval.is_mottak_mail or declared.get(KEY_MOTTAK_MAIL_EXTENSION) is True
+    )
     sends_out = declared.get(KEY_SEND_EXTENSION) is True
+    if payload.allow_psd2_future or payload.allow_mottak_mail_future:
+        require_permission(context.membership.role, Permission.LEDGER_READ)
     if payload.allow_psd2_future and (not is_psd2 or sends_out):
         raise InvalidAgentScopeError(
             "fremtidig banktilgang kan bare gis når du godkjenner en PSD2-forespørsel om bankdata"
+        )
+    if payload.allow_mottak_mail_future and (not is_mottak_mail or sends_out):
+        raise InvalidAgentScopeError(
+            "fremtidig e-postlesing kan bare gis når du godkjenner en forespørsel om å lese "
+            "e-post i Innboks"
         )
     if declared.get(KEY_ID_PORTEN_EXTENSION) is True:
         purpose = _id_porten_purpose(declared)
@@ -841,6 +616,13 @@ async def approve(
             update(AgentKey)
             .where(AgentKey.id == approval.key_id, AgentKey.company_id == approval.company_id)
             .values(psd2_read_allowed=True)
+            .execution_options(synchronize_session=False)
+        )
+    if payload.allow_mottak_mail_future:
+        await db.execute(
+            update(AgentKey)
+            .where(AgentKey.id == approval.key_id, AgentKey.company_id == approval.company_id)
+            .values(mottak_mail_read_allowed=True)
             .execution_options(synchronize_session=False)
         )
     await db.commit()
@@ -904,11 +686,6 @@ async def approve(
         db, company_id=claimed.company_id, approval_id=claimed.replay.approval_id, reload=True
     )
     return _response(fresh, user_id=user.id, app=request.app)
-
-
-class DeclineRequest(BaseModel):
-    # Why, for the agent to read. Optional: "no" is a complete answer.
-    note: str | None = Field(default=None, max_length=1000)
 
 
 @router.post("/companies/{company_id}/godkjenninger/{approval_id}/avvis")

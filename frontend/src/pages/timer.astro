@@ -1,7 +1,8 @@
 ---
+import BaseLayout from '../layouts/BaseLayout.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
-import BaseLayout from '../layouts/BaseLayout.astro';
+import TimerBillingDialog from '../components/TimerBillingDialog.astro';
 ---
 
 <BaseLayout
@@ -15,7 +16,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h1>Timer og prosjekter</h1>
     </div>
     <div class="head-actions">
-      <a class="btn btn-ghost" href="https://timelister.myntos.no/" target="_blank" rel="noopener">Timelister og stempling ↗</a>
+      <a class="btn btn-ghost" href="https://timelister.myntos.no/" target="_blank" rel="noopener noreferrer">Timelister og stempling ↗</a>
       <button class="btn btn-ghost" type="button" id="export-csv-btn">Eksporter lønnsomhet (CSV)</button>
       <a class="btn btn-ghost" href="/avdelinger/">Avdelinger</a>
       <a class="btn btn-ghost" href="/faktura/">Til faktura</a>
@@ -23,8 +24,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Registrer timer og utlegg per prosjekt, følg fremdriften mot timebudsjettet og overfør
-    ufakturerte timer til et fakturautkast med ett klikk.
+    Registrer timer og utlegg per prosjekt, følg fremdriften mot timebudsjettet og velg periode og
+    poster som skal med i fakturautkastet.
   </p>
 
   <p class="status" id="page-status" hidden></p>
@@ -52,7 +53,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
       <div class="card stat">
         <p class="stat-label">Ufakturerte timer</p>
-        <p class="stat-value" id="kpi-unbilled-hours">0,00 t</p>
+        <p class="stat-value" id="kpi-unbilled-hours">0 t 00 min</p>
       </div>
       <div class="card stat">
         <p class="stat-label">Ufakturert beløp eks. mva</p>
@@ -60,7 +61,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
       <div class="card stat">
         <p class="stat-label">Fakturerte timer</p>
-        <p class="stat-value" id="kpi-billed-hours">0,00 t</p>
+        <p class="stat-value" id="kpi-billed-hours">0 t 00 min</p>
       </div>
     </div>
 
@@ -104,9 +105,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <input
                 type="text"
                 name="hours"
-                inputmode="decimal"
+                id="entry-hours"
+                inputmode="text"
                 required
-                placeholder="7,5"
+                placeholder="7,5 eller 1:20"
               />
             </label>
           </div>
@@ -484,6 +486,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </section>
   </div>
 
+  {/* Forhåndsvisningsdialog med periode- og postvelger før fakturautkast (sak #54) */}
+  <TimerBillingDialog />
+
   {/* Dialog for a-konto fakturering av fastprisprosjekt */}
   <dialog id="milestone-dialog" class="modal-dialog">
     <form id="milestone-form" novalidate>
@@ -820,6 +825,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: 0.86rem;
     padding: 0.4rem 0.55rem;
   }
+  #projects-grid :global(.proj-currency-select) {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 5.5rem;
+    font-size: 0.86rem;
+    padding: 0.4rem 0.55rem;
+  }
   #projects-grid :global(.proj-hint) {
     margin: 0;
     font-size: 0.82rem;
@@ -929,7 +941,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <script>
   import {
     ApiError,
-    billTimeProject,
     createRebillExpense,
     createTimeEntry,
     deleteRebillExpense,
@@ -947,10 +958,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Party,
     type RebillExpense,
     type TimeEntry,
-    type TimeInvoiceGroupBy,
   } from '../lib/api';
   import {
-    billFixedPriceMilestone,
     createExtendedTimeProject,
     downloadProjectProfitabilityCsv,
     getProjectProfitability,
@@ -964,18 +973,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, todayIso } from '../lib/format';
-  import { t } from '../lib/i18n';
+  import { formatDecimalInput, formatPriceInput, kroner, todayIso } from '../lib/format';
+  import { LANG_EVENT, t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
-    budgetProgress,
     computeRebillPreview,
-    filterProjects,
-    filterTimeEntries,
-    formatHours,
+    formatDuration,
+    formatEntryDuration,
+    parseDurationInput,
     summarizePortfolio,
   } from '../lib/timer';
-  import { billingTypeLabel, formatMarginPercent } from '../lib/timelister';
+  import { createBillingModalController } from '../lib/timer_page/billing_modal';
+  import { createMilestoneModalController } from '../lib/timer_page/milestone_modal';
+  import {
+    formatProjectInvoiceBannerText,
+    renderProfitabilityPanel,
+  } from '../lib/timer_page/profitability';
+  import {
+    renderEntriesTable,
+    renderExpensesTable,
+    renderProjectsGrid,
+  } from '../lib/timer_page/render_lists';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const invoiceBanner = el<HTMLDivElement>('#invoice-banner');
@@ -1026,20 +1044,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const profMilestonesWrap = el<HTMLDivElement>('#prof-milestones-wrap');
   const profMilestonesBody = el<HTMLTableSectionElement>('#prof-milestones-body');
 
-  const milestoneDialog = el<HTMLDialogElement>('#milestone-dialog');
-  const milestoneForm = el<HTMLFormElement>('#milestone-form');
-  const milestoneDialogDesc = el<HTMLParagraphElement>('#milestone-dialog-desc');
-  const milestoneStatus = el<HTMLParagraphElement>('#milestone-status');
-  const milestoneModeSelect = el<HTMLSelectElement>('#milestone-mode');
-  const milestonePercentField = el<HTMLLabelElement>('#milestone-percent-field');
-  const milestoneAmountField = el<HTMLLabelElement>('#milestone-amount-field');
-  const milestonePercentInput = el<HTMLInputElement>('#milestone-percent');
-  const milestoneAmountInput = el<HTMLInputElement>('#milestone-amount');
-  const milestoneDescInput = el<HTMLInputElement>('#milestone-description');
-  const milestoneUpdateProgress = el<HTMLInputElement>('#milestone-update-progress');
-  const milestoneAllowExceed = el<HTMLInputElement>('#milestone-allow-exceed');
-  const milestoneSubmit = el<HTMLButtonElement>('#milestone-submit');
-
   const entriesProjectFilter = el<HTMLSelectElement>('#entries-project-filter');
   const entriesUnbilledOnly = el<HTMLInputElement>('#entries-unbilled-only');
   const entriesBody = el<HTMLTableSectionElement>('#entries-body');
@@ -1066,7 +1070,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let editingProjectId: number | null = null;
   let projectFormOpen: boolean | null = null;
   let activeProfitabilityProjectId: number | null = null;
-  let milestoneProject: ExtendedTimeProject | null = null;
+  let cachedProfitability: ProjectProfitability | null = null;
+
+  const billingModal = createBillingModalController({
+    getCompanyId: () => company.id,
+    onBilled: async (result) => {
+      showInvoiceBanner(result);
+      await refreshAll();
+    },
+  });
+
+  const milestoneModal = createMilestoneModalController({
+    getCompanyId: () => company.id,
+    onCreated: async (result) => {
+      showMilestoneBanner(result);
+      await refreshAll();
+    },
+  });
 
   /** Evalueres ved hver handling så lesetilgang aldri blir hengende i foreldet tilstand. */
   function mayWrite(): boolean {
@@ -1134,7 +1154,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const selectedId = Number(entryProjectSelect.value);
     const proj = projects.find((p) => p.id === selectedId);
     entryRateInput.placeholder = proj
-      ? `Standard: ${proj.default_hourly_rate.replace('.', ',')} kr`
+      ? `Standard: ${formatPriceInput(proj.default_hourly_rate)} kr`
       : 'Fra prosjekt';
   }
 
@@ -1275,21 +1295,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     projectDimensionSelect.value = project.dimension_value_id
       ? String(project.dimension_value_id)
       : '';
-    controlIn(projectForm, 'default_hourly_rate').value = project.default_hourly_rate.replace(
-      '.',
-      ',',
+    controlIn(projectForm, 'default_hourly_rate').value = formatPriceInput(
+      project.default_hourly_rate,
     );
     projectTaxSelect.value = project.default_tax_code;
     projectBillingTypeSelect.value = project.billing_type;
     controlIn(projectForm, 'fixed_price_amount').value = project.fixed_price_amount
-      ? project.fixed_price_amount.replace('.', ',')
+      ? formatPriceInput(project.fixed_price_amount)
       : '';
-    controlIn(projectForm, 'progress_percent').value = project.progress_percent.replace('.', ',');
+    controlIn(projectForm, 'progress_percent').value = formatDecimalInput(project.progress_percent);
     controlIn(projectForm, 'budget_hours').value = project.budget_hours
-      ? project.budget_hours.replace('.', ',')
+      ? formatDecimalInput(project.budget_hours)
       : '';
     controlIn(projectForm, 'budget_amount_nok').value = project.budget_amount_nok
-      ? project.budget_amount_nok.replace('.', ',')
+      ? formatPriceInput(project.budget_amount_nok)
       : '';
     projectParentSelect.value = project.parent_project_id
       ? String(project.parent_project_id)
@@ -1317,16 +1336,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function showInvoiceBanner(result: InvoiceProjectResult): void {
-    invoiceBannerTitle.textContent = `Fakturautkast #${result.document_id} opprettet for ${result.buyer_name}`;
-    const parts = [
-      `${result.project_code} ${result.project_name}`,
-      `${result.billed_entry_count} timeregistrering${result.billed_entry_count === 1 ? '' : 'er'} (${formatHours(result.billed_hours)})`,
-    ];
-    if (result.billed_expense_count > 0) {
-      parts.push(`${result.billed_expense_count} utlegg`);
-    }
-    parts.push(`Netto ${kroner(result.net_total)} / inkl. mva ${kroner(result.gross_total)}`);
-    invoiceBannerText.textContent = parts.join(' · ');
+    invoiceBannerTitle.textContent = t(
+      `Fakturautkast #${result.document_id} opprettet for ${result.buyer_name}`,
+      `Invoice draft #${result.document_id} created for ${result.buyer_name}`,
+    );
+    invoiceBannerText.textContent = formatProjectInvoiceBannerText(result);
     show(invoiceBanner, true);
     invoiceBanner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
@@ -1334,110 +1348,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function renderKpis(): void {
     const totals = summarizePortfolio(projects);
     kpiProjects.textContent = String(totals.activeProjects);
-    kpiUnbilledHours.textContent = formatHours(totals.unbilledHours);
+    kpiUnbilledHours.textContent = formatDuration(totals.unbilledDurationSeconds);
     kpiUnbilledAmount.textContent = kroner(totals.unbilledAmount);
-    kpiBilledHours.textContent = formatHours(totals.billedHours);
+    kpiBilledHours.textContent = formatDuration(totals.billedDurationSeconds);
   }
 
   function renderProfitability(prof: ProjectProfitability): void {
-    profTitle.textContent = `${prof.project_code} ${prof.project_name} – lønnsomhet og WIP`;
-    const subParts = [
-      billingTypeLabel(prof.billing_type),
-      prof.party_name ? `Kunde: ${prof.party_name}` : null,
-      prof.billing_type === 'fastpris' && prof.fixed_price_amount
-        ? `Fastpris: ${kroner(prof.fixed_price_amount)} (${prof.progress_percent.replace('.', ',')} % fremdrift)`
-        : null,
-      prof.parent_project_code ? `Underprosjekt av ${prof.parent_project_code}` : null,
-    ].filter((part): part is string => Boolean(part));
-    profSubtitle.textContent = subParts.join(' · ');
-    show(profSubWrap, prof.sub_project_count > 0);
-
-    profMetrics.replaceChildren();
-    const marginVal = Number(prof.gross_margin_nok);
-    const tiles: Array<{ label: string; value: string; sub?: string; highlight?: boolean; tone?: 'pos' | 'neg' }> = [
-      {
-        label: 'Fakturert inntekt (utstedt)',
-        value: kroner(prof.billed_revenue_nok),
-        sub: prof.draft_billed_nok !== '0.00' ? `Utkast: ${kroner(prof.draft_billed_nok)}` : undefined,
-      },
-      {
-        label: 'Opptjent ikke fakturert (WIP)',
-        value: kroner(prof.unbilled_wip_nok),
-        sub: `Total inntekt: ${kroner(prof.total_revenue_nok)}`,
-      },
-      {
-        label: 'Intern lønnskostnad',
-        value: kroner(prof.internal_labor_cost_nok),
-        sub: `${formatHours(prof.total_hours)} totalt`,
-      },
-      {
-        label: 'Direkte kostnader',
-        value: kroner(prof.direct_expenses_nok),
-        sub: `Utlegg ${kroner(prof.rebill_expenses_cost_nok)} · Hovedbok ${kroner(prof.gl_dimension_expenses_nok)}`,
-      },
-      {
-        label: 'Dekningsbidrag',
-        value: kroner(prof.gross_margin_nok),
-        sub: `Dekningsgrad: ${formatMarginPercent(prof.gross_margin_percent)}`,
-        highlight: true,
-        tone: marginVal > 0 ? 'pos' : marginVal < 0 ? 'neg' : undefined,
-      },
-    ];
-    if (prof.budget_amount_nok !== null && prof.budget_nok_remaining !== null) {
-      const rem = Number(prof.budget_nok_remaining);
-      tiles.push({
-        label: 'Gjenstående kostnadsbudsjett',
-        value: kroner(prof.budget_nok_remaining),
-        sub: `Budsjett: ${kroner(prof.budget_amount_nok)}`,
-        tone: rem < 0 ? 'neg' : undefined,
-      });
-    }
-    if (prof.remaining_contract_value_nok !== null) {
-      tiles.push({
-        label: 'Gjenstående kontraktsverdi',
-        value: kroner(prof.remaining_contract_value_nok),
-        sub: prof.fixed_price_amount ? `Kontrakt: ${kroner(prof.fixed_price_amount)}` : undefined,
-      });
-    }
-
-    for (const tile of tiles) {
-      const box = document.createElement('div');
-      box.className = tile.highlight ? 'prof-tile prof-highlight' : 'prof-tile';
-      const lbl = document.createElement('span');
-      lbl.className = 'prof-label';
-      lbl.textContent = tile.label;
-      const val = document.createElement('span');
-      val.className = tile.tone ? `prof-val ${tile.tone}` : 'prof-val';
-      val.textContent = tile.value;
-      box.append(lbl, val);
-      if (tile.sub) {
-        const sub = document.createElement('span');
-        sub.className = 'prof-sub';
-        sub.textContent = tile.sub;
-        box.append(sub);
-      }
-      profMetrics.append(box);
-    }
-
-    profMilestonesBody.replaceChildren();
-    for (const ms of prof.milestone_invoices) {
-      const tr = document.createElement('tr');
-      const docTd = document.createElement('td');
-      docTd.textContent = ms.document_number ? `Faktura ${ms.document_number}` : `Utkast #${ms.sales_document_id}`;
-      const descTd = document.createElement('td');
-      descTd.textContent = ms.description;
-      const pctTd = document.createElement('td');
-      pctTd.className = 'num';
-      pctTd.textContent = ms.percent_billed ? `${ms.percent_billed.replace('.', ',')} %` : '–';
-      const amtTd = document.createElement('td');
-      amtTd.className = 'num';
-      amtTd.textContent = kroner(ms.amount_nok);
-      const stTd = document.createElement('td');
-      stTd.textContent = ms.status === 'utstedt' ? 'Utstedt' : 'Utkast';
-      tr.append(docTd, descTd, pctTd, amtTd, stTd);
-      profMilestonesBody.append(tr);
-    }
-    show(profMilestonesWrap, prof.milestone_invoices.length > 0);
+    cachedProfitability = prof;
+    renderProfitabilityPanel(prof, {
+      title: profTitle,
+      subtitle: profSubtitle,
+      subWrap: profSubWrap,
+      metrics: profMetrics,
+      milestonesBody: profMilestonesBody,
+      milestonesWrap: profMilestonesWrap,
+    });
   }
 
   async function openProfitability(projectId: number): Promise<void> {
@@ -1458,369 +1383,55 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  function syncMilestoneModeFields(): void {
-    const isPercent = milestoneModeSelect.value === 'percent';
-    show(milestonePercentField, isPercent);
-    show(milestoneAmountField, !isPercent);
-  }
-
-  function openMilestoneDialog(proj: ExtendedTimeProject): void {
-    milestoneProject = proj;
-    milestoneForm.reset();
-    milestoneModeSelect.value = 'percent';
-    milestoneUpdateProgress.checked = true;
-    milestoneAllowExceed.checked = false;
-    syncMilestoneModeFields();
-    setStatus(milestoneStatus, '');
-    const contractText = proj.fixed_price_amount
-      ? `Fastpris ${kroner(proj.fixed_price_amount)} · Fremdrift ${proj.progress_percent.replace('.', ',')} %`
-      : 'Mangler fastprisbeløp';
-    milestoneDialogDesc.textContent = `${proj.code} ${proj.name} · ${contractText}`;
-    milestoneDialog.showModal();
-  }
-
   function renderProjects(): void {
-    const visible = filterProjects(
+    renderProjectsGrid({
       projects,
-      projectSearch.value,
-      showInactiveBox.checked,
-    ) as ExtendedTimeProject[];
-    projectsGrid.replaceChildren();
-
-    for (const proj of visible) {
-      const card = document.createElement('article');
-      card.className = proj.active ? 'proj-card' : 'proj-card proj-inactive';
-
-      const head = document.createElement('div');
-      head.className = 'proj-head';
-
-      const titleWrap = document.createElement('div');
-      const codeEl = document.createElement('span');
-      codeEl.className = 'proj-code';
-      codeEl.textContent = proj.parent_project_code
-        ? `${proj.code} (under ${proj.parent_project_code})`
-        : proj.code;
-      const nameEl = document.createElement('h3');
-      nameEl.className = 'proj-name';
-      nameEl.textContent = proj.name;
-      titleWrap.append(codeEl, nameEl);
-
-      const badges = document.createElement('div');
-      badges.className = 'proj-badges';
-      if (proj.billing_type === 'fastpris') {
-        const typeBadge = document.createElement('span');
-        typeBadge.className = 'badge badge-fastpris';
-        typeBadge.textContent = `Fastpris · ${proj.progress_percent.replace('.', ',')} %`;
-        badges.append(typeBadge);
-      }
-      const statusBadge = document.createElement('span');
-      statusBadge.className = proj.active ? 'badge' : 'badge badge-muted';
-      statusBadge.textContent = proj.active ? 'Aktiv' : 'Deaktivert';
-      badges.append(statusBadge);
-      head.append(titleWrap, badges);
-
-      const meta = document.createElement('p');
-      meta.className = 'proj-meta';
-      const custSpan = document.createElement('span');
-      custSpan.textContent = proj.party_name ? `Kunde: ${proj.party_name}` : 'Ingen kunde valgt';
-      const rateSpan = document.createElement('span');
-      rateSpan.textContent =
-        proj.billing_type === 'fastpris' && proj.fixed_price_amount
-          ? `Fastpris ${kroner(proj.fixed_price_amount)}`
-          : `${kroner(proj.default_hourly_rate)}/t`;
-      meta.append(custSpan, rateSpan);
-      if (proj.dimension_label) {
-        const dimSpan = document.createElement('span');
-        dimSpan.textContent = `Dimensjon: ${proj.dimension_label}`;
-        meta.append(dimSpan);
-      }
-
-      card.append(head, meta);
-
-      const progress = budgetProgress(proj.summary.total_hours, proj.budget_hours);
-      if (progress !== null && proj.budget_hours !== null) {
-        const wrap = document.createElement('div');
-        wrap.className = 'budget-wrap';
-
-        const row = document.createElement('div');
-        row.className = progress.overBudget ? 'budget-row over' : 'budget-row';
-        const usedLabel = document.createElement('span');
-        usedLabel.textContent = `${formatHours(proj.summary.total_hours)} av ${formatHours(proj.budget_hours)}`;
-        const pctLabel = document.createElement('span');
-        pctLabel.textContent = progress.overBudget
-          ? `${String(progress.percent).replace('.', ',')} % (over budsjett)`
-          : `${String(progress.percent).replace('.', ',')} %`;
-        row.append(usedLabel, pctLabel);
-
-        const track = document.createElement('div');
-        track.className = 'budget-track';
-        const fill = document.createElement('div');
-        fill.className = progress.overBudget ? 'budget-fill over' : 'budget-fill';
-        fill.style.width = `${progress.clampedPercent}%`;
-        track.append(fill);
-
-        wrap.append(row, track);
-        card.append(wrap);
-      }
-
-      const metrics = document.createElement('div');
-      metrics.className = 'proj-metrics';
-      const metricItems: Array<[string, string]> = [
-        ['Ufakturerte timer', formatHours(proj.summary.unbilled_hours)],
-        ['Ufakturert eks. mva', kroner(proj.summary.unbilled_amount)],
-        ['Fakturerte timer', formatHours(proj.summary.billed_hours)],
-        ['Ufakturerte utlegg', kroner(proj.summary.unbilled_expenses_total)],
-      ];
-      for (const [label, value] of metricItems) {
-        const box = document.createElement('div');
-        const lbl = document.createElement('span');
-        lbl.className = 'proj-metric-label';
-        lbl.textContent = label;
-        const val = document.createElement('span');
-        val.className = 'proj-metric-val';
-        val.textContent = value;
-        box.append(lbl, val);
-        metrics.append(box);
-      }
-      card.append(metrics);
-
-      if (mayWrite()) {
-        if (proj.billing_type === 'fastpris') {
-          const msRow = document.createElement('div');
-          msRow.className = 'proj-bill-row';
-          const msBtn = document.createElement('button');
-          msBtn.type = 'button';
-          msBtn.className = 'btn btn-primary btn-small';
-          msBtn.textContent = 'Fakturer a-konto →';
-          msBtn.disabled = proj.party_id === null || !proj.fixed_price_amount;
-          msBtn.addEventListener('click', () => openMilestoneDialog(proj));
-          msRow.append(msBtn);
-          card.append(msRow);
-        }
-
-        const hasUnbilled =
-          proj.summary.unbilled_entry_count > 0 || proj.summary.unbilled_expense_count > 0;
-        const canBill = hasUnbilled && proj.party_id !== null;
-
-        const billRow = document.createElement('div');
-        billRow.className = 'proj-bill-row';
-
-        const groupSelect = document.createElement('select');
-        groupSelect.className = 'proj-group-select';
-        groupSelect.setAttribute('aria-label', `Gruppering for faktura til ${proj.name}`);
-        const optActivity = document.createElement('option');
-        optActivity.value = 'aktivitet';
-        optActivity.textContent = 'Grupper per aktivitet';
-        const optLine = document.createElement('option');
-        optLine.value = 'linje';
-        optLine.textContent = 'En linje per registrering';
-        groupSelect.append(optActivity, optLine);
-
-        const billBtn = document.createElement('button');
-        billBtn.type = 'button';
-        billBtn.className = 'btn btn-primary btn-small';
-        billBtn.textContent = 'Opprett fakturautkast →';
-        billBtn.disabled = !canBill;
-        billBtn.addEventListener('click', () => {
-          void handleBillProject(proj, groupSelect.value as TimeInvoiceGroupBy, billBtn);
-        });
-
-        billRow.append(groupSelect, billBtn);
-        card.append(billRow);
-
-        if (hasUnbilled && proj.party_id === null) {
-          const hint = document.createElement('p');
-          hint.className = 'proj-hint';
-          hint.textContent = 'Velg kunde på prosjektet for å opprette fakturautkast.';
-          card.append(hint);
-        }
-      }
-
-      const actions = document.createElement('div');
-      actions.className = 'proj-actions';
-
-      const profBtn = document.createElement('button');
-      profBtn.type = 'button';
-      profBtn.className = 'btn-link';
-      profBtn.textContent = 'Lønnsomhet';
-      profBtn.addEventListener('click', () => {
+      query: projectSearch.value,
+      showInactive: showInactiveBox.checked,
+      writable: mayWrite(),
+      grid: projectsGrid,
+      emptyBox: projectsEmpty,
+      onOpenMilestone: (proj) => milestoneModal.open(proj),
+      onOpenBilling: (proj, initialOptions) => billingModal.open(proj, initialOptions),
+      onOpenProfitability: (proj) => {
         profIncludeSub.checked = false;
         void openProfitability(proj.id);
-      });
-      actions.append(profBtn);
-
-      if (mayWrite()) {
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'btn-link';
-        editBtn.textContent = 'Rediger';
-        editBtn.addEventListener('click', () => startEditProject(proj));
-
-        const toggleBtn = document.createElement('button');
-        toggleBtn.type = 'button';
-        toggleBtn.className = 'btn-link';
-        toggleBtn.textContent = proj.active ? 'Deaktiver' : 'Aktiver';
-        toggleBtn.addEventListener('click', () => {
-          void handleToggleProject(proj);
-        });
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn-link';
-        delBtn.textContent = 'Slett';
-        delBtn.addEventListener('click', () => {
-          void handleDeleteProject(proj);
-        });
-
-        actions.append(editBtn, toggleBtn, delBtn);
-      }
-      card.append(actions);
-
-      projectsGrid.append(card);
-    }
-
-    show(projectsEmpty, visible.length === 0);
+      },
+      onEditProject: (proj) => startEditProject(proj),
+      onToggleProject: (proj) => {
+        void handleToggleProject(proj);
+      },
+      onDeleteProject: (proj) => {
+        void handleDeleteProject(proj);
+      },
+    });
   }
 
   function renderEntries(): void {
     const projectId = entriesProjectFilter.value ? Number(entriesProjectFilter.value) : null;
-    const visible = filterTimeEntries(entries, {
+    renderEntriesTable({
+      entries,
       projectId,
       unbilledOnly: entriesUnbilledOnly.checked,
+      writable: mayWrite(),
+      tbody: entriesBody,
+      emptyBox: entriesEmpty,
+      onDeleteEntry: (entry) => {
+        void handleDeleteEntry(entry);
+      },
     });
-    entriesBody.replaceChildren();
-
-    for (const entry of visible) {
-      const row = document.createElement('tr');
-
-      const dateCell = document.createElement('td');
-      dateCell.textContent = isoDate(entry.worked_on);
-
-      const projCell = document.createElement('td');
-      projCell.textContent = `${entry.project_code} ${entry.project_name}`;
-
-      const actCell = document.createElement('td');
-      const actStrong = document.createElement('strong');
-      actStrong.textContent = entry.activity;
-      actCell.append(actStrong);
-      if (entry.description) {
-        const desc = document.createElement('span');
-        desc.className = 'entry-desc';
-        desc.textContent = entry.description;
-        actCell.append(desc);
-      }
-
-      const hoursCell = document.createElement('td');
-      hoursCell.className = 'num';
-      hoursCell.textContent = formatHours(entry.hours);
-
-      const rateCell = document.createElement('td');
-      rateCell.className = 'num';
-      rateCell.textContent = kroner(entry.hourly_rate);
-
-      const amountCell = document.createElement('td');
-      amountCell.className = 'num';
-      amountCell.textContent = kroner(entry.amount);
-
-      const statusCell = document.createElement('td');
-      const badge = document.createElement('span');
-      if (entry.invoiced_document_id !== null) {
-        badge.className = 'badge badge-ok';
-        badge.textContent = `Fakturert (#${entry.invoiced_document_id})`;
-      } else if (!entry.billable) {
-        badge.className = 'badge badge-muted';
-        badge.textContent = 'Ikke fakturerbar';
-      } else {
-        badge.className = 'badge';
-        badge.textContent = 'Ufakturert';
-      }
-      statusCell.append(badge);
-
-      const actionCell = document.createElement('td');
-      if (mayWrite() && entry.invoiced_document_id === null) {
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn-link';
-        delBtn.textContent = 'Slett';
-        delBtn.addEventListener('click', () => {
-          void handleDeleteEntry(entry);
-        });
-        actionCell.append(delBtn);
-      }
-
-      row.append(
-        dateCell,
-        projCell,
-        actCell,
-        hoursCell,
-        rateCell,
-        amountCell,
-        statusCell,
-        actionCell,
-      );
-      entriesBody.append(row);
-    }
-
-    show(entriesEmpty, visible.length === 0);
   }
 
   function renderExpenses(): void {
-    expensesBody.replaceChildren();
-    for (const exp of expenses) {
-      const row = document.createElement('tr');
-
-      const projCell = document.createElement('td');
-      projCell.textContent = `${exp.project_code} ${exp.project_name}`;
-
-      const descCell = document.createElement('td');
-      descCell.textContent = exp.description;
-      if (exp.transaction_pk !== null) {
-        const ref = document.createElement('span');
-        ref.className = 'entry-desc';
-        ref.textContent = `Bilag #${exp.transaction_pk}`;
-        descCell.append(ref);
-      }
-
-      const costCell = document.createElement('td');
-      costCell.className = 'num';
-      costCell.textContent = kroner(exp.cost_amount);
-
-      const markupCell = document.createElement('td');
-      markupCell.className = 'num';
-      markupCell.textContent = `${exp.markup_percent.replace('.', ',')} %`;
-
-      const billCell = document.createElement('td');
-      billCell.className = 'num';
-      billCell.textContent = kroner(exp.billable_amount);
-
-      const statusCell = document.createElement('td');
-      const badge = document.createElement('span');
-      if (exp.invoiced_document_id !== null) {
-        badge.className = 'badge badge-ok';
-        badge.textContent = `Fakturert (#${exp.invoiced_document_id})`;
-      } else {
-        badge.className = 'badge';
-        badge.textContent = 'Ufakturert';
-      }
-      statusCell.append(badge);
-
-      const actionCell = document.createElement('td');
-      if (mayWrite() && exp.invoiced_document_id === null) {
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn-link';
-        delBtn.textContent = 'Slett';
-        delBtn.addEventListener('click', () => {
-          void handleDeleteExpense(exp);
-        });
-        actionCell.append(delBtn);
-      }
-
-      row.append(projCell, descCell, costCell, markupCell, billCell, statusCell, actionCell);
-      expensesBody.append(row);
-    }
-
-    show(expensesEmpty, expenses.length === 0);
+    renderExpensesTable({
+      expenses,
+      writable: mayWrite(),
+      tbody: expensesBody,
+      emptyBox: expensesEmpty,
+      onDeleteExpense: (exp) => {
+        void handleDeleteExpense(exp);
+      },
+    });
   }
 
   async function refreshAll(): Promise<void> {
@@ -1843,31 +1454,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         await openProfitability(activeProfitabilityProjectId);
       } else {
         activeProfitabilityProjectId = null;
+        cachedProfitability = null;
         show(profitabilityPanel, false);
       }
-    }
-  }
-
-  async function handleBillProject(
-    proj: ExtendedTimeProject,
-    groupBy: TimeInvoiceGroupBy,
-    button: HTMLButtonElement,
-  ): Promise<void> {
-    setStatus(pageStatus, '');
-    button.disabled = true;
-    try {
-      const result = await billTimeProject(company.id, proj.id, {
-        group_by: groupBy,
-        include_expenses: true,
-      });
-      showInvoiceBanner(result);
-      await refreshAll();
-    } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError ? error.message : 'Kunne ikke opprette fakturautkast.',
-      );
-      button.disabled = false;
     }
   }
 
@@ -1911,8 +1500,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (
       !window.confirm(
         t(
-          `Slette ${formatHours(entry.hours)} på ${entry.project_code}?`,
-          `Delete ${formatHours(entry.hours).replace(',', '.').replace(/\u00a0/g, ',').replace(/ t$/, ' h')} on ${entry.project_code}?`,
+          `Slette ${formatEntryDuration(entry, 'nb')} på ${entry.project_code}?`,
+          `Delete ${formatEntryDuration(entry, 'en')} on ${entry.project_code}?`,
         ),
       )
     )
@@ -1992,12 +1581,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el<HTMLButtonElement>('#prof-close').addEventListener('click', () => {
     activeProfitabilityProjectId = null;
+    cachedProfitability = null;
     show(profitabilityPanel, false);
   });
   profIncludeSub.addEventListener('change', () => {
     if (activeProfitabilityProjectId !== null) {
       void openProfitability(activeProfitabilityProjectId);
     }
+  });
+
+  document.addEventListener(LANG_EVENT, () => {
+    if (!company) return;
+    renderKpis();
+    renderProjects();
+    renderEntries();
+    renderExpenses();
+    if (cachedProfitability) renderProfitability(cachedProfitability);
+    billingModal.rerenderLanguage();
   });
 
   exportCsvBtn.addEventListener('click', () => {
@@ -2025,58 +1625,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
-  milestoneModeSelect.addEventListener('change', syncMilestoneModeFields);
-  el<HTMLButtonElement>('#milestone-cancel').addEventListener('click', () => {
-    milestoneDialog.close();
-  });
-  milestoneDialog.addEventListener('close', () => {
-    milestoneProject = null;
-  });
-  milestoneForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (!milestoneProject) return;
-    setStatus(milestoneStatus, '');
-    const isPercent = milestoneModeSelect.value === 'percent';
-    let percent: string | null = null;
-    let amountNok: string | null = null;
-    if (isPercent) {
-      percent = normaliseAmount(milestonePercentInput.value.trim());
-      if (percent === null || percent.startsWith('-') || Number(percent) <= 0 || Number(percent) > 100) {
-        setStatus(milestoneStatus, 'Skriv en gyldig prosentandel mellom 0 og 100.');
-        return;
-      }
-    } else {
-      amountNok = normaliseAmount(milestoneAmountInput.value.trim());
-      if (amountNok === null || amountNok.startsWith('-') || Number(amountNok) <= 0) {
-        setStatus(milestoneStatus, 'Skriv et gyldig beløp eks. mva større enn 0.');
-        return;
-      }
-    }
-    const targetId = milestoneProject.id;
-    milestoneSubmit.disabled = true;
-    void billFixedPriceMilestone(company.id, targetId, {
-      percent,
-      amount_nok: amountNok,
-      description: milestoneDescInput.value.trim() || null,
-      update_progress: milestoneUpdateProgress.checked,
-      allow_exceed_contract: milestoneAllowExceed.checked,
-    })
-      .then(async (res) => {
-        milestoneDialog.close();
-        showMilestoneBanner(res);
-        await refreshAll();
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          milestoneStatus,
-          error instanceof ApiError ? error.message : 'Kunne ikke opprette a-konto fakturautkast.',
-        );
-      })
-      .finally(() => {
-        milestoneSubmit.disabled = false;
-      });
-  });
-
   entryForm.addEventListener('submit', (event) => {
     event.preventDefault();
     setStatus(entryStatus, '');
@@ -2087,9 +1635,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     const rawHours = String(data.get('hours') ?? '').trim();
-    const parsedHours = normaliseAmount(rawHours);
-    if (parsedHours === null || parsedHours.startsWith('-') || Number(parsedHours) <= 0) {
-      setStatus(entryStatus, 'Skriv et gyldig antall timer (større enn 0, maks 24).');
+    const parsedDuration = parseDurationInput(rawHours);
+    if (!parsedDuration.ok) {
+      const msg =
+        parsedDuration.reason === 'minutes_range'
+          ? t(
+              'Minutter i varighet (TT:MM) må være mellom 00 og 59.',
+              'Minutes in duration (HH:MM) must be between 00 and 59.',
+            )
+          : parsedDuration.reason === 'range'
+            ? t(
+                'Varigheten må være større enn 0 og høyst 24 timer (24:00).',
+                'Duration must be greater than 0 and at most 24 hours (24:00).',
+              )
+            : parsedDuration.reason === 'too_many_decimals'
+              ? t(
+                  'Desimaltimer kan ha høyst to desimaler (f.eks. 7,5 eller 1:20).',
+                  'Decimal hours can have at most two decimal places (e.g. 7.5 or 1:20).',
+                )
+              : t(
+                  'Skriv timer som desimaltall eller TT:MM (f.eks. 7,5 eller 1:20).',
+                  'Enter hours as a decimal or HH:MM (e.g. 7.5 or 1:20).',
+                );
+      setStatus(entryStatus, msg);
       return;
     }
     const rawRate = String(data.get('hourly_rate') ?? '').trim();
@@ -2107,11 +1675,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const billableBox = controlIn(entryForm, 'billable');
     const billable = billableBox instanceof HTMLInputElement ? billableBox.checked : true;
 
+    const durationPayload =
+      parsedDuration.kind === 'hhmm'
+        ? { duration_minutes: parsedDuration.durationMinutes }
+        : { hours: parsedDuration.hours };
+
     entrySubmit.disabled = true;
     void createTimeEntry(company.id, {
       project_id: projectId,
       worked_on: workedOn,
-      hours: parsedHours,
+      ...durationPayload,
       hourly_rate: parsedRate,
       billable,
       activity,
@@ -2123,7 +1696,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         controlIn(entryForm, 'description').value = '';
         setStatus(
           entryStatus,
-          `Lagret ${formatHours(saved.hours)} på ${saved.project_code} (${kroner(saved.amount)}).`,
+          t(
+            `Lagret ${formatEntryDuration(saved, 'nb')} på ${saved.project_code} (${kroner(saved.amount)}).`,
+            `Saved ${formatEntryDuration(saved, 'en')} on ${saved.project_code} (${kroner(saved.amount)}).`,
+          ),
           'ok',
         );
         await refreshAll();

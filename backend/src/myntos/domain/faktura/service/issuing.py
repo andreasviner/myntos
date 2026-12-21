@@ -9,7 +9,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.faktura import compliance, ehf, pdf
 from myntos.domain.faktura import logo as logo_service
@@ -33,9 +33,10 @@ from myntos.domain.faktura.portal_errors import InvalidInvoiceAttachmentError
 from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
 from myntos.domain.faktura.totals import DocumentTotals, allocate_amount, nok_restatement, totals
 from myntos.domain.faktura.vat import VatCategory, category_for
-from myntos.domain.ledger import posting
+from myntos.domain.ledger import kontoplan, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
+    EXEMPT_SALES_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
     RECEIVABLES_ACCOUNT,
     SALES_JOURNAL_DESCRIPTION,
@@ -99,6 +100,11 @@ async def _accounts(db: AsyncSession, company: Company, numbers: set[str]) -> di
     )
     accounts = {account.account_number: account for account in found}
     missing = numbers - accounts.keys()
+    if EXEMPT_SALES_ACCOUNT in missing:
+        accounts[EXEMPT_SALES_ACCOUNT] = await kontoplan.ensure_seeded_account(
+            db, company=company, number=EXEMPT_SALES_ACCOUNT
+        )
+        missing = numbers - accounts.keys()
     if missing:
         raise ChartIncompleteError(
             f"kontoplanen mangler konto {', '.join(sorted(missing))}, som fakturaen skal føres på"
@@ -315,7 +321,7 @@ async def issue(
     document = await get_document(db, company=company, document_pk=document_pk)
     _assert_draft(document)
 
-    issue_date = _validate_issue_date(today or document.issue_date or utc_now().date())
+    issue_date = _validate_issue_date(today or document.issue_date or oslo_today())
     # Re-snapshot: the company may have been corrected since the draft started,
     # and the document has to say what is true on the supply / issue date.
     # For a supplemental VAT invoice (etterfakturering), registration status is
@@ -407,7 +413,7 @@ async def issue(
     # the API layer because it has to be set before the EHF and the PDF are
     # rendered below: a payment reference the printed invoice does not show is
     # a payment nobody can reconcile.
-    if document.payment_reference_auto:
+    if document.payment_reference_auto and not getattr(company, "is_test", False):
         kid_cfg = chosen_bank_account_kid_config(document, company)
         document.payment_reference = await _generate_unique_kid(
             db,
@@ -416,6 +422,8 @@ async def issue(
             issue_date=issue_date,
             config=kid_cfg,
         )
+    elif getattr(company, "is_test", False):
+        document.payment_reference = None
 
     computed = totals(document)
     journal = await _sales_journal(db, company)
@@ -438,7 +446,11 @@ async def issue(
     # document for a business customer, and a document that is rebuilt on every
     # request is one that can quietly change after it was sent. Private
     # individuals without a 9-digit orgnr cannot issue Peppol/EHF XML.
-    if document.seller_orgnr and not document.seller_is_private:
+    if (
+        document.seller_orgnr
+        and not document.seller_is_private
+        and not getattr(company, "is_test", False)
+    ):
         document.ehf_xml = ehf.render(document, attachments=ehf_attachments)
         for att in embedded_rows:
             att.included_in_ehf = True
@@ -484,7 +496,12 @@ async def _archive_pdf(
         storage,
         company=company,
         transaction=transaction,
-        content=pdf.render(document, logo=logo, attachment_names=attachment_names),
+        content=pdf.render(
+            document,
+            logo=logo,
+            attachment_names=attachment_names,
+            is_test=bool(getattr(company, "is_test", False)),
+        ),
         filename=pdf.filename_for(document),
         uploaded_by_user_id=user_id,
     )
@@ -542,7 +559,7 @@ async def credit_note(
     if remaining_creditable <= ZERO:
         raise AlreadyCreditedError("fakturaen er allerede kreditert")
 
-    issue_date = _validate_issue_date(today or utc_now().date())
+    issue_date = _validate_issue_date(today or oslo_today())
     issued_at = now or utc_now()
     is_partial_custom = lines is not None
 
@@ -690,7 +707,9 @@ async def credit_note(
         credit.transaction_pk = voucher.id
         credit.ehf_xml = (
             ehf.render(credit, original)
-            if credit.seller_orgnr and not credit.seller_is_private
+            if credit.seller_orgnr
+            and not credit.seller_is_private
+            and not getattr(company, "is_test", False)
             else None
         )
         await _archive_pdf(
@@ -699,7 +718,9 @@ async def credit_note(
     else:  # pragma: no cover - unreachable through the public API
         credit.ehf_xml = (
             ehf.render(credit, original)
-            if credit.seller_orgnr and not credit.seller_is_private
+            if credit.seller_orgnr
+            and not credit.seller_is_private
+            and not getattr(company, "is_test", False)
             else None
         )
     await db.flush()

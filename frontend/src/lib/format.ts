@@ -25,6 +25,74 @@ const DATE_NB = new Intl.DateTimeFormat('nb-NO', { day: '2-digit', month: 'short
 const DATE_EN = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
 const ISO_DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})/;
+const PLAIN_DECIMAL = /^([+-]?)(\d+)(?:[.,](\d+))?$/;
+
+export interface DecimalFormatOptions {
+  /** Add locale thousands grouping (`1 250,5` in nb / `1,250.5` in en). Default false (safe for inputs). */
+  group?: boolean;
+  /** Minimum fraction digits to keep when a fractional part is non-zero (e.g. 2 for øre, 4 for FX rates). */
+  minFractionDigitsIfNonInteger?: number;
+}
+
+/**
+ * Strip redundant trailing decimal zeros from a backend decimal string without
+ * float conversion (`"1.000"` -> `"1"`, `"25.000000"` -> `"25"`, `"2.500"` ->
+ * `"2,5"`, `"-0.000"` -> `"0"`). Uses `,` in Norwegian and `.` in English.
+ */
+export function formatDecimalInput(
+  value: string | null | undefined,
+  options: DecimalFormatOptions = {},
+): string {
+  if (value === null || value === undefined) return '';
+  const trimmed = value.trim();
+  if (trimmed === '') return '';
+  const en = isEnglish();
+  const decSep = en ? '.' : ',';
+  const match = PLAIN_DECIMAL.exec(trimmed);
+  if (match === null) {
+    return en ? trimmed.replace(',', '.') : trimmed.replace('.', ',');
+  }
+  const hasNonZero = /[1-9]/.test(trimmed);
+  const sign = match[1] === '-' && hasNonZero ? '-' : '';
+  const intRaw = match[2].replace(/^0+(?=\d)/, '');
+  const intFormatted = options.group
+    ? intRaw.replace(/\B(?=(\d{3})+(?!\d))/g, en ? ',' : '\u00a0')
+    : intRaw;
+  let frac = (match[3] ?? '').replace(/0+$/, '');
+  const minFrac = options.minFractionDigitsIfNonInteger ?? 0;
+  if (frac !== '' && frac.length < minFrac) {
+    frac = frac.padEnd(minFrac, '0');
+  }
+  return frac === '' ? `${sign}${intFormatted}` : `${sign}${intFormatted}${decSep}${frac}`;
+}
+
+/**
+ * Format a unit price or money input (`Numeric(38, 4)` / `Numeric(38, 2)`):
+ * drops redundant trailing zeros on whole amounts (`"10.0000"` -> `"10"`),
+ * keeps two øre digits on fractional amounts (`"10.5000"` -> `"10,50"`), and
+ * preserves sub-øre precision (`"12.3456"` -> `"12,3456"`).
+ */
+export function formatPriceInput(value: string | null | undefined): string {
+  return formatDecimalInput(value, { minFractionDigitsIfNonInteger: 2 });
+}
+
+/**
+ * Format a decimal value for display with locale thousands separators and no
+ * redundant trailing zeros (`"1250.500"` -> `"1 250,5"`, `"25.000000"` -> `"25"`).
+ */
+export function formatDecimalDisplay(value: string | null | undefined): string {
+  return formatDecimalInput(value, { group: true });
+}
+
+/**
+ * Format an exchange rate (`Numeric(18, 8)` / `Numeric(14, 6)`) without noisy
+ * trailing zeros: whole numbers render cleanly (`"1.00000000"` -> `"1"`), and
+ * fractional rates keep at least 4 decimals (`"11.42500000"` -> `"11,4250"`,
+ * `"11.42567800"` -> `"11,425678"`).
+ */
+export function formatExchangeRateValue(value: string | null | undefined): string {
+  return formatDecimalInput(value, { minFractionDigitsIfNonInteger: 4 });
+}
 
 export function kroner(amount: string): string {
   const value = Number(amount);

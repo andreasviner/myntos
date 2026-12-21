@@ -32,8 +32,8 @@ all suggested lines together with «Bokfør alle forslag»).
 
 ### Start quickly with the built-in rules
 
-1. Open «Bankavstemming» (`https://myntos.no/bank/`) and scroll to the
-   «Bankregler» card.
+1. Open «Bankavstemming» (`https://myntos.no/bank/`) and open the collapsible
+   «Bankregler» section below the movements list.
 2. Press «Legg til standardregler». Myntos adds starter rules for «Bankgebyr»,
    «Kontohold», «Renteinntekt» and «Rentekostnad» (skipping any that already
    exist).
@@ -42,7 +42,7 @@ all suggested lines together with «Bokfør alle forslag»).
 
 ### Create your own bank rule
 
-1. In the «Bankregler» card, press «Ny bankregel».
+1. Open the «Bankregler» section and press «Ny bankregel».
 2. Fill in «Navn» and «Prioritet» (the lowest number runs first when more than
    one rule could match).
 3. Choose «Retning» («Ut fra konto», «Inn på konto» or «Inn og ut») and

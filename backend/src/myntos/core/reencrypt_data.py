@@ -22,13 +22,37 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.core.field_crypto import FieldCipher, resolve_field_cipher
 from myntos.db.session import dispose_engine, get_session_factory
 
-# Allowlisted (table, column, aad) triples matching EncryptedText columns.
+# Allowlisted (table, column, aad) triples matching every EncryptedText column.
 ENCRYPTED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("employee", "bank_account", "employee.bank_account"),
     ("employee", "address_line", "employee.address_line"),
     ("absence_record", "notes", "absence_record.notes"),
     ("absence_record", "rejection_reason", "absence_record.rejection_reason"),
+    ("commerce_connection", "credentials_encrypted", "commerce_connection.credentials_encrypted"),
+    (
+        "commerce_connection",
+        "webhook_secret_encrypted",
+        "commerce_connection.webhook_secret_encrypted",
+    ),
     ("inntektsmelding_draft", "income_basis_note", "inntektsmelding_draft.income_basis_note"),
+    ("inntektsmelding_draft", "nav_error_message", "inntektsmelding_draft.nav_error_message"),
+    (
+        "inntektsmelding_draft",
+        "endring_aarsaker_json",
+        "inntektsmelding_draft.endring_aarsaker_json",
+    ),
+    ("inntektsmelding_draft", "naturalytelser_json", "inntektsmelding_draft.naturalytelser_json"),
+    (
+        "inntektsmelding_draft",
+        "refusjon_endringer_json",
+        "inntektsmelding_draft.refusjon_endringer_json",
+    ),
+    ("nav_forespoersel", "periods_json", "nav_forespoersel.periods_json"),
+    ("nav_forespoersel", "egenmeldinger_json", "nav_forespoersel.egenmeldinger_json"),
+    ("nav_sykmelding", "employee_name", "nav_sykmelding.employee_name"),
+    ("nav_sykmelding", "periods_json", "nav_sykmelding.periods_json"),
+    ("nav_sykmelding", "egenmeldinger_json", "nav_sykmelding.egenmeldinger_json"),
+    ("nav_sykmelding", "followup_note", "nav_sykmelding.followup_note"),
     ("skattemelding_filing", "request_xml", "skattemelding_filing.request_xml"),
     ("skattemelding_filing", "validation_xml", "skattemelding_filing.validation_xml"),
     ("skattemelding_validation_job", "request_xml", "skattemelding_validation_job.request_xml"),

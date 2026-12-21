@@ -17,6 +17,7 @@ from myntos.domain.ledger.cashflow import types_for
 from myntos.domain.ledger.chart import (
     AGA_PAYABLE_ACCOUNT,
     CREDIT_CARD_ACCOUNT,
+    EXEMPT_SALES_ACCOUNT,
     LANDBRUK_ACCOUNTS,
     SALARY_PAYABLE_ACCOUNT,
     STANDARD_TAX_CODES,
@@ -134,6 +135,14 @@ async def company_catalogue(
         account.account_number
         for account in await db.scalars(select(Account).where(Account.company_id == company.id))
     }
+    if EXEMPT_SALES_ACCOUNT not in known:
+        # Companies created before 3200 joined STANDARD_ACCOUNTS still see
+        # «Salg unntatt mva» and auto-seed 3200 on first use.
+        accounts[EXEMPT_SALES_ACCOUNT] = CatalogueAccountResponse(
+            number=EXEMPT_SALES_ACCOUNT,
+            description="Salgsinntekt, unntatt merverdiavgift",
+            account_type=AccountType.INNTEKT,
+        )
     if CREDIT_CARD_ACCOUNT not in known:
         # Companies created before 2385 Kredittkortgjeld joined STANDARD_ACCOUNTS
         # still see «Betaling av kredittkort» right away and auto-seed 2385 on

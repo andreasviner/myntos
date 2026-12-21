@@ -25,7 +25,7 @@ straight into a customer invoice draft alongside your unbilled hours.
 - The project must already exist under «Prosjekter» on `/timer/` and have a
   «Kunde (kreves for fakturering)» selected.
 - Remember to book the original supplier receipt or supplier invoice in the
-  ledger as usual (via «Betaling» or «Leverandørfakturaer»); logging an expense
+  ledger as usual (via «Bokfør» or «Leverandørfakturaer»); logging an expense
   on `/timer/` prepares it for customer billing and does not book the purchase.
 
 ## Steps
@@ -44,10 +44,13 @@ straight into a customer invoice draft alongside your unbilled hours.
    purchase voucher in `/bilag/`.
 7. Press «Legg til utlegg». The item appears under «Utlegg til
    viderefakturering» ready to be invoiced.
-8. When you are ready to bill the client, generate an invoice draft from the
-   project card under «Prosjekter». Myntos creates a draft on `/faktura/`
-   containing the unbilled billable hours and unbilled expenses, then marks them
-   as invoiced.
+8. When you are ready to bill the client, press «Opprett fakturautkast →» on the
+   project card under «Prosjekter». The «Opprett fakturautkast» dialog lists
+   unbilled outlays under «Utlegg til viderefakturering» with individual
+   checkboxes (checked by default, independent of the time-entry date filter, so
+   an outlay waiting for clarification can be unticked and left unbilled). Press
+   «Opprett fakturautkast» to create the draft on `/faktura/` and lock the
+   chosen items against double-billing.
 
 ## If something stops them
 

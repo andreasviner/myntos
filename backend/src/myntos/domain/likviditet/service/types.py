@@ -44,6 +44,21 @@ _MONTH_NAMES_NB: tuple[str, ...] = (
     "Desember",
 )
 
+_MONTH_SHORT_EN: tuple[str, ...] = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+
 _AGA_TERM_LABELS: dict[int, str] = {
     1: "jan-feb",
     2: "jan-feb",
@@ -197,6 +212,19 @@ def _to_decimal(value: object) -> Decimal:
 def _kroner(value: Decimal) -> str:
     """Format Decimal as Norwegian kroner text without currency suffix (e.g. ``12 345,67``)."""
     return format_kroner(quantize_money(value))
+
+
+def _nok_en(value: Decimal) -> str:
+    """Format Decimal as English NOK text (e.g. ``NOK 12,345.67`` or ``-NOK 15,000.00``)."""
+    quantized = quantize_money(value)
+    sign = "-" if quantized < ZERO else ""
+    formatted = format_kroner(abs(quantized), thousands_sep=",", decimal_sep=".")
+    return f"{sign}NOK {formatted}"
+
+
+def _date_en(value: date) -> str:
+    """Format a date in concise English form matching the UI (e.g. ``15 Apr 2026``)."""
+    return f"{value.day} {_MONTH_SHORT_EN[value.month - 1]} {value.year}"
 
 
 def _aga_term_label(year: int, month: int) -> str:

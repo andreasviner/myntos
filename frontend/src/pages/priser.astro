@@ -59,7 +59,7 @@ const questions = [
   },
   {
     q: 'Hva er haken?',
-    a: 'Det finnes ingen hake i prisen. Kjerneregnskapet, faktura, lønn, alle innleveringer og filbasert bankavstemming (camt.053, OCR og pain.001) er 0 kr for alltid, mens direkte PSD2-bankkobling krever et aktivt betalt abonnement (ikke prøveperiode) og koster 2,50 kr per innenlands betaling, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utland (eks. mva, fakturert månedlig ved 100 kr). Det som ikke er bygget ennå, er blant annet B2C eFaktura, AvtaleGiro og ferdige nettbutikkoblinger. Funksjonssiden har hele lista.',
+    a: 'Det finnes ingen hake i prisen. Kjerneregnskapet, faktura med 0 kr B2B EHF, direkte nettbutikk- og kassasystemkoblinger, lønn, alle innleveringer og filbasert bankavstemming (camt.053, OCR og pain.001) er 0 kr for alltid, mens direkte PSD2-bankkobling krever et aktivt betalt abonnement (ikke prøveperiode) og koster 2,50 kr per innenlands betaling, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utland (eks. mva, fakturert månedlig ved 100 kr). Privat B2C eFaktura og AvtaleGiro er planlagt tidlig i 2027, og fysisk brevpost i løpet av 2027.',
   },
 ];
 
@@ -93,22 +93,40 @@ const schema = [
         availability: 'https://schema.org/InStock',
         url: 'https://myntos.no/priser/',
       },
-      ...KI_PLANS.map((plan) => ({
-        '@type': 'Offer',
-        name: plan.name,
-        description: `${plan.summary} ${plan.quotaLabel} og direkte PSD2-bankkobling.`,
-        price: plan.priceExclVat,
-        priceCurrency: 'NOK',
-        availability: 'https://schema.org/InStock',
-        url: 'https://myntos.no/planer/',
-        priceSpecification: {
-          '@type': 'UnitPriceSpecification',
+      ...KI_PLANS.flatMap((plan) => [
+        {
+          '@type': 'Offer',
+          name: `${plan.name} (månedlig)`,
+          description: `${plan.summary} ${plan.quotaLabel} og direkte PSD2-bankkobling.`,
           price: plan.priceExclVat,
           priceCurrency: 'NOK',
-          unitCode: 'MON',
-          valueAddedTaxIncluded: false,
+          availability: 'https://schema.org/InStock',
+          url: 'https://myntos.no/planer/',
+          priceSpecification: {
+            '@type': 'UnitPriceSpecification',
+            price: plan.priceExclVat,
+            priceCurrency: 'NOK',
+            unitCode: 'MON',
+            valueAddedTaxIncluded: false,
+          },
         },
-      })),
+        {
+          '@type': 'Offer',
+          name: `${plan.name} (årlig, 1 måned gratis)`,
+          description: `${plan.summary} ${plan.quotaLabel} og direkte PSD2-bankkobling. 12 måneder til pris av 11.`,
+          price: plan.yearlyPriceExclVat,
+          priceCurrency: 'NOK',
+          availability: 'https://schema.org/InStock',
+          url: 'https://myntos.no/planer/',
+          priceSpecification: {
+            '@type': 'UnitPriceSpecification',
+            price: plan.yearlyPriceExclVat,
+            priceCurrency: 'NOK',
+            unitCode: 'ANN',
+            valueAddedTaxIncluded: false,
+          },
+        },
+      ]),
     ],
   },
   {
@@ -125,14 +143,15 @@ const schema = [
 ---
 
 <BaseLayout
-  title="Priser: gratis regnskapsprogram, 0 kr for alltid | Myntos"
-  description={`Regnskapsprogrammet Myntos koster 0 kr, og det skal det alltid gjøre. Større KI-modeller er et valg, fra ${KI_PLANS_FROM} i måneden. Vi selger eller deler aldri dataene dine.`}
+  title="Priser: 0 kr for regnskap og årsoppgjør, valgfrie KI-planer | Myntos"
+  description={`Hva koster Myntos? Regnskapsprogram, EHF, lønn og årsoppgjør (AS og ENK) er 0 kr for alltid. Valgfrie KI-planer med direkte bankkobling fra ${KI_PLANS_FROM}/md eks. mva.`}
   width="wide"
   schema={schema}
+  dateModified="2026-12-18"
 >
   <div class="page-banner head">
     <div class="page-banner-copy">
-      <h1>0 kr. Alltid.</h1>
+      <h1>Priser: 0 kr for regnskapet. Alltid.</h1>
       <p class="lead">
         Regnskapsprogrammet er ikke en prøveperiode eller et startnivå du vokser ut av. Myntos
         finnes fordi regnskapet til et lite norsk selskap ikke burde ha en prisliste. Det eneste du
@@ -169,6 +188,7 @@ const schema = [
         <li>KI som leser bilag og fyller ut faktura, på nivået «Lite»</li>
         <li>Bilagsarkiv med PDF-er og bilder</li>
         <li>Faktura med KID og 100 % gratis EHF over Peppol (sending og mottak)</li>
+        <li>Direkte koblinger mot nettbutikk, betaling og kasse (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og webhook)</li>
         <li>Lønn med a-melding, timelister, prosjekter, reiseregning og HR</li>
         <li>Merverdiavgift og mva-melding</li>
         <li>Bankavstemming (camt.053, OCR og pain.001) og årsavslutning</li>
@@ -240,17 +260,40 @@ const schema = [
         på <strong>KI Pro</strong> og <strong>KI Ekspert</strong>, samt direkte
         PSD2-bankkobling via ZTL Payment (ikke inkludert i prøveperiode; utgående PSD2-betalinger
         koster 2,50 kr innenlands, 5,00 kr per innenlands lønnstransaksjon og 0 kr utland eks. mva,
-        fakturert månedlig når samlet beløp når 100 kr), uten modelltrening eller bindingstid.{' '}
+        fakturert månedlig når samlet beløp når 100 kr), uten modelltrening eller bindingstid. Velg
+        månedlig faktura eller betal årlig og få <strong>1 måned gratis</strong>.{' '}
         <a href="/betalte-tillegg/">Les hvorfor disse koster penger, og se gratis alternativer</a>.
       </p>
+      <div class="priser-billing-toggle" role="group" aria-label="Faktureringsintervall">
+        <button
+          type="button"
+          class="priser-toggle-btn"
+          data-priser-interval="monthly"
+          aria-pressed="true"
+        >
+          Månedlig
+        </button>
+        <button
+          type="button"
+          class="priser-toggle-btn"
+          data-priser-interval="yearly"
+          aria-pressed="false"
+        >
+          <span>Årlig</span>
+          <span class="priser-save-pill">1 mnd gratis</span>
+        </button>
+      </div>
     </div>
     <div class="tiers ki-plan-tiers">
       {
         KI_PLANS.map((plan) => (
-          <article class="card tier ki-tier" data-ultra={plan.includesUltra ? 'true' : undefined}>
+          <article class="card tier ki-tier" data-ultra={plan.includesUltra ? 'true' : undefined} data-priser-plan={plan.code}>
             <div class="tier-head">
               <h3 class="tier-name">{plan.name}</h3>
-              <span class:list={['pill', plan.includesUltra && 'pill-blue']}>
+              <span
+                class:list={['pill', plan.includesUltra && 'pill-blue']}
+                data-priser-pill
+              >
                 {planPrice(plan.priceExclVat)} / md
               </span>
             </div>
@@ -259,7 +302,7 @@ const schema = [
                 <UltraBadge />
               </div>
             )}
-            <p class="card-hint">
+            <p class="card-hint" data-priser-price-line>
               {planPrice(plan.priceExclVat)} eks. mva, {planPrice(plan.priceInclVat)} med mva, i
               måneden.
             </p>
@@ -285,6 +328,21 @@ const schema = [
         ))
       }
     </div>
+    <details class="priser-discount-info">
+      <summary>Hvordan kan vi gi 1 måned gratis ved årsbetaling?</summary>
+      <div class="priser-discount-body">
+        <p>
+          Det er to enkle grunner. For det første betaler vi banken <strong>2,50 kr i gebyr</strong>
+          for hver KID-innbetaling vi mottar. Når 12 måneder samles på samme årsfaktura i stedet for
+          12 enkeltfakturaer, sparer vi 11 KID-transaksjoner (27,50 kr) og mindre fakturaadministrasjon.
+        </p>
+        <p>
+          For det andre regner vi med at de fleste selskaper har både rolige og travle uker gjennom
+          et år, slik at snittbruken over 12 måneder ikke ligger på 100 % av ukekvoten hver eneste
+          uke. Begge besparelsene gir vi rett tilbake som en gratis måned.
+        </p>
+      </div>
+    </details>
   </section>
 
   <section class="card promise">
@@ -308,8 +366,8 @@ const schema = [
         aggregert.
       </li>
       <li>
-        <strong>Ingen annonser eller sporing i regnskapet.</strong> Innloggede sider laster aldri
-        tredjepartsskript. På offentlige sider settes ingen annonsekapsler uten samtykke (se
+        <strong>Ingen annonser og ingen sporing.</strong> Myntos laster ingen analyseverktøy,
+        annonseskript eller sporingsskript, verken på offentlige sider eller inne i regnskapet (se
         <a href="/personvern/#informasjonskapsler">personvernerklæringen</a>).
       </li>
       <li>
@@ -356,9 +414,10 @@ const schema = [
     <section class="card bank">
       <h2 class="card-title">Det de andre tar</h2>
       <p class="card-hint">
-        Fiken og Tripletex tar betalt for abonnementet, for årsoppgjøret og for tillegg som bank og
-        lønn. Vi har satt prisene deres ved siden av Myntos, sammen med det de har som Myntos ikke har
-        ennå.
+        <a href="/sammenlign/fiken/">Fiken</a>, <a href="/sammenlign/tripletex/">Tripletex</a> og{' '}
+        <a href="/sammenlign/conta/">Conta</a> tar betalt for abonnement, årsoppgjør og tillegg som
+        bank og lønn. Se prisene side om side, eller les oversikten over{' '}
+        <a href="/gratis-regnskapsprogram/">gratis regnskapsprogrammer i Norge</a>.
       </p>
       <a class="btn btn-ghost" href="/sammenlign/">Se sammenligningene</a>
     </section>
@@ -575,4 +634,137 @@ const schema = [
   .bank .card-hint {
     margin-bottom: 1.1rem;
   }
+  .priser-billing-toggle {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem;
+    gap: 0.25rem;
+    margin-top: 0.9rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+  }
+  .priser-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.4rem;
+    padding: 0.4rem 0.95rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.88rem;
+    font-weight: 640;
+    cursor: pointer;
+  }
+  .priser-toggle-btn[aria-pressed='true'] {
+    background: var(--surface);
+    border-color: var(--border-strong);
+    color: var(--fg-strong);
+    box-shadow: var(--shadow);
+  }
+  .priser-save-pill {
+    padding: 0.1rem 0.48rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    color: var(--accent);
+    font-size: 0.74rem;
+    font-weight: 700;
+  }
+  .priser-discount-info {
+    margin-top: 1.15rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    padding: 0.78rem 1.05rem;
+  }
+  .priser-discount-info summary {
+    cursor: pointer;
+    font-size: 0.9rem;
+    font-weight: 640;
+    color: var(--fg-strong);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .priser-discount-info summary::-webkit-details-marker {
+    display: none;
+  }
+  .priser-discount-info summary::after {
+    content: '+';
+    flex: none;
+    color: var(--muted);
+    font-size: 1.05rem;
+    font-weight: 600;
+  }
+  .priser-discount-info[open] summary::after {
+    content: '−';
+  }
+  .priser-discount-body {
+    margin-top: 0.6rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.89rem;
+    line-height: 1.58;
+    color: var(--muted);
+    max-width: 72ch;
+  }
+  .priser-discount-body p {
+    margin: 0;
+  }
+  .priser-discount-body p + p {
+    margin-top: 0.45rem;
+  }
+  .priser-discount-body strong {
+    color: var(--fg-strong);
+  }
 </style>
+
+<script>
+  import { KI_PLANS, planPrice } from '../data/kiplaner';
+  import { t } from '../lib/i18n';
+
+  const byCode = new Map(KI_PLANS.map((p) => [p.code, p]));
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-priser-interval]')];
+  const cards = [...document.querySelectorAll<HTMLElement>('[data-priser-plan]')];
+
+  function applyInterval(interval: 'monthly' | 'yearly'): void {
+    const isYearly = interval === 'yearly';
+    for (const btn of buttons) {
+      btn.setAttribute('aria-pressed', btn.dataset.priserInterval === interval ? 'true' : 'false');
+    }
+    for (const card of cards) {
+      const plan = byCode.get(card.dataset.priserPlan ?? '');
+      if (plan === undefined) continue;
+      const pill = card.querySelector<HTMLElement>('[data-priser-pill]');
+      const line = card.querySelector<HTMLElement>('[data-priser-price-line]');
+      const excl = planPrice(isYearly ? plan.yearlyPriceExclVat : plan.priceExclVat);
+      const incl = planPrice(isYearly ? plan.yearlyPriceInclVat : plan.priceInclVat);
+      if (pill !== null) {
+        pill.textContent = isYearly ? t(`${excl} / år`, `${excl} / yr`) : t(`${excl} / md`, `${excl} / mo`);
+      }
+      if (line !== null) {
+        line.textContent = isYearly
+          ? t(
+              `${excl} eks. mva, ${incl} med mva, i året (1 mnd gratis).`,
+              `${excl} excl. VAT, ${incl} incl. VAT, per year (1 month free).`,
+            )
+          : t(
+              `${excl} eks. mva, ${incl} med mva, i måneden.`,
+              `${excl} excl. VAT, ${incl} incl. VAT, per month.`,
+            );
+      }
+    }
+  }
+
+  for (const btn of buttons) {
+    btn.addEventListener('click', () => {
+      applyInterval(btn.dataset.priserInterval === 'yearly' ? 'yearly' : 'monthly');
+    });
+  }
+</script>

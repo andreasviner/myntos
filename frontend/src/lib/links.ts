@@ -52,6 +52,25 @@ export function safeExternalHttpsUrl(raw: string | null | undefined): string | n
 }
 
 /**
+ * Validate a backend-returned site-relative internal path (`/…`), rejecting
+ * protocol-relative URLs (`//…`), backslashes (`/\…`), ASCII control characters
+ * (`/\t/…`), and external schemes (`javascript:`, `https:`). Returns the
+ * normalized path+query+hash, or `null` when invalid.
+ */
+export function safeInternalPath(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string' || !raw.startsWith('/')) return null;
+  if (/[\u0000-\u001f\u007f\\]/.test(raw)) return null;
+  const base = 'https://myntos.invalid';
+  try {
+    const parsed = new URL(raw, base);
+    if (parsed.origin !== base) return null;
+    return parsed.pathname + parsed.search + parsed.hash;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Validate a backend-returned link that may be `https:`, `http:` (local dev),
  * or a safe site-relative `/...` path, rejecting `javascript:`, `data:`,
  * embedded credentials, control chars, and protocol-relative origins.

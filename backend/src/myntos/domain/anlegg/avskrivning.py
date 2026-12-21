@@ -768,6 +768,13 @@ async def post(
     The plan runs again here, on what is about to be posted, so the button the
     page enabled and the rule enforced here are the same rule.
     """
+    locked_fy = await db.scalar(
+        select(FinancialYear.id)
+        .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
+        .with_for_update()
+    )
+    if locked_fy is None:
+        await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     checked = await plan(db, company=company, year=year, today=today, choices=choices)
     problems = blocking(checked.findings)
     if problems:

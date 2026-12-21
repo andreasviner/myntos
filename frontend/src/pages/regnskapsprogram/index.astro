@@ -1,6 +1,6 @@
 ---
 import Mascot from '../../components/Mascot.astro';
-import { selskapsformer } from '../../data/selskapsformer';
+import { selskapsformer, SJEKKET } from '../../data/selskapsformer';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 
 /**
@@ -21,14 +21,64 @@ const schema = [
       },
     ],
   },
+  {
+    '@type': 'ItemList',
+    '@id': 'https://myntos.no/regnskapsprogram/#list',
+    name: 'Regnskapsprogram etter norsk selskapsform',
+    itemListElement: selskapsformer.map((form, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: form.kortNavn,
+      url: `https://myntos.no/regnskapsprogram/${form.slug}/`,
+    })),
+  },
+];
+
+const formMatrise = [
+  {
+    navn: 'Aksjeselskap (AS)',
+    slug: 'as',
+    krav: 'Full bokførings- og regnskapsplikt',
+    innleveringer: 'Mva-melding, a-melding, RF-1086, skattemelding og årsregnskap (RR-0002)',
+    pris: '0 kr',
+  },
+  {
+    navn: 'Enkeltpersonforetak (ENK / enkeltmannsforetak)',
+    slug: 'enk',
+    krav: 'Bokføringsplikt (regneark lovlig under 600 bilag)',
+    innleveringer: 'Mva-melding (over 50 000 kr) og næringsspesifikasjon til Skatteetaten',
+    pris: '0 kr',
+  },
+  {
+    navn: 'Holdingselskap',
+    slug: 'holding',
+    krav: 'Regnskapsplikt som AS, ofte få bilag i året',
+    innleveringer: 'RF-1086, skattemelding med fritaksmetoden og årsregnskap (RR-0002)',
+    pris: '0 kr',
+  },
+  {
+    navn: 'Forening og lag',
+    slug: 'forening',
+    krav: 'Bokføringsplikt ved næring eller over terskler',
+    innleveringer: 'Medlemskontingent, gaveinnberetning, momskompensasjon og årsmøteregnskap',
+    pris: '0 kr',
+  },
+  {
+    navn: 'Landbruk og gårdsbruk',
+    slug: 'landbruk',
+    krav: 'Bokføringsplikt med NIBIO-kontoer og landbruks-mva',
+    innleveringer: 'Årlig mva-melding for primærnæring, avregninger, buskap, jordbrukskonto/tømmerkonto og SAF-T',
+    pris: '0 kr',
+  },
 ];
 ---
 
 <BaseLayout
-  title="Gratis regnskapsprogram for AS, ENK og holding | Myntos"
-  description="Velg selskapsform og se hvordan Myntos dekker bokføring, faktura, mva, lønn, skattemelding, RF-1086 og årsregnskap til 0 kr for alltid."
+  title="Regnskapsprogram etter selskapsform: AS, ENK og holding | Myntos"
+  description="Velg selskapsform (AS, ENK / enkeltmannsforetak, holding, forening eller landbruk) og se hvordan Myntos dekker bokføring, EHF og innleveringer til 0 kr."
   width="wide"
   schema={schema}
+  dateModified={SJEKKET}
 >
   <nav class="crumbs" aria-label="Brødsmuler">
     <a href="/" data-auth-only="ut">Myntos</a>
@@ -39,12 +89,12 @@ const schema = [
 
   <div class="head page-banner">
     <div class="page-banner-copy">
-      <p class="pill">0 kr for alltid</p>
-      <h1>Gratis regnskapsprogram for norske selskaper</h1>
+      <h1>Velg regnskapsprogram etter selskapsform</h1>
+      <p class="page-meta">0 kr for alltid</p>
       <p class="lead">
-        Kravene til regnskap, skattemelding og årsoppgjør varierer mellom aksjeselskap,
-        enkeltpersonforetak og holdingselskap. Velg selskapsformen din under for å se hvilke
-        lovpålagte oppgaver Myntos dekker til 0 kr.
+        Kravene til bokføring, e-faktura (EHF), skattemelding og årsoppgjør varierer mellom
+        aksjeselskap, enkeltpersonforetak (enkeltmannsforetak), holdingselskap, foreninger og
+        gårdsbruk. Velg selskapsformen din under for å se hvilke oppgaver Myntos dekker til 0 kr.
       </p>
     </div>
     <div class="page-banner-art">
@@ -66,10 +116,49 @@ const schema = [
     }
   </div>
 
+  <section class="matrix-section">
+    <h2>Kort oversikt over lovkrav per selskapsform</h2>
+    <div class="card table-card">
+      <div class="table-scroll">
+        <table class="data matrix-table">
+          <caption class="visually-hidden">
+            Lovkrav, innleveringer og pris i Myntos per norsk selskapsform
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Selskapsform</th>
+              <th scope="col">Plikter</th>
+              <th scope="col">Typiske oppgaver</th>
+              <th scope="col" class="num">Myntos</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              formMatrise.map((rad) => (
+                <tr>
+                  <th scope="row">
+                    <a class="matrix-link" href={`/regnskapsprogram/${rad.slug}/`}>
+                      {rad.navn}
+                    </a>
+                  </th>
+                  <td data-label="Plikter">{rad.krav}</td>
+                  <td data-label="Typiske oppgaver">{rad.innleveringer}</td>
+                  <td data-label="Myntos" class="num matrix-price">
+                    {rad.pris}
+                  </td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
   <section class="card also-box">
     <h2>Flere ressurser før du velger</h2>
     <div class="also-links">
-      <a class="chip" href="/gratis-regnskapsprogram/">Oversikt: gratis regnskapsprogrammer i Norge</a>
+      <a class="chip" href="/gratis-regnskapsprogram/">Beste gratis regnskapsprogram (2027)</a>
       <a class="chip" href="/sammenlign/">Sammenlign Myntos med andre programmer</a>
       <a class="chip" href="/funksjoner/">Alle funksjoner i Myntos</a>
       <a class="chip" href="/kom-i-gang/">Flytteguider fra andre programmer</a>
@@ -99,6 +188,24 @@ const schema = [
   }
   .head .page-banner-copy {
     max-width: 45rem;
+  }
+  @media (width < 36rem) {
+    .head.page-banner {
+      grid-template-columns: 1fr;
+    }
+    .head .page-banner-art {
+      display: none;
+    }
+    .head h1 {
+      font-size: clamp(1.7rem, 7.2vw, 2.2rem);
+      overflow-wrap: break-word;
+    }
+  }
+  .page-meta {
+    margin: 0.45rem 0 0;
+    font-size: 0.88rem;
+    font-weight: 560;
+    color: var(--muted);
   }
   .cards {
     grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
@@ -135,6 +242,86 @@ const schema = [
   }
   .also-box {
     margin-top: 2.5rem;
+  }
+  .matrix-section {
+    margin-top: 2.6rem;
+  }
+  .matrix-section h2 {
+    margin: 0 0 0.85rem;
+  }
+  .table-card {
+    padding: 0.25rem 0.5rem;
+  }
+  .matrix-table th[scope='row'] {
+    font-size: 0.94rem;
+    font-weight: 650;
+    color: var(--fg-strong);
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  .matrix-table tbody tr:last-child th,
+  .matrix-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .matrix-link {
+    color: var(--fg-strong);
+    text-decoration: none;
+  }
+  .matrix-link:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .matrix-price {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  @media (width < 46rem) {
+    .matrix-table thead {
+      display: none;
+    }
+    .matrix-table,
+    .matrix-table tbody,
+    .matrix-table tr,
+    .matrix-table th,
+    .matrix-table td,
+    table.matrix-table td.num {
+      display: block;
+      text-align: left;
+    }
+    .matrix-table tr {
+      padding: 0.8rem 0.5rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .matrix-table tbody tr:last-child {
+      border-bottom: 0;
+    }
+    .matrix-table th[scope='row'],
+    .matrix-table td {
+      padding: 0;
+      border: 0;
+    }
+    .matrix-table td {
+      margin-top: 0.45rem;
+    }
+    .matrix-table td::before {
+      content: attr(data-label);
+      display: block;
+      font-family: var(--font);
+      font-size: 0.75rem;
+      font-weight: 650;
+      color: var(--muted);
+    }
   }
   .also-box h2 {
     margin: 0 0 0.85rem;

@@ -14,14 +14,17 @@ import re
 import secrets
 import threading
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
+from myntos.domain.feedback.attachments import delete_screenshot_object
 from myntos.domain.feedback.errors import (
     FeedbackBusyError,
     FeedbackInboxFullError,
@@ -38,6 +41,9 @@ from myntos.domain.feedback.models import (
     FeedbackSource,
     FeedbackStatus,
 )
+
+if TYPE_CHECKING:
+    from myntos.storage.base import DocumentStorage
 
 # Short enough to say something («Knappen Lagre gjør ingenting»), long enough
 # that a stray click on «Send» with an empty box is refused rather than read.
@@ -65,6 +71,7 @@ _EMAIL_ADAPTER: TypeAdapter[EmailStr] = TypeAdapter(EmailStr)
 # (SEC-29). No sender identity or IP is stored: only submission timestamps.
 _rate_lock = threading.Lock()
 _recent_submissions: deque[datetime] = deque()
+_recent_screenshot_uploads: deque[datetime] = deque()
 _last_notice_sent_at: datetime | None = None
 _MAX_TRACKED_SUBMISSIONS = 4096
 
@@ -74,7 +81,26 @@ def forget_rate_limits() -> None:
     global _last_notice_sent_at
     with _rate_lock:
         _recent_submissions.clear()
+        _recent_screenshot_uploads.clear()
         _last_notice_sent_at = None
+
+
+def check_screenshot_upload_rate_limit(*, max_per_hour: int, now: datetime | None = None) -> None:
+    """Enforce a zero-IP rolling-hour cap on anonymous screenshot uploads/replacements."""
+    if max_per_hour <= 0:
+        return
+    moment = now or utc_now()
+    cutoff = moment - _WINDOW
+    with _rate_lock:
+        while _recent_screenshot_uploads and _recent_screenshot_uploads[0] <= cutoff:
+            _recent_screenshot_uploads.popleft()
+        if len(_recent_screenshot_uploads) >= max_per_hour:
+            raise FeedbackBusyError(
+                "For mange skjermbilder den siste timen. Vent litt og prøv igjen."
+            )
+        if len(_recent_screenshot_uploads) >= _MAX_TRACKED_SUBMISSIONS:
+            _recent_screenshot_uploads.popleft()
+        _recent_screenshot_uploads.append(moment)
 
 
 def strip_terminal_controls(value: str) -> str:
@@ -263,14 +289,38 @@ async def find(db: AsyncSession, reference: str) -> Feedback:
     return item
 
 
-async def withdraw(db: AsyncSession, reference: str) -> None:
-    """Delete what the holder of ``reference`` sent.
+async def withdraw(
+    db: AsyncSession,
+    reference: str,
+    *,
+    storage: DocumentStorage | None = None,
+) -> None:
+    """Delete what the holder of ``reference`` sent, including any screenshot.
 
     The only way a sender can take back what they wrote, and therefore the
     whole of their right to erasure: nothing else ties the row to them.
     """
-    await db.delete(await find(db, reference))
-    await db.flush()
+    cleaned = reference.strip()
+    if not (8 <= len(cleaned) <= 64):
+        raise FeedbackNotFoundError(
+            "Finner ingen tilbakemelding med den referansen. Den kan være trukket tilbake, "
+            "eller slettet etter at den var ferdig behandlet."
+        )
+    # Lock the feedback row so a concurrent PUT .../skjermbilde cannot commit
+    # a new screenshot object after we snapshot ``screenshot_storage_key``.
+    item = await db.scalar(
+        select(Feedback).where(Feedback.reference_hash == hash_reference(cleaned)).with_for_update()
+    )
+    if item is None:
+        raise FeedbackNotFoundError(
+            "Finner ingen tilbakemelding med den referansen. Den kan være trukket tilbake, "
+            "eller slettet etter at den var ferdig behandlet."
+        )
+    screenshot_key = item.screenshot_storage_key
+    await db.delete(item)
+    await db.commit()
+    if screenshot_key and storage is not None:
+        await delete_screenshot_object(storage, screenshot_key)
 
 
 async def arrived_since(db: AsyncSession, since: datetime, *, before_id: int) -> int:
@@ -361,18 +411,38 @@ def clean_operator_mail_message(value: str) -> str:
 
 
 async def purge_closed(
-    db: AsyncSession, *, retention_days: int, now: datetime | None = None
+    db: AsyncSession,
+    *,
+    retention_days: int,
+    storage: DocumentStorage | Callable[[], DocumentStorage] | None = None,
+    now: datetime | None = None,
 ) -> int:
     """Delete items that ended (done or declined) more than ``retention_days`` ago.
 
     An item still open is kept however old, because somebody is still waiting
-    for it. The count is returned for the log line.
+    for it. Also removes any attached screenshots from document storage (calling
+    a lazy storage factory only when at least one expired row actually carries a
+    screenshot key). The count is returned for the log line.
     """
     cutoff = (now or utc_now()) - timedelta(days=retention_days)
-    result = await db.execute(
-        delete(Feedback).where(
-            Feedback.status.in_(CLOSED_STATUSES),
-            func.coalesce(Feedback.changed_at, Feedback.created_at) < cutoff,
-        )
+    where_clause = (
+        Feedback.status.in_(CLOSED_STATUSES),
+        func.coalesce(Feedback.changed_at, Feedback.created_at) < cutoff,
     )
-    return int(getattr(result, "rowcount", 0) or 0)
+    screenshot_keys = [
+        key
+        for key in await db.scalars(
+            select(Feedback.screenshot_storage_key).where(
+                *where_clause,
+                Feedback.screenshot_storage_key.is_not(None),
+            )
+        )
+        if key
+    ]
+    result = await db.execute(delete(Feedback).where(*where_clause))
+    count = int(getattr(result, "rowcount", 0) or 0)
+    if screenshot_keys and storage is not None:
+        resolved_storage = storage() if callable(storage) else storage
+        for key in screenshot_keys:
+            await delete_screenshot_object(resolved_storage, key)
+    return count

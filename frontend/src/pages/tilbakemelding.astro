@@ -1,4 +1,5 @@
 ---
+import FeedbackScreenshotField from '../components/FeedbackScreenshotField.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
@@ -60,6 +61,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <div id="item-contact-row" hidden><dt>Kontakt</dt><dd id="item-contact" data-no-translate></dd></div>
           </dl>
           <p class="quote" id="item-text" data-no-translate></p>
+          <div class="feedback-item-shot" id="item-screenshot-block" hidden>
+            <p class="field-hint">Vedlagt skjermbilde</p>
+            <div class="feedback-item-shot-slot" id="item-screenshot-slot"></div>
+          </div>
           <div id="item-reply-block" hidden>
             <h3 class="reply-title">Svar fra Myntos</h3>
             <p class="quote" id="item-reply" data-no-translate></p>
@@ -96,6 +101,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               annet fra regnskapet. Minst 10 tegn.
             </span>
           </label>
+
+          <FeedbackScreenshotField idPrefix="tilbakemelding-page" />
 
           <label class="field">
             <span>E-post hvis du vil ha svar direkte (valgfritt)</span>
@@ -149,6 +156,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <h2 class="card-title">Hva vi lagrer</h2>
         <ul class="plain">
           <li>Teksten, typen og siden du skrev inn</li>
+          <li>Eventuelt skjermbilde du selv legger ved (renset for EXIF-metadata)</li>
           <li>E-postadressen din, bare hvis du selv velger å skrive den inn</li>
           <li>Når den kom, og om den kom fra en person eller en KI-agent</li>
         </ul>
@@ -299,11 +307,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <script>
   import {
     ApiError,
+    attachFeedbackScreenshot,
+    fetchFeedbackScreenshot,
     getFeedback,
     sendFeedback,
     withdrawFeedback,
     type FeedbackItem,
   } from '../lib/api';
+  import { reportUnexpectedError } from '../lib/clienterrors';
   import { el, setStatus, show } from '../lib/dom';
   import {
     KIND_LABELS,
@@ -312,6 +323,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     prefillFromFragment,
     type FeedbackKind,
   } from '../lib/feedback';
+  import { mountFeedbackScreenshot } from '../lib/feedback_screenshot';
   import { isoDate } from '../lib/format';
   import { t } from '../lib/i18n';
   import { forgetFragment, safePortalLinkUrl } from '../lib/links';
@@ -330,6 +342,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const itemCard = el('#item-card');
   const itemStatus = el<HTMLParagraphElement>('#item-status');
   const item = el('#item');
+  const itemShotBlock = el('#item-screenshot-block');
+  const itemShotSlot = el('#item-screenshot-slot');
+  let activeItemShotUrl: string | null = null;
+
+  const screenshot = mountFeedbackScreenshot({
+    container: form,
+    pasteTarget: form,
+  });
+
+  function clearItemScreenshot(): void {
+    if (activeItemShotUrl !== null) {
+      URL.revokeObjectURL(activeItemShotUrl);
+      activeItemShotUrl = null;
+    }
+    itemShotSlot.replaceChildren();
+    show(itemShotBlock, false);
+  }
 
   function chosenKind(): FeedbackKind {
     const checked = form.querySelector<HTMLInputElement>('input[name="kind"]:checked');
@@ -362,22 +391,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     const email = contactEmail.value.trim() || null;
     sendButton.disabled = true;
-    sendButton.textContent = 'Sender …';
+    sendButton.textContent = t('Sender …', 'Sending …');
     setStatus(formStatus, '');
-    void sendFeedback({
-      kind: chosenKind(),
-      text: message,
-      page: page.value.trim() || null,
-      contact_email: email,
-    })
-      .then((answer) => {
+    void (async () => {
+      try {
+        const imagePayload = screenshot ? await screenshot.exportFile() : null;
+        const answer = await sendFeedback({
+          kind: chosenKind(),
+          text: message,
+          page: page.value.trim() || null,
+          contact_email: email,
+        });
+        let screenshotError: string | null = null;
+        if (imagePayload !== null) {
+          try {
+            await attachFeedbackScreenshot(answer.reference, imagePayload.blob, imagePayload.filename);
+          } catch (uploadError: unknown) {
+            if (!(uploadError instanceof ApiError)) {
+              reportUnexpectedError(uploadError);
+            }
+            screenshotError =
+              uploadError instanceof ApiError
+                ? uploadError.message
+                : t(
+                    'Tilbakemeldingen ble sendt, men skjermbildet kunne ikke lastes opp.',
+                    'The feedback was sent, but the screenshot could not be uploaded.',
+                  );
+          }
+        }
         const safeUrl = safePortalLinkUrl(answer.url) ?? '/tilbakemelding/';
         sentLink.href = safeUrl;
         sentLink.textContent = safeUrl;
         show(sentNoteEmail, email !== null);
         show(sentNoteAnon, email === null);
+        screenshot?.reset();
         show(form, false);
         show(sent, true);
+        if (screenshotError !== null) {
+          setStatus(formStatus, screenshotError);
+        }
         // Lenken i adressefeltet i stedet for det utfylte skjemaet: et nytt
         // trykk på «Last inn på nytt» viser da tilbakemeldingen, og sender den
         // ikke en gang til.
@@ -386,23 +438,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         } catch {
           // Lenken står på siden uansett.
         }
-      })
-      .catch((error: unknown) => {
+      } catch (error: unknown) {
+        if (!(error instanceof ApiError)) {
+          reportUnexpectedError(error);
+        }
         setStatus(
           formStatus,
           error instanceof ApiError
             ? error.message
-            : 'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.',
+            : t(
+                'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.',
+                'We could not send your feedback. Please try again.',
+              ),
         );
         if (error instanceof ApiError && /e-?post|email/i.test(error.message)) {
           contactEmail.focus();
         }
         formStatus.scrollIntoView?.({ block: 'nearest' });
-      })
-      .finally(() => {
+      } finally {
         sendButton.disabled = false;
-        sendButton.textContent = 'Send tilbakemelding';
-      });
+        sendButton.textContent = t('Send tilbakemelding', 'Send feedback');
+      }
+    })();
   });
 
   el<HTMLButtonElement>('#copy-link').addEventListener('click', () => {
@@ -419,6 +476,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el<HTMLButtonElement>('#send-another').addEventListener('click', () => {
     form.reset();
+    screenshot?.reset();
     page.value = '';
     setStatus(formStatus, '');
     show(sent, false);
@@ -429,7 +487,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- En tilbakemelding, med referansen ----------------------------------------------
 
-  function drawItem(found: FeedbackItem): void {
+  function drawItem(found: FeedbackItem, reference: string): void {
     el('#item-kind').textContent = KIND_LABELS[found.kind];
     el('#item-date').textContent = dayOf(found.created_at);
     el('#item-state').textContent = STATUS_LABELS[found.status];
@@ -438,22 +496,42 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#item-text').textContent = found.text;
     el('#item-reply').textContent = found.reply ?? '';
     show(el('#item-reply-block'), found.reply !== null);
+    clearItemScreenshot();
+    if (found.has_screenshot) {
+      void fetchFeedbackScreenshot(reference)
+        .then((blob) => {
+          const url = URL.createObjectURL(blob);
+          activeItemShotUrl = url;
+          const img = document.createElement('img');
+          img.src = url;
+          img.alt = t('Vedlagt skjermbilde', 'Attached screenshot');
+          img.className = 'feedback-item-shot-img';
+          itemShotSlot.replaceChildren(img);
+          show(itemShotBlock, true);
+        })
+        .catch(() => {
+          clearItemScreenshot();
+        });
+    }
     show(item, true);
   }
 
   function openItem(reference: string): void {
     show(itemCard, true);
-    setStatus(itemStatus, 'Henter …', 'ok');
+    clearItemScreenshot();
+    setStatus(itemStatus, t('Henter …', 'Loading …'), 'ok');
     void getFeedback(reference)
       .then((found) => {
         setStatus(itemStatus, '');
-        drawItem(found);
+        drawItem(found, reference);
       })
       .catch((error: unknown) => {
         show(item, false);
         setStatus(
           itemStatus,
-          error instanceof ApiError ? error.message : 'Vi fikk ikke hentet tilbakemeldingen.',
+          error instanceof ApiError
+            ? error.message
+            : t('Vi fikk ikke hentet tilbakemeldingen.', 'Could not load the feedback item.'),
         );
       });
 
@@ -470,8 +548,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
       void withdrawFeedback(reference)
         .then(() => {
+          clearItemScreenshot();
           show(item, false);
-          setStatus(itemStatus, 'Trukket tilbake. Den er slettet hos oss.', 'ok');
+          setStatus(
+            itemStatus,
+            t('Trukket tilbake. Den er slettet hos oss.', 'Withdrawn. It has been deleted.'),
+            'ok',
+          );
           forgetFragment();
         })
         .catch((error: unknown) => {

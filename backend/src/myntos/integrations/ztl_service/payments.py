@@ -203,6 +203,23 @@ def _build_domestic_payload(
         country_code=item.creditor_country,
         bic_context=consent.bic,
     )
+    # Domestic Norwegian NOK payments (especially with OCR/KID) run on domestic
+    # NICS rails using an 11-digit BBAN. Unwrap a Norwegian IBAN (NO + 2 check
+    # digits + 11-digit BBAN) to BBAN so the bank accepts KID and domestic
+    # clearing even if an incoming supplier EHF carried a Norwegian IBAN.
+    if (
+        to_type == "iban"
+        and item.currency.strip().upper() == "NOK"
+        and item.creditor_country.strip().upper() == "NO"
+        and to_val.startswith("NO")
+        and len(to_val) == 15
+        and to_val[4:].isdigit()
+    ):
+        try:
+            to_val = validate_bank_account(to_val[4:])
+            to_type = "bban"
+        except InvalidBankAccountError:
+            pass
     to_acct_obj = {"type": to_type, to_type: to_val}
 
     from_block: dict[str, Any] = {

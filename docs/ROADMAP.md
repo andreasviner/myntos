@@ -439,9 +439,9 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
 - [x] **Peppol access point: Ademico Software** (Belgium, EEA), replacing
       Recommand on 2026-11-25. Supports both sending (default on `/faktura/`,
       with public SML/SMP recipient lookup) and opt-in receiving of supplier
-      EHF invoices into `/innkommende/` via Ademico's webhook (a sweep every
-      15 minutes behind it, in place of the first per-minute poller), with
-      direct booking and PDF bilag archiving
+      EHF invoices into `/innkommende/` via Ademico's webhook (a wall-clock
+      aligned sweep every 30 minutes behind it, in place of the first
+      per-minute poller), with direct booking and PDF bilag archiving
       (docs/integrations/peppol.md). Migrations `8d7b599c0754` and
       `c7e3b91a4f20`
 - [x] **External customer readiness for Ademico PROD:** Peppol Service Agreement
@@ -458,7 +458,7 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       - Line discounts (0..100 %) and document-level discounts (percentage or fixed NOK ex VAT allocated proportionally per VAT bucket), emitting UBL 2.1 `cac:AllowanceCharge` + `AllowanceTotalAmount` validated against XSD, CEN EN 16931 and Peppol BIS Billing 3.0 Schematron, matching voucher and PDF totals to the exact øre (FEATURES.md #27)
       - Partial kreditnota (`delkreditnota`): multiple credit notes per invoice up to cumulative remaining creditable gross total, reducing open receivables in `payments.settlements()` and carrying EHF `BillingReference` (FEATURES.md #27)
       - English invoice and credit-note PDFs (`language: "nb" | "en"`, optional customer default `Party.invoice_language`) keeping mandatory Norwegian § 5-1 legal disclosures, plus optional company logo (`PUT`/`DELETE .../faktura/logo`, sandboxed Pillow RGB JPEG normalisation, pure-Python PDF `/DCTDecode` Image XObject) (FEATURES.md #27)
-      - Recurring invoice templates (`RecurringInvoice`, `/faste-fakturaer`, `maanedlig`/`kvartalsvis`/`halvaarlig`/`aarlig`) that generate normal drafts (`generer` / `generer-forfalte`) and never auto-issue or send over Peppol silently (FEATURES.md #25)
+      - Recurring invoice templates (`RecurringInvoice`, `/faste-fakturaer`, `maanedlig`/`kvartalsvis`/`halvaarlig`/`aarlig`) supporting manual draft generation (`generer` / `generer-forfalte`) as well as opt-in scheduled automation (`auto_utkast` / `auto_send` via EEA email or Peppol EHF, added 2026-12-16) with live PDF/email previews and human approval guards for AI agent keys (FEATURES.md #25)
 - [x] **Purchase and expense approval flow (`attestering`, 2026-11-29, migration `f1a8b3d24e91`):**
       - Configurable per-company approval rules (`attestering_rule`), requests (`attestering_request`), and step audit log (`attestering_step`) in `domain/attestering/`, `api/v1/attestering.py`, `/attestering/`, and `/leverandorfaktura/` (FEATURES.md #36)
       - Deterministic priority matching by document kind (`leverandorfaktura`, `reise`, `alle`), Decimal amount bounds, supplier, and dimension value; single-step and two-person double approval (`to-trinns attestering`) enforcing distinct human approvers; optional payment blocking before approval (non-blocking default); `TravelClaim` approval sync; human-only enforcement on rule management and approve/reject while letting API keys submit documents for review
@@ -548,7 +548,7 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
         `POST .../avstemming/skatteoppgjor`: guided preview and immutable
         VAT-free `BILAG` booking for AS (`2540` / `2500` / `8300` / `8050` /
         `8150` / `1920`) and ENK (`2060` / `1920`), period-lock enforced
-      - `domain/avstemming/service.py`, `export.py`, `GET .../avstemming`,
+      - `domain/avstemming/service/`, `export.py`, `GET .../avstemming`,
         `GET .../avstemming/dokumentasjon.zip`, `/avstemming/`, skill
         `myntos-avstemming`: 6 deterministic checks (bank `1920`, customer
         `1500`, supplier `2400`, VAT `2700`-`2740`, payroll/A07/feriepenger
@@ -641,7 +641,7 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       the three settings named there in `.env` before the page offers filing
 - [x] **Enkeltpersonforetak (ENK) skattemelding and næringsspesifikasjon, built
       2026-11-28** (`skattemelding/personlig.py`, `naeringsspesifikasjon.py`,
-      `api/v1/skattemelding.py`, `/skattemelding/`, `/frister/`): vendored
+      `api/v1/skattemelding/`, `/skattemelding/`, `/frister/`): vendored
       `skattemelding_v13`/`v14` XSDs and ENK code lists (`naeringstype`,
       `skjermingsgrunnlagstype`, `satserIFormuesOgInntektsskatt`),
       `ingenRegnskapsplikt` (or `fullRegnskapsplikt` > 20M assets) with
@@ -876,14 +876,14 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
 ### Wave 5: Live bank, bill payments & EEA outbound delivery
 
 - [x] **EEA outbound transactional email delivery** (`FEATURES.md #69`, built
-      2026-11-30, `core/doc_mail.py`, `api/v1/dokument_portal.py`,
+      2026-11-30, `core/doc_mail.py`, `api/v1/dokument_portal/`,
       `/massefakturering/`): dedicated EEA-compliant SMTP/HTTP document mailer
       with audit log (`document_email_log`) for customer invoices, credit notes,
       quotes, reminders and payslips (separate from Cloudflare non-accounting
       account mail; awaits production EEA SMTP/HTTP credentials)
 - [x] **Live bank integration / PSD2 feed** (`FEATURES.md #9`, built
-      2026-12-12, `integrations/ztl.py`, `ztl_service.py`, `ztl_sync.py`,
-      `api/v1/open_banking_ztl.py`, `/betalinger/#bankkobling`, `/bank/`,
+      2026-12-12, `integrations/ztl/`, `ztl_service/`, `ztl_sync.py`,
+      `api/v1/open_banking_ztl/`, `/betalinger/#bankkobling`, `/bank/`,
       `/leverandorfaktura/`, `/lonn/`, `/mva/`, `/meldinger/`, `/likviditet/`,
       `/avstemming/`, `/klienter/`): full ZTL Payment V2 integration with 90
       Norwegian banks, live balances, scheduled AIS sync (PSD2 RTS Art. 36(5)
@@ -917,7 +917,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
 ### Wave 6: Timelister, absence (`ferie og fravær`) & full payroll/HR
 
 - [x] **Employee timesheets (`timelister`), clock-in/out, approval & payroll
-      transfer** (`FEATURES.md #70`, built 2026-11-30, `domain/timer/timelister.py`,
+      transfer** (`FEATURES.md #70`, built 2026-11-30, `domain/timer/timelister/`,
       `/timelister/`): Mon–Sun weekly timesheet grid per `Employee`, live
       stopwatch (`stempling`), manager approval & period locking, overtime types
       (50 % / 100 % / evening / weekend), flexitime/timebank (`avspasering`),
@@ -941,7 +941,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       `938193045_myntos` so companies can approve the four `nav_*` resources)
 - [x] **Complete Norwegian payroll depth (`lønn` extensions)**
       (`FEATURES.md #72`, built 2026-11-30, `domain/lonn/benefits.py`,
-      `api/v1/ansattportal.py`, `/lonn/`, `/min-lonn/`): taxable benefits in kind
+      `api/v1/ansattportal/`, `/lonn/`, `/min-lonn/`): taxable benefits in kind
       (`naturalytelser`: EKOM, firmabil, forsikring, fri bolig) wired into tax,
       AGA & A-melding; wage garnishments (`utleggstrekk`, `bidragstrekk`,
       fagforeningskontingent) with balance tracking; custom `lønnsarter`,
@@ -1000,7 +1000,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
 ### Wave 8: AI automation, bureau workspace, tax edge cases & ecosystem
 
 - [x] **Opt-in automatic posting of incoming invoices & EHF line coding**
-      (`FEATURES.md #46`, built 2026-11-30, `domain/mottak/autopost.py`,
+      (`FEATURES.md #46`, built 2026-11-30, `domain/mottak/autopost/`,
       `/autopost/`): strictly off by default per company, per-supplier EHF/line
       coding rules, confidence & amount ceilings, deterministic accounting checks,
       and full audit log
@@ -1016,7 +1016,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       policy per company (live BankID activation awaits Idura onboarding)
 - [x] **Customs declarations (`tolldeklarasjon`)** (`FEATURES.md #40`, register/import/booking
       built 2026-11-30; live Altinn 3 Correspondence pull built 2026-12-13,
-      `integrations/altinn/correspondence.py`, `domain/skatt_ekstra/toll.py`,
+      `integrations/altinn/correspondence.py`, `domain/skatt_ekstra/toll/`,
       `/toll-og-mva/`): customs declaration register, XML/CSV/ZIP import with
       automatic export (`utførsel`) filtering and multi-line TVINN summation,
       live monthly Tolletaten `deklarasjonsoversikt-altinn3` pull via Altinn 3
@@ -1055,10 +1055,14 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       multi-warehouse stock levels, FIFO & weighted-average movements, stocktake
       (`varetelling`), picking-list PDFs, purchase orders (`innkjøpsordre`) with
       PDF and goods receipt (`varemottak`)
-- [ ] **Webshop/POS integrations & certified cash register (`kassasystem`)**
-      (`FEATURES.md #57`, `#87`): live Shopify/WooCommerce/POS OAuth connectors
-      and certified counter POS with SAF-T Cash Register export (requires partner
-      apps and statutory kassasystemlova certification)
+- [x] **Webshop & payment-provider connectors (`koblinger`)**
+      (`FEATURES.md #57`, built 2026-12-18, `domain/koblinger/`, `/oppgjor/`):
+      8 live adapters (Stripe, Shopify, WooCommerce, Vipps MobilePay, Klarna,
+      Zettle, SumUp, custom HMAC webhooks) with encrypted credentials, OAuth 2.0
+      hooks, SSRF-pinned sync, and double-entry settlement posting
+- [ ] **Certified cash register (`kassasystem`)** (`FEATURES.md #87`):
+      certified counter POS with SAF-T Cash Register export (requires statutory
+      kassasystemlova certification)
 - [x] **CRM & sales pipeline** (`FEATURES.md #86`, built 2026-11-30,
       `domain/crm/`, `/crm/`): multiple contact persons per party, deal stages
       with weighted pipeline forecast, and follow-up activity log

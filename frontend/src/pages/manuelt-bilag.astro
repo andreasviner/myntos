@@ -300,6 +300,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listManualVouchers,
     listParties,
     postManualVoucher,
+    removeDocument,
     reverseManualVoucher,
     reviewManualVoucher,
     uploadDocument,
@@ -314,18 +315,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
   import { parseActionHashId } from '../lib/autopost';
+  import {
+    buildRemovedAttachmentsDetails,
+    removeAttachmentErrorText,
+  } from '../lib/bilag-attachments';
   import { createPdfUrlRegistry } from '../lib/chatpdf';
   import { reportUnexpectedError } from '../lib/clienterrors';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { attachmentPreviewKind, renderAttachmentItem } from '../lib/docpreview';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { consumeKiHandoff } from '../lib/kirouter';
   import {
+    buildManualEntryTable as entryTable,
     createLineInput as input,
     defaultManualVoucherDate,
+    formatManualAccountText as accountText,
     formatNonZeroAmount as amount,
     formatTypedAmount as typed,
+    manualVoucherLinkText,
     renderMessageList as list,
     resolveInitialFinancialYear,
     tableCell as cell,
@@ -360,11 +369,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // slik det ser ut etter at noen har trykket «Tilbake».
   let reviewed: ManualVoucherInput | null = null;
   let reviewedCorrects: ManualVoucher | null = null;
-
-  function accountText(line: ManualLine): string {
-    if (line.account_number === '') return '(mangler konto)';
-    return `${line.account_number} ${line.account_description ?? '(ukjent konto)'}`;
-  }
 
   function reviewRow(line: ManualLine): HTMLTableRowElement {
     const tr = document.createElement('tr');
@@ -606,54 +610,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Listen --------------------------------------------------------------------
 
-  function numberOf(id: number | null): string {
-    if (id === null) return '';
-    const found = state?.entries.find((entry) => entry.id === id);
-    return found === undefined ? 'et bilag i et annet år' : `bilag ${found.voucher_no}`;
-  }
-
-  function linkText(entry: ManualVoucher): string {
-    if (entry.is_reversal) return `Reverserer ${numberOf(entry.reverses_id)}.`;
-    const parts: string[] = [];
-    if (entry.corrects_id !== null) parts.push(`Retter ${numberOf(entry.corrects_id)}.`);
-    if (entry.corrected_by_id !== null) parts.push(`Rettet med ${numberOf(entry.corrected_by_id)}.`);
-    else if (entry.reversed_by_id !== null) parts.push(`Reversert med ${numberOf(entry.reversed_by_id)}.`);
-    return parts.join(' ');
-  }
-
-  function entryTable(entry: ManualVoucher): HTMLTableElement {
-    const table = document.createElement('table');
-    const head = document.createElement('tr');
-    for (const [text, numeric] of [
-      ['Konto', false],
-      ['Tekst', false],
-      ['Kunde/leverandør', false],
-      ['Debet', true],
-      ['Kredit', true],
-    ] as const) {
-      const th = document.createElement('th');
-      th.textContent = text;
-      if (numeric) th.className = 'num';
-      head.append(th);
-    }
-    const thead = document.createElement('thead');
-    thead.append(head);
-    const body = document.createElement('tbody');
-    for (const line of entry.lines) {
-      const tr = document.createElement('tr');
-      tr.append(
-        cell(accountText(line)),
-        cell(line.description),
-        cell(line.party_name ?? ''),
-        cell(amount(line.debit), true),
-        cell(amount(line.credit), true),
-      );
-      body.append(tr);
-    }
-    table.append(thead, body);
-    return table;
-  }
-
   function reverseForm(entry: ManualVoucher, status: HTMLParagraphElement): HTMLElement {
     // En reversering kan ikke angres, så den får et steg med begrunnelse og
     // ikke en window.confirm. Begrunnelsen arkiveres med reverseringen.
@@ -735,7 +691,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     title.textContent = `${entry.voucher_no} · ${isoDate(entry.occurred_on)} · ${entry.description} · ${kroner(entry.total)}`;
     node.append(title);
 
-    const links = linkText(entry);
+    const links = manualVoucherLinkText(entry, state?.entries ?? []);
     if (links !== '') {
       const p = document.createElement('p');
       p.className = 'muted';
@@ -769,10 +725,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             attachment,
             urlRegistry: previewUrls,
             autoOpen: shouldAutoOpen,
+            ...(mayWrite
+              ? {
+                  onRemove: async () => {
+                    await removeDocument(company.id, attachment.id);
+                    await load().catch(() => undefined);
+                    setStatus(
+                      listStatus,
+                      t(
+                        'Vedlegget er fjernet fra bilaget og lagret i revisjonssporet.',
+                        'Attachment removed from the voucher and kept in the audit trail.',
+                      ),
+                      'ok',
+                    );
+                  },
+                  onRemoveError: (error: unknown) => {
+                    setStatus(listStatus, removeAttachmentErrorText(error));
+                  },
+                }
+              : {}),
           }),
         );
       }
       node.append(files);
+    }
+    const removed = entry.removed_attachments ?? [];
+    if (removed.length > 0) {
+      node.append(buildRemovedAttachmentsDetails(company.id, removed));
     }
 
     if (!mayWrite || closed) return node;

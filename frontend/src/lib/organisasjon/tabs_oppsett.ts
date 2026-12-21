@@ -2,13 +2,15 @@
  * Tabs visibility, sub-anchor scrolling, instant settings search, and Oppsett checklist.
  */
 
-import { ApiError, type Company, type CompanySetupStatus, getCompanySetup } from '../api';
+import { ApiError, type Company, type CompanySetupStatus, type CompanySetupStep, getCompanySetup } from '../api';
 import { showSetupSteps } from '../company';
 import { clearStatus, el, setStatus, show } from '../dom';
 import { isKiAvailable } from '../features';
-import { filterOrgSettings, type OrgSearchMatch, type OrgSearchVisibility, type OrgTab, subAnchorIdForOrgHash, tabForOrgHash } from '../orgsearch';
-import { safeNext } from '../session';
+import { t } from '../i18n';
+import { filterOrgSettings, type OrgFocusTarget, type OrgSearchMatch, type OrgSearchVisibility, type OrgTab, parseOrgFocusParam, subAnchorIdForOrgHash, tabForOrgHash } from '../orgsearch';
+import { isTestCompany, safeNext } from '../session';
 import { dismissSetupStep, orderSetupSteps, readDismissedSetupSteps, restoreSetupStep, setupBadge } from '../setup';
+import { applyOrgFocus, buildOrgUrl, clearOrgFocus } from './focus';
 import { type OrgContext } from './state';
 
 export function createTabsOppsett(ctx: OrgContext) {
@@ -16,15 +18,13 @@ export function createTabsOppsett(ctx: OrgContext) {
 
   function syncOrgTabs(): void {
     const hasSelskap = ctx.state.selskap !== null;
+    const isTest = isTestCompany(ctx.state.selskap);
     const hasOrgnr = ctx.state.selskap !== null && ctx.state.selskap.orgnr !== null;
     show(el('#org-bar'), hasSelskap);
     if (!hasSelskap) show(el('#org-search-panel'), false);
 
-    const showAltinn = !ctx.state.altinnSettled || ctx.state.altinnTilgjengelig;
-    const showEfaktura = !ctx.state.efakturaSettled || ctx.state.efakturaTilgjengelig;
-    const showBank = !ctx.state.bankSettled || ctx.state.bankTilgjengelig;
     const showKi = isKiAvailable();
-    const showTilkoblingerTab = showAltinn || showEfaktura || showBank || showKi;
+    const showTilkoblingerTab = hasSelskap && !isTest;
     show(el('#tab-tilkoblinger'), showTilkoblingerTab);
 
     if (ctx.state.activeOrgTab === 'tilkoblinger' && !showTilkoblingerTab) ctx.state.activeOrgTab = 'selskap';
@@ -37,8 +37,8 @@ export function createTabsOppsett(ctx: OrgContext) {
 
     show(el('#oppsett'), hasSelskap && ctx.state.activeOrgTab === 'oppsett');
     show(el('#selskap'), hasSelskap && ctx.state.activeOrgTab === 'selskap');
-    show(el('#register'), hasSelskap && ctx.state.activeOrgTab === 'selskap' && hasOrgnr);
-    show(el('#datadeling'), hasSelskap && ctx.state.activeOrgTab === 'selskap');
+    show(el('#register'), hasSelskap && ctx.state.activeOrgTab === 'selskap' && hasOrgnr && !isTest);
+    show(el('#datadeling'), hasSelskap && ctx.state.activeOrgTab === 'selskap' && !isTest);
     show(
       el('#slett-selskap'),
       hasSelskap && ctx.state.activeOrgTab === 'selskap' && ctx.state.slettSelskapTilgjengelig,
@@ -58,14 +58,19 @@ export function createTabsOppsett(ctx: OrgContext) {
     );
 
     const tilkoblingerVisible =
-      hasSelskap &&
-      ctx.state.activeOrgTab === 'tilkoblinger' &&
-      (ctx.state.altinnTilgjengelig || ctx.state.efakturaTilgjengelig || ctx.state.bankTilgjengelig || showKi);
+      hasSelskap && ctx.state.activeOrgTab === 'tilkoblinger' && !isTest;
+    const anyCoreVisible =
+      ctx.state.altinnTilgjengelig ||
+      ctx.state.efakturaTilgjengelig ||
+      ctx.state.bankTilgjengelig ||
+      showKi;
     show(el('#tilkoblinger'), tilkoblingerVisible);
+    show(el('#tilkoblinger-grunnleggende'), tilkoblingerVisible && anyCoreVisible);
     show(el('#altinn'), tilkoblingerVisible && ctx.state.altinnTilgjengelig);
     show(el('#efaktura'), tilkoblingerVisible && ctx.state.efakturaTilgjengelig);
     show(el('#bankintegrasjon'), tilkoblingerVisible && ctx.state.bankTilgjengelig);
-    show(el('#ki-epost'), tilkoblingerVisible && showKi);
+    show(el('#ki-epost'), tilkoblingerVisible && showKi && !isTest);
+    show(el('#tredjepart'), tilkoblingerVisible);
   }
 
   let searchHitTimer: number | undefined;
@@ -99,10 +104,15 @@ export function createTabsOppsett(ctx: OrgContext) {
     if (key === 'bank-fee-panel') {
       const bankSection = document.getElementById('bankintegrasjon');
       const advanced = document.getElementById('bank-avansert');
-      if (bankSection !== null && !bankSection.hidden && advanced instanceof HTMLDetailsElement) {
-        advanced.open = true;
-        for (const panel of advanced.querySelectorAll<HTMLDetailsElement>('.org-bank-section')) {
-          panel.open = panel.id === 'bank-fee-panel' && !panel.hidden;
+      if (bankSection !== null && !bankSection.hidden) {
+        if (bankSection instanceof HTMLDetailsElement) {
+          bankSection.open = true;
+        }
+        if (advanced instanceof HTMLDetailsElement) {
+          advanced.open = true;
+          for (const panel of advanced.querySelectorAll<HTMLDetailsElement>('.org-bank-section')) {
+            panel.open = panel.id === 'bank-fee-panel' && !panel.hidden;
+          }
         }
       }
     }
@@ -149,14 +159,14 @@ export function createTabsOppsett(ctx: OrgContext) {
     if (tab === 'tilpasning' && ctx.state.selskap !== null) {
       void ctx.actions.loadTilpasningExtras(ctx.state.selskap);
     }
+    if (tab === 'tilkoblinger' && ctx.state.selskap !== null) {
+      void ctx.actions.loadCommerceConnectors(ctx.state.selskap);
+    }
+    if (tab !== 'tilgang' || options.updateHash === true) clearOrgFocus();
     if (options.updateHash === true) {
-      const nextHash = `#${tab}`;
-      if (window.location.hash !== nextHash) {
-        window.history.replaceState(
-          null,
-          '',
-          `${window.location.pathname}${window.location.search}${nextHash}`,
-        );
+      const nextUrl = buildOrgUrl(`#${tab}`, null);
+      if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== nextUrl) {
+        window.history.replaceState(null, '', nextUrl);
       }
     }
     if (options.focusTab === true) {
@@ -166,20 +176,25 @@ export function createTabsOppsett(ctx: OrgContext) {
 
   async function jumpToOrgAnchor(
     rawHash: string,
-    options: { openDetailsId?: string; highlight?: boolean } = {},
+    options: { openDetailsId?: string; highlight?: boolean; focus?: OrgFocusTarget | null } = {},
   ): Promise<void> {
     const nextTab = tabForOrgHash(rawHash);
     if (nextTab === null) return;
+    const focusTarget = options.focus ?? null;
     setActiveOrgTab(nextTab, { updateHash: false });
     const cleanHash = rawHash.startsWith('#') ? rawHash : `#${rawHash}`;
-    window.history.replaceState(
-      null,
-      '',
-      `${window.location.pathname}${window.location.search}${cleanHash}`,
-    );
+    window.history.replaceState(null, '', buildOrgUrl(cleanHash, focusTarget));
     if (nextTab === 'tilpasning' && ctx.state.selskap !== null) {
       await ctx.actions.loadTilpasningExtras(ctx.state.selskap);
     }
+    if (nextTab === 'tilkoblinger' && ctx.state.selskap !== null) {
+      await ctx.actions.loadCommerceConnectors(ctx.state.selskap);
+    }
+    if (focusTarget !== null) {
+      applyOrgFocus(focusTarget, { instant: false });
+      return;
+    }
+    clearOrgFocus();
     scrollToOrgSubAnchor(cleanHash, options);
   }
 
@@ -219,7 +234,8 @@ export function createTabsOppsett(ctx: OrgContext) {
         const targetHash = jump.dataset.orgJump;
         if (!targetHash) return;
         event.preventDefault();
-        void jumpToOrgAnchor(targetHash, { highlight: true });
+        const focus = jump.dataset.orgFocus === 'ki-invite' ? 'ki-invite' : null;
+        void jumpToOrgAnchor(targetHash, { highlight: true, focus });
       });
     }
 
@@ -227,6 +243,12 @@ export function createTabsOppsett(ctx: OrgContext) {
       const next = tabForOrgHash(window.location.hash);
       if (next === null) return;
       setActiveOrgTab(next);
+      const focus = parseOrgFocusParam(window.location.search);
+      if (next === 'tilgang' && focus === 'ki-invite') {
+        applyOrgFocus(focus, { instant: false });
+        return;
+      }
+      clearOrgFocus();
       scrollToOrgSubAnchor(window.location.hash);
     });
   }
@@ -286,16 +308,23 @@ export function createTabsOppsett(ctx: OrgContext) {
       }
       if (match.item.tab === null) return;
       const hashTarget = `#${match.item.anchorId ?? match.item.tab}`;
+      const needsInviteFocus =
+        match.item.id === 'agenter' && document.getElementById('agenter')?.hidden === true;
       void (async () => {
         setActiveOrgTab(match.item.tab!, { updateHash: false });
         window.history.replaceState(
           null,
           '',
-          `${window.location.pathname}${window.location.search}${hashTarget}`,
+          buildOrgUrl(needsInviteFocus ? '#tilgang' : hashTarget, needsInviteFocus ? 'ki-invite' : null),
         );
         if (match.item.tab === 'tilpasning' && ctx.state.selskap !== null) {
           await ctx.actions.loadTilpasningExtras(ctx.state.selskap);
         }
+        if (needsInviteFocus) {
+          applyOrgFocus('ki-invite', { instant: false });
+          return;
+        }
+        clearOrgFocus();
         scrollToOrgSubAnchor(hashTarget, {
           openDetailsId: match.item.openDetailsId,
           highlight: true,
@@ -417,7 +446,7 @@ export function createTabsOppsett(ctx: OrgContext) {
   let oppsettLoadSeq = 0;
 
   function buildSetupStateIcon(
-    state: 'done' | 'progress' | 'pending' | 'skipped' | 'locked',
+    state: 'done' | 'progress' | 'pending' | 'skipped' | 'locked' | 'optional',
   ): SVGSVGElement {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
@@ -440,7 +469,7 @@ export function createTabsOppsett(ctx: OrgContext) {
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       path.setAttribute('d', 'M12 8v4l2.5 2');
       svg.append(circle, path);
-    } else if (state === 'pending') {
+    } else if (state === 'pending' || state === 'optional') {
       const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
       dot.setAttribute('cx', '12');
       dot.setAttribute('cy', '12');
@@ -464,6 +493,194 @@ export function createTabsOppsett(ctx: OrgContext) {
       svg.append(line);
     }
     return svg;
+  }
+
+  function buildSetupRow(
+    data: CompanySetupStatus,
+    step: CompanySetupStep,
+    options: {
+      dismissed: ReadonlySet<string>;
+      allowSkip: boolean;
+      optionalStyle: boolean;
+      usePrimaryCta: boolean;
+    },
+  ): HTMLLIElement {
+    const isLocked = step.status === 'krever_plan';
+    const isSkipped =
+      options.allowSkip && !step.completed && !isLocked && options.dismissed.has(step.code);
+    const rowState: 'done' | 'progress' | 'pending' | 'skipped' | 'locked' | 'optional' = isLocked
+      ? 'locked'
+      : step.completed
+        ? 'done'
+        : isSkipped
+          ? 'skipped'
+          : step.status === 'pagaar'
+            ? 'progress'
+            : options.optionalStyle
+              ? 'optional'
+              : 'pending';
+
+    const li = document.createElement('li');
+    li.className = 'org-setup-row';
+    li.dataset.state = rowState;
+    li.dataset.stepCode = step.code;
+
+    const iconWrap = document.createElement('span');
+    iconWrap.className = 'org-setup-icon';
+    iconWrap.append(buildSetupStateIcon(rowState));
+
+    const body = document.createElement('div');
+    body.className = 'org-setup-body';
+
+    const head = document.createElement('div');
+    head.className = 'org-setup-head';
+    const title = document.createElement('strong');
+    title.className = 'org-setup-title';
+    title.textContent = step.title;
+    head.append(title);
+
+    if (isLocked) {
+      const pill = document.createElement('span');
+      pill.className = 'org-setup-pill';
+      pill.textContent = t('Krever betalt plan', 'Requires paid plan');
+      head.append(pill);
+    } else if (step.completed) {
+      const pill = document.createElement('span');
+      pill.className = 'org-setup-pill';
+      pill.dataset.tone = 'ok';
+      pill.textContent = t('Fullført', 'Completed');
+      head.append(pill);
+    } else if (isSkipped) {
+      const pill = document.createElement('span');
+      pill.className = 'org-setup-pill';
+      pill.textContent = t('Hoppet over', 'Skipped');
+      head.append(pill);
+    } else if (step.status === 'pagaar') {
+      const pill = document.createElement('span');
+      pill.className = 'org-setup-pill';
+      pill.dataset.tone = 'warn';
+      pill.textContent = t('Pågår', 'In progress');
+      head.append(pill);
+    } else if (options.optionalStyle) {
+      const pill = document.createElement('span');
+      pill.className = 'org-setup-pill';
+      pill.textContent = t('Ikke satt opp', 'Not set up');
+      head.append(pill);
+    }
+
+    const desc = document.createElement('p');
+    desc.className = 'org-setup-desc';
+    desc.textContent = step.description;
+
+    body.append(head, desc);
+
+    if (step.status_note) {
+      const note = document.createElement('p');
+      note.className = 'org-setup-note';
+      note.textContent = step.status_note;
+      body.append(note);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'org-setup-actions';
+
+    if (step.can_complete || step.completed || isLocked) {
+      const actionLink = document.createElement('a');
+      const isActionableActive = !step.completed && !isSkipped && !isLocked && step.can_complete;
+      let btnVariant = 'btn-ghost';
+      if (isActionableActive && options.usePrimaryCta) {
+        btnVariant = 'btn-primary';
+      } else if (isActionableActive) {
+        btnVariant = 'btn-soft';
+      }
+      actionLink.className = `btn ${btnVariant} btn-small`;
+      actionLink.href = safeNext(step.href);
+      actionLink.textContent = step.action_label;
+
+      // Bytt fane direkte på samme side når lenken peker til en seksjon på /organisasjon/.
+      if (step.href.startsWith('/organisasjon/#')) {
+        const hash = step.href.slice('/organisasjon/'.length);
+        const samePageTab = tabForOrgHash(hash);
+        if (samePageTab !== null) {
+          actionLink.addEventListener('click', (event) => {
+            if (
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey ||
+              event.button !== 0
+            ) {
+              return;
+            }
+            event.preventDefault();
+            void jumpToOrgAnchor(hash, { highlight: true });
+          });
+        }
+      }
+      actions.append(actionLink);
+    }
+
+    if (step.info_href && step.info_label) {
+      const infoLink = document.createElement('a');
+      infoLink.className = 'org-setup-more';
+      infoLink.href = safeNext(step.info_href);
+      infoLink.textContent = step.info_label;
+      actions.append(infoLink);
+    }
+
+    if (options.allowSkip && !step.completed && !isLocked && step.can_complete) {
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'org-setup-skip';
+      toggleBtn.textContent = isSkipped
+        ? t('Vis i varsel igjen', 'Show in notice again')
+        : t('Hopp over', 'Skip');
+      toggleBtn.addEventListener('click', () => {
+        if (isSkipped) restoreSetupStep(data.company_id, step.code);
+        else dismissSetupStep(data.company_id, step.code);
+        if (latestOppsett !== null && latestOppsett.company_id === data.company_id) {
+          renderOppsett(latestOppsett);
+        }
+      });
+      actions.append(toggleBtn);
+    }
+
+    li.append(iconWrap, body, actions);
+    return li;
+  }
+
+  function renderAdvancedOppsett(data: CompanySetupStatus): void {
+    const wrap = document.querySelector<HTMLElement>('#oppsett-avansert');
+    const listEl = document.querySelector<HTMLOListElement>('#oppsett-avansert-liste');
+    const progressEl = document.querySelector<HTMLElement>('#oppsett-avansert-fremdrift');
+    if (wrap === null || listEl === null) return;
+    const advanced = data.advanced_steps ?? [];
+    if (advanced.length === 0) {
+      listEl.replaceChildren();
+      show(wrap, false);
+      return;
+    }
+    const doneCount = advanced.filter((step) => step.completed).length;
+    if (progressEl !== null) {
+      progressEl.textContent = t(
+        `${doneCount} av ${advanced.length} satt opp`,
+        `${doneCount} of ${advanced.length} set up`,
+      );
+      show(progressEl, true);
+    }
+    const emptySet = new Set<string>();
+    listEl.replaceChildren();
+    for (const step of advanced) {
+      listEl.append(
+        buildSetupRow(data, step, {
+          dismissed: emptySet,
+          allowSkip: false,
+          optionalStyle: true,
+          usePrimaryCta: false,
+        }),
+      );
+    }
+    show(wrap, true);
   }
 
   function paintOppsettCounts(data: CompanySetupStatus): void {
@@ -496,6 +713,7 @@ export function createTabsOppsett(ctx: OrgContext) {
 
     clearStatus(statusEl);
     paintOppsettCounts(data);
+    renderAdvancedOppsett(data);
 
     const hasSteps = data.steps.length > 0;
     const canManageAny = data.steps.some((step) => step.can_complete);
@@ -510,7 +728,10 @@ export function createTabsOppsett(ctx: OrgContext) {
       return;
     }
 
-    progressEl.textContent = `${data.completed_count} av ${data.total_count} fullført`;
+    progressEl.textContent = t(
+      `${data.completed_count} av ${data.total_count} fullført`,
+      `${data.completed_count} of ${data.total_count} completed`,
+    );
     show(progressEl, true);
 
     meter.max = Math.max(1, data.total_count);
@@ -525,139 +746,21 @@ export function createTabsOppsett(ctx: OrgContext) {
     let firstPrimaryAssigned = false;
 
     for (const step of ordered) {
-      const isLocked = step.status === 'krever_plan';
-      const isSkipped = !step.completed && !isLocked && dismissed.has(step.code);
-      const rowState: 'done' | 'progress' | 'pending' | 'skipped' | 'locked' = isLocked
-        ? 'locked'
-        : step.completed
-          ? 'done'
-          : isSkipped
-            ? 'skipped'
-            : step.status === 'pagaar'
-              ? 'progress'
-              : 'pending';
-
-      const li = document.createElement('li');
-      li.className = 'org-setup-row';
-      li.dataset.state = rowState;
-      li.dataset.stepCode = step.code;
-
-      const iconWrap = document.createElement('span');
-      iconWrap.className = 'org-setup-icon';
-      iconWrap.append(buildSetupStateIcon(rowState));
-
-      const body = document.createElement('div');
-      body.className = 'org-setup-body';
-
-      const head = document.createElement('div');
-      head.className = 'org-setup-head';
-      const title = document.createElement('strong');
-      title.className = 'org-setup-title';
-      title.textContent = step.title;
-      head.append(title);
-
-      if (isLocked) {
-        const pill = document.createElement('span');
-        pill.className = 'org-setup-pill';
-        pill.textContent = 'Krever betalt plan';
-        head.append(pill);
-      } else if (step.completed) {
-        const pill = document.createElement('span');
-        pill.className = 'org-setup-pill';
-        pill.dataset.tone = 'ok';
-        pill.textContent = 'Fullført';
-        head.append(pill);
-      } else if (isSkipped) {
-        const pill = document.createElement('span');
-        pill.className = 'org-setup-pill';
-        pill.textContent = 'Hoppet over';
-        head.append(pill);
-      } else if (step.status === 'pagaar') {
-        const pill = document.createElement('span');
-        pill.className = 'org-setup-pill';
-        pill.dataset.tone = 'warn';
-        pill.textContent = 'Pågår';
-        head.append(pill);
-      }
-
-      const desc = document.createElement('p');
-      desc.className = 'org-setup-desc';
-      desc.textContent = step.description;
-
-      body.append(head, desc);
-
-      if (step.status_note) {
-        const note = document.createElement('p');
-        note.className = 'org-setup-note';
-        note.textContent = step.status_note;
-        body.append(note);
-      }
-
-      const actions = document.createElement('div');
-      actions.className = 'org-setup-actions';
-
-      if (step.can_complete || step.completed || isLocked) {
-        const actionLink = document.createElement('a');
-        const isActionableActive = !step.completed && !isSkipped && !isLocked && step.can_complete;
-        let btnVariant = 'btn-ghost';
-        if (isActionableActive && !firstPrimaryAssigned) {
-          btnVariant = 'btn-primary';
-          firstPrimaryAssigned = true;
-        } else if (isActionableActive) {
-          btnVariant = 'btn-soft';
-        }
-        actionLink.className = `btn ${btnVariant} btn-small`;
-        actionLink.href = safeNext(step.href);
-        actionLink.textContent = step.action_label;
-
-        // Bytt fane direkte på samme side når lenken peker til en seksjon på /organisasjon/.
-        if (step.href.startsWith('/organisasjon/#')) {
-          const hash = step.href.slice('/organisasjon/'.length);
-          const samePageTab = tabForOrgHash(hash);
-          if (samePageTab !== null) {
-            actionLink.addEventListener('click', (event) => {
-              if (
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey ||
-                event.button !== 0
-              ) {
-                return;
-              }
-              event.preventDefault();
-              void jumpToOrgAnchor(hash, { highlight: true });
-            });
-          }
-        }
-        actions.append(actionLink);
-      }
-
-      if (step.info_href && step.info_label) {
-        const infoLink = document.createElement('a');
-        infoLink.className = 'org-setup-more';
-        infoLink.href = safeNext(step.info_href);
-        infoLink.textContent = step.info_label;
-        actions.append(infoLink);
-      }
-
-      if (!step.completed && !isLocked && step.can_complete) {
-        const toggleBtn = document.createElement('button');
-        toggleBtn.type = 'button';
-        toggleBtn.className = 'org-setup-skip';
-        toggleBtn.textContent = isSkipped ? 'Vis i varsel igjen' : 'Hopp over';
-        toggleBtn.addEventListener('click', () => {
-          if (isSkipped) restoreSetupStep(data.company_id, step.code);
-          else dismissSetupStep(data.company_id, step.code);
-          if (latestOppsett !== null && latestOppsett.company_id === data.company_id) {
-            renderOppsett(latestOppsett);
-          }
-        });
-        actions.append(toggleBtn);
-      }
-
-      li.append(iconWrap, body, actions);
-      listEl.append(li);
+      const isActionableActive =
+        !step.completed &&
+        step.status !== 'krever_plan' &&
+        !dismissed.has(step.code) &&
+        step.can_complete;
+      const usePrimary = isActionableActive && !firstPrimaryAssigned;
+      if (usePrimary) firstPrimaryAssigned = true;
+      listEl.append(
+        buildSetupRow(data, step, {
+          dismissed,
+          allowSkip: true,
+          optionalStyle: false,
+          usePrimaryCta: usePrimary,
+        }),
+      );
     }
 
     show(listEl, true);

@@ -140,13 +140,18 @@ Send a one-sentence `Myntos-Note` header on every write.
      `fri_bolig`, `annet`, `description`, `start_date`, optional `end_date`).
      Omit `monthly_taxable_value` for `ekom` to apply the statutory
      `366.00 kr/mo` (`4 392 kr/yr`) cap, or for `firmabil` with `car_list_price`
-     (and optional `car_first_reg_year`) to apply the 30 % up to
-     `370 300 kr` (2026; `362 300 kr` in 2025) + 20 % above rule (75 % basis
-     when older than 3 years on Jan 1, automatically recalculated per payroll
-     run year).
+     (and optional `car_first_reg_year` and `car_fuel_type`): for years `<= 2026`
+     applies 30 % up to `370 300 kr` (2026; `362 300 kr` in 2025) + 20 % above
+     (75 % basis when older than 3 years on Jan 1); from `2027` applies the
+     enacted two-part model: flat 20 % of `car_list_price` (75 %-reduced when
+     older than 3 years on Jan 1) plus a fixed annual drivetrain surcharge that
+     requires `car_fuel_type` (`elbil` `16 200 kr`, `ladbar_hybrid` `22 400 kr`,
+     `diesel` `28 100 kr`, or `bensin` `39 700 kr`, never reduced by 75 %).
+     Drivetrain is never guessed silently.
    - `PATCH /api/v1/companies/{company_id}/lonn/naturalytelser/{benefit_id}`:
-     update value, car details (`recalculate_value: true`, optional `year`),
-     active flag, or dates.
+     update value, car details (`car_list_price`, `car_first_reg_year`,
+     `car_fuel_type`, `recalculate_value: true`, optional `year`), active flag,
+     or dates.
    - `DELETE /api/v1/companies/{company_id}/lonn/naturalytelser/{benefit_id}`:
      delete a benefit.
 2. Garnishments and recurring deductions (`utleggstrekk`, `bidragstrekk`,

@@ -40,7 +40,12 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
-from myntos.api.v1.saft_innlesing import ImportFindingResponse, ImportSessions
+from myntos.api.v1.saft_innlesing import (
+    ImportFindingResponse,
+    ImportSessions,
+    _localize_review,
+)
+from myntos.core.error_messages_en import localize_text
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.saft import intake, jobs
 from myntos.saft.documents import Action
@@ -168,15 +173,15 @@ async def _response(
             "created_at": job.created_at,
             "updated_at": job.updated_at,
             "posted_at": job.posted_at,
-            "step": job.step,
+            "step": localize_text(job.step) if job.step else None,
             "done": job.done,
             "total": job.total,
             "running": jobs.is_running(job),
             "files_kept": kept,
             "files": [{"filename": f.filename, "size": f.size} for f in job.files],
-            "review": job.review,
-            "result": job.result,
-            "error": job.error,
+            "review": _localize_review(job.review),
+            "result": _localize_review(job.result),
+            "error": localize_text(job.error) if job.error else None,
             "error_code": job.error_code,
             "may_post": (
                 job.status == ImportStatus.READY.value

@@ -6,8 +6,6 @@ documented list); in production, inject real environment variables and never
 ship a ``.env`` file.
 """
 
-import os
-from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -15,41 +13,25 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+from myntos.core.config_integrations import IntegrationSettingsMixin
+from myntos.core.config_paths import (
+    REPO_ROOT as REPO_ROOT,
+)
+from myntos.core.config_paths import (
+    active_app_root as active_app_root,
+)
+from myntos.core.config_paths import (
+    active_env_files as active_env_files,
+)
+from myntos.core.config_paths import (
+    key_material as _key_material,
+)
+from myntos.core.config_paths import (
+    repo_relative as _repo_relative,
+)
 
 
-def active_env_files() -> tuple[Path, ...]:
-    """Locate the active deployment's ``.env`` file(s) without hardcoding ``REPO_ROOT``.
-
-    Allows a sibling product package (installing ``myntos`` as an editable core
-    dependency) to run from its own ``backend/`` directory (or pass
-    ``MYNTOS_ENV_FILE`` when running Alembic across repos) while keeping its
-    own database, storage paths, and secrets strictly isolated.
-    """
-    explicit = os.environ.get("MYNTOS_ENV_FILE", "").strip()
-    if explicit:
-        return (Path(explicit).expanduser().resolve(),)
-    cwd = Path.cwd().resolve()
-    if cwd.name == "backend" and (cwd.parent / ".env").is_file():
-        return (cwd.parent / ".env", cwd / ".env")
-    if (cwd / ".env").is_file():
-        return (cwd / ".env",)
-    return (REPO_ROOT / ".env", Path(".env"))
-
-
-def active_app_root() -> Path:
-    """Root directory of the active deployment (anchors relative ``./data`` and ``./secrets``)."""
-    explicit = os.environ.get("MYNTOS_ENV_FILE", "").strip()
-    if explicit:
-        env_path = Path(explicit).expanduser().resolve()
-        return env_path.parent
-    cwd = Path.cwd().resolve()
-    if cwd.name == "backend" and (cwd.parent / ".env").is_file():
-        return cwd.parent
-    return REPO_ROOT
-
-
-class Settings(BaseSettings):
+class Settings(IntegrationSettingsMixin, BaseSettings):
     model_config = SettingsConfigDict(
         # Later entries win, so a backend-local .env can override the repo root one.
         env_file=(REPO_ROOT / ".env", ".env"),
@@ -144,6 +126,18 @@ class Settings(BaseSettings):
     auth_register_max_per_ip_per_hour: int = 5
     auth_password_reset_max_per_ip_per_hour: int = 10
     oauth_dcr_max_per_ip_per_hour: int = 60
+    # Per-IP rolling-minute cap on unauthenticated public token exchange and
+    # revoke routes (/oauth/token, /agent/token, /agent/revoke) ahead of DB
+    # session acquisition so floods cannot exhaust the pool or wake Neon.
+    token_endpoint_max_per_ip_per_minute: int = 120
+    # Rolling-minute cap per credential (with a 4x per-IP safety ceiling) on
+    # ``PUT /api/v1/account/notifications/devices`` so a looping mobile push
+    # token listener cannot saturate the DB connection pool. Set to 0 to disable.
+    push_device_register_max_per_minute: int = 12
+    # Optional plain-text domain-verification challenge served at
+    # ``GET /.well-known/openai-apps-challenge`` for OpenAI's ChatGPT App Directory.
+    # Unset / blank returns 404 so no placeholder leaks.
+    openai_apps_challenge_token: str | None = None
     # Rolling-hour caps on company invitations so a newly created (especially
     # unverified) account cannot abuse the sending domain as an open invite relay.
     invitation_max_per_user_per_hour: int = 30
@@ -326,7 +320,10 @@ class Settings(BaseSettings):
     # enabled inbound email routing.
     inbound_email_domain: str = "myntos.no"
     inbound_email_webhook_secret: SecretStr | None = None
-    inbound_email_max_per_hour: int = 60
+    inbound_email_max_per_hour: int = 500
+    # Unconfirmed HTML/text-only emails quarantined in Søppelpost are deleted
+    # automatically (row + stored PDF) after this many days unless rescued to Mottatt.
+    inbound_email_spam_retention_days: int = 30
 
     @property
     def inbound_email_configured(self) -> bool:
@@ -433,8 +430,9 @@ class Settings(BaseSettings):
     apns_private_key_path: Path | None = None
     apns_private_key: SecretStr | None = None
     apns_use_sandbox: bool = False
-    # Background statutory deadline notification sweep (seconds; <= 0 disables).
-    notification_sweep_interval_seconds: int = 900
+    # Background statutory deadline notification sweep (seconds; <= 0 disables;
+    # daytime Oslo hours only, wall-clock aligned for DB scale-to-zero).
+    notification_sweep_interval_seconds: int = 1800
 
     # BankID, through any OpenID Connect broker; Idura (formerly Criipto, part of
     # Stø, which runs BankID) is the documented one. docs/ARCHITECTURE.md,
@@ -543,8 +541,8 @@ class Settings(BaseSettings):
 
     # --- Public status monitoring (/api/v1/status & /status/) ---
     # How often the backend records a zero-PII health snapshot for the 90-day
-    # uptime strip (seconds). Set to 0 to disable periodic recording (e.g. in tests).
-    status_check_interval_seconds: int = 300
+    # uptime strip (seconds; 1800 s lets serverless Postgres scale to zero; 0 disables).
+    status_check_interval_seconds: int = 1800
     status_check_retention_days: int = 90
 
     # --- Application-level document storage encryption (AES-256-GCM) ---
@@ -626,8 +624,8 @@ class Settings(BaseSettings):
     skatteetaten_krav_api_base_url: str | None = None
     # Optional dedicated host/base overrides for Skatteetaten Skattekort til
     # arbeidsgiver, A-melding (A02/A03), and A07 Avstemmingsrapport. When unset,
-    # Skattekort and A02/A03 fall back to
-    # {skatteetaten_api_base_url}/api/{skattekorttilarbeidsgiver|amelding}/v1,
+    # Skattekort resolves to {skatteetaten_api_base_url}/api/forskudd (OpenAPI
+    # 3.0.1), A02/A03 fall back to {skatteetaten_api_base_url}/api/amelding/v1,
     # while A07 resolves to https://ameldingavstemmingsrapport.api.skatteetaten.no/v1
     # (or -test.no/v1 when SKATTEETATEN_API_BASE_URL points at a test host).
     skatteetaten_skattekort_api_base_url: str | None = None
@@ -662,132 +660,6 @@ class Settings(BaseSettings):
     nav_sykepenger_api_base_url: str | None = None
     nav_foreldrepenger_api_base_url: str | None = None
     nav_sif_api_base_url: str | None = None
-
-    # --- Ademico (the Peppol access point for sending and receiving EHF) ---
-    # Optional like Løynd: without credentials and the environment token nothing
-    # is sent or received, and the invoice page offers the XML to download as
-    # before. Supports OAuth2 client credentials (preferred: ADEMICO_CLIENT_ID +
-    # ADEMICO_CLIENT_SECRET + ADEMICO_TOKEN) and legacy Basic Auth (ADEMICO_USER
-    # + ADEMICO_PASSWORD + ADEMICO_TOKEN). One account for the whole deployment;
-    # each Myntos company is a legal entity under it, created when an admin
-    # registers it (myntos.api.v1.peppol). Ademico Software is in Belgium and
-    # hosts in the EEA: docs/integrations/peppol.md.
-    ademico_client_id: str | None = None
-    ademico_client_secret: SecretStr | None = None
-    ademico_oauth2_token_url: str = "https://peppol-oauth2.ademico-software.com/oauth2/token"  # noqa: S105
-    ademico_oauth2_scope: str = "peppol/document"
-    ademico_user: str | None = None
-    ademico_password: SecretStr | None = None
-    ademico_token: SecretStr | None = None
-    # Explicit API base URL override. Left unset, OAuth2 uses
-    # https://peppol-api.ademico-software.com and Basic Auth uses
-    # https://peppol-api1.ademico-software.com/domibus (Ademico V2 splits hosts
-    # by auth mechanism).
-    ademico_api_base_url: str | None = None
-    # OpenPeppol's production BDXL SML DNS zone, queried directly (public DNS
-    # NAPTR + SMP HTTP metadata) to check whether a Norwegian buyer can receive
-    # EHF before issuing an invoice. Test environments use
-    # ``participant.sml.test.tech.peppol.org``.
-    peppol_sml_zone: str = "participant.sml.prod.tech.peppol.org"
-    # Ademico pushes every event (a delivery, a buyer's answer, a received EHF)
-    # to ademico_webhook_url with Basic Auth: user "ademico", password this
-    # secret. Ademico cannot sign a body, so this is all that tells its push
-    # from anyone else's, and a push is read back from Ademico before it is
-    # believed anyway (myntos.integrations.peppol_sync). Unset, the webhook
-    # answers 503 and the sweep below carries everything, fifteen minutes late.
-    ademico_webhook_secret: SecretStr | None = None
-    # What `python -m myntos.integrations.peppol_sync on` tells Ademico to call.
-    ademico_webhook_url: str = "https://api.myntos.no/api/v1/webhooks/ademico"
-    # The sweep behind the webhook: how often Myntos drains Ademico's pull
-    # queue and checks its document list for anything no push brought (a push
-    # during a restart, a push Ademico gave up on). Not the way events arrive,
-    # only the way none is lost; 0 turns it off.
-    peppol_sweep_interval_seconds: int = 900
-
-    # --- Open Banking / PSD2 (ZTL Payment V2, optional) ---
-    # Explicit environment selection: credentials, consents, and resource IDs
-    # never cross environments, and production hosts are never derived by
-    # string-editing sandbox URLs.
-    ztl_environment: Literal["sandbox", "production"] = "sandbox"
-    ztl_partner_id: str | None = None
-    ztl_client_id: str | None = None
-    ztl_client_secret: SecretStr | None = None
-    ztl_secret: SecretStr | None = None
-    ztl_secret_key_id: str | None = None
-    ztl_test_partner_id: str | None = None
-    ztl_test_client_id: str | None = None
-    ztl_test_secret: SecretStr | None = None
-    ztl_test_secret_key_id: str | None = None
-    # Optional explicit endpoint overrides; when unset, defaults follow
-    # ``ztl_environment`` cleanly (sandbox vs production).
-    ztl_api_base_url: str | None = None
-    ztl_oidc_base_url: str | None = None
-    ztl_oauth_scope: str | None = None
-    # Inbound ZTL lifecycle webhooks (``POST /api/v1/webhooks/ztl``).
-    # Signing secret is used as raw UTF-8 bytes for HMAC-SHA256 over
-    # ``{timestamp}.{raw_body}`` (never Base64-decoded).
-    ztl_webhook_signing_secret: SecretStr | None = None
-    ztl_webhook_bearer_token: SecretStr | None = None
-    ztl_webhook_tolerance_seconds: int = 300
-    # Default target URL registered by ``python -m myntos.integrations.ztl_sync on``.
-    ztl_webhook_url: str = "https://api.myntos.no/api/v1/webhooks/ztl"
-    # Background ZTL sweep cadence (seconds) for polling non-final onboardings,
-    # payments, consent expiries, and unattended AIS syncs; 0 disables the loop.
-    ztl_sweep_interval_seconds: int = 3600
-    # PSD2 RTS Art. 36(5): maximum unattended AIS syncs per Oslo calendar day
-    # per connected bank account when the PSU is not present. Default 2 keeps
-    # unattended traffic safely inside banks' 4/24h cap even when a bank counts
-    # entries + balances as two separate accesses (2 x 2 = 4).
-    ztl_auto_sync_max_per_day: int = 2
-    # Optional comma-separated Oslo wall-clock times (HH:MM) for unattended AIS
-    # syncs (e.g. ``00:15,12:15``; empty string disables fixed clock slots and
-    # uses pure interval pacing). When unset, derives ``ztl_auto_sync_max_per_day``
-    # evenly spaced Oslo slots anchored at 00:15 (default: 00:15 and 12:15) so
-    # midnight 00:00 bank bookings settle before the overnight sync runs.
-    ztl_auto_sync_times_oslo: str | None = None
-    # Paid-plan enforcement for live PSD2 bank integration (which incurs
-    # per-company onboarding/connectivity fees in production). Unset defaults
-    # to ``True`` in production and ``False`` in sandbox.
-    ztl_require_paid_plan: bool | None = None
-    # Pay-per-payment transaction fees (NOK excl. VAT, 25% MVA added on the
-    # monthly section 5-1 invoice once closed-month unbilled fees reach the
-    # threshold). International payments are free (0.00 NOK).
-    ztl_domestic_payment_fee_nok: Decimal = Decimal("2.50")
-    ztl_payroll_payment_fee_nok: Decimal = Decimal("5.00")
-    ztl_international_payment_fee_nok: Decimal = Decimal("0.00")
-    ztl_fee_billing_threshold_nok: Decimal = Decimal("100.00")
-    # Explicit billing agreement requirement before initiating or approving
-    # outgoing PSD2 payments. Unset follows ``ztl_paid_plan_required`` (True in
-    # production, False in sandbox).
-    ztl_require_fee_agreement: bool | None = None
-
-    @property
-    def ztl_paid_plan_required(self) -> bool:
-        """Whether live ZTL PSD2 operations require a paid subscription tier."""
-        if self.ztl_require_paid_plan is not None:
-            return self.ztl_require_paid_plan
-        return self.ztl_environment == "production"
-
-    @property
-    def ztl_fee_agreement_required(self) -> bool:
-        """Whether outgoing PSD2 payments require an accepted fee billing agreement."""
-        if self.ztl_require_fee_agreement is not None:
-            return self.ztl_require_fee_agreement
-        return self.ztl_paid_plan_required
-
-    @property
-    def ztl_webhook_configured(self) -> bool:
-        """Whether an HMAC signing secret is set for inbound ZTL webhooks."""
-        return bool(
-            self.ztl_webhook_signing_secret is not None
-            and self.ztl_webhook_signing_secret.get_secret_value().strip()
-        )
-
-    # --- Enhetsregisteret (Brønnøysundregistrene) ---
-    # Open data, no credentials. Configurable only so tests can point it at a
-    # stub instead of the real register.
-    brreg_api_base_url: str = "https://data.brreg.no/enhetsregisteret/api"
-    brreg_regnskap_api_base_url: str = "https://data.brreg.no/regnskapsregisteret/regnskap"
 
     # --- Document storage for bilag ---
     storage_backend: Literal["local", "r2"] = "local"
@@ -892,6 +764,7 @@ class Settings(BaseSettings):
         "server_error_notify_to",
         "developer_mail",
         "turnstile_site_key",
+        "openai_apps_challenge_token",
         "ademico_api_base_url",
         "ztl_partner_id",
         "ztl_client_id",
@@ -1010,36 +883,6 @@ class Settings(BaseSettings):
 
             enforce_production_settings(self)
         return self
-
-
-def _key_material(secret: SecretStr | None) -> bytes | None:
-    """Signing-key bytes from an inline setting, or ``None`` when it is blank.
-
-    Newlines survive a secret binding badly, so a PEM pasted as a single line
-    with ``\n`` escapes is accepted as well as a real multi-line one.
-    """
-    if secret is None:
-        return None
-    raw = secret.get_secret_value().strip()
-    if not raw:
-        return None
-    if "\\n" in raw and "\n" not in raw:
-        raw = raw.replace("\\n", "\n")
-    return raw.encode("utf-8")
-
-
-def _repo_relative(path: Path | None) -> Path | None:
-    """Resolve a configured path against the repository root, not the cwd.
-
-    ``.env`` documents ``./secrets/maskinporten.jwk.json``, and the backend is
-    normally started from ``backend/``, so a relative path read literally would
-    point at a file that is not there. Anchoring on the repo root makes the
-    documented value mean what it looks like it means, and an absolute path
-    (what production should use) passes through untouched.
-    """
-    if path is None:
-        return None
-    return path if path.is_absolute() else (active_app_root() / path).resolve()
 
 
 @lru_cache

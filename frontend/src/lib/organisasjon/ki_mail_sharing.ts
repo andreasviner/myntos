@@ -4,11 +4,12 @@
 
 import { ApiError, type Company, connectImapMailbox, type DataSharingLevel, disconnectKiMailbox, type KiImapPreset, type KiMailbox, type KiMailboxesList, listKiMailboxes, setDataSharing, startMicrosoftMailboxOAuth, testKiMailbox, updateCompany, updateKiMailbox } from '../api';
 import { levelOf, currentText as sharingText } from '../datasharing';
-import { clearStatus, el, setStatus, show } from '../dom';
+import { clearStatus, el, maybe, setStatus, show } from '../dom';
 import { isKiAvailable } from '../features';
 import { t } from '../i18n';
 import { cleanMailboxCallbackUrl, mailboxStatusBadge, mailboxTechnicalSummary, providerLabel, readMailboxCallbackBanner } from '../kimail';
 import { safeExternalHttpsUrl } from '../links';
+import { canInCompany, isTestCompany } from '../session';
 import { type OrgContext } from './state';
 
 export function createKiMailSharing(ctx: OrgContext) {
@@ -44,6 +45,8 @@ export function createKiMailSharing(ctx: OrgContext) {
         'og det som eventuelt ble lest tidligere brukes ikke. Innstillingen gjelder bare dette ' +
         'selskapet. Bytt selskap i toppen av siden for å endre et annet.';
     show(el('#ki-les'), !may);
+    const inviteAiLink = maybe('#ki-invite-ai-link');
+    if (inviteAiLink !== null) show(inviteAiLink, canInCompany(company, 'ledger:read'));
     setStatus(
       kiStatus,
       on
@@ -287,7 +290,7 @@ export function createKiMailSharing(ctx: OrgContext) {
   }
 
   async function refreshKiMailboxes(): Promise<void> {
-    if (ctx.state.selskap === null || !isKiAvailable()) return;
+    if (ctx.state.selskap === null || !isKiAvailable() || isTestCompany(ctx.state.selskap)) return;
     if (!ctx.mayAdmin()) {
       show(kiEpostLes, true);
       show(kiEpostUtilgjengelig, false);

@@ -5,6 +5,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import { ALL_HELP_ARTICLES } from '../lib/helpindex';
 import {
   HELP_AREA_LABELS,
+  KONTOHJELP_ACCOUNT_CLASSES as accountClasses,
+  KONTOHJELP_QUICK_PROMPTS as quickPrompts,
   OFFLINE_GLOSSARY,
   OFFLINE_SCENARIOS,
   appPathLabel,
@@ -69,28 +71,6 @@ const faqSchema = [
       },
     })),
   },
-];
-
-const quickPrompts = [
-  { label: 'Programvare utland', query: 'programvare utland' },
-  { label: 'Overtidsmat', query: 'overtidsmat' },
-  { label: 'Hjemmekontor', query: 'hjemmekontor' },
-  { label: 'PC under 30 000', query: 'pc under 30 000' },
-  { label: 'Kjørebok', query: 'kjørebok' },
-  { label: 'Utbytte', query: 'utbytte' },
-  { label: 'Mva-melding', query: 'mva-melding' },
-  { label: 'EHF-faktura', query: 'ehf' },
-];
-
-const accountClasses = [
-  { digit: '1', label: 'Klasse 1: Eiendeler', hint: 'Bank (1920), kundefordringer (1500), driftsmidler (1250/1280), forskudd (1700)' },
-  { digit: '2', label: 'Klasse 2: Egenkapital og gjeld', hint: 'Aksjekapital (2000), privatkonto (2060), lån (2220), leverandørgjeld (2400), mva (2700–2740)' },
-  { digit: '3', label: 'Klasse 3: Salgsinntekter', hint: 'Salg 25 % (3000), 15 % (3010), 12 % (3020), utenfor mva (3100), eksport (3120)' },
-  { digit: '4', label: 'Klasse 4: Varekostnad', hint: 'Varekjøp for videresalg og innsatsvarer i produksjon (4000)' },
-  { digit: '5', label: 'Klasse 5: Lønnskostnad', hint: 'Fastlønn (5000), feriepenger (5020), AGA (5400), overtidsmat (5910), OTP (5940)' },
-  { digit: '6', label: 'Klasse 6: Annen driftskostnad', hint: 'Avskrivning (6000), husleie (6300), strøm (6340), utstyr (6500), IT/programvare (6810)' },
-  { digit: '7', label: 'Klasse 7: Annen driftskostnad', hint: 'Bil (7000/7080), reise/diett (7100–7160), markedsføring (7320), representasjon (7360), bankgebyr (7770)' },
-  { digit: '8', label: 'Klasse 8: Finans og skatt', hint: 'Renteinntekt (8050), valuta (8060/8160), rentekostnad (8150), skatt (8300), utbytte (8920)' },
 ];
 ---
 
@@ -384,6 +364,7 @@ const accountClasses = [
           <h2 id="kh-articles-heading">Hjelpeartikler</h2>
           <p class="kh-articles-sub">
             Steg-for-steg-guider for hver side i Myntos (<span id="kh-count-artikler">{articleCount}</span> artikler på engelsk, laget for både deg og KI-assistenter).
+            <a href="/llms/">Les om LLM-dokumentasjon og KI-støtte</a>.
           </p>
         </div>
         <div class="kh-articles-controls">
@@ -540,6 +521,7 @@ const accountClasses = [
     searchOfflineScenarios,
     taxDeductibleLabel,
   } from '../lib/kontohjelp';
+  import { safeInternalPath } from '../lib/links';
   import { createLoaderElement } from '../lib/mascot';
   import { canInCompany, loadSession, safeNext } from '../lib/session';
 
@@ -1439,34 +1421,29 @@ const accountClasses = [
   }
 
   async function openHelpArticle(url: string, fallbackTitle: string): Promise<void> {
-    const safeUrl = safeNext(url);
+    const safeUrl = safeInternalPath(url);
+    if (safeUrl === null || !safeUrl.startsWith('/llms/help/') || !safeUrl.endsWith('.md')) return;
     show(articleReader, true);
     articleTitleEl.textContent = fallbackTitle;
     articleRawLink.href = safeUrl;
     articleBodyEl.replaceChildren(
-      createLoaderElement({
-        variant: 'inline',
-        size: 28,
-        shadow: false,
-        label: 'Laster hjelpeartikkel …',
-      }),
+      createLoaderElement({ variant: 'inline', size: 28, shadow: false, label: 'Laster hjelpeartikkel …' }),
     );
     articleReader.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     try {
       const res = await fetch(safeUrl, { credentials: 'same-origin' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const raw = await res.text();
-      const parsed = parseHelpFrontmatter(raw);
+      const parsed = parseHelpFrontmatter(await res.text());
       articleTitleEl.textContent = parsed.title || fallbackTitle;
       const bodyWithoutTitle = parsed.body.replace(/^#\s+[^\n]+\r?\n+/, '');
       articleBodyEl.replaceChildren(renderMarkdownToFragment(bodyWithoutTitle));
       for (const anchor of articleBodyEl.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-        const href = anchor.getAttribute('href') ?? '';
-        if (href.startsWith('/llms/help/') && href.endsWith('.md')) {
+        const safeHref = safeInternalPath(anchor.getAttribute('href') ?? '');
+        if (safeHref !== null && safeHref.startsWith('/llms/help/') && safeHref.endsWith('.md')) {
           anchor.addEventListener('click', (event) => {
             event.preventDefault();
-            void openHelpArticle(href, anchor.textContent || 'Hjelpeartikkel');
+            void openHelpArticle(safeHref, anchor.textContent || 'Hjelpeartikkel');
           });
         }
       }

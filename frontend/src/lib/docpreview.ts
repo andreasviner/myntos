@@ -14,6 +14,7 @@
  */
 
 import { ApiError, documentUrl, fetchDocumentBlob, type AttachmentInfo } from './api';
+import { createRemoveAttachmentButton } from './bilag-attachments';
 import { canPreviewPdfInline, type PdfUrlRegistry } from './chatpdf';
 import { show } from './dom';
 import { fileSize } from './format';
@@ -57,6 +58,10 @@ export interface AttachmentPreviewOptions {
   fetchBlob?: (companyId: number, attachmentId: number) => Promise<Blob | null>;
   /** Override for unit tests. */
   inlinePdfSupported?: boolean;
+  /** Optional audit-trailed removal action shown beside «Last ned». */
+  onRemove?: () => Promise<void>;
+  /** Called if `onRemove` rejects. */
+  onRemoveError?: (error: unknown) => void;
 }
 
 export interface AttachmentPreviewElements {
@@ -303,6 +308,16 @@ export function renderAttachmentItem(options: AttachmentPreviewOptions): HTMLLIE
   if (preview.toggleButton !== null) actions.append(preview.toggleButton);
   if (preview.openTabButton !== null) actions.append(preview.openTabButton);
   actions.append(preview.downloadLink);
+  if (options.onRemove !== undefined) {
+    actions.append(
+      createRemoveAttachmentButton({
+        filename: attachment.filename,
+        variant: 'ghost',
+        onRemove: options.onRemove,
+        onError: options.onRemoveError,
+      }),
+    );
+  }
 
   row.append(meta, actions);
   item.append(row, preview.errorNote, preview.pane);

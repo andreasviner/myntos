@@ -33,7 +33,7 @@ avgiftsplikt`).
 
 ## Steps
 
-### Paid by company card («Betaling» on `/kontantstrom/`)
+### Paid by company card («Bokfør» on `/kontantstrom/`)
 
 1. Open `https://myntos.no/kontantstrom/`.
 2. Upload the PDF receipt/invoice (or press «Ingen bilag? Fyll inn manuelt»).

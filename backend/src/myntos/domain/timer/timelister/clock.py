@@ -14,6 +14,7 @@ from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.timer import service as timer_service
+from myntos.domain.timer.duration import MAX_DURATION_SECONDS
 from myntos.domain.timer.errors import (
     ActiveClockExistsError,
     ActiveClockNotFoundError,
@@ -22,7 +23,7 @@ from myntos.domain.timer.errors import (
 )
 from myntos.domain.timer.models import ActiveClockIn, TimeEntry, TimeEntryKind
 
-from ._common import _OSLO_TZ, _SECONDS_PER_HOUR, _TWO_DECIMALS, ZERO
+from ._common import _OSLO_TZ, ZERO
 
 
 async def get_active_clock(
@@ -265,22 +266,27 @@ async def stop_clock(
     if clock.paused_at is not None:
         paused_since = as_utc(clock.paused_at)
         if stop_utc > paused_since:
-            total_paused_seconds += Decimal(str((stop_utc - paused_since).total_seconds()))
+            p_delta = stop_utc - paused_since
+            total_paused_seconds += Decimal(
+                p_delta.days * MAX_DURATION_SECONDS + p_delta.seconds
+            ) + (Decimal(p_delta.microseconds) / Decimal(1_000_000))
 
-    elapsed_seconds = Decimal(str((stop_utc - start_utc).total_seconds())) - total_paused_seconds
+    gross_delta = stop_utc - start_utc
+    gross_seconds = Decimal(gross_delta.days * MAX_DURATION_SECONDS + gross_delta.seconds) + (
+        Decimal(gross_delta.microseconds) / Decimal(1_000_000)
+    )
+    elapsed_seconds = gross_seconds - total_paused_seconds
     net_seconds = elapsed_seconds - (Decimal(checked_break) * Decimal("60"))
     if net_seconds <= ZERO:
         raise InvalidTimerDataError(
             "pausen kan ikke være lengre enn eller lik den stemplede arbeidstiden"
         )
 
-    computed_hours = (net_seconds / _SECONDS_PER_HOUR).quantize(
-        _TWO_DECIMALS, rounding=ROUND_HALF_UP
-    )
-    if computed_hours == ZERO:
-        # Sub-18-second live click still records minimum 0.01 h instead of failing hours > 0.
-        computed_hours = Decimal("0.01")
-    if computed_hours > timer_service.MAX_HOURS_PER_ENTRY:
+    net_seconds_int = int(net_seconds.to_integral_value(rounding=ROUND_HALF_UP))
+    if net_seconds_int <= 0:
+        # Sub-second positive click still records minimum 1 second (and 0.01 h legacy column).
+        net_seconds_int = 1
+    if net_seconds_int > MAX_DURATION_SECONDS:
         raise InvalidTimerDataError(
             "stemplet tid overstiger 24 timer. Korriger sluttidspunkt eller pause"
         )
@@ -299,7 +305,7 @@ async def stop_clock(
         user=user,
         project_id=clock.project_id,
         worked_on=worked_on,
-        hours=computed_hours,
+        duration_seconds=net_seconds_int,
         hourly_rate=hourly_rate,
         billable=resolved_billable,
         activity=resolved_activity,

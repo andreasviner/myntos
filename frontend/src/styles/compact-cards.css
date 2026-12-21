@@ -1,0 +1,1189 @@
+/*
+ * Shared compact confirmation cards for everyday bookkeeping (/kontantstrom/,
+ * /innkommende/) and invoice sending (/faktura/).
+ *
+ * Keeps the everyday decision calm and completely visible on a single phone
+ * screen while preserving one-click access to the full editor, PDF/attachment
+ * preview, and every statutory warning or compliance check.
+ */
+
+.compact-stage {
+  width: 100%;
+  max-width: 34rem;
+  margin: 0 auto;
+}
+
+.compact-stage--flush {
+  max-width: none;
+  margin: 0;
+}
+
+.compact-card {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  min-width: 0;
+}
+
+:root[data-theme='dark'] .compact-card {
+  border-color: var(--border);
+}
+
+/* Status chip inside the top of the card (KI proposal, EHF, etc.). */
+.compact-card__badge-row {
+  padding: 0.9rem 1.25rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.compact-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.62rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+  font-weight: 620;
+  line-height: 1.3;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+}
+
+.compact-badge--warn {
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  border-color: var(--gold-line);
+}
+
+.compact-badge--neutral {
+  background: var(--surface-2);
+  color: var(--muted);
+  border-color: var(--border);
+}
+
+/* Card header: avatar/monogram + counterparty + subtitle | right-aligned total. */
+.compact-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.15rem 1.25rem 1rem;
+}
+
+.compact-card__badge-row:not([hidden]) + .compact-card__head {
+  padding-top: 0.75rem;
+}
+
+.compact-card__identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.compact-avatar {
+  flex: 0 0 auto;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--fg-strong);
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  user-select: none;
+}
+
+.compact-avatar--in {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.compact-card__titles {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.compact-card__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.04rem;
+  font-weight: 680;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+
+.compact-card__sub {
+  margin: 0.18rem 0 0;
+  font-size: 0.84rem;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.compact-card__amount {
+  flex: 0 0 auto;
+  font-family: var(--font-numeric);
+  font-size: 1.05rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--fg-strong);
+  white-space: nowrap;
+  text-align: right;
+  padding-top: 0.1rem;
+}
+
+.compact-card__amount--in {
+  color: var(--accent);
+}
+
+/* Key-value rows: muted label left, crisp value right. */
+.compact-card__body {
+  border-top: 1px solid var(--border);
+  padding: 0.9rem 1.25rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.compact-rows {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.58rem;
+}
+
+/* Dedicated itemized invoice lines list above summary rows (Mva / Sendes med). */
+.compact-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0.65rem;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.52rem;
+  max-height: 15rem;
+  overflow-y: auto;
+}
+
+.compact-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  min-width: 0;
+}
+
+.compact-line__main {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.compact-line__desc {
+  font-size: 0.9rem;
+  font-weight: 520;
+  line-height: 1.35;
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+
+.compact-line__meta {
+  font-size: 0.78rem;
+  line-height: 1.3;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.compact-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.compact-row__label {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--muted);
+  font-weight: 450;
+  overflow-wrap: anywhere;
+}
+
+.compact-row__value {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+  color: var(--fg-strong);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.compact-row__value--num {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.88rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.compact-row--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.22rem;
+  padding-top: 0.55rem;
+  margin-top: 0.1rem;
+  border-top: 1px solid var(--border);
+}
+
+.compact-row--stack .compact-row__label {
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.compact-row--stack .compact-row__value {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  text-align: left;
+  font-size: 0.85rem;
+  font-weight: 450;
+  line-height: 1.45;
+  color: var(--fg);
+  white-space: pre-line;
+}
+
+.compact-row__code {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.compact-row__action {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0.1rem 0.15rem;
+  margin: -0.1rem -0.15rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 6px;
+  text-align: right;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.compact-row__action:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.compact-row__action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.compact-row__file {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0.15rem 0.25rem;
+  margin: -0.15rem -0.25rem;
+  font: inherit;
+  font-weight: 550;
+  color: var(--fg-strong);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border-radius: 7px;
+  max-width: 100%;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.compact-row__file:hover {
+  background: var(--surface-2);
+  color: var(--accent);
+}
+
+.compact-row__file:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.compact-file-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.compact-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 15rem;
+}
+
+/* Expandable extra lines toggle inside compact invoice card. */
+.compact-lines-toggle {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0.2rem 0;
+  margin: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.compact-lines-toggle:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.compact-lines-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Inline quick-picker row (for dimensions/projects on /kontantstrom/). */
+.compact-inline-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.compact-inline-picker select {
+  flex: 1 1 10rem;
+  min-width: 0;
+  font-size: 0.86rem;
+  padding: 0.42rem 0.65rem;
+}
+
+/* Calm callout pill inside card (full border, zero side-tab stripes). */
+.compact-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.62rem 0.82rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.83rem;
+  line-height: 1.42;
+  color: var(--muted);
+  margin: 0.2rem 0 0;
+}
+
+.compact-callout__icon {
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.1rem;
+  color: var(--muted);
+}
+
+.compact-callout--ok {
+  color: var(--fg);
+}
+
+.compact-callout--ok .compact-callout__icon {
+  color: var(--accent);
+}
+
+.compact-callout--warn {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+  color: var(--gold-ink);
+}
+
+.compact-callout--warn .compact-callout__icon {
+  color: var(--gold);
+}
+
+.compact-callout--error {
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+
+.compact-callout--error .compact-callout__icon {
+  color: var(--danger);
+}
+
+/* Structured KI findings inside compact cards: full warning/danger boxes,
+   and compact single-line green boxes showing just the title. */
+.compact-notes {
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.compact-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.52rem;
+  padding: 0.56rem 0.74rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.compact-note[data-severity='danger'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+}
+
+.compact-note[data-severity='warn'] {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+}
+
+.compact-note[data-severity='ok'] {
+  align-items: center;
+  padding: 0.46rem 0.74rem;
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.compact-note__icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  margin-top: 0.08rem;
+  color: var(--muted);
+}
+
+.compact-note[data-severity='ok'] .compact-note__icon {
+  margin-top: 0;
+  color: var(--accent);
+}
+
+.compact-note[data-severity='warn'] .compact-note__icon {
+  color: var(--gold-ink);
+}
+
+.compact-note[data-severity='danger'] .compact-note__icon {
+  color: var(--danger);
+}
+
+.compact-note__content {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.compact-note__title {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 660;
+  line-height: 1.32;
+  color: var(--fg-strong);
+}
+
+.compact-note[data-severity='danger'] .compact-note__title {
+  color: var(--danger);
+}
+
+.compact-note[data-severity='ok'] .compact-note__title {
+  color: var(--fg-strong);
+}
+
+.compact-note__body {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.42;
+  color: var(--fg);
+}
+
+.compact-note__link {
+  align-self: flex-start;
+  margin-top: 0.12rem;
+  font-size: 0.79rem;
+  font-weight: 640;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.compact-note[data-severity='danger'] .compact-note__link {
+  color: var(--danger);
+}
+
+.compact-note__link:hover {
+  opacity: 0.85;
+}
+
+.compact-note__link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Embedded findings / EHF activation blocks inside the compact card. */
+.compact-findings {
+  margin-top: 0.25rem;
+  padding: 0.75rem 0.88rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.compact-findings[data-tone='error'] {
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+}
+
+.compact-findings[data-tone='warn'] {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+}
+
+.compact-findings .findings-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+}
+
+.compact-findings[data-tone='error'] .findings-title {
+  color: var(--danger);
+}
+
+.compact-findings[data-tone='warn'] .findings-title {
+  color: var(--gold-ink);
+}
+
+.compact-findings .violations {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.compact-findings .violations li {
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--fg);
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.compact-findings .violations li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.compact-findings .violations .rule {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--muted);
+  margin-top: 0.16rem;
+}
+
+.compact-efaktura-box {
+  margin-top: 0.25rem;
+  padding: 0.8rem 0.9rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.compact-efaktura-box .card-hint {
+  margin: 0 0 0.55rem;
+  font-size: 0.86rem;
+  color: var(--fg);
+}
+
+.compact-efaktura-box .efaktura-setup-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  margin: 0.6rem 0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.compact-efaktura-box .efaktura-setup-check input[type='checkbox'] {
+  margin-top: 0.2rem;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.compact-efaktura-box .efaktura-setup-conflict {
+  margin: 0.6rem 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  font-size: 0.83rem;
+  line-height: 1.45;
+}
+
+.compact-efaktura-box .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+}
+
+.compact-efaktura-box .form-actions .btn {
+  flex: 1 1 auto;
+}
+
+/* Collapsible full legal details disclosure inside the compact card. */
+.compact-more {
+  border-top: 1px solid var(--border);
+  padding: 0.35rem 1.25rem;
+}
+
+.compact-more[open] {
+  padding-bottom: 1.05rem;
+}
+
+.compact-more > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 2.35rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--muted);
+  user-select: none;
+  transition: color 150ms ease;
+}
+
+.compact-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.compact-more > summary:hover {
+  color: var(--fg-strong);
+}
+
+.compact-more > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.compact-more__chevron {
+  transition: transform 160ms ease;
+  flex: 0 0 auto;
+}
+
+.compact-more[open] > summary .compact-more__chevron {
+  transform: rotate(180deg);
+}
+
+.compact-more__body {
+  padding-top: 0.35rem;
+}
+
+.compact-more__lead {
+  margin: 0 0 0.9rem;
+  font-size: 0.81rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.compact-more__lead:empty {
+  display: none;
+}
+
+.compact-detail-sections {
+  display: flex;
+  flex-direction: column;
+}
+
+.compact-detail-group {
+  padding-top: 0.85rem;
+  margin-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+
+.compact-detail-group:first-child {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: 0;
+}
+
+.compact-detail-group__title {
+  margin: 0 0 0.5rem;
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.compact-detail-lines {
+  list-style: none;
+  margin: 0 0 0.65rem;
+  padding: 0 0 0.65rem;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.compact-detail-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+.compact-detail-line__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.compact-detail-line__desc {
+  color: var(--fg-strong);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.compact-detail-line__meta {
+  font-size: 0.77rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.compact-detail-line__amount {
+  flex: 0 0 auto;
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  white-space: nowrap;
+}
+
+.compact-detail-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.compact-detail-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 1.25rem;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.compact-detail-row dt {
+  color: var(--muted);
+  font-weight: 450;
+  flex: 0 0 auto;
+}
+
+.compact-detail-row dd {
+  margin: 0;
+  color: var(--fg-strong);
+  font-weight: 500;
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.compact-detail-row--num dd {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+
+.compact-detail-row--grand {
+  margin-top: 0.35rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border-strong);
+}
+
+.compact-detail-row--grand dt {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+
+.compact-detail-row--grand dd {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.compact-detail-row--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.22rem;
+  padding-top: 0.2rem;
+}
+
+.compact-detail-row--stack dd {
+  text-align: left;
+  font-weight: 450;
+  color: var(--fg);
+  white-space: pre-wrap;
+  max-height: 12rem;
+  overflow-y: auto;
+}
+
+.compact-detail-row dd[data-tone='warn'] {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.compact-more__note {
+  margin: 0.9rem 0 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.81rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.compact-more__note:empty {
+  display: none;
+}
+
+/* Card footer action bar. */
+.compact-card__footer {
+  border-top: 1px solid var(--border);
+  padding: 0.85rem 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.65rem;
+  background: var(--surface);
+}
+
+.compact-card__footer--end {
+  justify-content: flex-end;
+}
+
+.compact-card__footer-left,
+.compact-card__footer-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.compact-card__footer-right {
+  margin-left: auto;
+}
+
+.compact-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.55rem;
+  padding: 0.45rem 0.65rem;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.compact-edit-btn:hover {
+  background: var(--surface-2);
+  color: var(--fg-strong);
+}
+
+.compact-edit-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.compact-card__secondary-row {
+  border-top: 1px solid var(--border);
+  padding: 0.55rem 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem 0.9rem;
+  background: var(--surface-2);
+  font-size: 0.83rem;
+}
+
+.compact-card__status {
+  margin: 0;
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  padding: 0.6rem 1.25rem;
+}
+
+/* Native <dialog> for draft PDF / local attachment preview. */
+dialog.compact-preview-dialog {
+  width: min(56rem, calc(100vw - 1.5rem));
+  max-width: 100%;
+  max-height: calc(100dvh - 1.5rem);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-lifted);
+  overflow: hidden;
+}
+
+dialog.compact-preview-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.compact-preview-dialog::backdrop {
+  background: rgb(6 19 16 / 52%);
+  backdrop-filter: blur(3px);
+}
+
+.compact-preview-dialog__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.8rem 1.1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.compact-preview-dialog__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 680;
+  color: var(--fg-strong);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compact-preview-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.compact-preview-dialog__body {
+  flex: 1 1 auto;
+  min-height: 22rem;
+  overflow: auto;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+}
+
+.compact-preview-dialog__body .pdf-pane {
+  flex: 1 1 auto;
+  min-height: min(74dvh, 46rem);
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-2);
+}
+
+.compact-preview-dialog__body .pdf-frame {
+  display: block;
+  width: 100%;
+  height: min(74dvh, 46rem);
+  border: 0;
+}
+
+.compact-preview-dialog__body .pdf-text {
+  margin: 0;
+  padding: 1.5rem 1.25rem;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.compact-preview-dialog__img-wrap {
+  padding: 1rem;
+  display: grid;
+  place-items: center;
+  flex: 1 1 auto;
+}
+
+.compact-preview-dialog__img-wrap img {
+  max-width: 100%;
+  max-height: 72dvh;
+  border-radius: var(--radius-small);
+  box-shadow: var(--shadow);
+  background: var(--surface);
+}
+
+.compact-return-row {
+  margin: 0 0 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* Mobile ergonomics: keep every primary target >= 44px and prevent wrapping. */
+@media (max-width: 40rem) {
+  .compact-card__badge-row {
+    padding: 0.8rem 1rem 0;
+  }
+
+  .compact-card__head {
+    padding: 0.95rem 1rem 0.85rem;
+    gap: 0.6rem;
+  }
+
+  .compact-avatar {
+    width: 2.25rem;
+    height: 2.25rem;
+    font-size: 0.78rem;
+  }
+
+  .compact-card__title {
+    font-size: 0.98rem;
+  }
+
+  .compact-card__amount {
+    font-size: 0.96rem;
+  }
+
+  .compact-card__body {
+    padding: 0.8rem 1rem 0.9rem;
+  }
+
+  .compact-more {
+    padding: 0.25rem 1rem;
+  }
+
+  .compact-more[open] {
+    padding-bottom: 0.95rem;
+  }
+
+  .compact-more > summary {
+    min-height: 2.75rem;
+  }
+
+  .compact-card__footer {
+    padding: 0.75rem 1rem;
+  }
+
+  .compact-card__footer .btn {
+    min-height: 2.75rem;
+    padding: 0.5rem 0.9rem;
+    font-size: 0.88rem;
+  }
+
+  .compact-edit-btn {
+    min-height: 2.75rem;
+    padding: 0.45rem 0.5rem;
+  }
+
+  .compact-card__secondary-row {
+    padding: 0.5rem 1rem;
+  }
+
+  .compact-file-name {
+    max-width: 11rem;
+  }
+
+  dialog.compact-preview-dialog {
+    width: calc(100vw - 1rem);
+    max-height: calc(100dvh - 1rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compact-more__chevron,
+  .compact-edit-btn,
+  .compact-row__file,
+  .compact-row__action {
+    transition: none;
+  }
+}

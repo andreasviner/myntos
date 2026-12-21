@@ -8,7 +8,8 @@
  * mutations, and restores every original Norwegian node losslessly on switch-back.
  */
 
-import { reportUnexpectedError } from './clienterrors';
+import { reportUnexpectedError, reportUntranslatedUi } from './clienterrors';
+import { detectSystemAlertSlot, looksLikeUntranslatedNorwegian } from './i18n/audit';
 import type { AppLanguage, TranslationBundle } from './i18n/types';
 
 export type { AppLanguage, PatternRule, TranslationBundle, TranslationDict } from './i18n/types';
@@ -162,7 +163,11 @@ export function translateText(
           typeof rule.replace === 'function'
             ? key.replace(rule.pattern, rule.replace)
             : key.replace(rule.pattern, rule.replace);
-        if (replaced !== key) return `${lead}${replaced}${trail}`;
+        // Reject greedy prefix matches that only translate a leading word and leave
+        // untranslated Norwegian prose behind (e.g. "Share class 01 har ingen ...").
+        if (replaced !== key && !looksLikeUntranslatedNorwegian(replaced)) {
+          return `${lead}${replaced}${trail}`;
+        }
       }
     }
   }
@@ -211,6 +216,10 @@ function translateTextNode(node: Text, bundle: TranslationBundle): void {
   if (next !== current) {
     translatedTextNodes.set(node, next);
     node.nodeValue = next;
+  }
+  if (looksLikeUntranslatedNorwegian(next)) {
+    const slot = detectSystemAlertSlot(node.parentElement);
+    if (slot !== null) reportUntranslatedUi(slot);
   }
 }
 
@@ -498,7 +507,7 @@ function updateChromeLangAttributes(lang: AppLanguage): void {
   document.documentElement.dataset.lang = lang;
   document.documentElement.lang = lang === 'en' || isStaticEnglishPage ? 'en' : 'nb';
   for (const el of document.querySelectorAll<HTMLElement>(
-    'header[lang], footer[lang], .skip-link[lang], dialog[lang], aside[lang], [data-company-switched][lang]',
+    'header[lang], footer[lang], .skip-link[lang], dialog[lang], aside[lang], [data-company-switched][lang], [data-test-company-banner][lang]',
   )) {
     el.lang = lang === 'en' ? 'en' : 'nb';
   }

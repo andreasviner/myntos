@@ -188,6 +188,14 @@ class AccountPreferencesRequest(BaseModel):
             "gate or BankID approval."
         ),
     )
+    mottak_direct_account: bool | None = Field(
+        default=None,
+        description=(
+            "Whether to show a direct NS 4102 ledger account picker instead of the simplified "
+            "cash-flow category dropdown when booking incoming documents under Mottatt "
+            "(`/innkommende/`)."
+        ),
+    )
 
 
 class AccountPreferencesResponse(BaseModel):
@@ -196,3 +204,4 @@ class AccountPreferencesResponse(BaseModel):
     preferred_language: Language
     hide_agent_invite_warning: bool = False
     hide_psd2_payment_fee_confirm: bool = False
+    mottak_direct_account: bool = False

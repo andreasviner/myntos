@@ -292,6 +292,8 @@ export function registerClassPrefill(
   year: number,
 ): RegisterClassOpeningPrefill | null {
   if (!prefill || prefill.newly_founded_in_year) return null;
+  const estYear = establishedYearFrom(prefill.established_on);
+  if (estYear !== null && estYear >= year) return null;
   if (
     prefill.currency !== 'NOK' ||
     !prefill.share_capital ||
@@ -637,7 +639,8 @@ export function allocateProportionalMoney(
  * opening-shares field when adding a shareholder to an existing company.
  */
 export function remainingOpeningShares(
-  sc: Pick<ShareClassYear, 'id' | 'opening_shares'>,
+  sc: Pick<ShareClassYear, 'id' | 'opening_shares'> &
+    Partial<Pick<ShareClassYear, 'opening' | 'shareholders'>>,
   shareholders: readonly Pick<Shareholder, 'id' | 'opening_holdings'>[],
   excludeHolderId?: number,
 ): number {
@@ -647,7 +650,16 @@ export function remainingOpeningShares(
     if (excludeHolderId !== undefined && holder.id === excludeHolderId) continue;
     assigned += holder.opening_holdings[key] ?? 0;
   }
-  return Math.max(0, sc.opening_shares - assigned);
+  if (sc.shareholders) {
+    let computedAssigned = 0;
+    for (const h of sc.shareholders) {
+      if (excludeHolderId !== undefined && h.shareholder_id === excludeHolderId) continue;
+      computedAssigned += h.opening_shares;
+    }
+    assigned = Math.max(assigned, computedAssigned);
+  }
+  const target = sc.opening ? sc.opening.shares : sc.opening_shares;
+  return Math.max(0, target - assigned);
 }
 
 /**

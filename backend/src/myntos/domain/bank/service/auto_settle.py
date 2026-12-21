@@ -111,7 +111,7 @@ async def auto_settle_exact_kid_matches(
                 BankStatementLine.transaction_pk.is_(None),
                 or_(
                     BankStatementLine.match_kind.is_(None),
-                    BankStatementLine.match_kind != "splittet_bilag",
+                    BankStatementLine.match_kind.not_in(("splittet_bilag", "overforing")),
                 ),
                 ~BankStatementLine.voucher_matches.any(),
                 BankStatementLine.currency == camt.NOK,

@@ -47,7 +47,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from xml.parsers import expat
 
+from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_clark, strip_illegal_xml_chars
 from myntos.domain.mva.codes import (
     DISPLAY_ORDER,
     MVA_CODES,
@@ -342,7 +344,7 @@ def format_sats(rate: Decimal) -> str:
 def _sub(parent: ET.Element, tag: str, text: str | None = None) -> ET.Element:
     child = ET.SubElement(parent, tag)
     if text is not None:
-        child.text = text
+        child.text = strip_illegal_xml_chars(text)
     return child
 
 
@@ -371,10 +373,12 @@ def melding_xml(
     root = ET.Element(f"{ns}mvaMeldingDto")
 
     innsending = ET.SubElement(root, f"{ns}innsending")
-    ET.SubElement(innsending, f"{ns}regnskapssystemsreferanse").text = reference
+    ET.SubElement(innsending, f"{ns}regnskapssystemsreferanse").text = strip_illegal_xml_chars(
+        reference
+    )
     system = ET.SubElement(innsending, f"{ns}regnskapssystem")
     ET.SubElement(system, f"{ns}systemnavn").text = SYSTEM_NAME
-    ET.SubElement(system, f"{ns}systemversjon").text = system_version
+    ET.SubElement(system, f"{ns}systemversjon").text = strip_illegal_xml_chars(system_version)
 
     grunnlag = ET.SubElement(root, f"{ns}skattegrunnlagOgBeregnetSkatt")
     periode = ET.SubElement(grunnlag, f"{ns}skattleggingsperiode")
@@ -404,7 +408,11 @@ def melding_xml(
     ET.SubElement(skattepliktig, f"{ns}organisasjonsnummer").text = melding.orgnr
     ET.SubElement(root, f"{ns}meldingskategori").text = melding.category.value
     if merknad:
-        ET.SubElement(ET.SubElement(root, f"{ns}merknad"), f"{ns}beskrivelse").text = merknad[:4000]
+        cleaned_merknad = strip_illegal_xml_chars(merknad)[:4000]
+        if cleaned_merknad:
+            ET.SubElement(
+                ET.SubElement(root, f"{ns}merknad"), f"{ns}beskrivelse"
+            ).text = cleaned_merknad
     return bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
@@ -532,8 +540,8 @@ logger = logging.getLogger(__name__)
 
 def parse_validation(content: bytes) -> Valideringsresultat:
     try:
-        root = ET.fromstring(content)  # noqa: S314 - see _parse_note
-    except ET.ParseError:
+        root = parse_xml_clark(content)
+    except (DeclarationRefusedError, expat.ExpatError, ET.ParseError):
         logger.exception("Skatteetaten MVA validation XML could not be parsed")
         return Valideringsresultat(status="uleselig svar", readable=False)
 
@@ -584,8 +592,8 @@ class Betalingsinformasjon:
 
 def parse_payment(content: bytes) -> Betalingsinformasjon:
     try:
-        root = ET.fromstring(content)  # noqa: S314 - see _parse_note
-    except ET.ParseError as error:
+        root = parse_xml_clark(content)
+    except (DeclarationRefusedError, expat.ExpatError, ET.ParseError) as error:
         logger.exception("Skatteetaten MVA payment XML could not be parsed")
         raise MeldingError("betalingsinformasjonen fra Skatteetaten kunne ikke leses") from error
 

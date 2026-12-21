@@ -271,9 +271,11 @@ async def _uncoded_vat_vouchers(
     accounts: tuple[str, ...],
 ) -> list[str]:
     """Voucher ids touching ``accounts`` in ``termin`` with no reportable tax code."""
+    # Include gl_posting_date in the SELECT list: PostgreSQL requires every
+    # ORDER BY expression of SELECT DISTINCT to appear in the projection.
     vat_tx_rows = (
         await db.execute(
-            select(Transaction.id, Transaction.transaction_id)
+            select(Transaction.id, Transaction.transaction_id, Transaction.gl_posting_date)
             .join(TransactionLine, TransactionLine.transaction_pk == Transaction.id)
             .join(Account, Account.id == TransactionLine.account_id)
             .join(Journal, Journal.id == Transaction.journal_id)
@@ -291,7 +293,7 @@ async def _uncoded_vat_vouchers(
     ).all()
     if not vat_tx_rows:
         return []
-    tx_ids = [int(tx_pk) for tx_pk, _ in vat_tx_rows]
+    tx_ids = [int(tx_pk) for tx_pk, _, _ in vat_tx_rows]
     coded_pks = set(
         (
             await db.scalars(
@@ -306,7 +308,7 @@ async def _uncoded_vat_vouchers(
             )
         ).all()
     )
-    return [str(voucher_no) for tx_pk, voucher_no in vat_tx_rows if int(tx_pk) not in coded_pks]
+    return [str(voucher_no) for tx_pk, voucher_no, _ in vat_tx_rows if int(tx_pk) not in coded_pks]
 
 
 async def _settlement_account_balance(db: AsyncSession, company: Company) -> Decimal:
@@ -940,17 +942,17 @@ async def reconcile_term(
             ref_unbooked = _format_refs(unbooked_refs, en=True) or "Inbox"
         else:
             title = (
-                "1 ubokført leverandørfaktura i Mottatt"
+                "1 ubokført leverandørfaktura i Innboks"
                 if unbooked_count == 1
-                else f"{unbooked_count} ubokførte leverandørfakturaer i Mottatt"
+                else f"{unbooked_count} ubokførte leverandørfakturaer i Innboks"
             )
             amount_note = f" på til sammen {_fmt_nok(unbooked_total)}" if unbooked_total else ""
             expl_unbooked = (
-                f"Det ligger {unbooked_count} ubokført(e) dokument(er){amount_note} i Mottatt "
+                f"Det ligger {unbooked_count} ubokført(e) dokument(er){amount_note} i Innboks "
                 f"datert i {termin.label}. Bokfør dem før du sender mva-meldingen hvis de "
                 "gir fradrag for inngående mva i denne terminen."
             )
-            ref_unbooked = _format_refs(unbooked_refs) or "Mottatt"
+            ref_unbooked = _format_refs(unbooked_refs) or "Innboks"
         findings.append(
             Finding(
                 kode="ubokforte_innkommende_fakturaer",

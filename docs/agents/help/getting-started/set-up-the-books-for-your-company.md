@@ -35,20 +35,34 @@ client the same way, and each company's books are separate.
 ## Steps
 
 1. Open the page:
-   - with no books yet, the front page says «Ingen regnskap ennå»: press
-     «Legg til selskapet ditt»;
+   - right after creating a new account, Myntos sends you here automatically;
+   - with no books yet on the front page, «Ingen regnskap ennå» offers «Sett
+     opp selskap», «Fakturer som privatperson (uten org.nr.)», and «Prøv med et
+     testforetak»;
    - otherwise, open the company menu at the top right (the button with the
-     company's name) and press «Legg til selskap» at the bottom;
+     company's name) and press «Legg til selskap»;
    - or go to `https://myntos.no/nytt-selskap/`.
 
-   The page is headed «Sett opp regnskapet», with the steps «1 Selskapet»,
-   «2 Regnskapet», «3 Ferdig».
+   The page is headed «Sett opp regnskapet», with the steps «1 Selskap eller
+   privatperson», «2 Regnskapet», «3 Ferdig» (or two steps for «Testforetak»).
 
 2. **Step 1, «Selskapet».** First choose «Type regnskap»: «Selskap (med org.nr.)»
-   for a Norwegian business, or «Privatperson (uten org.nr.)» for a private
+   for a Norwegian business, «Privatperson (uten org.nr.)» for a private
    individual without an organisation number (for example invoicing annual ground
    leases / grunnleie, festeavgift, private rent, or occasional non-commercial
-   billing without VAT).
+   billing without VAT), or «Testforetak» for a blank practice company
+   (`https://myntos.no/nytt-selskap/?modus=test`).
+   - **Test company («Testforetak»)**: creates a blank practice set of books
+     with an auto-generated Norwegian example name (press «Nytt forslag» for
+     another suggestion, or type your own), `AS` or `ENK`, VAT toggle (default
+     on), full NS 4102 chart of accounts, VAT codes, and a synthetic bank
+     account (`1234.56.78903`). Press «Opprett testforetak» to create it in one
+     step. Issued invoices get no statutory invoice number (marked
+     `TESTFAKTURA` / `TEST INVOICE` with watermark), all external sends and
+     government filings (Altinn, Skatteetaten, EHF, email, share links, live
+     PSD2 bank sync, webhooks, invitations) are disabled, and the test company
+     can be deleted immediately at any time with no five-year retention lock
+     (up to 3 test companies per account).
    - **Private individual («Privatperson (uten org.nr.)»)**: fill in «Fullt navn»
      and «Gateadresse» (plus optional «Postnummer» and «Poststed») and press
      «Neste». VAT, Foretaksregisteret, EHF/Peppol, and government filings are
@@ -82,46 +96,44 @@ client the same way, and each company's books are separate.
 3. **Step 2, «Regnskapet».** A card at the top shows the company they chose,
    with «Bytt selskap» to go back. Under «Litt om regnskapet»:
    - «Første regnskapsår i Myntos»: filled in with this year. The hint reads:
-     «Velg første år du skal føre regnskap i Myntos, ikke selskapets
-     stiftelsesår (velg for eksempel i fjor hvis du skal fullføre fjorårets
-     regnskap). Kan endres senere under Innstillinger for selskapet → Selskapet
-     så lenge ingen tidligere føringer eller avslutninger hindrer det. Standard
-     mva-satser gjelder fra 2022.» If they pick the wrong year, an
-     administrator can adjust it later:
+     «Velg første år du skal føre i Myntos (for eksempel i fjor hvis fjoråret
+     ikke er avsluttet). Kan endres senere under Innstillinger for selskapet →
+     Selskapet.» If they pick the wrong year, an administrator can adjust it
+     later:
      [Change the first financial year](https://myntos.no/llms/help/company-and-access/change-first-financial-year.md).
-   - «Kontonummer» (optional): the account customers pay invoices to, eleven
+   - «Kontonummer (valgfritt)»: the account customers pay invoices to, eleven
      digits. No invoice can be issued until one is there. Further accounts
-     are added later on the company's settings page.
-   - «E-faktura (EHF)» (shown when e-invoicing is enabled on this Myntos):
-     «Aktiver e-faktura (EHF) for selskapet» and «Ta også imot
-     leverandørfakturaer som e-faktura (EHF) i Myntos» are ticked by default
-     ahead of the 1 January 2027 B2B e-invoicing requirement. Myntos checks
-     automatically whether the organisation number already receives e-invoices
-     in another accounting program; if it does, receiving is unticked with a
-     warning so sending can still be activated right away. Untick receiving (or
-     both) to opt out.
+     are added later under «Innstillinger for selskapet → Selskapet».
+   - «E-faktura (EHF)» (shown on step 2 when the company was fetched from Altinn
+     and e-invoicing is enabled on this Myntos): «Aktiver e-faktura (EHF) for
+     selskapet» and «Ta også imot leverandørfakturaer som e-faktura (EHF) i
+     Myntos» are ticked by default ahead of the 1 January 2027 B2B e-invoicing
+     requirement. Myntos checks automatically whether the organisation number
+     already receives e-invoices in another accounting program; if it does,
+     receiving is unticked with a warning so sending can still be activated
+     right away. Untick receiving (or both) to opt out. When the organisation
+     number was typed manually, step 2 skips this box and offers e-invoicing
+     once on step 3 instead.
 
-   Press «Sett opp regnskapet». «Hopp over» sets the books up with the
-   defaults (this year, no account number, and the default e-faktura setting).
-   («Tilbake» goes to step 1.)
+   Press «Sett opp regnskapet». («Tilbake» goes to step 1.)
 
-   Either button replaces the form with «Setter opp regnskapet for … …»
-   and a spinner for a few seconds while the chart of accounts and VAT
-   codes are written. If it fails, the form comes back with the reason
-   above it and what was typed still in place.
+   Pressing «Sett opp regnskapet» replaces the form with «Setter opp regnskapet
+   for … …» and a spinner for a few seconds while the chart of accounts and VAT
+   codes are written. If it fails, the form comes back with the reason above it
+   and what was typed still in place.
 
-4. **Step 3, «Ferdig».** «Regnskapet for … er satt opp», and «Kontoplanen,
-   mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med en
-   gang.»
+4. **Step 3, «Ferdig».** «Regnskapet for … er satt opp», followed by «Hva vil du
+   gjøre nå?» with direct buttons for «Åpne oversikten», «Hent fra tidligere
+   program», and «Lag første faktura» (plus «Innstillinger for selskapet»):
    - If the company came from the Altinn list, ownership is confirmed
      automatically and e-faktura (sending and receiving, unless opted out or
      held by another program) is activated right away.
-   - If the organisation number was typed by hand and e-faktura was kept on,
-     the card «Bekreft selskapet og aktiver e-faktura (EHF)» appears: press
-     «Bekreft med ID-porten og aktiver e-faktura» to confirm ownership with
-     ID-porten and activate e-faktura in the same flow (untick «Aktiver også
-     mottak av leverandørfakturaer som e-faktura (EHF)» to activate sending
-     only).
+   - If the organisation number was typed by hand, the optional card «Bekreft
+     selskapet og aktiver e-faktura (EHF)» appears once here: press «Bekreft med
+     ID-porten og aktiver e-faktura» to confirm ownership with ID-porten and
+     activate e-faktura in the same flow (untick «Aktiver også mottak av
+     leverandørfakturaer som e-faktura (EHF)» to activate sending only), or
+     press «Ikke nå» to defer it.
    What to do from here:
    [After setting up the books](https://myntos.no/llms/help/getting-started/what-to-do-after-setup.md).
 

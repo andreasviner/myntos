@@ -29,6 +29,11 @@ class ProjectSummaryResponse(BaseModel):
     budget_hours_remaining: Decimal | None
     unbilled_entry_count: int
     unbilled_expense_count: int
+    total_duration_seconds: int = 0
+    total_duration_display: str = "0 t 00 min"
+    billable_duration_seconds: int = 0
+    unbilled_duration_seconds: int = 0
+    billed_duration_seconds: int = 0
 
 
 class ProjectResponse(BaseModel):
@@ -102,6 +107,9 @@ class TimeEntryResponse(BaseModel):
     ended_at: datetime | None
     break_minutes: int
     hours: Decimal
+    duration_seconds: int
+    duration_minutes: int | None
+    duration_display: str
     hourly_rate: Decimal
     amount: Decimal
     billable: bool
@@ -118,7 +126,9 @@ class TimeEntryResponse(BaseModel):
 class CreateTimeEntryRequest(BaseModel):
     project_id: int
     worked_on: date
-    hours: Decimal = Field(gt=0, le=24)
+    hours: Decimal | None = Field(default=None, gt=0, le=24)
+    duration: str | None = Field(default=None, max_length=16)
+    duration_minutes: int | None = Field(default=None, ge=1, le=1440)
     hourly_rate: Decimal | None = Field(default=None, ge=0)
     billable: bool = True
     activity: str = Field(min_length=1, max_length=80)
@@ -133,6 +143,8 @@ class CreateTimeEntryRequest(BaseModel):
 class UpdateTimeEntryRequest(BaseModel):
     worked_on: date | None = None
     hours: Decimal | None = Field(default=None, gt=0, le=24)
+    duration: str | None = Field(default=None, max_length=16)
+    duration_minutes: int | None = Field(default=None, ge=1, le=1440)
     hourly_rate: Decimal | None = Field(default=None, ge=0)
     billable: bool | None = None
     activity: str | None = Field(default=None, min_length=1, max_length=80)
@@ -174,11 +186,16 @@ class InvoiceProjectRequest(BaseModel):
     group_by: Literal["aktivitet", "linje"] = "aktivitet"
     entry_ids: list[int] | None = None
     expense_ids: list[int] | None = None
+    date_from: date | None = None
+    date_to: date | None = None
     include_expenses: bool = True
     include_outlay_attachments: bool = True
     party_id: int | None = None
     delivery_date: date | None = None
     due_date: date | None = None
+    currency_code: str = Field(default="NOK", min_length=3, max_length=3)
+    exchange_rate: Decimal | None = Field(default=None, gt=0)
+    language: Literal["nb", "en"] | None = None
     note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
 
 
@@ -192,12 +209,16 @@ class InvoiceProjectResponse(BaseModel):
     project_name: str
     billed_entry_count: int
     billed_hours: Decimal
+    billed_duration_seconds: int = 0
+    billed_duration_display: str = "0 t 00 min"
     billed_expense_count: int
     net_total: Decimal
     vat_total: Decimal
     gross_total: Decimal
     line_count: int
     attached_receipt_count: int = 0
+    currency_code: str = "NOK"
+    exchange_rate: Decimal | None = None
 
 
 # --- Schemas: Employee Time Settings, Stempling, Timelister, Profitability -----------
@@ -281,6 +302,8 @@ class TimesheetHoursBreakdownResponse(BaseModel):
     evening_weekend_hours: Decimal
     avspasering_hours: Decimal
     entry_count: int
+    total_worked_duration_seconds: int = 0
+    total_worked_duration_display: str = "0 t 00 min"
 
 
 class TimesheetPeriodResponse(BaseModel):
@@ -352,6 +375,8 @@ class WeeklyDayResponse(BaseModel):
     evening_weekend_hours: Decimal
     avspasering_hours: Decimal
     total_worked_hours: Decimal
+    total_worked_duration_seconds: int = 0
+    total_worked_duration_display: str = "0 t 00 min"
     flex_delta_hours: Decimal
     entries: list[TimeEntryResponse]
 
@@ -366,6 +391,8 @@ class WeeklyTimesheetResponse(BaseModel):
     week_end: date
     normal_hours_per_week: Decimal
     total_worked_hours: Decimal
+    total_worked_duration_seconds: int = 0
+    total_worked_duration_display: str = "0 t 00 min"
     normal_hours: Decimal
     overtime_50_hours: Decimal
     overtime_100_hours: Decimal
@@ -413,6 +440,11 @@ class ProjectProfitabilityResponse(BaseModel):
     billable_hours: Decimal
     unbilled_hours: Decimal
     billed_hours: Decimal
+    total_duration_seconds: int = 0
+    total_duration_display: str = "0 t 00 min"
+    billable_duration_seconds: int = 0
+    unbilled_duration_seconds: int = 0
+    billed_duration_seconds: int = 0
     billed_revenue_nok: Decimal
     draft_billed_nok: Decimal
     unbilled_wip_nok: Decimal
@@ -511,6 +543,8 @@ class TeamMemberWeekResponse(BaseModel):
     role: str | None
     normal_hours_per_week: Decimal
     total_worked_hours: Decimal
+    total_worked_duration_seconds: int = 0
+    total_worked_duration_display: str = "0 t 00 min"
     normal_hours: Decimal
     overtime_hours: Decimal
     avspasering_hours: Decimal
@@ -528,4 +562,6 @@ class TeamWeeklyOverviewResponse(BaseModel):
     approved_count: int
     missing_count: int
     total_hours: Decimal
+    total_duration_seconds: int = 0
+    total_duration_display: str = "0 t 00 min"
     members: list[TeamMemberWeekResponse]

@@ -44,6 +44,7 @@ _STRICT_DECIMAL_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
 _DOT_THOUSANDS_RE = re.compile(r"^[+-]?\d{1,3}(?:\.\d{3})+$")
 _COMMA_THOUSANDS_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_INT_RE = re.compile(r"^[+-]?\d+$")
 _MAX_EMPLOYMENT_DECIMAL_ABS = Decimal("999999999999.99")
 
 _MONTHLY_SALARY_ERROR = "oppgi en gyldig fast månedslønn (skriv 0 ved ren timelønn)"
@@ -52,70 +53,169 @@ _HOURS_PER_WEEK_ERROR = "oppgi et gyldig antall timer per uke for 100 % stilling
 _START_DATE_ERROR = "oppgi en gyldig startdato (ÅÅÅÅ-MM-DD)"
 _END_DATE_ERROR = "oppgi en gyldig sluttdato (ÅÅÅÅ-MM-DD)"
 _PAYDAY_DATE_ERROR = "oppgi en gyldig utbetalingsdato (ÅÅÅÅ-MM-DD)"
+_BIRTH_DATE_ERROR = "oppgi en gyldig fødselsdato (ÅÅÅÅ-MM-DD)"
+_PERIOD_FROM_ERROR = "oppgi en gyldig fra-dato (ÅÅÅÅ-MM-DD)"
+_PERIOD_TO_ERROR = "oppgi en gyldig til-dato (ÅÅÅÅ-MM-DD)"
+_BOOKED_DATE_ERROR = "oppgi en gyldig bokføringsdato (ÅÅÅÅ-MM-DD)"
 _AMOUNT_ERROR = "oppgi et gyldig beløp i kroner"
+_HOURS_ERROR = "oppgi et gyldig antall timer"
+_RATE_ERROR = "oppgi en gyldig timesats i kroner"
 _EXTRA_TAX_AMOUNT_ERROR = "oppgi et gyldig ekstra skattetrekk i kroner (0 eller høyere)"
 _EXTRA_TAX_PERCENT_ERROR = "oppgi en gyldig minimum skatteprosent mellom 0 og 100"
 _TARGET_TAX_ERROR = "oppgi et gyldig skattetrekk i kroner (0 eller høyere)"
+_YEAR_ERROR = "oppgi et gyldig inntektsår mellom 2020 og 2100"
+_MONTH_ERROR = "oppgi en gyldig måned mellom 1 og 12"
+_PAYDAY_DAY_ERROR = "standard utbetalingsdag må være mellom 1 og 31"
+_FERIEPENGER_RATE_ERROR = "oppgi en gyldig feriepengesats (f.eks. 0.1200 for 12 %)"
+_PROSENT_ERROR = "prosentsats må være mellom 0 og 100"
+_FRIKORT_ERROR = "oppgi et gyldig frikortbeløp i kroner (0 eller høyere)"
+_AGA_RATE_ERROR = "oppgi en gyldig arbeidsgiveravgiftssats (f.eks. 0.1410)"
 
 
-def _parse_employment_decimal(raw: Decimal | str, *, error_message: str) -> Decimal:
+def _parse_employment_decimal(
+    raw: Decimal | str,
+    *,
+    error_message: str,
+    error_cls: type[Exception] = InvalidPayrollDataError,
+) -> Decimal:
     """Parse a user-typed or canonical decimal into a finite ``Decimal``.
 
     Accepts standard decimals as well as Norwegian spacing and comma formats
     (e.g. ``"55 000"``, ``"55 000,50"``, ``"55.000,50"``). Blank or malformed
-    strings raise ``InvalidPayrollDataError`` so form mistakes return localized
-    422 refusals (WARNING) instead of raw Pydantic 422s logged at ERROR.
+    strings raise ``error_cls`` (default ``InvalidPayrollDataError``) so form
+    mistakes return localized 422 refusals (WARNING) instead of raw Pydantic
+    422s logged at ERROR.
     """
     if isinstance(raw, Decimal):
         if not raw.is_finite() or abs(raw) > _MAX_EMPLOYMENT_DECIMAL_ABS:
-            raise InvalidPayrollDataError(error_message)
+            raise error_cls(error_message)
         return raw
 
     text = _DECIMAL_SPACES_RE.sub("", raw).replace("\u2212", "-")
     if not text:
-        raise InvalidPayrollDataError(error_message)
+        raise error_cls(error_message)
     if "," in text and "." in text:
         if text.rfind(",") > text.rfind("."):
             if text.count(",") != 1:
-                raise InvalidPayrollDataError(error_message)
+                raise error_cls(error_message)
             int_part, frac_part = text.split(",", 1)
             if not _DOT_THOUSANDS_RE.match(int_part) or not frac_part.isdigit():
-                raise InvalidPayrollDataError(error_message)
+                raise error_cls(error_message)
             text = f"{int_part.replace('.', '')}.{frac_part}"
         else:
             if text.count(".") != 1:
-                raise InvalidPayrollDataError(error_message)
+                raise error_cls(error_message)
             int_part, frac_part = text.split(".", 1)
             if not _COMMA_THOUSANDS_RE.match(int_part) or not frac_part.isdigit():
-                raise InvalidPayrollDataError(error_message)
+                raise error_cls(error_message)
             text = f"{int_part.replace(',', '')}.{frac_part}"
     elif "," in text:
         if text.count(",") != 1:
-            raise InvalidPayrollDataError(error_message)
+            raise error_cls(error_message)
         text = text.replace(",", ".")
 
     if not _STRICT_DECIMAL_RE.match(text):
-        raise InvalidPayrollDataError(error_message)
+        raise error_cls(error_message)
     try:
         parsed = Decimal(text)
     except InvalidOperation as err:
-        raise InvalidPayrollDataError(error_message) from err
+        raise error_cls(error_message) from err
     if not parsed.is_finite() or abs(parsed) > _MAX_EMPLOYMENT_DECIMAL_ABS:
-        raise InvalidPayrollDataError(error_message)
+        raise error_cls(error_message)
     return parsed
 
 
-def _parse_employment_date(raw: date | str, *, error_message: str) -> date:
-    """Parse an ISO calendar date (``YYYY-MM-DD``) or raise ``InvalidPayrollDataError``."""
+def _parse_employment_date(
+    raw: date | str,
+    *,
+    error_message: str,
+    error_cls: type[Exception] = InvalidPayrollDataError,
+) -> date:
+    """Parse an ISO calendar date (``YYYY-MM-DD``) or raise ``error_cls``."""
     if isinstance(raw, date):
         return raw
     cleaned = raw.strip()
     if not _ISO_DATE_RE.match(cleaned):
-        raise InvalidPayrollDataError(error_message)
+        raise error_cls(error_message)
     try:
         return date.fromisoformat(cleaned)
     except ValueError as err:
-        raise InvalidPayrollDataError(error_message) from err
+        raise error_cls(error_message) from err
+
+
+def _parse_optional_decimal(
+    raw: Decimal | str | None,
+    *,
+    error_message: str,
+    blank_as_none: bool = True,
+    error_cls: type[Exception] = InvalidPayrollDataError,
+) -> Decimal | None:
+    """Parse an optional Norwegian/ISO decimal string into ``Decimal | None``."""
+    if raw is None:
+        return None
+    if isinstance(raw, str) and not raw.strip():
+        if blank_as_none:
+            return None
+        raise error_cls(error_message)
+    return _parse_employment_decimal(raw, error_message=error_message, error_cls=error_cls)
+
+
+def _parse_optional_date(
+    raw: date | str | None,
+    *,
+    error_message: str,
+    blank_as_none: bool = True,
+    error_cls: type[Exception] = InvalidPayrollDataError,
+) -> date | None:
+    """Parse an optional ISO calendar date string into ``date | None``."""
+    if raw is None:
+        return None
+    if isinstance(raw, str) and not raw.strip():
+        if blank_as_none:
+            return None
+        raise error_cls(error_message)
+    return _parse_employment_date(raw, error_message=error_message, error_cls=error_cls)
+
+
+def _parse_optional_int(
+    raw: int | str | None,
+    *,
+    error_message: str,
+    blank_as_none: bool = True,
+    error_cls: type[Exception] = InvalidPayrollDataError,
+) -> int | None:
+    """Parse an optional integer string into ``int | None``."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise error_cls(error_message)
+    if isinstance(raw, int):
+        return raw
+    cleaned = raw.strip()
+    if not cleaned:
+        if blank_as_none:
+            return None
+        raise error_cls(error_message)
+    if not _INT_RE.match(cleaned):
+        raise error_cls(error_message)
+    return int(cleaned)
+
+
+def _parse_int_in_range(
+    raw: int | str,
+    *,
+    min_value: int,
+    max_value: int,
+    error_message: str,
+    error_cls: type[Exception] = InvalidPayrollDataError,
+) -> int:
+    """Parse a required integer in ``[min_value, max_value]`` or raise ``error_cls``."""
+    parsed = _parse_optional_int(
+        raw, error_message=error_message, blank_as_none=False, error_cls=error_cls
+    )
+    if parsed is None or not (min_value <= parsed <= max_value):
+        raise error_cls(error_message)
+    return parsed
 
 
 def _employment_response(row: Employment) -> EmploymentResponse:
@@ -349,13 +449,17 @@ async def _settings_response(
         if skattekort_avail
         else None
     )
+    display_aga_year = max(
+        aga.SUPPORTED_AGA_YEARS[0],
+        min(utc_now().year, aga.SUPPORTED_AGA_YEARS[-1]),
+    )
     return PayrollSettingsResponse(
         company_id=company_context.company.id,
         underenhet_orgnr=row.underenhet_orgnr,
         aga_zone=row.aga_zone,
         aga_beregningsregel=row.aga_beregningsregel,
         aga_rate=aga.aga_rate(
-            row.aga_zone, year=utc_now().year, beregningsregel=row.aga_beregningsregel
+            row.aga_zone, year=display_aga_year, beregningsregel=row.aga_beregningsregel
         ),
         default_feriepenger_rate=row.default_feriepenger_rate,
         otp_rate=row.otp_rate,
@@ -386,7 +490,7 @@ def _parse_extra_tax_override_field(
     if field_name not in item.model_fields_set:
         return None
     raw = getattr(item, field_name)
-    if raw is None:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
         return Decimal("0.00")
     return _parse_employment_decimal(raw, error_message=error_message)
 
@@ -404,22 +508,20 @@ def _to_overrides(items: list[PayrollLineOverrideRequest]) -> list[service.LineO
     return [
         service.LineOverrideInput(
             employee_id=item.employee_id,
-            base_salary=(
-                _parse_employment_decimal(item.base_salary, error_message=_AMOUNT_ERROR)
-                if item.base_salary is not None
-                else None
+            base_salary=_parse_optional_decimal(item.base_salary, error_message=_AMOUNT_ERROR),
+            bonus=(
+                _parse_optional_decimal(item.bonus, error_message=_AMOUNT_ERROR) or Decimal("0.00")
             ),
-            bonus=_parse_employment_decimal(item.bonus, error_message=_AMOUNT_ERROR),
-            other_taxable=_parse_employment_decimal(
-                item.other_taxable, error_message=_AMOUNT_ERROR
+            other_taxable=(
+                _parse_optional_decimal(item.other_taxable, error_message=_AMOUNT_ERROR)
+                or Decimal("0.00")
             ),
-            vacation_deduction=_parse_employment_decimal(
-                item.vacation_deduction, error_message=_AMOUNT_ERROR
+            vacation_deduction=(
+                _parse_optional_decimal(item.vacation_deduction, error_message=_AMOUNT_ERROR)
+                or Decimal("0.00")
             ),
-            holiday_pay_payout=(
-                _parse_employment_decimal(item.holiday_pay_payout, error_message=_AMOUNT_ERROR)
-                if item.holiday_pay_payout is not None
-                else None
+            holiday_pay_payout=_parse_optional_decimal(
+                item.holiday_pay_payout, error_message=_AMOUNT_ERROR
             ),
             extra_tax_amount=_parse_extra_tax_override_field(
                 item, "extra_tax_amount", error_message=_EXTRA_TAX_AMOUNT_ERROR
@@ -439,30 +541,14 @@ def _to_draft_override_patches(
     return [
         service.DraftLineOverridePatch(
             employee_id=item.employee_id,
-            base_salary=(
-                _parse_employment_decimal(item.base_salary, error_message=_AMOUNT_ERROR)
-                if item.base_salary is not None
-                else None
+            base_salary=_parse_optional_decimal(item.base_salary, error_message=_AMOUNT_ERROR),
+            bonus=_parse_optional_decimal(item.bonus, error_message=_AMOUNT_ERROR),
+            other_taxable=_parse_optional_decimal(item.other_taxable, error_message=_AMOUNT_ERROR),
+            vacation_deduction=_parse_optional_decimal(
+                item.vacation_deduction, error_message=_AMOUNT_ERROR
             ),
-            bonus=(
-                _parse_employment_decimal(item.bonus, error_message=_AMOUNT_ERROR)
-                if item.bonus is not None
-                else None
-            ),
-            other_taxable=(
-                _parse_employment_decimal(item.other_taxable, error_message=_AMOUNT_ERROR)
-                if item.other_taxable is not None
-                else None
-            ),
-            vacation_deduction=(
-                _parse_employment_decimal(item.vacation_deduction, error_message=_AMOUNT_ERROR)
-                if item.vacation_deduction is not None
-                else None
-            ),
-            holiday_pay_payout=(
-                _parse_employment_decimal(item.holiday_pay_payout, error_message=_AMOUNT_ERROR)
-                if item.holiday_pay_payout is not None
-                else None
+            holiday_pay_payout=_parse_optional_decimal(
+                item.holiday_pay_payout, error_message=_AMOUNT_ERROR
             ),
             extra_tax_amount=_parse_extra_tax_override_field(
                 item, "extra_tax_amount", error_message=_EXTRA_TAX_AMOUNT_ERROR
@@ -487,9 +573,9 @@ def _to_variable_lines(
             employee_id=item.employee_id,
             kind=item.kind,
             description=item.description,
-            hours=item.hours,
-            rate=item.rate,
-            amount=item.amount,
+            hours=_parse_optional_decimal(item.hours, error_message=_HOURS_ERROR),
+            rate=_parse_optional_decimal(item.rate, error_message=_RATE_ERROR),
+            amount=_parse_optional_decimal(item.amount, error_message=_AMOUNT_ERROR),
             feriepenger_eligible=item.feriepenger_eligible,
             is_net_deduction=item.is_net_deduction,
             pay_code_id=item.pay_code_id,

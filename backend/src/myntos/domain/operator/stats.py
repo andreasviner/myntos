@@ -83,6 +83,7 @@ class CompanyStats:
     with_books: int
     closed: int
     users: int
+    test: int = 0
 
 
 @dataclass(frozen=True)
@@ -219,7 +220,11 @@ async def _companies_over_time(
     ``companies.active`` and ``companies.verified``.
     """
     rows = (
-        await db.execute(select(Company.created_at, Company.verified_at, Company.closed_at))
+        await db.execute(
+            select(Company.created_at, Company.verified_at, Company.closed_at).where(
+                Company.is_test.is_(False)
+            )
+        )
     ).all()
     if not rows:
         return ()
@@ -330,6 +335,7 @@ async def _login_methods(db: AsyncSession) -> LoginMethodStats:
                 User.deleted_at.is_(None),
                 User.is_active.is_(True),
                 Company.closed_at.is_(None),
+                Company.is_test.is_(False),
                 Company.verified_at.is_not(None),
             )
         )
@@ -525,13 +531,26 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
 
     # --- Companies and accounts ------------------------------------------------
     active_companies = await _count(
-        db, select(func.count()).select_from(Company).where(Company.closed_at.is_(None))
+        db,
+        select(func.count())
+        .select_from(Company)
+        .where(Company.closed_at.is_(None), Company.is_test.is_(False)),
+    )
+    test_companies = await _count(
+        db,
+        select(func.count())
+        .select_from(Company)
+        .where(Company.closed_at.is_(None), Company.is_test.is_(True)),
     )
     verified_companies = await _count(
         db,
         select(func.count())
         .select_from(Company)
-        .where(Company.closed_at.is_(None), Company.verified_at.is_not(None)),
+        .where(
+            Company.closed_at.is_(None),
+            Company.is_test.is_(False),
+            Company.verified_at.is_not(None),
+        ),
     )
     with_books = await _count(
         db,
@@ -539,6 +558,7 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
         .select_from(Company)
         .where(
             Company.closed_at.is_(None),
+            Company.is_test.is_(False),
             exists().where(
                 Journal.company_id == Company.id,
                 Transaction.journal_id == Journal.id,
@@ -547,7 +567,10 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
         ),
     )
     closed_companies = await _count(
-        db, select(func.count()).select_from(Company).where(Company.closed_at.is_not(None))
+        db,
+        select(func.count())
+        .select_from(Company)
+        .where(Company.closed_at.is_not(None), Company.is_test.is_(False)),
     )
     login_methods = await _login_methods(db)
     active_users = login_methods.total
@@ -558,9 +581,10 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
     # --- Sales documents (invoices and credit notes) ---------------------------
     invoice_rows = (
         await db.execute(
-            select(SalesDocument.document_type, SalesDocument.status, func.count()).group_by(
-                SalesDocument.document_type, SalesDocument.status
-            )
+            select(SalesDocument.document_type, SalesDocument.status, func.count())
+            .join(Company, Company.id == SalesDocument.company_id)
+            .where(Company.is_test.is_(False))
+            .group_by(SalesDocument.document_type, SalesDocument.status)
         )
     ).all()
     invoice_counts: dict[tuple[DocumentType, InvoiceStatus], int] = {
@@ -575,7 +599,9 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
         db,
         select(func.count())
         .select_from(SalesDocument)
+        .join(Company, Company.id == SalesDocument.company_id)
         .where(
+            Company.is_test.is_(False),
             SalesDocument.document_type == DocumentType.FAKTURA,
             SalesDocument.status == InvoiceStatus.UTSTEDT,
             SalesDocument.issued_at.is_not(None),
@@ -622,9 +648,19 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
     # --- Bookkeeping and government filings ------------------------------------
     vouchers = await _count(
         db,
-        select(func.count()).select_from(Transaction).where(Transaction.posted_at.is_not(None)),
+        select(func.count())
+        .select_from(Transaction)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .join(Company, Company.id == Journal.company_id)
+        .where(Transaction.posted_at.is_not(None), Company.is_test.is_(False)),
     )
-    bilag = await _count(db, select(func.count()).select_from(Attachment))
+    bilag = await _count(
+        db,
+        select(func.count())
+        .select_from(Attachment)
+        .join(Company, Company.id == Attachment.company_id)
+        .where(Company.is_test.is_(False)),
+    )
     mva_filings = await _count(
         db,
         select(func.count()).select_from(MvaFiling).where(MvaFiling.status.in_(_FILED_MVA)),
@@ -696,6 +732,7 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
             with_books=with_books,
             closed=closed_companies,
             users=active_users,
+            test=test_companies,
         ),
         companies_over_time=companies_over_time,
         tiers=tiers,

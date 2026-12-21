@@ -352,7 +352,8 @@ async def post_voucher_import(
             db, company=context.company, found=found, til=til, created_by_user_id=user.id
         )
     except InvalidVoucherImportError as error:
-        return _refused(str(error), "invalid_voucher_import", error.findings)
+        msg = "bilagene i denne filen kan ikke føres ennå. Se funnene"
+        return _refused(msg, "invalid_voucher_import", error.findings)
     return ImportedVouchersResponse(
         company_id=context.company.id,
         posted=posted.posted,

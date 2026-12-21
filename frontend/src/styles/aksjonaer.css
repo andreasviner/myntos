@@ -1,0 +1,701 @@
+.aksjonaer-page .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+.aksjonaer-page .page-head h1 {
+  margin: 0;
+  font-size: clamp(1.45rem, 1.15rem + 1vw, 1.9rem);
+  line-height: 1.15;
+}
+.aksjonaer-page .page-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.aksjonaer-page .page-sub .sep {
+  opacity: 0.55;
+}
+.aksjonaer-page .orgnr {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+.aksjonaer-page .head-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+.aksjonaer-page .year-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.aksjonaer-page .year {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.02rem;
+  font-weight: 700;
+  min-width: 3.25rem;
+  text-align: center;
+}
+.aksjonaer-page .auto-status {
+  margin: 0 0 0.75rem;
+}
+
+/* Kompakt 4-kolonners nøkkeltallslinje rett under overskriften */
+.aksjonaer-page .summary-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem 1.25rem;
+  margin: 0 0 0.9rem;
+  padding: 0.95rem 1.2rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--card-border);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.aksjonaer-page .summary-cell {
+  min-width: 0;
+}
+.aksjonaer-page .summary-cell dt {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-bottom: 0.2rem;
+}
+.aksjonaer-page .summary-cell dd {
+  margin: 0;
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.aksjonaer-page .summary-cell dd.grand {
+  font-size: 1.12rem;
+  font-weight: 700;
+}
+.aksjonaer-page .summary-cell dd[data-empty='true'] {
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.aksjonaer-page .summary-cell dd.sub {
+  margin-top: 0.15rem;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.aksjonaer-page .summary-cell dd.sub[data-tone='ok'] {
+  color: var(--accent);
+}
+.aksjonaer-page .summary-cell dd.sub[data-tone='warn'] {
+  color: var(--gold-ink);
+}
+
+.aksjonaer-page .findings-box {
+  margin: 0 0 0.85rem;
+  padding: 0.75rem 1.05rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.aksjonaer-page .findings-box.errors {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--fg-strong);
+}
+.aksjonaer-page .findings-box.notes {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--fg-strong);
+}
+.aksjonaer-page .findings-heading {
+  margin: 0 0 0.35rem;
+  font-family: var(--font);
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.aksjonaer-page .findings-box.errors .findings-heading {
+  color: var(--danger);
+}
+.aksjonaer-page .findings-box.notes .findings-heading {
+  color: var(--gold-ink);
+}
+.aksjonaer-page .findings-list {
+  margin: 0;
+  padding: 0 0 0 1.2rem;
+}
+.aksjonaer-page .findings-list li + li {
+  margin-top: 0.3rem;
+}
+
+/* Kontekstuelt neste steg: en kompakt handlingslinje når noe kan forhåndsutfylles */
+.aksjonaer-page .next-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  margin: 0 0 0.9rem;
+  padding: 0.75rem 1.05rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+.aksjonaer-page .next-step-text {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.aksjonaer-page .next-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.aksjonaer-page #content > .card {
+  margin-top: 0;
+  margin-bottom: 0.9rem;
+  padding: 1.15rem 1.35rem;
+}
+.aksjonaer-page .card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin-bottom: 0.7rem;
+}
+.aksjonaer-page .card-head-tight {
+  align-items: center;
+  margin-bottom: 0.45rem;
+}
+.aksjonaer-page .card-head-title .card-title {
+  margin: 0;
+}
+.aksjonaer-page .card-head-title .card-hint {
+  margin: 0.15rem 0 0;
+}
+.aksjonaer-page .card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+/* Forslag fra Brønnøysund rett i Aksjeeierbok-kortet (uten nøstet boks) */
+.aksjonaer-page .role-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+  margin: 0 0 0.85rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.aksjonaer-page .role-suggestions-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.aksjonaer-page .role-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.aksjonaer-page #role-chips .role-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.15rem 0.35rem;
+  min-height: 2.15rem;
+  padding: 0.32rem 0.72rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--fg-strong);
+  font: inherit;
+  font-size: 0.85rem;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+.aksjonaer-page #role-chips .role-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.aksjonaer-page #role-chips .role-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.aksjonaer-page #role-chips .role-chip-role {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.aksjonaer-page .state-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.aksjonaer-page .state-pill[data-tone='ok'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+.aksjonaer-page .state-pill[data-tone='warn'] {
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  border-color: var(--gold-line);
+}
+.aksjonaer-page .state-pill[data-tone='error'] {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-color: var(--danger-line);
+}
+
+.aksjonaer-page .step-line {
+  margin: 0.15rem 0 0;
+}
+.aksjonaer-page .step-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  margin-top: 0.2rem;
+}
+.aksjonaer-page .step-row .card-hint {
+  margin: 0;
+  max-width: 56ch;
+}
+.aksjonaer-page .send-class-field {
+  max-width: 24rem;
+  margin-bottom: 0.65rem;
+}
+.aksjonaer-page .contact-row {
+  margin-bottom: 0.6rem;
+}
+.aksjonaer-page .contact-summary {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.aksjonaer-page .contact-fold {
+  margin-top: 0.2rem;
+  border-top: none;
+  padding-top: 0;
+}
+.aksjonaer-page .contact-fold-body {
+  margin-top: 0.65rem;
+  padding: 0.75rem 0.85rem 0.2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+
+/* Sammenleggbare hovedseksjoner nederst */
+.aksjonaer-page .fold-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.aksjonaer-page .fold-stack > .section-fold {
+  padding: 0;
+  margin: 0;
+}
+.aksjonaer-page .section-fold-summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  padding: 0.9rem 1.35rem;
+  border-radius: var(--radius);
+  user-select: none;
+}
+.aksjonaer-page .section-fold-summary::-webkit-details-marker {
+  display: none;
+}
+.aksjonaer-page .section-fold-summary:hover {
+  background: var(--surface-2);
+}
+.aksjonaer-page .section-fold[open] > .section-fold-summary {
+  border-bottom: 1px solid var(--border);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.aksjonaer-page .section-fold-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.aksjonaer-page .section-fold-title {
+  font-size: 1rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.aksjonaer-page .section-fold-title::before {
+  content: '▸';
+  display: inline-block;
+  color: var(--muted);
+  font-size: 0.82rem;
+  transition: transform 150ms ease;
+}
+.aksjonaer-page .section-fold[open] .section-fold-title::before {
+  transform: rotate(90deg);
+}
+.aksjonaer-page .section-fold-meta {
+  font-size: 0.86rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.aksjonaer-page .section-fold-body {
+  padding: 1rem 1.35rem 1.2rem;
+}
+.aksjonaer-page .fold-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin-bottom: 0.75rem;
+}
+.aksjonaer-page .fold-toolbar .card-hint {
+  margin: 0;
+}
+
+.aksjonaer-page .quiet-fold {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.55rem;
+}
+.aksjonaer-page .quiet-fold > summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--muted);
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0;
+}
+.aksjonaer-page .quiet-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.aksjonaer-page .quiet-fold > summary::before {
+  content: '▸';
+  font-size: 0.78rem;
+  transition: transform 150ms ease;
+}
+.aksjonaer-page .quiet-fold[open] > summary::before {
+  transform: rotate(90deg);
+}
+.aksjonaer-page .quiet-fold > summary:hover {
+  color: var(--fg-strong);
+}
+.aksjonaer-page .quiet-fold > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.aksjonaer-page .xml-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.9rem;
+  margin-top: 0.5rem;
+  font-size: 0.88rem;
+}
+.aksjonaer-page .xml-links a {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 500;
+}
+.aksjonaer-page .xml-links a:hover {
+  text-decoration: underline;
+}
+
+.aksjonaer-page .register-facts-line {
+  margin: 0 0 0.7rem;
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.88rem;
+  color: var(--fg);
+}
+.aksjonaer-page .import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.aksjonaer-page .prefill-reason {
+  margin: 0.5rem 0 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+.aksjonaer-page .empty-inline {
+  margin: 0.35rem 0 0.15rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+.aksjonaer-page .more-fields {
+  margin: 0.75rem 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.aksjonaer-page .more-fields > summary {
+  cursor: pointer;
+  padding: 0.55rem 0.85rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+.aksjonaer-page .more-fields > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-small);
+}
+.aksjonaer-page .more-fields-body {
+  padding: 0.75rem 0.85rem 0.35rem;
+  border-top: 1px solid var(--border);
+}
+.aksjonaer-page .subform {
+  margin-top: 1rem;
+  padding-top: 0.95rem;
+  border-top: 1px solid var(--border);
+}
+.aksjonaer-page .subform h3 {
+  margin: 0 0 0.65rem;
+  font-size: 0.98rem;
+}
+.aksjonaer-page .sub-heading {
+  margin: 0.95rem 0 0.35rem;
+  font-size: 0.92rem;
+  color: var(--fg-strong);
+}
+.aksjonaer-page .form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.75rem 0.95rem;
+  margin-bottom: 0.75rem;
+}
+.aksjonaer-page .opening-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.7rem 0.95rem;
+  margin: 0.65rem 0;
+  padding: 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+.aksjonaer-page .form-grid .field,
+.aksjonaer-page .opening-grid .field {
+  margin-bottom: 0;
+}
+.aksjonaer-page .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.aksjonaer-page .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  margin: 0.65rem 0;
+  font-size: 0.92rem;
+}
+.aksjonaer-page .check-inline {
+  margin: 0;
+  align-items: center;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.aksjonaer-page .lines-block {
+  margin: 0.85rem 0;
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+.aksjonaer-page .lines-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.55rem;
+}
+.aksjonaer-page .lines-head h4 {
+  margin: 0;
+  font-size: 0.92rem;
+}
+.aksjonaer-page .lines-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.aksjonaer-page #ev-lines .line-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  gap: 0.5rem 0.75rem;
+  align-items: end;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--border);
+}
+.aksjonaer-page #ev-lines .line-row .field {
+  margin-bottom: 0;
+}
+.aksjonaer-page #ev-lines .line-row:first-child {
+  border-top: none;
+}
+.aksjonaer-page .events,
+.aksjonaer-page .filings {
+  list-style: none;
+  margin: 0.45rem 0 0;
+  padding: 0;
+}
+.aksjonaer-page .events li,
+.aksjonaer-page .filings li {
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+}
+.aksjonaer-page .events li:first-child,
+.aksjonaer-page .filings li:first-child {
+  border-top: none;
+}
+.aksjonaer-page .events .ev-head,
+.aksjonaer-page .filings .filing-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem 0.9rem;
+}
+.aksjonaer-page .events .ev-meta,
+.aksjonaer-page .filings .filing-meta {
+  color: var(--muted);
+  font-size: 0.86rem;
+  margin: 0.2rem 0 0;
+}
+.aksjonaer-page .filings .filing-docs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.85rem;
+  margin-top: 0.4rem;
+  font-size: 0.86rem;
+}
+.aksjonaer-page .filings .badge {
+  display: inline-block;
+  padding: 0.16rem 0.55rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.aksjonaer-page .filings .badge[data-tone='error'] {
+  background: var(--danger-bg);
+  color: var(--negative);
+}
+
+.aksjonaer-page table.data td:last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+.aksjonaer-page table.data .mono {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+.aksjonaer-page table.data .holder-meta {
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin-left: 0.4rem;
+}
+.aksjonaer-page table.data .table-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+.aksjonaer-page table.data .btn-danger-subtle,
+.aksjonaer-page .events .btn-danger-subtle {
+  color: var(--danger);
+  border-color: var(--danger-line);
+  background: transparent;
+}
+.aksjonaer-page table.data .btn-danger-subtle:hover:not(:disabled),
+.aksjonaer-page .events .btn-danger-subtle:hover:not(:disabled) {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+}
+.aksjonaer-page .review {
+  margin-top: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aksjonaer-page .section-fold-title::before,
+  .aksjonaer-page .quiet-fold > summary::before,
+  .aksjonaer-page #role-chips .role-chip {
+    transition: none;
+  }
+}
+
+@media (max-width: 48rem) {
+  .aksjonaer-page .summary-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0.85rem 1rem;
+  }
+  .aksjonaer-page #content > .card {
+    padding: 1rem 1.05rem;
+  }
+  .aksjonaer-page .section-fold-summary {
+    padding: 0.85rem 1.05rem;
+    min-height: 2.75rem;
+  }
+  .aksjonaer-page .section-fold-body {
+    padding: 0.9rem 1.05rem 1.05rem;
+  }
+  .aksjonaer-page #role-chips .role-chip {
+    min-height: 2.75rem;
+    border-radius: var(--radius-small);
+    width: 100%;
+  }
+}

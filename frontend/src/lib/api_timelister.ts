@@ -12,24 +12,11 @@ import {
   request,
   requestBlob,
   type CreateTimeProjectPayload,
-  type TimeEntry,
   type TimeProject,
   type UpdateTimeProjectPayload,
 } from './api';
 
 export type ProjectBillingType = 'timepris' | 'fastpris';
-export type TimeEntryKind =
-  | 'normal'
-  | 'overtid_50'
-  | 'overtid_100'
-  | 'kveld_helg'
-  | 'avspasering';
-export type TimesheetStatus =
-  | 'utkast'
-  | 'innsendt'
-  | 'godkjent'
-  | 'avvist'
-  | 'overfort_lonn';
 
 export interface ExtendedTimeProject extends TimeProject {
   billing_type: ProjectBillingType;
@@ -54,31 +41,6 @@ export interface ExtendedUpdateTimeProjectPayload extends UpdateTimeProjectPaylo
   budget_amount_nok?: string | null;
   parent_project_id?: number | null;
   progress_percent?: string;
-}
-
-export interface ExtendedTimeEntry extends TimeEntry {
-  employee_id: number | null;
-  employee_name: string | null;
-  started_at: string | null;
-  ended_at: string | null;
-  break_minutes: number;
-  entry_kind: TimeEntryKind;
-  timesheet_period_id: number | null;
-  payroll_run_id: number | null;
-}
-
-export interface WeeklyDaySummary {
-  worked_on: string;
-  weekday_index: number;
-  expected_hours: string;
-  normal_hours: string;
-  overtime_50_hours: string;
-  overtime_100_hours: string;
-  evening_weekend_hours: string;
-  avspasering_hours: string;
-  total_worked_hours: string;
-  flex_delta_hours: string;
-  entries: ExtendedTimeEntry[];
 }
 
 export interface MilestoneInvoiceItem {
@@ -115,6 +77,11 @@ export interface ProjectProfitability {
   billable_hours: string;
   unbilled_hours: string;
   billed_hours: string;
+  total_duration_seconds?: number;
+  total_duration_display?: string;
+  billable_duration_seconds?: number;
+  unbilled_duration_seconds?: number;
+  billed_duration_seconds?: number;
   billed_revenue_nok: string;
   draft_billed_nok: string;
   unbilled_wip_nok: string;

@@ -1,6 +1,6 @@
 ---
 title: See and stop an AI's key
-description: How a person sees the keys made for AI assistants and programs in Myntos, what they may do, when they were last used, and how to stop one at once. Use when someone wants to disconnect ChatGPT or Claude from Myntos, or check which AIs have access.
+description: How a person sees the keys made for AI assistants and programs in Myntos, what they may do, when they were last used, how to disable ongoing PSD2 bank access («Slå av banktilgang») or Innboks email reading («Slå av e-postlesing»), and how to stop a key at once. Use when someone wants to disconnect ChatGPT or Claude from Myntos, turn off email reading or PSD2 access on a key, or check which AIs have access.
 pages: /organisasjon/
 skill: myntos-connect
 ---
@@ -10,6 +10,7 @@ skill: myntos-connect
 ## They might ask
 
 - «Hvordan fjerner jeg ChatGPT sin tilgang til regnskapet?»
+- «Hvordan slår jeg av e-postlesing eller banktilgang på en KI-nøkkel?»
 - «Hvilke KI-er har tilgang til Myntos?»
 - «Jeg tror nøkkelen har lekket. Hva gjør jeg?»
 
@@ -20,12 +21,16 @@ skill: myntos-connect
 2. The card «KI-agenter og API-nøkler» lists the keys, with «Får gjøre»
    (for example «Forbereder selv, bokfører etter godkjenning», plus a
    «Direkte PSD2-banktilgang» badge on keys allowed to fetch PSD2 bank details
-   automatically), «Sist brukt» (and which software used it) and «Status»
-   («Venter på agenten», «I bruk», «Utløpt», or why it was stopped). The card
-   only appears once keys are switched on for the company.
-3. To turn off ongoing PSD2 bank access without stopping the whole key, press
-   «Slå av banktilgang» on its row. Future PSD2 bank-data requests from that
-   key will immediately wait on «Godkjenning» again.
+   automatically and a «Leser e-post i Innboks» badge on keys allowed to read
+   received Innboks e-mails and Søppelpost automatically), «Sist brukt» (and
+   which software used it) and «Status» («Venter på agenten», «I bruk»,
+   «Utløpt», or why it was stopped). The card only appears once keys are
+   switched on for the company.
+3. To turn off ongoing PSD2 bank access or Innboks e-mail reading without
+   stopping the whole key, press «Slå av banktilgang» or «Slå av e-postlesing»
+   on its row. Future PSD2 bank-data or Innboks e-mail requests from that key
+   will immediately wait on «Godkjenning» again (total inbox counts via
+   `mottak/antall` continue to work without approval).
 4. To stop a key completely, press «Stopp» on its row. It stops at once; the
    AI's next request is refused, and anything it was waiting to have approved
    can no longer be approved.

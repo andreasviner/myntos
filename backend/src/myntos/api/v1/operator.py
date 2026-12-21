@@ -33,10 +33,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from myntos import ext
-from myntos.api.deps import DbSession, OutgoingMail, require_operator
+from myntos.api.deps import DbSession, OutgoingMail, Storage, require_operator
+from myntos.api.files import file_response
 from myntos.api.v1.operator_schemas import (
     AgentWorkStatus,
     FeedbackMailResult,
@@ -67,6 +68,7 @@ from myntos.core import brand
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.core.mail import resolve_sender
+from myntos.domain.feedback import attachments as feedback_attachments
 from myntos.domain.feedback import service as feedback
 from myntos.domain.feedback.errors import InvalidFeedbackError
 from myntos.domain.feedback.mail import feedback_reply
@@ -204,6 +206,7 @@ def _feedback_view(item: Feedback) -> OperatorFeedback:
         created_at=as_utc(item.created_at),
         changed_at=as_utc(item.changed_at) if item.changed_at else None,
         resolved_at=as_utc(item.resolved_at) if item.resolved_at else None,
+        has_screenshot=item.screenshot_storage_key is not None,
     )
 
 
@@ -261,6 +264,35 @@ async def list_feedback_for_operator(
     chosen = None if status is _All.ALL else FeedbackStatus(status)
     items = await feedback.for_operator(db, status=chosen, limit=_FEEDBACK_LIMIT, newest_first=True)
     return [_feedback_view(item) for item in items]
+
+
+@router.get("/tilbakemeldinger/{number}/skjermbilde")
+async def get_feedback_screenshot_for_operator(
+    number: int,
+    db: DbSession,
+    storage: Storage,
+) -> Response:
+    """Return the sanitised screenshot attached to one feedback item for the operator.
+
+    Operator key only (``Authorization: Bearer myntos_op_…``). Served with
+    ``X-Content-Type-Options: nosniff`` and ``Cache-Control: no-store`` so the
+    browser renders the re-encoded raster image without sniffing or caching it.
+
+    Refusals: 404 ``feedback_not_found`` when the item does not exist or has no
+    attached screenshot; 404 ``operator_page_off`` and 401 ``not_the_operator``
+    as for the list.
+    """
+    item = await feedback.get(db, number)
+    data, content_type = await feedback_attachments.load_screenshot(storage, item)
+    ext_name = "png" if content_type == "image/png" else "jpg"
+    return file_response(
+        data,
+        media_type=content_type,
+        filename=f"tilbakemelding-{item.id}.{ext_name}",
+        disposition="inline",
+        fallback=f"tilbakemelding-{item.id}.{ext_name}",
+        extra_headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.put("/tilbakemeldinger/{number}/status")
@@ -425,6 +457,7 @@ async def get_operator_stats(db: DbSession) -> OperatorStatsView:
             with_books=summary.companies.with_books,
             closed=summary.companies.closed,
             users=summary.companies.users,
+            test=summary.companies.test,
         ),
         companies_over_time=[
             OperatorCompanyHistoryPoint(

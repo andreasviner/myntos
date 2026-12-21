@@ -32,7 +32,8 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
+from myntos.core.i18n import is_english
 from myntos.domain.faktura import compliance
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE
@@ -74,8 +75,13 @@ from myntos.domain.mva.errors import InvalidAdjustmentError, NotVatRegisteredErr
 from myntos.integrations import norgesbank
 from myntos.storage.base import DocumentStorage
 
-#: Taxable output VAT codes allowed when etterfakturerer MVA onto a 0 % invoice.
+#: Taxable output VAT codes allowed as the invoice-level default for etterfakturering.
 ETTERFAKTURA_TAX_CODES: frozenset[str] = frozenset({"3", "31", "33", "32"})
+#: Zero-rated or exempt output codes allowed per line on mixed invoices during etterfakturering
+#: so VAT-exempt (kap. 3, code 6) or zero-rated/export (kap. 6, codes 5 / 52) lines keep 0 % VAT.
+ETTERFAKTURA_ZERO_LINE_CODES: frozenset[str] = frozenset({"5", "52", "6"})
+#: All VAT codes allowed per line when etterfakturerer a mixed invoice.
+ETTERFAKTURA_LINE_TAX_CODES: frozenset[str] = ETTERFAKTURA_TAX_CODES | ETTERFAKTURA_ZERO_LINE_CODES
 
 
 @dataclass(frozen=True)
@@ -172,19 +178,33 @@ def _build_default_note(
 
 
 def _resolve_line_tax_code(
-    line_no: int, default_tax_code: str, line_tax_codes: Mapping[int, str] | None
+    line: SalesDocumentLine, default_tax_code: str, line_tax_codes: Mapping[int, str] | None
 ) -> str:
-    chosen = (
-        line_tax_codes.get(line_no, default_tax_code)
-        if line_tax_codes is not None
-        else default_tax_code
-    ).strip()
-    if chosen not in ETTERFAKTURA_TAX_CODES:
+    cleaned_default = default_tax_code.strip()
+    if cleaned_default not in ETTERFAKTURA_TAX_CODES:
         allowed = ", ".join(sorted(ETTERFAKTURA_TAX_CODES, key=int))
         raise InvalidAdjustmentError(
-            f"etterfakturering av mva krever utgående mva-kode {allowed}, ikke {chosen!r}"
+            f"etterfakturering av mva krever utgående mva-kode {allowed}, ikke {cleaned_default!r}"
         )
-    return chosen
+    if line_tax_codes is not None and line.line_no in line_tax_codes:
+        chosen = line_tax_codes[line.line_no].strip()
+        if chosen not in ETTERFAKTURA_LINE_TAX_CODES:
+            allowed_line = ", ".join(sorted(ETTERFAKTURA_LINE_TAX_CODES, key=int))
+            raise InvalidAdjustmentError(
+                f"etterfakturering av mva krever gyldig salgs-mva-kode ({allowed_line}), "
+                f"ikke {chosen!r}"
+            )
+        return chosen
+    # Preserve exempt (unntatt, 3200-3299 / code 6) and zero-rated/export lines
+    # automatically on mixed invoices unless the caller overrides them explicitly.
+    acc = str(line.income_account_number or "")
+    if line.tax_code == "6" or ("3200" <= acc < "3300"):
+        return "6"
+    if line.tax_code == "52" or acc == "3120":
+        return "52"
+    if line.tax_code == "5":
+        return "5"
+    return cleaned_default
 
 
 async def _validate_original_for_etterfaktura(
@@ -258,7 +278,7 @@ async def preview_etterfaktura(
     assert original.issue_date is not None  # noqa: S101
     assert original.document_number is not None  # noqa: S101
 
-    today_date = today or utc_now().date()
+    today_date = today or oslo_today()
     resolved_issue_date = _validate_issue_date(issue_date or today_date)
     resolved_due_date = due_date or (
         resolved_issue_date + timedelta(days=DEFAULT_PAYMENT_TERM_DAYS)
@@ -282,8 +302,11 @@ async def preview_etterfaktura(
 
     prospective_lines: list[SalesDocumentLine] = []
     line_previews: list[EtterfakturaLinePreview] = []
+    has_taxable_line = False
     for line in original.lines:
-        chosen_code = _resolve_line_tax_code(line.line_no, tax_code, line_tax_codes)
+        chosen_code = _resolve_line_tax_code(line, tax_code, line_tax_codes)
+        if chosen_code in ETTERFAKTURA_TAX_CODES:
+            has_taxable_line = True
         rate = await _rate_for(db, company, chosen_code, resolved_issue_date)
         option = SALES_TAX_OPTIONS_BY_CODE[chosen_code]
         net = line_net(
@@ -316,6 +339,23 @@ async def preview_etterfaktura(
                 net_amount=net,
                 vat_amount=vat_amt,
                 gross_amount=net + vat_amt,
+            )
+        )
+    if not has_taxable_line:
+        blocking.append(
+            compliance.Violation(
+                rule="merverdiavgiftsloven § 15-11",
+                field="lines",
+                message=(
+                    "at least one line must carry output VAT (25 %, 15 %, or 12 %) for "
+                    "supplemental VAT invoicing"
+                    if is_english()
+                    else (
+                        "minst en linje må ha utgående mva (25 %, 15 % eller 12 %) ved "
+                        "etterfakturering av mva"
+                    )
+                ),
+                severity=compliance.Severity.BLOKKERENDE,
             )
         )
 
@@ -457,7 +497,7 @@ async def execute_etterfaktura(
     if locked is None:
         raise InvoiceNotFoundError("finner ikke fakturaen")
 
-    today_date = today or utc_now().date()
+    today_date = today or oslo_today()
     issued_at = now or utc_now()
     resolved_issue_date = _validate_issue_date(issue_date or today_date)
 
@@ -552,7 +592,7 @@ async def execute_etterfaktura(
 
     new_lines: list[LineInput] = []
     for line in original.lines:
-        chosen_code = _resolve_line_tax_code(line.line_no, tax_code, line_tax_codes)
+        chosen_code = _resolve_line_tax_code(line, tax_code, line_tax_codes)
         option = SALES_TAX_OPTIONS_BY_CODE[chosen_code]
         new_lines.append(
             LineInput(

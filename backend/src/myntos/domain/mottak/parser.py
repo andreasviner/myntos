@@ -20,12 +20,14 @@ import email.policy
 import hashlib
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from email.message import Message
-from email.utils import getaddresses, parseaddr
+from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.errors import DocumentTooLargeError, UnsupportedDocumentError
 from myntos.domain.mottak import address as address_rules
+from myntos.domain.mottak import email_pdf, email_pdf_images
 from myntos.domain.mottak.errors import InvalidInboundEmailError
 
 # Cloudflare Email Routing caps raw messages at 25 MiB; give 1 MiB framing room.
@@ -34,18 +36,30 @@ MAX_ATTACHMENTS_PER_EMAIL = 10
 MAX_MIME_PARTS = 100
 MAX_TOTAL_ATTACHMENT_BYTES = 30 * 1024 * 1024
 MAX_BODY_EXCERPT_CHARS = 1000
+MAX_BODY_TEXT_CHARS = 100_000
+MAX_BODY_HTML_CHARS = 512_000
 _INLINE_TRACKING_PIXEL_MAX_BYTES = 4096
+# When an HTML receipt has substantial readable body text and no explicit file
+# attachments, small Content-ID images (< 50 KiB) are brand header logos or
+# social icons rather than standalone photographed paper receipts.
+_INLINE_HTML_LOGO_MAX_BYTES = 50 * 1024
+_RICH_HTML_TEXT_MIN_CHARS = 120
 
 _WHITESPACE_RUN = re.compile(r"[ \t\r\n]+")
+_INVISIBLE_EXCERPT_RE = re.compile(
+    r"[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f"
+    r"\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0]+"
+)
+_FWD_HEADER_LINE_RE = re.compile(
+    r"^(?:-+\s*forwarded message\s*-+|"
+    r"(?:from|fra|date|dato|sent|sendt|subject|emne|to|til|cc|kopi)\s*:.*)$",
+    re.IGNORECASE,
+)
 _RESINFO_RE = re.compile(
     r"^\s*(spf|dkim|dmarc)(?:/\d+)?\s*=\s*"
-    r"(pass|fail|softfail|neutral|none|permerror|temperror|policy|bestguesspass)"
+    r"(pass|fail|softfail|neutral|none|permerror|temperror|policy)"
     r"(?:\b(.*))?$",
     re.IGNORECASE | re.DOTALL,
-)
-_DKIM_HEADER_D_RE = re.compile(
-    r'(?:^|\s)header\.d\s*=\s*"?([A-Za-z0-9._@-]+)"?',
-    re.IGNORECASE,
 )
 _FAIL_RESULTS = frozenset({"fail", "softfail"})
 _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._ -]+")
@@ -84,6 +98,15 @@ class ParsedEmail:
     skipped_attachments: int
     dkim_aligned: bool = False
     has_header_from: bool = True
+    body_text: str | None = None
+    body_html: str | None = None
+    sent_at: datetime | None = None
+    raw_sha256: str = ""
+    is_automated_bounce: bool = False
+    # Normalised Content-ID (lowercase, without angle brackets) -> raw image bytes
+    # for safe inline rendering of QR codes/receipt images in body-rendered PDFs.
+    inline_images: tuple[tuple[str, bytes], ...] = ()
+    readable_body: str = ""
 
 
 def _clean_single_line(value: str | None, *, limit: int) -> str:
@@ -102,13 +125,32 @@ def _extract_address(header_value: str | None) -> tuple[str | None, str]:
 
 
 def _extract_single_from_header(msg: Message) -> tuple[str | None, str, bool]:
-    """Extract a single ``From`` address, rejecting multiple headers or addresses."""
+    """Extract a single ``From`` address, rejecting multiple, malformed, or defective headers."""
     raw_headers = msg.get_all("From", ())
     if not raw_headers:
         return None, "", False
     if len(raw_headers) > 1:
         raise InvalidInboundEmailError("e-posten har flere From-headere")
-    parsed_addrs = getaddresses([str(h) for h in raw_headers])
+    header = raw_headers[0]
+    defects = getattr(header, "defects", ()) or ()
+    if any(isinstance(defect, email.errors.InvalidHeaderDefect) for defect in defects):
+        raise InvalidInboundEmailError("ugyldig avsenderadresse i From-headeren")
+    structured_addrs = getattr(header, "addresses", None)
+    if structured_addrs is not None:
+        if len(structured_addrs) != 1:
+            raise InvalidInboundEmailError(
+                "e-posten må ha nøyaktig én avsenderadresse i From-headeren"
+            )
+        addr_obj = structured_addrs[0]
+        username = (getattr(addr_obj, "username", "") or "").strip()
+        domain = (getattr(addr_obj, "domain", "") or "").strip()
+        if not username or not domain or any(ch.isspace() for ch in f"{username}@{domain}"):
+            raise InvalidInboundEmailError("ugyldig avsenderadresse i From-headeren")
+        addr = f"{username}@{domain}".lower()[:320]
+        raw_name = str(getattr(addr_obj, "display_name", "") or "")
+        name = _clean_single_line(raw_name, limit=255) or None
+        return name, addr, True
+    parsed_addrs = getaddresses([str(header)])
     if len(parsed_addrs) != 1:
         raise InvalidInboundEmailError("e-posten må ha nøyaktig én avsenderadresse i From-headeren")
     raw_name, raw_addr = parsed_addrs[0]
@@ -187,6 +229,56 @@ def _split_unquoted_semicolons(text: str) -> list[str]:
     return segments
 
 
+def _extract_unquoted_prop(propspec: str, key: str) -> str | None:
+    """Extract ``key=value`` from an RFC 8601 propspec, ignoring matches inside quoted strings."""
+    tokens: list[str] = []
+    buf: list[str] = []
+    in_quotes = False
+    escaped = False
+    for ch in propspec:
+        if escaped:
+            if not in_quotes:
+                buf.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            escaped = True
+            if not in_quotes:
+                buf.append(ch)
+            continue
+        if ch == '"':
+            in_quotes = not in_quotes
+            buf.append(ch)
+            continue
+        if ch.isspace() and not in_quotes:
+            if buf:
+                tokens.append("".join(buf))
+                buf = []
+            continue
+        buf.append(ch)
+    if buf:
+        tokens.append("".join(buf))
+
+    key_low = key.lower()
+    for token in tokens:
+        if "=" not in token:
+            continue
+        lhs, rhs = token.split("=", 1)
+        if lhs.strip().lower() == key_low:
+            cleaned = rhs.strip().strip('"').strip()
+            if cleaned and re.fullmatch(r"[A-Za-z0-9._@-]+", cleaned):
+                return cleaned
+    return None
+
+
+def _domain_matches_or_parent(target_domain: str, candidate_domain: str) -> bool:
+    """True when ``candidate_domain`` equals ``target_domain`` or is a parent org domain."""
+    cand = candidate_domain.strip().lstrip("@").rstrip(".").lower()
+    if not cand or not target_domain:
+        return False
+    return cand == target_domain or target_domain.endswith(f".{cand}")
+
+
 def _parse_auth_results(
     msg: Message, *, from_domain: str | None = None
 ) -> tuple[str | None, str | None, str | None, bool]:
@@ -225,8 +317,14 @@ def _parse_auth_results(
         mechanism = match.group(1).lower()
         result = match.group(2).lower()
         propspec = match.group(3) or ""
-        if result == "bestguesspass":
-            result = "pass"
+
+        if mechanism == "dmarc" and result == "pass" and target_domain:
+            header_from = _extract_unquoted_prop(propspec, "header.from")
+            if header_from is not None and not _domain_matches_or_parent(
+                target_domain, header_from
+            ):
+                # Misaligned DMARC header.from= (parser differential) must not pass.
+                continue
 
         # Fail-closed when multiple entries appear for the same mechanism.
         existing = found.get(mechanism)
@@ -234,9 +332,9 @@ def _parse_auth_results(
             found[mechanism] = result
 
         if mechanism == "dkim" and result == "pass" and target_domain:
-            d_match = _DKIM_HEADER_D_RE.search(propspec)
-            if d_match is not None:
-                signing_domain = d_match.group(1).strip().lstrip("@").rstrip(".").lower()
+            signing_raw = _extract_unquoted_prop(propspec, "header.d")
+            if signing_raw is not None:
+                signing_domain = signing_raw.strip().lstrip("@").rstrip(".").lower()
                 if signing_domain == target_domain:
                     dkim_aligned = True
 
@@ -259,29 +357,95 @@ def _bounded_parts(msg: Message) -> list[Message]:
     return parts
 
 
-def _extract_body_excerpt(parts: list[Message]) -> str | None:
-    """Return up to 1000 chars of the first plain-text body part, never HTML."""
+def _decode_text_part(part: Message, *, limit: int) -> str | None:
+    payload = part.get_payload(decode=True)
+    if not isinstance(payload, bytes) or not payload:
+        return None
+    charset = part.get_content_charset() or "utf-8"
+    try:
+        decoded = payload.decode(charset, errors="replace")
+    except LookupError:
+        decoded = payload.decode("utf-8", errors="replace")
+    return decoded[:limit] if decoded else None
+
+
+def _extract_body_parts(parts: list[Message]) -> tuple[str | None, str | None, str | None]:
+    """Return ``(body_excerpt, full_plain_text, full_html)`` from non-attachment body parts."""
+    plain_text: str | None = None
+    html_body: str | None = None
     for part in parts:
         if part.is_multipart():
             continue
-        if part.get_content_type().lower() != "text/plain":
-            continue
+        ctype = part.get_content_type().lower()
         disposition = (part.get_content_disposition() or "").lower()
         if disposition == "attachment":
             continue
-        payload = part.get_payload(decode=True)
-        if not isinstance(payload, bytes) or not payload:
-            continue
-        charset = part.get_content_charset() or "utf-8"
-        try:
-            decoded = payload.decode(charset, errors="replace")
-        except LookupError:
-            decoded = payload.decode("utf-8", errors="replace")
-        lines = [line.strip() for line in decoded.splitlines()]
-        compact = "\n".join(line for line in lines if line).strip()
+        if ctype == "text/plain" and plain_text is None:
+            decoded = _decode_text_part(part, limit=MAX_BODY_TEXT_CHARS)
+            if decoded and decoded.strip():
+                plain_text = decoded
+        elif ctype == "text/html" and html_body is None:
+            decoded = _decode_text_part(part, limit=MAX_BODY_HTML_CHARS)
+            if decoded and decoded.strip():
+                html_body = decoded
+        if plain_text is not None and html_body is not None:
+            break
+
+    excerpt: str | None = None
+    plain_only_fwd_headers = False
+    if plain_text:
+        cleaned_lines: list[str] = []
+        for raw_line in plain_text.splitlines():
+            line = _INVISIBLE_EXCERPT_RE.sub("", raw_line).replace("\u00a0", " ").strip()
+            if line:
+                cleaned_lines.append(line)
+        compact = "\n".join(cleaned_lines).strip()
         if compact:
-            return compact[:MAX_BODY_EXCERPT_CHARS]
-    return None
+            excerpt = compact[:MAX_BODY_EXCERPT_CHARS]
+            plain_only_fwd_headers = all(_FWD_HEADER_LINE_RE.match(ln) for ln in cleaned_lines)
+    if (excerpt is None or plain_only_fwd_headers) and html_body:
+        readable = email_pdf.extract_readable_body_text(
+            body_html=html_body,
+            body_text=None,
+            max_chars=MAX_BODY_EXCERPT_CHARS,
+        )
+        if readable:
+            excerpt = readable[:MAX_BODY_EXCERPT_CHARS]
+    return excerpt, plain_text, html_body
+
+
+def _parse_sent_at(msg: Message) -> datetime | None:
+    raw_date = msg.get("Date")
+    if not raw_date:
+        return None
+    try:
+        parsed = parsedate_to_datetime(str(raw_date))
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _is_automated_bounce(msg: Message, *, envelope_from: str) -> bool:
+    """Detect delivery-status bounces and vacation auto-replies (never real receipts).
+
+    Note: ``Auto-Submitted: auto-generated`` is intentionally NOT skipped because
+    legitimate payment receipt systems (Stripe, PayPal, Apple, Shopify, etc.)
+    often stamp automated transactional receipts with ``auto-generated``.
+    """
+    ctype = msg.get_content_type().lower()
+    if ctype == "multipart/report":
+        raw_report = msg.get_param("report-type")
+        report_type = raw_report.strip().lower() if isinstance(raw_report, str) else ""
+        if report_type in ("delivery-status", "disposition-notification", ""):
+            return True
+    auto_submitted = (msg.get("Auto-Submitted") or "").strip().lower()
+    if auto_submitted.startswith("auto-replied"):
+        return True
+    env_clean = envelope_from.strip().lower()
+    from_hdr = (msg.get("From") or "").strip().lower()
+    return bool(not env_clean and ("mailer-daemon@" in from_hdr or "postmaster@" in from_hdr))
 
 
 def _safe_filename(raw_name: str | None, *, index: int, content_type: str) -> str:
@@ -302,7 +466,37 @@ class _CandidatePart:
     is_inline_cid: bool
 
 
-def _collect_candidate_parts(parts: list[Message]) -> list[_CandidatePart]:
+def _collect_inline_cid_images(parts: list[Message]) -> tuple[tuple[str, bytes], ...]:
+    """Collect bounded inline ``Content-ID`` images for HTML receipt PDF rendering."""
+    collected: list[tuple[str, bytes]] = []
+    seen_cids: set[str] = set()
+    for part in parts:
+        if len(collected) >= email_pdf_images.MAX_INLINE_PDF_IMAGES:
+            break
+        if part.is_multipart():
+            continue
+        disposition = (part.get_content_disposition() or "").lower()
+        if disposition == "attachment":
+            continue
+        raw_cid = part.get("Content-ID")
+        if not raw_cid:
+            continue
+        cid = str(raw_cid).strip().strip("<>").strip().lower()
+        if not cid or cid in seen_cids:
+            continue
+        payload = part.get_payload(decode=True)
+        if not isinstance(payload, bytes) or not email_pdf_images.is_supported_inline_image_bytes(
+            payload
+        ):
+            continue
+        seen_cids.add(cid)
+        collected.append((cid, payload))
+    return tuple(collected)
+
+
+def _collect_candidate_parts(
+    parts: list[Message], *, has_rich_html_body: bool = False
+) -> list[_CandidatePart]:
     candidates: list[_CandidatePart] = []
     total_decoded_bytes = 0
     for part in parts:
@@ -333,15 +527,18 @@ def _collect_candidate_parts(parts: list[Message]) -> list[_CandidatePart]:
 
     # Real-world invoice emails frequently include HTML signature logos with
     # Content-ID alongside the real PDF attachment. Ignore Content-ID inline
-    # decorations whenever explicit attachments exist; if the email only has
-    # inline images (e.g. a phone photo of a receipt), keep images above 4 KiB.
+    # decorations whenever explicit attachments exist; if the email carries a
+    # rich HTML body without explicit attachments (e.g. a payment receipt email
+    # with an inline brand logo), ignore inline logos below 50 KiB so the HTML
+    # body is rendered to PDF instead of saving the company logo as the receipt.
     has_explicit = any(not part.is_inline_cid for part in candidates)
     if has_explicit:
         return [part for part in candidates if not part.is_inline_cid]
+    inline_floor = (
+        _INLINE_HTML_LOGO_MAX_BYTES if has_rich_html_body else _INLINE_TRACKING_PIXEL_MAX_BYTES
+    )
     return [
-        part
-        for part in candidates
-        if not (part.is_inline_cid and len(part.payload) < _INLINE_TRACKING_PIXEL_MAX_BYTES)
+        part for part in candidates if not (part.is_inline_cid and len(part.payload) < inline_floor)
     ]
 
 
@@ -363,19 +560,34 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
         _, reply_to_addr = _extract_address(msg.get("Reply-To"))
         reply_to = reply_to_addr or None
 
+        raw_sha256 = hashlib.sha256(raw_mime).hexdigest()
         raw_msg_id = _clean_single_line(msg.get("Message-ID"), limit=255)
-        if raw_msg_id:
-            message_id = raw_msg_id
-        else:
-            digest = hashlib.sha256(raw_mime).hexdigest()
-            message_id = f"<sha256:{digest}@myntos.local>"
+        message_id = raw_msg_id or f"<sha256:{raw_sha256}@myntos.local>"
 
         subject = _clean_single_line(msg.get("Subject"), limit=500)
+        sent_at = _parse_sent_at(msg)
+        automated_bounce = _is_automated_bounce(msg, envelope_from=env_addr)
         parts = _bounded_parts(msg)
-        body_excerpt = _extract_body_excerpt(parts)
+        body_excerpt, body_text, body_html = _extract_body_parts(parts)
+        html_readable = (
+            email_pdf.extract_readable_body_text(body_html=body_html, body_text=None)
+            if body_html
+            else ""
+        )
+        has_rich_html = len(html_readable) >= _RICH_HTML_TEXT_MIN_CHARS
+        if len(html_readable) >= 20:
+            readable_body = html_readable
+        elif body_text:
+            readable_body = (
+                email_pdf.extract_readable_body_text(body_html=None, body_text=body_text)
+                or html_readable
+            )
+        else:
+            readable_body = html_readable
         from_domain = address_rules.email_domain(sender_email)
         spf, dkim, dmarc, dkim_aligned = _parse_auth_results(msg, from_domain=from_domain)
-        candidates = _collect_candidate_parts(parts)
+        candidates = _collect_candidate_parts(parts, has_rich_html_body=has_rich_html)
+        inline_images = _collect_inline_cid_images(parts) if body_html else ()
     except InvalidInboundEmailError:
         raise
     except RecursionError as error:
@@ -431,4 +643,11 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
         skipped_attachments=skipped,
         dkim_aligned=dkim_aligned,
         has_header_from=has_header_from,
+        body_text=body_text,
+        body_html=body_html,
+        sent_at=sent_at,
+        raw_sha256=raw_sha256,
+        is_automated_bounce=automated_bounce,
+        inline_images=inline_images,
+        readable_body=readable_body,
     )

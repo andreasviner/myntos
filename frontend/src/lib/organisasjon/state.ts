@@ -19,7 +19,7 @@ import { setClientErrorReportingEnabled } from '../clienterrors';
 import { el, setStatus } from '../dom';
 import type { KidSettingsController } from '../ocr_kid_settings';
 import type { OrgBankIntegrationController } from '../org_bank_integration';
-import { tabForOrgHash, type OrgTab } from '../orgsearch';
+import { tabForOrgHash, type OrgFocusTarget, type OrgTab } from '../orgsearch';
 import { callbackErrorMessage } from '../providers';
 import { canInCompany } from '../session';
 
@@ -191,7 +191,10 @@ export interface OrgActions {
     options?: { updateHash?: boolean; focusTab?: boolean },
   ) => void;
   scrollToOrgSubAnchor: (hash: string, options?: { instant?: boolean }) => void;
-  jumpToOrgAnchor: (hash: string) => void;
+  jumpToOrgAnchor: (
+    hash: string,
+    options?: { openDetailsId?: string; highlight?: boolean; focus?: OrgFocusTarget | null },
+  ) => void;
   loadOppsett: (company: Company, force?: boolean) => Promise<void>;
   renderSelskapFields: (company: Company) => void;
   showKontoer: (company: Company) => void;
@@ -221,6 +224,7 @@ export interface OrgActions {
   showEfaktura: (company: Company) => Promise<void>;
   showKi: (company: Company) => void;
   showDatadeling: (company: Company) => void;
+  loadCommerceConnectors: (company: Company, force?: boolean) => Promise<void>;
 }
 
 export interface OrgContext {

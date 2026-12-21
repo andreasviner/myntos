@@ -401,6 +401,7 @@ async def passkeys_login_begin(
     _check_passkey_login_rate_limit(request)
     rp_id = passkeys.resolve_rp_id(request.headers.get("Origin"))
     opts = await passkeys.begin_login(db, rp_id=rp_id, email=payload.email)
+    await db.commit()
     return PasskeyLoginBeginResponse(
         challenge=opts.challenge,
         rpId=opts.rp_id,
@@ -445,12 +446,14 @@ async def passkeys_login_finish(
         ip_address=request.client.host if request.client else None,
     )
     set_session_cookie(response, issued.token)
-    return PasskeyLoginResponse(
+    body = PasskeyLoginResponse(
         user_id=user.id,
         email=user.email,
         full_name=user.full_name,
         bearer_token=issued.token if payload.issue_bearer_token else None,
     )
+    await db.commit()
+    return body
 
 
 # --- Per-company mandatory 2FA policy -----------------------------------------

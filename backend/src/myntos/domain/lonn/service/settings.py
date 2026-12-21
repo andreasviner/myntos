@@ -5,6 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
@@ -94,7 +95,29 @@ async def upsert_settings(
             updated_at=now,
             updated_by_user_id=user_id,
         )
-        db.add(row)
+        try:
+            async with db.begin_nested():
+                db.add(row)
+                await db.flush()
+            return row
+        except IntegrityError:
+            row = await db.scalar(
+                select(PayrollSettings).where(PayrollSettings.company_id == company.id)
+            )
+            if row is None:
+                raise
+            row.underenhet_orgnr = clean_underenhet
+            row.aga_zone = zone
+            row.aga_beregningsregel = rule
+            row.default_feriepenger_rate = fp_rate
+            row.otp_rate = otp_rate.quantize(Decimal("0.0001"))
+            row.otp_provider_name = clean_otp_name
+            row.otp_provider_orgnr = clean_otp_orgnr
+            row.default_payday_day = default_payday_day
+            if show_manual_tax_withholding is not None:
+                row.show_manual_tax_withholding = show_manual_tax_withholding
+            row.updated_at = now
+            row.updated_by_user_id = user_id
     else:
         row.underenhet_orgnr = clean_underenhet
         row.aga_zone = zone

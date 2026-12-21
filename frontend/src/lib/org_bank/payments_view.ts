@@ -23,7 +23,7 @@ import {
   remainingQuoteSeconds,
 } from '../bank_payments';
 import { clearStatus, el, setStatus, show } from '../dom';
-import { isoDate, kroner } from '../format';
+import { formatExchangeRateValue, isoDate, kroner } from '../format';
 import { t } from '../i18n';
 import {
   errorMessage,
@@ -407,7 +407,7 @@ export function renderPayments(
       fxRow.className = 'org-bank-small org-bank-mono';
       const fxParts = [
         p.is_forward ? 'Termin (FWD)' : 'SPOT',
-        p.exchange_rate ? `Kurs: ${p.exchange_rate}` : null,
+        p.exchange_rate ? `Kurs: ${formatExchangeRateValue(p.exchange_rate)}` : null,
         p.cost_amount
           ? `Belastning: ${formatAmount(p.cost_amount, p.cost_currency || p.source_currency)}`
           : null,

@@ -88,6 +88,7 @@ async def create_employee_benefit(
     monthly_taxable_value: Decimal | None = None,
     car_list_price: Decimal | None = None,
     car_first_reg_year: int | None = None,
+    car_fuel_type: str | None = None,
     active: bool = True,
     end_date: date | None = None,
 ) -> EmployeeBenefit:
@@ -108,12 +109,14 @@ async def create_employee_benefit(
         raise InvalidPayrollDataError("listepris for firmabil må være større enn 0 kr")
     if car_first_reg_year is not None and not 1950 <= car_first_reg_year <= 2100:
         raise InvalidPayrollDataError("ugyldig førstegangsregistreringsår for firmabil")
+    clean_fuel = benefits.normalize_car_fuel_type(car_fuel_type) if kind == "firmabil" else None
 
     resolved_val = benefits.resolve_benefit_monthly_value(
         benefit_kind=kind,
         monthly_taxable_value=monthly_taxable_value,
         car_list_price=car_list_price,
         car_first_reg_year=car_first_reg_year,
+        car_fuel_type=clean_fuel,
         year=start_date.year,
     )
     now = utc_now()
@@ -125,6 +128,7 @@ async def create_employee_benefit(
         monthly_taxable_value=resolved_val,
         car_list_price=quantize_money(car_list_price) if car_list_price is not None else None,
         car_first_reg_year=car_first_reg_year,
+        car_fuel_type=clean_fuel,
         active=active,
         start_date=start_date,
         end_date=end_date,
@@ -161,6 +165,7 @@ def effective_benefit_monthly_value(
         stored_monthly_value=row.monthly_taxable_value,
         car_list_price=row.car_list_price,
         car_first_reg_year=row.car_first_reg_year,
+        car_fuel_type=row.car_fuel_type,
         start_year=row.start_date.year,
         year=target_year,
         reference_year=today.year,
@@ -176,6 +181,8 @@ async def update_employee_benefit(
     monthly_taxable_value: Decimal | None = None,
     car_list_price: Decimal | None = None,
     car_first_reg_year: int | None = None,
+    car_fuel_type: str | None = None,
+    update_car_fuel_type: bool = False,
     recalculate_value: bool = False,
     year: int | None = None,
     active: bool | None = None,
@@ -184,6 +191,22 @@ async def update_employee_benefit(
     clear_end_date: bool = False,
 ) -> EmployeeBenefit:
     row = await get_employee_benefit(db, company, benefit_id)
+    today = oslo_today()
+    prev_start_year = row.start_date.year
+    prev_target_year = year if year is not None else _display_year_for_benefit(row, today)
+    was_statutory_firmabil = (
+        row.benefit_kind == "firmabil"
+        and row.car_list_price is not None
+        and benefits.is_statutory_firmabil_value(
+            row.monthly_taxable_value,
+            car_list_price=row.car_list_price,
+            car_first_reg_year=row.car_first_reg_year,
+            car_fuel_type=row.car_fuel_type,
+            start_year=prev_start_year,
+            target_year=prev_target_year,
+            reference_year=today.year,
+        )
+    )
     if description is not None:
         cleaned = description.strip()[:255]
         if not cleaned:
@@ -197,22 +220,43 @@ async def update_employee_benefit(
         row.end_date = end_date
     if row.end_date is not None and row.end_date < row.start_date:
         raise InvalidPayrollDataError("sluttdato kan ikke være før startdato")
+
+    car_params_changed = False
+    next_target_year = year if year is not None else _display_year_for_benefit(row, today)
+    if next_target_year != prev_target_year:
+        car_params_changed = True
     if car_list_price is not None:
         if car_list_price <= ZERO:
             raise InvalidPayrollDataError("listepris for firmabil må være større enn 0 kr")
-        row.car_list_price = quantize_money(car_list_price)
+        new_price = quantize_money(car_list_price)
+        if new_price != row.car_list_price:
+            car_params_changed = True
+        row.car_list_price = new_price
     if car_first_reg_year is not None:
         if not 1950 <= car_first_reg_year <= 2100:
             raise InvalidPayrollDataError("ugyldig førstegangsregistreringsår for firmabil")
+        if car_first_reg_year != row.car_first_reg_year:
+            car_params_changed = True
         row.car_first_reg_year = car_first_reg_year
-    if recalculate_value or monthly_taxable_value is not None:
-        target_year = year if year is not None else _display_year_for_benefit(row, oslo_today())
+    if update_car_fuel_type or car_fuel_type is not None:
+        normalized_fuel = benefits.normalize_car_fuel_type(car_fuel_type)
+        clean_fuel = normalized_fuel if row.benefit_kind == "firmabil" else None
+        if clean_fuel != row.car_fuel_type:
+            car_params_changed = True
+        row.car_fuel_type = clean_fuel
+    auto_recalculate = (
+        car_params_changed and monthly_taxable_value is None and was_statutory_firmabil
+    )
+    if recalculate_value or auto_recalculate or monthly_taxable_value is not None:
         row.monthly_taxable_value = benefits.resolve_benefit_monthly_value(
             benefit_kind=row.benefit_kind,
-            monthly_taxable_value=None if recalculate_value else monthly_taxable_value,
+            monthly_taxable_value=(
+                None if (recalculate_value or auto_recalculate) else monthly_taxable_value
+            ),
             car_list_price=row.car_list_price,
             car_first_reg_year=row.car_first_reg_year,
-            year=target_year,
+            car_fuel_type=row.car_fuel_type,
+            year=next_target_year,
         )
     if active is not None:
         row.active = active

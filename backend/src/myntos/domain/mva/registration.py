@@ -63,21 +63,10 @@ STANDARD_VAT_THRESHOLD = Decimal("50000.00")
 CHARITABLE_VAT_THRESHOLD = Decimal("140000.00")
 #: Ratio at which «nærmer seg» warnings and approaching push alerts activate (80 %).
 APPROACHING_RATIO = Decimal("0.80")
-#: Days after vat_registered_from during which open transition items keep the home card visible.
-POST_REGISTRATION_HOME_WINDOW_DAYS = 180
 
 SKATTEETATEN_MVA_REGISTER_URL = (
     "https://www.skatteetaten.no/bedrift-og-organisasjon/avgifter/mva/"
     "registrere-endre-slette/registrere/"
-)
-
-SUGGESTED_ETTERFAKTURA_NOTE_NB = (
-    "Merverdiavgift vil bli etterfakturert når registrering i Merverdiavgiftsregisteret "
-    "er godkjent."
-)
-SUGGESTED_ETTERFAKTURA_NOTE_EN = (
-    "Value added tax (VAT) will be invoiced separately once VAT registration in "
-    "Merverdiavgiftsregisteret is approved."
 )
 
 
@@ -130,6 +119,60 @@ def _format_kr(amount: Decimal, *, en: bool = False) -> str:
     if en:
         return f"{whole:,} NOK"
     return f"{whole:,}".replace(",", " ") + " kr"
+
+
+def _is_threshold_taxable_line(account_number: str, tax_code: str | None) -> bool:
+    """Whether a revenue line counts toward the statutory 50 000 / 140 000 kr threshold.
+
+    Under merverdiavgiftsloven § 2-1 første ledd, taxable turnover (3000-3099) and
+    zero-rated turnover within the VAT Act (3100-3199, including exports and
+    ordinary pre-registration sales) count toward the threshold. Sales outside the
+    VAT Act (kap. 3 unntatt, booked to 3200-3299 or coded with SAF-T code 6) and
+    other non-turnover income (3300-3999) do not count.
+    """
+    return ("3000" <= str(account_number) < "3200") and (tax_code != "6")
+
+
+def _document_taxable_net_and_nok(doc: SalesDocument) -> tuple[Decimal, Decimal]:
+    """Return ``(taxable_net, taxable_nok)`` for the threshold-eligible lines of ``doc``.
+
+    Excludes exempt (unntatt, 3200-3299 / tax code 6) and non-turnover (3300-3999)
+    lines so draft projections, crossing warnings, and etterfakturering estimates
+    agree with the ledger-based threshold calculation on mixed-activity invoices.
+    """
+    computed = totals(doc)
+    if computed.line_total <= ZERO or computed.tax_exclusive <= ZERO:
+        return ZERO, ZERO
+    eligible_line_sum = sum(
+        (
+            line.net_amount
+            for line in doc.lines
+            if _is_threshold_taxable_line(line.income_account_number, line.tax_code)
+        ),
+        start=ZERO,
+    )
+    if eligible_line_sum <= ZERO:
+        return ZERO, ZERO
+    if eligible_line_sum >= computed.line_total:
+        taxable_net = computed.tax_exclusive
+    else:
+        taxable_net = min(
+            computed.tax_exclusive,
+            (computed.tax_exclusive * eligible_line_sum / computed.line_total).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            ),
+        )
+    if doc.currency_code == "NOK":
+        return taxable_net, taxable_net
+    restated = nok_restatement(doc, computed)
+    if restated is None:
+        return taxable_net, taxable_net
+    if taxable_net == computed.tax_exclusive:
+        return taxable_net, restated.tax_exclusive_nok
+    taxable_nok = (restated.tax_exclusive_nok * taxable_net / computed.tax_exclusive).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    return taxable_net, taxable_nok
 
 
 @dataclass(frozen=True)
@@ -291,9 +334,7 @@ async def compute_threshold_snapshot(
         net = Decimal(credit_val or ZERO) - Decimal(debit_val or ZERO)
         if net == ZERO:
             continue
-        is_taxable_sales_account = "3000" <= str(acc_num) < "3200"
-        is_explicit_exempt_code = tax_code_str == "6"
-        if is_taxable_sales_account and not is_explicit_exempt_code:
+        if _is_threshold_taxable_line(acc_num, tax_code_str):
             tx_id = int(tx_pk)
             if tx_id in taxable_by_tx:
                 prev_date, prev_amt = taxable_by_tx[tx_id]
@@ -349,17 +390,12 @@ async def compute_threshold_snapshot(
                 .options(selectinload(SalesDocument.lines))
             )
         )
-        draft_count = len(drafts)
         for doc in drafts:
-            computed = totals(doc)
-            if doc.currency_code == "NOK":
-                draft_total += computed.tax_exclusive
-            else:
-                restated = nok_restatement(doc, computed)
-                if restated is not None:
-                    draft_total += restated.tax_exclusive_nok
-                else:
-                    draft_total += computed.tax_exclusive
+            _, taxable_nok = _document_taxable_net_and_nok(doc)
+            if taxable_nok <= ZERO:
+                continue
+            draft_count += 1
+            draft_total += taxable_nok
 
     projected = turnover + draft_total
     draft_would_cross = (
@@ -415,14 +451,9 @@ async def draft_threshold_warning(
         or bool(getattr(company, "vat_registration_goal_hidden", False))
     ):
         return None
-    computed = totals(document)
-    if computed.tax_exclusive <= ZERO:
+    _, draft_nok = _document_taxable_net_and_nok(document)
+    if draft_nok <= ZERO:
         return None
-    if document.currency_code == "NOK":
-        draft_nok = computed.tax_exclusive
-    else:
-        restated = nok_restatement(document, computed)
-        draft_nok = restated.tax_exclusive_nok if restated is not None else computed.tax_exclusive
 
     snap = await compute_threshold_snapshot(db, company=company, as_of=as_of, include_drafts=False)
     projected = snap.rolling_12m_turnover + draft_nok
@@ -555,6 +586,9 @@ async def _list_etterfakturering_state(
             doc_totals = totals(doc)
             if doc_totals.tax_total > ZERO or doc_totals.tax_exclusive <= ZERO:
                 continue
+            taxable_net, _ = _document_taxable_net_and_nok(doc)
+            if taxable_net <= ZERO:
+                continue
             settlement = await faktura_payments.settlement_of(db, company=company, document=doc)
             if settlement is not None and (
                 settlement.written_off > ZERO or settlement.reminder_charges > ZERO
@@ -562,7 +596,7 @@ async def _list_etterfakturering_state(
                 continue
             assert doc.issue_date is not None  # noqa: S101
             assert doc.document_number is not None  # noqa: S101
-            est_vat = (doc_totals.tax_exclusive * Decimal("0.25")).quantize(
+            est_vat = (taxable_net * Decimal("0.25")).quantize(
                 Decimal("0.01"), rounding=ROUND_HALF_UP
             )
             candidates.append(
@@ -810,23 +844,12 @@ async def get_registration_overview(
         retroactive=retro,
     )
 
-    # Show the Goal card on the homescreen when:
-    # - not dismissed AND not yet VAT-registered, OR
-    # - recently registered (within 180 days) with actionable post-registration items open.
-    show_on_home = False
-    if not snapshot.goal_hidden:
-        if not snapshot.vat_registered:
-            show_on_home = True
-        else:
-            reg_from = effective_registered_from(company, register_unit)
-            recent_registration = (
-                reg_from is not None
-                and (snapshot.as_of - reg_from).days <= POST_REGISTRATION_HOME_WINDOW_DAYS
-            )
-            has_open_transition = bool(candidates) or (
-                retro.total_claimed_vat == ZERO and bool(retro.candidates)
-            )
-            show_on_home = recent_registration and has_open_transition
+    # Show the «Mål: Bli mva-registrert» card on the homescreen only while the
+    # company is not yet VAT-registered and has not dismissed the goal. Once a
+    # company is already VAT-registered, etterfakturering and § 8-6
+    # tilbakegående avgiftsoppgjør remain available on /mva-registrering/
+    # without showing a "become VAT-registered" goal on the overview.
+    show_on_home = (not snapshot.goal_hidden) and (not snapshot.vat_registered)
 
     suggested_from = snapshot.vat_registered_from or snapshot.crossed_on or snapshot.as_of
 

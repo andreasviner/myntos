@@ -7,6 +7,7 @@ Run locally with:
 
 import asyncio
 import logging
+import os
 import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from myntos import __version__, ext
@@ -25,6 +27,7 @@ from myntos.api.errors import (
     UnhandledErrorMiddleware,
     approval_held_handler,
     domain_error_handler,
+    handled_error_bases,
     http_error_handler,
     idempotency_replayed_handler,
     register_plugin_errors,
@@ -38,46 +41,34 @@ from myntos.api.v1.router import API_V1_ROUTERS
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.auth import idempotency
 from myntos.auth.approvals import ApprovalHeld
-from myntos.auth.idempotency import IdempotencyReplayedError, idempotency_middleware
-from myntos.auth.oauth_mcp import OAuthMcpError
+from myntos.auth.idempotency import IdempotencyMiddleware, IdempotencyReplayedError
 from myntos.auth.oidc.providers import warm_configured_providers
-from myntos.auth.operator import OperatorError
-from myntos.auth.passkeys import PasskeyError
 from myntos.auth.signing_keys import warn_expiring_digdir_keys
+from myntos.core.client_context import RequestClientMiddleware
 from myntos.core.config import get_settings
-from myntos.core.i18n import request_language_middleware
+from myntos.core.doc_mail import log_eea_doc_mail_startup_status
+from myntos.core.i18n import RequestLanguageMiddleware
+from myntos.core.i18n_audit import EnglishResponseAuditMiddleware
 from myntos.core.security import (
     BodySizeLimitMiddleware,
     PortalScopedCorsMiddleware,
+    SecurityHeadersMiddleware,
     redact_sensitive_access_logs,
-    security_headers_middleware,
 )
-from myntos.db.session import dispose_engine, get_engine
+from myntos.db.session import dispose_engine, get_engine, is_pooled_database_url
 from myntos.db.verify_schema import verify_async_connection
-from myntos.domain.byraa.errors import ByraaError
-from myntos.domain.faktura.errors import FakturaError
+from myntos.domain.faktura import recurring as recurring_service
+from myntos.domain.feedback import attachments as feedback_attachments
 from myntos.domain.feedback import service as feedback_service
-from myntos.domain.feedback.errors import FeedbackError
 from myntos.domain.identity import closure, pruning
-from myntos.domain.identity.errors import IdentityError
-from myntos.domain.ledger.errors import LedgerError
-from myntos.domain.leverandor.errors import LeverandorError
+from myntos.domain.koblinger import sync as koblinger_sync
 from myntos.domain.mottak import parser as mottak_parser
-from myntos.domain.mottak.errors import MottakError
+from myntos.domain.mottak import spam as mottak_spam
 from myntos.domain.notifications import service as notifications_service
-from myntos.domain.notifications.errors import NotificationError
-from myntos.domain.peppol.errors import PeppolError
-from myntos.domain.produkter.errors import ProduktError
 from myntos.domain.server_errors import recorder
 from myntos.domain.server_errors import service as server_error_service
-from myntos.domain.server_errors.errors import ServerErrorLogError
 from myntos.domain.status import service as status_service
-from myntos.domain.status.errors import StatusError
-from myntos.domain.tilbud.errors import TilbudError
-from myntos.domain.timer.errors import TimerError
-from myntos.domain.webhooks.errors import WebhookError
 from myntos.integrations import peppol_sync, ztl_sync
-from myntos.integrations.brreg import BrregError
 from myntos.saft import intake, jobs, reader
 from myntos.storage import close_cached_stores
 from myntos.storage.base import DocumentStorage
@@ -87,6 +78,77 @@ logger = logging.getLogger(__name__)
 
 _PURGE_FIRST_DELAY = 5 * 60
 _PURGE_INTERVAL = 24 * 60 * 60
+# Fixed 64-bit PostgreSQL session advisory lock key so multiple uvicorn workers
+# sharing one direct Postgres database elect a single leader for background sweeps.
+_BACKGROUND_LEADER_LOCK_KEY = 7391826401532941
+_FALSE_ENV_VALUES = frozenset({"0", "false", "no", "off", "never"})
+_TRUE_ENV_VALUES = frozenset({"1", "true", "yes", "on", "always"})
+
+
+def _background_tasks_mode() -> str:
+    """Resolve ``MYNTOS_BACKGROUND_TASKS`` into ``'auto'``, ``'always'``, or ``'never'``."""
+    raw = os.environ.get("MYNTOS_BACKGROUND_TASKS", "auto").strip().lower()
+    if raw in _FALSE_ENV_VALUES:
+        return "never"
+    if raw in _TRUE_ENV_VALUES:
+        return "always"
+    return "auto"
+
+
+async def _acquire_background_leader_lock(
+    *, use_real_engine: bool
+) -> tuple[bool, AsyncConnection | None]:
+    """Decide whether this process owns singleton background sweeps.
+
+    Per-process tasks (``recording`` and ``oidc_warming``) always run in every
+    worker. Cluster-wide sweeps (Peppol, ZTL, recurring invoices, notifications,
+    daily purge, status snapshots, and plugin billing/analysis loops) run only
+    when enabled:
+
+    - ``MYNTOS_BACKGROUND_TASKS=never`` (or ``false``/``0``): web-only worker,
+      intended for multi-worker deployments paired with one dedicated worker.
+    - ``MYNTOS_BACKGROUND_TASKS=always``: run sweeps unconditionally.
+    - ``MYNTOS_BACKGROUND_TASKS=auto`` (default): on direct PostgreSQL, take a
+      session-level ``pg_try_advisory_lock`` so extra uvicorn workers on the
+      same database stay web-only without duplicating sweeps. On SQLite or
+      transaction-pooled URLs (``-pooler``), run sweeps unless explicitly
+      disabled via ``MYNTOS_BACKGROUND_TASKS=false``.
+    """
+    mode = _background_tasks_mode()
+    if mode == "never":
+        logger.info("Background singleton sweeps disabled via MYNTOS_BACKGROUND_TASKS")
+        return False, None
+    if mode == "always" or not use_real_engine:
+        return True, None
+
+    url = get_settings().database_url
+    if url.startswith("sqlite") or is_pooled_database_url(url):
+        return True, None
+
+    try:
+        conn = await get_engine().connect()
+        acquired = bool(
+            await conn.scalar(
+                text("SELECT pg_try_advisory_lock(:lock_key)"),
+                {"lock_key": _BACKGROUND_LEADER_LOCK_KEY},
+            )
+        )
+    except Exception:  # never block startup if advisory lock lookup fails transiently
+        logger.warning(
+            "Could not acquire PostgreSQL background leader lock; starting sweeps anyway",
+            exc_info=True,
+        )
+        return True, None
+
+    if not acquired:
+        await conn.close()
+        logger.info(
+            "Background singleton sweep lock held by another worker; "
+            "running web-only in this worker"
+        )
+        return False, None
+    return True, conn
+
 
 _MIB = 1024 * 1024
 # The import of the previous program's books, which takes Fiken's complete
@@ -105,11 +167,20 @@ _SAFT_UPLOAD_PATHS = re.compile(
 # Inbound email webhook receives raw RFC 5322 MIME (not multipart/form-data)
 # up to Cloudflare Email Routing's 25 MiB ceiling plus framing.
 _INBOUND_EMAIL_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/inbound-email$")
+# Remote MCP JSON-RPC carries base64-encoded documents up to 25 MiB (~33.3 MiB
+# base64 + JSON envelope) for ``upload_to_mottak``; mcp_routes.py enforces the
+# strict 2 MiB cap for every other MCP request after auth.
+_MCP_PATH = re.compile(r"^/api/v1/mcp$")
+_MCP_UPLOAD_MAX_BODY_BYTES = 35 * _MIB
 # Only company-scoped routes accept 64 MiB multipart file uploads; public/auth/
 # webhook routes never get elevated by sending Content-Type: multipart/*.
+# Optional feedback screenshots use a dedicated 5 MiB multipart ceiling gated by
+# the one-time feedback reference.
+_FEEDBACK_SCREENSHOT_PATH = re.compile(r"^/api/v1/tilbakemeldinger/[^/]+/skjermbilde$")
 _COMPANY_UPLOAD_PATHS = re.compile(r"^/api/v1/companies/\d+/")
 _ADEMICO_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/ademico$")
 _ZTL_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/ztl$")
+_CONNECTOR_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/koblinger/[^/]+$")
 
 # Where production answers, named in the published document so that a client
 # generated from it, or an agent reading it cold, calls the right host.
@@ -161,9 +232,6 @@ def _openapi_description(brand: ext.BrandConfig) -> str:
     """Render the OpenAPI description for the active deployment brand."""
     website = brand.website_url.rstrip("/")
     return _DESCRIPTION_TEMPLATE.format(brand_name=brand.name, website=website)
-
-
-_DESCRIPTION = _openapi_description(ext.BrandConfig())
 
 
 def _supervise_task(task: asyncio.Task[object], *, name: str, is_recorder: bool = False) -> None:
@@ -238,45 +306,58 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("Could not reach the database at startup", exc_info=True)
     storage = app.dependency_overrides.get(get_document_storage, get_document_storage)
     working = app.dependency_overrides.get(get_working_files, get_working_files)
-    saft_resuming = jobs.resume_in_background(sessions, storage, working)
+    saft_resuming: asyncio.Task[object] | None = None
+    run_singleton_sweeps, leader_lock_conn = await _acquire_background_leader_lock(
+        use_real_engine=sessions is get_import_sessions
+    )
     # The error log's counts are written every few seconds and once more on
     # the way out, so a restart loses none of what was counted
     # (docs/operator.md). The mailer through the dependencies too, so a test's
     # outbox gets the operator's notice and no real mail leaves a test run.
     mailer = app.dependency_overrides.get(get_mailer, get_mailer)()
-    plugin_ctx = ext.PluginLifespanContext(
-        app=app,
-        loop=loop,
-        sessions=sessions,
-        storage=storage,
-        working=working,
-        mailer=mailer,
-    )
-    purging = loop.create_task(_purge_daily(sessions, storage, working, plugin_ctx))
     recording = loop.create_task(recorder.store_regularly(sessions(), mailer))
-    # Ademico pushes deliveries and received EHF to the webhook as they
-    # happen; this sweep, every 15 minutes, finds whatever no push brought.
-    peppol_sweeping = loop.create_task(peppol_sync.sweep_regularly(sessions()))
-    # ZTL pushes lifecycle events to /api/v1/webhooks/ztl; this hourly sweep
-    # reconciles missed updates, consent expiries, and unattended AIS syncs.
-    ztl_sweeping = loop.create_task(ztl_sync.sweep_regularly(sessions(), storage))
-    notification_sweeping = loop.create_task(notifications_service.sweep_regularly(sessions))
-    status_recording = loop.create_task(status_service.record_regularly(sessions()))
-
     supervised_list: list[tuple[str, asyncio.Task[object], bool]] = [
-        ("saft_resuming", saft_resuming, False),
-        ("purging", purging, False),
         ("recording", recording, True),
-        ("peppol_sweeping", peppol_sweeping, False),
-        ("ztl_sweeping", ztl_sweeping, False),
-        ("notification_sweeping", notification_sweeping, False),
-        ("status_recording", status_recording, False),
     ]
+    if run_singleton_sweeps:
+        saft_resuming = jobs.resume_in_background(sessions, storage, working)
+        plugin_ctx = ext.PluginLifespanContext(
+            app=app,
+            loop=loop,
+            sessions=sessions,
+            storage=storage,
+            working=working,
+            mailer=mailer,
+        )
+        purging = loop.create_task(_purge_daily(sessions, storage, working, plugin_ctx))
+        # Ademico pushes deliveries and received EHF to the webhook as they
+        # happen; this sweep, every 15 minutes, finds whatever no push brought.
+        peppol_sweeping = loop.create_task(peppol_sync.sweep_regularly(sessions()))
+        # ZTL pushes lifecycle events to /api/v1/webhooks/ztl; this hourly sweep
+        # reconciles missed updates, consent expiries, and unattended AIS syncs.
+        ztl_sweeping = loop.create_task(ztl_sync.sweep_regularly(sessions(), storage))
+        connector_sweeping = loop.create_task(koblinger_sync.sweep_regularly(sessions))
+        recurring_sweeping = loop.create_task(recurring_service.sweep_regularly(sessions, storage))
+        notification_sweeping = loop.create_task(notifications_service.sweep_regularly(sessions))
+        status_recording = loop.create_task(status_service.record_regularly(sessions()))
+
+        supervised_list.extend(
+            [
+                ("saft_resuming", saft_resuming, False),
+                ("purging", purging, False),
+                ("peppol_sweeping", peppol_sweeping, False),
+                ("ztl_sweeping", ztl_sweeping, False),
+                ("connector_sweeping", connector_sweeping, False),
+                ("recurring_sweeping", recurring_sweeping, False),
+                ("notification_sweeping", notification_sweeping, False),
+                ("status_recording", status_recording, False),
+            ]
+        )
+        for plugin in ext.loaded_plugins():
+            supervised_list.extend(plugin.start_lifespan_tasks(plugin_ctx))
     if sessions is get_import_sessions:
         oidc_warming = loop.create_task(warm_configured_providers())
         supervised_list.append(("oidc_warming", oidc_warming, False))
-    for plugin in ext.loaded_plugins():
-        supervised_list.extend(plugin.start_lifespan_tasks(plugin_ctx))
     supervised = tuple(supervised_list)
     for task_name, task, is_recorder in supervised:
         _supervise_task(task, name=task_name, is_recorder=is_recorder)
@@ -287,7 +368,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Let the one-shot startup resume query finish cleanly before cancelling
         # when shutdown follows right after startup (such as short tests), so
         # an in-flight aiosqlite worker thread does not race event-loop teardown.
-        if not saft_resuming.done():
+        if saft_resuming is not None and not saft_resuming.done():
             await asyncio.wait({saft_resuming}, timeout=0.2)
         background_tasks = tuple(task for _, task, _ in supervised)
         for task in background_tasks:
@@ -295,6 +376,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Let every cancelled task finish its unwind before the event loop closes,
         # otherwise startup tasks mid-query can outlive TestClient teardown.
         await asyncio.gather(*background_tasks, return_exceptions=True)
+        if leader_lock_conn is not None:
+            try:
+                await leader_lock_conn.execute(
+                    text("SELECT pg_advisory_unlock(:lock_key)"),
+                    {"lock_key": _BACKGROUND_LEADER_LOCK_KEY},
+                )
+            except Exception:
+                logger.warning("Could not unlock PostgreSQL background leader lock", exc_info=True)
+            finally:
+                try:
+                    await leader_lock_conn.close()
+                except Exception:
+                    logger.warning("Could not close leader lock connection", exc_info=True)
         try:
             await recorder.store_pending(sessions(), mailer)
         except Exception as error:
@@ -360,7 +454,9 @@ async def _purge_daily(
         try:
             async with sessions()() as db:
                 days = get_settings().feedback_retention_days
-                if purged := await feedback_service.purge_closed(db, retention_days=days):
+                if purged := await feedback_service.purge_closed(
+                    db, retention_days=days, storage=storage
+                ):
                     logger.info("Deleted %d closed feedback items past their retention", purged)
                 await db.commit()
         except Exception:  # as above: tomorrow again, and the loop goes on
@@ -397,6 +493,25 @@ async def _purge_daily(
                 await db.commit()
         except Exception:  # as above
             logger.exception("Could not purge old status check snapshots")
+        try:
+            async with sessions()() as db:
+                days = get_settings().inbound_email_spam_retention_days
+                if await mottak_spam.due_for_spam_purge(db, retention_days=days):
+                    if purged_spam := await mottak_spam.purge_expired_spam(
+                        db, storage(), retention_days=days
+                    ):
+                        logger.info(
+                            "Deleted %d expired Mottatt spam emails past %d-day retention",
+                            purged_spam,
+                            days,
+                        )
+                    await db.commit()
+        except Exception:  # as above
+            logger.exception("Could not purge expired Mottatt spam emails")
+        try:
+            warn_expiring_digdir_keys(get_settings())
+        except Exception:  # never interrupt daily maintenance over key-age logging
+            logger.exception("Could not check Digdir signing key expiry")
         if plugin_ctx is not None:
             for plugin in ext.loaded_plugins():
                 try:
@@ -463,6 +578,7 @@ def create_app() -> FastAPI:
     # Digdir registered keys expire after at most one year; warn on startup when
     # a configured Maskinporten or ID-porten key file is within 30 days of that.
     warn_expiring_digdir_keys(settings)
+    log_eea_doc_mail_startup_status()
 
     brand = ext.brand()
     app = FastAPI(
@@ -498,13 +614,20 @@ def create_app() -> FastAPI:
     # while pure ASGI catches post-header DbSession commit, BackgroundTasks,
     # and StreamingResponse crashes too. OuterErrorLoggingMiddleware wraps
     # everything outside it so crashes in outer middlewares still reach /drift/.
+    # Zero-PII audit of allowlisted system-message keys on English JSON responses
+    # (runs innermost inside UnhandledErrorMiddleware + RequestLanguageMiddleware so
+    # leaks inherit the route template and land in server_error -> /drift/).
+    app.add_middleware(EnglishResponseAuditMiddleware)
     app.add_middleware(UnhandledErrorMiddleware)
     # Resolve request language from X-Myntos-Language / Accept-Language so
     # error handlers, emails, AI prompts, and PDFs respect English clients.
-    app.middleware("http")(request_language_middleware)
+    app.add_middleware(RequestLanguageMiddleware)
+    # Bind coarse zero-PII client source ("web" vs "app") so AI chat prompts
+    # and anonymous operator logs know when a request came from the mobile app.
+    app.add_middleware(RequestClientMiddleware)
     # Persists 2xx outcomes for claimed ``Idempotency-Key`` writes after the
     # route's DB session commits, and clears the claim on 4xx/5xx failures.
-    app.middleware("http")(idempotency_middleware)
+    app.add_middleware(IdempotencyMiddleware)
     # Outside the error middleware, so nothing it catches can stand in for the
     # 413, and inside CORS, so a browser is shown the 413 rather than a CORS
     # failure. The numbers are in BodySizeLimitMiddleware's docstring.
@@ -515,12 +638,17 @@ def create_app() -> FastAPI:
         large_uploads=(
             (_IMPORT_UPLOAD_PATH, intake.MAX_UPLOAD_BYTES),
             (_SAFT_UPLOAD_PATHS, reader.MAX_UPLOAD_BYTES),
+            (_FEEDBACK_SCREENSHOT_PATH, feedback_attachments.MAX_SCREENSHOT_BYTES),
         ),
-        large_bodies=((_INBOUND_EMAIL_WEBHOOK_PATH, mottak_parser.MAX_RAW_EMAIL_BYTES),),
+        large_bodies=(
+            (_INBOUND_EMAIL_WEBHOOK_PATH, mottak_parser.MAX_RAW_EMAIL_BYTES),
+            (_MCP_PATH, _MCP_UPLOAD_MAX_BODY_BYTES),
+        ),
         upload_paths=(_COMPANY_UPLOAD_PATHS,),
         small_bodies=(
             (_ADEMICO_WEBHOOK_PATH, 256 * 1024),
             (_ZTL_WEBHOOK_PATH, 256 * 1024),
+            (_CONNECTOR_WEBHOOK_PATH, 512 * 1024),
             *(rule for plugin in plugins for rule in plugin.small_body_rules()),
         ),
     )
@@ -542,39 +670,17 @@ def create_app() -> FastAPI:
         ],
     )
     app.add_middleware(PortalScopedCorsMiddleware)
-    app.middleware("http")(security_headers_middleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(OuterErrorLoggingMiddleware)
 
-    # One handler for every error hierarchy we render; the status code for each
-    # error lives in myntos.api.errors, not in the endpoints. A hierarchy that is
-    # in that table but *not* registered here does not become a 400: it escapes
-    # the handler entirely and surfaces as a 500, so the two lists have to be
-    # kept in step. (Bilag errors need no line of their own; they subclass
-    # LedgerError.)
-    app.add_exception_handler(IdentityError, domain_error_handler)
-    app.add_exception_handler(LedgerError, domain_error_handler)
-    app.add_exception_handler(FakturaError, domain_error_handler)
-    app.add_exception_handler(ProduktError, domain_error_handler)
-    app.add_exception_handler(TilbudError, domain_error_handler)
-    app.add_exception_handler(LeverandorError, domain_error_handler)
-    app.add_exception_handler(PeppolError, domain_error_handler)
-    app.add_exception_handler(MottakError, domain_error_handler)
-    app.add_exception_handler(BrregError, domain_error_handler)
-    app.add_exception_handler(FeedbackError, domain_error_handler)
-    app.add_exception_handler(OperatorError, domain_error_handler)
-    app.add_exception_handler(ServerErrorLogError, domain_error_handler)
-    app.add_exception_handler(StatusError, domain_error_handler)
-    app.add_exception_handler(TimerError, domain_error_handler)
-    app.add_exception_handler(WebhookError, domain_error_handler)
-    app.add_exception_handler(NotificationError, domain_error_handler)
-    app.add_exception_handler(ByraaError, domain_error_handler)
-    app.add_exception_handler(PasskeyError, domain_error_handler)
-    app.add_exception_handler(OAuthMcpError, domain_error_handler)
+    # One handler for every registered core and plugin error hierarchy; the
+    # authoritative registry lives in myntos.api.errors so a newly added
+    # hierarchy cannot drift between status lookup and FastAPI dispatch.
     for plugin in plugins:
         plugin_bases, plugin_statuses = plugin.register_errors()
         register_plugin_errors(plugin_bases, plugin_statuses)
-        for base in plugin_bases:
-            app.add_exception_handler(base, domain_error_handler)
+    for base in handled_error_bases():
+        app.add_exception_handler(base, domain_error_handler)
     # Not an error: a key's request stored to wait for its person (rule 13).
     app.add_exception_handler(ApprovalHeld, approval_held_handler)
     # Not an error: an idempotent retry replaying its saved 2xx response.

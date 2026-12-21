@@ -24,9 +24,15 @@ import {
   renderDimensionPickers,
   type BankPageContext,
 } from './state';
+import {
+  isSubledgerSettlementType,
+  populateSubledgerPartySelect,
+  subledgerTargetForType,
+} from './subledger_settlement';
 
 export interface RulesController {
   refreshRules(): Promise<void>;
+  updateRulesSummary(): void;
 }
 
 export function createRulesController(ctx: BankPageContext): RulesController {
@@ -37,7 +43,24 @@ export function createRulesController(ctx: BankPageContext): RulesController {
   const rulePartyEl = el<HTMLSelectElement>('#rule-party');
   const ruleDimsEl = el<HTMLDivElement>('#rule-dimensions');
 
-  function syncRuleTypeAndTax(keepType?: string, keepTax?: string): void {
+  function syncRulePartyForType(typeCode: string, keepParty?: string): void {
+    const prev = keepParty ?? rulePartyEl.value;
+    const target = subledgerTargetForType(typeCode);
+    if (target !== null) {
+      const balances =
+        target.partyType === 'kunde' ? ctx.customerOpenBalances : ctx.supplierOpenBalances;
+      populateSubledgerPartySelect(rulePartyEl, ctx.parties, target.partyType, balances);
+    } else {
+      populatePartySelect(ctx, rulePartyEl, t('Ingen fast motpart', 'No fixed counterparty'));
+    }
+    if (prev && Array.from(rulePartyEl.options).some((opt) => opt.value === prev)) {
+      rulePartyEl.value = prev;
+    } else {
+      rulePartyEl.value = '';
+    }
+  }
+
+  function syncRuleTypeAndTax(keepType?: string, keepTax?: string, keepParty?: string): void {
     const dir = ruleDirectionEl.value as BankRuleDirection;
     const currentType = keepType ?? ruleTypeEl.value;
     populateGroupedTypeSelect(ctx, ruleTypeEl, dir);
@@ -45,19 +68,29 @@ export function createRulesController(ctx: BankPageContext): RulesController {
       ruleTypeEl.value = currentType;
     }
     const entry = findEntryType(ctx, ruleTypeEl.value);
-    narrowTaxSelect(ruleTaxEl, entry?.books_as ?? null);
-    if (keepTax !== undefined) {
+    const noVatOnly = isSubledgerSettlementType(ruleTypeEl.value);
+    narrowTaxSelect(ruleTaxEl, entry?.books_as ?? null, noVatOnly);
+    if (noVatOnly) {
+      ruleTaxEl.value = keepTax === '0' ? '0' : '';
+    } else if (keepTax !== undefined) {
       ruleTaxEl.value = keepTax;
     }
+    syncRulePartyForType(ruleTypeEl.value, keepParty);
   }
 
   ruleDirectionEl.addEventListener('change', () => syncRuleTypeAndTax());
   ruleTypeEl.addEventListener('change', () => {
     const entry = findEntryType(ctx, ruleTypeEl.value);
-    narrowTaxSelect(ruleTaxEl, entry?.books_as ?? null);
+    const noVatOnly = isSubledgerSettlementType(ruleTypeEl.value);
+    narrowTaxSelect(ruleTaxEl, entry?.books_as ?? null, noVatOnly);
+    if (noVatOnly && ruleTaxEl.value !== '' && ruleTaxEl.value !== '0') {
+      ruleTaxEl.value = '';
+    }
+    syncRulePartyForType(ruleTypeEl.value);
   });
 
   function openRuleForm(rule: BankRule | null): void {
+    ctx.rulesDetails.open = true;
     ctx.editingRuleId = rule?.id ?? null;
     setStatus(ctx.ruleFormStatus, '');
     el('#rule-form-title').textContent =
@@ -77,8 +110,9 @@ export function createRulesController(ctx: BankPageContext): RulesController {
       ruleTaxEl,
       t('Standard for kategorien', 'Default for category'),
     );
-    populatePartySelect(ctx, rulePartyEl, t('Ingen fast motpart', 'No fixed counterparty'));
-    syncRuleTypeAndTax(rule?.type_code, rule?.tax_code ?? '');
+    const initialParty =
+      rule?.party_id !== null && rule?.party_id !== undefined ? String(rule.party_id) : '';
+    syncRuleTypeAndTax(rule?.type_code, rule?.tax_code ?? '', initialParty);
     el<HTMLInputElement>('#rule-match-text').value = rule?.match_text ?? '';
     el<HTMLInputElement>('#rule-match-counterparty').value = rule?.match_counterparty ?? '';
     el<HTMLInputElement>('#rule-min-amount').value =
@@ -89,8 +123,6 @@ export function createRulesController(ctx: BankPageContext): RulesController {
       rule?.max_amount !== null && rule?.max_amount !== undefined
         ? rule.max_amount.replace('.', ',')
         : '';
-    rulePartyEl.value =
-      rule?.party_id !== null && rule?.party_id !== undefined ? String(rule.party_id) : '';
     el<HTMLInputElement>('#rule-desc-template').value = rule?.description_template ?? '';
     el<HTMLInputElement>('#rule-active').checked = rule?.active ?? true;
     renderDimensionPickers(ctx, ruleDimsEl, rule?.dimension_value_ids ?? []);
@@ -370,9 +402,35 @@ export function createRulesController(ctx: BankPageContext): RulesController {
     return item;
   }
 
+  function updateRulesSummary(): void {
+    const total = ctx.rulesCount;
+    const active = ctx.activeRulesCount;
+    if (total === 0) {
+      ctx.rulesCountPill.textContent = t('0 regler', '0 rules');
+      delete ctx.rulesCountPill.dataset.tone;
+    } else if (active === total) {
+      ctx.rulesCountPill.textContent =
+        active === 1
+          ? t('1 aktiv regel', '1 active rule')
+          : t(`${active} aktive regler`, `${active} active rules`);
+      ctx.rulesCountPill.dataset.tone = 'active';
+    } else {
+      ctx.rulesCountPill.textContent = t(
+        `${active} av ${total} aktive`,
+        `${active} of ${total} active`,
+      );
+      if (active > 0) ctx.rulesCountPill.dataset.tone = 'active';
+      else delete ctx.rulesCountPill.dataset.tone;
+    }
+    show(ctx.rulesCountPill, true);
+  }
+
   async function refreshRules(): Promise<void> {
     try {
       const rules = await listBankRules(ctx.company.id);
+      ctx.rulesCount = rules.length;
+      ctx.activeRulesCount = rules.filter((r) => r.active).length;
+      updateRulesSummary();
       el('#rules-list').replaceChildren(...rules.map(ruleRow));
       show(el('#rules-empty'), rules.length === 0);
     } catch (error: unknown) {
@@ -383,5 +441,5 @@ export function createRulesController(ctx: BankPageContext): RulesController {
     }
   }
 
-  return { refreshRules };
+  return { refreshRules, updateRulesSummary };
 }

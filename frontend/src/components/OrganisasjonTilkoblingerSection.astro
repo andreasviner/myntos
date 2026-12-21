@@ -1,0 +1,405 @@
+---
+import OrgBankIntegration from './OrgBankIntegration.astro';
+import OrgCommerceConnectors from './OrgCommerceConnectors.astro';
+---
+
+{/* --- Tilkoblinger ---------------------------------------------------------
+
+    Kompakt sammenfoldet oversikt som matcher Tilpasning-fanen:
+    1) Grunnleggende tilkoblinger (Altinn, E-faktura, Bankintegrasjon, KI-epost)
+       som kompakte ~56 px rader med statuspille til høyre, åpnes ved klikk,
+       søk eller #anker / OAuth-retur.
+    2) Nettbutikk, betaling og kassasystem (aktive koblinger + søkbar liste)
+       rett under. */}
+
+<div
+  id="tilkoblinger"
+  class="org-tilkoblinger"
+  role="tabpanel"
+  aria-labelledby="tab-tilkoblinger"
+  hidden
+>
+  <section
+    class="org-tilkoblinger-group"
+    id="tilkoblinger-grunnleggende"
+    aria-labelledby="tilkoblinger-grp-grunn"
+  >
+    <h2 class="org-tilpasning-group-title" id="tilkoblinger-grp-grunn">
+      Grunnleggende tilkoblinger
+    </h2>
+    <div class="card org-acc-card">
+      {/* 1. Altinn-tilkobling (systembruker) */}
+      <details class="org-acc" id="altinn" hidden>
+        <summary class="org-acc-summary">
+          <span class="org-acc-main">
+            <span class="org-acc-title">Altinn-tilkobling (systembruker)</span>
+            <span class="org-acc-desc">
+              Aksjonærregisteroppgaven (RF-1086), årsregnskap, NAV og Skatteetaten direkte fra Myntos.
+            </span>
+          </span>
+          <span class="org-acc-end">
+            <span class="org-merke" id="altinn-merke" hidden></span>
+            <span class="org-acc-chevron" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </span>
+        </summary>
+
+        <div class="org-acc-body">
+          <p class="card-hint" id="altinn-na"></p>
+          <p class="card-hint" id="altinn-les" hidden>
+            Bare eiere og administratorer kan opprette eller oppdatere systembruker i Altinn.
+          </p>
+          <div class="org-knapperad" id="altinn-knapper" hidden>
+            <button type="button" class="btn btn-primary" id="altinn-opprett" hidden>
+              Opprett systembruker i Altinn
+            </button>
+            <a
+              class="btn btn-primary"
+              id="altinn-godkjenn"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+              hidden
+            >
+              Godkjenn i Altinn ↗
+            </a>
+            <button type="button" class="btn btn-ghost" id="altinn-oppdater" hidden>
+              Sjekk status i Altinn
+            </button>
+            <a class="btn btn-ghost" id="altinn-aksjonaer" href="/aksjonaer/" hidden>
+              Til aksjonærregisteroppgaven →
+            </a>
+            <a class="btn btn-ghost" id="altinn-aarsregnskap" href="/aarsregnskap/" hidden>
+              Til årsregnskapet →
+            </a>
+          </div>
+          <p class="status" id="altinn-status" role="status" hidden></p>
+          <details class="org-altinn-advanced" id="altinn-avansert" hidden>
+            <summary id="altinn-avansert-tittel">
+              Avansert: velg hvilke tjenester som skal inkluderes
+            </summary>
+            <div class="org-altinn-advanced-body">
+              <p class="card-hint org-altinn-advanced-hint">
+                Som standard ber systembrukeren om tilgang til alle anbefalte tjenester for dette
+                ene selskapet. Vil du begrense tilgangen, velg tjenestene under før du oppretter
+                forespørselen.
+              </p>
+              <div class="org-knapperad org-altinn-presets">
+                <button type="button" class="btn btn-ghost btn-small" id="altinn-velg-rf1086">
+                  Kun aksjonærregisteroppgaven (RF-1086)
+                </button>
+                <button type="button" class="btn btn-ghost btn-small" id="altinn-velg-alle">
+                  Alle anbefalte
+                </button>
+              </div>
+              <div
+                class="org-altinn-ressurser"
+                id="altinn-ressurser"
+                role="group"
+                aria-labelledby="altinn-avansert-tittel"
+              ></div>
+              <p class="org-altinn-empty-hint" id="altinn-ressurs-varsel" role="alert" hidden>
+                Velg minst en tjeneste før du oppretter forespørsel.
+              </p>
+              <div
+                class="org-knapperad org-altinn-advanced-actions"
+                id="altinn-avansert-knapper"
+                hidden
+              >
+                <button type="button" class="btn btn-ghost btn-small" id="altinn-opprett-ny" hidden>
+                  Opprett ny forespørsel med valgte tjenester
+                </button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </details>
+
+      {/* 2. E-faktura (Peppol / EHF) */}
+      <details class="org-acc" id="efaktura" hidden>
+        <summary class="org-acc-summary">
+          <span class="org-acc-main">
+            <span class="org-acc-title">E-faktura (Peppol / EHF)</span>
+            <span class="org-acc-desc">
+              Send og motta elektroniske bedriftsfakturaer (EHF 3.0) direkte gjennom Peppol.
+            </span>
+          </span>
+          <span class="org-acc-end">
+            <span class="org-merke" id="efaktura-merke" hidden></span>
+            <span class="org-acc-chevron" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </span>
+        </summary>
+
+        <div class="org-acc-body">
+          <p class="card-hint" id="efaktura-na"></p>
+          <p class="card-hint" id="efaktura-kvote" hidden></p>
+          <p class="card-hint" id="efaktura-les" hidden>
+            Bare eiere og administratorer kan registrere selskapet for e-faktura eller endre
+            mottak.
+          </p>
+          <div class="org-knapperad" id="efaktura-knapper" hidden>
+            <a
+              class="btn btn-ghost btn-small"
+              id="efaktura-bekreft"
+              href="#eierskap"
+              data-org-jump="#eierskap"
+              hidden
+            >
+              Bekreft eierskapet
+            </a>
+            <button type="button" class="btn btn-primary" id="efaktura-registrer" hidden>
+              Registrer for e-faktura
+            </button>
+          </div>
+          <div id="efaktura-mottak" class="org-efaktura-mottak" hidden>
+            <h3>Mottak av e-faktura</h3>
+            <p class="card-hint" id="efaktura-mottak-na"></p>
+            <p id="efaktura-innboks-rad" hidden>
+              <a href="/innkommende/">Åpne Innboks →</a>
+            </p>
+            <label class="org-agent-check" id="efaktura-mottak-check-rad" hidden>
+              <input type="checkbox" id="efaktura-mottak-bekreft" />
+              <span>
+                Jeg vet at dette registrerer organisasjonsnummeret for mottak av e-faktura i Myntos,
+                og at mottak i et annet regnskapsprogram må være slått av først.
+              </span>
+            </label>
+            <div class="org-knapperad" id="efaktura-mottak-knapper" hidden>
+              <button
+                type="button"
+                class="btn btn-primary"
+                id="efaktura-mottak-paa"
+                disabled
+                hidden
+              >
+                Slå på mottak av e-faktura
+              </button>
+              <button type="button" class="btn btn-ghost" id="efaktura-mottak-av" hidden>
+                Slå av mottak av e-faktura
+              </button>
+            </div>
+          </div>
+          <p class="status" id="efaktura-status" role="status" hidden></p>
+        </div>
+      </details>
+
+      {/* 3. Bankintegrasjon (PSD2) */}
+      <OrgBankIntegration />
+
+      {/* 4. Tilkoblet e-post for KI */}
+      <details class="org-acc" id="ki-epost" data-ki-only hidden>
+        <summary class="org-acc-summary">
+          <span class="org-acc-main">
+            <span class="org-acc-title">Tilkoblet e-post for KI</span>
+            <span class="org-acc-desc">
+              Delt selskapse-postboks (Microsoft 365 / IMAP) med ren lesetilgang for Myntos KI.
+            </span>
+          </span>
+          <span class="org-acc-end">
+            <span class="org-epost-antall" id="ki-epost-antall" hidden></span>
+            <span class="org-acc-chevron" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </span>
+        </summary>
+
+        <div class="org-acc-body" id="ki-epost-kort">
+          <p class="card-hint">
+            Koble til selskapets delte e-postboks (for eksempel <code>faktura@</code> eller
+            <code>post@</code>) via Microsoft 365 / Outlook eller kryptert IMAP, slik at Myntos KI
+            kan søke i e-poster direkte når du spør i KI-chat. Myntos ber bare om lesetilgang,
+            synkroniserer aldri hele innboksen til databasen, og endrer eller sletter aldri e-post.
+          </p>
+          <p class="card-hint">
+            Koble bare til en delt selskapse-postboks, ikke en privat innboks: svar i selskapets
+            KI-chat kan leses av andre medlemmer i samme selskap.
+          </p>
+
+          <p class="card-hint" id="ki-epost-les" hidden>
+            Bare eiere og administratorer kan se eller endre tilkoblede e-postbokser for selskapet.
+          </p>
+          <p class="card-hint" id="ki-epost-utilgjengelig" hidden>
+            E-posttilkobling for KI er ikke slått på i denne installasjonen (krypteringsnøkkel mangler).
+          </p>
+          <p class="status" id="ki-epost-status" role="status" hidden></p>
+
+          <ul class="org-epost-liste" id="ki-epost-liste" hidden></ul>
+          <p class="card-hint" id="ki-epost-tom" hidden>
+            Ingen e-postbokser er koblet til ennå.
+          </p>
+
+          <div class="org-epost-koble" id="ki-epost-koble" hidden>
+            <label class="org-agent-check org-epost-samtykke">
+              <input type="checkbox" id="ki-epost-samtykke" />
+              <span>
+                Jeg bekrefter at dette er en delt selskapse-postboks (ikke en privat innboks), og
+                godtar at Myntos KI kan søke i den med lesetilgang når brukere i selskapet spør.
+              </span>
+            </label>
+
+            <div class="org-epost-microsoft" id="ki-epost-ms-boks">
+              <h3>Microsoft 365 / Outlook</h3>
+              <p class="card-hint" id="ki-epost-ms-tekst">
+                Anbefalt for bedrifter med Microsoft 365 eller Outlook. Bruker OAuth 2.0 med bare
+                lesetilgang (<code>Mail.Read</code>).
+              </p>
+              <div class="org-epost-ms-rad">
+                <label class="field org-epost-felt-smal">
+                  <span>Visningsnavn (valgfritt)</span>
+                  <input
+                    type="text"
+                    id="ki-epost-ms-navn"
+                    maxlength="120"
+                    placeholder="For eksempel Faktura-innboks"
+                  />
+                </label>
+                <button type="button" class="btn btn-primary" id="ki-epost-ms-knapp">
+                  Koble til Microsoft 365 / Outlook
+                </button>
+              </div>
+              <p class="card-hint" id="ki-epost-ms-av" hidden>
+                Microsoft 365 / Outlook-tilkobling er ikke satt opp i denne installasjonen ennå.
+                Bruk IMAP under i mellomtiden.
+              </p>
+            </div>
+
+            <details class="org-epost-imap-details" id="ki-epost-imap-details">
+              <summary class="org-epost-imap-summary">
+                Koble til via IMAP (Domeneshop, one.com, PRO ISP, Gmail / iCloud app-passord m.fl.)
+              </summary>
+              <form id="ki-epost-imap-form" class="org-epost-imap-form" novalidate>
+                <div class="org-epost-grid">
+                  <label class="field">
+                    <span>Leverandør</span>
+                    <select id="ki-epost-preset"></select>
+                  </label>
+                  <label class="field">
+                    <span>E-postadresse</span>
+                    <input
+                      type="email"
+                      id="ki-epost-adresse"
+                      required
+                      maxlength="320"
+                      autocomplete="off"
+                      placeholder="faktura@dittdomene.no"
+                    />
+                  </label>
+                </div>
+                <p class="field-hint" id="ki-epost-preset-notat"></p>
+
+                <div class="org-epost-grid">
+                  <label class="field">
+                    <span>IMAP-tjener</span>
+                    <input
+                      type="text"
+                      id="ki-epost-host"
+                      required
+                      maxlength="255"
+                      autocomplete="off"
+                      placeholder="imap.domeneshop.no"
+                    />
+                  </label>
+                  <label class="field">
+                    <span>Kryptering og port</span>
+                    <select id="ki-epost-kryptering">
+                      <option value="ssl">SSL/TLS (port 993)</option>
+                      <option value="starttls">STARTTLS (port 143)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="org-epost-grid">
+                  <label class="field">
+                    <span>Brukernavn (valgfritt, standard e-postadressen)</span>
+                    <input
+                      type="text"
+                      id="ki-epost-brukernavn"
+                      maxlength="320"
+                      autocomplete="username"
+                      placeholder="La stå tomt for å bruke e-postadressen"
+                    />
+                  </label>
+                  <label class="field">
+                    <span>Passord eller app-passord</span>
+                    <input
+                      type="password"
+                      id="ki-epost-passord"
+                      required
+                      maxlength="512"
+                      autocomplete="new-password"
+                    />
+                  </label>
+                </div>
+
+                <div class="org-epost-grid">
+                  <label class="field">
+                    <span>Visningsnavn (valgfritt)</span>
+                    <input
+                      type="text"
+                      id="ki-epost-navn"
+                      maxlength="120"
+                      placeholder="For eksempel Postboks faktura"
+                    />
+                  </label>
+                  <label class="field">
+                    <span>Mappe</span>
+                    <input
+                      type="text"
+                      id="ki-epost-mappe"
+                      maxlength="120"
+                      value="INBOX"
+                    />
+                  </label>
+                </div>
+
+                <div class="org-knapperad">
+                  <button type="submit" class="btn btn-primary" id="ki-epost-imap-lagre">
+                    Koble til via IMAP
+                  </button>
+                </div>
+              </form>
+            </details>
+          </div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <OrgCommerceConnectors />
+</div>

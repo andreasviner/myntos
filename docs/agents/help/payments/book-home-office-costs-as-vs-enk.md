@@ -38,7 +38,7 @@ room or bedroom), and residential home office rent is **without VAT**.
 1. Transfer the agreed monthly market rent from the company's bank account
    (`1920`) to the owner's personal bank account (for example on the 1st of each
    month).
-2. Open «Betaling» (`https://myntos.no/kontantstrom/`) and book the bank
+2. Open «Bokfør» (`https://myntos.no/kontantstrom/`) and book the bank
    payment (attach the rental agreement or a monthly rent receipt/note):
    - **Debit:** `6300 Leie lokaler`
    - **Credit:** `1920 Bankinnskudd`

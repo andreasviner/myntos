@@ -2,12 +2,22 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ASSET_KIND_LABELS,
+  SECURITY_EVENT_TYPE_LABELS,
   SECURITY_TYPE_LABELS,
   computeFormueSummary,
   computeFritaksmetodenPreview,
+  computeSecuritiesBookSummary,
+  defaultFritaksmetodenForType,
   formatByteSize,
+  formatQuantity,
+  normalizePositiveQuantity,
   oreToDecimalString,
   parseDecimalToOre,
+  previewDividendNetOre,
+  previewPurchaseTotalOre,
+  previewSaleEstimate,
+  previewValuationDeltaOre,
+  sumBrokerBalancesOre,
   threePercentOfOre,
   validateKommuneNr,
   validateOptionalOrgnr,
@@ -95,5 +105,101 @@ describe('labels and validators', () => {
     expect(formatByteSize(512)).toBe('512 B');
     expect(formatByteSize(2048)).toBe('2,0 kB');
     expect(formatByteSize(1572864)).toBe('1,50 MB');
+  });
+
+  it('provides event labels and fritaksmetoden type defaults', () => {
+    expect(SECURITY_EVENT_TYPE_LABELS.kjop).toBe('Kjøp');
+    expect(SECURITY_EVENT_TYPE_LABELS.verdiendring).toBe('Verdiendring');
+    expect(defaultFritaksmetodenForType('aksje_norsk')).toBe(true);
+    expect(defaultFritaksmetodenForType('obligasjon')).toBe(false);
+    expect(defaultFritaksmetodenForType('rentefond')).toBe(false);
+  });
+
+  it('normalizes and formats fractional quantities cleanly', () => {
+    expect(normalizePositiveQuantity('12,5')).toBe('12.5');
+    expect(normalizePositiveQuantity('0')).toBeNull();
+    expect(normalizePositiveQuantity('-5')).toBeNull();
+    expect(formatQuantity('100.000000')).toBe('100');
+    expect(formatQuantity('12.340000')).toBe('12,34');
+  });
+});
+
+describe('securities ledger previews and aggregations', () => {
+  it('computes purchase total including capitalised brokerage fee', () => {
+    expect(previewPurchaseTotalOre('25 000,00', '49,00')).toEqual({
+      grossOre: 2500000n,
+      feeOre: 4900n,
+      totalOre: 2504900n,
+    });
+    expect(previewPurchaseTotalOre('0', '49')).toBeNull();
+    expect(previewPurchaseTotalOre('1000', '-10')).toBeNull();
+  });
+
+  it('computes exact proportional sale cost basis and gain/loss preview', () => {
+    const partial = previewSaleEstimate({
+      ownedQty: '100',
+      ownedCost: '20050.00',
+      sellQtyRaw: '40',
+      grossRaw: '12000,00',
+      feeRaw: '39,00',
+    });
+    expect(partial).toEqual({
+      netProceedsOre: 1196100n,
+      estimatedCostBasisOre: 802000n,
+      estimatedGainLossOre: 394100n,
+    });
+    expect(
+      previewSaleEstimate({
+        ownedQty: '100',
+        ownedCost: '20050.00',
+        sellQtyRaw: '101',
+        grossRaw: '12000',
+        feeRaw: '0',
+      }),
+    ).toBeNull();
+  });
+
+  it('computes dividend net after foreign withholding tax and valuation deltas', () => {
+    expect(previewDividendNetOre('4000,00', '600,00')).toEqual({
+      grossOre: 400000n,
+      taxOre: 60000n,
+      netOre: 340000n,
+    });
+    expect(previewDividendNetOre('100', '150')).toBeNull();
+    expect(previewValuationDeltaOre('10000.00', '7500,00')).toEqual({
+      currentOre: 1000000n,
+      nextOre: 750000n,
+      deltaOre: -250000n,
+    });
+  });
+
+  it('aggregates securities book values and 1960 brokerage balances', () => {
+    const book = computeSecuritiesBookSummary([
+      {
+        quantity: '100',
+        acquisition_cost: '20000.00',
+        book_value: '17500.00',
+        book_value_adjustment: '-2500.00',
+      },
+      {
+        quantity: '0',
+        acquisition_cost: '0.00',
+        book_value: '0.00',
+        book_value_adjustment: '0.00',
+      },
+    ]);
+    expect(book).toEqual({
+      totalCost: '20000.00',
+      totalBookValue: '17500.00',
+      totalAdjustment: '-2500.00',
+      activeCount: 1,
+    });
+
+    const brokers = sumBrokerBalancesOre([
+      { account_kind: 'norsk_bank', gl_balance: '100000.00' },
+      { account_kind: 'aksjemegler', gl_balance: '50000.50' },
+      { account_kind: 'utenlandsk_bank', gl_balance: '12000.25' },
+    ]);
+    expect(brokers).toEqual({ totalOre: 6200075n, count: 2 });
   });
 });

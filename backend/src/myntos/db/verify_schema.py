@@ -56,6 +56,7 @@ from myntos import ext
 from myntos.core.config import get_settings
 from myntos.db.base import Base
 from myntos.db.models import load_all_core_models
+from myntos.db.session import is_pooled_database_url
 
 _SAFE_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
 
@@ -456,7 +457,11 @@ def _parse_alembic_arg(raw: str) -> tuple[Path, str]:
 async def _run_live_check(alembic_targets: Sequence[tuple[Path, str]]) -> int:
     load_all_core_models()
     ext.load_plugins()
-    engine = create_async_engine(get_settings().database_url)
+    url = get_settings().database_url
+    connect_args: dict[str, object] = (
+        {"statement_cache_size": 0} if is_pooled_database_url(url) else {}
+    )
+    engine = create_async_engine(url, connect_args=connect_args)
     try:
         async with engine.connect() as conn:
             drift = await verify_async_connection(

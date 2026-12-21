@@ -3,6 +3,7 @@ import {
   getCompanyCatalogue,
   type BankLine,
   type BankLineFilter,
+  type BankLineKiProposal,
   type BankLineListOptions,
   type BankRuleDirection,
   type BankStatement,
@@ -21,28 +22,45 @@ import { t, translateText } from '../i18n';
 import { isVatActiveOn } from '../oppgjor';
 import { canInCompany } from '../session';
 import { fillTaxSelect } from '../taxcodes';
+import type { BankTriageFilter } from './triage_logic';
 
-export const LINES_PAGE_SIZE = 200;
+export const LINES_PAGE_SIZE = 100;
+export const LINES_INITIAL_VISIBLE = 10;
+export const LINES_VISIBLE_STEP = 20;
 export const STATEMENTS_PAGE_SIZE = 50;
+export const STATEMENTS_INITIAL_VISIBLE = 10;
+export const STATEMENTS_VISIBLE_STEP = 20;
 
 export interface BankPageActions {
   refreshOpenMottak(): Promise<void>;
+  refreshSubledgers(): Promise<void>;
   openBlobPreview(
     blobPromise: Promise<Blob | null>,
     fallbackUrl: string,
     title: string,
     filename: string,
   ): Promise<void>;
-  incomingEhfSuggestionList(line: BankLine): HTMLElement | null;
-  incomingMailSuggestionList(line: BankLine): HTMLElement | null;
-  refreshLines(append?: boolean): Promise<void>;
+  incomingEhfSuggestionList(
+    line: BankLine,
+    items?: BankLine['incoming_ehf_suggestions'],
+    collapseOverflow?: boolean,
+  ): HTMLElement | null;
+  incomingMailSuggestionList(
+    line: BankLine,
+    items?: BankLine['incoming_mail_suggestions'],
+    collapseOverflow?: boolean,
+  ): HTMLElement | null;
+  refreshLines(options?: { append?: boolean; resetVisible?: boolean }): Promise<void>;
   rerenderLinesOnLangChange(): void;
   updateBatchRulesBar(): void;
   updateLinesPager(): void;
   refreshStatements(append?: boolean): Promise<void>;
   updateStatementsPager(): void;
+  updateStatementsSummary(): void;
   syncCsvOnLangChange(): void;
+  syncImportDisclosureDefault(): void;
   refreshRules(): Promise<void>;
+  updateRulesSummary(): void;
   refreshPsd2Accounts(allowAutoFetch?: boolean): Promise<void>;
   openMultiMatchDialog(line: BankLine): Promise<void>;
   openCompositeDialog(line: BankLine): void;
@@ -65,6 +83,13 @@ export interface BankPageContext {
   linesPager: HTMLDivElement;
   linesPagerInfo: HTMLSpanElement;
   linesMoreBtn: HTMLButtonElement;
+  linesAllBtn: HTMLButtonElement;
+  linesCountPill: HTMLSpanElement;
+  importDetails: HTMLDetailsElement;
+  rulesDetails: HTMLDetailsElement;
+  rulesCountPill: HTMLSpanElement;
+  statementsDetails: HTMLDetailsElement;
+  statementsCountPill: HTMLSpanElement;
   statementsPager: HTMLDivElement;
   statementsPagerInfo: HTMLSpanElement;
   statementsMoreBtn: HTMLButtonElement;
@@ -73,17 +98,28 @@ export interface BankPageContext {
   catalogue: CompanyCatalogue | null;
   catalogueByDate: Map<string, Promise<CompanyCatalogue>>;
   parties: Party[];
+  customerOpenBalances: Map<number, string>;
+  supplierOpenBalances: Map<number, string>;
   dimensions: Dimension[];
   openIncomingEhfs: IncomingEhfSummary[];
   openIncomingMails: IncomingMailSummary[];
   currentLines: BankLine[];
+  triageFilter: BankTriageFilter;
+  kiProposals: Map<number, BankLineKiProposal>;
+  kiTriageBusy: boolean;
+  linesVisibleCount: number;
   linesOffset: number;
   linesHasMore: boolean;
   linesRequestSeq: number;
   linesSearchTimer: number | null;
   currentStatements: BankStatement[];
+  statementsVisibleCount: number;
   statementsOffset: number;
   statementsHasMore: boolean;
+  hasPsd2Accounts: boolean;
+  importDetailsTouchedByUser: boolean;
+  rulesCount: number;
+  activeRulesCount: number;
   editingRuleId: number | null;
 
   actions: BankPageActions;
@@ -105,6 +141,13 @@ export function createBankPageContext(): BankPageContext {
     linesPager: el<HTMLDivElement>('#lines-pager'),
     linesPagerInfo: el<HTMLSpanElement>('#lines-pager-info'),
     linesMoreBtn: el<HTMLButtonElement>('#lines-more-btn'),
+    linesAllBtn: el<HTMLButtonElement>('#lines-all-btn'),
+    linesCountPill: el<HTMLSpanElement>('#lines-count-pill'),
+    importDetails: el<HTMLDetailsElement>('#import-details'),
+    rulesDetails: el<HTMLDetailsElement>('#rules-details'),
+    rulesCountPill: el<HTMLSpanElement>('#rules-count-pill'),
+    statementsDetails: el<HTMLDetailsElement>('#statements-details'),
+    statementsCountPill: el<HTMLSpanElement>('#statements-count-pill'),
     statementsPager: el<HTMLDivElement>('#statements-pager'),
     statementsPagerInfo: el<HTMLSpanElement>('#statements-pager-info'),
     statementsMoreBtn: el<HTMLButtonElement>('#statements-more-btn'),
@@ -113,17 +156,28 @@ export function createBankPageContext(): BankPageContext {
     catalogue: null,
     catalogueByDate: new Map<string, Promise<CompanyCatalogue>>(),
     parties: [],
+    customerOpenBalances: new Map<number, string>(),
+    supplierOpenBalances: new Map<number, string>(),
     dimensions: [],
     openIncomingEhfs: [],
     openIncomingMails: [],
     currentLines: [],
+    triageFilter: 'alle',
+    kiProposals: new Map<number, BankLineKiProposal>(),
+    kiTriageBusy: false,
+    linesVisibleCount: LINES_INITIAL_VISIBLE,
     linesOffset: 0,
     linesHasMore: false,
     linesRequestSeq: 0,
     linesSearchTimer: null,
     currentStatements: [],
+    statementsVisibleCount: STATEMENTS_INITIAL_VISIBLE,
     statementsOffset: 0,
     statementsHasMore: false,
+    hasPsd2Accounts: false,
+    importDetailsTouchedByUser: false,
+    rulesCount: 0,
+    activeRulesCount: 0,
     editingRuleId: null,
 
     actions: {} as BankPageActions,
@@ -423,5 +477,10 @@ export function readDimensionPickers(container: HTMLElement): number[] {
 }
 
 export function isLineMatched(line: BankLine): boolean {
-  return line.voucher_id !== null || line.matched_vouchers.length > 0;
+  return (
+    line.voucher_id !== null ||
+    line.matched_vouchers.length > 0 ||
+    line.match_kind === 'overforing' ||
+    line.match_kind === 'splittet_bilag'
+  );
 }

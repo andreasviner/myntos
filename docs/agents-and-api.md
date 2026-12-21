@@ -12,18 +12,12 @@ them is a feature agents and integrations cannot use, and retrofitting the
 agent half later is how the security checks go missing. Read it before adding
 a route, a page, or anything that creates, reads or changes the books.
 
-Status 2026-10-21: steps 1 and 2 of the build plan are built and in the
-working tree, not deployed (migrations `9d2b6f4e1a37` and `4b8e2d6a9c13`):
-the company switch, keys, the token exchange with rotating refresh tokens,
-the gate every request with a key goes through, requests that wait for the
-person's approval (rule 13) and the page `/godkjenning/` where they are
-decided, «Inviter en KI» on the Tilgang card, the mails, `llms.txt` with both
-halves (rule 14), a skill for every feature, a help article for every page, a
-description on every route, and the OpenAPI document published at
-`/api/v1/openapi.json` (rule 11). Nothing has been tried against a real agent
-in production yet.
-What is still open is under [Gaps](#gaps), and the rest of the plan at the
-end.
+All four phases below are live in production (with optional per-developer
+sandbox companies still open under [Gaps](#gaps)): the company switch, agent
+and server integration keys, OAuth 2.1 + PKCE and remote MCP, rotating refresh
+tokens, `/godkjenning/` approvals, `llms.txt` with skills and help articles,
+the published OpenAPI 3.1 document at `/api/v1/openapi.json`, signed outbound
+webhooks, and the developer portal at `/api/`.
 
 **A key is a key**, whether an AI assistant holds it or a program somebody
 wrote: the same rights, the same approval page, the same limits. The words on
@@ -237,9 +231,16 @@ become always-approved like a send, under the owner's rule above, is open
 (Gaps).
 
 **How it holds.** A key reaches a route only if the route says so, with
-`openapi_extra=KEY_READ`, `key_psd2_read("…")`, `key_write("…")`, `key_post("…")`,
-`key_send("…")` or `KEY_PREVIEW` on its decorator (`myntos.api.deps`); the scope is published in the OpenAPI
-document as `x-myntos-key-scope`. The string a writing or PSD2 route passes is what a
+`openapi_extra=KEY_READ`, `key_psd2_read("…")`, `key_mottak_mail_read("…")`,
+`key_write("…")` (optionally with `always_approve=True` →
+`x-myntos-always-approve`, which holds every agent key request for human
+confirmation on `/godkjenning/` even when the key has direct `write` scope,
+used for security-sensitive inbox changes such as
+`POST /api/v1/companies/{company_id}/mottak/godkjente-avsendere` and
+`POST /api/v1/companies/{company_id}/mottak/masseimport`),
+`key_post("…")`, `key_send("…")` or `KEY_PREVIEW` on its decorator
+(`myntos.api.deps` / `myntos.api.key_scopes`); the scope is published in the
+OpenAPI document as `x-myntos-key-scope`. The string a writing, PSD2, or Mottatt-mail route passes is what a
 person is asked to approve (rule 13). Everything is decided in one dependency,
 `get_caller`, before any route body runs: a route that declares nothing
 answers a key 403 `not_for_agent_keys`. So a new route is closed to keys until
@@ -254,13 +255,25 @@ to the bilag as they are: [data-sharing.md](data-sharing.md)), and the
 register's board list with who has access (`GET /companies/{id}/register`). A send is published as
 `x-myntos-key-send`, one with the person's login as
 `x-myntos-key-id-porten` alongside its narrow scope requirement
-`x-myntos-key-id-porten-purpose`, and a PSD2 bank-data route as
-`x-myntos-key-psd2`. PSD2 routes (plus general bank/liquidity routes when PSD2
+`x-myntos-key-id-porten-purpose`, a PSD2 bank-data route as
+`x-myntos-key-psd2`, and a Mottatt e-mail / Søppelpost content route as
+`x-myntos-key-mottak-mail`. PSD2 routes (plus general bank/liquidity routes when PSD2
 statements or live bank balances are present) hold for human approval on
 `/godkjenning/` (`202 approval_pending`, `is_psd2=true`) by default until the
 key's owner approves that single request or opts into ongoing PSD2 access on the
 key (`allow_psd2_future=true` on `POST .../godkjenninger/{id}/godkjenn`,
-reversible via human-only `PUT .../agent-keys/{key_id}/psd2`). An integration key passes the gate on a second,
+reversible via human-only `PUT .../agent-keys/{key_id}/psd2`). Likewise,
+Mottatt e-mail and Søppelpost content routes (`GET .../mottak/epost`,
+`GET .../mottak/epost/{mail_id}`, `GET .../mottak/epost/{mail_id}/fil`) hold on
+`/godkjenning/` (`202 approval_pending`, `is_mottak_mail=true`) until the key's
+owner approves once or opts into ongoing Mottatt e-mail reading
+(`allow_mottak_mail_future=true` → `AgentKey.mottak_mail_read_allowed=True`,
+reversible via human-only `PUT .../agent-keys/{key_id}/mottak-epost`), while
+aggregate counts (`GET .../mottak/antall`) and inbox limits
+(`GET .../mottak/epost-innstillinger`, with `spam_sender_clusters` redacted to
+`[]` until approved) remain zero-approval `KEY_READ`, and signed-in website
+users' built-in KI reads Mottatt & Søppelpost directly without approval. An
+integration key passes the gate on a second,
 narrower declaration, `x-myntos-integration` (rule 15), and every other route
 answers it 403 `not_for_integration_keys`.
 
@@ -316,10 +329,11 @@ channel built in.
 ### 8. Data fetched with a key is the company's choice, not Myntos's AI
 
 Myntos's own built-in AI features run strictly inside the EEA: Løynd (own
-servers in Norway + OVHcloud AI Endpoints in France) for «Lite», «Medium»,
-«Smart» and all image/PDF OCR, plus Google Cloud Vertex AI in the EU
-(`eu` multi-region, text-only, ephemeral RAM cache, zero training) for optional
-«Ultra» on KI Pro and KI Ekspert (see ARCHITECTURE.md § KI). A key is different: the company is
+servers in Norway + OVHcloud AI Endpoints in France) for «Lite», «Medium», and
+«Smart», plus Google Cloud Vertex AI in the EU (`eu` multi-region, ephemeral RAM
+cache, zero training) for optional «Ultra» on KI Pro and KI Ekspert (see
+ARCHITECTURE.md § KI). Digital PDFs extract locally via `pypdf`; EXIF-stripped
+images and scanned PDFs are read natively by the chosen level. A key is different: the company is
 fetching its own books with a tool it chose, the way an export is. Myntos
 sends nothing to that tool's model provider; the agent comes and gets it.
 
@@ -389,12 +403,11 @@ company's name and the key's, never anything from the books.
 
 Within `v1`, changes are additive: new fields, new routes, new optional
 parameters. Renaming or removing anything means `v2`, announced in
-`llms.txt` and the changelog with a deprecation period. The OpenAPI document
-is published at `https://api.myntos.no/api/v1/openapi.json` as the reference
-developers and agents build against: in production too, to anybody, with no
-credential (2026-10-21, not deployed). Nothing in it is secret, since the
-source it is generated from is public, and it is where every route says what
-a key may do (rule 5). The interactive page `/docs` is not served in
+`llms.txt` and the changelog with a deprecation period. The OpenAPI document is published at `https://api.myntos.no/api/v1/openapi.json`
+as the reference developers and agents build against: in production too, to
+anybody, with no credential. Nothing in it is secret, since the source it is
+generated from is public, and it is where every route says what a key may do
+(rule 5). The interactive page `/docs` is not served in
 production: it is a development tool that loads its script from a CDN, not
 the reference.
 
@@ -624,29 +637,36 @@ the same machine, and a key bound to 127.0.0.1 is as safe as the machine.
 | The gate, and `KEY_READ` / `key_write` / `key_post` / `KEY_PREVIEW` | `backend/src/myntos/api/deps.py` |
 | Holding and replaying a request (rule 13) | `backend/src/myntos/auth/approvals.py` |
 | The routes, both ends | `backend/src/myntos/api/v1/agent.py`, `backend/src/myntos/api/v1/approvals.py` |
-| The tables | `AgentKey`, `AgentToken`, `AgentApproval`, `AgentApprovalFile` in `domain/identity/models.py`; migrations `9d2b6f4e1a37`, `4b8e2d6a9c13` |
+| The tables | `AgentKey`, `AgentToken`, `AgentApproval`, `AgentApprovalFile` in `domain/identity/models/`; migrations `9d2b6f4e1a37`, `4b8e2d6a9c13` |
 | The mails | `backend/src/myntos/domain/identity/agent_key_mail.py` |
 | Issuing and stopping keys | `/organisasjon/#tilgang`: «Inviter en KI» beside «Inviter en kollega» opens a window (the consent the first time, then the form), and the card «KI-agenter og API-nøkler» under the members lists the keys once keys are on. A key is access to one company's books, like a membership. `/ki/` links to it. Labels in `frontend/src/lib/agentkeys.ts` |
 | Deciding what keys asked | `/godkjenning/`, in the top menu while the company has keys on, with a count of what waits. Labels in `frontend/src/lib/approvals.ts` |
-| Employee & Timelister self-service isolation | `OrganizationRole.EMPLOYEE` (`ansatt`) may issue `read`/`write` keys (never `post`) when `company.agent_access_enabled` is on. Keys are strictly bounded by `ansatt` permissions: every books endpoint returns 403, `GET /api/v1/agent/me` redacts accounting metadata, and `POST /api/v1/mcp` `tools/list` hides all 7 accounting tools and exposes only the 8 self-scoped employee/timelister tools (`myntos-timelister-ansatt`, `myntos-ansattportal`). Verified by `backend/tests/test_employee_isolation.py`. |
-| OAuth 2.1 + Remote MCP discovery | Root-level `/.well-known/oauth-protected-resource` (RFC 9728, plus `/api/v1/mcp` subpath), `/.well-known/oauth-authorization-server` (RFC 8414, plus `/api/v1/mcp` subpath and `/api/v1/oauth/metadata`), `GET /authorize` redirect to `/oauth-godkjenn/`, RFC 7591 public PKCE dynamic client registration (`POST /api/v1/oauth/register`, per-IP rate-limited, unowned stale rows pruned daily), `POST /api/v1/oauth/token` accepting both `application/x-www-form-urlencoded` and `application/json` with RFC 6749 error codes, and RFC 9728 `WWW-Authenticate` `resource_metadata` challenges on `GET`/`POST /api/v1/mcp`. `_trusted_api_base` upgrades trusted production hosts from `http://` to `https://` when fronted by Caddy without `--proxy-headers`. |
+| Employee & Timelister self-service isolation | `OrganizationRole.EMPLOYEE` (`ansatt`) may issue `read`/`write` keys (never `post`) when `company.agent_access_enabled` is on. Keys are strictly bounded by `ansatt` permissions: every books endpoint returns 403, `GET /api/v1/agent/me` redacts accounting metadata, and `POST /api/v1/mcp` `tools/list` hides all 14 accounting tools (including `upload_to_mottak`) and exposes only the 8 self-scoped employee/timelister tools (`myntos-timelister-ansatt`, `myntos-ansattportal`). Verified by `backend/tests/test_employee_isolation.py`. |
+| OAuth 2.1 + Remote MCP discovery | Root-level `/.well-known/oauth-protected-resource` (RFC 9728, plus `/api/v1/mcp` subpath), `/.well-known/oauth-authorization-server` (RFC 8414, plus `/api/v1/mcp` subpath, `/.well-known/openid-configuration`, and `/api/v1/oauth/metadata` advertising RFC 9207 `authorization_response_iss_parameter_supported: true`), `GET /authorize` redirect to `/oauth-godkjenn/` (which returns RFC 9207 `iss` on both approval and cancel callbacks using `issuer` from `/api/v1/oauth/authorize/info` and `/api/v1/oauth/authorize`), RFC 7591 public PKCE dynamic client registration (`POST /api/v1/oauth/register`, per-IP rate-limited, unowned stale rows pruned daily), `POST /api/v1/oauth/token` accepting both `application/x-www-form-urlencoded` and `application/json` with RFC 6749 error codes, and RFC 9728 `WWW-Authenticate` `resource_metadata` challenges on `GET`/`POST /api/v1/mcp`. `_trusted_api_base` upgrades trusted production hosts from `http://` to `https://` when fronted by Caddy without `--proxy-headers`. |
 | Integration keys (rule 15) | `backend/src/myntos/auth/integration_keys.py`, the routes in `backend/src/myntos/api/v1/integration_keys.py`, the gate's branch in `deps.py` (`_admit_integration_key`); tests in `backend/tests/test_integration_keys.py`; the page `/organisasjon/#integrasjoner`, labels in `frontend/src/lib/integrationkeys.ts`; the skill `myntos-integrasjon` |
 
 ## Build plan
 
-1. **Keys and the exchange.** Built 2026-10-11, not deployed. The company
+1. **Keys and the exchange.** Built 2026-10-11 (live): the company
    switch, connection keys, the token endpoint, rotating refresh tokens with
    reuse detection, revocation, the key recorded on vouchers, the Tilgang
    card, the mails, `llms.txt` and the `myntos-connect` skill. Rules 3–6, 9,
    10, 12.
-2. **The front door.** Built 2026-10-21, not deployed: a skill for every
+2. **The front door.** Built 2026-10-21 (live): a skill for every
    feature, so `_UNTAUGHT_BEFORE_THE_RULE` is empty; a help article for every
    page (rule 14); approval (rule 13); a description on every route, so
    `_UNDESCRIBED_BEFORE_THE_RULE` is empty too (the last nine were sign-in,
    members, invitations and the account); and the OpenAPI document published
    at `/api/v1/openapi.json`, production included (rule 11).
-3. **OAuth 2.1 and an MCP server**, so Claude, ChatGPT and other MCP clients
-   connect without anyone pasting a key.
+3. **OAuth 2.1 and an MCP server**, so Claude, ChatGPT, Gemini, and other MCP
+   clients connect without anyone pasting a key. **Commit-before-response
+   invariant:** every OAuth and token-minting route (`POST /oauth/register`,
+   `POST /oauth/authorize`, `POST /oauth/token`, `POST /agent/token`,
+   `POST .../agent-keys`) must call `await db.commit()` explicitly *before*
+   returning, because FastAPI executes `BackgroundTasks` (such as first-use
+   email delivery) before `get_session()`'s `yield` teardown commits; without
+   an explicit commit, an immediate follow-up `POST /api/v1/mcp` call races
+   with mail delivery and receives `401 invalid_agent_token`.
 4. **Developers.** Built 2026-11-29 (except sandbox companies): live signed
    outbound webhooks across 12 accounting and Open Banking events with delivery
    retry, public

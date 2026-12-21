@@ -141,10 +141,8 @@ def _parse_a07_report(body: dict[str, Any], *, reference: str | None) -> A07Repo
 
     # Skatteetaten reports forskuddstrekk as negative in A-melding; normalise to
     # positive withheld tax magnitude so it matches account 2600 credit directly.
-    if betaling_dict.get("sumForskuddstrekk") is not None:
-        sum_tax = abs(_dec(betaling_dict.get("sumForskuddstrekk")))
-    else:
-        sum_tax = abs(sum_tax_from_units)
+    betaling_tax = _sum_forskuddstrekk_from_block(betaling_dict)
+    sum_tax = betaling_tax if betaling_tax is not None else abs(sum_tax_from_units)
 
     if betaling_dict.get("sumArbeidsgiveravgift") is not None:
         sum_aga = _dec(betaling_dict.get("sumArbeidsgiveravgift"))
@@ -187,6 +185,16 @@ def _as_dict_list(value: Any) -> list[dict[str, Any]]:
     if isinstance(value, list):
         return [item for item in value if isinstance(item, dict)]
     return []
+
+
+def _sum_forskuddstrekk_from_block(block: dict[str, Any]) -> Decimal | None:
+    """Extract positive withholding-tax total from ``sumForskuddstrekk`` or 2026 per-payday list."""
+    if block.get("sumForskuddstrekk") is not None:
+        return abs(_dec(block.get("sumForskuddstrekk")))
+    per_payday = _as_dict_list(block.get("sumForskuddstrekkPerLoennsutbetalingsdato"))
+    if per_payday:
+        return abs(sum((_dec(row.get("beloep")) for row in per_payday), ZERO))
+    return None
 
 
 def _parse_bool(value: Any, *, default: bool = False) -> bool:
@@ -294,8 +302,9 @@ def _parse_a07_months(mottatt: dict[str, Any]) -> list[A07MonthlyRow]:
         tot = sub.get("mottattAvgiftOgTrekkTotalt")
         tot_dict = tot if isinstance(tot, dict) else {}
         prev_tax, prev_aga = by_period.get(period_label, (ZERO, ZERO))
+        month_tax = _sum_forskuddstrekk_from_block(tot_dict)
         by_period[period_label] = (
-            prev_tax + abs(_dec(tot_dict.get("sumForskuddstrekk"))),
+            prev_tax + (month_tax if month_tax is not None else ZERO),
             prev_aga + _dec(tot_dict.get("sumArbeidsgiveravgift")),
         )
 
@@ -624,11 +633,9 @@ def parse_a07_detailed_json(
         elif recipients:
             sum_gross = sum((r.gross_total for r in recipients), ZERO)
 
-    per_payday_tax = _as_dict_list(betaling_dict.get("sumForskuddstrekkPerLoennsutbetalingsdato"))
-    if betaling_dict.get("sumForskuddstrekk") is not None:
-        sum_tax = abs(_dec(betaling_dict.get("sumForskuddstrekk")))
-    elif per_payday_tax:
-        sum_tax = abs(sum((_dec(row.get("beloep")) for row in per_payday_tax), ZERO))
+    betaling_tax = _sum_forskuddstrekk_from_block(betaling_dict)
+    if betaling_tax is not None:
+        sum_tax = betaling_tax
     elif oppsummering_dict.get("sumForskuddstrekk") is not None:
         sum_tax = abs(_dec(oppsummering_dict.get("sumForskuddstrekk")))
     elif sum_tax_from_units != ZERO:

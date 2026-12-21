@@ -5,13 +5,14 @@ description: Myntos's own KI in a company (Løynd, plus Vertex AI EU for «Ultra
 
 # KI: Myntos's own model, KI chat, levels, weekly limits, and plans
 
-Myntos has its own KI, separate from you. Open models («Lite», «Medium»,
-«Smart») and all image/PDF OCR run via **Løynd** (own servers in Norway plus
-OVHcloud AI Endpoints in France, EEA, zero training/retention), while optional
-**«Ultra»** on KI Pro and KI Ekspert runs a closed-weights model on **Google
-Cloud Vertex AI in the EU** (text-only, ephemeral RAM cache, zero training, no
-disk retention). Companies may also explicitly configure a custom AI backend
-under `/utvikler/`. Built-in KI powers five things inside the app:
+Myntos has its own KI, separate from you. Open multimodal models («Lite»,
+«Medium», «Smart») run via **Løynd** (own servers in Norway plus OVHcloud AI
+Endpoints in France, EEA, zero training/retention), while optional **«Ultra»**
+on KI Pro and KI Ekspert runs a closed-weights multimodal model on **Google
+Cloud Vertex AI in the EU** (ephemeral RAM cache, zero training, no disk
+retention). Digital PDFs extract locally via `pypdf`; EXIF-stripped images and
+scanned PDFs are read natively by the chosen level. Companies may also
+explicitly configure a custom AI backend under `/utvikler/`. Built-in KI powers five things inside the app:
 
 - **Front-page assistant & intent router** (`/`, «Hva kan jeg hjelpe med?»):
   answers direct questions about the company's books, deadlines (including live
@@ -23,10 +24,14 @@ under `/utvikler/`. Built-in KI powers five things inside the app:
   person gives details, or navigates straight to any other Myntos page.
 - **KI chat** (`/ki/`): saved conversations where a user or key asks anything
   about the company's books, grounded in a fresh books snapshot (income
-  statement, balance sheet, unpaid invoices, deadlines, counterparties) plus
-  automatic lookup of up to 25 relevant posted vouchers, and able to attach
-  live interactive charts built from the same Analyse dataset backend
-  (myntos-analyse).
+  statement, balance sheet, unpaid invoices, incoming EHF/Innboks counts,
+  deadlines, counterparties) plus on-demand lookup of posted vouchers,
+  attachments, and live interactive charts built from the same Analyse dataset
+  backend (myntos-analyse). For signed-in website users, built-in KI also reads
+  **Innboks e-post** and **Søppelpost** (sender, subject, excerpt, and
+  extracted PDF text) directly without requiring approval first; when an
+  external API key calls `/ki/*` without `mottak_mail_read_allowed`, it sees
+  aggregate inbox counts only so the `/godkjenning/` gate cannot be bypassed.
 - **Form proposals**: reading a bilag into a payment proposal
   (myntos-kontantstrom) and an e-mail or a sentence into an invoice draft
   (myntos-faktura). It never posts anything; it proposes.
@@ -44,9 +49,11 @@ Every KI box, «Dyp KI-analyse», and KI chat takes a **level**:
 | `thinking` | «Smart» | The same | The same; a larger Løynd model that reasons before it answers, slower |
 | `ultra` | «Ultra» | A company on **KI Pro** or **KI Ekspert** with weekly quota left (when Vertex AI EU is configured) | Google Cloud Vertex AI in the EU (`eu` multi-region, RAM-only caching, no training, no web search) |
 
-Nothing leaves the EEA at any level. Pictures are always read on Løynd's own
-machines in Norway, whatever the level: the larger models (including `ultra`)
-only ever see text.
+Nothing leaves the EEA at any level. Digital PDFs extract locally via `pypdf`;
+EXIF-stripped images and scanned PDFs are read natively by whichever level is
+chosen (`free` in Norway, `medium`/`thinking` on Løynd EU, `ultra` on Vertex AI
+EU, or a vision-capable custom backend with automatic Løynd OCR fallback for
+text-only custom models).
 
 **A paid level is never refused.** A request for `medium` or `thinking` from a
 company with no active plan, or whose weekly quota is spent, is answered at
@@ -189,11 +196,13 @@ writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
    paid weekly quota if they have not said which level they want.
 6. **Read a file into text.** `POST /api/v1/companies/{company_id}/ki/les`,
    multipart, one file in `file` (PDF, PNG, JPEG, WebP, GIF, or HEIC up to
-   25 MB, or plain-text TXT, MD, CSV, TSV, JSON, XML, LOG up to 2 MB). PDFs and
-   images run on Løynd's free extractor/vision model in Norway (with an isolated
-   local PDF text fallback when needed), plain-text files decode directly,
-   nothing is stored, and it counts against no weekly quota. Returns `text`,
-   `empty`, `filename`, `content_type`, `page_count`, and `truncated`.
+   25 MB, or plain-text TXT, MD, CSV, TSV, JSON, XML, LOG up to 2 MB) plus an
+   optional `level` form field (`free` default, or `medium` / `thinking` /
+   `ultra`). Digital PDFs extract locally via `pypdf` (0 kr, zero AI calls);
+   images and scanned PDFs are transcribed natively by the requested `level`
+   (default `free` at 0 kr), plain-text files decode directly, and nothing is
+   stored. Returns `text`, `empty`, `filename`, `content_type`, `page_count`,
+   and `truncated`.
 7. **Answer or route a front-page request.**
    - `POST /api/v1/companies/{company_id}/ki/ruter` takes
      `{"text": "...", "level": "free"|"medium"|"thinking"|"ultra"}` (plus
@@ -239,8 +248,8 @@ Usage is weighted by the model's live cost, so `thinking` («Smart») uses a
 larger share of the weekly percentage per answer than `medium`, and `ultra`
 uses more than `thinking`. The API reports only `remaining_percent` and
 `used_percent` (`0` to `100`); `remaining_percent` reaches `0` only when the
-week's quota is fully spent. `free` is unlimited and never counted, and neither
-is reading a picture (`…/ki/les`) or background voucher tagging for «Analyse».
+week's quota is fully spent. `free` is unlimited and never counted, and neither is reading a digital PDF or
+a picture at `free` (`…/ki/les`), or background voucher tagging for «Analyse».
 One request can overshoot what is left and finishes normally; the next paid
 request falls back to `free` with a notice until Monday reset.
 

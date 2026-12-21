@@ -1,0 +1,378 @@
+/* Styles for /amelding/ (extracted from amelding.astro). */
+
+.amelding-page .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.amelding-page .page-head h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+}
+.amelding-page .head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.amelding-page .eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin: 0 0 0.4rem;
+}
+.amelding-page .orgnr {
+  margin: 0.2rem 0 0;
+}
+.amelding-page .lead {
+  color: var(--muted);
+  max-width: 72ch;
+  margin: 0 0 1rem;
+}
+.amelding-page .notice {
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  margin-bottom: 1rem;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.amelding-page .notice-warn {
+  background: var(--gold-soft);
+}
+.amelding-page .notice-sub {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--fg);
+}
+.amelding-page .external-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  padding: 0.9rem 1.15rem;
+  margin-bottom: 1.1rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  font-size: 0.92rem;
+}
+.amelding-page .external-hint p {
+  margin: 0;
+  max-width: 56ch;
+}
+.amelding-page .external-hint-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.amelding-page .card {
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: 1.35rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+.amelding-page .card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+.amelding-page .card-title {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.amelding-page .card-hint {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.amelding-page .period-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+.amelding-page .inline-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.82rem;
+}
+.amelding-page .inline-field input,
+.amelding-page .inline-field select {
+  padding: 0.42rem 0.65rem;
+  font-size: 0.9rem;
+  line-height: 1.2;
+}
+.amelding-page .inline-field input[type='number'] {
+  width: 5.5rem;
+}
+.amelding-page .inline-field select {
+  width: auto;
+}
+.amelding-page .totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.65rem 1.25rem;
+  margin: 0 0 0.9rem;
+  padding: 0.75rem;
+  background: var(--bg-tint);
+  border-radius: var(--radius-small);
+  font-size: 0.9rem;
+}
+.amelding-page .totals dt {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.amelding-page .totals dd {
+  margin: 0.1rem 0 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.amelding-page .findings {
+  margin: 0 0 0.85rem;
+  padding: 0.65rem 1rem 0.65rem 1.8rem;
+  border-radius: var(--radius-small);
+  font-size: 0.88rem;
+}
+.amelding-page .findings.errors {
+  background: var(--danger-bg);
+  color: var(--negative);
+}
+.amelding-page .findings.notes {
+  background: var(--gold-soft);
+}
+.amelding-page .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+.amelding-page .table-scroll {
+  overflow-x: auto;
+}
+.amelding-page .data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.amelding-page .data th,
+.amelding-page .data td {
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.amelding-page .data th.num,
+.amelding-page .data td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.amelding-page .diff-bad {
+  color: var(--negative);
+  font-weight: 700;
+}
+.amelding-page .diff-ok {
+  color: var(--positive);
+  font-weight: 600;
+}
+.amelding-page .subs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+.amelding-page .sub-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0.95rem;
+}
+.amelding-page .sub-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.amelding-page .sub-meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin: 0.25rem 0;
+}
+.amelding-page .a03-messages {
+  margin: 0.55rem 0 0;
+  padding: 0.55rem 0.85rem 0.55rem 1.65rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--bg-tint);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.amelding-page .a03-messages.is-rejected {
+  background: var(--danger-bg);
+  border-color: var(--danger-line, var(--negative));
+  color: var(--negative);
+}
+.amelding-page .pay-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.5rem 1rem;
+  padding: 0.7rem;
+  margin-top: 0.55rem;
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+  font-size: 0.86rem;
+}
+.amelding-page .badge {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg-tint);
+}
+.amelding-page .badge[data-tone='positive'] {
+  color: var(--positive);
+  border-color: var(--positive);
+}
+.amelding-page .badge[data-tone='warning'] {
+  background: var(--gold-soft);
+}
+.amelding-page .badge[data-tone='negative'] {
+  background: var(--danger-bg);
+  color: var(--negative);
+  border-color: var(--negative);
+}
+.amelding-page .empty {
+  color: var(--muted);
+  font-size: 0.92rem;
+  margin: 0.6rem 0;
+}
+.amelding-page .a07-mode-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.85rem;
+}
+.amelding-page .a07-mode-btn {
+  padding: 0.55rem 0.9rem;
+  min-height: 2.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.amelding-page .a07-mode-btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.amelding-page .a07-mode-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.amelding-page .a07-source-panel {
+  margin-bottom: 0.75rem;
+}
+.amelding-page .a07-file-field input[type='file'] {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  font-size: 0.88rem;
+}
+.amelding-page .a07-preview {
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+.amelding-page .a07-info-note {
+  margin-top: 0.85rem;
+  margin-bottom: 0.75rem;
+  background: var(--bg-tint);
+}
+.amelding-page .a07-info-note p {
+  margin: 0;
+}
+.amelding-page .a07-check-field {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.75rem;
+  margin-top: 0.85rem;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.amelding-page .a07-check-field input[type='checkbox'] {
+  flex-shrink: 0;
+}
+.amelding-page .a07-done-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.9rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+}
+.amelding-page .a07-done-box p {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.amelding-page .mono-cell {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.amelding-page .elsewhere-panel {
+  margin: 0 0 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+}
+.amelding-page .elsewhere-fields {
+  margin-top: 0.65rem;
+}
+.amelding-page .elsewhere-note-field {
+  flex: 1 1 14rem;
+  min-width: 12rem;
+}
+.amelding-page .elsewhere-note-field input {
+  width: 100%;
+}
+.amelding-page .ew-amounts-details {
+  margin-top: 0.7rem;
+}
+.amelding-page .ew-amounts-details summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+.amelding-page .rec-payment-hint {
+  margin-top: 0.85rem;
+}
+.amelding-page .poll-status {
+  margin: 0 0 0.75rem;
+}

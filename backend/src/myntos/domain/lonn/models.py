@@ -679,6 +679,11 @@ class EmployeeBenefit(Base):
         ),
         CheckConstraint("monthly_taxable_value >= 0", name="val"),
         CheckConstraint("car_list_price IS NULL OR car_list_price > 0", name="car_price"),
+        CheckConstraint(
+            "car_fuel_type IS NULL OR car_fuel_type IN "
+            "('elbil', 'ladbar_hybrid', 'diesel', 'bensin')",
+            name="car_fuel_type",
+        ),
         CheckConstraint("end_date IS NULL OR end_date >= start_date", name="dates"),
         Index("ix_emp_benefit_company_emp", "company_id", "employee_id"),
     )
@@ -697,6 +702,7 @@ class EmployeeBenefit(Base):
     monthly_taxable_value: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
     car_list_price: Mapped[Decimal | None] = mapped_column(AMOUNT, nullable=True)
     car_first_reg_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    car_fuel_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)

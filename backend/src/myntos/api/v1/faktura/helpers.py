@@ -23,19 +23,32 @@ from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
     DEFAULT_PDF_STYLE,
     PdfStyle,
+    RecurringAutomationMode,
+    RecurringDeliveryChannel,
     RecurringInvoice,
+    RecurringInvoiceRun,
+    RecurringRunStatus,
+    RecurringRunTrigger,
     SalesDocument,
     SalesDocumentLine,
 )
 from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
 from myntos.domain.faktura.service import CreditSummary
 from myntos.domain.faktura.totals import nok_restatement, totals
+from myntos.domain.faktura.vat import clean_decimal, percent
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.models import PeppolTransmission
 from myntos.integrations import ademico
 
+from .recurring_schemas import (
+    RecurringDeliveryPreviewResponse,
+    RecurringInvoiceResponse,
+    RecurringPreviewResponse,
+    RecurringRunResponse,
+    RecurringUpcomingRunResponse,
+)
 from .schemas import (
     CreditNoteRefundResponse,
     FakturaResponse,
@@ -44,7 +57,6 @@ from .schemas import (
     InvoiceSeriesResponse,
     LinePayload,
     LineResponse,
-    RecurringInvoiceResponse,
     TaxSubtotalResponse,
     ViolationResponse,
 )
@@ -77,12 +89,12 @@ def _line_response(line: SalesDocumentLine) -> LineResponse:
     return LineResponse(
         line_no=line.line_no,
         description=line.description,
-        quantity=line.quantity,
+        quantity=clean_decimal(line.quantity),
         unit_code=line.unit_code,
         unit_price=line.unit_price,
-        discount_percent=line.discount_rate * 100,
+        discount_percent=percent(line.discount_rate),
         tax_code=line.tax_code,
-        tax_rate_percent=line.tax_rate * 100,
+        tax_rate_percent=percent(line.tax_rate),
         income_account_number=line.income_account_number,
         net_amount=line.net_amount,
         vat_amount=line.vat_amount,
@@ -95,36 +107,160 @@ def _recurring_response(template: RecurringInvoice) -> RecurringInvoiceResponse:
         id=template.id,
         party_id=template.party_id,
         party_name=template.party.name,
+        party_orgnr=template.party.orgnr,
         title=template.title,
         interval=template.interval,
         next_issue_date=template.next_issue_date,
         end_date=template.end_date,
         payment_terms_days=template.payment_terms_days,
         language=template.language,
+        pdf_style=None if template.pdf_style is None else PdfStyle(template.pdf_style),
+        currency_code=template.currency_code or "NOK",
+        bank_account_id=template.bank_account_id,
+        payment_reference_auto=template.payment_reference_auto,
+        buyer_is_business=bool(template.buyer_is_business),
+        reverse_charge=bool(template.reverse_charge),
         delivery_place=template.delivery_place,
         buyer_reference=template.buyer_reference,
         order_reference=template.order_reference,
+        project_reference=template.project_reference,
         note=template.note,
-        document_discount_percent=template.document_discount_rate * 100,
+        document_discount_percent=percent(template.document_discount_rate),
         document_discount_amount=template.document_discount_amount,
         lines=[
             LinePayload(
                 description=item.description,
-                quantity=item.quantity,
+                quantity=clean_decimal(item.quantity),
                 unit_price=item.unit_price,
                 tax_code=item.tax_code,
                 unit_code=item.unit_code,
-                discount_percent=item.discount_rate * 100,
+                discount_percent=percent(item.discount_rate),
                 income_account_number=item.income_account_number,
             )
             for item in parsed
         ],
+        automation_mode=RecurringAutomationMode(
+            template.automation_mode or RecurringAutomationMode.MANUELL.value
+        ),
+        delivery_channel=RecurringDeliveryChannel(
+            template.delivery_channel or RecurringDeliveryChannel.AUTO.value
+        ),
+        recipient_email=template.recipient_email,
+        bcc_email=template.bcc_email,
+        email_subject=template.email_subject,
+        email_message=template.email_message,
+        include_share_link=bool(template.include_share_link),
         active=template.active,
         last_generated_at=(
             None if template.last_generated_at is None else as_utc(template.last_generated_at)
         ),
+        last_sent_at=None if template.last_sent_at is None else as_utc(template.last_sent_at),
+        last_run_status=(
+            None
+            if template.last_run_status is None
+            else RecurringRunStatus(template.last_run_status)
+        ),
+        last_run_error=template.last_run_error,
+        last_document_id=template.last_document_id,
+        failure_count=template.failure_count or 0,
         created_at=as_utc(template.created_at),
         updated_at=as_utc(template.updated_at),
+    )
+
+
+def _recurring_run_response(run: RecurringInvoiceRun) -> RecurringRunResponse:
+    doc = run.sales_document
+    return RecurringRunResponse(
+        id=run.id,
+        recurring_invoice_id=run.recurring_invoice_id,
+        sales_document_id=run.sales_document_id,
+        document_number=None if doc is None else doc.document_number,
+        scheduled_for=run.scheduled_for,
+        trigger=RecurringRunTrigger(run.trigger),
+        status=RecurringRunStatus(run.status),
+        delivery_summary=run.delivery_summary,
+        error_message=run.error_message,
+        executed_at=as_utc(run.executed_at),
+    )
+
+
+def _recurring_preview_response(
+    preview: recurring_service.RecurringPreviewResult,
+) -> RecurringPreviewResponse:
+    doc = preview.document
+    computed = preview.computed
+    delivery = preview.delivery
+    return RecurringPreviewResponse(
+        buyer_name=doc.buyer_name,
+        buyer_orgnr=doc.buyer_orgnr,
+        buyer_address_line=doc.buyer_address_line,
+        buyer_postal_code=doc.buyer_postal_code,
+        buyer_city=doc.buyer_city,
+        buyer_country=doc.buyer_country,
+        buyer_is_business=doc.buyer_is_business,
+        seller_bank_account=doc.seller_bank_account,
+        preview_document_number=preview.preview_document_number,
+        preview_payment_reference=preview.preview_payment_reference,
+        issue_date=doc.issue_date or preview.upcoming[0].issue_date,
+        delivery_date=doc.delivery_date or doc.issue_date or preview.upcoming[0].issue_date,
+        due_date=doc.due_date or preview.upcoming[0].due_date,
+        currency_code=doc.currency_code,
+        language=doc.language or DEFAULT_LANGUAGE,
+        pdf_style=PdfStyle(doc.pdf_style or DEFAULT_PDF_STYLE),
+        buyer_reference=doc.buyer_reference,
+        order_reference=doc.order_reference,
+        project_reference=doc.project_reference,
+        note=doc.note,
+        lines=[_line_response(line) for line in doc.lines],
+        subtotals=[
+            TaxSubtotalResponse(
+                category=subtotal.category.value,
+                rate_percent=subtotal.percent,
+                reason=localize_text(subtotal.reason) if subtotal.reason else None,
+                taxable_amount=subtotal.taxable_amount,
+                tax_amount=subtotal.tax_amount,
+            )
+            for subtotal in computed.subtotals
+        ],
+        line_total=computed.line_total,
+        allowance_total=computed.allowance_total,
+        net_total=computed.tax_exclusive,
+        vat_total=computed.tax_total,
+        gross_total=computed.payable,
+        markings=compliance.describe_markings(doc),
+        violations=[_violation_response(v) for v in preview.violations],
+        delivery=RecurringDeliveryPreviewResponse(
+            automation_mode=RecurringAutomationMode(delivery.automation_mode),
+            delivery_channel=RecurringDeliveryChannel(delivery.delivery_channel),
+            peppol_configured=delivery.peppol_configured,
+            company_peppol_verified=delivery.company_peppol_verified,
+            buyer_can_receive_ehf=delivery.buyer_can_receive_ehf,
+            eea_email_configured=delivery.eea_email_configured,
+            will_send_ehf=delivery.will_send_ehf,
+            will_send_email=delivery.will_send_email,
+            from_email=delivery.from_email,
+            reply_to=delivery.reply_to,
+            recipient_email=delivery.recipient_email,
+            bcc_email=delivery.bcc_email,
+            email_subject=delivery.email_subject,
+            email_text_body=delivery.email_text_body,
+            email_html_body=delivery.email_html_body,
+            pdf_filename=delivery.pdf_filename,
+            include_share_link=delivery.include_share_link,
+            summary=delivery.summary,
+            blockers=list(delivery.blockers),
+            warnings=list(delivery.warnings),
+        ),
+        upcoming=[
+            RecurringUpcomingRunResponse(
+                issue_date=item.issue_date,
+                due_date=item.due_date,
+                period_label=item.period_label,
+                is_final=item.is_final,
+            )
+            for item in preview.upcoming
+        ],
+        can_auto_send=preview.can_auto_send,
     )
 
 
@@ -135,7 +271,7 @@ async def _peppol_setup_required(db: DbSession, company: Company) -> bool:
     the seller is a private individual without a 9-digit orgnr (who cannot
     register on Peppol and is outside lov 19. juni 2026 nr. 39).
     """
-    if not company.has_orgnr or not ademico.is_configured():
+    if getattr(company, "is_test", False) or not company.has_orgnr or not ademico.is_configured():
         return False
     registration = await peppol_service.get_registration(db, company=company)
     return registration is None or not registration.is_verified
@@ -222,7 +358,7 @@ def _faktura_response(
         payment_reference_auto=document.payment_reference_auto,
         note=document.note,
         reverse_charge=document.reverse_charge,
-        document_discount_percent=document.document_discount_rate * 100,
+        document_discount_percent=percent(document.document_discount_rate),
         document_discount_amount=document.document_discount_amount,
         language=document.language or DEFAULT_LANGUAGE,
         pdf_style=PdfStyle(getattr(document, "pdf_style", None) or DEFAULT_PDF_STYLE),

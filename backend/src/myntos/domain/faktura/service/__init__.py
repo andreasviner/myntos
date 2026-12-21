@@ -92,7 +92,6 @@ from .numbering import (
     format_document_number,
     get_number_series,
     peek_next_document_number,
-    peek_next_number,
     update_number_series,
 )
 from .redate import change_due_date, change_issue_date, preview_change_issue_date
@@ -115,8 +114,11 @@ from .validation import (
     check_now,
     chosen_bank_account_kid_config,
     chosen_bank_account_ocr_enabled,
+    company_email_style_of,
     company_pdf_style_of,
+    effective_email_style_of,
     lookup_exchange_rate,
+    update_company_email_style,
     update_company_pdf_style,
 )
 
@@ -181,6 +183,7 @@ __all__ = [
     "check_with_books",
     "chosen_bank_account_kid_config",
     "chosen_bank_account_ocr_enabled",
+    "company_email_style_of",
     "company_pdf_style_of",
     "copy_as_draft",
     "create_draft",
@@ -188,6 +191,7 @@ __all__ = [
     "credit_summaries",
     "credited_by",
     "delete_draft",
+    "effective_email_style_of",
     "format_document_number",
     "get_document",
     "get_number_series",
@@ -197,9 +201,9 @@ __all__ = [
     "logger",
     "lookup_exchange_rate",
     "peek_next_document_number",
-    "peek_next_number",
     "preview_change_issue_date",
     "previous_month_end_if_lawful",
+    "update_company_email_style",
     "update_company_pdf_style",
     "update_draft",
     "update_number_series",

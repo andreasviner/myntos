@@ -857,7 +857,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api_spesial';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { companyFileSlug, companyOrgnrLabel, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyFileSlug, companyOrgnrLabel, formatDecimalInput, kroner, orgnummer, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import { formatPercent, triggerBlobDownload, validatePartnerOwnershipTotal } from '../lib/spesial';
@@ -1324,7 +1324,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     };
     row.append(
       mkField('Navn', 'dk-p-name', initial?.name ?? ''),
-      mkField('Eierandel %', 'dk-p-pct', initial?.ownership_percent ?? '50'),
+      mkField('Eierandel %', 'dk-p-pct', formatDecimalInput(initial?.ownership_percent ?? '50')),
       mkField('Uttak (NOK)', 'dk-p-withdrawals', initial?.withdrawals_nok ?? '0'),
       mkField('Skjermingsgrunnlag', 'dk-p-shield', initial?.shielding_basis_nok ?? '0'),
     );

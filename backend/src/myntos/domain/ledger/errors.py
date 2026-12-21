@@ -56,6 +56,19 @@ class CompanyOrgnrRequiredError(LedgerError):
     """
 
 
+class TestCompanyForbiddenError(LedgerError):
+    """An external submission, transmission, or live integration is blocked on a test company.
+
+    Test companies (*testforetak*) let users practice bookkeeping, invoicing,
+    and local previews freely, but never contact government registers, send EHF
+    or customer emails, initiate live bank payments, or start paid subscriptions.
+    """
+
+
+class TestCompanyLimitError(LedgerError):
+    """The caller has reached the maximum number of active test companies."""
+
+
 class PrivateAddressRequiredError(LedgerError):
     """A private individual without an orgnr must supply a postal address."""
 
@@ -266,6 +279,10 @@ class TaxCodeNotAllowedError(LedgerError):
 
 class InvalidVatPeriodError(LedgerError):
     """The company's VAT registration date window is invalid (e.g. until < from)."""
+
+
+class InvalidRecurringSetupError(LedgerError):
+    """Recurring invoice company settings are incomplete or invalid."""
 
 
 # --- Composite entries and add-ons ----------------------------------------------

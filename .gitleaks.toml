@@ -2,18 +2,34 @@ title = "Myntos Gitleaks configuration"
 
 [extend]
 # Keep all built-in Gitleaks detection rules and default allowlists active;
-# only suppress known non-secret identifiers and synthetic test fixtures.
+# add custom rules for Myntos credential prefixes and narrowly suppress only
+# confirmed non-secret identifiers and synthetic test fixtures.
 useDefault = true
 
+[[rules]]
+id = "myntos-credential"
+description = "Myntos operator, agent, OAuth, calendar, integration, or webhook credential"
+regex = '''\bmyntos_(?:op|ck|rt|at|ik|whk|ac|cal)_[A-Za-z0-9_-]{24,}\b'''
+
 [allowlist]
-description = "Non-secret OpenAPI/storage identifiers and synthetic unit-test fixtures"
+description = "Non-secret OpenAPI/storage identifiers, docs placeholders, and synthetic unit-test fixtures"
 regexTarget = "secret"
 regexes = [
   # OpenAPI extension keys (backend/src/myntos/api/deps.py)
   '''^x-myntos-[a-z0-9-]+$''',
-  # Browser localStorage/sessionStorage key names (frontend/src/lib/)
-  '''^myntos_[a-z0-9_]+$''',
-  # Synthetic dummy tokens / mock webhook secrets in unit tests
+  # Known non-secret cookie, localStorage/sessionStorage, and format identifiers
+  # (never allowlist myntos_op_ / myntos_ck_ / myntos_rt_ / myntos_at_ / myntos_ik_ / myntos_whk_)
+  '''^myntos_(?:session|dump|status|lang|psd2_return_ctx|hide_psd2_fee_confirm|hide_agent_invite_warning|flow_[a-f0-9]+|oc_[a-z0-9_]+)$''',
+  # Non-secret code/storage constants flagged by generic-api-key entropy heuristics
+  '''^ec\.SECP256R1$''',
+  '''^derived/thumbnail/$''',
+  # Documentation curl placeholders (frontend/src/pages/api.astro, apiexplorer.ts)
+  '''^myntos_(?:at|ik|ck)_DIN_[A-Z_]+$''',
+  # Synthetic dummy tokens, test passwords, and mock webhook secrets in unit tests
   '''^a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4$''',
+  '''^f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4$''',
+  '''^3f9c2a7e5b1d48c6a0e7f2b9d4c1a8e6$''',
   '''^whsec_(?:rotated|test)_[a-zA-Z0-9_-]+$''',
+  '''^et-helt-nytt-passord-2026$''',
+  '''^verify-tok-2026-abc$''',
 ]

@@ -86,12 +86,12 @@ const EXACT: Record<string, string> = {
     'Fernet encryption with keyed HMAC-SHA256 deduplication; never shown in plaintext or logs',
   'Databasedump, SQL-eksponering og uautorisert lesing av personnumre':
     'Database dump, SQL exposure, or unauthorized reading of national ID numbers',
-  'Ansattes kontonummer, adresser, sykefraværsnotater og skatte-/MVA-/årsregnskaps-XML':
-    'Employee bank accounts, addresses, sick-leave notes, and tax/VAT/annual-accounts XML',
-  'AES-256-GCM med kolonnebundet AAD i databasen':
-    'AES-256-GCM with column-bound AAD in the database',
-  'Lekkasje av sensitive personopplysninger, kontonumre og innsendte skatteopplysninger fra databasen':
-    'Database exposure of sensitive personal records, bank account numbers, and statutory filings',
+  'Ansattes kontonummer, adresser, sykefraværsnotater, tredjepartsnøkler og skatte-/MVA-/årsregnskaps-XML':
+    'Employee bank accounts, addresses, sick-leave notes, third-party connector keys, and tax/VAT/annual-accounts XML',
+  'AES-256-GCM med kolonnebundet AAD i databasen (fail-closed for API-nøkler, OAuth-tokens og webhook-hemmeligheter til nettbutikk, betaling og kasse)':
+    'AES-256-GCM with column-bound AAD in the database (fail-closed for webshop, payment, and POS API keys, OAuth tokens, and webhook secrets)',
+  'Lekkasje av sensitive personopplysninger, kontonumre, tilgangsnøkler til eksterne tjenester og innsendte skatteopplysninger fra databasen':
+    'Database exposure of sensitive personal records, bank account numbers, external service access keys, and statutory filings',
   'Passord, API-nøkler og økter': 'Passwords, API keys, and sessions',
   'Argon2id for passord; SHA-256-hash for økter, API-nøkler og invitasjoner (aldri lagret i klartekst)':
     'Argon2id for passwords; SHA-256 hashes for sessions, API keys, and invitations (never stored in plaintext)',
@@ -141,8 +141,8 @@ const EXACT: Record<string, string> = {
   'Kun ved aktivert EHF-sending eller mottak': 'Only when EHF sending or receiving is enabled',
   'Innebygd KI (valgfritt)': 'Built-in AI (optional)',
   'Norge og EU/EØS': 'Norway and EU/EEA',
-  'Avslått som standard; ingen trening på kundedata og ingen lagring av prompter':
-    'Disabled by default; no training on customer data and no prompt retention',
+  'Kan slås helt av per selskap; ingen trening på kundedata og ingen lagring av prompter':
+    'Can be turned off completely per company; no training on customer data and no prompt retention',
   'Rapporter en sårbarhet': 'Report a vulnerability',
   'Kildekoden til kjernen i Myntos er offentlig tilgjengelig slik at hvem som helst kan ettergå sikkerhets- og krypteringskoden. Finner du en sårbarhet, ber vi deg melde fra privat til':
     'The core source code of Myntos is publicly available so anyone can audit our security and encryption implementation. If you discover a vulnerability, please report it privately to',

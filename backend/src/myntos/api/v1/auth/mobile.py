@@ -124,9 +124,10 @@ async def login_apple_native(
 
     Validates the RS256 signature against Apple's published JWKS, checks
     ``iss``, ``aud``, ``exp``, and ``sha256(raw_nonce) == nonce``, enforces all
-    Myntos identity rules (verified email linking, BankID-only protection,
-    reclamation of unconfirmed accounts, and confirmed TOTP 2FA), and returns a
-    revocable Bearer session token. Closed to API keys.
+    Myntos identity rules (existing-account-only login without mobile
+    registration, verified email linking, BankID-only protection, reclamation
+    of unconfirmed accounts, and confirmed TOTP 2FA), and returns a revocable
+    Bearer session token. Closed to API keys.
     """
     try:
         profile = await verifier.verify(
@@ -167,7 +168,11 @@ async def login_apple_native(
         ) from None
 
     try:
-        signed = await service.sign_in_with_provider(db, IdentityProvider.APPLE, profile)
+        # Mobile companion sign-in never registers new accounts or organizations
+        # on-device; unknown Apple identities are refused with 403 no_linked_account.
+        signed = await service.sign_in_with_provider(
+            db, IdentityProvider.APPLE, profile, allow_create=False
+        )
     except ValueError:
         raise InvalidCredentialsError(
             "Apple delte ikke e-postadressen din. Prøv igjen og tillat deling av e-post."

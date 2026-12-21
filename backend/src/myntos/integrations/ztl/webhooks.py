@@ -5,12 +5,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
-from urllib.parse import quote
 
 from myntos.core.clock import as_utc
 from myntos.domain.bank.errors import InvalidOpenBankingRequestError, OpenBankingRemoteError
 
-from .errors import _parse_datetime, _validate_https_url
+from .errors import _parse_datetime, _safe_path_segment, _validate_https_url
 from .transport import _ZtlTransportBase
 from .types import (
     ZtlWebhookDelivery,
@@ -80,9 +79,10 @@ class _ZtlWebhooksMixin(_ZtlTransportBase):
         return tuple(self._parse_webhook_subscription(item, req_id) for item in raw)
 
     async def get_webhook_subscription(self, subscription_id: str) -> ZtlWebhookSubscription:
+        sub_seg = _safe_path_segment(subscription_id, label="abonnement-ID")
         raw, req_id = await self._request(
             "GET",
-            f"/api/webhooks/subscription/{quote(subscription_id.strip(), safe='')}",
+            f"/api/webhooks/subscription/{sub_seg}",
             action_nb="oppslag på webhook-abonnement",
         )
         return self._parse_webhook_subscription(raw, req_id)
@@ -150,9 +150,10 @@ class _ZtlWebhooksMixin(_ZtlTransportBase):
             raise InvalidOpenBankingRequestError(
                 "Oppgi minst en hendelsestype for webhook-abonnementet."
             )
+        sub_seg = _safe_path_segment(subscription_id, label="abonnement-ID")
         raw, req_id = await self._request(
             "PATCH",
-            f"/api/webhooks/subscription/{quote(subscription_id.strip(), safe='')}",
+            f"/api/webhooks/subscription/{sub_seg}",
             action_nb="oppdatering av webhook-abonnement",
             json_body={
                 "targetUrl": safe_url,
@@ -162,18 +163,20 @@ class _ZtlWebhooksMixin(_ZtlTransportBase):
         return self._parse_webhook_subscription(raw, req_id)
 
     async def delete_webhook_subscription(self, subscription_id: str) -> str | None:
+        sub_seg = _safe_path_segment(subscription_id, label="abonnement-ID")
         _, req_id = await self._request(
             "DELETE",
-            f"/api/webhooks/subscription/{quote(subscription_id.strip(), safe='')}",
+            f"/api/webhooks/subscription/{sub_seg}",
             action_nb="sletting av webhook-abonnement",
             expect_no_content=True,
         )
         return req_id
 
     async def rotate_webhook_secret(self, subscription_id: str) -> ZtlWebhookSecretRotation:
+        sub_seg = _safe_path_segment(subscription_id, label="abonnement-ID")
         raw, req_id = await self._request(
             "POST",
-            f"/api/webhooks/subscription/{quote(subscription_id.strip(), safe='')}/rotate-secret",
+            f"/api/webhooks/subscription/{sub_seg}/rotate-secret",
             action_nb="rotasjon av signeringshemmelighet for webhook",
         )
         if not isinstance(raw, dict) or not raw.get("id") or not raw.get("signingSecret"):
@@ -192,12 +195,10 @@ class _ZtlWebhooksMixin(_ZtlTransportBase):
         cleaned = bearer_token.strip()
         if not cleaned:
             raise InvalidOpenBankingRequestError("Bearer-token for webhook kan ikke være tomt.")
+        sub_seg = _safe_path_segment(subscription_id, label="abonnement-ID")
         raw, req_id = await self._request(
             "POST",
-            (
-                f"/api/webhooks/subscription/{quote(subscription_id.strip(), safe='')}"
-                "/rotate-bearer-token"
-            ),
+            f"/api/webhooks/subscription/{sub_seg}/rotate-bearer-token",
             action_nb="rotasjon av bearer-token for webhook",
             json_body={"bearerToken": cleaned},
         )
@@ -224,9 +225,10 @@ class _ZtlWebhooksMixin(_ZtlTransportBase):
             params["to"] = as_utc(to_at).isoformat()
         if limit is not None:
             params["limit"] = str(max(1, min(limit, 100)))
+        sub_seg = _safe_path_segment(subscription_id, label="abonnement-ID")
         raw, req_id = await self._request(
             "GET",
-            f"/api/webhooks/subscription/{quote(subscription_id.strip(), safe='')}/deliveries",
+            f"/api/webhooks/subscription/{sub_seg}/deliveries",
             action_nb="henting av webhook-leveringer",
             params=params or None,
         )
@@ -245,12 +247,11 @@ class _ZtlWebhooksMixin(_ZtlTransportBase):
     async def get_webhook_delivery(
         self, subscription_id: str, delivery_id: str
     ) -> ZtlWebhookDeliveryDetail:
+        sub_seg = _safe_path_segment(subscription_id, label="abonnement-ID")
+        del_seg = _safe_path_segment(delivery_id, label="leverings-ID")
         raw, req_id = await self._request(
             "GET",
-            (
-                f"/api/webhooks/subscription/{quote(subscription_id.strip(), safe='')}"
-                f"/deliveries/{quote(delivery_id.strip(), safe='')}"
-            ),
+            f"/api/webhooks/subscription/{sub_seg}/deliveries/{del_seg}",
             action_nb="oppslag på webhook-levering",
         )
         if not isinstance(raw, dict) or not isinstance(raw.get("delivery"), dict):
@@ -296,12 +297,11 @@ class _ZtlWebhooksMixin(_ZtlTransportBase):
     async def retry_webhook_delivery(
         self, subscription_id: str, delivery_id: str
     ) -> ZtlWebhookRetryResult:
+        sub_seg = _safe_path_segment(subscription_id, label="abonnement-ID")
+        del_seg = _safe_path_segment(delivery_id, label="leverings-ID")
         raw, req_id = await self._request(
             "POST",
-            (
-                f"/api/webhooks/subscription/{quote(subscription_id.strip(), safe='')}"
-                f"/deliveries/{quote(delivery_id.strip(), safe='')}/retry"
-            ),
+            f"/api/webhooks/subscription/{sub_seg}/deliveries/{del_seg}/retry",
             action_nb="nytt forsøk på webhook-levering",
         )
         res_id = (
@@ -312,9 +312,10 @@ class _ZtlWebhooksMixin(_ZtlTransportBase):
         return ZtlWebhookRetryResult(delivery_id=res_id, ztl_request_id=req_id)
 
     async def test_webhook_subscription(self, subscription_id: str) -> ZtlWebhookTestResult:
+        sub_seg = _safe_path_segment(subscription_id, label="abonnement-ID")
         raw, req_id = await self._request(
             "POST",
-            f"/api/webhooks/subscription/{quote(subscription_id.strip(), safe='')}/test",
+            f"/api/webhooks/subscription/{sub_seg}/test",
             action_nb="testing av webhook-abonnement",
         )
         if not isinstance(raw, dict) or not raw.get("deliveryId") or "succeeded" not in raw:

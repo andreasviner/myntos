@@ -616,11 +616,9 @@ async def post_feriepenger_adjustment(
     user_id: int | None,
 ) -> FeriepengerAdjustmentResult:
     """Post one balanced ``LONN`` voucher adjusting YTD feriepenger accruals for ``year``."""
+    # Lock the company row so concurrent adjustments serialize even before PayrollSettings exists.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     settings = await get_settings_for_company(db, company)
-    # Lock company payroll settings so concurrent requests cannot double-book the same YTD delta.
-    await db.execute(
-        select(PayrollSettings.id).where(PayrollSettings.id == settings.id).with_for_update()
-    )
 
     preview = await preview_feriepenger_adjustment(
         db,
@@ -721,6 +719,8 @@ async def post_feriepenger_adjustment(
             settings.default_feriepenger_rate = preview.target_rate
             settings.updated_at = now
             settings.updated_by_user_id = user_id
+            if settings.id is None:
+                db.add(settings)
             affected_ids = [ln.employee_id for ln in preview.lines]
             if affected_ids:
                 emp_objs = list(

@@ -72,7 +72,8 @@ export const PROGRAMS: readonly Program[] = [
     guide: 'conta',
     printout: false,
     software: 'conta',
-    exportSummary: 'SAF-T (ZIP), hovedbok/saldobalanse (CSV/Excel), kontakt-/produktlister og bilagsarkiv (ZIP).',
+    exportSummary:
+      'SAF-T v1.30/v1.40 (ZIP/XML), hovedbok/saldobalanse (CSV/Excel), kontakt-/produktlister og bilagsarkiv (ZIP).',
   },
   {
     slug: 'dnb-regnskap',

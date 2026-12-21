@@ -19,7 +19,9 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install uv
         uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
         with:
@@ -41,11 +43,13 @@ jobs:
         run: uv run pytest
       - name: Migration immutability check (PR)
         if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
           tmp_base="$(mktemp -d)"
           trap 'rm -rf "$tmp_base"' EXIT
-          git archive "origin/${{ github.base_ref }}" -- migrations/versions \
+          git archive "origin/$BASE_REF" -- migrations/versions \
             | tar -C "$tmp_base" -xf -
           uv run python -m myntos.db.verify_schema --fingerprint-migrations "$tmp_base/migrations/versions" \
             | uv run python -m myntos.db.verify_schema --check-immutable - migrations/versions
@@ -62,7 +66,9 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # With no `version`, the action takes pnpm's version from `packageManager`
       # in <repo>/package.json, not the job's working directory, and there is no
       # package.json at the root: without this the job dies here, before
@@ -106,7 +112,9 @@ jobs:
       run:
         working-directory: ansatt
     steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with:
           package_json_file: ansatt/package.json
@@ -136,7 +144,9 @@ jobs:
       run:
         working-directory: timelister
     steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with:
           package_json_file: timelister/package.json
@@ -163,9 +173,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

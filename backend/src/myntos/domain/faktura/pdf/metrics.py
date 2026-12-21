@@ -159,24 +159,32 @@ def _split_token(
 
     Prefers breaking after a hyphen or slash -- Norwegian cost-centre and project
     references often carry no spaces -- and falls back to a character cut so
-    nothing is dropped or overruns its column.
+    nothing is dropped or overruns its column. Runs in O(len(token)) time by
+    accumulating character widths incrementally rather than re-measuring prefixes.
     """
+    if not token:
+        return []
+    scale = size / 1000.0
+    widths = [_char_width(ch, bold=bold, serif=serif) * scale for ch in token]
     chunks: list[str] = []
-    while token and text_width(token, size, bold=bold, serif=serif) > limit:
-        end = 1
-        while (
-            end < len(token) and text_width(token[: end + 1], size, bold=bold, serif=serif) <= limit
-        ):
+    start = 0
+    length = len(token)
+    while start < length:
+        end = start + 1
+        acc = widths[start]
+        while end < length and acc + widths[end] <= limit:
+            acc += widths[end]
             end += 1
-        cut = end
-        for index in range(end - 1, 0, -1):
-            if token[index] in "-/":
-                cut = index + 1
-                break
-        chunks.append(token[:cut])
-        token = token[cut:]
-    if token:
-        chunks.append(token)
+        if end < length:
+            cut = end
+            for index in range(end - 1, start, -1):
+                if token[index] in "-/":
+                    cut = index + 1
+                    break
+        else:
+            cut = end
+        chunks.append(token[start:cut])
+        start = cut
     return chunks
 
 

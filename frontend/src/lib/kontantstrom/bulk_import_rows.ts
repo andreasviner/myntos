@@ -107,7 +107,9 @@ export function renderBulkRows(
       fillTaxSelect(vatCodeSelect, ctx.catalogue.tax_codes);
     }
     const chosenType = ctx.catalogue?.types.find((entry) => entry.code === draft.type_code);
-    narrowTaxSelect(vatCodeSelect, chosenType?.books_as ?? null);
+    const chosenNoVatOnly =
+      chosenType?.account_number === '1500' || chosenType?.account_number === '2400';
+    narrowTaxSelect(vatCodeSelect, chosenType?.books_as ?? null, chosenNoVatOnly);
     vatCodeSelect.value = draft.tax_code || chosenType?.default_tax_code || '0';
     vatCodeField.append(vatCodeSelect);
 
@@ -206,13 +208,15 @@ export function renderBulkRows(
     );
     methodSelect.value = draft.payment_method;
     const syncRowCardOption = (): void => {
-      const isSettlement = catSelect.value === 'kredittkort_oppgjor';
+      const disallowsCard =
+        catSelect.value === 'kredittkort_oppgjor' ||
+        catSelect.value === 'kundefordring_oppgjor';
       const cardOpt = methodSelect.querySelector<HTMLOptionElement>('option[value="kredittkort"]');
       if (cardOpt !== null) {
-        cardOpt.disabled = isSettlement;
-        cardOpt.hidden = isSettlement;
+        cardOpt.disabled = disallowsCard;
+        cardOpt.hidden = disallowsCard;
       }
-      if (isSettlement && methodSelect.value === 'kredittkort') {
+      if (disallowsCard && methodSelect.value === 'kredittkort') {
         methodSelect.value = 'bank';
         draft.payment_method = 'bank';
       }
@@ -249,7 +253,9 @@ export function renderBulkRows(
         draft.direction = picked.direction;
         dirSelect.value = picked.direction;
         draft.account_number = picked.account_number;
-        narrowTaxSelect(vatCodeSelect, picked.books_as);
+        const pickedNoVatOnly =
+          picked.account_number === '1500' || picked.account_number === '2400';
+        narrowTaxSelect(vatCodeSelect, picked.books_as, pickedNoVatOnly);
         vatCodeSelect.value = picked.default_tax_code;
         draft.tax_code = picked.default_tax_code;
         if (!supportsPartialVatOverride(ctx.catalogue, picked.default_tax_code)) {

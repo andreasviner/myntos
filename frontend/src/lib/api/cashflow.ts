@@ -96,6 +96,17 @@ export interface AttachmentInfo {
   sha256: string;
 }
 
+export interface RemovedAttachmentInfo {
+  id: number;
+  filename: string;
+  content_type: string;
+  byte_size: number;
+  sha256: string;
+  removed_at: string;
+  removed_by_name: string | null;
+  removed_reason: string | null;
+}
+
 export interface CashFlowEntry {
   id: number;
   voucher_no: string;
@@ -146,6 +157,8 @@ export interface CashFlowEntry {
    */
   created_via: string | null;
   attachments: AttachmentInfo[];
+  /** Files previously attached to this voucher and marked removed in the § 13 audit trail. */
+  removed_attachments?: RemovedAttachmentInfo[];
   /**
    * The lines of a composite entry (`type_code` `sammensatt`): one payment,
    * several trades behind it. Empty for an ordinary entry. On a composite entry
@@ -327,6 +340,7 @@ export const recordCashFlow = (
     tax_code?: string | null;
     vat_amount?: string | null;
     payment_method: CashFlowPaymentMethod;
+    payment_account_number?: string | null;
     party_id?: number | null;
     account_number?: string | null;
     dimension_value_ids?: number[];
@@ -375,6 +389,7 @@ export const editCashFlow = (
     tax_code?: string | null;
     vat_amount?: string | null;
     payment_method: CashFlowPaymentMethod;
+    payment_account_number?: string | null;
     party_id?: number | null;
     account_number?: string | null;
     dimension_value_ids?: number[];
@@ -479,22 +494,6 @@ export const previewCashFlowImport = (
   );
 };
 
-export const importCashFlowSpreadsheet = (
-  companyId: number,
-  file: File,
-  options: { createMissingParties?: boolean } = {},
-): Promise<CashFlowImportResponse> => {
-  const qs = new URLSearchParams({
-    create_missing_parties: options.createMissingParties === false ? 'false' : 'true',
-  });
-  const form = new FormData();
-  form.append('file', file);
-  return request<CashFlowImportResponse>(
-    `/api/v1/companies/${companyId}/cashflow/import?${qs.toString()}`,
-    { method: 'POST', body: form },
-  );
-};
-
 export const previewCashFlowImportRows = (
   companyId: number,
   payload: CashFlowImportRowsPayload,
@@ -543,6 +542,19 @@ export const checkDuplicateDocuments = (
 
 export const documentUrl = (companyId: number, attachmentId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/dokument/${attachmentId}`;
+
+/**
+ * Mark a mistakenly uploaded bilag attachment as removed while preserving the
+ * underlying file and metadata for the five-year bokføringsloven § 13 audit trail.
+ */
+export const removeDocument = (
+  companyId: number,
+  attachmentId: number,
+  reason?: string | null,
+): Promise<RemovedAttachmentInfo> =>
+  json<RemovedAttachmentInfo>(`/api/v1/companies/${companyId}/dokument/${attachmentId}/fjern`, 'POST', {
+    reason: reason ?? null,
+  });
 
 // --- Document archive (dokumentarkiv) ---------------------------------------------
 
@@ -703,7 +715,19 @@ export const fetchThumbnail = async (
   }
   try {
     const response = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include' });
-    return response.ok ? await response.blob() : null;
+    if (!response.ok) return null;
+    const contentType = (response.headers.get('content-type') ?? '')
+      .split(';', 1)[0]
+      .trim()
+      .toLowerCase();
+    if (
+      contentType !== 'image/jpeg' &&
+      contentType !== 'image/png' &&
+      contentType !== 'image/webp'
+    ) {
+      return null;
+    }
+    return new Blob([await response.arrayBuffer()], { type: contentType });
   } catch {
     return null;
   }

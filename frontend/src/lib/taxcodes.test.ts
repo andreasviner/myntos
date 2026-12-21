@@ -5,6 +5,7 @@ import {
   fitsSide,
   isDeductibleReverseCharge,
   isNonDeductibleReverseCharge,
+  narrowTaxSelect,
   percent,
   reverseChargeHint,
   taxCodeGroups,
@@ -81,6 +82,40 @@ describe('which side a code goes with', () => {
 
   it('fits a code without a kind to either side', () => {
     expect(fitsSide(undefined, 'inn') && fitsSide(null, 'ut')).toBe(true);
+  });
+
+  it('hides every VAT group when noVatOnly is true, leaving only code 0 visible', () => {
+    const makeOption = (value: string, hidden = false) => ({
+      value,
+      hidden,
+    });
+    const makeGroup = (kind: string, values: string[]) => {
+      const options = values.map((v) => makeOption(v));
+      return {
+        dataset: { kind },
+        hidden: false,
+        querySelectorAll: () => options,
+        options,
+      };
+    };
+    const groups = [
+      makeGroup('utgaaende', ['3', '5']),
+      makeGroup('inngaaende', ['1']),
+      makeGroup('omvendt', ['86']),
+    ];
+    const fakeSelect = {
+      querySelectorAll: () => groups,
+    };
+
+    narrowTaxSelect(fakeSelect as unknown as HTMLSelectElement, 'inn', true);
+    expect(groups.every((g) => g.hidden)).toBe(true);
+    expect(groups.every((g) => g.options.every((o) => o.hidden))).toBe(true);
+
+    narrowTaxSelect(fakeSelect as unknown as HTMLSelectElement, 'inn', false);
+    expect(groups[0].hidden).toBe(false);
+    expect(groups[0].options.every((o) => !o.hidden)).toBe(true);
+    expect(groups[1].hidden).toBe(true);
+    expect(groups[2].hidden).toBe(true);
   });
 });
 

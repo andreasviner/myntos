@@ -27,16 +27,11 @@ Key safety & compliance invariants:
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import logging
-import os
-import stat
-from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from pathlib import Path
 from weakref import WeakKeyDictionary
 from zoneinfo import ZoneInfo
 
@@ -47,8 +42,12 @@ from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
-from myntos.db.session import get_session_factory
-from myntos.domain.bank.errors import BankStatementError, OpenBankingRateLimitedError
+from myntos.core.schedule import seconds_until_aligned_tick
+from myntos.domain.bank.errors import (
+    BankStatementError,
+    OpenBankingRateLimitedError,
+    OpenBankingRemoteError,
+)
 from myntos.domain.bank.payment_models import (
     BankConnectedAccount,
     BankConsent,
@@ -60,18 +59,27 @@ from myntos.domain.bank.payment_models import (
 from myntos.domain.ledger.models import Company, CompanyBankAccount
 from myntos.domain.webhooks import service as webhook_service
 from myntos.integrations import open_banking, ztl, ztl_service
-from myntos.integrations.ztl import (
-    DEFAULT_WEBHOOK_EVENT_TYPES,
-    ZTL_CLIENT,
-    ZtlClient,
-    ZtlWebhookSubscription,
-)
+from myntos.integrations.ztl import ZTL_CLIENT, ZtlClient
 from myntos.integrations.ztl_service import (
     ACTIVE_CONSENT_STATUSES,
     FINAL_ONBOARDING_STATUSES,
     FINAL_PAYMENT_STATUSES,
 )
-from myntos.storage import get_storage
+from myntos.integrations.ztl_sync_cli import (
+    _cmd_check,
+    _cmd_deliveries,
+    _cmd_off,
+    _cmd_on,
+    _cmd_retry,
+    _cmd_rotate_secret,
+    _cmd_status,
+    _cmd_sweep,
+    _cmd_test,
+    _resolve_bearer_from_env,
+    _select_subscription,
+    _write_secret_file,
+    main,
+)
 from myntos.storage.base import DocumentStorage
 
 logger = logging.getLogger(__name__)
@@ -204,8 +212,9 @@ def _min_auto_sync_gap(max_per_day: int, slots: tuple[time, ...]) -> timedelta |
 
 
 def _next_sweep_sleep_seconds(interval: int, *, now: datetime | None = None) -> float:
-    """Return seconds to sleep until the next sweep or Oslo AIS slot, whichever is first."""
-    base = float(interval)
+    """Return seconds to sleep until the next aligned sweep or Oslo AIS slot, whichever is first."""
+    ref_now = as_utc(now or utc_now())
+    base = seconds_until_aligned_tick(interval, now=ref_now)
     settings = get_settings()
     slots = _resolve_auto_sync_slots(
         settings.ztl_auto_sync_max_per_day,
@@ -213,7 +222,6 @@ def _next_sweep_sleep_seconds(interval: int, *, now: datetime | None = None) -> 
     )
     if not slots:
         return base
-    ref_now = as_utc(now or utc_now())
     next_slot = _next_slot_utc(ref_now, slots)
     until_slot = (next_slot - ref_now).total_seconds() + _SLOT_WAKEUP_BUFFER_SECONDS
     if 0 < until_slot < base:
@@ -261,6 +269,7 @@ async def _sweep_onboardings(
                     .join(Company, Company.id == BankOnboarding.company_id)
                     .where(
                         Company.closed_at.is_(None),
+                        Company.is_test.is_(False),
                         BankOnboarding.provider == OpenBankingProviderCode.ZTL.value,
                         BankOnboarding.external_onboarding_id.is_not(None),
                         BankOnboarding.status.notin_(tuple(FINAL_ONBOARDING_STATUSES)),
@@ -310,7 +319,7 @@ async def _sweep_onboardings(
                         )
                         if intl_status:
                             ob.international_payments_status = intl_status
-                    except Exception:
+                    except (OpenBankingRemoteError, BankStatementError, httpx.HTTPError):
                         logger.debug(
                             "ZTL international payments status unavailable during sweep "
                             "for company=%s onboarding=%s",
@@ -321,7 +330,7 @@ async def _sweep_onboardings(
                 await db.commit()
                 if (ob.status, ob.signing_status, ob.international_payments_status) != old_state:
                     updated += 1
-            except Exception as exc:
+            except (OpenBankingRemoteError, BankStatementError, httpx.HTTPError) as exc:
                 await db.rollback()
                 errors += 1
                 logger.warning(
@@ -329,6 +338,14 @@ async def _sweep_onboardings(
                     ob_id,
                     company_id,
                     type(exc).__name__,
+                )
+            except Exception:
+                await db.rollback()
+                errors += 1
+                logger.exception(
+                    "Unexpected error in ZTL sweep polling onboarding=%s company=%s",
+                    ob_id,
+                    company_id,
                 )
     return updated, errors
 
@@ -351,6 +368,7 @@ async def _sweep_payments(
                     .join(Company, Company.id == BankPaymentInstruction.company_id)
                     .where(
                         Company.closed_at.is_(None),
+                        Company.is_test.is_(False),
                         BankPaymentInstruction.provider == OpenBankingProviderCode.ZTL.value,
                         BankPaymentInstruction.external_payment_id.is_not(None),
                         BankPaymentInstruction.status.notin_(tuple(FINAL_PAYMENT_STATUSES)),
@@ -368,7 +386,11 @@ async def _sweep_payments(
         async with sessions() as db:
             try:
                 company = await db.scalar(
-                    select(Company).where(Company.id == company_id, Company.closed_at.is_(None))
+                    select(Company).where(
+                        Company.id == company_id,
+                        Company.closed_at.is_(None),
+                        Company.is_test.is_(False),
+                    )
                 )
                 if company is None:
                     continue
@@ -400,7 +422,7 @@ async def _sweep_payments(
                     or refreshed.payroll_transactions_json != old_txs
                 ):
                     updated += 1
-            except Exception as exc:
+            except (OpenBankingRemoteError, BankStatementError, httpx.HTTPError) as exc:
                 await db.rollback()
                 errors += 1
                 logger.warning(
@@ -408,6 +430,14 @@ async def _sweep_payments(
                     instr_id,
                     company_id,
                     type(exc).__name__,
+                )
+            except Exception:
+                await db.rollback()
+                errors += 1
+                logger.exception(
+                    "Unexpected error in ZTL sweep polling payment=%s company=%s",
+                    instr_id,
+                    company_id,
                 )
         if deliver_webhooks and delivery_ids:
             await webhook_service.deliver_queued_by_ids(
@@ -434,6 +464,7 @@ async def _sweep_consents(
                     .join(Company, Company.id == BankConsent.company_id)
                     .where(
                         Company.closed_at.is_(None),
+                        Company.is_test.is_(False),
                         BankConsent.provider == OpenBankingProviderCode.ZTL.value,
                         BankConsent.status.in_(
                             (
@@ -456,7 +487,11 @@ async def _sweep_consents(
         async with sessions() as db:
             try:
                 company = await db.scalar(
-                    select(Company).where(Company.id == company_id, Company.closed_at.is_(None))
+                    select(Company).where(
+                        Company.id == company_id,
+                        Company.closed_at.is_(None),
+                        Company.is_test.is_(False),
+                    )
                 )
                 if company is None:
                     continue
@@ -538,7 +573,7 @@ async def _sweep_consents(
                         delivery_ids = [int(i) for i in queued]
                     await db.commit()
                     consents_updated += 1
-            except Exception as exc:
+            except (OpenBankingRemoteError, BankStatementError, httpx.HTTPError) as exc:
                 await db.rollback()
                 errors += 1
                 logger.warning(
@@ -546,6 +581,14 @@ async def _sweep_consents(
                     consent_id,
                     company_id,
                     type(exc).__name__,
+                )
+            except Exception:
+                await db.rollback()
+                errors += 1
+                logger.exception(
+                    "Unexpected error in ZTL sweep refreshing consent=%s company=%s",
+                    consent_id,
+                    company_id,
                 )
         if deliver_webhooks and delivery_ids:
             await webhook_service.deliver_queued_by_ids(
@@ -565,14 +608,22 @@ async def _sweep_ais_accounts(
 ) -> tuple[int, int, int, int, int, int]:
     """Run unattended AIS syncs respecting PSD2 RTS Art. 36(5) daily access limits."""
     async with sessions() as db:
-        rows = list(
+        raw_rows = list(
             (
                 await db.execute(
-                    select(BankConnectedAccount.id, BankConnectedAccount.company_id)
+                    select(
+                        BankConnectedAccount.id,
+                        BankConnectedAccount.company_id,
+                        BankConnectedAccount.company_bank_account_id,
+                        BankConnectedAccount.bban,
+                        BankConnectedAccount.iban,
+                        BankConsent.status,
+                    )
                     .join(BankConsent, BankConsent.id == BankConnectedAccount.consent_id)
                     .join(Company, Company.id == BankConnectedAccount.company_id)
                     .where(
                         Company.closed_at.is_(None),
+                        Company.is_test.is_(False),
                         BankConsent.provider == OpenBankingProviderCode.ZTL.value,
                         BankConsent.status.in_(tuple(ACTIVE_CONSENT_STATUSES)),
                         BankConsent.auto_sync_enabled.is_(True),
@@ -586,8 +637,32 @@ async def _sweep_ais_accounts(
             ).all()
         )
 
-    if not rows:
+    if not raw_rows:
         return 0, 0, 0, 0, 0, 0
+
+    # When multiple active consents cover the same physical bank account on a
+    # company (e.g. proactive renewal before the older consent expires), keep
+    # only the newest/strongest active connected account so background sweeps
+    # never double-spend PSD2 daily quotas or mix consent-scoped IDs.
+    best_by_physical: dict[tuple[int, str, str], tuple[tuple[int, int], int]] = {}
+    for acct_id, company_id, ba_id, bban, iban, consent_status in raw_rows:
+        bban_norm = ztl_service._normalise_bban(bban) or ztl_service._normalise_bban(iban)
+        if bban_norm:
+            phys_key = (company_id, "bban", bban_norm)
+        elif ba_id is not None:
+            phys_key = (company_id, "ba", str(ba_id))
+        else:
+            phys_key = (company_id, "acct", str(acct_id))
+        status_rank = 2 if consent_status == BankConsentStatus.AKTIV.value else 1
+        priority = (status_rank, acct_id)
+        current_best = best_by_physical.get(phys_key)
+        if current_best is None or priority > current_best[0]:
+            best_by_physical[phys_key] = (priority, acct_id)
+
+    selected_ids = {aid for _, aid in best_by_physical.values()}
+    rows = [
+        (acct_id, company_id) for acct_id, company_id, *_ in raw_rows if acct_id in selected_ids
+    ]
 
     settings = get_settings()
     oslo_today = ztl_service.oslo_now(ref_now).date()
@@ -609,7 +684,11 @@ async def _sweep_ais_accounts(
         async with sessions() as db:
             try:
                 company = await db.scalar(
-                    select(Company).where(Company.id == company_id, Company.closed_at.is_(None))
+                    select(Company).where(
+                        Company.id == company_id,
+                        Company.closed_at.is_(None),
+                        Company.is_test.is_(False),
+                    )
                 )
                 if company is None:
                     continue
@@ -753,7 +832,7 @@ async def _sweep_ais_accounts(
                     company_id,
                     acct_id,
                 )
-            except Exception as exc:
+            except (OpenBankingRemoteError, BankStatementError, httpx.HTTPError) as exc:
                 await db.rollback()
                 errors += 1
                 logger.warning(
@@ -761,6 +840,15 @@ async def _sweep_ais_accounts(
                     company_id,
                     acct_id,
                     type(exc).__name__,
+                )
+            except Exception:
+                await db.rollback()
+                errors += 1
+                logger.exception(
+                    "Unexpected error in ZTL unattended AIS sync for company=%s "
+                    "connected_account=%s",
+                    company_id,
+                    acct_id,
                 )
         if deliver_webhooks and delivery_ids:
             await webhook_service.deliver_queued_by_ids(
@@ -921,427 +1009,25 @@ async def sweep_regularly(
         await asyncio.sleep(_next_sweep_sleep_seconds(interval))
 
 
-# --- Operator CLI ---------------------------------------------------------------
-
-
-def _select_subscription(
-    subs: tuple[ZtlWebhookSubscription, ...],
-    *,
-    subscription_id: str | None,
-    target_url: str | None,
-) -> ZtlWebhookSubscription | None:
-    if subscription_id:
-        wanted = subscription_id.strip()
-        for sub in subs:
-            if sub.subscription_id == wanted:
-                return sub
-        return None
-    if target_url:
-        wanted_url = target_url.strip().rstrip("/")
-        for sub in subs:
-            if sub.target_url.rstrip("/") == wanted_url:
-                return sub
-    if len(subs) == 1:
-        return subs[0]
-    return None
-
-
-def _write_secret_file(path: Path, secret: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(f"ZTL_WEBHOOK_SIGNING_SECRET={secret}\n")
-    except Exception:
-        os.close(fd)
-        raise
-
-
-def _resolve_bearer_from_env(bearer_env: str | None) -> str | None:
-    if not bearer_env:
-        return None
-    env_name = bearer_env.strip()
-    raw = os.environ.get(env_name, "").strip()
-    if raw:
-        return raw
-    if env_name == "ZTL_WEBHOOK_BEARER_TOKEN":
-        token = get_settings().ztl_webhook_bearer_token
-        if token is not None and token.get_secret_value().strip():
-            return token.get_secret_value().strip()
-    return None
-
-
-async def _cmd_check(client: ZtlClient = ZTL_CLIENT) -> int:
-    settings = get_settings()
-    creds = ztl.resolve_credentials()
-    env = ztl.resolve_environment()
-    print(f"environment:                {env}")
-    if creds is None:
-        print("credentials:                MISSING")
-        return 1
-    print(f"api_base_url:               {creds.api_base_url}")
-    print(f"oidc_base_url:              {creds.oidc_base_url}")
-    print(f"onboarding_base_url:        {creds.onboarding_base_url}")
-    print(f"partner_id_set:             {bool(creds.partner_id)}")
-    print(f"webhook_secret_configured:  {settings.ztl_webhook_configured}")
-
-    await client._get_access_token(creds, force_refresh=True)
-    print("oauth2_token:               OK")
-
-    bank_counts: list[str] = []
-    for cc in ("NO", "SE", "DK"):
-        banks = await client.list_supported_banks(cc, force_refresh=True)
-        bank_counts.append(f"{cc}={len(banks)}")
-    print(f"supported_banks:            {', '.join(bank_counts)}")
-
-    company_types = await client.list_supported_company_types("NO")
-    codes = ", ".join(ct.code for ct in company_types) or "-"
-    print(f"supported_company_types_no: {len(company_types)} ({codes})")
-
-    subs = await client.list_webhook_subscriptions()
-    print(f"webhook_subscriptions:      {len(subs)}")
-    for sub in subs:
-        print(
-            f"  - id={sub.subscription_id} enabled={sub.enabled} "
-            f"url={sub.target_url} bearer={sub.has_bearer_token} "
-            f"events={','.join(sub.event_types)}"
-        )
-    return 0
-
-
-async def _cmd_status(client: ZtlClient = ZTL_CLIENT) -> int:
-    settings = get_settings()
-    creds = ztl.resolve_credentials()
-    print(f"environment:                {ztl.resolve_environment()}")
-    print(f"api_base_url:               {creds.api_base_url if creds else '-'}")
-    print(f"webhook_secret_configured:  {settings.ztl_webhook_configured}")
-    subs = await client.list_webhook_subscriptions()
-    print(f"subscriptions:              {len(subs)}")
-    for sub in subs:
-        print(
-            f"\n[{sub.subscription_id}] enabled={sub.enabled} "
-            f"bearer={sub.has_bearer_token} url={sub.target_url}"
-        )
-        print(f"  events: {', '.join(sub.event_types)}")
-        page = await client.list_webhook_deliveries(sub.subscription_id, limit=50)
-        counts = Counter(d.status for d in page.deliveries)
-        summary_str = ", ".join(f"{k}={v}" for k, v in sorted(counts.items())) if counts else "none"
-        print(f"  recent_deliveries ({len(page.deliveries)}): {summary_str}")
-        if page.deliveries:
-            latest = page.deliveries[0]
-            print(
-                f"  latest: id={latest.delivery_id} event={latest.event_type} "
-                f"status={latest.status} http={latest.last_response_code or '-'} "
-                f"attempts={latest.attempt_count}"
-            )
-    return 0
-
-
-async def _cmd_on(
-    *,
-    target_url: str,
-    event_types: list[str],
-    bearer_env: str | None,
-    output_path: Path | None,
-    client: ZtlClient = ZTL_CLIENT,
-) -> int:
-    bearer_token = _resolve_bearer_from_env(bearer_env)
-    if bearer_env and not bearer_token:
-        print(f"Environment variable {bearer_env} is empty or unset; aborting.")
-        return 1
-
-    subs = await client.list_webhook_subscriptions()
-    existing = _select_subscription(subs, subscription_id=None, target_url=target_url)
-    if existing is not None:
-        updated = await client.update_webhook_subscription(
-            existing.subscription_id,
-            target_url=target_url,
-            event_types=event_types,
-        )
-        if bearer_token:
-            updated = await client.rotate_webhook_bearer_token(
-                updated.subscription_id, bearer_token=bearer_token
-            )
-        print(
-            f"Updated ZTL webhook subscription {updated.subscription_id} "
-            f"-> {updated.target_url} ({', '.join(updated.event_types)})"
-        )
-        return 0
-
-    if output_path is None:
-        print("Pass --secret-out <path> to create a ZTL webhook (signing key is never printed).")
-        return 2
-    created = await client.create_webhook_subscription(
-        target_url=target_url,
-        event_types=event_types,
-        bearer_token=bearer_token,
-    )
-    print(
-        f"Created ZTL webhook subscription {created.subscription.subscription_id} "
-        f"-> {created.subscription.target_url} ({', '.join(created.subscription.event_types)})"
-    )
-    _write_secret_file(output_path, created.signing_secret)
-    print(f"Saved one-time webhook key file (mode 0600) to {output_path}")
-    return 0
-
-
-async def _cmd_off(
-    *,
-    subscription_id: str | None,
-    target_url: str | None,
-    client: ZtlClient = ZTL_CLIENT,
-) -> int:
-    subs = await client.list_webhook_subscriptions()
-    target = _select_subscription(subs, subscription_id=subscription_id, target_url=target_url)
-    if target is None:
-        print("No matching ZTL webhook subscription found.")
-        return 1
-    await client.delete_webhook_subscription(target.subscription_id)
-    print(f"Deleted ZTL webhook subscription {target.subscription_id} ({target.target_url}).")
-    return 0
-
-
-async def _cmd_test(
-    *,
-    subscription_id: str | None,
-    target_url: str | None,
-    client: ZtlClient = ZTL_CLIENT,
-) -> int:
-    subs = await client.list_webhook_subscriptions()
-    target = _select_subscription(subs, subscription_id=subscription_id, target_url=target_url)
-    if target is None:
-        print("No matching ZTL webhook subscription found.")
-        return 1
-    result = await client.test_webhook_subscription(target.subscription_id)
-    print(f"subscription_id: {target.subscription_id}")
-    print(f"delivery_id:     {result.delivery_id}")
-    print(f"succeeded:       {result.succeeded}")
-    if result.error:
-        print(f"error:           {result.error}")
-    return 0 if result.succeeded else 1
-
-
-async def _cmd_deliveries(
-    *,
-    subscription_id: str | None,
-    target_url: str | None,
-    status_filter: str | None,
-    cursor: str | None,
-    limit: int,
-    client: ZtlClient = ZTL_CLIENT,
-) -> int:
-    subs = await client.list_webhook_subscriptions()
-    target = _select_subscription(subs, subscription_id=subscription_id, target_url=target_url)
-    if target is None:
-        print("No matching ZTL webhook subscription found.")
-        return 1
-    page = await client.list_webhook_deliveries(
-        target.subscription_id,
-        cursor=cursor,
-        status=status_filter,
-        limit=limit,
-    )
-    print(f"subscription_id: {target.subscription_id} ({len(page.deliveries)} deliveries)")
-    for d in page.deliveries:
-        created = d.created_at.isoformat() if d.created_at else "-"
-        http_label = str(d.last_response_code or "-")
-        print(
-            f"  {d.delivery_id}  {d.status:<11}  http={http_label:<4} "
-            f"attempts={d.attempt_count:<2}  {d.event_type}  {created}"
-            + (f"  err={d.last_error}" if d.last_error else "")
-        )
-    if page.next_cursor:
-        print(f"next_cursor:     {page.next_cursor}")
-    return 0
-
-
-async def _cmd_retry(
-    *,
-    delivery_id: str,
-    subscription_id: str | None,
-    target_url: str | None,
-    client: ZtlClient = ZTL_CLIENT,
-) -> int:
-    subs = await client.list_webhook_subscriptions()
-    target = _select_subscription(subs, subscription_id=subscription_id, target_url=target_url)
-    if target is None:
-        print("No matching ZTL webhook subscription found.")
-        return 1
-    res = await client.retry_webhook_delivery(target.subscription_id, delivery_id)
-    print(f"Queued retry for delivery {res.delivery_id} on subscription {target.subscription_id}.")
-    return 0
-
-
-async def _cmd_rotate_secret(
-    *,
-    subscription_id: str | None,
-    target_url: str | None,
-    output_path: Path | None,
-    client: ZtlClient = ZTL_CLIENT,
-) -> int:
-    subs = await client.list_webhook_subscriptions()
-    target = _select_subscription(subs, subscription_id=subscription_id, target_url=target_url)
-    if target is None:
-        print("No matching ZTL webhook subscription found.")
-        return 1
-    if output_path is None:
-        print("Pass --secret-out <path> to rotate the webhook key (signing key is never printed).")
-        return 2
-    rotated = await client.rotate_webhook_secret(target.subscription_id)
-    print(f"Rotated signing key for subscription {rotated.subscription_id}.")
-    _write_secret_file(output_path, rotated.signing_secret)
-    print(f"Saved rotated webhook key file (mode 0600) to {output_path}")
-    return 0
-
-
-async def _cmd_sweep(*, sync_ais: bool, client: ZtlClient = ZTL_CLIENT) -> int:
-    sessions = get_session_factory()
-    summary = await sync_once(sessions, get_storage, client=client, sync_ais=sync_ais)
-    print(f"onboardings_updated:   {summary.onboardings_updated}")
-    print(f"payments_updated:      {summary.payments_updated}")
-    print(f"consents_updated:      {summary.consents_updated}")
-    print(f"consents_expiring_soon:{summary.consents_expiring_soon}")
-    print(f"accounts_synced:       {summary.accounts_synced}")
-    print(f"lines_new:             {summary.lines_new}")
-    print(f"accounts_rate_limited: {summary.accounts_rate_limited}")
-    print(f"errors:                {summary.errors}")
-    return 0 if summary.errors == 0 else 1
-
-
-def main(argv: list[str] | None = None, *, client: ZtlClient = ZTL_CLIENT) -> int:
-    """Operator CLI for ZTL Payment V2 connectivity, webhooks, and background sweeps."""
-    settings = get_settings()
-    parser = argparse.ArgumentParser(
-        prog="python -m myntos.integrations.ztl_sync",
-        description="Manage ZTL Payment V2 connectivity, webhook subscriptions, and PSD2 sweeps.",
-    )
-    sub = parser.add_subparsers(dest="action", required=True)
-
-    sub.add_parser("check", help="Read-only connectivity, bank, company-type, and webhook check.")
-    sub.add_parser("status", help="List configured ZTL webhook subscriptions and delivery stats.")
-
-    p_on = sub.add_parser("on", help="Create or update the ZTL webhook subscription.")
-    p_on.add_argument(
-        "--url",
-        default=settings.ztl_webhook_url,
-        help="Target HTTPS webhook URL (default: ZTL_WEBHOOK_URL).",
-    )
-    p_on.add_argument(
-        "--bearer-env",
-        default=None,
-        help="Optional env var holding the webhook bearer token (never pass secrets on CLI).",
-    )
-    p_on.add_argument(
-        "--event-types",
-        nargs="+",
-        default=list(DEFAULT_WEBHOOK_EVENT_TYPES),
-        help="ZTL webhook event types to subscribe to.",
-    )
-    p_on.add_argument(
-        "--secret-out",
-        dest="output_path",
-        type=Path,
-        default=None,
-        help="Write the one-time signing key to a mode-0600 file.",
-    )
-
-    p_off = sub.add_parser("off", help="Delete the matching ZTL webhook subscription.")
-    p_off.add_argument("--id", dest="subscription_id", default=None)
-    p_off.add_argument("--url", default=settings.ztl_webhook_url)
-
-    p_test = sub.add_parser("test", help="Trigger a ZTL webhook.test delivery.")
-    p_test.add_argument("--id", dest="subscription_id", default=None)
-    p_test.add_argument("--url", default=settings.ztl_webhook_url)
-
-    p_deliv = sub.add_parser("deliveries", help="List recent webhook deliveries.")
-    p_deliv.add_argument("--id", dest="subscription_id", default=None)
-    p_deliv.add_argument("--url", default=settings.ztl_webhook_url)
-    p_deliv.add_argument(
-        "--status",
-        choices=("PENDING", "IN_PROGRESS", "DELIVERED", "FAILED"),
-        default=None,
-    )
-    p_deliv.add_argument("--cursor", default=None)
-    p_deliv.add_argument("--limit", type=int, default=20)
-
-    p_retry = sub.add_parser("retry", help="Queue a manual retry for a webhook delivery.")
-    p_retry.add_argument("delivery_id")
-    p_retry.add_argument("--id", dest="subscription_id", default=None)
-    p_retry.add_argument("--url", default=settings.ztl_webhook_url)
-
-    p_rot = sub.add_parser("rotate-secret", help="Rotate the ZTL webhook HMAC signing secret.")
-    p_rot.add_argument("--id", dest="subscription_id", default=None)
-    p_rot.add_argument("--url", default=settings.ztl_webhook_url)
-    p_rot.add_argument("--secret-out", dest="output_path", type=Path, default=None)
-
-    p_sweep = sub.add_parser("sweep", help="Run one ZTL background sweep pass now.")
-    p_sweep.add_argument("--no-ais", action="store_true", help="Skip unattended AIS sync.")
-
-    args = parser.parse_args(argv)
-
-    if args.action == "check":
-        return asyncio.run(_cmd_check(client=client))
-    if args.action == "status":
-        return asyncio.run(_cmd_status(client=client))
-    if args.action == "on":
-        return asyncio.run(
-            _cmd_on(
-                target_url=args.url,
-                event_types=args.event_types,
-                bearer_env=args.bearer_env,
-                output_path=args.output_path,
-                client=client,
-            )
-        )
-    if args.action == "off":
-        return asyncio.run(
-            _cmd_off(
-                subscription_id=args.subscription_id,
-                target_url=args.url,
-                client=client,
-            )
-        )
-    if args.action == "test":
-        return asyncio.run(
-            _cmd_test(
-                subscription_id=args.subscription_id,
-                target_url=args.url,
-                client=client,
-            )
-        )
-    if args.action == "deliveries":
-        return asyncio.run(
-            _cmd_deliveries(
-                subscription_id=args.subscription_id,
-                target_url=args.url,
-                status_filter=args.status,
-                cursor=args.cursor,
-                limit=args.limit,
-                client=client,
-            )
-        )
-    if args.action == "retry":
-        return asyncio.run(
-            _cmd_retry(
-                delivery_id=args.delivery_id,
-                subscription_id=args.subscription_id,
-                target_url=args.url,
-                client=client,
-            )
-        )
-    if args.action == "rotate-secret":
-        return asyncio.run(
-            _cmd_rotate_secret(
-                subscription_id=args.subscription_id,
-                target_url=args.url,
-                output_path=args.output_path,
-                client=client,
-            )
-        )
-    if args.action == "sweep":
-        return asyncio.run(_cmd_sweep(sync_ais=not args.no_ais, client=client))
-    return 2
+__all__ = [
+    "ZtlSweepSummary",
+    "_cmd_check",
+    "_cmd_deliveries",
+    "_cmd_off",
+    "_cmd_on",
+    "_cmd_retry",
+    "_cmd_rotate_secret",
+    "_cmd_status",
+    "_cmd_sweep",
+    "_cmd_test",
+    "_resolve_bearer_from_env",
+    "_select_subscription",
+    "_write_secret_file",
+    "main",
+    "sweep_and_report",
+    "sweep_regularly",
+    "sync_once",
+]
 
 
 if __name__ == "__main__":  # pragma: no cover - operator CLI

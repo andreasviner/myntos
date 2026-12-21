@@ -57,8 +57,11 @@ Inside a tier, items are ordered by how many customers they touch.
   project time tracking and re-invoicing (`/timer/`), § 5-1 compliant invoicing
   (`/faktura/`) with gapless numbering, EHF / Peppol BIS Billing 3.0 sending
   and receiving via Ademico, KID generation, full and partial kreditnota, line
-  and document discounts, English PDFs, company logo, recurring invoice draft
-  templates, foreign-currency customer invoicing (Norges Bank midkurs, § 5-1-1
+  and document discounts, English PDFs, company logo, customizable recurring
+  invoice templates (with live PDF + email/EHF preview, dynamic period
+  placeholders, execution history, and opt-in automatic drafts or automatic
+  issuing and delivery via EHF over Peppol and EEA email), foreign-currency
+  customer invoicing (Norges Bank midkurs, § 5-1-1
   nr. 6 NOK VAT restatement, dual TaxTotal, IBAN/BIC, agio/disagio), payment
   settlement (full, partial, 1-to-many bank match, `2900` overpayments,
   credit-note refunds), manual statutory reminders (`betalingspåminnelse`,
@@ -158,7 +161,6 @@ is tracked under `#61`, and RF-1321 / RF-1199 under `#62`.
 
 | # | Feature | What remains (external dependency) | Segment |
 |---|---|---|---|
-| 57 | **Webshop & POS live OAuth connectors** *(Zettle/SumUp/Shopify CSV built)* | Live app-store / OAuth connectors for Shopify, WooCommerce, Mystore, 24Nettbutikk, PCKasse, Front Systems & Favrit | Retail, hospitality |
 | 87 | **Certified cash register / mobile POS (`kassasystem`)** | Certified counter/mobile POS software complying with kassasystemlova + SAF-T Cash Register export | Retail, salons, cafes |
 | 65 | **Electrical, plumbing & trades package (`håndverker`)** | Commercial licensing for EFO / NRF wholesaler price catalogues and Boligmappa API integration | Electrical, plumbing, construction |
 | 64 | **Embedded finance** | Commercial banking/lending partner agreements (factoring, Aprila overdraft, Folio business account) | Partner revenue / SMBs |
@@ -195,7 +197,7 @@ comments remain unambiguous):
 | 8 | Prove MVA filing in production | 2026-11-02 | Filed live in production ([integrations/mva.md](integrations/mva.md)) |
 | 9 | Live bank integration (PSD2 / Open Banking via ZTL Payment V2) | 2026-12-12 | `/organisasjon/#bankintegrasjon`, `/bank/`, `/leverandorfaktura/`, `/lonn/`, `/mva/`, `/meldinger/`, `/likviditet/`, `/avstemming/`, `/klienter/` ([integrations/ztl.md](integrations/ztl.md)); 90 Norwegian banks, live balances, scheduled AIS sync (max 4×/day), direct BankID domestic/FX/payroll/tax payments, `EndToEndId` 1-click booking, webhooks (paid plans in production; `camt.053`/OCR/`pain.001` remain `0 kr` forever) |
 | 10 | Supplier invoices and unpaid purchases (`leverandørreskontro`) | 2026-11-28 / 29 | `/leverandorfaktura/` (`2400`, prepayments, credit notes); non-NOK supplier invoices tracked in `#74` |
-| 12 | Inbox for incoming documents (`Mottatt`) | 2026-11-25 | `/innkommende/` (EHF + `@myntos.no` email intake, [integrations/mottak.md](integrations/mottak.md)); cloud-drive sync in `#84` |
+| 12 | Inbox for incoming documents (`Mottatt`) | 2026-12-16 | `/innkommende/` (EHF + `@myntos.no` email intake + direct upload `last-opp`, HTML/plain-text receipt-to-PDF rendering, 30-day 300-item FIFO `Søppelpost` quarantine, duplicate detection `Mulig duplikat`, trust-tier 500/hr cap + `masseimport` override, zero-approval `mottak/antall` counts, approval-gated external agent reads + direct built-in KI reading, [integrations/mottak.md](integrations/mottak.md)); cloud-drive sync in `#84` |
 | 13 | Receive EHF | 2026-11-25 | Opt-in ELMA registration + Ademico webhook + `/innkommende/` |
 | 14 | Payroll and a-melding (core MVP) | 2026-11-29 | `/lonn/`, `/amelding/` (2026 forskuddstrekk reform, AGA zones, Skattekort, feriepenger, OTP, variable lines, travel payout, NAV refunds, A02/A03/A07); extensions in `#70`, `#71`, `#72`, `#76` |
 | 18 | Mobile receipt capture (`myntos-mobile`) | 2026-11-29 | Private Expo iOS/Android app + biometric API (`/konto/`); additional mobile modules in `#75` |
@@ -263,6 +265,7 @@ comments remain unambiguous):
 | 86 | CRM & sales pipeline (`salgspipeline`) | 2026-11-30 | `/crm/` (contact persons, deal stages, weighted forecast, activities) |
 | 88 | Contract vault & property/lease management (`avtaler og utleie`) | 2026-11-30 | `/avtaler/` (renewal alerts, leases, SSB KPI rent indexation, batch monthly rent invoicing) |
 | 89 | Company document archive (`dokumentarkiv`) | 2026-12-11 | `/dokumentarkiv/` plus inline «Dokumenter» panels on `/laan/`, `/avtaler/`, and `/parter/` (PDF, images, DOCX/XLSX/PPTX/ODT/ODS up to 25 MB, rename/refile/delete, included in complete export) |
+| 57 | Live webshop, payment & POS connectors (`koblinger`) | 2026-12-18 | `/organisasjon/#tredjepart`, `/oppgjor/#synkronisert` (pluggable canonical translation layer + 8 Wave-1 adapters: Stripe, Shopify, WooCommerce, Vipps MobilePay, Klarna, Zettle, SumUp, and generic signed JSON webhook; review queue + opt-in auto-post; OAuth 2.0 hooks; `0 kr` on all plans) |
 
 ---
 

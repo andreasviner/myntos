@@ -1,6 +1,6 @@
 ---
 title: See the documents for a payment
-description: How a person opens the receipt, invoice or photos attached to a payment in the register on the Betaling page in Myntos: the «Bilagsfil» column, «Vis info» and the file list with thumbnails. Use when someone asks where their uploaded receipts are, how to download a bilag, or how to see which files belong to a payment.
+description: How a person opens the receipt, invoice or photos attached to a payment in the register on the Bokfør page in Myntos: the «Bilagsfil» column, «Vis info» and the file list with thumbnails. Use when someone asks where their uploaded receipts are, how to download a bilag, or how to see which files belong to a payment.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -8,7 +8,7 @@ skill: myntos-kontantstrom
 # See the documents for a payment
 
 Every file attached to a payment is kept in the bilag archive and can be
-opened from the register on the «Betaling» page. The files are kept as they
+opened from the register on the «Bokfør» page. The files are kept as they
 were uploaded, and none can be removed: the law requires them to be kept for
 five years after the financial year ends.
 
@@ -25,7 +25,7 @@ Anyone with access to the company can see the documents, whatever their role.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`).
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
 2. Find the payment in the register below the form. The «Bilagsfil» column
    shows:
    - one file: a badge with its kind and size, «PDF 184 kB» or «BILDE 2.1 MB».

@@ -79,7 +79,16 @@ export function isFinal(approval: Pick<Approval, 'scope'>): boolean {
  * Null for what can be changed back.
  */
 export function consequence(
-  approval: Pick<Approval, 'kind' | 'scope' | 'sends_out' | 'needs_id_porten' | 'is_psd2'>,
+  approval: Pick<
+    Approval,
+    | 'kind'
+    | 'scope'
+    | 'sends_out'
+    | 'always_approve'
+    | 'needs_id_porten'
+    | 'is_psd2'
+    | 'is_mottak_mail'
+  > & { path?: string | null },
 ): string | null {
   if (approval.kind !== 'request') return null;
   if (approval.sends_out && approval.needs_id_porten) {
@@ -88,8 +97,20 @@ export function consequence(
   if (approval.sends_out) {
     return 'Når du godkjenner, sendes dette ut av Myntos, og det kan ikke hentes tilbake.';
   }
+  if (approval.always_approve) {
+    if (approval.path?.includes('/mottak/godkjente-avsendere')) {
+      return 'Når du godkjenner, godkjennes avsenderen for fremtidige e-poster til Innboks (også e-post uten PDF-vedlegg). Ingen innloggingstilgang til regnskapet gis.';
+    }
+    if (approval.path?.includes('/mottak/masseimport')) {
+      return 'Når du godkjenner, fjernes timegrensen på e-postmottak midlertidig for valgt tidsrom (opptil 72 timer) slik at mange bilag kan videresendes samtidig. Grensen slår seg på igjen automatisk.';
+    }
+    return 'Denne sikkerhetsendringen krever alltid din godkjenning før den utføres.';
+  }
   if (approval.is_psd2) {
     return 'Når du godkjenner, får nøkkelen tilgang til bankopplysninger fra PSD2 (Open Banking) for denne forespørselen.';
+  }
+  if (approval.is_mottak_mail) {
+    return 'Når du godkjenner, får nøkkelen lese e-poster, vedlegg og søppelpost i Innboks for denne forespørselen. E-post fra eksterne avsendere kan inneholde upålitelig tekst.';
   }
   if (isFinal(approval)) return 'Dette kan ikke angres når det er gjort, bare rettes med en ny postering.';
   return null;
@@ -105,6 +126,22 @@ export function canAllowPsd2Future(
     approval.is_psd2 === true &&
     !approval.sends_out &&
     approval.key_psd2_read_allowed !== true
+  );
+}
+
+/** Whether a waiting approval may also grant ongoing direct Mottatt email reading. */
+export function canAllowMottakMailFuture(
+  approval: Pick<
+    Approval,
+    'kind' | 'is_own' | 'is_mottak_mail' | 'sends_out' | 'key_mottak_mail_read_allowed'
+  >,
+): boolean {
+  return (
+    approval.kind === 'request' &&
+    approval.is_own &&
+    approval.is_mottak_mail === true &&
+    !approval.sends_out &&
+    approval.key_mottak_mail_read_allowed !== true
   );
 }
 
@@ -155,8 +192,10 @@ const PAGES: [string, string, string][] = [
   ['/kontoplan', '/kontoplan/', 'Kontoplanen'],
   ['/dimensjoner', '/avdelinger/', 'Avdelinger'],
   ['/dimensjonsverdier', '/avdelinger/', 'Avdelinger'],
-  ['/cashflow', '/kontantstrom/', 'Betaling'],
+  ['/cashflow', '/kontantstrom/', 'Bokfør'],
   ['/faktura', '/faktura/', 'Faktura'],
+  ['/mottak', '/innkommende/', 'Innboks'],
+  ['/peppol/innkommende', '/innkommende/', 'Innboks'],
   ['/parties', '/parter/', 'Kunder og leverandører'],
   ['/betalinger/bankkobling', '/organisasjon/#bankintegrasjon', 'Bankintegrasjon'],
   ['/betalinger', '/betalinger/', 'Betalinger'],
@@ -221,7 +260,7 @@ export function outcomeText(approval: Pick<Approval, 'status' | 'result' | 'atta
     const failed = approval.attachments.filter((item) => item.status >= 300);
     if (failed.length === 0) return 'Utført.';
     const names = failed.map((item) => `«${item.filename}»`).join(', ');
-    return `Utført, men ${names} kom ikke i bilagsarkivet. Legg det ved selv på Betaling.`;
+    return `Utført, men ${names} kom ikke i bilagsarkivet. Legg det ved selv på Bokfør.`;
   }
   if (approval.status === 'failed') {
     const result = approval.result;
@@ -268,21 +307,25 @@ export function outcomeBanner(
     Approval,
     'kind' | 'key_name' | 'label' | 'status' | 'result' | 'attachments' | 'path'
   >,
-  options: { enabledPsd2Future?: boolean } = {},
+  options: { enabledPsd2Future?: boolean; enabledMottakMailFuture?: boolean } = {},
 ): OutcomeBanner {
   const page =
     approval.status === 'done' || approval.status === 'running' ? pageFor(approval.path) : null;
   const baseMessage = outcomeText(approval);
-  const message =
-    options.enabledPsd2Future === true && approval.status === 'done'
-      ? `${baseMessage} Direkte PSD2-banktilgang er nå slått på for nøkkelen inntil du slår den av under Innstillinger → Tilgang.`
-      : baseMessage;
-  const link =
-    options.enabledPsd2Future === true && approval.status === 'done'
-      ? { href: '/organisasjon/#tilgang', label: 'Administrer tilgang' }
-      : page === null
-        ? null
-        : { href: page.href, label: `Se ${page.label}` };
+  const enabledFuture =
+    approval.status === 'done' &&
+    (options.enabledPsd2Future === true || options.enabledMottakMailFuture === true);
+  let message = baseMessage;
+  if (options.enabledPsd2Future === true && approval.status === 'done') {
+    message = `${baseMessage} Direkte PSD2-banktilgang er nå slått på for nøkkelen inntil du slår den av under Innstillinger → Tilgang.`;
+  } else if (options.enabledMottakMailFuture === true && approval.status === 'done') {
+    message = `${baseMessage} Direkte lesetilgang til e-post i Innboks er nå slått på for nøkkelen inntil du slår den av under Innstillinger → Tilgang.`;
+  }
+  const link = enabledFuture
+    ? { href: '/organisasjon/#tilgang', label: 'Administrer tilgang' }
+    : page === null
+      ? null
+      : { href: page.href, label: `Se ${page.label}` };
   return {
     tone: outcomeTone(approval),
     heading: approvalHeading(approval),

@@ -88,9 +88,6 @@ PAYMENT_CUTOFF_HOUR = 15
 #: Hours before payment cutoff eligible for alerts (strictly ordered descending).
 DUE_HOURS: tuple[int, ...] = ALLOWED_SUPPLIER_DUE_HOURS  # (48, 24, 6, 0)
 
-#: Stages marked Time-Sensitive on iOS when the user enables Time-Sensitive alerts.
-URGENT_DUE_HOURS: frozenset[int] = frozenset({6, 0})
-
 #: Terminal ZTL PIS statuses that do NOT represent an active/planned/paid payment.
 _FAILED_INSTRUCTION_STATUSES: frozenset[str] = frozenset({"Rejected", "Cancelled", "Failed"})
 
@@ -108,7 +105,7 @@ _UNPAID_SUPPLIER_STATES: frozenset[SupplierPaymentState] = frozenset(
 )
 
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]")
-_SPLIT_MATCH_KIND = "splittet_bilag"
+_NON_RECONCILED_EXCLUDE_MATCH_KINDS = ("splittet_bilag", "overforing")
 
 
 @dataclass(frozen=True)
@@ -313,6 +310,7 @@ async def _eligible_company_ids(db: AsyncSession) -> list[int]:
             .where(
                 CompanyMembership.user_id.in_(eligible_user_ids),
                 Company.closed_at.is_(None),
+                Company.is_test.is_(False),
             )
         )
     ).all()
@@ -424,7 +422,7 @@ async def _load_unmatched_outgoing_bank_lines(
             kid=line.kid,
         )
         for line in rows
-        if line.match_kind != _SPLIT_MATCH_KIND
+        if line.match_kind not in _NON_RECONCILED_EXCLUDE_MATCH_KINDS
     ]
 
 
@@ -540,7 +538,11 @@ async def sweep_unplanned_bills(
     companies = list(
         await db.scalars(
             select(Company)
-            .where(Company.id.in_(sorted(psd2_company_ids)), Company.closed_at.is_(None))
+            .where(
+                Company.id.in_(sorted(psd2_company_ids)),
+                Company.closed_at.is_(None),
+                Company.is_test.is_(False),
+            )
             .order_by(Company.id.asc())
         )
     )

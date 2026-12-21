@@ -6,7 +6,8 @@ import { ApiError, type Company, FIRST_FINANCIAL_YEAR_CHANGE_BLOCKED, FIRST_FINA
 import { loadCompanies, mountChromeCompanyMenu } from '../company';
 import { el, setStatus, show } from '../dom';
 import { isoDate, orgnummer } from '../format';
-import { setActiveCompany } from '../session';
+import { t } from '../i18n';
+import { isTestCompany, setActiveCompany } from '../session';
 import { digitsOf, formatPlanName, pencil, roleLabel, type OrgContext } from './state';
 
 export function createCompanyFields(ctx: OrgContext) {
@@ -54,7 +55,7 @@ export function createCompanyFields(ctx: OrgContext) {
         verdi: string;
         bredde?: string;
         plassholder?: string;
-        type?: 'text' | 'number';
+        type?: 'text' | 'number' | 'email';
         min?: number;
         max?: number;
         step?: string;
@@ -263,6 +264,7 @@ export function createCompanyFields(ctx: OrgContext) {
   function selskapFelter(company: Company): Felt[] {
     const may = ctx.mayAdmin();
     const hasOrgnr = company.orgnr !== null;
+    const isTest = isTestCompany(company);
     const felter: Felt[] = [
       {
         nokkel: 'name',
@@ -290,11 +292,15 @@ export function createCompanyFields(ctx: OrgContext) {
         vis: hasOrgnr ? orgnummer(company.orgnr) : 'Privatperson (uten org.nr.)',
         tone: hasOrgnr ? undefined : 'av',
         numerisk: hasOrgnr,
-        // Settled once somebody has confirmed it in Altinn: the confirmation is
-        // about that number, and a different number is a different company.
-        merke: company.verified ? 'Bekreftet' : undefined,
+        // Settled once somebody has confirmed it in Altinn, or when the company
+        // is a practice test company with a synthetic 999xxxxxx number.
+        merke: isTest
+          ? t('Testnummer', 'Test number')
+          : company.verified
+            ? t('Bekreftet', 'Confirmed')
+            : undefined,
         rediger:
-          may && !company.verified
+          may && !company.verified && !isTest
             ? {
                 felter: [{ navn: 'Organisasjonsnummer', verdi: orgnummer(company.orgnr) }],
                 hjelp: hasOrgnr
@@ -347,6 +353,29 @@ export function createCompanyFields(ctx: OrgContext) {
                   postal_code: postal ?? '',
                   city: city ?? '',
                 }),
+            }
+          : undefined,
+      },
+      {
+        nokkel: 'email',
+        navn: 'E-post (svaradresse)',
+        vis: company.email ?? 'Ikke oppgitt',
+        tone: company.email === null ? 'av' : undefined,
+        rediger: may
+          ? {
+              felter: [
+                {
+                  navn: 'E-post (svaradresse)',
+                  verdi: company.email ?? '',
+                  type: 'email',
+                  plassholder: 'f.eks. post@firma.no',
+                  bredde: '1 1 16rem',
+                },
+              ],
+              hjelp:
+                'Brukes som svaradresse (Reply-To) når Myntos sender fakturaer og tilbud på ' +
+                'e-post, slik at svar fra kundene kommer rett til dere.',
+              lagre: ([raw]) => lagreSelskap(company, { email: (raw ?? '').trim() || null }),
             }
           : undefined,
       },
@@ -514,7 +543,6 @@ export function createCompanyFields(ctx: OrgContext) {
       ],
       ['Nettsted', company.website],
       ['Telefon', company.phone],
-      ['E-post', company.email],
       ['Underenhet av', company.parent_orgnr === null ? null : orgnummer(company.parent_orgnr)],
     ];
     for (const [navn, verdi] of fraRegisteret) {

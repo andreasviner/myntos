@@ -85,6 +85,17 @@ async def list_for_company(
     cfg = settings or get_settings()
     inbox_url = altinn_inbox_root_url(cfg)
 
+    if getattr(company, "is_test", False):
+        return DialogerOversikt(
+            tilgjengelig=False,
+            status="ikke_konfigurert",
+            status_melding="Altinn Dialogporten er ikke tilgjengelig i et testforetak.",
+            systembruker_godkjent=False,
+            altinn_innboks_url=inbox_url,
+            items=(),
+            has_next_page=False,
+            continuation_token=None,
+        )
     if not company.has_orgnr or company.orgnr is None:
         return DialogerOversikt(
             tilgjengelig=False,
@@ -207,7 +218,12 @@ async def get_for_company(
         raise DialogNotFoundError("finner ikke meldingen i Altinn")
 
     cfg = settings or get_settings()
-    if not company.has_orgnr or company.orgnr is None or not is_dialogporten_available(cfg):
+    if (
+        getattr(company, "is_test", False)
+        or not company.has_orgnr
+        or company.orgnr is None
+        or not is_dialogporten_available(cfg)
+    ):
         raise DialogNotFoundError("finner ikke meldingen i Altinn")
     orgnr = company.orgnr
 

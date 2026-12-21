@@ -190,7 +190,7 @@ export function reconciliationActionLink(
   finding: Pick<MvaReconciliationFinding, 'kode'>,
 ): ReconciliationActionLink | null {
   if (finding.kode === 'ubokforte_innkommende_fakturaer') {
-    return { href: '/innkommende/', label: 'Åpne Mottatt' };
+    return { href: '/innkommende/', label: 'Åpne Innboks' };
   }
   return null;
 }

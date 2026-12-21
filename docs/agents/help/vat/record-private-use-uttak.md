@@ -61,7 +61,7 @@ posted at once and cannot be edited afterwards, only reversed.
   innsending», and a corrected melding is due:
   [Correct a VAT return already sent](https://myntos.no/llms/help/vat/correct-a-vat-return-already-sent.md).
 - Money the owner simply takes out of the bank is not uttak with VAT; that is
-  «Uttak til eier» on «Betaling».
+  «Uttak til eier» on «Bokfør».
 
 ## Related
 

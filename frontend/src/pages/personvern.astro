@@ -1,8 +1,10 @@
 ---
 import KronelBanner from '../components/KronelBanner.astro';
 import Mascot from '../components/Mascot.astro';
+import { PERSONVERN_GRUNNLAG } from '../data/personvern_grunnlag';
 import { UNDERLEVERANDORER } from '../data/underdatabehandlere';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/legal-personvern.css';
 
 /**
  * Personvernerklæringen. Den er også det dokumentet Google og Microsoft krever
@@ -35,82 +37,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
  * av eieren før publisering. Det samme gjelder oppdateringen av avsnitt 5 om
  * lokal lagring (`myntos.ki-niva` og `myntos.analyse.<company_id>`, 28. november
  * 2026), skrevet ut fra frontend/src/lib/kiinput.ts og frontend/src/lib/analyse.ts;
- * ordlyden må gjennomgås av eieren før publisering. Det samme gjelder
- * oppdateringene av avsnitt 2, 4, 5, 6 og 7 om annonsemåling med
- * Google-tagg (`AW-847451431`, Google Consent Mode v2 i Advanced-modus,
- * oppdatert 6. desember 2026), skrevet ut fra frontend/src/lib/siteprefs.ts;
  * ordlyden må gjennomgås av eieren før publisering.
  */
-const oppdatert = '10. desember 2026';
+const oppdatert = '21. desember 2026';
 
-const grunnlag = [
-  {
-    formal: 'Opprette og drive kontoen din, og gi deg tilgang til regnskapet',
-    data: 'Navn, e-postadresse, passordhash, medlemskap i organisasjon',
-    basis: 'Avtale, GDPR art. 6(1)(b)',
-  },
-  {
-    formal: 'Innlogging med Google eller Microsoft, når du velger det',
-    data: 'Brukeridentifikator hos leverandøren, e-postadresse, navn',
-    basis: 'Avtale, GDPR art. 6(1)(b)',
-  },
-  {
-    formal: 'Innlogging med BankID, når du velger det',
-    data: 'Brukeridentifikator hos Idura (et pseudonym), og navnet ditt når kontoen opprettes med BankID. Ikke fødselsnummer',
-    basis: 'Avtale, GDPR art. 6(1)(b)',
-  },
-  {
-    formal: 'Holde tjenesten sikker: gjenkjenne dine egne økter, stoppe passordgjetting, etterforske misbruk',
-    data: 'IP-adresse, nettleserstreng, tidspunkt for innlogging og utlogging',
-    basis: 'Berettiget interesse, GDPR art. 6(1)(f)',
-  },
-  {
-    formal: 'Sende deg nødvendige meldinger om kontoen (invitasjon, verifisering, varsel om sikkerhetshendelse)',
-    data: 'E-postadresse',
-    basis: 'Avtale, GDPR art. 6(1)(b)',
-  },
-  {
-    formal: 'Nøkler for KI-agenter og API, når selskapet har slått dem på',
-    data: 'Nøkkelens navn, hvem som laget den, når og med hvilket program den sist ble brukt',
-    basis: 'Avtale, GDPR art. 6(1)(b)',
-  },
-  {
-    formal: 'Lese tilbakemeldinger om feil, forbedringer og ønsker, og svare på dem',
-    data: 'Teksten, typen, siden, om den kom fra en person eller en KI-agent, og eventuell e-postadresse bare hvis du selv velger å oppgi den for svar. Ellers ikke hvem som sendte den',
-    basis: 'Berettiget interesse i å rette feil og gjøre programmet bedre, GDPR art. 6(1)(f)',
-  },
-  {
-    formal: 'Forstå hva brukere spør KI-en om, så vi kan forbedre svar og funksjoner',
-    data: 'Spørsmålet du skrev i en KI-boks etter automatisk maskering av navn (selskap, bruker, kunder/leverandører), e-post, orgnr, fødselsnummer, kontonummer, telefonnummer, eksterne lenker og beløp, samt hvilken KI-flate og hvilket utfall som ble brukt. Ingen kobling til bruker, selskap eller IP-adresse',
-    basis: 'Berettiget interesse i å forbedre tjenesten og KI-funksjonene, GDPR art. 6(1)(f). Slettes automatisk etter 30 dager (se avsnitt 3d4 og 8)',
-  },
-  {
-    formal: 'Gjøre Myntos bedre med det selskapet har valgt å dele',
-    data: 'På det øverste nivået bilag og føringer, også opplysninger om andre personer, og hvem som valgte nivået. De andre nivåene er anonyme',
-    basis: 'Berettiget interesse i et program som leser bilag riktig, på selskapets eget valg, GDPR art. 6(1)(f). Se avsnitt 3d3',
-  },
-  {
-    formal: 'Selge og levere en KI-plan',
-    data: 'Hvilket selskap og hvilken plan, prisen, abonnementets start- og sluttdato, faktura-e-post og fakturahistorikk, eventuell Mollie-referanse ved engangskjøp, ukentlig forbruk på betalte nivåer, og hvem som aktiverte eller sa opp',
-    basis: 'Avtalen om KI-planen, GDPR art. 6(1)(b). Se avsnitt 3d4',
-  },
-  {
-    formal: 'Måle effekt av annonser som leder til myntos.no på offentlige sider',
-    data: 'Anonyme, kapselløse signaler på offentlige sider og ved opprettelse av konto (uten informasjonskapsler og med ads_data_redaction) før samtykke; førsteparts annonsekapsler og annonseklikk-identifikator (f.eks. gclid) kun når du aktivt trykker «Godta». Aldri regnskapsdata, navn, e-post eller organisasjonsnummer',
-    basis: 'Samtykke for informasjonskapsler og annonsemåling etter ekomloven § 3-15 og GDPR art. 6(1)(a); berettiget interesse i aggregert, kapselløs annonsemåling (GDPR art. 6(1)(f)). Kan endres eller trekkes tilbake når som helst',
-  },
-  {
-    formal: 'Behandle regnskapsdataene du legger inn',
-    data: 'Bilag, føringer, kunder og leverandører',
-    basis: 'Vi er databehandler her, se avsnitt 3d',
-  },
-];
+const grunnlag = PERSONVERN_GRUNNLAG;
 
 const underleverandorer = UNDERLEVERANDORER;
 
 const toc = [
   { id: 'behandlingsansvarlig', label: '1. Behandlingsansvarlig' },
-  { id: 'ingen-sporing', label: '2. Sporing og annonsemåling' },
+  { id: 'ingen-sporing', label: '2. Ingen sporing' },
   { id: 'hva-vi-lagrer', label: '3. Hva vi lagrer om deg' },
   { id: 'behandlingsgrunnlag', label: '4. Behandlingsgrunnlag' },
   { id: 'informasjonskapsler', label: '5. Informasjonskapsler' },
@@ -126,9 +63,10 @@ const toc = [
 
 <BaseLayout
   title="Personvernerklæring | Myntos"
-  description="Hva Myntos lagrer om deg, hvorfor, hvor lenge og hvem som har tilgang. Ingen sporing i regnskapet, ingen annonser i appen og intet salg av data."
+  description="Hva Myntos lagrer om deg, hvorfor, hvor lenge og hvem som har tilgang. Ingen sporing, ingen annonser og intet salg av data."
   width="wide"
 >
+  <div class="privacy-page">
   <header class="page-banner legal-head">
     <div class="page-banner-copy">
       <p class="pill">Personvern</p>
@@ -140,7 +78,7 @@ const toc = [
       <ul class="trust-strip" aria-label="Hovedpunkter">
         <li>Lagret i EØS</li>
         <li>Ingen modelltrening</li>
-        <li>Ingen sporing i regnskapet</li>
+        <li>Ingen sporing</li>
         <li>Full eksport</li>
       </ul>
       <p class="meta-line">Sist oppdatert {oppdatert}.</p>
@@ -171,20 +109,13 @@ const toc = [
     <h2 class="summary-title">Kort oppsummert</h2>
     <ul class="ticks">
       <li>Vi selger, leier ut eller deler aldri dataene dine, heller ikke anonymisert eller aggregert.</li>
-      <li>
-        Ingen annonser i Myntos, og ingen sporing på innloggede regnskapssider. På offentlige sider
-        bruker vi Google Consent Mode v2 (Advanced-modus): ingen annonsekapsler settes uten ditt
-        samtykke.
-      </li>
+      <li>Ingen annonser, ingen sporing og ingen analyseverktøy i Myntos.</li>
       <li>Regnskapstallene dine trener ingen modeller, verken våre eller andres.</li>
       <li>
         Vi bruker ingenting fra regnskapet til å gjøre Myntos bedre, med mindre selskapet selv velger
         å dele det. Standard er ingenting.
       </li>
-      <li>
-        Uten samtykke bruker vi bare en nødvendig informasjonskapsel, som holder deg innlogget.
-        Godtar du annonsemåling, setter Google førstepartskapsler for å måle annonseeffekt.
-      </li>
+      <li>Vi bruker bare en nødvendig informasjonskapsel, som holder deg innlogget.</li>
       <li>Data lagres i EØS.</li>
       <li>
         Gir dere en egen KI-assistent en nøkkel, henter den regnskapet selv, og modellen dere valgte
@@ -206,44 +137,15 @@ const toc = [
     behandlingsansvarlig, og vi har ingen tilgang til noe av det du lagrer.
   </p>
 
-  <h2 id="ingen-sporing">2. Sporing og annonsemåling</h2>
+  <h2 id="ingen-sporing">2. Ingen sporing</h2>
   <p>
-    <strong>Inne i regnskapet er det ingen sporing.</strong> Innloggede regnskapssider (bilag,
-    faktura, lønn, mva, skattemelding, analyse, KI og innstillinger), portalene for ansatte og
-    timelister, og den anonyme <a href="/tilbakemelding/">tilbakemeldingssiden</a> laster aldri
-    analyseverktøy, annonseskript eller andre tredjepartsskript. Vi bygger ingen profil av deg fra
-    det du gjør i programmet, og regnskapsdata brukes aldri til annonsering.
+    Verken de offentlige nettsidene på myntos.no, de innloggede regnskapssidene (bilag, faktura,
+    lønn, mva, skattemelding, analyse, KI og innstillinger), portalene for ansatte og timelister
+    eller den anonyme <a href="/tilbakemelding/">tilbakemeldingssiden</a> laster analyseverktøy,
+    annonsenettverk, sosiale delingsknapper eller andre sporingsskript. Vi bygger ingen profil av
+    deg fra det du gjør i programmet, og vi bruker aldri data fra Myntos til annonsering eller
+    markedsføring.
   </p>
-  <p>
-    <strong>Annonsemåling på offentlige sider:</strong> På de offentlige markedsføringssidene på
-    myntos.no (for eksempel forsiden for utloggede, funksjoner, priser, sammenligninger og
-    flytteguider) bruker vi Google-tagg (<code>AW-847451431</code>) i Google Consent Mode v2
-    (Advanced-modus). Formålet er utelukkende å måle om søkeannonser som leder til myntos.no fører
-    til opprettet konto (<code>sign_up</code>).
-  </p>
-  <ul>
-    <li>
-      <strong>Ingen annonsekapsler før du sier ja.</strong> Frem til du aktivt trykker «Godta» i
-      samtykkebanneret, står alle samtykkekategorier på <code>denied</code> med
-      <code>ads_data_redaction</code> slått på. Google setter da ingen informasjonskapsler og leser
-      ikke lagrede annonseidentifikatorer på enheten din, men mottar kun anonyme, kapselløse
-      signaler (blant annet sideadresse, tidspunkt, nettlesertype og IP-adresse ved oppslaget) for
-      aggregert konverteringsmodellering. Trykker du «Avvis», forblir annonsekapsler avslått.
-    </li>
-    <li>
-      <strong>Ingen person- eller regnskapsdata sendes.</strong> Hendelsene inneholder bare
-      opprettelsesmetode (<code>email</code>, <code>bankid</code>, <code>google</code> eller
-      <code>microsoft</code>) ved ny konto, aldri navn, e-postadresse, organisasjonsnummer,
-      selskapsnavn eller beløp. Automatisk innsamling av brukeropplysninger er slått av i
-      Google-taggen, og skriptet lastes aldri på innloggede regnskapssider eller på lenker som
-      inneholder invitasjons- eller innloggingstokener.
-    </li>
-    <li>
-      <strong>Enkelt å trekke tilbake.</strong> Du kan endre eller trekke tilbake samtykket til
-      annonsekapsler når som helst i avsnitt 5 under, eller via «Informasjonskapsler» i
-      bunnteksten. Kjører du Myntos på egen infrastruktur, er annonsemåling avslått som standard.
-    </li>
-  </ul>
 
   <div class="section-bar">
     <h2 id="hva-vi-lagrer">3. Hva vi lagrer om deg</h2>
@@ -427,17 +329,19 @@ const toc = [
     Vertex AI i EU (multiregion <code>eu</code>), uten modelltrening, uten nettsøk og med kun
     kortvarig minnebuffer i RAM (<code>EPHEMERAL</code>, aldri skrevet til disk; automatiske
     misbruksfiltre hos Google kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil
-    90 dager). Bilder leses alltid på Løynds egne servere i Norge, uansett nivå: de større
-    modellene (inkludert «Ultra») får bare teksten. Ingenting forlater EØS.
+    90 dager). Digitale PDF-er leses lokalt i Myntos uten KI-kall. Bilder (med EXIF-stedsdata
+    fjernet først) og skannede PDF-er leses direkte av KI-nivået du velger. Ingenting forlater EØS.
   </p>
   <p>
     <strong>Egen KI-backend (valgfritt):</strong> En eier eller administrator kan velge å koble
     selskapet til en egen OpenAI-kompatibel KI-server (eller en egen Løynd-nøkkel) under
-    <a href="/utvikler/#ki-backend">Utviklerinnstillinger</a>. Da sender Myntos tekstspørsmålene
-    for de konfigurerte nivåene direkte til adressen selskapet selv har lagt inn, i stedet for
-    Myntos sine KI-planer. Bilder (OCR) leses fortsatt på Løynds egne servere i Norge. Nøkler og
-    ekstra headere lagres kryptert hos Myntos, og selskapet er selv behandlingsansvarlig for
-    endepunktet det kobler til (inkludert eventuell behandling utenfor EØS).
+    <a href="/utvikler/#ki-backend">Utviklerinnstillinger</a>. Da sender Myntos forespørslene
+    (inkludert bilder hvis modellen støtter vision) for de konfigurerte nivåene direkte til adressen
+    selskapet selv har lagt inn, i stedet for Myntos sine KI-planer. Hvis den egne modellen bare
+    støtter tekst, faller bildelesing automatisk tilbake til innebygd Løynd i Norge (med mindre
+    «Lite» også er overstyrt). Nøkler og ekstra headere lagres kryptert hos Myntos, og selskapet er
+    selv behandlingsansvarlig for endepunktet det kobler til (inkludert eventuell behandling
+    utenfor EØS).
   </p>
   <p>
     <strong>Tilkoblet selskapse-post for KI (valgfritt):</strong> En eier eller administrator kan
@@ -453,12 +357,10 @@ const toc = [
   </p>
   <ul>
     <li>
-      <strong>Når du laster opp et bilag:</strong> <em>selve filene</em>, til Løynds
-      tekstuthenting. Det er en forespørsel for hver fil, og du kan laste opp så mange et bilag trenger.
-      PDF-er åpnes og teksten gis tilbake. <strong>Bilder leses av modellen selv</strong>, som
-      skriver av teksten den ser på bildet; det er den eneste måten et fotografert
-      kvitteringsbilde kan bli til tekst, og bildet sendes ikke noe annet sted. Ingenting av det
-      lagres hos Løynd.
+      <strong>Når du laster opp et bilag:</strong> digitale PDF-er leses lokalt i Myntos først.
+      <strong>Bilder (uten EXIF-stedsdata) og skannede PDF-er leses direkte av valgt KI-modell</strong>
+      på nivået du har valgt («Lite» i Norge, «Medium»/«Smart» i Norge/EU eller «Ultra» i EU).
+      Ingenting lagres på disk hos KI-leverandørene.
     </li>
     <li>
       <strong>Deretter to spørsmål om teksten</strong>, om de første 2000 tegnene av hvert dokument og høyst 28 000 tegn i alt, sammen med
@@ -497,10 +399,10 @@ const toc = [
       disk og aldri for andre enn deg.
     </li>
     <li>
-      <strong>Når du legger et bilde i en KI-boks</strong> («Legg ved bilde»): bildet eller PDF-en,
-      til Løynds egne servere i Norge, som skriver av teksten og gir den tilbake i boksen.
-      Ingenting av det lagres, verken hos Løynd eller hos oss, og teksten går ingen andre steder
-      før du selv trykker på knappen i boksen.
+      <strong>Når du legger et bilde i en KI-boks</strong> («Legg ved bilde»): digitale PDF-er
+      leses lokalt i Myntos, mens bilder (uten EXIF-stedsdata) og skannede PDF-er leses av valgt
+      KI-nivå, som gir teksten tilbake i boksen. Ingenting av det lagres hos KI-leverandøren eller
+      hos oss, og teksten går ingen andre steder før du selv trykker på knappen i boksen.
     </li>
     <li>
       <strong>Når du ber om fakturalinjer:</strong> beskrivelsen du selv skrev i boksen, inntil
@@ -553,11 +455,10 @@ const toc = [
       modell, og ingenting av det blir til et søk på nettet.
     </li>
     <li>
-      Laster du opp et bilde, er det modellen som leser det. Det er en avskrift og ikke en
-      innskanning: den kan lese feil, og derfor står tallene i skjemaet til kontroll hos deg som
-      alle andre forslag. Får vi ingen tekst ut av et bilde, sier vi hvilken fil det gjaldt og
-      skjemaet fylles ut for hånd. En skannet PDF uten tekstlag kommer fortsatt tom tilbake, så
-      last den heller opp som bilde.
+      Laster du opp et bilde eller en skannet PDF, er det valgt KI-modell som leser den. Det er en
+      modellavlesning og ikke en fast tekstfil: modellen kan lese feil, og derfor står tallene i
+      skjemaet til kontroll hos deg som alle andre forslag. Får vi ikke lest et vedlegg, sier vi
+      hvilken fil det gjaldt og skjemaet fylles ut for hånd.
     </li>
     <li>
       Er bilaget i utenlandsk valuta, slår vi opp dagskursen hos Norges Bank for å foreslå beløpet
@@ -737,24 +638,13 @@ const toc = [
     </summary>
     <div class="acc-body">
   <p>
-    Alle kan sende oss en feil, en forbedring eller et ønske fra tilbakemeldingsknappen på
-    nettstedet og portalene, på <a href="/tilbakemelding/">tilbakemeldingssiden</a>, eller med en
-    KI-agent gjennom API-et. Vi lagrer teksten, typen du valgte, siden du skrev inn, tidspunktet,
-    om avsenderen sa at den var en person eller en KI-agent, og en e-postadresse bare hvis du selv
-    velger å fylle den inn for å få svar direkte. Vi lagrer <strong>ikke automatisk hvem som sendte
-    den</strong>: ikke kontoen, selv om du er logget inn, ikke selskapet, ikke IP-adressen og ikke
-    nettleseren. Forespørselen skrives heller ikke i serverens logg.
+    Alle kan sende oss en feil, en forbedring eller et ønske fra tilbakemeldingsknappen på nettstedet og portalene, på <a href="/tilbakemelding/">tilbakemeldingssiden</a>, eller med en KI-agent gjennom API-et. Vi lagrer teksten, typen du valgte, siden du skrev inn, tidspunktet, om avsenderen sa at den var en person eller en KI-agent, og eventuelt e-postadresse og ett frivillig skjermbilde bare hvis du selv legger det ved. Vi lagrer <strong>ikke automatisk hvem som sendte den</strong>: ikke kontoen, selv om du er logget inn, ikke selskapet, ikke IP-adressen og ikke nettleseren. Forespørselen skrives heller ikke i serverens logg.
   </p>
   <p>
-    Uten e-postadresse kan vi ikke finne en tilbakemelding igjen for deg. Når du sender den, får du
-    en lenke med en referanse, og med den kan du se svaret vårt og trekke tilbakemeldingen tilbake,
-    som sletter den, inkludert eventuell e-postadresse du oppga. Referansen lagres bare som hash.
-    Bare den som drifter Myntos leser teksten og eventuell e-postadresse, e-postadressen sendes
-    ikke videre i varsler, og tilbakemeldinger vises aldri offentlig.
+    Skjermbilder rekomprimeres slik at EXIF- og GPS-metadata fjernes, lagres kryptert i EØS og sendes aldri videre på e-post. Uten e-postadresse kan vi ikke finne en tilbakemelding igjen for deg. Lenken du får har en referanse (lagret bare som hash) som lar deg se svaret vårt og trekke tilbakemeldingen tilbake, som sletter den sammen med eventuell e-postadresse og skjermbilde. Bare den som drifter Myntos leser innholdet, e-postadressen sendes ikke i varsler, og tilbakemeldinger vises aldri offentlig.
   </p>
   <p>
-    Skriver du andre personopplysninger i teksten, for eksempel navnet ditt eller noe fra et
-    regnskap, blir de lagret som en del av den. Det er derfor skjemaet ber deg la være.
+    Skriver du andre personopplysninger i teksten, eller tar med regnskapsdata i et skjermbilde uten å sladde, lagres det som en del av tilbakemeldingen. Derfor ber skjemaet deg la være og lar deg sladde rett i bildet før du sender.
   </p>
     </div>
   </details>
@@ -804,8 +694,10 @@ const toc = [
     kunden har valgt. Den inneholder det fakturaen inneholder: kundens navn, organisasjonsnummer
     og adresse, linjene og beløpene, og en referanse hvis du har skrevet inn en. Når mottak er
     slått på, henter Myntos innkommende leverandørfakturaer fra Ademico og lagrer den opprinnelige
-    EHF-filen sammen med regnskapet i henhold til bokføringsloven § 13. Fakturaer sendes aldri på
-    e-post.
+    EHF-filen sammen med regnskapet i henhold til bokføringsloven § 13. Dersom et selskap selv
+    velger å sende fakturaer, faste fakturaer, tilbud, purringer eller kreditnotaer på e-post til
+    kunden, sendes e-posten med vedlagt PDF via vår EØS-postleverandør
+    <strong>Scaleway SAS</strong> (Paris, Frankrike) med selskapets egen e-postadresse som svaradresse.
   </p>
     </div>
   </details>
@@ -819,7 +711,7 @@ const toc = [
   <p>
     Hvert selskap får sin egen adresse på <code>@myntos.no</code> (for eksempel
     <code>test@myntos.no</code>) som kan brukes til å sende PDF-fakturaer og kvitteringsbilder rett
-    inn under <strong>Mottatt</strong>. Vi lagrer avsenderadresse (From, teknisk SMTP-avsender og
+    inn under <strong>Innboks</strong>. Vi lagrer avsenderadresse (From, teknisk SMTP-avsender og
     eventuell Reply-To), emnefelt, et utdrag av ren tekst (aldri HTML), resultatet av
     SPF-/DKIM-/DMARC-kontroll og selve vedleggene i EØS-lageret vårt (R2 med jurisdiksjon
     «eu» og PostgreSQL i EØS).
@@ -829,7 +721,41 @@ const toc = [
     selve e-posttransporten skjer utelukkende i EØS. Hvis selskapet krever ren EØS-transport hele
     veien for leverandørfakturaer, bør du bruke <strong>e-faktura (EHF over Peppol)</strong> eller
     laste opp bilag direkte i Myntos. En administrator kan når som helst slå av e-postmottak eller
-    begrense innboksen til kun godkjente avsendere under <strong>Mottatt</strong>.
+    begrense innboksen til kun godkjente avsendere under <strong>Innboks</strong>.
+  </p>
+    </div>
+  </details>
+
+  <details id="tredjepartskoblinger">
+    <summary>
+      <span class="acc-title">3f4. Tredjepartskoblinger mot nettbutikk, betaling og kasse</span>
+      <span class="acc-hint">Kun aggregerte regnskapstall (ingen sluttkundedata); krypterte nøkler</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    En eier eller administrator kan valgfritt koble selskapet til egne nettbutikker,
+    betalingsformidlere eller kassasystemer (for eksempel Shopify, WooCommerce, Stripe, Vipps
+    MobilePay, Klarna, Zettle, SumUp eller et eget kassasystem via signert webhook) under
+    <a href="/organisasjon/#tredjepart">Innstillinger for selskapet → Tilkoblinger</a>. Disse
+    tjenestene velges og avtales direkte av selskapet, og er <strong>ikke</strong>
+    underdatabehandlere av Lindeman Technologies AS. Selskapet er selv behandlingsansvarlig for
+    avtalen med leverandøren det kobler til, inkludert eventuell behandling utenfor EØS hos
+    leverandøren.
+  </p>
+  <p>
+    Myntos bruker kun lesetilgang der leverandøren støtter det, og lagrer utelukkende
+    <strong>aggregerte regnskapstall</strong> (dagssalg og oppgjør fordelt på mva-satser, refusjoner,
+    gebyrer, netto utbetaling og referanse) i databasen vår i EØS. Myntos lagrer <strong>ikke</strong>
+    navn, e-postadresser, telefonnumre, adresser eller kortnumre til sluttkundene i nettbutikken
+    eller kassen.
+  </p>
+  <p>
+    API-nøkler, OAuth-tokens og signeringshemmeligheter for webhooks krypteres på applikasjonsnivå
+    med AES-256-GCM (med kolonnebundet AAD) og slettes umiddelbart når tilkoblingen fjernes eller
+    når selskapet slettes. Synkroniserte oppgjør havner i <a href="/oppgjor/">Oppgjør</a> for
+    gjennomsyn som standard. Selv om automatisk bokføring slås på for entydige oppgjør i NOK,
+    ligger bokførings- og dokumentasjonsansvaret (inkludert oppbevaring av Z-rapporter fra godkjent
+    kassasystem etter kassasystemlova og bokføringsloven § 13) alltid hos selskapet.
   </p>
     </div>
   </details>
@@ -859,55 +785,29 @@ const toc = [
     </table>
   </div>
 
-  <h2 id="informasjonskapsler">5. Informasjonskapsler og samtykke</h2>
+  <h2 id="informasjonskapsler">5. Informasjonskapsler</h2>
   <p>
-    <strong>Nødvendig informasjonskapsel:</strong> Myntos bruker bare en nødvendig
-    informasjonskapsel: <code>myntos_session</code>, som holder deg innlogget. Den er nødvendig for
-    at tjenesten skal virke, settes bare når du logger inn, og er teknisk sikret (HttpOnly, Secure,
-    SameSite). Den inneholder en tilfeldig verdi uten opplysninger om deg.
+    Myntos bruker <strong>bare en</strong> nødvendig informasjonskapsel:
+    <code>myntos_session</code>, som holder deg innlogget. Den er nødvendig for at tjenesten skal
+    virke, settes bare når du logger inn, og er teknisk sikret (HttpOnly, Secure, SameSite). Den
+    inneholder en tilfeldig verdi uten opplysninger om deg. Ingen informasjonskapsler brukes til
+    markedsføring, annonsering eller måling. Derfor er det heller ingen samtykkebanner å klikke
+    bort her.
   </p>
-  <p>
-    <strong>Annonsemåling og valgfrie annonsekapsler:</strong> På offentlige markedsføringssider
-    laster Myntos Google-taggen (<code>gtag/js?id=AW-847451431</code>) i Google Consent Mode v2
-    (Advanced-modus) med alle samtykker satt til <code>denied</code> som standard. Trykker du
-    «Avvis», eller ikke svarer, settes ingen annonsekapsler, og Google mottar bare anonyme,
-    kapselløse signaler med <code>ads_data_redaction</code> slått på. Dersom du aktivt trykker
-    «Godta», oppdateres samtykket til <code>granted</code>, og Google setter førstepartskapsler
-    (blant annet <code>_gcl_aw</code> og beslektede <code>_gcl_*</code>-kapsler) for å koble et
-    annonseklikk til om det ble opprettet konto. Trekker du tilbake samtykket, slettes disse
-    kapslene uten å berøre <code>myntos_session</code>.
-  </p>
-  <section class="card consent-panel" data-ads-consent-panel hidden aria-labelledby="samtykke-valg-tittel">
-    <h3 id="samtykke-valg-tittel" class="consent-panel-title">Ditt valg for annonsemåling</h3>
-    <p class="consent-panel-status" data-ads-consent-status>
-      Du har ikke tatt stilling til annonsekapsler ennå. Ingen annonsekapsler settes før du
-      eventuelt trykker «Godta»; inntil da sendes bare anonyme, kapselløse signaler på offentlige
-      sider.
-    </p>
-    <div class="consent-panel-actions">
-      <button type="button" class="btn consent-banner-btn" data-ads-consent-reject>Avvis</button>
-      <button type="button" class="btn consent-banner-btn" data-ads-consent-accept>Godta</button>
-    </div>
-  </section>
   {/* 28. november 2026: Oppdatert avsnitt 5 til også å dokumentere lokal lagring
       av valgt KI-nivå (`myntos.ki-niva`) og husket periode og sammenligningsvalg på
-      «Analyse» (`myntos.analyse.<company_id>`). 30. november 2026: lagt til
-      `myntos.ads-consent` og midlertidig `myntos.pending-signup` (sessionStorage).
-      Ordlyden må gjennomgås av eieren før publisering. */}
+      «Analyse» (`myntos.analyse.<company_id>`). Ordlyden må gjennomgås av eieren før
+      publisering. */}
   <p>
     I tillegg lagrer nettleseren din noen små verdier lokalt (<code>localStorage</code>): valgt
-    lys/mørk visning, ditt eventuelle valg for annonsemåling (<code>myntos.ads-consent</code>), et
-    hint om at du er innlogget, navnet ditt og antall selskaper på kontoen, hvilket selskap du sist
-    jobbet i, valgt KI-nivå (<code>myntos.ki-niva</code>), og valgt periode og sammenligningsvalg på
-    «Analyse» per selskap (<code>myntos.analyse.&lt;company_id&gt;</code>). Når du fullfører
-    registrering med BankID på myntos.no, legges en kortvarig engangsmarkør
-    (<code>myntos.pending-signup</code>) i <code>sessionStorage</code> til mellomlandingssiden
-    <code>/registrert/</code> lastes, slik at Google-skriptet aldri lastes på en side som inneholder
-    innloggingstoken eller regnskapsdata. Hintet, navnet og
-    selskapsvalget er kopier av det som allerede sto på skjermen, og finnes bare for at riktig meny
-    og riktig selskapsnavn skal vises før siden er ferdig lastet; de øvrige husker bare valgene dine
-    i denne nettleseren. Verdiene i <code>localStorage</code> sendes aldri til oss, og du kan tømme
-    dem ved å slette nettleserdata.
+    lys/mørk visning, et hint om at du er innlogget, navnet ditt og antall selskaper på kontoen,
+    hvilket selskap du sist jobbet i, valgt KI-nivå (<code>myntos.ki-niva</code>), og valgt
+    periode og sammenligningsvalg på «Analyse» per selskap
+    (<code>myntos.analyse.&lt;company_id&gt;</code>). Hintet, navnet og selskapsvalget er kopier av
+    det som allerede sto på skjermen, og finnes bare for at riktig meny og riktig selskapsnavn skal
+    vises før siden er ferdig lastet; de øvrige husker bare valgene dine i denne nettleseren.
+    Verdiene i <code>localStorage</code> sendes aldri til oss, og du kan tømme dem ved å slette
+    nettleserdata.
   </p>
 
   <h2 id="tilgang">6. Hvem har tilgang</h2>
@@ -948,10 +848,8 @@ const toc = [
     Databasen ligger i en EØS-region, og bilagsarkivet ligger i en R2-bøtte opprettet med
     jurisdiksjon «eu», som teknisk holder objektene innenfor EØS. API-et, programmet som tar imot
     og behandler det du gjør i Myntos, kjører på vår egen server i Norge. Dette er valgt fordi
-    norske bokføringsregler stiller krav til hvor
-    regnskapsmateriale kan oppbevares, ikke som en preferanse. Regnskaps- og kontodata overføres
-    ikke ut av EØS for egne formål. Det eneste unntaket for trafikk utenfor EØS er annonsemåling på
-    offentlige sider via Google Consent Mode v2 (se avsnitt 2 og 6).
+    norske bokføringsregler stiller krav til hvor regnskapsmateriale kan oppbevares, ikke som en
+    preferanse. Regnskaps- og kontodata overføres ikke ut av EØS for egne formål.
   </p>
   <p>
     En faktura du sender som EHF, går gjennom tilgangspunktet vårt i EØS til kundens tilgangspunkt.
@@ -1029,6 +927,11 @@ const toc = [
     <li>Passord lagres som Argon2id-hash, aldri i lesbar form.</li>
     <li>Økt-, invitasjons- og API-nøkler lagres bare som SHA-256-hash.</li>
     <li>
+      Tredjepartsnøkler, OAuth-tokens og webhook-hemmeligheter for tilkoblede nettbutikker,
+      betalingsformidlere og kassasystemer krypteres på applikasjonsnivå med AES-256-GCM og
+      slettes umiddelbart ved frakobling eller sletting av selskapet.
+    </li>
+    <li>
       En API-nøkkel virker bare en gang før den byttes til kortlivede nøkler som fornyes, og en
       gammel nøkkel som dukker opp igjen stopper hele nøkkelen. Alt en nøkkel vil sende ut av
       Myntos, som en melding til Skatteetaten, venter på at personen godkjenner det, hver gang.
@@ -1091,307 +994,8 @@ const toc = [
   <KronelBanner />
     </div>
   </div>
+  </div>
 </BaseLayout>
-
-<style>
-  .legal-head {
-    padding: 1.5rem 0 0.5rem;
-    margin-bottom: 1.5rem;
-  }
-  .legal-head h1 {
-    margin-top: 0;
-  }
-  .trust-strip {
-    list-style: none;
-    padding: 0;
-    margin: 1rem 0 0.7rem;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem 1.2rem;
-    color: var(--muted);
-    font-size: 0.87rem;
-    font-weight: 560;
-  }
-  .trust-strip li {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-  }
-  .trust-strip li::before {
-    content: '';
-    width: 0.36rem;
-    height: 0.36rem;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-    opacity: 0.75;
-  }
-  .meta-line {
-    color: var(--faint);
-    font-size: 0.88rem;
-    margin: 0.2rem 0 0;
-  }
-  .section-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.75rem;
-    max-width: 65ch;
-    margin-top: 2.5rem;
-  }
-  .section-bar h2 {
-    margin: 0;
-  }
-  .section-intro {
-    margin: 0.45rem 0 1rem;
-    color: var(--muted);
-    font-size: 0.92rem;
-    max-width: 65ch;
-  }
-  .privacy-accordions {
-    display: grid;
-    gap: 0.6rem;
-    max-width: 68ch;
-  }
-  .privacy-accordions details {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    scroll-margin-top: 5.5rem;
-    transition: border-color 140ms ease;
-  }
-  .privacy-accordions details:hover,
-  .privacy-accordions details[open] {
-    border-color: var(--border-strong);
-  }
-  .privacy-accordions summary {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 1rem;
-    row-gap: 0.16rem;
-    align-items: center;
-    padding: 0.85rem 1.05rem;
-    cursor: pointer;
-    list-style: none;
-  }
-  .privacy-accordions summary::-webkit-details-marker {
-    display: none;
-  }
-  .privacy-accordions summary::after {
-    content: '+';
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.5rem;
-    height: 1.5rem;
-    border-radius: var(--radius-pill);
-    background: var(--surface-2);
-    color: var(--muted);
-    font-size: 1rem;
-    line-height: 1;
-  }
-  .privacy-accordions details[open] summary::after {
-    content: '−';
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .acc-title {
-    grid-column: 1;
-    grid-row: 1;
-    font-weight: 660;
-    color: var(--fg-strong);
-    font-size: 0.95rem;
-  }
-  .acc-hint {
-    grid-column: 1;
-    grid-row: 2;
-    font-size: 0.83rem;
-    color: var(--muted);
-  }
-  .acc-body {
-    padding: 0.1rem 1.05rem 1.05rem;
-    border-top: 1px solid var(--border);
-  }
-  .acc-body > p:first-child {
-    margin-top: 0.85rem;
-  }
-  .acc-body > :last-child {
-    margin-bottom: 0;
-  }
-  .legal-layout {
-    display: grid;
-    grid-template-columns: 16rem minmax(0, 1fr);
-    gap: 2.25rem 3.25rem;
-    align-items: start;
-  }
-  .legal-toc-col {
-    position: sticky;
-    top: 5.25rem;
-  }
-  .legal-toc {
-    padding: 1.1rem 1.15rem;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    box-shadow: var(--shadow);
-    max-height: calc(100vh - 6.75rem);
-    overflow-y: auto;
-  }
-  .legal-toc-title {
-    margin: 0 0 0.65rem;
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--faint);
-  }
-  .legal-toc-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 0.15rem;
-  }
-  .legal-toc-list a {
-    display: block;
-    padding: 0.34rem 0.55rem;
-    border-radius: var(--radius-small);
-    font-size: 0.86rem;
-    line-height: 1.35;
-    color: var(--muted);
-    text-decoration: none;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .legal-toc-list a:hover,
-  .legal-toc-list a:focus-visible {
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .legal-body {
-    min-width: 0;
-  }
-  .legal-body > p,
-  .legal-body > ul,
-  .legal-body > h2,
-  .legal-body > h3,
-  .legal-body > .summary,
-  .legal-body > .consent-panel,
-  .legal-body > .note {
-    max-width: 65ch;
-  }
-  .consent-panel {
-    margin: 1rem 0 1.25rem;
-    padding: 1.15rem 1.25rem;
-  }
-  .consent-panel-title {
-    margin: 0 0 0.35rem;
-    font-size: 1rem;
-  }
-  .consent-panel-status {
-    margin: 0 0 0.85rem;
-    font-size: 0.92rem;
-    color: var(--muted);
-  }
-  .consent-panel-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 10rem));
-    gap: 0.65rem;
-  }
-  .consent-panel-actions .consent-banner-btn[aria-pressed='true'] {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .legal-body > .table-scroll {
-    margin: 1rem 0 1.4rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-  }
-  .summary {
-    border-color: var(--accent-line);
-    background: linear-gradient(160deg, var(--accent-soft), var(--surface) 65%);
-    margin-top: 0;
-    margin-bottom: 1.25rem;
-  }
-  .summary-title {
-    margin: 0;
-    font-size: 1.15rem;
-  }
-  .ticks {
-    list-style: none;
-    padding: 0;
-    margin: 1rem 0 0;
-    display: grid;
-    gap: 0.5rem;
-  }
-  .ticks li {
-    position: relative;
-    padding-left: 1.5rem;
-    font-size: 0.95rem;
-  }
-  .ticks li::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 0.5em;
-    width: 0.66rem;
-    height: 0.36rem;
-    border-left: 2px solid var(--accent);
-    border-bottom: 2px solid var(--accent);
-    transform: rotate(-45deg);
-  }
-  /* «Personvernerklæring» er ett langt ord og stakk 2 px utenfor på 360 px
-     bredde med standard h1-størrelse (2.1rem). Litt mindre nedre grense holder
-     ordet på en linje ned til 360 px uten sidelengs rulling, og bryter det pent
-     på enda smalere skjermer. */
-  h1 {
-    font-size: clamp(1.8rem, 1.2rem + 2.8vw, 3.4rem);
-    overflow-wrap: break-word;
-    hyphens: auto;
-  }
-  h2 {
-    margin-top: 2.5rem;
-    scroll-margin-top: 5.5rem;
-  }
-  h3 {
-    margin-top: 1.75rem;
-    scroll-margin-top: 5.5rem;
-  }
-  ul:not(.ticks):not(.trust-strip) {
-    display: grid;
-    gap: 0.45rem;
-  }
-  code {
-    font-family: var(--font-numeric);
-    font-size: 0.9em;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 0.05rem 0.3rem;
-    overflow-wrap: anywhere;
-  }
-  @media (width < 60rem) {
-    .legal-layout {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 1.75rem;
-    }
-    .legal-toc-col {
-      position: static;
-    }
-    .legal-toc {
-      max-height: none;
-    }
-    .legal-toc-list {
-      grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
-      gap: 0.2rem 0.75rem;
-    }
-  }
-</style>
 
 <script>
   const wrap = document.querySelector<HTMLElement>('[data-privacy-accordions]');

@@ -83,7 +83,7 @@ taken out again.
    text, and pressing the voucher number shows the file to open. Without that
    box the whole year is listed, newest first, a hundred at a time, so an
    earlier month's vouchers are several «Vis flere» down. They are never on
-   «Oversikt» or «Betaling», which show payments registered in Myntos.
+   «Oversikt» or «Bokfør», which show payments registered in Myntos.
 9. For the next month, upload the next printout the same way.
 
 «Forkast» throws away printouts uploaded by mistake, before anything is put in

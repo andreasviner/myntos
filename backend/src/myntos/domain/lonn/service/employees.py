@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Collection
 from datetime import date
 from decimal import Decimal
 
@@ -35,6 +37,9 @@ from ._common import (
     _validate_standing_extra_tax_amount,
     _validate_standing_extra_tax_min_percent,
 )
+
+# Matches Skatteetaten's A02 XSD pattern for arbeidsforholdId.
+_ARBEIDSFORHOLD_ID_RE = re.compile(r"^[0-9a-zA-Z_.-]{1,64}$")
 
 
 async def list_employees(
@@ -166,8 +171,10 @@ async def update_employee(
     update_extra_tax_min_percent: bool = False,
     clear_extra_tax_min_percent: bool = False,
     is_active: bool | None = None,
+    clear_fields: Collection[str] = (),
 ) -> Employee:
     emp = await get_employee(db, company, employee_id)
+    clear_set = frozenset(clear_fields)
     if full_name is not None:
         cleaned = full_name.strip()
         if not cleaned:
@@ -175,18 +182,30 @@ async def update_employee(
         emp.full_name = cleaned[:255]
     if employee_number is not None:
         emp.employee_number = employee_number.strip()[:32] or None
+    elif "employee_number" in clear_set:
+        emp.employee_number = None
     if email is not None:
         emp.email = email.strip()[:255] or None
+    elif "email" in clear_set:
+        emp.email = None
     if update_bank_account:
         emp.bank_account = _validate_bank_or_none(bank_account)
     if birth_date is not None:
         emp.birth_date = birth_date
+    elif "birth_date" in clear_set:
+        emp.birth_date = None
     if address_line is not None:
         emp.address_line = address_line.strip()[:255] or None
+    elif "address_line" in clear_set:
+        emp.address_line = None
     if postal_code is not None:
         emp.postal_code = postal_code.strip()[:16] or None
+    elif "postal_code" in clear_set:
+        emp.postal_code = None
     if city is not None:
         emp.city = city.strip()[:128] or None
+    elif "city" in clear_set:
+        emp.city = None
     if country_code is not None:
         emp.country_code = _validate_country(country_code)
     if clear_feriepenger_rate:
@@ -243,9 +262,18 @@ async def create_employment(
     clean_occ = _validate_occupation_code(occupation_code)
 
     af_id = (arbeidsforhold_id or "").strip()[:64]
-    if not af_id:
+    if af_id:
+        if not _ARBEIDSFORHOLD_ID_RE.match(af_id):
+            raise InvalidPayrollDataError(
+                "arbeidsforhold-ID kan bare inneholde bokstaver (A-Z), tall og tegnene _, . eller -"
+            )
+    else:
+        used_ids = {e.arbeidsforhold_id for e in emp.employments}
         seq = len(emp.employments) + 1
         af_id = f"AF-{emp.id}-{seq}"
+        while af_id in used_ids:
+            seq += 1
+            af_id = f"AF-{emp.id}-{seq}"
 
     now = utc_now()
     employment = Employment(

@@ -1,0 +1,287 @@
+---
+/**
+ * Conditional onboarding and health banners on the signed-in overview (`/`):
+ * Day-1 First-Action Hub, SAF-T import shortcut, 2027 EHF readiness nudge,
+ * and stale-books notice. All four ship `hidden` until their controllers opt in.
+ */
+
+import Mascot from './Mascot.astro';
+---
+
+{/* Dag 1 for et tomt regnskap: rolig startkort med tydelige førstevalg
+    og fremdrift fra /organisasjon/#oppsett, i stedet for tomme tabeller,
+    nullstilt prognose og flere konkurrerende bannere samtidig. */}
+<section
+  class="card first-run-hub"
+  id="first-run-hub"
+  aria-labelledby="first-run-title"
+  hidden
+>
+  <div class="first-run-head">
+    <div>
+      <h2 class="card-title" id="first-run-title">Kom i gang med regnskapet</h2>
+      <p class="card-hint" id="first-run-hint"></p>
+    </div>
+    <button type="button" class="btn btn-ghost btn-small" id="first-run-dismiss">
+      Vis tom oversikt
+    </button>
+  </div>
+  <div class="first-run-actions" id="first-run-actions"></div>
+  <div class="first-run-setup" id="first-run-setup" hidden>
+    <div class="first-run-setup-main">
+      <div class="first-run-setup-bar" aria-hidden="true">
+        <span class="first-run-setup-fill" id="first-run-setup-fill"></span>
+      </div>
+      <p class="first-run-setup-text" id="first-run-setup-text"></p>
+    </div>
+    <a class="first-run-setup-link" href="/organisasjon/#oppsett">Fullfør oppsett →</a>
+  </div>
+</section>
+
+{/* Veien inn for den som kommer fra et annet program, der den trengs:
+    på oversikten til et regnskap som ikke har noe i seg ennå, og så
+    lenge en innlesing er i gang eller venter på å bli sett over. Den
+    sto bare i notatet nederst, og en bonde som hadde lastet opp filene
+    fant verken dem eller bilagene igjen. */}
+<div class="card start-import" id="start-import" hidden>
+  <div class="cta-banner-lead">
+    <Mascot pose="flytting" width={92} />
+    <div>
+      <h2 class="card-title" id="start-import-title">Kommer du fra et annet regnskapsprogram?</h2>
+      <p class="card-hint" id="start-import-text">
+        Last opp SAF-T-filene fra Tripletex, Fiken, PowerOffice eller et annet program. Myntos
+        henter kontoene, kundene og leverandørene, inngående balanse og bilagene, også for
+        tidligere år, og gjør jobben på serveren mens du gjør noe annet.
+      </p>
+    </div>
+  </div>
+  <div class="start-import-actions">
+    <a class="btn btn-soft" id="start-import-link" href="/tidligere-program/">Hent regnskapet</a>
+    <button type="button" class="btn btn-ghost btn-small" id="start-import-dismiss" hidden>
+      Ikke nå
+    </button>
+  </div>
+</div>
+
+{/* Påminnelse til eksisterende selskaper som mangler mottak av e-faktura (EHF)
+    før 2027-kravet. Vises bare til eier/administrator for ekte selskaper når
+    installasjonen har tilgangspunkt, og kan lukkes i 14 dager per selskap. */}
+<div class="card ehf-nudge" id="ehf-nudge" hidden>
+  <div class="ehf-nudge-copy">
+    <h2 class="card-title" id="ehf-nudge-title">
+      Gjør selskapet klart for e-faktura (EHF) i 2027
+    </h2>
+    <p class="card-hint" id="ehf-nudge-text"></p>
+    <p class="ehf-nudge-conflict" id="ehf-nudge-conflict" hidden></p>
+    <p class="status" id="ehf-nudge-status" role="status" hidden></p>
+  </div>
+  <div class="ehf-nudge-actions">
+    <button type="button" class="btn btn-soft" id="ehf-nudge-activate">
+      Aktiver sending og mottak av e-faktura
+    </button>
+    <button type="button" class="btn btn-ghost" id="ehf-nudge-send-only" hidden>
+      Aktiver kun sending av e-faktura
+    </button>
+    <a class="btn btn-ghost" id="ehf-nudge-address" href="/organisasjon/#selskap" hidden>
+      Oppdater selskapsadresse
+    </a>
+    <button type="button" class="btn btn-ghost btn-small" id="ehf-nudge-dismiss">
+      Ikke nå
+    </button>
+  </div>
+</div>
+
+{/* Når bøkene har stått stille forbi en mva-frist. En bonde som hadde
+    hentet 2025 fra Tripletex så null for 2026 overalt, og mva-kortet
+    viste siste termin i 2025 som til gode i oktober, måneder etter at
+    pengene kom: utbetalingen er et 2026-bilag som ikke er i Myntos.
+    Fristen og ikke nyttår avgjør, ellers står kortet her fra første
+    minutt hvert år. */}
+<div class="card books-stop" id="books-stop" hidden>
+  <div>
+    <h2 class="card-title" id="books-stop-title"></h2>
+    <p class="card-hint" id="books-stop-text"></p>
+  </div>
+  <div class="books-stop-links">
+    <a class="btn btn-primary" href="/regnskap/">Se regnskapet år for år</a>
+    <a class="btn btn-ghost" id="books-stop-import" href="/tidligere-program/" hidden
+      >Hent fra det gamle programmet</a
+    >
+  </div>
+</div>
+
+<style>
+  .first-run-hub {
+    display: grid;
+    gap: 1.1rem;
+    margin-bottom: 1.5rem;
+    border-color: var(--accent-line);
+    background: var(--surface);
+  }
+  .first-run-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+  }
+  .first-run-head .card-hint {
+    margin: 0.25rem 0 0;
+    max-width: 44rem;
+  }
+  .first-run-actions {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  }
+  .first-run-actions :global(.first-run-action) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    padding: 0.95rem 1.05rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    color: var(--fg);
+    text-decoration: none;
+    transition:
+      border-color 140ms ease,
+      background-color 140ms ease;
+  }
+  .first-run-actions :global(.first-run-action:hover),
+  .first-run-actions :global(.first-run-action:focus-visible) {
+    border-color: var(--accent);
+    background: var(--surface);
+  }
+  .first-run-actions :global(.first-run-action:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .first-run-actions :global(.first-run-action-title) {
+    font-weight: 640;
+    color: var(--fg-strong);
+    font-size: 0.95rem;
+  }
+  .first-run-actions :global(.first-run-action-desc) {
+    font-size: 0.85rem;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+  .first-run-setup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem 1.25rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+  }
+  .first-run-setup-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem 0.85rem;
+    flex: 1 1 18rem;
+    min-width: 0;
+  }
+  .first-run-setup-bar {
+    flex: none;
+    width: 6.5rem;
+    height: 0.4rem;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+  .first-run-setup-fill {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+    width: 0%;
+  }
+  .first-run-setup-text {
+    margin: 0;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  .first-run-setup-link {
+    font-size: 0.86rem;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .first-run-setup-link:hover {
+    text-decoration: underline;
+  }
+  .start-import {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 1.5rem;
+    margin-bottom: 1.5rem;
+    background: linear-gradient(140deg, var(--accent-soft), var(--surface) 65%);
+    border-color: var(--accent-line);
+  }
+  .start-import > div {
+    max-width: 44rem;
+  }
+  .start-import-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .ehf-nudge {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 1.5rem;
+    margin-bottom: 1.5rem;
+    border-color: var(--accent-line);
+    background: var(--surface);
+  }
+  .ehf-nudge-copy {
+    flex: 1 1 24rem;
+    max-width: 44rem;
+    display: grid;
+    gap: 0.35rem;
+  }
+  .ehf-nudge-copy .card-hint,
+  .ehf-nudge-copy .status {
+    margin: 0;
+  }
+  .ehf-nudge-conflict {
+    margin: 0.25rem 0 0;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.85rem;
+    line-height: 1.45;
+  }
+  .ehf-nudge-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .books-stop {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 1.5rem;
+    margin-bottom: 1.5rem;
+  }
+  .books-stop > div:first-child {
+    max-width: 44rem;
+  }
+  .books-stop-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+</style>

@@ -1061,7 +1061,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
   } from '../lib/api_skatt_ekstra';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { companyFileSlug, companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
+  import { companyFileSlug, companyOrgnrLabel, formatDecimalDisplay, formatDecimalInput, isoDate, kroner, todayIso } from '../lib/format';
   import { safeExternalHttpsUrl } from '../lib/links';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
@@ -1821,7 +1821,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
           [
             schemeLabel(r.scheme),
             r.country_code,
-            `${r.vat_rate_percent} %`,
+            `${formatDecimalInput(r.vat_rate_percent)} %`,
             kroner(r.net_nok),
             kroner(r.vat_nok),
             kroner(r.gross_nok),
@@ -2084,7 +2084,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
           const dim = r.dimension_value_code
             ? `${r.dimension_value_code} ${r.dimension_value_label ?? ''}`.trim()
             : 'Uten driftsgren';
-          [dim, r.item_label, r.unit, r.total_quantity, String(r.entry_count)].forEach((txt, idx) => {
+          [dim, r.item_label, r.unit, formatDecimalDisplay(r.total_quantity), String(r.entry_count)].forEach((txt, idx) => {
             const td = document.createElement('td');
             if (idx >= 3) td.className = 'num';
             td.textContent = txt;
@@ -2104,7 +2104,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
             item.voucher_no,
             dim,
             item.item_label,
-            item.quantity,
+            formatDecimalDisplay(item.quantity),
             item.unit,
           ].forEach((txt, idx) => {
             const td = document.createElement('td');

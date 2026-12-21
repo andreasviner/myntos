@@ -1,6 +1,7 @@
 ---
-import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import Loader from '../components/Loader.astro';
+import '../styles/aksjonaer.css';
 ---
 
 <BaseLayout
@@ -8,6 +9,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Før aksjeeierboken for aksjeselskapet, kontroller mot regnskapet og send aksjonærregisteroppgaven (RF-1086) direkte til Skatteetaten."
   width="wide"
 >
+  <div class="aksjonaer-page">
   <header class="page-head">
     <div>
       <h1 data-session-company></h1>
@@ -54,8 +56,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <p class="status auto-status" id="auto-status" role="status" hidden></p>
 
     {/* Feil som stopper innsendingen står øverst, med merknader rett under. */}
-    <ul class="findings errors" id="errors" hidden></ul>
-    <ul class="findings notes" id="notes" hidden></ul>
+    <section
+      class="findings-box errors"
+      id="errors-box"
+      aria-labelledby="errors-heading"
+      hidden
+    >
+      <h2 class="findings-heading" id="errors-heading">Må rettes før innsending av RF-1086</h2>
+      <ul class="findings-list" id="errors"></ul>
+    </section>
+    <section
+      class="findings-box notes"
+      id="notes-box"
+      aria-labelledby="notes-heading"
+      hidden
+    >
+      <h2 class="findings-heading" id="notes-heading">Merknader til kontroll</h2>
+      <ul class="findings-list" id="notes"></ul>
+    </section>
 
     {/* --- Kompakt nøkkeltallslinje for året -------------------------------- */}
     <dl class="summary-bar" aria-label="Nøkkeltall for aksjeeierboken">
@@ -674,7 +692,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 <input type="text" name="opening_share_capital" value="0.00" inputmode="decimal" />
               </label>
               <label class="field">
-                <span>Inngående år (tomt for nystiftet)</span>
+                <span>Inngående balanse per 31.12 (år, tomt for nystiftet)</span>
                 <input
                   type="number"
                   name="opening_year"
@@ -800,695 +818,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </details>
     </div>
   </div>
+  </div>
 </BaseLayout>
-
-<style>
-  .page-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem 1rem;
-    margin-bottom: 1rem;
-  }
-  .page-head h1 {
-    margin: 0;
-    font-size: clamp(1.45rem, 1.15rem + 1vw, 1.9rem);
-    line-height: 1.15;
-  }
-  .page-sub {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem 0.5rem;
-    margin: 0.25rem 0 0;
-    font-size: 0.9rem;
-    color: var(--muted);
-  }
-  .page-sub .sep {
-    opacity: 0.55;
-  }
-  .orgnr {
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-  }
-  .head-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.65rem;
-  }
-  .year-nav {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-  .year {
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-    font-size: 1.02rem;
-    font-weight: 700;
-    min-width: 3.25rem;
-    text-align: center;
-  }
-  .auto-status {
-    margin: 0 0 0.75rem;
-  }
-
-  /* Kompakt 4-kolonners nøkkeltallslinje rett under overskriften */
-  .summary-bar {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.75rem 1.25rem;
-    margin: 0 0 0.9rem;
-    padding: 0.95rem 1.2rem;
-    border-radius: var(--radius);
-    border: 1px solid var(--card-border);
-    background: var(--surface);
-    box-shadow: var(--shadow);
-  }
-  .summary-cell {
-    min-width: 0;
-  }
-  .summary-cell dt {
-    color: var(--muted);
-    font-size: 0.76rem;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    margin-bottom: 0.2rem;
-  }
-  .summary-cell dd {
-    margin: 0;
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-    font-size: 1rem;
-    font-weight: 600;
-    color: var(--fg-strong);
-  }
-  .summary-cell dd.grand {
-    font-size: 1.12rem;
-    font-weight: 700;
-  }
-  .summary-cell dd[data-empty='true'] {
-    font-family: inherit;
-    font-size: 0.95rem;
-    font-weight: 500;
-    color: var(--muted);
-  }
-  .summary-cell dd.sub {
-    margin-top: 0.15rem;
-    font-family: inherit;
-    font-size: 0.78rem;
-    font-weight: 500;
-    color: var(--muted);
-  }
-  .summary-cell dd.sub[data-tone='ok'] {
-    color: var(--accent);
-  }
-  .summary-cell dd.sub[data-tone='warn'] {
-    color: var(--gold-ink);
-  }
-
-  .findings {
-    margin: 0 0 0.85rem;
-    padding: 0.65rem 1rem 0.65rem 1.85rem;
-    border-radius: var(--radius-small);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    font-size: 0.9rem;
-    line-height: 1.45;
-  }
-  .findings.errors {
-    border-color: var(--danger-line);
-    background: var(--danger-bg);
-    color: var(--fg-strong);
-  }
-  .findings.notes {
-    border-color: var(--gold-line);
-    background: var(--gold-soft);
-    color: var(--fg-strong);
-  }
-  .findings :global(li + li) {
-    margin-top: 0.3rem;
-  }
-
-  /* Kontekstuelt neste steg: en kompakt handlingslinje når noe kan forhåndsutfylles */
-  .next-step {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem 1rem;
-    margin: 0 0 0.9rem;
-    padding: 0.75rem 1.05rem;
-    border-radius: var(--radius-small);
-    border: 1px solid var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--fg-strong);
-  }
-  .next-step-text {
-    margin: 0;
-    font-size: 0.9rem;
-    line-height: 1.45;
-    text-wrap: pretty;
-  }
-  .next-step-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    flex-shrink: 0;
-  }
-
-  #content > .card {
-    margin-top: 0;
-    margin-bottom: 0.9rem;
-    padding: 1.15rem 1.35rem;
-  }
-  .card-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.6rem 1rem;
-    margin-bottom: 0.7rem;
-  }
-  .card-head-tight {
-    align-items: center;
-    margin-bottom: 0.45rem;
-  }
-  .card-head-title .card-title {
-    margin: 0;
-  }
-  .card-head-title .card-hint {
-    margin: 0.15rem 0 0;
-  }
-  .card-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-
-  /* Forslag fra Brønnøysund rett i Aksjeeierbok-kortet (uten nøstet boks) */
-  .role-suggestions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem 0.6rem;
-    margin: 0 0 0.85rem;
-    padding: 0.6rem 0;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-  }
-  .role-suggestions-label {
-    font-size: 0.84rem;
-    font-weight: 600;
-    color: var(--muted);
-  }
-  .role-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-  #role-chips :global(.role-chip) {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 0.15rem 0.35rem;
-    min-height: 2.15rem;
-    padding: 0.32rem 0.72rem;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border-strong);
-    background: var(--surface-2);
-    color: var(--fg-strong);
-    font: inherit;
-    font-size: 0.85rem;
-    line-height: 1.3;
-    text-align: left;
-    cursor: pointer;
-    transition:
-      border-color 140ms ease,
-      background-color 140ms ease;
-  }
-  #role-chips :global(.role-chip:hover) {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-  }
-  #role-chips :global(.role-chip:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  #role-chips :global(.role-chip-role) {
-    color: var(--muted);
-    font-size: 0.8rem;
-  }
-
-  .state-pill {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.2rem 0.65rem;
-    border-radius: var(--radius-pill);
-    font-size: 0.78rem;
-    font-weight: 700;
-    background: var(--surface-2);
-    color: var(--muted);
-    border: 1px solid var(--border);
-  }
-  .state-pill[data-tone='ok'] {
-    background: var(--accent-soft);
-    color: var(--accent);
-    border-color: var(--accent-line);
-  }
-  .state-pill[data-tone='warn'] {
-    background: var(--gold-soft);
-    color: var(--gold-ink);
-    border-color: var(--gold-line);
-  }
-  .state-pill[data-tone='error'] {
-    background: var(--danger-bg);
-    color: var(--danger);
-    border-color: var(--danger-line);
-  }
-
-  .step-line {
-    margin: 0.15rem 0 0;
-  }
-  .step-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem 1rem;
-    margin-top: 0.2rem;
-  }
-  .step-row .card-hint {
-    margin: 0;
-    max-width: 56ch;
-  }
-  .send-class-field {
-    max-width: 24rem;
-    margin-bottom: 0.65rem;
-  }
-  .contact-row {
-    margin-bottom: 0.6rem;
-  }
-  .contact-summary {
-    margin: 0;
-    font-size: 0.88rem;
-    color: var(--muted);
-  }
-  .contact-fold {
-    margin-top: 0.2rem;
-    border-top: none;
-    padding-top: 0;
-  }
-  .contact-fold-body {
-    margin-top: 0.65rem;
-    padding: 0.75rem 0.85rem 0.2rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-  }
-
-  /* Sammenleggbare hovedseksjoner nederst */
-  .fold-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 0.65rem;
-  }
-  .fold-stack > .section-fold {
-    padding: 0;
-    margin: 0;
-  }
-  .section-fold-summary {
-    cursor: pointer;
-    list-style: none;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.4rem 1rem;
-    padding: 0.9rem 1.35rem;
-    border-radius: var(--radius);
-    user-select: none;
-  }
-  .section-fold-summary::-webkit-details-marker {
-    display: none;
-  }
-  .section-fold-summary:hover {
-    background: var(--surface-2);
-  }
-  .section-fold[open] > .section-fold-summary {
-    border-bottom: 1px solid var(--border);
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0;
-  }
-  .section-fold-summary:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-  }
-  .section-fold-title {
-    font-size: 1rem;
-    font-weight: 650;
-    color: var(--fg-strong);
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55rem;
-  }
-  .section-fold-title::before {
-    content: '▸';
-    display: inline-block;
-    color: var(--muted);
-    font-size: 0.82rem;
-    transition: transform 150ms ease;
-  }
-  .section-fold[open] .section-fold-title::before {
-    transform: rotate(90deg);
-  }
-  .section-fold-meta {
-    font-size: 0.86rem;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .section-fold-body {
-    padding: 1rem 1.35rem 1.2rem;
-  }
-  .fold-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem 1rem;
-    margin-bottom: 0.75rem;
-  }
-  .fold-toolbar .card-hint {
-    margin: 0;
-  }
-
-  .quiet-fold {
-    margin-top: 0.75rem;
-    border-top: 1px solid var(--border);
-    padding-top: 0.55rem;
-  }
-  .quiet-fold > summary {
-    cursor: pointer;
-    font-size: 0.86rem;
-    font-weight: 600;
-    color: var(--muted);
-    list-style: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.2rem 0;
-  }
-  .quiet-fold > summary::-webkit-details-marker {
-    display: none;
-  }
-  .quiet-fold > summary::before {
-    content: '▸';
-    font-size: 0.78rem;
-    transition: transform 150ms ease;
-  }
-  .quiet-fold[open] > summary::before {
-    transform: rotate(90deg);
-  }
-  .quiet-fold > summary:hover {
-    color: var(--fg-strong);
-  }
-  .quiet-fold > summary:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-    border-radius: 4px;
-  }
-  .xml-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem 0.9rem;
-    margin-top: 0.5rem;
-    font-size: 0.88rem;
-  }
-  .xml-links :global(a) {
-    color: var(--accent);
-    text-decoration: none;
-    font-weight: 500;
-  }
-  .xml-links :global(a:hover) {
-    text-decoration: underline;
-  }
-
-  .register-facts-line {
-    margin: 0 0 0.7rem;
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-    font-size: 0.88rem;
-    color: var(--fg);
-  }
-  .import-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-  .prefill-reason {
-    margin: 0.5rem 0 0;
-    font-size: 0.86rem;
-    color: var(--muted);
-    text-wrap: pretty;
-  }
-  .empty-inline {
-    margin: 0.35rem 0 0.15rem;
-    font-size: 0.9rem;
-    color: var(--muted);
-    text-wrap: pretty;
-  }
-  .more-fields {
-    margin: 0.75rem 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-  }
-  .more-fields > summary {
-    cursor: pointer;
-    padding: 0.55rem 0.85rem;
-    font-size: 0.86rem;
-    font-weight: 600;
-    color: var(--fg);
-  }
-  .more-fields > summary:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-    border-radius: var(--radius-small);
-  }
-  .more-fields-body {
-    padding: 0.75rem 0.85rem 0.35rem;
-    border-top: 1px solid var(--border);
-  }
-  .subform {
-    margin-top: 1rem;
-    padding-top: 0.95rem;
-    border-top: 1px solid var(--border);
-  }
-  .subform h3 {
-    margin: 0 0 0.65rem;
-    font-size: 0.98rem;
-  }
-  .sub-heading {
-    margin: 0.95rem 0 0.35rem;
-    font-size: 0.92rem;
-    color: var(--fg-strong);
-  }
-  .form-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-    gap: 0.75rem 0.95rem;
-    margin-bottom: 0.75rem;
-  }
-  .opening-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-    gap: 0.7rem 0.95rem;
-    margin: 0.65rem 0;
-    padding: 0.7rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-  }
-  .form-grid .field,
-  .opening-grid :global(.field) {
-    margin-bottom: 0;
-  }
-  .form-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
-  }
-  .check {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.55rem;
-    margin: 0.65rem 0;
-    font-size: 0.92rem;
-  }
-  .check-inline {
-    margin: 0;
-    align-items: center;
-    font-size: 0.84rem;
-    color: var(--muted);
-  }
-  .lines-block {
-    margin: 0.85rem 0;
-    padding: 0.8rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-  }
-  .lines-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem 0.75rem;
-    margin-bottom: 0.55rem;
-  }
-  .lines-head h4 {
-    margin: 0;
-    font-size: 0.92rem;
-  }
-  .lines-head-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  #ev-lines :global(.line-row) {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
-    gap: 0.5rem 0.75rem;
-    align-items: end;
-    padding: 0.5rem 0;
-    border-top: 1px solid var(--border);
-  }
-  #ev-lines :global(.line-row .field) {
-    margin-bottom: 0;
-  }
-  #ev-lines :global(.line-row:first-child) {
-    border-top: none;
-  }
-  .events,
-  .filings {
-    list-style: none;
-    margin: 0.45rem 0 0;
-    padding: 0;
-  }
-  .events :global(li),
-  .filings :global(li) {
-    padding: 0.6rem 0;
-    border-top: 1px solid var(--border);
-  }
-  .events :global(li:first-child),
-  .filings :global(li:first-child) {
-    border-top: none;
-  }
-  .events :global(.ev-head),
-  .filings :global(.filing-head) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.4rem 0.9rem;
-  }
-  .events :global(.ev-meta),
-  .filings :global(.filing-meta) {
-    color: var(--muted);
-    font-size: 0.86rem;
-    margin: 0.2rem 0 0;
-  }
-  .filings :global(.filing-docs) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem 0.85rem;
-    margin-top: 0.4rem;
-    font-size: 0.86rem;
-  }
-  .filings :global(.badge) {
-    display: inline-block;
-    padding: 0.16rem 0.55rem;
-    border-radius: var(--radius-pill);
-    font-size: 0.76rem;
-    font-weight: 700;
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .filings :global(.badge[data-tone='error']) {
-    background: var(--danger-bg);
-    color: var(--negative);
-  }
-
-  /* Tabellceller og knapper som bygges i skriptet trenger :global(). */
-  table.data :global(td:last-child) {
-    text-align: right;
-    white-space: nowrap;
-  }
-  table.data :global(.mono) {
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-  }
-  table.data :global(.holder-meta) {
-    color: var(--muted);
-    font-size: 0.8rem;
-    margin-left: 0.4rem;
-  }
-  table.data :global(.table-actions) {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.4rem;
-  }
-  table.data :global(.btn-danger-subtle),
-  .events :global(.btn-danger-subtle) {
-    color: var(--danger);
-    border-color: var(--danger-line);
-    background: transparent;
-  }
-  table.data :global(.btn-danger-subtle:hover:not(:disabled)),
-  .events :global(.btn-danger-subtle:hover:not(:disabled)) {
-    background: var(--danger-bg);
-    border-color: var(--danger);
-  }
-  .review {
-    margin-top: 0.5rem;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .section-fold-title::before,
-    .quiet-fold > summary::before,
-    #role-chips :global(.role-chip) {
-      transition: none;
-    }
-  }
-
-  @media (max-width: 48rem) {
-    .summary-bar {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      padding: 0.85rem 1rem;
-    }
-    #content > .card {
-      padding: 1rem 1.05rem;
-    }
-    .section-fold-summary {
-      padding: 0.85rem 1.05rem;
-      min-height: 2.75rem;
-    }
-    .section-fold-body {
-      padding: 0.9rem 1.05rem 1.05rem;
-    }
-    #role-chips :global(.role-chip) {
-      min-height: 2.75rem;
-      border-radius: var(--radius-small);
-      width: 100%;
-    }
-  }
-</style>
 
 <script>
   import {
@@ -1517,13 +848,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Company,
     type RegisterRoleCandidate,
     type ShareClassYear,
-    type ShareEventLinePayload,
     type Shareholder,
   } from '../lib/api';
   import {
     allocateProportionalMoney,
-    allocateSharesEvenly,
-    computeExactLineAmount,
     confirmSentence,
     eventTypeLabel,
     filingStatusLabel,
@@ -1540,6 +868,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     unmatchedBookedDividends,
     unmatchedRoleCandidates,
   } from '../lib/aksjonaer';
+  import {
+    addEventLineRow as appendEventLineRow,
+    distributeEventLines,
+    readEventFormPayload,
+    syncEventFormFields as applyEventFormFields,
+    syncLineConditionalFields as applyLineConditionalFields,
+  } from '../lib/aksjonaer_page/event_form';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
@@ -1571,14 +906,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const sendStatus = el<HTMLParagraphElement>('#send-status');
   const sendConfirm = el<HTMLInputElement>('#send-confirm');
   const sendSubmit = el<HTMLButtonElement>('#send-submit');
-
-  const CONTINUITY_SUBTYPES = new Set([
-    'arv_gave_kontinuitet',
-    'avgiftspliktig_arv_gave',
-    'gavesalg',
-    'overforing_kontinuitet',
-    'skilsmisse',
-  ]);
 
   let company: Company;
   let year: number | null = null;
@@ -1632,7 +959,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return li;
       }),
     );
-    show(el('#errors'), errors.length > 0);
+    show(el('#errors-box'), errors.length > 0);
     el('#notes').replaceChildren(
       ...notes.map((f) => {
         const li = document.createElement('li');
@@ -1640,7 +967,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return li;
       }),
     );
-    show(el('#notes'), notes.length > 0);
+    show(el('#notes-box'), notes.length > 0);
   }
 
   function renderSummary(data: AksjonaerYear): void {
@@ -2113,7 +1440,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function renderOpeningInputs(holder?: Shareholder): void {
     const host = el('#holder-openings');
     const skipForNewCompany = Boolean(!holder && view?.register_prefill?.newly_founded_in_year);
-    const hasAnyOpening = Boolean(view?.classes.some((sc) => sc.opening_shares > 0));
+    const hasAnyOpening = Boolean(view?.classes.some((sc) => sc.opening.shares > 0));
     if (!view || view.classes.length === 0 || skipForNewCompany || (!holder && !hasAnyOpening)) {
       host.replaceChildren();
       show(host, false);
@@ -2311,183 +1638,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function syncEventFormFields(): void {
-    if (!view) return;
-    const type = el<HTMLSelectElement>('#ev-type').value;
-    const subtypeSelect = el<HTMLSelectElement>('#ev-subtype');
-    const subtypeMap: Record<string, Record<string, string>> = {
-      stiftelse: view.codes.emisjon_subtypes,
-      nyemisjon: view.codes.emisjon_subtypes,
-      overdragelse: view.codes.overdragelse_subtypes,
-      utbytte: view.codes.utbytte_subtypes,
-      fondsemisjon: view.codes.fondsemisjon_subtypes,
-      kapitalforhoyelse_palydende: view.codes.kapitalforhoyelse_palydende_subtypes,
-      kapitalnedsettelse: view.codes.kapitalnedsettelse_subtypes,
-      likvidasjon: view.codes.likvidasjon_subtypes,
-      fusjon_tilgang: view.codes.fusjon_tilgang_subtypes,
-      fisjon_tilgang: view.codes.fisjon_tilgang_subtypes,
-      fusjon_avgang: view.codes.fusjon_avgang_subtypes,
-      fisjon_avgang: view.codes.fisjon_avgang_subtypes,
-      utfisjonering_palydende: view.codes.utfisjonering_subtypes,
-      klasseendring: view.codes.klasseendring_subtypes,
-      tilbakebetaling_kapital: view.codes.tilbakebetaling_kapital_subtypes,
-    };
-    const choices = subtypeMap[type];
-    const prevSub = subtypeSelect.value;
-    if (choices) {
-      subtypeSelect.replaceChildren(
-        ...Object.entries(choices).map(([code, label]) => {
-          const opt = document.createElement('option');
-          opt.value = code;
-          opt.textContent = label;
-          return opt;
-        }),
-      );
-      if (prevSub && Object.prototype.hasOwnProperty.call(choices, prevSub)) {
-        subtypeSelect.value = prevSub;
-      }
-      show(el('#ev-subtype-wrap'), true);
-    } else {
-      subtypeSelect.replaceChildren();
-      show(el('#ev-subtype-wrap'), false);
-    }
-
-    show(el('#ev-class-wrap'), view.classes.length > 1);
-
-    const needsShares = [
-      'stiftelse',
-      'nyemisjon',
-      'splitt',
-      'spleis',
-      'fondsemisjon',
-      'likvidasjon',
-      'fusjon_tilgang',
-      'fisjon_tilgang',
-      'fusjon_avgang',
-      'fisjon_avgang',
-      'klasseendring',
-    ].includes(type);
-    const needsPar = [
-      'stiftelse',
-      'nyemisjon',
-      'splitt',
-      'spleis',
-      'fondsemisjon',
-      'kapitalforhoyelse_palydende',
-      'kapitalnedsettelse',
-      'fusjon_tilgang',
-      'fisjon_tilgang',
-      'fusjon_avgang',
-      'fisjon_avgang',
-      'utfisjonering_palydende',
-      'klasseendring',
-    ].includes(type);
-    const needsAmount = [
-      'stiftelse',
-      'nyemisjon',
-      'utbytte',
-      'fondsemisjon',
-      'kapitalforhoyelse_palydende',
-      'kapitalnedsettelse',
-      'likvidasjon',
-      'fusjon_tilgang',
-      'fisjon_tilgang',
-      'fusjon_avgang',
-      'fisjon_avgang',
-      'utfisjonering_palydende',
-      'klasseendring',
-      'tilbakebetaling_kapital',
-    ].includes(type);
-    const needsPremium = [
-      'stiftelse',
-      'nyemisjon',
-      'kapitalforhoyelse_palydende',
-      'fusjon_tilgang',
-      'fisjon_tilgang',
-    ].includes(type);
-    const needsPerShare = [
-      'utbytte',
-      'fondsemisjon',
-      'kapitalforhoyelse_palydende',
-      'kapitalnedsettelse',
-      'utfisjonering_palydende',
-      'likvidasjon',
-      'fusjon_avgang',
-      'fisjon_avgang',
-    ].includes(type);
-    const needsRestructure = [
-      'fusjon_tilgang',
-      'fisjon_tilgang',
-      'fusjon_avgang',
-      'fisjon_avgang',
-      'utfisjonering_palydende',
-      'kapitalforhoyelse_palydende',
-      'klasseendring',
-    ].includes(type);
-    const needsParent = [
-      'fusjon_tilgang',
-      'fisjon_tilgang',
-      'fusjon_avgang',
-      'fisjon_avgang',
-      'utfisjonering_palydende',
-    ].includes(type);
-
-    show(el('#ev-shares-wrap'), needsShares);
-    show(el('#ev-par-wrap'), needsPar);
-    show(el('#ev-amount-wrap'), needsAmount);
-    show(el('#ev-premium-wrap'), needsPremium);
-    show(el('#ev-pershare-wrap'), needsPerShare);
-    show(el('#ev-restructure-block'), needsRestructure);
-    show(el('#ev-parent-block'), needsParent);
-
-    const hasForeignHolder = view.shareholders.some(
-      (h) => h.kind === 'utenlandsk' || h.country_code !== 'NO',
-    );
-    show(el('#ev-wt-toggle-wrap'), type === 'utbytte');
-    if (type === 'utbytte' && hasForeignHolder) {
-      evWtToggle.checked = true;
-    } else if (type !== 'utbytte') {
-      evWtToggle.checked = false;
-    }
-
-    const splitBtn = el<HTMLButtonElement>('#ev-split-btn');
-    if (type === 'stiftelse' || type === 'nyemisjon') {
-      splitBtn.textContent = 'Fordel likt';
-      show(splitBtn, view.shareholders.length > 1);
-    } else if (type === 'utbytte') {
-      splitBtn.textContent = 'Fordel etter eierandel';
-      show(splitBtn, view.shareholders.length > 0);
-    } else {
-      show(splitBtn, false);
-    }
-
-    const isOutgoing = ['fusjon_avgang', 'fisjon_avgang', 'utfisjonering_palydende'].includes(type);
-    el('#ev-cp-orgnr-label').textContent = isOutgoing
-      ? 'Overtakende selskaps org.nr. (9 siffer)'
-      : 'Overdragende selskaps org.nr. (9 siffer)';
-  }
-
-  function closingSharesForHolder(holderId: number): number {
-    if (!view) return 0;
-    const classId = Number(el<HTMLSelectElement>('#ev-class').value);
-    const sc = view.classes.find((c) => c.id === classId) ?? view.classes[0];
-    const h = sc?.shareholders.find((item) => item.shareholder_id === holderId);
-    return h?.closing_shares ?? 0;
+    applyEventFormFields(view, evWtToggle);
   }
 
   function syncLineConditionalFields(): void {
-    const type = el<HTMLSelectElement>('#ev-type').value;
-    const subtype = el<HTMLSelectElement>('#ev-subtype').value;
-    const showContinuity = type === 'overdragelse' && CONTINUITY_SUBTYPES.has(subtype);
-    const showWt = type === 'utbytte' && evWtToggle.checked;
-
-    for (const row of el('#ev-lines').querySelectorAll<HTMLElement>('.line-row')) {
-      for (const node of row.querySelectorAll<HTMLElement>('[data-cond="continuity"]')) {
-        show(node, showContinuity);
-      }
-      for (const node of row.querySelectorAll<HTMLElement>('[data-cond="wt"]')) {
-        show(node, showWt);
-      }
-    }
+    applyLineConditionalFields(evWtToggle);
   }
 
   function addEventLineRow(preset?: {
@@ -2495,202 +1650,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     shares?: string;
     amount?: string;
   }): void {
-    if (!view) return;
-    const type = el<HTMLSelectElement>('#ev-type').value;
-    const row = document.createElement('div');
-    row.className = 'line-row';
-
-    const holderWrap = document.createElement('label');
-    holderWrap.className = 'field';
-    const holderLbl = document.createElement('span');
-    holderLbl.textContent = 'Aksjonær';
-    const holderSel = document.createElement('select');
-    holderSel.dataset.field = 'shareholder_id';
-    holderSel.replaceChildren(
-      ...view.shareholders.map((h) => {
-        const opt = document.createElement('option');
-        opt.value = String(h.id);
-        opt.textContent = h.name;
-        return opt;
-      }),
-    );
-    if (preset?.shareholderId !== undefined) {
-      holderSel.value = String(preset.shareholderId);
-    }
-    holderWrap.append(holderLbl, holderSel);
-    row.append(holderWrap);
-
-    if (type === 'overdragelse') {
-      const roleWrap = document.createElement('label');
-      roleWrap.className = 'field';
-      const roleLbl = document.createElement('span');
-      roleLbl.textContent = 'Rolle';
-      const roleSel = document.createElement('select');
-      roleSel.dataset.field = 'role';
-      const optIn = document.createElement('option');
-      optIn.value = 'mottaker';
-      optIn.textContent = 'Kjøper / mottaker';
-      const optOut = document.createElement('option');
-      optOut.value = 'avgiver';
-      optOut.textContent = 'Selger / avgiver';
-      roleSel.append(optIn, optOut);
-      roleWrap.append(roleLbl, roleSel);
-      row.append(roleWrap);
-    }
-
-    const sharesWrap = document.createElement('label');
-    sharesWrap.className = 'field';
-    const sharesLbl = document.createElement('span');
-    sharesLbl.textContent = type === 'utbytte' ? 'Antall aksjer (for utbyttet)' : 'Antall aksjer';
-    const sharesInp = document.createElement('input');
-    sharesInp.type = 'number';
-    sharesInp.min = '0';
-    sharesInp.value =
-      preset?.shares !== undefined
-        ? preset.shares
-        : type === 'utbytte' && holderSel.value
-          ? String(closingSharesForHolder(Number(holderSel.value)))
-          : '0';
-    sharesInp.dataset.field = 'shares';
-    sharesWrap.append(sharesLbl, sharesInp);
-    row.append(sharesWrap);
-
-    const amtWrap = document.createElement('label');
-    amtWrap.className = 'field';
-    const amtLbl = document.createElement('span');
-    amtLbl.textContent = 'Beløp (kr)';
-    const amtInp = document.createElement('input');
-    amtInp.type = 'text';
-    amtInp.inputMode = 'decimal';
-    if (preset?.amount !== undefined) amtInp.value = preset.amount;
-    amtInp.dataset.field = 'amount';
-    amtWrap.append(amtLbl, amtInp);
-    row.append(amtWrap);
-
-    // Regn ut linjebeløp automatisk (antall aksjer × pålydende) inntil brukeren skriver eget beløp.
-    let amountTouched = Boolean(preset?.amount);
-    amtInp.addEventListener('input', () => {
-      amountTouched = amtInp.value.trim() !== '';
-    });
-    if (type === 'stiftelse' || type === 'nyemisjon') {
-      sharesInp.addEventListener('input', () => {
-        if (amountTouched) return;
-        const qty = Number(sharesInp.value || '0');
-        const parVal = el<HTMLInputElement>('#ev-par').value.trim();
-        const computed = computeExactLineAmount(qty, parVal);
-        if (computed) amtInp.value = computed;
-      });
-    }
-
-    if (type === 'utbytte') {
-      holderSel.addEventListener('change', () => {
-        const known = closingSharesForHolder(Number(holderSel.value));
-        if (known > 0) sharesInp.value = String(known);
-      });
-    }
-
-    if (['stiftelse', 'nyemisjon', 'kapitalforhoyelse_palydende'].includes(type)) {
-      const premWrap = document.createElement('label');
-      premWrap.className = 'field';
-      const premLbl = document.createElement('span');
-      premLbl.textContent = 'Overkurs (kr, valgfri)';
-      const premInp = document.createElement('input');
-      premInp.type = 'text';
-      premInp.inputMode = 'decimal';
-      premInp.dataset.field = 'paid_in_premium';
-      premWrap.append(premLbl, premInp);
-      row.append(premWrap);
-    }
-
-    if (type === 'overdragelse') {
-      const subtype = el<HTMLSelectElement>('#ev-subtype').value;
-      const showContinuity = CONTINUITY_SUBTYPES.has(subtype);
-
-      const cpFnrWrap = document.createElement('label');
-      cpFnrWrap.className = 'field';
-      cpFnrWrap.dataset.cond = 'continuity';
-      cpFnrWrap.hidden = !showContinuity;
-      const cpFnrLbl = document.createElement('span');
-      cpFnrLbl.textContent = 'Motparts FNR (kontinuitet)';
-      const cpFnrInp = document.createElement('input');
-      cpFnrInp.type = 'text';
-      cpFnrInp.inputMode = 'numeric';
-      cpFnrInp.maxLength = 15;
-      cpFnrInp.placeholder = '11 siffer (GK/OK/ES)';
-      cpFnrInp.dataset.field = 'counterparty_national_id';
-      cpFnrWrap.append(cpFnrLbl, cpFnrInp);
-      row.append(cpFnrWrap);
-
-      const cpOrgWrap = document.createElement('label');
-      cpOrgWrap.className = 'field';
-      cpOrgWrap.dataset.cond = 'continuity';
-      cpOrgWrap.hidden = !showContinuity;
-      const cpOrgLbl = document.createElement('span');
-      cpOrgLbl.textContent = 'Motparts org.nr. (kontinuitet)';
-      const cpOrgInp = document.createElement('input');
-      cpOrgInp.type = 'text';
-      cpOrgInp.inputMode = 'numeric';
-      cpOrgInp.maxLength = 12;
-      cpOrgInp.placeholder = '9 siffer (GK/OK)';
-      cpOrgInp.dataset.field = 'counterparty_orgnr';
-      cpOrgWrap.append(cpOrgLbl, cpOrgInp);
-      row.append(cpOrgWrap);
-    }
-
-    if (type === 'utbytte') {
-      const showWt = evWtToggle.checked;
-
-      const wtWrap = document.createElement('label');
-      wtWrap.className = 'field';
-      wtWrap.dataset.cond = 'wt';
-      wtWrap.hidden = !showWt;
-      const wtLbl = document.createElement('span');
-      wtLbl.textContent = 'Kildeskatt (kr, valgfri)';
-      const wtInp = document.createElement('input');
-      wtInp.type = 'text';
-      wtInp.inputMode = 'decimal';
-      wtInp.dataset.field = 'withholding_tax';
-      wtWrap.append(wtLbl, wtInp);
-      row.append(wtWrap);
-
-      const wtRateWrap = document.createElement('label');
-      wtRateWrap.className = 'field';
-      wtRateWrap.dataset.cond = 'wt';
-      wtRateWrap.hidden = !showWt;
-      const wtRateLbl = document.createElement('span');
-      wtRateLbl.textContent = 'Kildeskatt (%)';
-      const wtRateInp = document.createElement('input');
-      wtRateInp.type = 'number';
-      wtRateInp.min = '0';
-      wtRateInp.max = '100';
-      wtRateInp.placeholder = '15';
-      wtRateInp.dataset.field = 'withholding_tax_rate';
-      wtRateWrap.append(wtRateLbl, wtRateInp);
-      row.append(wtRateWrap);
-
-      const wtCountryWrap = document.createElement('label');
-      wtCountryWrap.className = 'field';
-      wtCountryWrap.dataset.cond = 'wt';
-      wtCountryWrap.hidden = !showWt;
-      const wtCountryLbl = document.createElement('span');
-      wtCountryLbl.textContent = 'Kildeskatt land (ISO-2)';
-      const wtCountryInp = document.createElement('input');
-      wtCountryInp.type = 'text';
-      wtCountryInp.maxLength = 2;
-      wtCountryInp.placeholder = 'SE';
-      wtCountryInp.dataset.field = 'withholding_tax_country';
-      wtCountryWrap.append(wtCountryLbl, wtCountryInp);
-      row.append(wtCountryWrap);
-    }
-
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'btn btn-ghost btn-small';
-    removeBtn.textContent = 'Fjern';
-    removeBtn.addEventListener('click', () => row.remove());
-    row.append(removeBtn);
-
-    el('#ev-lines').append(row);
+    appendEventLineRow(view, evWtToggle, preset);
   }
 
   let stiftelsePrefilled = false;
@@ -2776,45 +1736,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     show(eventForm, true);
     eventForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
-
-  function distributeEventLines(): void {
-    const type = el<HTMLSelectElement>('#ev-type').value;
-    const rows = Array.from(el('#ev-lines').querySelectorAll<HTMLElement>('.line-row'));
-    if (rows.length === 0) return;
-
-    if (type === 'stiftelse' || type === 'nyemisjon') {
-      const totalShares = Number(el<HTMLInputElement>('#ev-shares').value || '0');
-      const parVal = el<HTMLInputElement>('#ev-par').value.trim();
-      const totalAmt = el<HTMLInputElement>('#ev-amount').value.trim();
-      if (totalShares <= 0) return;
-      const split = allocateSharesEvenly(totalShares, rows.length);
-      const amounts = totalAmt ? allocateProportionalMoney(totalAmt, split) : null;
-      rows.forEach((row, idx) => {
-        const sharesInp = row.querySelector<HTMLInputElement>('[data-field="shares"]');
-        const amtInp = row.querySelector<HTMLInputElement>('[data-field="amount"]');
-        if (sharesInp) sharesInp.value = String(split[idx]);
-        if (amtInp) {
-          amtInp.value =
-            (amounts ? amounts[idx] : '') || computeExactLineAmount(split[idx], parVal);
-        }
-      });
-      return;
-    }
-
-    if (type === 'utbytte') {
-      const totalAmt = el<HTMLInputElement>('#ev-amount').value.trim();
-      if (!totalAmt) return;
-      const weights = rows.map((row) => {
-        const sharesInp = row.querySelector<HTMLInputElement>('[data-field="shares"]');
-        return Number(sharesInp?.value || '0');
-      });
-      const amounts = allocateProportionalMoney(totalAmt, weights);
-      rows.forEach((row, idx) => {
-        const amtInp = row.querySelector<HTMLInputElement>('[data-field="amount"]');
-        if (amtInp) amtInp.value = amounts[idx];
-      });
-    }
   }
 
   function renderEvents(data: AksjonaerYear): void {
@@ -3604,91 +2525,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   eventForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    const fd = new FormData(eventForm);
-    const type = String(fd.get('event_type') ?? '');
-    const subtype = String(fd.get('subtype') ?? '').trim() || null;
-    const dec = (name: string): string | null => {
-      const raw = String(fd.get(name) ?? '').trim();
-      return raw ? raw.replace(',', '.') : null;
-    };
-    const intVal = (name: string): number | null => {
-      const raw = String(fd.get(name) ?? '').trim();
-      return raw ? Number(raw) : null;
-    };
-
-    const lines: ShareEventLinePayload[] = [];
-    for (const row of el('#ev-lines').querySelectorAll<HTMLElement>('.line-row')) {
-      const holderSel = row.querySelector<HTMLSelectElement>('[data-field="shareholder_id"]');
-      const roleSel = row.querySelector<HTMLSelectElement>('[data-field="role"]');
-      const sharesInp = row.querySelector<HTMLInputElement>('[data-field="shares"]');
-      const amtInp = row.querySelector<HTMLInputElement>('[data-field="amount"]');
-      const premInp = row.querySelector<HTMLInputElement>('[data-field="paid_in_premium"]');
-      const wtInp = row.querySelector<HTMLInputElement>('[data-field="withholding_tax"]');
-      const wtRateInp = row.querySelector<HTMLInputElement>('[data-field="withholding_tax_rate"]');
-      const wtCountryInp = row.querySelector<HTMLInputElement>(
-        '[data-field="withholding_tax_country"]',
-      );
-      const cpFnrInp = row.querySelector<HTMLInputElement>(
-        '[data-field="counterparty_national_id"]',
-      );
-      const cpOrgInp = row.querySelector<HTMLInputElement>('[data-field="counterparty_orgnr"]');
-      if (!holderSel) continue;
-      const wtRateRaw = wtRateInp?.value.trim() ?? '';
-      lines.push({
-        shareholder_id: Number(holderSel.value),
-        role: (roleSel?.value as 'mottaker' | 'avgiver') ?? 'mottaker',
-        shares: Number(sharesInp?.value || '0'),
-        amount: amtInp?.value.trim() ? amtInp.value.trim().replace(',', '.') : null,
-        paid_in_premium: premInp?.value.trim() ? premInp.value.trim().replace(',', '.') : null,
-        withholding_tax: wtInp?.value.trim() ? wtInp.value.trim().replace(',', '.') : null,
-        withholding_tax_rate: wtRateRaw ? Number(wtRateRaw) : null,
-        withholding_tax_country: wtCountryInp?.value.trim().toUpperCase() || null,
-        counterparty_national_id: cpFnrInp?.value.trim() || null,
-        counterparty_orgnr: cpOrgInp?.value.trim() || null,
-      });
-    }
-
-    const details: Record<string, unknown> = {};
-    const strField = (name: string): string | null => {
-      const raw = String(fd.get(name) ?? '').trim();
-      return raw || null;
-    };
-    const detailPairs: Array<[string, unknown]> = [
-      ['counterparty_orgnr', strField('counterparty_orgnr')],
-      ['counterparty_share_class', strField('counterparty_share_class')],
-      ['counterparty_isin', strField('counterparty_isin')?.toUpperCase() ?? null],
-      ['counterparty_shares', intVal('counterparty_shares')],
-      ['counterparty_par_value', dec('counterparty_par_value')],
-      ['parent_orgnr', strField('parent_orgnr')],
-      ['parent_share_class', strField('parent_share_class')],
-      ['parent_isin', strField('parent_isin')?.toUpperCase() ?? null],
-      ['parent_shares', intVal('parent_shares')],
-      ['parent_par_value', dec('parent_par_value')],
-      ['paid_in_capital_change', dec('paid_in_capital_change')],
-      ['paid_in_premium_change', dec('paid_in_premium_change')],
-      ['event_time', strField('event_time')],
-    ];
-    for (const [k, v] of detailPairs) {
-      if (v !== null && v !== '') details[k] = v;
-    }
-
+    const payload = readEventFormPayload(eventForm);
     const saveBtn = el<HTMLButtonElement>('#ev-save');
     saveBtn.disabled = true;
     setStatus(eventStatus, '');
-    void createShareEvent(company.id, {
-      share_class_id: Number(fd.get('share_class_id')),
-      event_type: type,
-      subtype,
-      event_date: String(fd.get('event_date') ?? ''),
-      description: String(fd.get('description') ?? '').trim() || null,
-      total_shares: intVal('total_shares'),
-      par_value_after: dec('par_value_after'),
-      total_amount: dec('total_amount'),
-      premium_amount: dec('premium_amount'),
-      amount_per_share: dec('amount_per_share'),
-      details: Object.keys(details).length > 0 ? details : null,
-      lines,
-    })
+    void createShareEvent(company.id, payload)
       .then(async () => {
         show(eventForm, false);
         await refresh();

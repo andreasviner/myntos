@@ -33,6 +33,13 @@ from .errors import (
 )
 from .mcp_accounting import _mcp_tool_err, _mcp_tool_ok, _parse_decimal_arg
 from .mcp_employee import _HHMM_RE, _OSLO_TZ, _parse_mcp_clock_or_iso
+from .mcp_idempotency import (
+    MCP_IDEMPOTENCY_METHOD,
+    canonical_decimal,
+    canonical_mcp_request_hash,
+    run_idempotent_mcp_tool,
+    validate_mcp_idempotency_key,
+)
 from .mcp_server import _call_mcp_tool, _jsonrpc_error, _jsonrpc_ok, handle_mcp_jsonrpc
 from .mcp_tools import (
     ACCOUNTING_MCP_TOOLS,
@@ -41,6 +48,14 @@ from .mcp_tools import (
     MCP_TOOLS,
     SUPPORTED_MCP_PROTOCOL_VERSIONS,
     _tools_for_role,
+)
+from .mcp_widgets import (
+    MCP_APP_MIME_TYPE,
+    WIDGET_SPECS,
+    list_widget_resources,
+    render_widget_html,
+    tool_meta_for_widget,
+    widget_uri_for_tool,
 )
 from .oauth import (
     _LOOPBACK_HOSTS,
@@ -88,12 +103,15 @@ __all__ = [
     "EMPLOYEE_MCP_TOOLS",
     "MAX_OAUTH_CLIENTS_PER_USER",
     "MAX_SANDBOX_COMPANIES_PER_USER",
+    "MCP_APP_MIME_TYPE",
+    "MCP_IDEMPOTENCY_METHOD",
     "MCP_PROTOCOL_VERSION",
     "MCP_TOOLS",
     "OAUTH_CLIENT_PREFIX",
     "OAUTH_CODE_LIFETIME",
     "SANDBOX_BANK_ACCOUNT",
     "SUPPORTED_MCP_PROTOCOL_VERSIONS",
+    "WIDGET_SPECS",
     "_HHMM_RE",
     "_LOOPBACK_HOSTS",
     "_OSLO_TZ",
@@ -126,6 +144,8 @@ __all__ = [
     "_seed_sandbox_data",
     "_tools_for_role",
     "authorize_oauth",
+    "canonical_decimal",
+    "canonical_mcp_request_hash",
     "compute_pkce_s256_challenge",
     "create_sandbox_company",
     "delete_sandbox_company",
@@ -134,14 +154,20 @@ __all__ = [
     "handle_mcp_jsonrpc",
     "list_oauth_clients",
     "list_sandbox_companies",
+    "list_widget_resources",
     "parse_redirect_uris",
     "prune_unused_dynamic_oauth_clients",
     "register_dynamic_oauth_client",
     "register_oauth_client",
+    "render_widget_html",
     "reset_sandbox_company",
     "revoke_oauth_client",
+    "run_idempotent_mcp_tool",
+    "tool_meta_for_widget",
+    "validate_mcp_idempotency_key",
     "validate_redirect_uri",
     "verify_oauth_authorize_client",
     "verify_oauth_refresh_client",
     "verify_pkce_s256",
+    "widget_uri_for_tool",
 ]

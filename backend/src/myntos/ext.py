@@ -121,8 +121,10 @@ class CompanyCreationOptions:
     """
 
     plan: str | None = None
+    billing_interval: str = "monthly"
     terms_accepted: bool = False
     billing_email: str | None = None
+    is_test: bool = False
 
 
 @dataclass(frozen=True)
@@ -253,6 +255,16 @@ class MyntosPlugin(Protocol):
         max_tokens: int,
     ) -> str | None: ...
 
+    async def analyze_mottak_document(
+        self,
+        db: AsyncSession,
+        storage: DocumentStorage,
+        *,
+        company_id: int,
+        mail_id: int,
+        level: str | None = None,
+    ) -> bool: ...
+
     async def ehf_plan_policy(
         self, db: AsyncSession, company_id: int, *, now: datetime
     ) -> EhfPlanPolicy | None: ...
@@ -272,6 +284,10 @@ class MyntosPlugin(Protocol):
     async def on_company_close(
         self, db: AsyncSession, *, company_id: int, now: datetime
     ) -> None: ...
+
+    async def collect_company_storage_keys(
+        self, db: AsyncSession, *, company_id: int
+    ) -> list[str]: ...
 
     def validate_company_creation(self, *, options: CompanyCreationOptions) -> None: ...
 
@@ -374,6 +390,18 @@ class BaseMyntosPlugin:
         del db, company_id, system, prompt, max_tokens
         return None
 
+    async def analyze_mottak_document(
+        self,
+        db: AsyncSession,
+        storage: DocumentStorage,
+        *,
+        company_id: int,
+        mail_id: int,
+        level: str | None = None,
+    ) -> bool:
+        del db, storage, company_id, mail_id, level
+        return False
+
     async def ehf_plan_policy(
         self, db: AsyncSession, company_id: int, *, now: datetime
     ) -> EhfPlanPolicy | None:
@@ -400,6 +428,10 @@ class BaseMyntosPlugin:
 
     async def on_company_close(self, db: AsyncSession, *, company_id: int, now: datetime) -> None:
         del db, company_id, now
+
+    async def collect_company_storage_keys(self, db: AsyncSession, *, company_id: int) -> list[str]:
+        del db, company_id
+        return []
 
     def validate_company_creation(self, *, options: CompanyCreationOptions) -> None:
         del options
@@ -518,6 +550,28 @@ def health_features() -> dict[str, bool]:
     return merged
 
 
+def has_ki_plugin() -> bool:
+    """Return True when a loaded plugin provides KI capabilities."""
+    return bool(health_features().get("ki"))
+
+
+async def analyze_mottak_document(
+    db: AsyncSession,
+    storage: DocumentStorage,
+    *,
+    company_id: int,
+    mail_id: int,
+    level: str | None = None,
+) -> bool:
+    """Run optional plugin auto-KI analysis for one Mottatt ``ny`` document."""
+    for plugin in loaded_plugins():
+        if await plugin.analyze_mottak_document(
+            db, storage, company_id=company_id, mail_id=mail_id, level=level
+        ):
+            return True
+    return False
+
+
 async def has_custom_ki_backend(db: AsyncSession, company_id: int) -> bool:
     for plugin in loaded_plugins():
         if await plugin.has_custom_ki_backend(db, company_id):
@@ -608,6 +662,14 @@ async def on_user_erasure(db: AsyncSession, *, user_id: int) -> None:
 async def on_company_close(db: AsyncSession, *, company_id: int, now: datetime) -> None:
     for plugin in loaded_plugins():
         await plugin.on_company_close(db, company_id=company_id, now=now)
+
+
+async def collect_company_storage_keys(db: AsyncSession, *, company_id: int) -> list[str]:
+    """Collect plugin-owned ``DocumentStorage`` keys to delete when a company is purged."""
+    keys: list[str] = []
+    for plugin in loaded_plugins():
+        keys.extend(await plugin.collect_company_storage_keys(db, company_id=company_id))
+    return keys
 
 
 def validate_company_creation(*, options: CompanyCreationOptions) -> None:

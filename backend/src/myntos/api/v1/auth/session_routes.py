@@ -162,6 +162,7 @@ async def login(
         challenge = await totp_service.issue_login_challenge(
             db, user, issue_bearer_token=payload.issue_bearer_token
         )
+        await db.commit()
         return TotpChallengeResponse(
             totp_required=True,
             challenge_token=challenge.token,
@@ -227,9 +228,9 @@ async def biometric_challenge(
     - 401 ``invalid_biometric_device``: device key id is unknown or revoked.
     - 403 ``account_disabled``: account is deactivated.
     - 409 ``bankid_account``: account uses BankID only.
-    - 429 ``account_locked``: account temporarily locked after too many failed attempts.
     """
     issued = await biometric_service.issue_login_challenge(db, device_key_id=payload.device_key_id)
+    await db.commit()
     return BiometricChallengeResponse(
         challenge_token=issued.challenge_token,
         nonce=issued.nonce,
@@ -255,10 +256,10 @@ async def biometric_verify(
     - 401 ``invalid_biometric_challenge``: challenge is unknown, expired, spent,
       or exhausted after 3 failed attempts.
     - 401 ``invalid_biometric_signature``: signature verification failed (counts
-      toward both challenge attempts and account lockout).
+      toward challenge attempt exhaustion and password-login lockout; password
+      lockout does not DoS cryptographic biometric sign-in, SEC-20).
     - 403 ``account_disabled``: account is deactivated.
     - 409 ``bankid_account``: account switched to BankID.
-    - 429 ``account_locked``: account temporarily locked after too many failed attempts.
     """
     user = await biometric_service.verify_login_challenge(
         db,
@@ -270,7 +271,7 @@ async def biometric_verify(
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(session: CurrentSession, response: Response) -> None:
+async def logout(session: CurrentSession, db: DbSession, response: Response) -> None:
     """Sign out: end the session this request was made with («Logg ut»).
 
     Only this one. The person's other sessions go on, and so does every key
@@ -288,6 +289,7 @@ async def logout(session: CurrentSession, response: Response) -> None:
     """
     revoke_session(session)
     clear_session_cookie(response)
+    await db.commit()
 
 
 @router.get("/me")
@@ -357,3 +359,4 @@ async def change_password(
                 language=normalize_language(user.preferred_language),
             ),
         )
+    await db.commit()

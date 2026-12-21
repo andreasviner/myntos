@@ -54,6 +54,7 @@ from myntos.domain.bank.errors import (
     VoucherAlreadyMatchedError,
 )
 from myntos.domain.bilag.errors import (
+    AttachmentAlreadyRemovedError,
     AttachmentNotFoundError,
     DocumentTooLargeError,
     ReadingNotFoundError,
@@ -105,6 +106,20 @@ from myntos.domain.faktura.errors import (
     UnsupportedCurrencyError,
 )
 from myntos.domain.faktura.vat import UnsupportedSalesTaxCodeError
+from myntos.domain.koblinger.errors import (
+    ConnectionNotFoundError,
+    ConnectorAuthError,
+    ConnectorEncryptionUnavailableError,
+    ConnectorEventAlreadyBookedError,
+    ConnectorEventNeedsReviewError,
+    ConnectorEventNotFoundError,
+    ConnectorLimitReachedError,
+    ConnectorOAuthNotConfiguredError,
+    ConnectorSyncError,
+    InvalidConnectorConfigError,
+    KoblingerError,
+    UnknownConnectorProviderError,
+)
 from myntos.domain.laan.errors import (
     DividendNotFoundError,
     DividendPayoutNotFoundError,
@@ -152,6 +167,7 @@ from myntos.domain.ledger.errors import (
     InvalidGroupingError,
     InvalidOrgnrError,
     InvalidPeriodMonthError,
+    InvalidRecurringSetupError,
     InvalidReportPeriodError,
     InvalidVatPeriodError,
     NotAuthorizedForPartyError,
@@ -163,6 +179,8 @@ from myntos.domain.ledger.errors import (
     PrivateAddressRequiredError,
     SegmentNotEnabledError,
     TaxCodeNotAllowedError,
+    TestCompanyForbiddenError,
+    TestCompanyLimitError,
     UnknownCashFlowTypeError,
     UnknownTaxCodeError,
     UnlockReasonRequiredError,
@@ -246,12 +264,15 @@ ACCOUNTING_STATUS_BY_ERROR: dict[type[Exception], int] = {
     CompanyNotFoundError: status.HTTP_404_NOT_FOUND,
     VoucherNotFoundError: status.HTTP_404_NOT_FOUND,
     AttachmentNotFoundError: status.HTTP_404_NOT_FOUND,
+    AttachmentAlreadyRemovedError: status.HTTP_409_CONFLICT,
     ReadingNotFoundError: status.HTTP_404_NOT_FOUND,
     PartyNotFoundError: status.HTTP_404_NOT_FOUND,
     # 404 for the same reason as every other sub-resource: an account belonging
     # to the company next door is indistinguishable from one that never existed.
     BankAccountNotFoundError: status.HTTP_404_NOT_FOUND,
     DuplicateCompanyError: status.HTTP_409_CONFLICT,
+    TestCompanyForbiddenError: status.HTTP_409_CONFLICT,
+    TestCompanyLimitError: status.HTTP_409_CONFLICT,
     DuplicatePartyError: status.HTTP_409_CONFLICT,
     # 409: the number is a perfectly good one, the company simply already has it.
     DuplicateBankAccountError: status.HTTP_409_CONFLICT,
@@ -359,6 +380,7 @@ ACCOUNTING_STATUS_BY_ERROR: dict[type[Exception], int] = {
     # 422: the code is real, and this company may not use it on that date.
     TaxCodeNotAllowedError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidVatPeriodError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidRecurringSetupError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidCompositeEntryError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # 409: the category exists, and these books have not switched on the
     # add-on it belongs to. A setting stands in the way, not the request.
@@ -516,4 +538,17 @@ ACCOUNTING_STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidOppgjorError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnsupportedSettlementFormatError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnbalancedZReportError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # --- Tredjepartstilkoblinger (nettbutikk, betaling, kassasystem) ---
+    KoblingerError: status.HTTP_400_BAD_REQUEST,
+    ConnectionNotFoundError: status.HTTP_404_NOT_FOUND,
+    ConnectorEventNotFoundError: status.HTTP_404_NOT_FOUND,
+    UnknownConnectorProviderError: status.HTTP_400_BAD_REQUEST,
+    InvalidConnectorConfigError: status.HTTP_400_BAD_REQUEST,
+    ConnectorAuthError: status.HTTP_400_BAD_REQUEST,
+    ConnectorSyncError: status.HTTP_502_BAD_GATEWAY,
+    ConnectorEventAlreadyBookedError: status.HTTP_409_CONFLICT,
+    ConnectorEventNeedsReviewError: status.HTTP_400_BAD_REQUEST,
+    ConnectorOAuthNotConfiguredError: status.HTTP_400_BAD_REQUEST,
+    ConnectorLimitReachedError: status.HTTP_409_CONFLICT,
+    ConnectorEncryptionUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
 }

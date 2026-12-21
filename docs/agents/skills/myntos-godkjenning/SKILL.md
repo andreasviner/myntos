@@ -23,15 +23,37 @@ The voucher it posts says it came via your key, as if you had posted it.
 
 This is the same for an AI assistant and for a program or script using a key.
 
-**Open Banking / PSD2 bank details wait by default too**, even on a key with
-`read` or `post` in `scopes`. Calls to PSD2 bank-connection routes
-(`x-myntos-key-psd2`), bank-statement listings containing PSD2-synced
-(`ztl-v2`) statements, or cash forecasts requesting live bank balances
-(`bruk_banksaldo=true`) answer `202 approval_pending` (`is_psd2: true`) unless
-the person enabled ongoing PSD2 bank access on the key (`psd2_read_allowed:
-true` on `GET /api/v1/agent/me`). On «Godkjenning», the person can approve one
-request or choose «Godkjenn og tillat fremover» so future PSD2 reads run
-directly until they turn it off under «Innstillinger → Tilgang».
+**Open Banking / PSD2 bank details and Innboks e-mail contents wait by default
+too**, even on a key with `read` in `scopes`:
+
+- **PSD2 bank data (`x-myntos-key-psd2`):** Calls to PSD2 bank-connection routes,
+  bank-statement listings containing PSD2-synced (`ztl-v2`) statements, or cash
+  forecasts requesting live bank balances (`bruk_banksaldo=true`) answer
+  `202 approval_pending` (`is_psd2: true`) unless the person enabled ongoing PSD2
+  bank access on the key (`psd2_read_allowed: true` on `GET /api/v1/agent/me`).
+  On «Godkjenning», the person can approve one request or choose «Godkjenn og
+  tillat fremover» so future PSD2 reads run directly until they turn it off under
+  «Innstillinger → Tilgang».
+- **Innboks e-mail & Søppelpost contents (`x-myntos-key-mottak-mail`):**
+  Checking total counts (`GET /api/v1/companies/{company_id}/mottak/antall`) and
+  inbox limits (`GET /api/v1/companies/{company_id}/mottak/epost-innstillinger`)
+  runs directly with **no approval**. Reading individual e-mails, Søppelpost, or
+  attachments (`GET …/mottak/epost`, `GET …/mottak/epost/{mail_id}`,
+  `GET …/mottak/epost/{mail_id}/fil`) answers `202 approval_pending`
+  (`is_mottak_mail: true`) unless the person enabled ongoing Innboks e-mail
+  reading (`mottak_mail_read_allowed: true` on `GET /api/v1/agent/me`) via
+  «Godkjenn og tillat fremover» on «Godkjenning» (revocable anytime under
+  «Innstillinger → Tilgang» with «Slå av e-postlesing»). Myntos's built-in
+  website KI reads Innboks & Søppelpost directly without approval.
+
+**Security-sensitive changes marked `x-myntos-always-approve` also wait every
+time**, even when your key has direct `write` scope. For example, adding an
+approved inbound e-mail sender for Innboks
+(`POST /api/v1/companies/{company_id}/mottak/godkjente-avsendere`) or
+temporarily lifting the hourly inbound e-mail limit for a bulk burst
+(`POST /api/v1/companies/{company_id}/mottak/masseimport`) always answers
+`202 approval_pending` (`always_approve: true`) so an administrator or owner
+confirms the change on «Godkjenning» first.
 
 **Whatever is sent out of Myntos always waits for the person**, even when
 your key may post on its own: a check with Skatteetaten, a filing of the

@@ -931,7 +931,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, fileSize, isoDate, kroner, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, fileSize, formatDecimalInput, formatExchangeRateValue, isoDate, kroner, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import {
     DEFAULT_RATES_2026,
@@ -1911,7 +1911,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         gross_amount: item.gross_amount,
         currency: fx.currency ?? 'NOK',
         foreign_amount: fx.foreign_amount ?? '',
-        exchange_rate: fx.exchange_rate ?? '',
+        exchange_rate: fx.exchange_rate ? formatExchangeRateValue(fx.exchange_rate) : '',
         tax_code: item.tax_code ?? '0',
         account_number: item.account_number,
       };
@@ -2006,7 +2006,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const title = document.createElement('strong');
         title.textContent = v.vehicle_reg ? `Bil ${v.vehicle_reg}` : 'Privat bil (uten reg.nr.)';
         const stats = document.createElement('span');
-        stats.textContent = `${formatKm(v.booked_km)} av 6 000 km (${v.percent_used.replace('.', ',')} %)`;
+        stats.textContent = `${formatKm(v.booked_km)} av 6 000 km (${formatDecimalInput(v.percent_used)} %)`;
         top.append(title, stats);
 
         const track = document.createElement('div');
@@ -2391,7 +2391,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         pdfLink.className = 'btn btn-ghost btn-small';
         pdfLink.href = travelClaimPdfUrl(company.id, claim.id);
         pdfLink.target = '_blank';
-        pdfLink.rel = 'noopener';
+        pdfLink.rel = 'noopener noreferrer';
         pdfLink.textContent = 'Last ned PDF';
         actions.append(pdfLink);
 
@@ -2583,7 +2583,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             const fx = item as unknown as TravelClaimItemFx;
             if (fx.currency && fx.currency !== 'NOK' && fx.foreign_amount) {
               const ratePart = fx.exchange_rate
-                ? ` @ ${fx.exchange_rate.replace('.', ',')}`
+                ? ` @ ${formatExchangeRateValue(fx.exchange_rate)}`
                 : '';
               detailParts.push(`${fx.foreign_amount.replace('.', ',')} ${fx.currency}${ratePart}`);
             }
@@ -2615,7 +2615,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             link.className = 'attachment-link';
             link.href = documentUrl(company.id, att.id);
             link.target = '_blank';
-            link.rel = 'noopener';
+            link.rel = 'noopener noreferrer';
             link.textContent = `${att.filename} (${fileSize(att.byte_size)})`;
             li.append(link);
             ul.append(li);

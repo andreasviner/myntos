@@ -19,7 +19,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from fastapi import BackgroundTasks, FastAPI
+from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -1019,6 +1019,69 @@ def test_client_error_route_drops_anonymous_document_line_one_injections(
     ]
 
 
+def test_client_error_route_accepts_mobile_app_reports_without_browser_origin(
+    client: TestClient, database_url: str
+) -> None:
+    """Native mobile reports require X-Myntos-Client: mobile_app and no browser Origin."""
+    from myntos.api.v1 import client_errors
+
+    client_errors.reset_rate_limit()
+    RECORDER.take()
+
+    # Browser origin cannot spoof mobile bucket; mobile header cannot spoof web bucket.
+    assert (
+        client.post(
+            "/api/v1/klientfeil",
+            headers={"Origin": TEST_ORIGIN, "X-Myntos-Client": "mobile_app"},
+            json={"app": "mobile", "kind": "upload_error", "page": "/bilag"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/v1/klientfeil",
+            headers={"X-Myntos-Client": "mobile_app"},
+            json={"app": "web", "kind": "unhandled_error", "page": "/"},
+        ).status_code
+        == 403
+    )
+
+    resp = client.post(
+        "/api/v1/klientfeil",
+        headers={"X-Myntos-Client": "mobile_app"},
+        json={
+            "app": "mobile",
+            "kind": "upload_error",
+            "exception": "Error",
+            "page": "/companies/42/mottak/last-opp?foo=bar",
+            "frames": [
+                {
+                    "file": "mobile/src/lib/api/core.ts",
+                    "line": 144,
+                    "function": "apiRequest",
+                    "code": NAME,
+                }
+            ],
+        },
+    )
+    assert resp.status_code == 204
+    assert _store_pending(database_url) == 1
+    [row] = _rows(database_url)
+    assert row.logger == "myntos.frontend.mobile"
+    assert row.template == "File upload failed in mobile app"
+    assert row.route == "/companies/{id}/mottak/last-opp"
+    assert row.exception == "Error"
+    assert row.frames == [
+        {
+            "file": "mobile/src/lib/api/core.ts",
+            "line": 144,
+            "function": "apiRequest",
+            "code": None,
+        }
+    ]
+    assert NAME not in json.dumps(row.frames)
+
+
 def test_unexpected_write_domain_error_on_get_route_is_recorded_at_error(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1052,3 +1115,113 @@ def test_unexpected_write_domain_error_on_get_route_is_recorded_at_error(
     assert kept.template == "unexpected %d error (%s) on read route %s"
     assert "4711" not in _kept(kept)
     assert NAME not in _kept(kept)
+
+
+async def test_client_disconnect_through_full_asgi_stack_logs_no_error(
+    client: TestClient,
+) -> None:
+    """Client disconnect mid-request must not trigger BaseHTTPMiddleware's No response error.
+
+    With pure-ASGI ``RequestLanguageMiddleware``, ``IdempotencyMiddleware``, and
+    ``SecurityHeadersMiddleware``, ``UnhandledErrorMiddleware`` returning cleanly
+    on ``ClientDisconnect`` unwinds the entire ASGI stack silently (including
+    ``POST /api/v1/mcp`` where ``request.json()`` reads the body).
+    """
+    from starlette.types import Message
+
+    app: FastAPI = client.app  # type: ignore[assignment]
+    sent: list[Message] = []
+
+    async def disconnected_receive() -> Message:
+        return {"type": "http.disconnect"}
+
+    async def capture_send(message: Message) -> None:
+        sent.append(message)
+
+    @app.post("/api/v1/_test_disconnect_body")
+    async def read_body_route(request: Request) -> dict[str, bool]:
+        await request.json()
+        return {"ok": True}
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": "/api/v1/_test_disconnect_body",
+        "raw_path": b"/api/v1/_test_disconnect_body",
+        "query_string": b"",
+        "headers": [
+            (b"host", b"api.myntos.no"),
+            (b"content-type", b"application/json"),
+            (b"accept-language", b"en"),
+        ],
+        "client": ("127.0.0.1", 12345),
+        "server": ("api.myntos.no", 443),
+    }
+
+    RECORDER.take()
+    await app(scope, disconnected_receive, capture_send)
+    assert sent == []
+    assert RECORDER.take() == []
+
+
+async def test_client_disconnect_releases_claimed_idempotency_key(
+    client: TestClient,
+) -> None:
+    """A disconnect after claiming an Idempotency-Key deletes the in-progress lock cleanly."""
+    from starlette.requests import ClientDisconnect
+    from starlette.types import Message
+
+    from myntos.api.errors import UnhandledErrorMiddleware
+    from myntos.api.v1.saft_innlesing import get_import_sessions
+    from myntos.auth.idempotency import IdempotencyMiddleware, PendingIdempotency
+    from myntos.domain.identity.models import IdempotencyRecord
+
+    app: FastAPI = client.app  # type: ignore[assignment]
+    sessions = app.dependency_overrides[get_import_sessions]()
+
+    now = utc_now()
+    async with sessions() as db:
+        row = IdempotencyRecord(
+            actor_key="user:1",
+            company_scope=1,
+            method="POST",
+            path="/api/v1/_test_idem_disconnect",
+            idempotency_key="disconnect-cleanup-1",
+            request_hash="a" * 64,
+            state="in_progress",
+            created_at=now,
+            expires_at=now + timedelta(hours=1),
+        )
+        db.add(row)
+        await db.commit()
+        record_id = row.id
+
+    async def inner_app(scope: dict[str, object], receive: object, send: object) -> None:
+        del receive, send
+        state = scope.setdefault("state", {})
+        assert isinstance(state, dict)
+        state["idempotency_pending"] = PendingIdempotency(record_id=record_id, sessions=sessions)
+        raise ClientDisconnect
+
+    stack = IdempotencyMiddleware(UnhandledErrorMiddleware(inner_app))  # type: ignore[arg-type]
+    sent: list[Message] = []
+
+    async def recv() -> Message:
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    RECORDER.take()
+    await stack(
+        {"type": "http", "method": "POST", "path": "/api/v1/_test_idem_disconnect", "headers": []},
+        recv,
+        send,
+    )
+    assert sent == []
+    assert RECORDER.take() == []
+    async with sessions() as db:
+        assert await db.get(IdempotencyRecord, record_id) is None

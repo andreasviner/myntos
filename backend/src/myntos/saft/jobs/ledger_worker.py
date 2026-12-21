@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import gzip
+import io
 import json
+import zipfile
+from collections.abc import Awaitable, Callable
 from io import BytesIO
 from typing import Any
 
@@ -17,8 +20,10 @@ from myntos.domain.ledger.errors import ChartIncompleteError, LedgerError
 from myntos.domain.ledger.models import Company
 from myntos.saft import archive, compare, formats, intake, move, reader
 from myntos.saft.errors import InvalidSaftFileError, SaftImportError
+from myntos.saft.mapping import parse_stored_mappings, save_company_mappings
 from myntos.saft.models import FileKind, ImportPurpose, ImportStatus, SaftImport, SaftImportFile
-from myntos.saft.reader import SaftEntries
+from myntos.saft.reader import SaftBalances, SaftEntries
+from myntos.saft.xlsx_reader import is_xlsx
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError, StorageError
 from myntos.storage.working import WorkingStore
 
@@ -34,10 +39,12 @@ from .state import (
     _finish,
     _gone,
     _legacy_content,
+    _live_progress,
     _load,
     _may,
     _progress,
     _running,
+    _set_live_progress,
     logger,
 )
 
@@ -64,12 +71,65 @@ class _PrefixedStream:
         return self._rest.read(size)
 
 
+#: Blocking review findings that point to an unsupported vendor export shape
+#: rather than user ledger state (closed years, existing vouchers, permissions).
+_VENDOR_BLOCKING_CODES = frozenset(
+    {"flere_mva_koder", "bilag_i_ubalanse", "ukjent_konto", "mva_kode_ukjent"}
+)
+
+
+def _classify_unknown_vat_code_shape(raw_code: str) -> str:
+    """Classify an unknown VAT code token into a static zero-PII shape label."""
+    token = raw_code.strip()
+    if not token:
+        return "empty"
+    upper = token.upper()
+    if upper.endswith("-K") or (upper.endswith("K") and upper[:-1].isdigit()):
+        return "comp_k"
+    if upper in {"NA", "N/A", "NONE", "NOTAPPLICABLE", "NOTAVAILABLE", "-", "\u2013", "\u2014"}:
+        return "placeholder"
+    if "%" in token:
+        return "percent"
+    if token.isdigit():
+        return "numeric_1_2" if len(token) <= 2 else "numeric_3plus"
+    if token.isalnum():
+        return "alnum"
+    return "text"
+
+
+def _unknown_vat_code_shapes(findings: list[move.YearFinding]) -> list[str]:
+    """Extract static zero-PII VAT-code shape tokens from ``mva_kode_ukjent`` findings."""
+    prefix = "Bilagene bruker mva-koder Myntos ikke fører: "
+    suffix = ". Koder for kompensasjon"
+    shapes: set[str] = set()
+    for item in findings:
+        if item.finding.code != "mva_kode_ukjent":
+            continue
+        msg = item.finding.message
+        if not msg.startswith(prefix):
+            shapes.add("other")
+            continue
+        body = msg[len(prefix) :]
+        cut = body.find(suffix)
+        if cut != -1:
+            body = body[:cut]
+        for token in body.split(","):
+            shapes.add(_classify_unknown_vat_code_shape(token))
+    return sorted(shapes)
+
+
 def _read_bounded(stream: reader.Readable, limit: int, filename: str) -> bytes:
     pieces: list[bytes] = []
     total = 0
     while chunk := stream.read(1024 * 1024):
         total += len(chunk)
         if total > limit:
+            logger.error(
+                "SAF-T import rejected: non-SAF-T payload exceeded MAX_UPLOAD_BYTES "
+                "(bytes=%d, limit=%d)",
+                total,
+                limit,
+            )
             raise InvalidSaftFileError(
                 f"«{filename}» pakker ut mer enn 200 MB og ble stoppet. Last opp ett år om gangen"
             )
@@ -77,20 +137,139 @@ def _read_bounded(stream: reader.Readable, limit: int, filename: str) -> bytes:
     return b"".join(pieces)
 
 
-def _read_stored(
+_ZIP_MAGIC = b"PK\x03\x04"
+
+
+def _looks_like_xml_head(head: bytes) -> bool:
+    """Whether ``head`` starts an XML document (UTF-8/ASCII, UTF-8 BOM, or UTF-16 LE/BE)."""
+    if head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<"):
+        return True
+    if head.startswith(b"\xff\xfe"):
+        body = head[2 : len(head) - (len(head) % 2)]
+        return body.decode("utf-16-le", errors="ignore").lstrip(" \t\r\n").startswith("<")
+    if head.startswith(b"\xfe\xff"):
+        body = head[2 : len(head) - (len(head) % 2)]
+        return body.decode("utf-16-be", errors="ignore").lstrip(" \t\r\n").startswith("<")
+    return head.startswith(b"\x00<")
+
+
+def _classify_non_saft_payload_kind(payload: bytes) -> str:
+    """Static zero-PII payload class for non-SAF-T parse diagnostics."""
+    if not payload:
+        return "empty"
+    if _looks_like_xml_head(payload[:64]):
+        return "xml"
+    if payload.startswith(_ZIP_MAGIC):
+        if is_xlsx(payload):
+            return "xlsx"
+        try:
+            with zipfile.ZipFile(io.BytesIO(payload)) as archive_zip:
+                if formats.is_regnskap_dump_zip(archive_zip):
+                    return "regnskap_dump"
+                if formats.is_tripletex_dump_zip(archive_zip):
+                    return "tripletex_zip"
+        except zipfile.BadZipFile:
+            return "bad_zip"
+        return "zip_other"
+    if formats.is_sie4(payload):
+        return "sie4"
+    if formats.is_gbat10(payload):
+        return "gbat10"
+    if formats.is_tripletex_ledger_csv(payload):
+        return "tripletex_csv"
+    return "tabular_csv"
+
+
+def _classify_non_saft_error_reason(error: InvalidSaftFileError) -> str:
+    """Map an ``InvalidSaftFileError`` to a static zero-PII reason token."""
+    msg = str(error).lower()
+    if "gyldige bilagslinjer" in msg:
+        return "no_valid_voucher_lines"
+    if "hovedbok eller bilagsjournal i excel" in msg:
+        return "no_journal_sheet"
+    if "kolonnene for hovedbok/bilagsjournal" in msg:
+        return "missing_journal_columns"
+    if "bilagslinjer i tripletex" in msg:
+        return "no_tripletex_lines"
+    if "regnskapsår i tripletex" in msg:
+        return "no_tripletex_years"
+    if "nul-tegn" in msg:
+        return "nul_bytes"
+    if "anførselstegn" in msg:
+        return "csv_error"
+    if "rader og kan ikke leses" in msg or "linjer og kan ikke leses" in msg:
+        return "row_limit"
+    if "kan ikke åpnes som zip" in msg or "zip-filen er skadet" in msg:
+        return "bad_zip"
+    if "ingen gjenkjent regnskapseksport" in msg:
+        return "unrecognized_zip"
+    if "excel-filen" in msg or "excel-arket" in msg or "excel-regneark" in msg:
+        return "xlsx_error"
+    if "sie4" in msg:
+        return "sie4_error"
+    if "gbat10" in msg:
+        return "gbat10_error"
+    if "regnskapsdump" in msg or "kronel-dump" in msg or "myntos-dump" in msg:
+        return "dump_error"
+    if "tripletex" in msg:
+        return "tripletex_error"
+    return "other"
+
+
+def _with_filename(filename: str, error: InvalidSaftFileError) -> InvalidSaftFileError:
+    """Prefix ``error`` with ``«filename»: `` once, avoiding duplicate filename prefixes."""
+    msg = str(error)
+    prefix = f"«{filename}»"
+    if msg.startswith(prefix):
+        return error
+    return InvalidSaftFileError(f"{prefix}: {msg}")
+
+
+def _parse_non_saft_logged(
+    payload: bytes,
+    *,
+    filename: str,
+    company_orgnr: str,
+    company_name: str,
+    format_hint: str = "auto",
+    software_hint: str | None = None,
+) -> list[SaftEntries]:
+    try:
+        return formats.parse_non_saft_ledger(
+            payload,
+            filename=filename,
+            company_orgnr=company_orgnr,
+            company_name=company_name,
+            format_hint=format_hint,
+            software_hint=software_hint,
+        )
+    except InvalidSaftFileError as error:
+        safe_fmt = format_hint if format_hint in formats.LEDGER_FORMAT_OVERRIDES else "unknown"
+        logger.error(
+            "SAF-T non-SAF-T ledger parse failed (format_hint=%s, payload_kind=%s, reason=%s)",
+            safe_fmt,
+            _classify_non_saft_payload_kind(payload),
+            _classify_non_saft_error_reason(error),
+        )
+        raise
+
+
+def _inspect_stored(
     working: WorkingStore,
     key: str,
     *,
     filename: str,
     company_orgnr: str,
     company_name: str,
-) -> list[SaftEntries]:
-    """Parse a stored ledger file while it downloads. Blocking: runs in a worker thread.
+) -> SaftBalances | list[SaftEntries]:
+    """Inspect a stored ledger file. Blocking: runs in a worker thread.
 
-    SAF-T XML streams directly into :func:`reader.read_entries_xml` without
-    buffering. Non-SAF-T formats (Tripletex CSV dumps, SIE4, GBAT10, tabular
-    Hovedbok CSV/XLSX) are converted via :func:`formats.parse_non_saft_ledger`
-    and may yield one :class:`SaftEntries` per financial year.
+    Pure SAF-T XML reads ONLY ``<Header>`` and ``<MasterFiles>`` via
+    :func:`reader.read_balances_xml` (returning :class:`SaftBalances`) so each
+    year's vouchers can stream on demand later. Non-SAF-T formats (Tripletex
+    CSV dumps, SIE4, GBAT10, tabular Hovedbok CSV/XLSX, Kronel/Myntos dumps)
+    are converted via :func:`formats.parse_non_saft_ledger` and yield one
+    :class:`SaftEntries` per financial year.
     """
     with working.open(key) as raw, gzip.GzipFile(fileobj=raw) as stream:
         try:
@@ -115,7 +294,7 @@ def _read_stored(
                 payload = tail_head + _read_bounded(
                     stream, max(0, reader.MAX_UPLOAD_BYTES - len(tail_head)), filename
                 )
-                return formats.parse_non_saft_ledger(
+                return _parse_non_saft_logged(
                     payload,
                     filename=filename,
                     company_orgnr=company_orgnr,
@@ -125,12 +304,12 @@ def _read_stored(
                         str(meta["software"]) if meta.get("software") is not None else None
                     ),
                 )
-            if head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<"):
-                return [reader.read_entries_xml(_PrefixedStream(head, stream))]
+            if _looks_like_xml_head(head):
+                return reader.read_balances_xml(_PrefixedStream(head, stream))
             payload = head + _read_bounded(
                 stream, max(0, reader.MAX_UPLOAD_BYTES - len(head)), filename
             )
-            return formats.parse_non_saft_ledger(
+            return _parse_non_saft_logged(
                 payload,
                 filename=filename,
                 company_orgnr=company_orgnr,
@@ -145,10 +324,55 @@ def _read_stored(
             ) from error
 
 
-async def _parse(
+def _read_stored_xml(working: WorkingStore, key: str) -> SaftEntries:
+    """Stream one stored gzip-compressed SAF-T XML into :class:`SaftEntries`."""
+    with working.open(key) as raw, gzip.GzipFile(fileobj=raw) as stream:
+        try:
+            return reader.read_entries_xml(stream)
+        except (OSError, EOFError) as error:
+            logger.exception("Could not decompress stored SAF-T working copy")
+            raise InvalidSaftFileError(
+                "kopien av filen hos Myntos kan ikke leses. Last den opp på nytt"
+            ) from error
+
+
+def _make_xml_loader(
+    working: WorkingStore, key: str, filename: str
+) -> Callable[[], Awaitable[SaftEntries]]:
+    async def load() -> SaftEntries:
+        try:
+            return await run_in_threadpool(_read_stored_xml, working, key)
+        except ObjectNotFoundError as error:
+            logger.error("SAF-T working copy missing from object store during streaming read")
+            raise InvalidSaftFileError(_gone()) from error
+        except InvalidSaftFileError as error:
+            raise _with_filename(filename, error) from error
+
+    return load
+
+
+def _make_legacy_loader(
+    sessions: Sessions, file_pk: int, filename: str
+) -> Callable[[], Awaitable[SaftEntries]]:
+    async def load() -> SaftEntries:
+        content = await _legacy_content(sessions, file_pk)
+        if content is None:
+            raise InvalidSaftFileError(_gone())
+        try:
+            entries = await run_in_threadpool(reader.read_entries, BytesIO(content))
+        except InvalidSaftFileError as error:
+            raise _with_filename(filename, error) from error
+        finally:
+            del content
+        return entries
+
+    return load
+
+
+async def _prepare_sources(
     sessions: Sessions, working: WorkingStore, import_pk: int
 ) -> list[move.SourceFile]:
-    """Every file of the import, read one at a time, each as it streams from the store."""
+    """Index every file of the import from headers; vouchers load one year at a time."""
     files = await _files(sessions, import_pk)
     async with sessions() as db:
         company_row = (
@@ -162,47 +386,69 @@ async def _parse(
         raise ImportNotFoundError("finner ikke selskapet innlesingen gjelder")
     company_orgnr = str(company_row[0]) if company_row[0] is not None else ""
     company_name = str(company_row[1])
-    parsed: list[move.SourceFile] = []
+    sources: list[move.SourceFile] = []
     for index, (file_pk, filename, key) in enumerate(files):
         await _progress(
             sessions, import_pk, f"Leser «{filename}» ({index + 1} av {len(files)})", index
         )
+        first_year: int | None = None
         try:
             if key is not None:
-                entries_list: list[SaftEntries] = await run_in_threadpool(
-                    _read_stored,
+                inspected = await run_in_threadpool(
+                    _inspect_stored,
                     working,
                     key,
                     filename=filename,
                     company_orgnr=company_orgnr,
                     company_name=company_name,
                 )
+                if isinstance(inspected, SaftBalances):
+                    first_year = inspected.start.year
+                    sources.append(
+                        move.SourceFile(
+                            name=filename,
+                            balances_only=inspected,
+                            load_entries=_make_xml_loader(working, key, filename),
+                        )
+                    )
+                else:
+                    if inspected:
+                        first_year = inspected[0].balances.start.year
+                    for entries in inspected:
+                        label = (
+                            filename
+                            if len(inspected) == 1
+                            else f"{filename} ({entries.balances.start.year})"
+                        )
+                        sources.append(move.SourceFile(name=label, entries=entries))
             else:
                 content = await _legacy_content(sessions, file_pk)
                 if content is None:
                     raise InvalidSaftFileError(_gone())
-                entries_list = [await run_in_threadpool(reader.read_entries, BytesIO(content))]
+                balances = await run_in_threadpool(reader.read, BytesIO(content))
                 del content
+                first_year = balances.start.year
+                sources.append(
+                    move.SourceFile(
+                        name=filename,
+                        balances_only=balances,
+                        load_entries=_make_legacy_loader(sessions, file_pk, filename),
+                    )
+                )
         except ObjectNotFoundError as error:
+            logger.error("SAF-T working copy missing from object store during header read")
             raise InvalidSaftFileError(_gone()) from error
         except InvalidSaftFileError as error:
-            raise InvalidSaftFileError(f"«{filename}»: {error}") from error
-        for entries in entries_list:
-            label = (
-                filename
-                if len(entries_list) == 1
-                else f"{filename} ({entries.balances.start.year})"
-            )
-            parsed.append(move.SourceFile(name=label, entries=entries))
-        if entries_list:
+            raise _with_filename(filename, error) from error
+        if first_year is not None:
             async with sessions() as db:
                 await db.execute(
                     update(SaftImportFile)
                     .where(SaftImportFile.id == file_pk)
-                    .values(year=entries_list[0].balances.start.year)
+                    .values(year=first_year)
                 )
                 await db.commit()
-    return parsed
+    return sources
 
 
 async def _archives(
@@ -234,8 +480,17 @@ async def read(sessions: Sessions, working: WorkingStore, import_pk: int) -> Non
         if job is None:
             return
         try:
-            files = await _parse(sessions, working, import_pk)
+            files = await _prepare_sources(sessions, working, import_pk)
             await _progress(sessions, import_pk, "Går gjennom det som blir ført", len(files))
+
+            async def _on_read_year(year: int, index: int, total: int, _filename: str) -> None:
+                _set_live_progress(
+                    import_pk,
+                    f"Går gjennom {year} ({index + 1} av {total})",
+                    index,
+                    total,
+                )
+
             async with sessions() as db:
                 company = await _company(db, job)
                 if job.purpose == ImportPurpose.SAMMENLIGNING.value:
@@ -244,18 +499,60 @@ async def read(sessions: Sessions, working: WorkingStore, import_pk: int) -> Non
                             "sammenligningen leser bare ett år om gangen. "
                             f"Filen inneholder {len(files)} år"
                         )
-                    result = await compare.compare(
-                        db, company=company, found=files[0].entries, til=job.til
-                    )
+                    entries = await files[0].load()
+                    result = await compare.compare(db, company=company, found=entries, til=job.til)
                     review = comparison_review(result)
                 else:
                     report = await move.apply(
                         db,
                         company=company,
                         files=files,
+                        fra_aar=job.fra_aar,
                         til=job.til,
                         created_by_user_id=job.created_by_user_id,
+                        on_year=_on_read_year,
+                        account_mappings=parse_stored_mappings(job.account_mappings),
                     )
+                    vendor_findings = [
+                        item
+                        for item in report.blocking
+                        if item.finding.code in _VENDOR_BLOCKING_CODES
+                    ]
+                    if vendor_findings:
+                        vendor_codes = sorted({item.finding.code for item in vendor_findings})
+                        source_kind = (
+                            "saft_xml"
+                            if any(f.balances_only is not None for f in files)
+                            else "non_saft"
+                        )
+                        prog = next(
+                            (
+                                matched
+                                for yr in report.years
+                                if (
+                                    matched := formats.identify_program(
+                                        software=yr.software,
+                                        software_id=yr.software_id,
+                                    )
+                                )
+                                is not None
+                            ),
+                            None,
+                        )
+                        vat_shapes = _unknown_vat_code_shapes(vendor_findings)
+                        logger.warning(
+                            "SAF-T vendor blocker diagnostics "
+                            "(source_kind=%s, software=%s, codes=%s, vat_shapes=%s)",
+                            source_kind,
+                            prog.slug if prog is not None else "unknown",
+                            ",".join(vendor_codes),
+                            ",".join(vat_shapes) if vat_shapes else "none",
+                        )
+                        logger.error(
+                            "SAF-T review blocked by vendor format finding (codes=%s, count=%d)",
+                            ",".join(vendor_codes),
+                            len(vendor_findings),
+                        )
                     review = move_review(report)
                 await db.rollback()
             if job.purpose == ImportPurpose.IMPORT.value:
@@ -266,6 +563,12 @@ async def read(sessions: Sessions, working: WorkingStore, import_pk: int) -> Non
         except (SaftImportError, LedgerError) as error:
             if isinstance(error, ChartIncompleteError):
                 logger.exception("SAF-T-innlesing %s feilet på ufullstendig kontoplan", import_pk)
+            elif isinstance(error, LedgerError) and not isinstance(error, SaftImportError):
+                logger.error(
+                    "SAF-T background read failed on ledger error (code=%s, exc=%s)",
+                    _code(error),
+                    type(error).__name__,
+                )
             await _finish(
                 sessions,
                 import_pk,
@@ -302,6 +605,7 @@ async def read(sessions: Sessions, working: WorkingStore, import_pk: int) -> Non
     except Exception:
         logger.exception("SAF-T-innlesing %s feilet i bakgrunnsjobb", import_pk)
     finally:
+        _live_progress.pop(import_pk, None)
         _running.discard(import_pk)
 
 
@@ -322,6 +626,7 @@ async def post(
     except Exception:
         logger.exception("Føring av SAF-T-innlesing %s feilet i bakgrunnsjobb", import_pk)
     finally:
+        _live_progress.pop(import_pk, None)
         _running.discard(import_pk)
 
 
@@ -330,8 +635,17 @@ async def _post_books(sessions: Sessions, working: WorkingStore, job: SaftImport
     import_pk = job.id
     reviewed = job.review or {}
     try:
-        files = await _parse(sessions, working, import_pk)
+        files = await _prepare_sources(sessions, working, import_pk)
         await _progress(sessions, import_pk, "Fører regnskapet", len(files))
+
+        async def _on_post_year(year: int, index: int, total: int, _filename: str) -> None:
+            _set_live_progress(
+                import_pk,
+                f"Fører {year} ({index + 1} av {total})",
+                index,
+                total,
+            )
+
         async with sessions() as db:
             company = await _company(db, job)
             may_chart = await _may(db, job, Permission.LEDGER_CHART)
@@ -343,13 +657,23 @@ async def _post_books(sessions: Sessions, working: WorkingStore, job: SaftImport
                 # No request is running, so the stamp a key's voucher carries
                 # (docs/agents-and-api.md rule 6) is put on from here.
                 db.info[agent_keys.AGENT_KEY_INFO] = job.posted_via_agent_key_id
+            # Lock posting to the exact account mappings the user reviewed:
+            # explicit user choice on the job first, else the snapshot shown in review.
+            post_mappings = (
+                parse_stored_mappings(job.account_mappings)
+                if job.account_mappings is not None
+                else parse_stored_mappings(reviewed.get("account_mappings"))
+            )
             report = await move.apply(
                 db,
                 company=company,
                 files=files,
+                fra_aar=job.fra_aar,
                 til=job.til,
                 created_by_user_id=job.posted_by_user_id,
                 may_chart=may_chart,
+                on_year=_on_post_year,
+                account_mappings=post_mappings,
             )
             review = move_review(report)
             review["archives"] = reviewed.get("archives") or []
@@ -371,6 +695,18 @@ async def _post_books(sessions: Sessions, working: WorkingStore, job: SaftImport
             if not report.postable:
                 # The documents alone: the move wrote nothing worth keeping.
                 await db.rollback()
+            else:
+                software = next(
+                    (year.software for year in report.years if year.software),
+                    None,
+                )
+                await save_company_mappings(
+                    db,
+                    company,
+                    report.account_mappings,
+                    source_ids_in_import={acct.source_id for acct in report.source_accounts},
+                    software=software,
+                )
             await db.execute(
                 update(SaftImport)
                 .where(SaftImport.id == import_pk)
@@ -381,6 +717,12 @@ async def _post_books(sessions: Sessions, working: WorkingStore, job: SaftImport
         if isinstance(error, ChartIncompleteError):
             logger.exception(
                 "Føring av SAF-T-innlesing %s feilet på ufullstendig kontoplan", import_pk
+            )
+        elif not isinstance(error, ImportNotPostableError):
+            logger.error(
+                "SAF-T background post stopped on domain error (code=%s, exc=%s)",
+                _code(error),
+                type(error).__name__,
             )
         await _finish(
             sessions,

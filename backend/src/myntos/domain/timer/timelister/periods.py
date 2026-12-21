@@ -18,6 +18,7 @@ from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.models import Employee
 from myntos.domain.timer import service as timer_service
+from myntos.domain.timer.duration import hours_to_signed_seconds, seconds_to_hours_2dp
 from myntos.domain.timer.errors import (
     InvalidTimerDataError,
     TimesheetAlreadyTransferredError,
@@ -41,7 +42,7 @@ from ._common import (
     TimesheetPeriodOverview,
     WeeklyDaySummary,
     WeeklyTimesheetView,
-    _day_flex_delta,
+    _day_flex_delta_seconds,
     _summarize_entries,
     logger,
 )
@@ -234,32 +235,32 @@ async def get_weekly_timesheet(
             holiday_cache[d.year] = holidays
         return ZERO if d in holidays else expected_per_workday
 
-    # Running cumulative flexitime balance through week_end.
-    running_flex = flexitime_opening
+    # Running cumulative flexitime balance through week_end (summed in exact seconds).
+    running_flex_seconds = hours_to_signed_seconds(flexitime_opening)
     for day_date, day_entries in sorted(by_date.items()):
         breakdown = _summarize_entries(day_entries)
         expected_d = _expected_for_day(day_date)
-        running_flex += _day_flex_delta(
-            normal_hours=breakdown.normal_hours,
-            avspasering_hours=breakdown.avspasering_hours,
-            expected_hours=expected_d,
+        running_flex_seconds += _day_flex_delta_seconds(
+            normal_seconds=breakdown.normal_duration_seconds,
+            avspasering_seconds=breakdown.avspasering_duration_seconds,
+            expected_seconds=hours_to_signed_seconds(expected_d),
         )
 
     days: list[WeeklyDaySummary] = []
     week_entries: list[TimeEntry] = []
-    week_flex_delta = ZERO
+    week_flex_delta_seconds = 0
     for offset in range(7):
         current = week_start + timedelta(days=offset)
         day_entries = by_date.get(current, [])
         week_entries.extend(day_entries)
         breakdown = _summarize_entries(day_entries)
         expected_d = _expected_for_day(current)
-        day_flex = _day_flex_delta(
-            normal_hours=breakdown.normal_hours,
-            avspasering_hours=breakdown.avspasering_hours,
-            expected_hours=expected_d,
+        day_flex_s = _day_flex_delta_seconds(
+            normal_seconds=breakdown.normal_duration_seconds,
+            avspasering_seconds=breakdown.avspasering_duration_seconds,
+            expected_seconds=hours_to_signed_seconds(expected_d),
         )
-        week_flex_delta += day_flex
+        week_flex_delta_seconds += day_flex_s
         days.append(
             WeeklyDaySummary(
                 worked_on=current,
@@ -271,8 +272,9 @@ async def get_weekly_timesheet(
                 evening_weekend_hours=breakdown.evening_weekend_hours,
                 avspasering_hours=breakdown.avspasering_hours,
                 total_worked_hours=breakdown.total_worked_hours,
-                flex_delta_hours=day_flex,
+                flex_delta_hours=seconds_to_hours_2dp(day_flex_s),
                 entries=tuple(day_entries),
+                total_worked_duration_seconds=breakdown.total_worked_duration_seconds,
             )
         )
 
@@ -293,6 +295,9 @@ async def get_weekly_timesheet(
         if overlapping is not None:
             period_overview = (await _enrich_periods(db, company, [overlapping]))[0]
 
+    delta_vs_normal_s = week_totals.total_worked_duration_seconds - hours_to_signed_seconds(
+        normal_hours_per_week
+    )
     return WeeklyTimesheetView(
         company_id=company.id,
         employee_id=employee_id,
@@ -308,12 +313,13 @@ async def get_weekly_timesheet(
         overtime_100_hours=week_totals.overtime_100_hours,
         evening_weekend_hours=week_totals.evening_weekend_hours,
         avspasering_hours=week_totals.avspasering_hours,
-        delta_vs_normal_hours=_q2(week_totals.total_worked_hours - normal_hours_per_week),
-        week_flex_delta_hours=_q2(week_flex_delta),
+        delta_vs_normal_hours=seconds_to_hours_2dp(delta_vs_normal_s),
+        week_flex_delta_hours=seconds_to_hours_2dp(week_flex_delta_seconds),
         flexitime_opening_hours=_q2(flexitime_opening),
-        flexitime_balance_hours=_q2(running_flex),
+        flexitime_balance_hours=seconds_to_hours_2dp(running_flex_seconds),
         period=period_overview,
         days=tuple(days),
+        total_worked_duration_seconds=week_totals.total_worked_duration_seconds,
     )
 
 

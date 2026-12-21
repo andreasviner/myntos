@@ -296,3 +296,93 @@ async def test_an_unreachable_altinn_names_the_host(
     monkeypatch.setattr(systemregister, "_client", _transport(handler))
     with pytest.raises(SystemRegisterError, match=re.escape("platform.tt02.altinn.no")):
         await get_system("token", _settings())
+
+
+async def test_sync_missing_rights_updates_additively_and_preserves_existing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Additive PUT merges existing live rights with SYSTEM_RESOURCES and never shrinks."""
+    seen: dict[str, Any] = {}
+    live_doc = {
+        "id": f"{ORGNR}_myntos",
+        "rights": [
+            {"resource": [{"id": "urn:altinn:resource", "value": SKATTEMELDING_RESOURCE}]},
+            {"resource": [{"id": "urn:altinn:resource", "value": "custom-extra-resource"}]},
+        ],
+        "accessPackages": [{"urn": "urn:altinn:accesspackage:merverdiavgift"}],
+        "clientId": [CLIENT_ID, "extra-client-id"],
+        "allowedRedirectUrls": ["https://myntos.no/organisasjon/", "https://myntos.no/alt/"],
+        "isVisible": False,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=live_doc)
+        if request.method == "PUT":
+            seen["put"] = json.loads(request.content)
+            return httpx.Response(200, json={"succeeded": True})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(systemregister, "_client", _transport(handler))
+    updated = await systemregister.sync_missing_rights(
+        "token",
+        required_resources=(systemregister.NAV_SYKEPENGER_INNTEKTSMELDING_RESOURCE,),
+        settings=_settings(),
+    )
+    assert updated is True
+    put_body = seen["put"]
+    put_resources = [entry["resource"][0]["value"] for entry in put_body["rights"]]
+    assert "custom-extra-resource" in put_resources
+    for res in systemregister.SYSTEM_RESOURCES:
+        assert res in put_resources
+    assert put_body["clientId"] == [CLIENT_ID, "extra-client-id"]
+    assert put_body["allowedredirecturls"] == [
+        "https://myntos.no/organisasjon/",
+        "https://myntos.no/alt/",
+    ]
+    assert put_body["isVisible"] is False
+
+
+async def test_sync_missing_rights_is_noop_when_missing_system_or_already_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Never auto-registers an absent system, and skips PUT when all rights are present."""
+    puts = 0
+
+    def handler_404(request: httpx.Request) -> httpx.Response:
+        nonlocal puts
+        if request.method == "PUT":
+            puts += 1
+        return httpx.Response(404)
+
+    monkeypatch.setattr(systemregister, "_client", _transport(handler_404))
+    assert (
+        await systemregister.sync_missing_rights(
+            "token", required_resources=(SKATTEMELDING_RESOURCE,), settings=_settings()
+        )
+        is False
+    )
+    assert puts == 0
+
+    def handler_already(request: httpx.Request) -> httpx.Response:
+        nonlocal puts
+        if request.method == "PUT":
+            puts += 1
+        return httpx.Response(
+            200,
+            json={
+                "id": f"{ORGNR}_myntos",
+                "rights": [
+                    {"resource": [{"id": "urn:altinn:resource", "value": SKATTEMELDING_RESOURCE}]}
+                ],
+            },
+        )
+
+    monkeypatch.setattr(systemregister, "_client", _transport(handler_already))
+    assert (
+        await systemregister.sync_missing_rights(
+            "token", required_resources=(SKATTEMELDING_RESOURCE,), settings=_settings()
+        )
+        is False
+    )
+    assert puts == 0

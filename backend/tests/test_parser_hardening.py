@@ -854,3 +854,25 @@ def test_regnskap_dump_manifest_guards_bad_counts() -> None:
     assert parsed.attachment_count == 0
     assert parsed.invoice_count == 0
     assert parsed.product_count == 0
+
+
+def test_parse_xml_clark_preserves_namespaces_and_refuses_xxe() -> None:
+    """parse_xml_clark matches ElementTree Clark notation while blocking DTD/XXE declarations."""
+    from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_clark
+
+    xml_bytes = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<root xmlns="urn:myntos:test" xmlns:skatt="urn:skatt">'
+        b'<item skatt:erAvledet="true">42</item>'
+        b"</root>"
+    )
+    root = parse_xml_clark(xml_bytes)
+    assert root.tag == "{urn:myntos:test}root"
+    item = root.find("{urn:myntos:test}item")
+    assert item is not None
+    assert item.text == "42"
+    assert item.attrib == {"{urn:skatt}erAvledet": "true"}
+
+    xxe = b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>'
+    with pytest.raises(DeclarationRefusedError):
+        parse_xml_clark(xxe)

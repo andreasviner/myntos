@@ -11,6 +11,7 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.ledger import kontoplan
@@ -21,7 +22,7 @@ from myntos.domain.ledger.chart import (
     PAYROLL_JOURNAL_ID,
     PAYROLL_JOURNAL_TYPE,
 )
-from myntos.domain.ledger.errors import InvalidBankAccountError
+from myntos.domain.ledger.errors import InactiveAccountError, InvalidBankAccountError
 from myntos.domain.ledger.models import Account, AccountType, Company, Journal
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn.errors import InvalidPayrollDataError
@@ -434,9 +435,20 @@ async def ensure_payroll_journal(db: AsyncSession, company: Company) -> Journal:
         description=PAYROLL_JOURNAL_DESCRIPTION,
         journal_type=PAYROLL_JOURNAL_TYPE,
     )
-    db.add(journal)
-    await db.flush()
-    return journal
+    try:
+        async with db.begin_nested():
+            db.add(journal)
+            await db.flush()
+        return journal
+    except IntegrityError:
+        existing = await db.scalar(
+            select(Journal).where(
+                Journal.company_id == company.id, Journal.journal_id == PAYROLL_JOURNAL_ID
+            )
+        )
+        if existing is not None:
+            return existing
+        raise
 
 
 _ensure_payroll_journal = ensure_payroll_journal
@@ -472,6 +484,11 @@ async def _ensure_payroll_accounts(
             )
         else:
             raise InvalidPayrollDataError(f"kontoplanen mangler konto {number}")
+    for number in sorted(numbers):
+        if not accounts[number].is_active:
+            raise InactiveAccountError(
+                f"konto {number} er deaktivert. Aktiver den i kontoplanen før bokføring"
+            )
     return accounts
 
 

@@ -3,14 +3,21 @@
 Pure calculation functions with zero database dependencies:
 
 - **EKOM (elektronisk kommunikasjon, FSFIN § 5-12-20):** flat taxable benefit
-  capped at **4 392 kr/year** (``366.00 kr/month``) in 2025-2026.
+  capped at **4 392 kr/year** (``366.00 kr/month``) in 2025-2027.
 - **Firmabil (standardregelen, skatteloven § 5-13 / FSFIN § 5-13-1):**
-  **30 %** of list price as new up to the year's bracket (``362 300 kr`` in
-  2025, ``370 300 kr`` in 2026), plus **20 %** of the list price exceeding the
-  bracket, divided by 12 for the monthly taxable value. For cars older than
-  3 years as of 1 January of the income year (``year - car_first_reg_year > 3``),
-  the calculation basis is reduced to **75 %** of the list price as new
-  (FSFIN § 5-13-5).
+  - **2025-2026 (bracket model):** **30 %** of list price as new up to the
+    year's bracket (``362 300 kr`` in 2025, ``370 300 kr`` in 2026), plus
+    **20 %** of the list price exceeding the bracket, divided by 12. For cars
+    older than 3 years as of 1 January (``year - car_first_reg_year > 3``), the
+    calculation basis is reduced to **75 %** of the list price as new
+    (FSFIN § 5-13-5).
+  - **2027+ (enacted two-part model, Prop. 1 LS 2026-2027, effective
+    2027-01-01):** flat **20 %** of list price as new plus a fixed annual
+    drivetrain cost surcharge (``16 200 kr`` elbil/hydrogen, ``22 400 kr``
+    ladbar hybrid, ``28 100 kr`` diesel, ``39 700 kr`` bensin). The **75 %**
+    older-car reduction applies **only** to the 20 % list-price component,
+    **never** to the fixed annual drivetrain surcharge. Drivetrain is never
+    guessed silently when omitted.
 - **Year-versioning:** rates live in :data:`BENEFIT_RATES_BY_YEAR` rather than
   bare constants. Years outside the confirmed table fall back to the nearest
   confirmed year with ``provisional=True`` so callers (such as payroll runs)
@@ -27,22 +34,51 @@ Pure calculation functions with zero database dependencies:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from types import MappingProxyType
 
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn.errors import InvalidPayrollDataError
 
+FIRMABIL_FUEL_TYPES: frozenset[str] = frozenset({"elbil", "ladbar_hybrid", "diesel", "bensin"})
+
+FIRMABIL_2027_LIST_PRICE_RATE = Decimal("0.20")
+FIRMABIL_2027_DRIVETRAIN_SURCHARGES: Mapping[str, Decimal] = MappingProxyType(
+    {
+        "elbil": Decimal("16200.00"),
+        "ladbar_hybrid": Decimal("22400.00"),
+        "diesel": Decimal("28100.00"),
+        "bensin": Decimal("39700.00"),
+    }
+)
+
 
 @dataclass(frozen=True)
 class BenefitRateTable:
-    """Statutory Norwegian naturalytelse rates for one income year."""
+    """Statutory Norwegian naturalytelse rates for one income year.
+
+    Years ``<= 2026`` use ``firmabil_bracket`` (30 % up to bracket + 20 % above).
+    Years ``>= 2027`` use ``firmabil_list_price_rate`` +
+    ``firmabil_drivetrain_surcharges`` (two-part model).
+    """
 
     year: int
     provisional: bool
     ekom_annual_cap: Decimal
     ekom_monthly_cap: Decimal
-    firmabil_bracket: Decimal
+    firmabil_bracket: Decimal | None = None
+    firmabil_list_price_rate: Decimal | None = None
+    firmabil_drivetrain_surcharges: Mapping[str, Decimal] | None = None
+
+    @property
+    def uses_two_part_firmabil(self) -> bool:
+        """Return whether this income year uses the 2027+ two-part firmabil model."""
+        return (
+            self.firmabil_list_price_rate is not None
+            and self.firmabil_drivetrain_surcharges is not None
+        )
 
 
 BENEFIT_RATES_2025 = BenefitRateTable(
@@ -61,21 +97,32 @@ BENEFIT_RATES_2026 = BenefitRateTable(
     firmabil_bracket=Decimal("370300.00"),
 )
 
+BENEFIT_RATES_2027 = BenefitRateTable(
+    year=2027,
+    provisional=False,
+    ekom_annual_cap=Decimal("4392.00"),
+    ekom_monthly_cap=Decimal("366.00"),
+    firmabil_bracket=None,
+    firmabil_list_price_rate=FIRMABIL_2027_LIST_PRICE_RATE,
+    firmabil_drivetrain_surcharges=FIRMABIL_2027_DRIVETRAIN_SURCHARGES,
+)
+
 BENEFIT_RATES_BY_YEAR: dict[int, BenefitRateTable] = {
     2025: BENEFIT_RATES_2025,
     2026: BENEFIT_RATES_2026,
+    2027: BENEFIT_RATES_2027,
 }
 
 FIRST_CONFIRMED_BENEFIT_YEAR = min(BENEFIT_RATES_BY_YEAR)
 LATEST_CONFIRMED_BENEFIT_YEAR = max(BENEFIT_RATES_BY_YEAR)
 
-# Statutory EKOM cap (2026: 4 392 kr / year = 366,00 kr / month).
-EKOM_ANNUAL_CAP = BENEFIT_RATES_2026.ekom_annual_cap
-EKOM_MONTHLY_CAP = BENEFIT_RATES_2026.ekom_monthly_cap
+# Statutory EKOM cap (2025-2027: 4 392 kr / year = 366,00 kr / month).
+EKOM_ANNUAL_CAP = BENEFIT_RATES_2027.ekom_annual_cap
+EKOM_MONTHLY_CAP = BENEFIT_RATES_2027.ekom_monthly_cap
 
-# Statutory firmabil list-price brackets (innslagspunkt).
-FIRMABIL_BRACKET_2025 = BENEFIT_RATES_2025.firmabil_bracket
-FIRMABIL_BRACKET_2026 = BENEFIT_RATES_2026.firmabil_bracket
+# Statutory firmabil list-price brackets (innslagspunkt) for 2025-2026.
+FIRMABIL_BRACKET_2025 = Decimal("362300.00")
+FIRMABIL_BRACKET_2026 = Decimal("370300.00")
 FIRMABIL_RATE_LOW = Decimal("0.30")
 FIRMABIL_RATE_HIGH = Decimal("0.20")
 FIRMABIL_OLDER_CAR_FACTOR = Decimal("0.75")
@@ -103,6 +150,25 @@ def benefit_rates_for_year(year: int) -> BenefitRateTable:
         year=year,
         provisional=True,
     )
+
+
+def normalize_car_fuel_type(car_fuel_type: str | None) -> str | None:
+    """Validate and normalize an optional firmabil drivetrain code.
+
+    Blank or ``None`` returns ``None``. Any non-empty value outside
+    :data:`FIRMABIL_FUEL_TYPES` raises :class:`InvalidPayrollDataError`.
+    """
+    if car_fuel_type is None:
+        return None
+    cleaned = car_fuel_type.strip().lower()
+    if not cleaned:
+        return None
+    if cleaned not in FIRMABIL_FUEL_TYPES:
+        raise InvalidPayrollDataError(
+            f"ugyldig drivlinje for firmabil «{car_fuel_type.strip()}». "
+            "Velg elbil, ladbar_hybrid, diesel eller bensin."
+        )
+    return cleaned
 
 
 # NS 4102 accounts for naturalytelser (52xx) and motkonto (5290).
@@ -163,28 +229,72 @@ def _firmabil_annual_with_bracket(
     return quantize_money(low_part * FIRMABIL_RATE_LOW + high_part * FIRMABIL_RATE_HIGH)
 
 
+def _firmabil_annual_two_part(
+    car_list_price: Decimal,
+    *,
+    car_first_reg_year: int | None,
+    year: int,
+    list_price_rate: Decimal,
+    surcharge: Decimal,
+) -> Decimal:
+    """Compute 2027+ annual firmabil benefit: 20 % of (possibly 75 %-reduced) price + surcharge.
+
+    The 75 % older-car factor applies strictly to the list-price component,
+    never to the fixed annual drivetrain surcharge.
+    """
+    price_basis = quantize_money(car_list_price)
+    if car_first_reg_year is not None and (year - car_first_reg_year) > 3:
+        price_basis = quantize_money(price_basis * FIRMABIL_OLDER_CAR_FACTOR)
+    return quantize_money(price_basis * list_price_rate + surcharge)
+
+
 def compute_firmabil_annual_value(
     car_list_price: Decimal,
     *,
     car_first_reg_year: int | None = None,
+    car_fuel_type: str | None = None,
     year: int = 2026,
 ) -> Decimal:
-    """Compute annual taxable company-car benefit for ``year`` (30 % up to bracket + 20 % above).
+    """Compute annual taxable company-car benefit for ``year``.
 
-    Cars older than 3 years as of 1 January of ``year`` (``year - car_first_reg_year > 3``)
-    use 75 % of ``car_list_price`` as the calculation basis per FSFIN § 5-13-5.
+    - ``year <= 2026``: 30 % up to the year's bracket + 20 % above, with 75 %
+      basis reduction for cars older than 3 years on 1 January
+      (``year - car_first_reg_year > 3``, FSFIN § 5-13-5).
+    - ``year >= 2027``: flat 20 % of list price (75 %-reduced if older than
+      3 years on 1 January) plus fixed annual drivetrain surcharge (not
+      reduced by 75 %). Requires ``car_fuel_type`` (never guessed).
     """
     if car_list_price <= ZERO:
         raise InvalidPayrollDataError("listepris for firmabil må være større enn 0 kr")
     if car_first_reg_year is not None and not 1950 <= car_first_reg_year <= 2100:
         raise InvalidPayrollDataError("ugyldig førstegangsregistreringsår for firmabil")
+    fuel = normalize_car_fuel_type(car_fuel_type)
 
-    bracket = benefit_rates_for_year(year).firmabil_bracket
+    rates = benefit_rates_for_year(year)
+    if (
+        rates.firmabil_list_price_rate is not None
+        and rates.firmabil_drivetrain_surcharges is not None
+    ):
+        if fuel is None:
+            raise InvalidPayrollDataError(
+                "firmabil fra 2027 krever valg av drivlinje "
+                "(elbil, ladbar_hybrid, diesel eller bensin)"
+            )
+        return _firmabil_annual_two_part(
+            car_list_price,
+            car_first_reg_year=car_first_reg_year,
+            year=year,
+            list_price_rate=rates.firmabil_list_price_rate,
+            surcharge=rates.firmabil_drivetrain_surcharges[fuel],
+        )
+
+    if rates.firmabil_bracket is None:
+        raise InvalidPayrollDataError(f"mangler firmabilsatser for {year}")
     return _firmabil_annual_with_bracket(
         car_list_price,
         car_first_reg_year=car_first_reg_year,
         year=year,
-        bracket=bracket,
+        bracket=rates.firmabil_bracket,
     )
 
 
@@ -192,12 +302,14 @@ def compute_firmabil_monthly_value(
     car_list_price: Decimal,
     *,
     car_first_reg_year: int | None = None,
+    car_fuel_type: str | None = None,
     year: int = 2026,
 ) -> Decimal:
     """Compute monthly taxable company-car benefit for ``year`` (annual value / 12)."""
     annual = compute_firmabil_annual_value(
         car_list_price,
         car_first_reg_year=car_first_reg_year,
+        car_fuel_type=car_fuel_type,
         year=year,
     )
     return quantize_money(annual / MONTHS_PER_YEAR)
@@ -209,9 +321,11 @@ def resolve_benefit_monthly_value(
     monthly_taxable_value: Decimal | None,
     car_list_price: Decimal | None = None,
     car_first_reg_year: int | None = None,
+    car_fuel_type: str | None = None,
     year: int = 2026,
 ) -> Decimal:
     """Resolve and validate ``monthly_taxable_value`` for any naturalytelse kind."""
+    fuel = normalize_car_fuel_type(car_fuel_type)
     if benefit_kind == "ekom":
         return compute_ekom_monthly_value(monthly_taxable_value, year=year)
     if benefit_kind == "firmabil":
@@ -224,9 +338,16 @@ def resolve_benefit_monthly_value(
                 "firmabil krever enten listepris (car_list_price) eller månedlig skattepliktig "
                 "verdi (monthly_taxable_value)"
             )
+        if benefit_rates_for_year(year).uses_two_part_firmabil and fuel is None:
+            raise InvalidPayrollDataError(
+                "firmabil fra 2027 krever valg av drivlinje "
+                "(elbil, ladbar_hybrid, diesel eller bensin) "
+                "eller en manuelt oppgitt månedlig skattepliktig verdi"
+            )
         return compute_firmabil_monthly_value(
             car_list_price,
             car_first_reg_year=car_first_reg_year,
+            car_fuel_type=fuel,
             year=year,
         )
     if monthly_taxable_value is None or monthly_taxable_value < ZERO:
@@ -244,20 +365,26 @@ def is_statutory_firmabil_value(
     start_year: int,
     target_year: int,
     reference_year: int | None = None,
+    car_fuel_type: str | None = None,
 ) -> bool:
     """Return whether ``stored_monthly_value`` matches the standard firmabil formula.
 
-    Distinguishes auto-calculated cars (including rows persisted before the 2026
-    bracket correction from 362 300 kr to 370 300 kr, or rows recalculated in a
-    later income year) from explicit manual overrides such as > 40 000 km
-    yrkeskjøring (75 % on a newer car / 56.25 % on an older car) or varebil
-    klasse 2.
+    Distinguishes auto-calculated cars (including pre-2027 bracket rows and
+    2027+ two-part rows carried across income years) from explicit manual
+    overrides such as > 40 000 km yrkeskjøring (75 % on a newer car / 56.25 %
+    on an older car) or varebil klasse 2.
     """
     stored = quantize_money(stored_monthly_value)
+    fuel = normalize_car_fuel_type(car_fuel_type)
     candidate_years = {start_year, target_year}
     if reference_year is not None:
         candidate_years.add(reference_year)
-    known_brackets = {tbl.firmabil_bracket for tbl in BENEFIT_RATES_BY_YEAR.values()}
+
+    known_brackets = {
+        tbl.firmabil_bracket
+        for tbl in BENEFIT_RATES_BY_YEAR.values()
+        if tbl.firmabil_bracket is not None
+    }
     for cand_year in candidate_years:
         for bracket in known_brackets:
             annual = _firmabil_annual_with_bracket(
@@ -268,6 +395,24 @@ def is_statutory_firmabil_value(
             )
             if quantize_money(annual / MONTHS_PER_YEAR) == stored:
                 return True
+
+    if fuel is not None:
+        for cand_year in candidate_years:
+            for tbl in BENEFIT_RATES_BY_YEAR.values():
+                if (
+                    tbl.firmabil_list_price_rate is None
+                    or tbl.firmabil_drivetrain_surcharges is None
+                ):
+                    continue
+                annual = _firmabil_annual_two_part(
+                    car_list_price,
+                    car_first_reg_year=car_first_reg_year,
+                    year=cand_year,
+                    list_price_rate=tbl.firmabil_list_price_rate,
+                    surcharge=tbl.firmabil_drivetrain_surcharges[fuel],
+                )
+                if quantize_money(annual / MONTHS_PER_YEAR) == stored:
+                    return True
     return False
 
 
@@ -277,6 +422,7 @@ class ResolvedBenefitForYear:
 
     monthly_taxable_value: Decimal
     provisional_rates: bool = False
+    missing_car_fuel_type: bool = False
 
 
 def resolve_benefit_for_year(
@@ -288,15 +434,21 @@ def resolve_benefit_for_year(
     start_year: int,
     year: int,
     reference_year: int | None = None,
+    car_fuel_type: str | None = None,
 ) -> ResolvedBenefitForYear:
     """Compute the effective monthly taxable value of a persisted benefit in ``year``.
 
     Standard-rule ``firmabil`` benefits with ``car_list_price`` are recomputed
     for ``year`` so the 75 % basis reduction (FSFIN § 5-13-5) activates
     automatically on 1 January of the year the car exceeds 3 years of age, and
-    year-specific brackets apply. Explicit manual overrides are preserved.
+    year-specific rules apply (2025-2026 brackets vs. 2027+ two-part model).
+    When a pre-2027 standard-rule car without ``car_fuel_type`` is carried into
+    ``year >= 2027``, the drivetrain is never guessed: the stored monthly value
+    is kept and ``missing_car_fuel_type=True`` signals callers to warn clearly.
+    Explicit manual overrides are preserved.
     """
     rates = benefit_rates_for_year(year)
+    fuel = normalize_car_fuel_type(car_fuel_type)
     if benefit_kind == "firmabil" and car_list_price is not None:
         if is_statutory_firmabil_value(
             stored_monthly_value,
@@ -305,18 +457,28 @@ def resolve_benefit_for_year(
             start_year=start_year,
             target_year=year,
             reference_year=reference_year,
+            car_fuel_type=fuel,
         ):
+            if rates.uses_two_part_firmabil and fuel is None:
+                return ResolvedBenefitForYear(
+                    monthly_taxable_value=quantize_money(stored_monthly_value),
+                    provisional_rates=False,
+                    missing_car_fuel_type=True,
+                )
             return ResolvedBenefitForYear(
                 monthly_taxable_value=compute_firmabil_monthly_value(
                     car_list_price,
                     car_first_reg_year=car_first_reg_year,
+                    car_fuel_type=fuel,
                     year=year,
                 ),
                 provisional_rates=rates.provisional,
+                missing_car_fuel_type=False,
             )
         return ResolvedBenefitForYear(
             monthly_taxable_value=quantize_money(stored_monthly_value),
             provisional_rates=False,
+            missing_car_fuel_type=False,
         )
     if benefit_kind == "ekom":
         known_caps = {tbl.ekom_monthly_cap for tbl in BENEFIT_RATES_BY_YEAR.values()}

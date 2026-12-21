@@ -8,11 +8,12 @@ cross-company 404 isolation.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
+from myntos.core.clock import oslo_today
 from myntos.domain.crm import models as crm_models  # noqa: F401 (registers crm_* tables)
 from tests.conftest import join_company, register, write
 from tests.test_cashflow_api import THIS_YEAR, create_company
@@ -176,8 +177,8 @@ def test_crm_full_lifecycle_contacts_pipeline_weighted_forecast_and_activities(
     assert lost.json()["weighted_value_nok"] == "0.00"
 
     # 3. Activities: one overdue task, one upcoming meeting, one completed call.
-    yesterday = (date.today() - timedelta(days=1)).isoformat()
-    next_week = (date.today() + timedelta(days=7)).isoformat()
+    yesterday = (oslo_today() - timedelta(days=1)).isoformat()
+    next_week = (oslo_today() + timedelta(days=7)).isoformat()
 
     act1 = write(
         crm_client,

@@ -20,9 +20,9 @@ on 2026-11-29 (V1 retires 2027-05-29), and switched from Basic Auth to OAuth2
 client credentials on 2026-12-01.
 
 Code:
-- `backend/src/myntos/integrations/ademico.py` (the Ademico REST client)
+- `backend/src/myntos/integrations/ademico/` (the Ademico REST client)
 - `backend/src/myntos/integrations/peppol_smp.py` (direct public OpenPeppol BDXL SML DNS NAPTR + SMP XML lookup for pre-send recipient checks)
-- `backend/src/myntos/integrations/peppol_sync.py` (Ademico's webhook and the sweep behind it, for all companies at once: every push read back from Ademico before it is believed; the pull queue drained and Ademico's own document list checked every 15 minutes; and the `show`/`on`/`off` command that tells Ademico where to push)
+- `backend/src/myntos/integrations/peppol_sync.py` (Ademico's webhook and the sweep behind it, for all companies at once: every push read back from Ademico before it is believed; the pull queue drained and Ademico's own document list checked every 30 minutes on aligned UTC `:00`/`:30` ticks; and the `show`/`on`/`off` command that tells Ademico where to push)
 - `backend/src/myntos/domain/peppol/` (`models.py`, `service.py`, `errors.py`, `ubl_reader.py`, `incoming_pdf.py`; makes no network calls)
 - `backend/src/myntos/api/v1/peppol.py` (registration, receiving opt-in/out, recipient lookup, sending, delivery status, Ademico's webhook, sync, and incoming inbox routes)
 - Migrations: `8d7b599c0754` (initial send tables) and `c7e3b91a4f20` (Ademico receiving fields + `peppol_incoming_document`)

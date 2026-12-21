@@ -42,6 +42,7 @@ from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.bank.payment_models import BankConsent, BankConsentStatus, BankOnboarding
 from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.models import CompanyMembership
+from myntos.domain.ledger.company_submodels import INVOICE_ELIGIBLE_BANK_ACCOUNT_KINDS
 from myntos.domain.ledger.models import Company
 from myntos.domain.peppol.models import PeppolRegistration
 from myntos.integrations import open_banking
@@ -65,6 +66,7 @@ class SetupStepCode(enum.StrEnum):
     EFAKTURA = "efaktura"
     ALTINN_SYSTEMBRUKER = "altinn_systembruker"
     BANKINTEGRASJON = "bankintegrasjon"
+    FASTE_FAKTURAER = "faste_fakturaer"
 
 
 @dataclass(frozen=True)
@@ -104,6 +106,7 @@ class CompanySetupStatus:
     paid_plan_label: str | None
     bank_integration_available: bool
     steps: tuple[CompanySetupStep, ...]
+    advanced_steps: tuple[CompanySetupStep, ...] = ()
 
     @property
     def total_count(self) -> int:
@@ -340,9 +343,9 @@ async def get_company_setup_status(
     ref_now = as_utc(now or utc_now())
     can_manage = has_permission(membership.role, Permission.ORGANIZATION_MANAGE)
     is_business = not company.is_private and company.orgnr is not None
-    is_sandbox = is_sandbox_orgnr(company.orgnr)
+    is_sandbox = bool(getattr(company, "is_test", False)) or is_sandbox_orgnr(company.orgnr)
 
-    # Synthetic sandboxes and dissolved companies have nothing left to onboard.
+    # Test companies, synthetic sandboxes, and dissolved companies have nothing left to onboard.
     if is_sandbox or company.wound_up_on is not None:
         return CompanySetupStatus(
             company_id=company.id,
@@ -366,7 +369,10 @@ async def get_company_setup_status(
 
     steps: list[CompanySetupStep] = []
 
-    has_bank_account = len(company.bank_accounts) > 0
+    has_bank_account = any(
+        getattr(acct, "account_kind", "norsk_bank") in INVOICE_ELIGIBLE_BANK_ACCOUNT_KINDS
+        for acct in company.bank_accounts
+    )
     steps.append(
         CompanySetupStep(
             code=SetupStepCode.BANKKONTO,
@@ -654,12 +660,70 @@ async def get_company_setup_status(
                 )
             )
 
+    advanced_steps: list[CompanySetupStep] = []
+    recurring_done = company.is_recurring_setup_complete
+    recurring_note: str | None = None
+    if recurring_done and company.email:
+        if company.invoice_bcc_email:
+            recurring_note = (
+                f"Reply-To: {company.email} · Blind copy: {company.invoice_bcc_email}"
+                if en
+                else f"Svar til: {company.email} · Blindkopi: {company.invoice_bcc_email}"
+            )
+        else:
+            recurring_note = f"Reply-To: {company.email}" if en else f"Svar til: {company.email}"
+    elif company.recurring_setup_completed_at is not None:
+        if not (company.email or "").strip():
+            recurring_note = (
+                "Missing company reply-to email address."
+                if en
+                else "Mangler svaradresse (e-post) for selskapet."
+            )
+        elif not has_bank_account:
+            recurring_note = (
+                "Missing bank account for the company."
+                if en
+                else "Mangler bankkonto for selskapet."
+            )
+
+    advanced_steps.append(
+        CompanySetupStep(
+            code=SetupStepCode.FASTE_FAKTURAER,
+            title="Recurring invoice setup" if en else "Oppsett for faste fakturaer",
+            description=(
+                (
+                    "Choose a reply-to email, optional blind copy (BCC), and default delivery "
+                    "channel before creating recurring invoices and subscriptions."
+                )
+                if en
+                else (
+                    "Velg svaradresse, eventuell blindkopi (BCC) og standard leveringsmåte "
+                    "før du tar i bruk faste fakturaer og abonnement."
+                )
+            ),
+            completed=recurring_done,
+            status="ferdig" if recurring_done else "mangler",
+            status_note=recurring_note,
+            href="/faktura/#innstillinger-faste",
+            action_label=(
+                ("Manage recurring invoices" if recurring_done else "Set up recurring invoices")
+                if en
+                else (
+                    "Administrer faste fakturaer" if recurring_done else "Sett opp faste fakturaer"
+                )
+            ),
+            required_permission=Permission.ORGANIZATION_MANAGE.value,
+            can_complete=can_manage,
+        )
+    )
+
     return CompanySetupStatus(
         company_id=company.id,
         paid_plan_active=paid_plan_active,
         paid_plan_label=localized_plan_label,
         bank_integration_available=bank_integration_available,
         steps=tuple(steps),
+        advanced_steps=tuple(advanced_steps),
     )
 
 
@@ -689,6 +753,7 @@ async def pending_setup_steps_by_company(
         for company, membership in companies_with_memberships
         if has_permission(membership.role, Permission.ORGANIZATION_MANAGE)
         and company.wound_up_on is None
+        and not getattr(company, "is_test", False)
         and not is_sandbox_orgnr(company.orgnr)
     ]
     if not eligible:

@@ -225,8 +225,16 @@ async def overview(
         naering=chosen.category.value,
         naeringer=_naeringer_response(setup),
         periods=rows,
-        register_lookup_available=company.has_orgnr and mva_lookup.is_register_configured(settings),
-        status_lookup_available=company.has_orgnr and mva_lookup.is_status_configured(settings),
+        register_lookup_available=(
+            not getattr(company, "is_test", False)
+            and company.has_orgnr
+            and mva_lookup.is_register_configured(settings)
+        ),
+        status_lookup_available=(
+            not getattr(company, "is_test", False)
+            and company.has_orgnr
+            and mva_lookup.is_status_configured(settings)
+        ),
     )
 
 
@@ -507,7 +515,11 @@ async def period(
             category=chosen.category,
             filed_elsewhere=marked is not None,
         ),
-        submission_available=company.has_orgnr and _submission_configured(),
+        submission_available=(
+            not getattr(company, "is_test", False)
+            and company.has_orgnr
+            and _submission_configured()
+        ),
         changed_since_filed=(
             filed is not None
             and melding is not None

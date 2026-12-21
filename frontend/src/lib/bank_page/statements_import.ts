@@ -14,12 +14,22 @@ import {
 import { el, setStatus, show } from '../dom';
 import { fileSize, isoDate, kontonummer, kroner } from '../format';
 import { t } from '../i18n';
-import { STATEMENTS_PAGE_SIZE, message, node, type BankPageContext } from './state';
+import { computeVisibleCount, shouldOpenImportByDefault } from './line_display';
+import {
+  STATEMENTS_INITIAL_VISIBLE,
+  STATEMENTS_PAGE_SIZE,
+  STATEMENTS_VISIBLE_STEP,
+  message,
+  node,
+  type BankPageContext,
+} from './state';
 
 export interface StatementsImportController {
   refreshStatements(append?: boolean): Promise<void>;
   updateStatementsPager(): void;
+  updateStatementsSummary(): void;
   syncCsvOnLangChange(): void;
+  syncImportDisclosureDefault(): void;
 }
 
 export function createStatementsImportController(
@@ -51,15 +61,50 @@ export function createStatementsImportController(
     return row;
   }
 
-  function updateStatementsPager(): void {
-    const showPager = ctx.statementsHasMore && ctx.currentStatements.length > 0;
-    show(ctx.statementsPager, showPager);
-    if (showPager) {
-      ctx.statementsPagerInfo.textContent = t(
-        `Viser ${ctx.currentStatements.length} kontoutskrifter. Flere kan lastes inn.`,
-        `Showing ${ctx.currentStatements.length} statements. More can be loaded.`,
-      );
+  const statementsTbody = el<HTMLTableSectionElement>('#statements');
+
+  const importSummaryEl = ctx.importDetails.querySelector('summary');
+  importSummaryEl?.addEventListener('click', () => {
+    ctx.importDetailsTouchedByUser = true;
+  });
+
+  function syncImportDisclosureDefault(): void {
+    if (ctx.importDetailsTouchedByUser) return;
+    const hasActivity = ctx.currentLines.length > 0 || ctx.currentStatements.length > 0;
+    ctx.importDetails.open = shouldOpenImportByDefault(ctx.hasPsd2Accounts, hasActivity);
+  }
+
+  function updateStatementsSummary(): void {
+    const count = ctx.currentStatements.length;
+    if (count === 0) {
+      show(ctx.statementsCountPill, false);
+      return;
     }
+    const plus = ctx.statementsHasMore ? '+' : '';
+    ctx.statementsCountPill.textContent =
+      count === 1 && !ctx.statementsHasMore
+        ? t('1 utskrift', '1 statement')
+        : t(`${count}${plus} utskrifter`, `${count}${plus} statements`);
+    show(ctx.statementsCountPill, true);
+  }
+
+  function updateStatementsPager(): void {
+    updateStatementsSummary();
+    const totalLoaded = ctx.currentStatements.length;
+    const shown = Math.min(ctx.statementsVisibleCount, totalLoaded);
+    const hasMore = shown < totalLoaded || ctx.statementsHasMore;
+    show(ctx.statementsPager, hasMore && totalLoaded > 0);
+    if (!hasMore || totalLoaded === 0) return;
+
+    ctx.statementsPagerInfo.textContent = ctx.statementsHasMore
+      ? t(
+          `Viser ${shown} av ${totalLoaded}+ kontoutskrifter`,
+          `Showing ${shown} of ${totalLoaded}+ statements`,
+        )
+      : t(
+          `Viser ${shown} av ${totalLoaded} kontoutskrifter`,
+          `Showing ${shown} of ${totalLoaded} statements`,
+        );
   }
 
   async function refreshStatements(append = false): Promise<void> {
@@ -75,19 +120,30 @@ export function createStatementsImportController(
         offset: nextOffset,
       });
       if (append) {
+        const prevRendered = statementsTbody.childElementCount;
         const seen = new Set(ctx.currentStatements.map((s) => s.id));
         const fresh = page.filter((s) => !seen.has(s.id));
         ctx.currentStatements = [...ctx.currentStatements, ...fresh];
-        el('#statements').append(...fresh.map(statementRow));
         ctx.statementsOffset = nextOffset + page.length;
+        const slice = ctx.currentStatements.slice(prevRendered, ctx.statementsVisibleCount);
+        statementsTbody.append(...slice.map(statementRow));
       } else {
         ctx.currentStatements = page;
         ctx.statementsOffset = page.length;
-        el('#statements').replaceChildren(...page.map(statementRow));
+        ctx.statementsVisibleCount = computeVisibleCount(
+          ctx.statementsVisibleCount,
+          page.length,
+          STATEMENTS_INITIAL_VISIBLE,
+          STATEMENTS_VISIBLE_STEP,
+          'keep',
+        );
+        const visible = page.slice(0, ctx.statementsVisibleCount);
+        statementsTbody.replaceChildren(...visible.map(statementRow));
       }
       ctx.statementsHasMore = page.length === STATEMENTS_PAGE_SIZE;
       show(el('#statements-card'), ctx.currentStatements.length > 0);
       updateStatementsPager();
+      syncImportDisclosureDefault();
     } catch (error: unknown) {
       setStatus(
         ctx.statementsStatus,
@@ -104,7 +160,26 @@ export function createStatementsImportController(
     }
   }
 
-  ctx.statementsMoreBtn.addEventListener('click', () => void refreshStatements(true));
+  function showMoreStatements(): void {
+    const prevRendered = statementsTbody.childElementCount;
+    ctx.statementsVisibleCount = computeVisibleCount(
+      ctx.statementsVisibleCount,
+      ctx.currentStatements.length,
+      STATEMENTS_INITIAL_VISIBLE,
+      STATEMENTS_VISIBLE_STEP,
+      'more',
+    );
+    if (prevRendered < ctx.currentStatements.length) {
+      const nextSlice = ctx.currentStatements.slice(prevRendered, ctx.statementsVisibleCount);
+      statementsTbody.append(...nextSlice.map(statementRow));
+      updateStatementsPager();
+    }
+    if (ctx.statementsVisibleCount > ctx.currentStatements.length && ctx.statementsHasMore) {
+      void refreshStatements(true);
+    }
+  }
+
+  ctx.statementsMoreBtn.addEventListener('click', () => showMoreStatements());
 
   const importForm = el<HTMLFormElement>('#import-form');
   const importStatus = el<HTMLParagraphElement>('#import-status');
@@ -572,6 +647,8 @@ export function createStatementsImportController(
   return {
     refreshStatements,
     updateStatementsPager,
+    updateStatementsSummary,
     syncCsvOnLangChange,
+    syncImportDisclosureDefault,
   };
 }

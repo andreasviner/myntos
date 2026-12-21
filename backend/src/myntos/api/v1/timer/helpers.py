@@ -6,6 +6,7 @@ from myntos.core.clock import as_utc
 from myntos.domain.timer import prosjekt as prosjekt_service
 from myntos.domain.timer import service as timer_service
 from myntos.domain.timer import timelister as timelister_service
+from myntos.domain.timer.duration import format_duration, seconds_to_exact_minutes
 from myntos.domain.timer.models import ActiveClockIn, ProjectRebillExpense, TimeEntry
 
 from .schemas import (
@@ -64,6 +65,11 @@ def _project_response(overview: timer_service.ProjectOverview) -> ProjectRespons
             budget_hours_remaining=summary.budget_hours_remaining,
             unbilled_entry_count=summary.unbilled_entry_count,
             unbilled_expense_count=summary.unbilled_expense_count,
+            total_duration_seconds=summary.total_duration_seconds,
+            total_duration_display=format_duration(summary.total_duration_seconds),
+            billable_duration_seconds=summary.billable_duration_seconds,
+            unbilled_duration_seconds=summary.unbilled_duration_seconds,
+            billed_duration_seconds=summary.billed_duration_seconds,
         ),
     )
 
@@ -89,8 +95,11 @@ def _entry_response(entry: TimeEntry, user_names: dict[int, str]) -> TimeEntryRe
         ended_at=as_utc(entry.ended_at) if entry.ended_at is not None else None,
         break_minutes=entry.break_minutes,
         hours=entry.hours,
+        duration_seconds=entry.duration_seconds,
+        duration_minutes=seconds_to_exact_minutes(entry.duration_seconds),
+        duration_display=format_duration(entry.duration_seconds),
         hourly_rate=entry.hourly_rate,
-        amount=timer_service.compute_entry_amount(entry.hours, entry.hourly_rate),
+        amount=timer_service.compute_entry_amount_exact(entry),
         billable=entry.billable,
         entry_kind=entry.entry_kind,
         activity=entry.activity,
@@ -199,6 +208,10 @@ def _period_response(
             evening_weekend_hours=overview.hours.evening_weekend_hours,
             avspasering_hours=overview.hours.avspasering_hours,
             entry_count=overview.hours.entry_count,
+            total_worked_duration_seconds=overview.hours.total_worked_duration_seconds,
+            total_worked_duration_display=format_duration(
+                overview.hours.total_worked_duration_seconds
+            ),
         ),
     )
 
@@ -229,6 +242,11 @@ def _profitability_response(
         billable_hours=prof.billable_hours,
         unbilled_hours=prof.unbilled_hours,
         billed_hours=prof.billed_hours,
+        total_duration_seconds=prof.total_duration_seconds,
+        total_duration_display=format_duration(prof.total_duration_seconds),
+        billable_duration_seconds=prof.billable_duration_seconds,
+        unbilled_duration_seconds=prof.unbilled_duration_seconds,
+        billed_duration_seconds=prof.billed_duration_seconds,
         billed_revenue_nok=prof.billed_revenue_nok,
         draft_billed_nok=prof.draft_billed_nok,
         unbilled_wip_nok=prof.unbilled_wip_nok,

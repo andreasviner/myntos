@@ -1,0 +1,310 @@
+/* Globale stiler for fanen «Synkroniserte oppgjør» på /oppgjor/.
+   Alt henger under .oppgjor-sync så dynamiske rader i TypeScript styles riktig. */
+
+.oppgjor-sync-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.oppgjor-sync-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.oppgjor-sync-select {
+  min-width: 11rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.oppgjor-sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.oppgjor-sync-empty {
+  padding: 1.4rem 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.2rem;
+}
+.oppgjor-sync-empty p {
+  margin: 0;
+  max-width: 58ch;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+.oppgjor-sync-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.oppgjor-sync-item + .oppgjor-sync-item {
+  border-top: 1px solid var(--border);
+}
+
+.oppgjor-sync-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 0.82rem 1rem;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.oppgjor-sync-summary:hover {
+  background: var(--surface-2);
+}
+
+.oppgjor-sync-main {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  flex: 1 1 18rem;
+}
+
+.oppgjor-sync-badge-mono {
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--fg-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.oppgjor-sync-badge-mono svg {
+  width: 1.05rem;
+  height: 1.05rem;
+  display: block;
+}
+.oppgjor-sync-badge-mono[data-cat='nettbutikk'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.oppgjor-sync-badge-mono[data-cat='kassasystem'] {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+  color: var(--gold-ink);
+}
+.oppgjor-sync-badge-mono[data-cat='webhook'] {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--muted);
+}
+
+.oppgjor-sync-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  min-width: 0;
+}
+.oppgjor-sync-title {
+  font-size: 0.93rem;
+  font-weight: 630;
+  color: var(--fg-strong);
+}
+.oppgjor-sync-meta {
+  font-size: 0.81rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.oppgjor-sync-figures {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 0.95rem;
+}
+
+.oppgjor-sync-amount {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.93rem;
+  font-weight: 640;
+  color: var(--fg-strong);
+  white-space: nowrap;
+}
+
+.oppgjor-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.6rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.oppgjor-sync-pill[data-tone='ok'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.oppgjor-sync-pill[data-tone='warn'] {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+.oppgjor-sync-pill[data-tone='err'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.oppgjor-sync-drawer {
+  padding: 0.95rem 1.05rem 1.1rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.oppgjor-sync-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.4rem;
+  font-size: 0.86rem;
+}
+.oppgjor-sync-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+.oppgjor-sync-kpi-label {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  font-weight: 650;
+}
+.oppgjor-sync-kpi-val {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-weight: 640;
+  color: var(--fg-strong);
+}
+
+.oppgjor-sync-warnings {
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  font-size: 0.85rem;
+}
+.oppgjor-sync-warnings ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.oppgjor-sync-overrides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.65rem 0.9rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+.oppgjor-sync-overrides .field {
+  margin: 0;
+}
+
+.oppgjor-sync-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+.oppgjor-sync-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+.oppgjor-sync-table th,
+.oppgjor-sync-table td {
+  padding: 0.5rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.oppgjor-sync-table th {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  font-weight: 700;
+}
+.oppgjor-sync-table th.num,
+.oppgjor-sync-table td.num {
+  text-align: right;
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.oppgjor-sync-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.oppgjor-sync-drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.oppgjor-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.3rem;
+  height: 1.3rem;
+  padding: 0 0.38rem;
+  margin-left: 0.4rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oppgjor-sync-summary {
+    transition: none;
+  }
+}

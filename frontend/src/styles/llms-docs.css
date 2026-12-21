@@ -1,0 +1,365 @@
+/* Dedicated stylesheet for `/llms/` (LLM documentation & AI support overview). */
+
+.llm-page .llm-hero,
+.llm-page .llm-section {
+  margin-bottom: 1.75rem;
+}
+
+.llm-page .llm-hero .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.llm-page .llm-band {
+  padding: 0.5rem 0;
+}
+
+.llm-page .llm-section h2 {
+  margin-top: 0;
+  margin-bottom: 0.55rem;
+}
+
+.llm-page .llm-lead {
+  color: var(--muted);
+  max-width: 58ch;
+  margin-top: 0.25rem;
+}
+
+.llm-page .llm-prose p {
+  max-width: 58ch;
+}
+
+.llm-page .llm-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.llm-page .llm-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.llm-page .table-wrap {
+  overflow-x: auto;
+  margin-top: 1rem;
+}
+
+.llm-page .llm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.llm-page .llm-table th,
+.llm-page .llm-table td {
+  text-align: left;
+  padding: 0.78rem 0.85rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.llm-page .llm-table th {
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 0.84rem;
+  background: var(--surface-2);
+}
+
+.llm-page .llm-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.llm-page .llm-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.62rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
+  font-weight: 600;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.llm-page .llm-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 1.5rem 2.25rem;
+  align-items: start;
+}
+
+.llm-page .llm-list {
+  margin: 0.9rem 0 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.6rem;
+  max-width: 56ch;
+}
+
+.llm-page .llm-try-box {
+  margin-top: 0;
+}
+
+.llm-page .llm-try-box h3 {
+  margin: 0 0 0.45rem;
+  font-size: 1.06rem;
+}
+
+.llm-page .llm-try-intro {
+  margin: 0 0 0.9rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+  max-width: 52ch;
+}
+
+.llm-page .llm-snippet {
+  margin-bottom: 0.9rem;
+}
+
+.llm-page .llm-snippet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 0.35rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+.llm-page .llm-try-box pre {
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  color: var(--fg);
+  overflow-x: auto;
+  font-family: var(--font-numeric);
+  font-size: 0.81rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.llm-page .llm-try-box pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+.llm-page .llm-copy-status {
+  margin: 0.25rem 0 0.65rem;
+  min-height: 1.25em;
+  font-size: 0.84rem;
+  color: var(--accent);
+}
+
+.llm-page .llm-try-links {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.llm-page .llm-subblock {
+  margin-top: 1.75rem;
+  padding-top: 1.35rem;
+  border-top: 1px solid var(--border);
+}
+
+.llm-page .llm-subblock-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem 1.25rem;
+  margin-bottom: 0.9rem;
+}
+
+.llm-page .llm-subblock-head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.llm-page .llm-subblock-head a {
+  font-size: 0.9rem;
+  font-weight: 560;
+  text-decoration: none;
+}
+
+.llm-page .llm-subblock-head a:hover {
+  text-decoration: underline;
+}
+
+.llm-page .llm-area-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem 1rem;
+}
+
+.llm-page .llm-area-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  color: var(--fg);
+  text-decoration: none;
+  font-size: 0.9rem;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+.llm-page .llm-area-link:hover,
+.llm-page .llm-area-link:focus-visible {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.llm-page .llm-area-count {
+  font-family: var(--font-numeric);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.llm-page .llm-skills-details {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.llm-page .llm-skills-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fg-strong);
+  padding: 0.35rem 0;
+}
+
+.llm-page .llm-skills-list {
+  list-style: none;
+  margin: 0.85rem 0 0.25rem;
+  padding: 0.75rem 0 0;
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem 1.5rem;
+}
+
+.llm-page .llm-skills-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  font-size: 0.86rem;
+  min-width: 0;
+}
+
+.llm-page .llm-skills-list a {
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.llm-page .llm-skills-list a:hover {
+  text-decoration: underline;
+}
+
+.llm-page .llm-skill-desc {
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.llm-page .llm-faq-list {
+  margin-top: 0.6rem;
+}
+
+.llm-page .llm-faq-list details {
+  border-top: 1px solid var(--border);
+  padding: 0.85rem 0;
+}
+
+.llm-page .llm-faq-list details:first-child {
+  border-top: 0;
+  padding-top: 0.25rem;
+}
+
+.llm-page .llm-faq-list details:last-child {
+  padding-bottom: 0.15rem;
+}
+
+.llm-page .llm-faq-list summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fg-strong);
+  padding: 0.25rem 0;
+}
+
+.llm-page .llm-faq-list p {
+  margin: 0.55rem 0 0.15rem;
+  max-width: 58ch;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+@media (max-width: 62rem) {
+  .llm-page .llm-area-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 46rem) {
+  .llm-page .llm-two-col,
+  .llm-page .llm-area-grid,
+  .llm-page .llm-skills-list {
+    grid-template-columns: 1fr;
+  }
+
+  .llm-page .llm-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .llm-page .llm-table,
+  .llm-page .llm-table tbody,
+  .llm-page .llm-table tr,
+  .llm-page .llm-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .llm-page .llm-table tr {
+    padding: 0.85rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .llm-page .llm-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .llm-page .llm-table td {
+    border-bottom: 0;
+    padding: 0.28rem 0;
+    overflow-wrap: anywhere;
+  }
+
+  .llm-page .llm-table td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.76rem;
+    font-weight: 650;
+    color: var(--muted);
+    margin-bottom: 0.12rem;
+  }
+}

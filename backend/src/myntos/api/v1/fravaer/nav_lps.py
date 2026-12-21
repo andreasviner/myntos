@@ -18,6 +18,7 @@ from myntos.api.files import file_response
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.fravaer import nav_sync
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.test_company import require_non_test_company
 
 from .helpers import (
     _absence_response,
@@ -66,19 +67,22 @@ async def get_nav_lps_status(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     view = await nav_sync.get_nav_lps_status(db, context.company)
+    is_test = bool(getattr(context.company, "is_test", False))
     return NavLpsStatusResponse(
         company_id=context.company.id,
-        maskinporten_configured=view.maskinporten_configured,
-        environment=view.environment,
+        maskinporten_configured=False if is_test else view.maskinporten_configured,
+        environment="test" if is_test else view.environment,
         company_orgnr=view.company_orgnr,
         underenhet_orgnr=view.underenhet_orgnr,
         effective_underenhet_orgnr=view.effective_underenhet_orgnr,
         has_underenhet_configured=view.has_underenhet_configured,
-        sykepenger_inntektsmelding_ready=view.sykepenger_inntektsmelding_ready,
-        sykepenger_sykmelding_ready=view.sykepenger_sykmelding_ready,
-        foreldrepenger_ready=view.foreldrepenger_ready,
-        sif_ready=view.sif_ready,
-        approved_resources=list(view.approved_resources),
+        sykepenger_inntektsmelding_ready=(
+            False if is_test else view.sykepenger_inntektsmelding_ready
+        ),
+        sykepenger_sykmelding_ready=False if is_test else view.sykepenger_sykmelding_ready,
+        foreldrepenger_ready=False if is_test else view.foreldrepenger_ready,
+        sif_ready=False if is_test else view.sif_ready,
+        approved_resources=[] if is_test else list(view.approved_resources),
         missing_resources=list(view.missing_resources),
         open_forespoersler_count=view.open_forespoersler_count,
         unimported_sykmeldinger_count=view.unimported_sykmeldinger_count,
@@ -146,6 +150,7 @@ async def sync_nav_forespoersler(
     Needs ``ledger:write``; keys need ``post`` (always held).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Henting av forespørsler fra NAV")
     body = payload or SyncNavForespoerslerRequest()
     result = await nav_sync.sync_nav_forespoersler(
         db,
@@ -221,6 +226,7 @@ async def sync_nav_sykmeldinger(
     ``post`` (always held).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Henting av sykmeldinger fra NAV")
     body = payload or SyncNavSykmeldingerRequest()
     result = await nav_sync.sync_nav_sykmeldinger(
         db,
@@ -296,6 +302,7 @@ async def download_nav_sykmelding_pdf(
     ``nav_inntektsmelding_remote``, 503 ``nav_inntektsmelding_not_available``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Henting av sykmelding fra NAV")
     pdf_bytes, filename = await nav_sync.fetch_nav_sykmelding_pdf(
         db,
         context.company,
@@ -376,6 +383,7 @@ async def fetch_nav_ainntekt_for_draft(
     Needs ``ledger:write``; keys need ``post`` (always held).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Oppslag mot NAV A-inntekt")
     comparison = await nav_sync.fetch_nav_ainntekt_for_draft(db, context.company, draft_id)
     return NavAinntektComparisonResponse(
         company_id=context.company.id,
@@ -419,6 +427,7 @@ async def send_inntektsmelding_to_nav(
     Needs ``ledger:write``; keys need ``post`` (always held).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Innsending av inntektsmelding til NAV")
     body = payload or SubmitNavInntektsmeldingRequest()
     draft = await nav_sync.submit_inntektsmelding_to_nav(
         db,
@@ -472,5 +481,8 @@ async def refresh_inntektsmelding_nav_status(
     ``post`` (always held).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(
+        context.company, feature="Statusoppdatering av inntektsmelding fra NAV"
+    )
     draft = await nav_sync.refresh_nav_inntektsmelding_status(db, context.company, draft_id)
     return _draft_response(draft)

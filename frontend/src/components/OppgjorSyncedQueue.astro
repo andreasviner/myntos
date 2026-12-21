@@ -1,0 +1,111 @@
+{/* ======================================================================== */}
+{/* FANE: Synkroniserte oppgjør (Shopify, WooCommerce, Stripe, Vipps m.fl.)  */}
+{/* ======================================================================== */}
+<section
+  class="tab-panel oppgjor-sync"
+  id="panel-synkronisert"
+  role="tabpanel"
+  aria-labelledby="tab-synkronisert"
+  hidden
+>
+  <div class="card">
+    <h2 class="card-title">Synkroniserte oppgjør</h2>
+    <p class="card-hint">
+      Oppgjør og dagssalg hentet fra tilkoblede nettbutikker, betalingsformidlere og kassasystemer.
+      Kontroller foreslått kontering og mva-splitt, eller bokfør alle klare med ett klikk.
+    </p>
+
+    <p class="readonly-hint" id="synced-readonly-hint" hidden>
+      Du har lesetilgang til dette regnskapet. Du kan forhåndsvise synkroniserte oppgjør, men ikke
+      bokføre bilag.
+    </p>
+
+    <div class="posted-receipt" id="synced-receipt" role="status" aria-live="polite" hidden>
+      <div class="posted-receipt-main">
+        <span class="posted-receipt-icon" aria-hidden="true">
+          <svg viewBox="0 0 20 20" width="18" height="18" focusable="false">
+            <path
+              d="M4.5 10.5 8.2 14.2 15.5 6.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"></path>
+          </svg>
+        </span>
+        <div class="posted-receipt-body">
+          <p class="posted-receipt-title" id="synced-receipt-title"></p>
+          <p class="posted-receipt-meta" id="synced-receipt-meta"></p>
+          <p class="posted-receipt-actions">
+            <a class="btn-link" id="synced-receipt-link" href="/bilag/">
+              Åpne i bilagsregisteret
+            </a>
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        class="posted-receipt-close"
+        id="synced-receipt-close"
+        aria-label="Lukk bekreftelse"
+      >
+        ×
+      </button>
+    </div>
+
+    <p class="status" id="synced-status" role="status" hidden></p>
+
+    <div class="oppgjor-sync-toolbar" id="synced-toolbar">
+      <div class="oppgjor-sync-filters">
+        <select
+          id="synced-status-filter"
+          class="oppgjor-sync-select"
+          aria-label="Filtrer etter status"
+        >
+          <option value="open" selected>Venter på bokføring</option>
+          <option value="needs_review">Trenger gjennomsyn</option>
+          <option value="booked">Bokført</option>
+          <option value="ignored">Ignorert</option>
+          <option value="all">Alle oppgjør</option>
+        </select>
+
+        <select
+          id="synced-connection-filter"
+          class="oppgjor-sync-select"
+          aria-label="Filtrer etter tilkobling"
+        >
+          <option value="">Alle tilkoblinger</option>
+        </select>
+      </div>
+
+      <div class="oppgjor-sync-actions">
+        <button type="button" class="btn btn-ghost btn-small" id="btn-sync-now" hidden>
+          Synkroniser nå
+        </button>
+        <button type="button" class="btn btn-primary btn-small" id="btn-book-all-synced" hidden>
+          Bokfør alle klare
+        </button>
+        <a class="btn btn-ghost btn-small" href="/organisasjon/#tredjepart">
+          Administrer tilkoblinger →
+        </a>
+      </div>
+    </div>
+
+    <div class="oppgjor-sync-empty" id="synced-no-connections" hidden>
+      <p>
+        Ingen nettbutikk, betalingsformidler eller kassasystem er koblet til ennå. Koble til
+        Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp eller egen webhook
+        gratis (0 kr) under Tilkoblinger.
+      </p>
+      <a class="btn btn-primary btn-small" href="/organisasjon/#tredjepart">
+        Koble til tjeneste →
+      </a>
+    </div>
+
+    <div class="oppgjor-sync-empty" id="synced-empty" hidden>
+      <p id="synced-empty-text">Ingen oppgjør passer valgt filter.</p>
+    </div>
+
+    <ul class="oppgjor-sync-list" id="synced-events-list" hidden></ul>
+  </div>
+</section>

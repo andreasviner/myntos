@@ -752,6 +752,58 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         app_path="/kontantstrom/",
     ),
     ScenarioEntry(
+        id="konsulent-utland",
+        title="Konsulenttjenester og frilansere fra utlandet",
+        keywords=(
+            "konsulent",
+            "konsulenttjenester",
+            "frilanser",
+            "frilans",
+            "underleverandør",
+            "fremmed tjeneste",
+            "utland",
+            "utenlandsk",
+            "utenlandsk leverandør",
+            "storbritannia",
+            "uk",
+            "gbp",
+            "eur",
+            "usd",
+            "valuta",
+            "iban",
+            "swift",
+            "bic",
+            "omvendt avgiftsplikt",
+            "snudd avregning",
+            "fjernleverbare tjenester",
+            "kode 86",
+            "kode 87",
+            "rf-1199",
+            "6700",
+        ),
+        summary=(
+            "Kjøper selskapet fjernleverbare konsulent-, IT-, design- eller frilanstjenester fra "
+            "en leverandør i utlandet (for eksempel Storbritannia, EU eller USA), faktureres det "
+            "uten norsk mva. Registrer leverandørfakturaen i fakturavalutaen (GBP, EUR, USD mfl.) "
+            "på /leverandorfaktura/ (Norges Bank-kurs hentes automatisk), før på 6700 (eller "
+            "6810/7320) og bruk omvendt avgiftsplikt (kode 86 med fradragsrett, kode 87 uten). "
+            "Betal fra Norge via direkte PSD2-utenlandsbetaling (IBAN og BIC/SWIFT), pain.001 "
+            "på /betalinger/ eller nettbanken; eventuell valutadifferanse føres automatisk på "
+            "8060 eller 8160. Utføres fysisk arbeid i Norge av utenlandsk oppdragstaker, må "
+            "oppdraget også vurderes for RF-1199 hos Skatteetaten."
+        ),
+        recommended_account="6700",
+        alternative_accounts=("6720", "6810", "7320", "8060", "8160"),
+        vat_rule=(
+            "Omvendt avgiftsplikt 25 %: kode 86 (med fradragsrett, netto 0 kr) eller kode 87 "
+            "(uten fradragsrett, eller ikke mva-registrert ved kjøp over 2 000 kr i kvartalet)."
+        ),
+        tax_deductible="ja",
+        applies_to="alle",
+        legal_ref="Merverdiavgiftsloven § 3-30, § 11-3 og § 15-6, skatteloven § 6-1",
+        app_path="/leverandorfaktura/",
+    ),
+    ScenarioEntry(
         id="markedsforing-norsk",
         title="Markedsføring og annonsering fra norsk leverandør",
         keywords=(
@@ -1466,16 +1518,19 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "3000",
             "3100",
             "3120",
+            "3200",
         ),
         summary=(
             "Ordinært avgiftspliktig salg i Norge føres på 3000 (25 %, kode 3), 3010 (15 % mat, "
-            "kode 31) eller 3020 (12 % persontransport/overnatting, kode 33). Er bedriften ikke "
-            "mva-registrert eller omsetningen er unntatt (for eksempel helse eller undervisning), "
-            "brukes 3100 (kode 6). Salg til kunder i utlandet (utførsel) føres på 3120 (kode 52). "
-            "Opprett faktura på /faktura/ for automatisk nummerering, EHF og reskontro."
+            "kode 31) eller 3020 (12 % persontransport/overnatting, kode 33). Avgiftsfritt salg "
+            "(0 % mva, f.eks. bøker) og vanlig salg før mva-registrering føres på 3100, mens "
+            "omsetning unntatt fra mva-loven (f.eks. helse eller undervisning) føres på 3200 "
+            "(kode 6, teller ikke mot 50 000 kr-grensen). Salg til kunder i utlandet (utførsel) "
+            "føres på 3120 (kode 52). Opprett faktura på /faktura/ for automatisk nummerering, "
+            "EHF og reskontro."
         ),
         recommended_account="3000",
-        alternative_accounts=("3010", "3020", "3100", "3120"),
+        alternative_accounts=("3010", "3020", "3100", "3120", "3200"),
         vat_rule=(
             "Kode 3 (25 %), kode 31 (15 %), kode 33 (12 %), kode 6 (utenfor mva) "
             "eller kode 52 (eksport 0 %)."
@@ -1483,6 +1538,50 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         tax_deductible="ja",
         applies_to="alle",
         legal_ref="Bokføringsforskriften § 5-1, mval. § 3-1, § 5-1 og § 6-21",
+        app_path="/faktura/",
+    ),
+    ScenarioEntry(
+        id="eksport-utland",
+        title="Salg og fakturering til kunder i utlandet (eksport)",
+        keywords=(
+            "eksport",
+            "utførsel",
+            "utland",
+            "utenlandsk kunde",
+            "faktura utland",
+            "engelsk faktura",
+            "storbritannia",
+            "uk",
+            "gbp",
+            "eur",
+            "usd",
+            "valuta",
+            "valutafaktura",
+            "iban",
+            "swift",
+            "bic",
+            "kode 52",
+            "3120",
+        ),
+        summary=(
+            "Salg av varer og fjernleverbare tjenester til kunder utenfor Norge (for eksempel "
+            "Storbritannia, EU eller USA) er normalt avgiftsfri utførsel på konto 3120 med "
+            "mva-kode 52 (0 % mva). På /faktura/ kan du velge engelsk PDF og e-post, fakturere "
+            "i GBP, EUR, USD eller annen valuta med automatisk kurs fra Norges Bank, og vise "
+            "selskapets IBAN og BIC/SWIFT. Valutadifferanse ved innbetaling føres automatisk på "
+            "8060 eller 8160, og årsavslutningens valutavurdering (§ 5-9) finnes på "
+            "/leverandorfaktura/. Merk at Myntos fører regnskap for norske selskaper (NS 4102 "
+            "og NOK), ikke utenlandskregistrerte selskaper."
+        ),
+        recommended_account="3120",
+        alternative_accounts=("3000", "3100", "8060", "8160"),
+        vat_rule=(
+            "Avgiftsfri utførsel (0 % mva): bruk kode 52 (mval. § 6-21 / § 6-22). Faktura i "
+            "utenlandsk valuta viser lovpålagt mva-omregning i NOK (§ 5-1-1 nr. 6)."
+        ),
+        tax_deductible="ja",
+        applies_to="alle",
+        legal_ref="Merverdiavgiftsloven § 6-21 og § 6-22, bokføringsforskriften § 5-1-1 nr. 6",
         app_path="/faktura/",
     ),
     ScenarioEntry(
@@ -1640,8 +1739,12 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "agio",
             "disagio",
             "kursdifferanse",
+            "valutakurs",
+            "valutavurdering",
+            "norges bank",
             "eur",
             "usd",
+            "gbp",
             "sek",
             "8060",
             "8160",
@@ -2079,7 +2182,9 @@ GLOSSARY_TERMS: tuple[GlossaryTerm, ...] = (
         term="Utgående mva",
         short_definition=(
             "Merverdiavgiften du legger på når du selger varer og tjenester til kundene dine. "
-            "Bokføres på konto 2700 som gjeld til staten fram til mva-oppgjøret."
+            "Alle avgiftssatser (25 %, 15 %, 12 %, 11,11 %) bokføres samlet på konto 2700 med "
+            "eksakt SAF-T mva-kode på hver linje (ikke egne underkontoer per sats) fram til "
+            "mva-oppgjøret på 2740."
         ),
         example=(
             "Utsteder du en faktura på 12 500 kr inkl. 25 % mva, bokføres 10 000 kr som "
@@ -2092,7 +2197,9 @@ GLOSSARY_TERMS: tuple[GlossaryTerm, ...] = (
         term="Inngående mva",
         short_definition=(
             "Merverdiavgiften du betaler når du kjøper varer og tjenester til avgiftspliktig "
-            "drift. Bokføres på konto 2710 og trekkes fra utgående mva i mva-meldingen."
+            "drift. Alle satser bokføres samlet på konto 2710 med eksakt SAF-T mva-kode på "
+            "hver linje (ikke egne underkontoer som 2713/2714) og trekkes fra utgående mva "
+            "i mva-meldingen."
         ),
         example=(
             "Kjøper du kontorrekvisita for 1 250 kr inkl. mva, er 1 000 kr kostnad (6800) og "
@@ -2488,10 +2595,11 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
     ),
     RouteHelpSpec(
         route="/kontantstrom/",
-        page_title="Betaling (kontantstrøm)",
+        page_title="Bokfør (kontantstrøm)",
         summary=(
-            "Her fører du inn- og utbetalinger med bilag. Last opp kvittering eller PDF for å "
-            "få forslag til konto og mva, eller del opp en betaling på flere linjer."
+            "Her fører du inn- og utbetalinger med bilag («Inn og ut»). Last opp kvittering "
+            "eller PDF for å få forslag til konto og mva, del opp en betaling på flere linjer, "
+            "eller last ned importmal (.xlsx) for å masseimportere betalinger fra Excel."
         ),
         scenario_ids=(
             "programvare-utland",
@@ -2505,6 +2613,9 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         help_articles=(
             HelpArticleRef(
                 "payments/record-a-payment-from-a-receipt", "Før en betaling fra kvittering"
+            ),
+            HelpArticleRef(
+                "payments/import-payments-from-excel", "Importer betalinger fra Excel (importmal)"
             ),
             HelpArticleRef("payments/choose-what-a-payment-was-for", "Velg hva betalingen gjaldt"),
             HelpArticleRef(
@@ -2527,6 +2638,7 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         ),
         scenario_ids=(
             "salgsinntekt-faktura",
+            "eksport-utland",
             "purregebyr-forsinkelsesrente",
             "tap-pa-fordring",
             "valutagevinst-valutatap",
@@ -2535,6 +2647,12 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         glossary_ids=("kundefordringer", "kreditnota", "ehf-og-peppol", "utgaende-mva"),
         help_articles=(
             HelpArticleRef("invoices/issue-an-invoice", "Utsted en faktura"),
+            HelpArticleRef(
+                "invoices/handle-cross-border-suppliers-and-customers",
+                "Handel med utlandet: utenlandske leverandører og kunder",
+            ),
+            HelpArticleRef("invoices/invoice-in-foreign-currency", "Fakturer i utenlandsk valuta"),
+            HelpArticleRef("invoices/issue-an-invoice-in-english", "Lag faktura på engelsk"),
             HelpArticleRef("invoices/use-a-kid-on-an-invoice", "Bruk KID på faktura"),
             HelpArticleRef(
                 "bank/set-up-ocr-and-kid-with-your-bank",
@@ -2607,15 +2725,24 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         ),
         scenario_ids=(
             "varekjop-innenlands",
+            "konsulent-utland",
             "vareimport-utland",
             "husleie-med-mva",
             "programvare-utland",
             "regnskapsforer-revisor",
         ),
-        glossary_ids=("leverandorgjeld", "reskontro", "inngaende-mva"),
+        glossary_ids=("leverandorgjeld", "omvendt-avgiftsplikt", "reskontro", "inngaende-mva"),
         help_articles=(
             HelpArticleRef(
                 "invoices/register-a-supplier-invoice", "Registrer en leverandørfaktura"
+            ),
+            HelpArticleRef(
+                "invoices/handle-cross-border-suppliers-and-customers",
+                "Handel med utlandet: utenlandske leverandører og kunder",
+            ),
+            HelpArticleRef(
+                "invoices/book-foreign-currency-supplier-invoice",
+                "Bokfør leverandørfaktura i utenlandsk valuta",
             ),
             HelpArticleRef("invoices/pay-a-supplier-invoice", "Betal en leverandørfaktura"),
             HelpArticleRef("invoices/reverse-a-supplier-invoice", "Reverser en leverandørfaktura"),
@@ -2623,10 +2750,14 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
     ),
     RouteHelpSpec(
         route="/innkommende/",
-        page_title="Mottatt (EHF og e-post)",
+        page_title="Innboks (EHF og e-post)",
         summary=(
-            "Innboksen for leverandørfakturaer som kommer inn som EHF over Peppol eller som "
-            "PDF på selskapets @myntos.no-adresse, klar for kontroll og bokføring."
+            "Innboksen for leverandørfakturaer og kvitteringer som kommer inn som EHF over Peppol, "
+            "direkte filopplasting («Last opp bilag»), eller på selskapets @myntos.no-adresse "
+            "(PDF/bilde og e-postkvitteringer uten vedlegg som konverteres automatisk til PDF). "
+            "Ubekreftede e-poster uten vedlegg legges i Søppelpost (maks 300 aktive, slettes "
+            "automatisk etter 30 dager), doble videresendinger merkes som «Mulig duplikat» uten å "
+            "slettes, og timegrensen på 500 e-poster/time kan slås av midlertidig ved masseimport."
         ),
         scenario_ids=(
             "varekjop-innenlands",
@@ -2640,6 +2771,10 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
                 "invoices/receive-and-book-an-e-invoice", "Motta og bokfør e-faktura (EHF)"
             ),
             HelpArticleRef("invoices/receive-invoices-by-email", "Motta fakturaer på e-post"),
+            HelpArticleRef(
+                "invoices/configure-email-inbox-sender-security",
+                "Sikkerhet, søppelpost og godkjente avsendere",
+            ),
             HelpArticleRef("ai/choose-a-ki-level", "Velg KI-nivå for bilagstolkning"),
         ),
     ),
@@ -3175,8 +3310,9 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         route="/organisasjon/",
         page_title="Innstillinger for selskapet",
         summary=(
-            "Oppdater bankkontonumre, første regnskapsår, mva-registrering, e-faktura (Peppol), "
-            "Altinn-systembruker, medlemmer, revisor, KI-innstillinger og API-/integrasjonsnøkler."
+            "Oppdater bankkontonumre, første regnskapsår, mva-registrering, "
+            "e-faktura (EHF/Peppol), Altinn-systembruker, medlemmer, revisor, "
+            "KI-innstillinger og API-/integrasjonsnøkler."
         ),
         scenario_ids=("stiftelseskostnader", "mva-oppgjor"),
         glossary_ids=("mva", "ehf-og-peppol"),
@@ -3242,8 +3378,9 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         route="/tidligere-program/",
         page_title="Hent fra tidligere program",
         summary=(
-            "Last opp SAF-T-filer år for år fra Fiken, Tripletex, PowerOffice Go eller Conta "
-            "for å ta med kontoplan, parter og bilag over i Myntos."
+            "Last opp komplett Fiken-eksport (ZIP med inntil 100 SAF-T-filer, Fra og med år og "
+            "kontokobling for 1920:01/02), eller SAF-T/CSV/Excel fra Tripletex, PowerOffice Go "
+            "eller Conta for å ta med kontoplan, parter og bilag over i Myntos."
         ),
         scenario_ids=("aksjekapital-innskudd",),
         glossary_ids=("saft", "inngaende-balanse"),
@@ -3290,7 +3427,10 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         page_title="Godkjenning",
         summary=(
             "Kontroller og godkjenn eller avvis handlinger som en tilkoblet KI-agent har "
-            "forberedt før de bokføres eller sendes ut av Myntos."
+            "forberedt før de bokføres, sendes ut av Myntos, leser PSD2-bankdata eller "
+            "mottatte e-poster i Innboks og Søppelpost første gang (med valg for «Godkjenn "
+            "og tillat fremover»), eller endrer sikkerhetsinnstillinger som godkjente "
+            "e-postavsendere og midlertidig masseimport."
         ),
         scenario_ids=("programvare-utland", "salgsinntekt-faktura"),
         glossary_ids=("bilag", "mva-melding"),
@@ -3304,7 +3444,8 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         route="/ki/",
         page_title="KI-samtale med regnskapet",
         summary=(
-            "Still spørsmål om egne tall, kostnader, frister og bilag i vanlig bokmål. "
+            "Still spørsmål om egne tall, kostnader, frister, bokførte bilag samt mottatte "
+            "e-poster og Søppelpost i Innboks direkte uten egen godkjenning først. "
             "Kjører hos Løynd innenfor EØS uten lagring eller trening."
         ),
         scenario_ids=(
@@ -3359,6 +3500,8 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         ),
         scenario_ids=(
             "programvare-utland",
+            "konsulent-utland",
+            "eksport-utland",
             "representasjon-kundemiddag",
             "pc-mobil-under-30000",
             "driftsmiddel-over-30000",
@@ -3369,6 +3512,10 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         help_articles=(
             HelpArticleRef(
                 "overview/use-kontohjelp-and-context-help", "Slik bruker du Kontohjelp og sidehjelp"
+            ),
+            HelpArticleRef(
+                "invoices/handle-cross-border-suppliers-and-customers",
+                "Handel med utlandet: utenlandske leverandører og kunder",
             ),
             HelpArticleRef(
                 "chart-of-accounts/understand-the-chart-of-accounts", "Forstå kontoplanen"

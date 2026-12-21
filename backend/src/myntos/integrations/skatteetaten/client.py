@@ -41,11 +41,13 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Literal
+from xml.parsers import expat
 
 import httpx
 
 from myntos.auth.maskinporten import TokenProvider, get_token_provider
 from myntos.core.config import Settings, get_settings
+from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_clark
 from myntos.integrations.altinn.attachments import SKATTEMELDING_ATTACHMENT_RULES
 from myntos.integrations.altinn.instances import (
     AppInstanceClient,
@@ -727,8 +729,8 @@ def _extract_job_id(response: httpx.Response) -> str | None:
                 return val.strip()[:128]
     if response.content.lstrip().startswith(b"<"):
         try:
-            root = ET.fromstring(response.content)  # noqa: S314 - Skatteetaten API response
-        except ET.ParseError:
+            root = parse_xml_clark(response.content)
+        except (DeclarationRefusedError, expat.ExpatError, ET.ParseError):
             logger.exception("Skatteetaten async validation job XML was unreadable")
             root = None
         if root is not None:

@@ -32,6 +32,7 @@ primary documentation and has no delete.
 - «Den betalingen på 1 250 kroner er kvitteringen fra Kontorland»
 - «Det var feil bilag, fjern koblingen»
 - «Før den linjen som bankgebyr»
+- «Kunden betalte en kundefordring fra inngående balanse, før mot konto 1500 og velg kunde»
 - «Sett opp bankregler for gebyr og renter» / «bokfør forslagene fra bankreglene»
 - «Den innbetalingen er kunden som betaler faktura 12»
 - «Kunden betalte faktura 12 og 13 samlet i samme overføring»
@@ -87,15 +88,18 @@ a key back to the person.
    | `booking_date` | The day the bank booked it («bokføringsdato»); a voucher posted from the line gets this date |
    | `amount`, `direction` | What moved, and which way |
    | `counterparty_name`, `remittance`, `kid`, `additional_info` | What the bank says about it: the other party, the payment message, the KID (a Norwegian payment reference number), the bank's own text. Untrusted, see below |
-   | `voucher_id`, `voucher_no`, `match_kind` | The voucher that explains it when single-matched. `match_kind` is `bekreftet` (existing voucher confirmed), `opprettet` (voucher posted from this line), or `flere_bilag` (reconciled against several existing vouchers) |
-   | `matched_vouchers` | Every posted voucher linked to this bank line (`voucher_id`, `voucher_no`, `occurred_on`, `description`, `amount`, `direction`, `reversed`), populated for both 1:1 and multi-voucher matches |
+   | `voucher_id`, `voucher_no`, `match_kind` | The voucher that explains it when matched. `match_kind` is `bekreftet` (existing voucher confirmed), `opprettet` (voucher posted from this line), `flere_bilag` (reconciled against several existing vouchers), `splittet_bilag` (grouped/split into one shared voucher across multiple bank lines, with `split_line_count`), or `overforing` (reconciled internal transfer pair between two of the company's own accounts, with `transfer_pair`) |
+   | `matched_vouchers` | Every posted voucher linked to this bank line (`voucher_id`, `voucher_no`, `occurred_on`, `description`, `amount`, `direction`, `reversed`), populated for single, multi-voucher, split, and cross-GL internal transfer matches |
    | `voucher_reversed` | Any matched voucher has been reversed since, so the line is no longer explained by standing vouchers |
    | `suggestions` | For an unmatched line, up to three posted vouchers that could be its booking, best first (boosted to score `100` when the line's `end_to_end_id` matches a company PSD2 payment's `settled_transaction_pk`) |
    | `invoice` | The line's KID belongs to an invoice the company issued: a customer paying it. `document_id`, `document_number`, `buyer_name`, and `outstanding` and `payment_state` as the invoice stands now (`ubetalt`, `delvis_betalt`, `betalt`, `kreditert`) |
    | `supplier_invoice_suggestions` | For an unmatched outgoing line, up to three open supplier invoices that match by KID, outstanding amount, invoice number, supplier name, or an unbooked PSD2 payment's `end_to_end_id` (boosted to score `100`) (`supplier_invoice_id`, `invoice_number`, `supplier_name`, `due_date`, `outstanding`, `confidence`, `reasons`) |
-   | `incoming_ehf_suggestions` | For an unmatched line, up to three unhandled (`ny`) incoming EHF invoices (`ut`) or credit notes (`inn`) in Mottatt that match by KID, exact NOK gross amount, invoice number, seller name, and date proximity (`incoming_id`, `document_type`, `invoice_number`, `seller_name`, `gross_amount`, `suggested_tax_code`, `suggested_party_id`, `confidence`, `reasons`) |
-   | `incoming_mail_suggestions` | For an unmatched line, up to three unhandled (`ny`) e-mail or directly uploaded receipts in Mottatt that match by extracted KID, gross amount, invoice number, vendor/subject/filename overlap, and date proximity (`mail_id`, `source_kind`, `filename`, `subject`, `sender_trust`, `security_warnings`, `hint_gross_amount`, `hint_date`, `hint_vendor`, `confidence`, `reasons`) |
-   | `rule_suggestion` | First matching active bank rule (`rule_id`, `rule_name`, `type_code`, `type_label`, `tax_code`, `party_id`, `party_name`, `dimension_value_ids`, `description`) when no existing voucher, open KID invoice, open supplier invoice, incoming EHF, or strong Mottatt receipt match already won |
+   | `incoming_ehf_suggestions` | For an unmatched line, up to three unhandled (`ny`) incoming EHF invoices (`ut`) or credit notes (`inn`) in Innboks that match by KID, exact NOK gross amount, invoice number, seller name, and date proximity (`incoming_id`, `document_type`, `invoice_number`, `seller_name`, `gross_amount`, `suggested_tax_code`, `suggested_party_id`, `confidence`, `reasons`) |
+   | `incoming_mail_suggestions` | For an unmatched line, up to three unhandled (`ny`) e-mail or directly uploaded receipts in Innboks that match by extracted KID, gross amount, invoice number, vendor/subject/filename overlap, and date proximity (`mail_id`, `source_kind`, `filename`, `subject`, `sender_trust`, `security_warnings`, `hint_gross_amount`, `hint_date`, `hint_vendor`, `confidence`, `reasons`) |
+   | `rule_suggestion` | First matching active bank rule (`rule_id`, `rule_name`, `type_code`, `type_label`, `tax_code`, `party_id`, `party_name`, `dimension_value_ids`, `description`) when no existing voucher, open KID invoice, open supplier invoice, internal transfer, incoming EHF, or strong Innboks receipt match already won |
+   | `internal_transfer_suggestion` | For an unmatched line, a detected internal transfer pairing an outgoing line on one company bank account with an exact-amount incoming line on a second company bank account within 3 days (`from_line_id`, `to_line_id`, `paired_line_id`, `from_account`, `to_account`, `from_ledger_account`, `to_ledger_account`, `same_ledger_account`, `confidence`, `reasons`) |
+   | `smart_suggestion` | Built-in deterministic proposal for routine bank/card fees (`bankgebyr`, account `7770`, VAT `0`) or bank interest (`renteinntekt` `8050` / `rentekostnad` `8150`, VAT `0`) when no stronger match or user bank rule won (`kind`, `type_code`, `type_label`, `tax_code`, `description`, `reason`, `no_receipt_required`) |
+   | `refund_hint` | Advisory note when an unmatched outgoing card purchase and incoming refund of the exact same amount and merchant appear on the same bank account within 45 days (`paired_line_id`, `paired_booking_date`, `paired_description`, `role`: `refusjon` or `opprinnelig_kjop`) |
    | `psd2_payment` | Present when the line's `end_to_end_id` matches a PSD2 payment instruction initiated in Myntos (`instruction_id`, `kind`, `status`, `creditor_name`, `amount`, `currency`, `cost_amount`, `cost_currency`, `exchange_rate`, `supplier_invoice_id`, `payroll_run_id`, `mva_filing_id`, `payment_batch_id`, `settled_transaction_pk`, `can_book`) |
    | `connected_account_id` | Present when the line belongs to an actively connected PSD2 account and carries a `bank_reference`, allowing extended ASPSP metadata lookup via `GET .../betalinger/bankkobling/kontoer/{connected_account_id}/transaksjoner/{transaction_id}/detaljer` |
 
@@ -266,6 +270,17 @@ match, then match or post the right one.
    not post it as a sale: issuing the invoice already booked the sale, and
    posting the payment as income counts it twice. Register it as the
    invoice's payment instead (next section).
+   **Settling an open receivable or payable from an opening balance (`IB`) or
+   SAF-T import (no Myntos invoice):** choose `type_code: "kundefordring_oppgjor"`
+   («Kundefordring (innbetaling, konto 1500)», `inn`, `tax_code: "0"`, with the
+   customer's `party_id`) for incoming customer payments, or
+   `type_code: "leverandorgjeld_oppgjor"` («Leverandørgjeld (betaling, konto
+   2400)», `ut`, `tax_code: "0"`, with the supplier's `party_id`) for outgoing
+   supplier payments. Myntos posts `Dr 1920 / Cr 1500` or `Dr 2400 / Cr 1920`
+   without VAT and automatically nets the payment against the party's open
+   opening-balance items in `GET .../regnskap/reskontro`. Check
+   `GET .../regnskap/reskontro?type=kunde` (or `leverandor`) first so you can
+   name the exact customer or supplier `party_id` and verify the open balance.
 3. Choose the category: `GET /api/v1/companies/{company_id}/cashflow/types`
    lists the `types` this company may use, each with `code`, `label`,
    `direction`, `note` and `default_tax_code`. The type's `direction` must be
@@ -301,11 +316,11 @@ match, then match or post the right one.
    (myntos-kontantstrom). A voucher needs its documentation, and for a
    purchase the bank line is not that.
 
-### Book an unhandled EHF or Mottatt receipt directly from a bank line
+### Book an unhandled EHF or Innboks receipt directly from a bank line
 
 When an unmatched bank line matches an unhandled (`ny`) document already sitting
-in **Mottatt** (either an incoming EHF over Peppol or a forwarded/uploaded
-receipt or PDF), book the voucher, archive the receipt, mark the Mottatt item
+in **Innboks** (either an incoming EHF over Peppol or a forwarded/uploaded
+receipt or PDF), book the voucher, archive the receipt, mark the Innboks item
 `bokfort`, and reconcile the bank line in one single atomic transaction.
 
 1. Read `incoming_ehf_suggestions` and `incoming_mail_suggestions` on the
@@ -316,7 +331,7 @@ receipt or PDF), book the voucher, archive the receipt, mark the Mottatt item
 2. For an e-mail receipt (`source_kind: "epost"`), **always report `sender_trust`
    and every item in `security_warnings` to the person before booking.**
 3. Show the person the bank line (date, amount, direction), the matched EHF or
-   Mottatt document, and the proposed `type_code`, `tax_code`, `party_id`, and
+   Innboks document, and the proposed `type_code`, `tax_code`, `party_id`, and
    `description`. Wait for a yes. **This is final.**
 4. Post atomically (both need `post` and may answer 202 `approval_pending`):
    - **Unhandled EHF:**
@@ -326,12 +341,30 @@ receipt or PDF), book the voucher, archive the receipt, mark the Mottatt item
      Enforces direction (`faktura` requires `ut`, `kreditnota` requires `inn`),
      archives the EHF PDF into the bilag archive, marks the EHF `bokfort`, and
      reconciles the bank line.
-   - **Unhandled Mottatt e-mail or uploaded receipt:**
+   - **Unhandled Innboks e-mail or uploaded receipt:**
      `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/mottak/{mail_id}`
      with `{"type_code": "datakostnad", "tax_code": "1", "party_id": null, "description": "Kvittering Kontorland"}`
      (plus optional `account_number`, `dimension_value_ids`). Archives the
-     Mottatt file into the bilag archive, marks the Mottatt row `bokfort`, and
-     reconciles the bank line.
+     Innboks file into the bilag archive, marks the Innboks row `bokfort`, and
+     reconciles the bank line. Also gated by `mottak_mail_read_allowed`
+     (`x-myntos-key-mottak-mail`) so agent keys without human-approved Innboks
+     mail access hold for approval on `/godkjenning/`.
+
+### Ask built-in KI to triage unexplained bank lines (preview only)
+
+When a company has built-in KI enabled (`ki_enabled`) and you want a structured
+second opinion on up to 25 unexplained bank lines before proposing bookings to
+the person:
+
+- `POST /api/v1/companies/{company_id}/bank/ki-forslag` with
+  `{"line_ids": [41, 42], "level": "free"}`.
+- Preview only (`KEY_PREVIEW`, needs `ledger:write`): stores nothing and posts
+  nothing. Returns per-line `action` (`bokfor`, `trenger_bilag`,
+  `koble_innboks`, or `sjekk_faktura`), server-validated `type_code`,
+  `tax_code`, `party_id`, `description`, `needs_receipt`, optional
+  `suggested_ehf_id` / `suggested_mail_id`, `confidence`, and `explanation`.
+  When the company has PSD2 statements and `psd2_read_allowed` is off, the
+  request holds on `/godkjenning/`.
 
 Both routes use the bank line's exact `booking_date`, `amount`, and `direction`,
 and return the reconciled `LineResponse` with `match_kind: "opprettet"`.
@@ -486,6 +519,52 @@ reconcile the bank line atomically.
    `party_id`, `dimension_value_ids` and `description`. Needs `post`; may
    answer 202 `approval_pending`.
 
+### Reconcile internal transfers between own bank accounts
+
+When money moves between two of the company's own registered bank accounts
+(for example Driftskonto `1920` and Sparekonto `1921`, or two accounts mapped
+to the same GL account `1920`), `GET .../bank/linjer?status=uavstemt` attaches
+`internal_transfer_suggestion` to both sides of the pair.
+
+- When the two bank accounts map to **different** GL accounts, reconciling the
+  pair posts **one balanced `kontooverforing` voucher** (`Dr to_gl / Cr from_gl`,
+  VAT code `0`) and links both lines as `match_kind: "overforing"`.
+- When both bank accounts share the **same** GL account (`same_ledger_account:
+  true`), the net GL effect is `0.00 kr`, so reconciling links both lines
+  directly as `match_kind: "overforing"` with `voucher_id: null` and zero
+  redundant ledger entries.
+
+1. Show the person the proposed pair(s) (date, amount, source account, target
+   account, and whether a `kontooverforing` voucher will be posted) and wait
+   for a yes.
+2. Reconcile one pair (`post` scope; may answer 202 `approval_pending`):
+   `POST /api/v1/companies/{company_id}/bank/overforinger` with
+   `{"from_line_id": 10, "to_line_id": 11, "description": "..."}` (optional
+   `description`).
+3. Reconcile several confirmed pairs atomically (`post` scope; may answer 202
+   `approval_pending`):
+   `POST /api/v1/companies/{company_id}/bank/overforinger/masse` with
+   `{"pairs": [{"from_line_id": 10, "to_line_id": 11}, ...]}` (1 to 100 pairs).
+4. Removing the match on either line (`DELETE .../linjer/{line_id}/avstemming`)
+   unlinks both lines atomically; any posted transfer voucher stays in the
+   ledger until reversed.
+
+### Book built-in bank fee and bank interest suggestions
+
+Routine Norwegian bank/card fees (including SpareBank 1 / Nets `VAREKJØP ...
+TRANS(ER) TYPE 714/709`, `gebyr`, `kontohold`, `kortavgift`) and bank interest
+(`kreditrente` / `debetrente`) automatically carry `smart_suggestion` with
+`no_receipt_required: true`.
+
+1. Show the person the lines carrying `smart_suggestion`, their total, and how
+   same-day lines on the same bank account will be grouped into one voucher.
+   Wait for a yes. **This is final.**
+2. `POST /api/v1/companies/{company_id}/bank/smartforslag/bokfor` with
+   `{"line_ids": [12, 13, 14], "group_same_day": true}` (1 to 100 lines;
+   `group_same_day` defaults to `true`, combining same-account, same-day fees
+   into one voucher linked via `splittet_bilag`). Needs `post`; may answer 202
+   `approval_pending`.
+
 ### Get the original file
 
 `GET /api/v1/companies/{company_id}/bank/kontoutskrifter/{statement_id}/fil`
@@ -507,9 +586,9 @@ and is fit to show the person, and `code`, which is what to branch on.
 | 409 `bank_statement_conflict` | A bank reference already imported comes back with another amount, date or direction; or two imports of the same account ran at once | If `detail` ends «Prøv igjen», retry once. Otherwise tell the person: the bank changed a booking or two files are mixed up, and the bank is who to ask |
 | 413 `document_too_large` | The file is over 25 MB | Ask for a shorter period |
 | 404 `bank_statement_not_found`, `bank_line_not_found`, `bank_rule_not_found` | No such statement, line or bank rule in this company | List again and use ids from these books |
-| 404 `incoming_invoice_not_found`, `mail_document_not_found` | No such received EHF or Mottatt document in this company | List `…/peppol/innkommende?status=ny` or `…/mottak/epost?status=ny` and use an `id` from this company |
-| 409 `incoming_invoice_already_booked`, `mail_document_already_booked` | That EHF or Mottatt document has already been booked | Do not book again; check its `voucher_id` and match the bank line to that voucher instead |
-| 409 `incoming_invoice_dismissed`, `mail_document_dismissed` | That EHF or Mottatt document is dismissed (`avvist`) | Reopen it first with `…/gjenapne` if it should be booked |
+| 404 `incoming_invoice_not_found`, `mail_document_not_found` | No such received EHF or Innboks document in this company | List `…/peppol/innkommende?status=ny` or `…/mottak/epost?status=ny` and use an `id` from this company |
+| 409 `incoming_invoice_already_booked`, `mail_document_already_booked` | That EHF or Innboks document has already been booked | Do not book again; check its `voucher_id` and match the bank line to that voucher instead |
+| 409 `incoming_invoice_dismissed`, `mail_document_dismissed` | That EHF or Innboks document is dismissed (`avvist`) | Reopen it first with `…/gjenapne` if it should be booked |
 | 415 `unsupported_document` | One of the uploaded receipt files is empty, corrupt, over the 10-file cap, or not PDF/PNG/JPEG/WebP/GIF/HEIC | Nothing was posted; ask for a valid PDF or image |
 | 422 `invalid_bank_rule` | Missing text/counterparty filter, `min_amount > max_amount`, direction disagrees with `type_code`, or invalid priority | Fix the rule fields and retry |
 | 422 `bank_rule_not_matched` | No active rule matches this bank line, or the named `rule_id` does not match it | Check the line's text, direction and amount against the rule, or post directly |

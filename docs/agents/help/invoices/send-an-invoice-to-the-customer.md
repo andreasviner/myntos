@@ -1,6 +1,6 @@
 ---
 title: Send an invoice to the customer
-description: How an invoice issued in Myntos reaches the customer, sent as EHF over Peppol by «Utsted og send som EHF» (or «Send som EHF» afterwards) or as a PDF the person sends themselves, how to see whether it arrived, and what the e-invoice requirement from 1 January 2027 means. Use when someone asks how to send an invoice or e-faktura from Myntos, whether Myntos e-mails invoices, or whether the customer got it.
+description: How an invoice issued in Myntos reaches the customer: as EHF over Peppol by «Utsted og send som EHF» (or «Send som EHF» afterwards), via EEA email with PDF attachment and optional customer share link, automatically on recurring invoice templates, or as a downloaded PDF. Use when someone asks how to send an invoice or e-faktura from Myntos, whether Myntos e-mails invoices, or whether the customer got it.
 pages: /faktura/
 skill: myntos-faktura
 ---
@@ -13,10 +13,17 @@ once the company is registered for e-invoicing, the review's main button for
 a customer on Peppol is «Utsted og send som EHF», which issues the invoice and
 sends it in one press. It goes to the customer's organisation number, straight
 into their accounting system. An invoice issued without sending can be sent
-later with «Send som EHF». **Myntos never e-mails an invoice**: a private
-customer, or a business that cannot receive EHF, gets the PDF, which the
-person downloads and sends themselves. An invoice that has gone cannot be
-called back.
+later with «Send som EHF».
+
+For private customers, or businesses that cannot receive EHF, you can either
+download the PDF and send it yourself, share a secure customer link
+(`/vis-dokument/` with read receipt), or send the invoice by **EEA email**
+(sent via Scaleway SAS in Paris with the PDF attached, your uploaded company
+logo embedded inline, and the company's own email as Reply-To; configure the
+email theme and logo header under «Faktura» → «Innstillinger» → «Utseende på
+e-post» or `/organisasjon/#epost-utseende`). Recurring invoice templates under
+«Faste fakturaer» can also issue and deliver automatically via EHF, EEA email,
+or both. An invoice that has been issued or sent cannot be called back.
 
 ## They might ask
 

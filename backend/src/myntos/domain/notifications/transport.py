@@ -74,12 +74,6 @@ def set_sender_override(sender: TransportSender | None) -> None:
     _sender_override = sender
 
 
-def reset_apns_jwt_cache() -> None:
-    """Clear the cached APNs ES256 provider token (used by tests)."""
-    global _apns_jwt_cache
-    _apns_jwt_cache = None
-
-
 def _apns_provider_jwt(settings: Settings) -> str:
     global _apns_jwt_cache
     key_id = (settings.apns_key_id or "").strip()

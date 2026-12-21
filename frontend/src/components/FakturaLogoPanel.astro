@@ -1,0 +1,270 @@
+---
+/**
+ * Firmalogo-opplasting og forhåndsvisning inne i «Firmalogo»-raden under
+ * `/faktura/#firmalogo`.
+ */
+---
+
+<div class="logo-toolbar">
+  <p class="card-hint logo-toolbar-hint">
+    Samme innstilling ligger under
+    <a href="/organisasjon/#selskap-logo">Selskapet → Tilpasning</a>.
+  </p>
+  <div class="logo-toolbar-actions" id="logo-actions" hidden>
+    <button type="button" class="btn btn-ghost btn-small" id="logo-upload-btn">
+      Last opp firmalogo
+    </button>
+    <button type="button" class="btn btn-ghost btn-small" id="logo-delete-btn" hidden>
+      Fjern logo
+    </button>
+  </div>
+</div>
+<p class="status" id="logo-status" role="status" hidden></p>
+<input type="file" id="logo-file" accept="image/png,image/jpeg,image/webp" hidden />
+
+<div class="logo-dropzone" id="logo-dropzone">
+  <div class="logo-preview-wrap" id="logo-preview-wrap" hidden>
+    <div class="logo-preview-box" id="logo-preview-box"></div>
+    <span class="logo-preview-divider" aria-hidden="true"></span>
+    <div class="logo-selector-preview">
+      <span class="logo-selector-label">I selskapsvelgeren</span>
+      <div class="logo-selector-chip">
+        <span class="nav-selskap-avatar" id="logo-selector-avatar" aria-hidden="true"></span>
+        <span class="logo-selector-text">
+          <strong id="logo-selector-name"></strong>
+          <span id="logo-selector-orgnr"></span>
+        </span>
+      </div>
+    </div>
+    <span class="logo-drop-hint" id="logo-drop-hint" hidden>
+      <span>Slipp nytt bilde for å bytte</span>
+      <span>PNG, JPEG eller WebP · maks 2 MB</span>
+    </span>
+  </div>
+
+  <button type="button" class="logo-empty-drop" id="logo-empty-drop" hidden>
+    <span class="logo-empty-icon" aria-hidden="true">
+      <svg
+        viewBox="0 0 24 24"
+        width="16"
+        height="16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.9"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="17 8 12 3 7 8"></polyline>
+        <line x1="12" y1="3" x2="12" y2="15"></line>
+      </svg>
+    </span>
+    <span class="logo-empty-title">Slipp firmalogo her, eller klikk for å velge bilde</span>
+    <span class="logo-empty-format">PNG, JPEG eller WebP · maks 2 MB</span>
+  </button>
+</div>
+<p class="card-hint logo-empty-text" id="logo-empty-hint" hidden>
+  Ingen firmalogo er lastet opp ennå.
+</p>
+
+<style>
+  .logo-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.85rem;
+    margin-bottom: 0.7rem;
+  }
+  .logo-toolbar-hint {
+    margin: 0;
+    max-width: 62ch;
+  }
+  .logo-toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .status {
+    margin: 0 0 0.7rem;
+  }
+  .logo-preview-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem 0.95rem;
+    padding: 0.6rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .logo-preview-wrap[hidden] {
+    display: none;
+  }
+  .logo-dropzone[data-dragover='true'] .logo-preview-wrap {
+    border-style: dashed;
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .logo-preview-box {
+    height: 3rem;
+    min-width: 3.5rem;
+    max-width: 9rem;
+    padding: 0.25rem 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    /* Faktura-PDF-en har hvitt papir, så forhåndsvisningen viser logoen mot hvitt også i mørkt tema. */
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+  }
+  .logo-preview-box :global(img) {
+    max-width: 8rem;
+    max-height: 2.4rem;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    display: block;
+  }
+  .logo-preview-divider {
+    width: 1px;
+    align-self: stretch;
+    margin: 0.2rem 0;
+    background: var(--border);
+    flex: 0 0 auto;
+  }
+  .logo-selector-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+    min-width: 0;
+  }
+  .logo-selector-label {
+    font-size: 0.7rem;
+    line-height: 1.1;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--faint);
+    font-weight: 700;
+  }
+  .logo-selector-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.22rem 0.55rem 0.22rem 0.3rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+  }
+  .logo-selector-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.02rem;
+    line-height: 1.2;
+  }
+  .logo-selector-text strong {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .logo-selector-text span {
+    font-size: 0.72rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .logo-drop-hint {
+    margin-left: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.08rem;
+    text-align: right;
+    font-size: 0.75rem;
+    line-height: 1.3;
+    color: var(--faint);
+  }
+  .logo-drop-hint span:first-child {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .logo-empty-drop {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.65rem;
+    padding: 0.62rem 0.85rem;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .logo-empty-drop:hover:not(:disabled),
+  .logo-empty-drop:focus-visible,
+  .logo-dropzone[data-dragover='true'] .logo-empty-drop {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .logo-empty-drop:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+  .logo-empty-icon {
+    width: 1.85rem;
+    height: 1.85rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+  }
+  .logo-empty-title {
+    font-size: 0.86rem;
+    font-weight: 500;
+    color: var(--fg-strong);
+  }
+  .logo-empty-format {
+    margin-left: auto;
+    font-size: 0.75rem;
+    color: var(--faint);
+  }
+  .logo-empty-text {
+    margin: 0;
+  }
+  @media (max-width: 640px) {
+    .logo-preview-divider {
+      display: none;
+    }
+    .logo-drop-hint {
+      margin-left: 0;
+      align-items: flex-start;
+      text-align: left;
+      flex-basis: 100%;
+    }
+    .logo-empty-format {
+      margin-left: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .logo-preview-wrap,
+    .logo-empty-drop {
+      transition: none;
+    }
+  }
+</style>

@@ -290,26 +290,47 @@ def test_standing_extra_tax_crud_validation_and_skattekort_refresh_preservation(
     # Skatteetaten electronic skattekort fetch updates official fields AND preserves
     # standing extra_tax_amount / extra_tax_min_percent!
     insert_system_user(client, cid, resources=(systemregister.SKATTEKORT_RESOURCE,))
-    monkeypatch.setenv("SKATTEETATEN_SKATTEKORT_API_BASE_URL", "https://skattekort.test")
+    monkeypatch.setenv(
+        "SKATTEETATEN_SKATTEKORT_API_BASE_URL", "https://skattekort.test/api/forskudd"
+    )
     get_settings.cache_clear()
     monkeypatch.setattr(lonn_service, "is_skattekort_available", lambda _cfg=None: True)
     monkeypatch.setattr(lonn_service, "get_token_provider", _StubTokenProvider)
 
     def skattekort_handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST" and request.url.path.endswith("/bestill"):
-            return httpx.Response(201, json={"bestillingsreferanse": "best-extra-1"})
-        if request.method == "GET" and request.url.path.endswith("/hent/best-extra-1"):
+        if request.method == "POST" and request.url.path == "/api/forskudd/bestillSkattekort":
+            return httpx.Response(200, json={"bestillingsreferanse": "BR99001"})
+        if (
+            request.method == "GET"
+            and request.url.path == "/api/forskudd/skattekortTilArbeidsgiver/svar/BR99001"
+        ):
             return httpx.Response(
                 200,
                 json={
-                    "skattekort": [
+                    "arbeidsgiver": [
                         {
-                            "fnr": TENOR_FNR_1,
-                            "inntektsaar": THIS_YEAR,
-                            "skattekortidentifikator": "SK-2026-EXTRA",
-                            "trekkode": "tabellkort",
-                            "tabellnummer": "8000",
-                            "prosentsats": "34",
+                            "arbeidsgiveridentifikator": {"organisasjonsnummer": "910000101"},
+                            "arbeidstaker": [
+                                {
+                                    "arbeidstakeridentifikator": TENOR_FNR_1,
+                                    "resultatForSkattekort": "skattekortopplysningerOK",
+                                    "inntektsaar": THIS_YEAR,
+                                    "skattekort": {
+                                        "utstedtDato": f"{THIS_YEAR}-01-05",
+                                        "skattekortidentifikator": 88001,
+                                        "forskuddstrekk": [
+                                            {
+                                                "trekkode": "loennFraHovedarbeidsgiver",
+                                                "trekktabell": {
+                                                    "tabellnummer": "8000",
+                                                    "prosentsats": 34,
+                                                    "antallMaanederForTrekk": 10.5,
+                                                },
+                                            }
+                                        ],
+                                    },
+                                }
+                            ],
                         }
                     ]
                 },

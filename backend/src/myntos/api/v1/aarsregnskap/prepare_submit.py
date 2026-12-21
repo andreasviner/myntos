@@ -27,6 +27,7 @@ from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import SystemUserNotApprovedError
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations.aarsregnskap import (
     AarsregnskapClientError,
     has_blocking_validation_errors,
@@ -82,6 +83,7 @@ async def prepare_with_systembruker(
     Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Innsending av årsregnskap til Altinn")
     orgnr = require_company_orgnr(context.company, feature="Årsregnskap (RR-0002)")
     app_url = _require_app_url()
     settings = get_settings()
@@ -284,6 +286,7 @@ async def prepare_or_submit_with_idporten(
     ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Innsending av årsregnskap til Altinn")
     orgnr = require_company_orgnr(context.company, feature="Årsregnskap (RR-0002)")
     app_url = _require_app_url()
     computed = await aarsregnskap_service.build_computed(

@@ -23,6 +23,7 @@ from myntos.domain.bank.errors import (
     VoucherAlreadyMatchedError,
 )
 from myntos.domain.bank.models import (
+    BankLineTransferPair,
     BankLineVoucherMatch,
     BankStatement,
     BankStatementFile,
@@ -171,32 +172,6 @@ async def update_bank_account_gl_mapping(
     bank_account.ledger_account_number = cleaned_gl
     await db.flush()
     return bank_account
-
-
-async def compare_bank_account_balance(
-    db: AsyncSession,
-    *,
-    company: Company,
-    bank_account_pk: int,
-    as_of: date | None = None,
-) -> BankAccountBalanceComparison:
-    """Compare one bank account's latest statement closing balance against its mapped GL account."""
-    bank_account = await db.scalar(
-        select(CompanyBankAccount).where(
-            CompanyBankAccount.id == bank_account_pk,
-            CompanyBankAccount.company_id == company.id,
-        )
-    )
-    if bank_account is None:
-        raise BankAccountNotFoundError("finner ikke bankkontoen")
-    connected_map = await connected_accounts_by_bank_account(db, company=company)
-    return await _compare_single_account(
-        db,
-        company=company,
-        bank_account=bank_account,
-        as_of=as_of,
-        connected_account=connected_map.get(bank_account.id),
-    )
 
 
 async def compare_all_bank_account_balances(
@@ -434,7 +409,15 @@ async def split_voucher_across_lines(
     already_split = await db.scalar(
         select(BankVoucherSplitLine.id).where(BankVoucherSplitLine.transaction_pk == voucher.id)
     )
-    if already_single is not None or already_multi is not None or already_split is not None:
+    already_transfer = await db.scalar(
+        select(BankLineTransferPair.id).where(BankLineTransferPair.transaction_pk == voucher.id)
+    )
+    if (
+        already_single is not None
+        or already_multi is not None
+        or already_split is not None
+        or already_transfer is not None
+    ):
         raise VoucherAlreadyMatchedError(
             f"bilag {voucher.transaction_id} er allerede avstemt mot banken"
         )
@@ -509,3 +492,66 @@ async def split_voucher_across_lines(
         lines=tuple(lines),
         splits=tuple(created_splits),
     )
+
+
+async def connected_bank_names_by_company(
+    db: AsyncSession,
+    company_ids: Sequence[int],
+) -> dict[int, tuple[dict[int, str], dict[str, str]]]:
+    """Return synced PSD2 bank-account names per company in one batched query.
+
+    Maps each company id to ``(by_bank_account_id, by_digits)`` so company
+    serializers can attach bank-provided names (e.g. ``Firmak``, ``Sponset``)
+    strictly within the same company without N+1 queries.
+    """
+    ids = list(dict.fromkeys(company_ids))
+    if not ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(
+                BankConnectedAccount.company_id,
+                BankConnectedAccount.company_bank_account_id,
+                BankConnectedAccount.bban,
+                BankConnectedAccount.iban,
+                BankConnectedAccount.name,
+            )
+            .where(
+                BankConnectedAccount.company_id.in_(ids),
+                BankConnectedAccount.name.is_not(None),
+            )
+            .order_by(BankConnectedAccount.updated_at.desc(), BankConnectedAccount.id.desc())
+        )
+    ).all()
+    result: dict[int, tuple[dict[int, str], dict[str, str]]] = {}
+    for company_id, ba_id, bban, iban, raw_name in rows:
+        name = (raw_name or "").strip()
+        if not name:
+            continue
+        by_id, by_digits = result.setdefault(company_id, ({}, {}))
+        if ba_id is not None and ba_id not in by_id:
+            by_id[ba_id] = name
+        for raw_ref in (bban, iban):
+            if not raw_ref:
+                continue
+            digits = "".join(ch for ch in raw_ref if ch.isdigit())
+            key = digits[-11:] if len(digits) >= 11 else digits
+            if key and key not in by_digits:
+                by_digits[key] = name
+    return result
+
+
+def resolve_connected_bank_name(
+    bank_account_id: int,
+    account_ref: str,
+    lookup: tuple[dict[int, str], dict[str, str]] | None,
+) -> str | None:
+    """Resolve a synced PSD2 bank-account name for one ``CompanyBankAccount``."""
+    if lookup is None:
+        return None
+    by_id, by_digits = lookup
+    if bank_account_id in by_id:
+        return by_id[bank_account_id]
+    digits = "".join(ch for ch in account_ref if ch.isdigit())
+    key = digits[-11:] if len(digits) >= 11 else digits
+    return by_digits.get(key) if key else None

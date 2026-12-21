@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import io
+import json
+from dataclasses import asdict
 
+import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
+from myntos.domain.server_errors.recorder import RECORDER
+from myntos.saft import reader
+from myntos.saft.errors import InvalidSaftFileError
 from tests.conftest import write
 from tests.test_arsoppgjor_api import LAST_YEAR, _books
 from tests.test_import_formats import (
@@ -254,6 +260,8 @@ def test_detects_all_major_accounting_export_types_in_one_batch(client: TestClie
     assert by_name["faktura-ehf.xml"]["target_route"] == "ehf"
 
     assert by_name["enkelt-faktura.pdf"]["export_type"] == "unsupported"
+    assert "ZIP-fil" in by_name["enkelt-faktura.pdf"]["summary"]
+    assert "Bilag" in by_name["enkelt-faktura.pdf"]["summary"]
     assert by_name["notat.txt"]["export_type"] == "unsupported"
 
 
@@ -315,3 +323,229 @@ def test_detect_routes_altinn_mva_and_a07_xml(client: TestClient) -> None:
     assert by_name["mva-t1.xml"]["target_route"] == "mva"
     assert by_name["a07-2026.xml"]["export_type"] == "a07_avstemming"
     assert by_name["a07-2026.xml"]["target_route"] == "amelding"
+
+
+def _conta_saft_xml(year: int, *, version: str) -> bytes:
+    """Minimal valid SAF-T XML shaped like Conta's v1.30 / v1.40 exports."""
+    xml = saft_file(year=year).decode("utf-8")
+    return (
+        xml.replace(
+            "<AuditFileVersion>1.40</AuditFileVersion>",
+            f"<AuditFileVersion>{version}</AuditFileVersion>",
+        )
+        .replace(
+            "<SoftwareCompanyName>Tripletex</SoftwareCompanyName>",
+            "<SoftwareCompanyName>Conta AS</SoftwareCompanyName>",
+        )
+        .encode("utf-8")
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "siblings", "expected"),
+    [
+        # Conta timestamped XMLs inside SAFT-01.01.2024-31.12.2024-v1.40.zip
+        (f"SAF-T_Financial_{ORGNR}_20261216112507.xml", (), None),
+        (f"SAF-T Financial_{ORGNR}_20261216112507.xml", (), None),
+        ("SAFT_1_20261216112507.xml", (), None),
+        # Non-split single-part / date / year / month-range naming conventions
+        (f"SAF-T Financial_{ORGNR}_20261012200144_1_1.xml", (), None),
+        (f"SAF-T_{ORGNR}_2024.xml", (), None),
+        ("SAF-T_1_2024.xml", (), None),
+        ("SAF-T_2024_2025.xml", (), None),
+        ("SAF-T_20240101_20241231.xml", (), None),
+        ("SAF-T_2024_01_12.xml", (), None),
+        ("SAF-T_2024_1_12.xml", (), None),
+        ("exports/2025_1_6.xml", (), None),
+        # Genuine multi-part Skatteetaten exports
+        (
+            f"SAF-T Financial_{ORGNR}_20260101_1_2.xml",
+            (
+                f"SAF-T Financial_{ORGNR}_20260101_1_2.xml",
+                f"SAF-T Financial_{ORGNR}_20260101_2_2.xml",
+            ),
+            (1, 2),
+        ),
+        (
+            "saft_2024_1_2.xml",
+            ("saft_2024_1_2.xml", "saft_2024_2_2.xml"),
+            (1, 2),
+        ),
+        (f"SAF-T Financial_{ORGNR}_20260101120000_2_3.xml", (), (2, 3)),
+    ],
+)
+def test_split_saft_part_distinguishes_timestamps_from_real_split_files(
+    name: str,
+    siblings: tuple[str, ...],
+    expected: tuple[int, int] | None,
+) -> None:
+    assert reader.split_saft_part(name, sibling_names=siblings) == expected
+
+
+@pytest.mark.parametrize("version", ["1.30", "1.40"])
+def test_conta_timestamped_saft_zip_detects_and_reads_cleanly(
+    client: TestClient, version: str
+) -> None:
+    """Regression: Conta's ZIP contains ``…_<orgnr>_<yyyymmddhhmmss>.xml`` (not split parts)."""
+    company = _books(client)
+    cid = company["id"]
+    xml = _conta_saft_xml(LAST_YEAR, version=version)
+    inner_name = f"SAF-T_Financial_{ORGNR}_20261216112507.xml"
+    zip_name = f"SAFT-01.01.{LAST_YEAR}-31.12.{LAST_YEAR}-v{version}.zip"
+    payload = _zip((inner_name, xml))
+
+    RECORDER.take()
+    resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/import/gjenkjenn",
+        files=[("files", (zip_name, payload, "application/zip"))],
+    )
+    assert resp.status_code == 200, resp.text
+    item = resp.json()["files"][0]
+    assert item["export_type"] == "saft_zip"
+    assert item["target_route"] == "ledger_import"
+    assert item["ledger_format"] == "saft"
+    assert item["program_slug"] == "conta"
+    assert item["orgnr_matches"] is True
+    assert item["years"] == [LAST_YEAR]
+    assert item["details"]["audit_file_version"] == version
+    assert RECORDER.take() == []
+
+    # Direct single-file reader & server import intake also accept the ZIP without false refusal.
+    entries = reader.read_entries_bytes(payload)
+    assert entries.balances.orgnr == ORGNR
+    assert entries.balances.audit_file_version == version
+    assert RECORDER.take() == []
+
+
+def test_two_unsplit_1_of_1_years_in_one_zip_are_not_mistaken_for_split_parts(
+    client: TestClient,
+) -> None:
+    """Two ``_1_1.xml`` annual files in one ZIP must report 2 SAF-T files, not 2 split parts."""
+    company = _books(client)
+    export = _zip(
+        (f"SAF-T Financial_{ORGNR}_20250101120000_1_1.xml", saft_file(year=LAST_YEAR - 1)),
+        (f"SAF-T Financial_{ORGNR}_20260101120000_1_1.xml", saft_file(year=LAST_YEAR)),
+    )
+    RECORDER.take()
+    resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/bilag/kontroll",
+        files={"file": ("to-aar.zip", export)},
+    )
+    assert resp.status_code == 422, resp.text
+    assert "har 2 SAF-T-filer" in resp.json()["detail"]
+    assert "delt i" not in resp.json()["detail"]
+    assert RECORDER.take() == []
+
+
+def test_saft_zip_anomalies_log_zero_pii_errors_and_normal_user_mistakes_do_not(
+    client: TestClient,
+) -> None:
+    """Split refusals, SAF-T-named unrecognized ZIPs, and AuditFile parse errors reach /drift/."""
+    company = _books(client)
+    cid = company["id"]
+    secret_name = "HemmeligSelskapAS"
+
+    # 1. Single-member split refusal during /import/gjenkjenn -> logged at ERROR, zero PII.
+    lone_split = _zip((f"SAF-T_{secret_name}_20260101_2_3.xml", saft_file(year=LAST_YEAR)))
+    RECORDER.take()
+    resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/import/gjenkjenn",
+        files=[("files", (f"SAFT-{secret_name}.zip", lone_split, "application/zip"))],
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["files"][0]["target_route"] == "unsupported"
+    assert "delt i 3 deler" in resp.json()["files"][0]["summary"]
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert recorded[0].template == (
+        "SAF-T ZIP rejected single AuditFile member as split (part=%d, total=%d, xml_count=%d)"
+    )
+    assert recorded[0].route == "POST /companies/{company_id}/import/gjenkjenn"
+    serialized = json.dumps(asdict(recorded[0]), default=str)
+    assert secret_name not in serialized
+    assert ORGNR not in serialized
+
+    # 2. SAF-T-named ZIP that yields no recognized export -> logged at ERROR, zero PII.
+    unrecognized_saft_zip = _zip((f"{secret_name}_custom.saft", b"<AuditFile/>"))
+    RECORDER.take()
+    resp2 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/import/gjenkjenn",
+        files=[
+            ("files", (f"SAFT-{secret_name}-2025.zip", unrecognized_saft_zip, "application/zip"))
+        ],
+    )
+    assert resp2.status_code == 200, resp2.text
+    assert resp2.json()["files"][0]["target_route"] == "unsupported"
+    recorded2 = RECORDER.take()
+    assert len(recorded2) == 1
+    assert recorded2[0].template == (
+        "SAF-T-named ZIP archive yielded no recognized export "
+        "(members=%d, xml_count=%d, nested_zip_count=%d)"
+    )
+    assert secret_name not in json.dumps(asdict(recorded2[0]), default=str)
+
+    # 3. Structural parse failure inside a genuine <AuditFile> -> logged at ERROR, zero PII.
+    bad_auditfile = (
+        saft_file(year=LAST_YEAR)
+        .decode("utf-8")
+        .replace(f"{LAST_YEAR}-01-01", "not-a-date")
+        .encode("utf-8")
+    )
+    RECORDER.take()
+    with pytest.raises(InvalidSaftFileError):
+        reader.read_entries_bytes(bad_auditfile)
+    recorded3 = RECORDER.take()
+    assert len(recorded3) == 1
+    assert recorded3[0].template == "SAF-T AuditFile parsing failed (reason=%s, field=%s)"
+    assert "not-a-date" not in json.dumps(asdict(recorded3[0]), default=str)
+
+    # 4. Ordinary user mistakes (non-SAF-T ZIP, plain text, password-locked ZIP) stay quiet.
+    # Python's zipfile never sets bit 0x1 when writing, so flip the general-purpose flag in
+    # both the local header (offset +6) and central directory header (offset +8).
+    raw_locked = bytearray(_zip(("saft.xml", b"encrypted")))
+    lh = raw_locked.index(b"PK\x03\x04")
+    cd = raw_locked.index(b"PK\x01\x02")
+    raw_locked[lh + 6] |= 0x1
+    raw_locked[cd + 8] |= 0x1
+    RECORDER.take()
+    normal_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/import/gjenkjenn",
+        files=[
+            ("files", ("notat.txt", b"Hei verden", "text/plain")),
+            ("files", ("diverse.zip", _zip(("readme.txt", b"hei")), "application/zip")),
+            ("files", ("SAFT-locked.zip", bytes(raw_locked), "application/zip")),
+        ],
+    )
+    assert normal_resp.status_code == 200, normal_resp.text
+    assert "låst med passord" in normal_resp.json()["files"][2]["summary"]
+    assert RECORDER.take() == []
+
+
+def test_split_saft_error_is_localized_in_english_without_i18n_leak(client: TestClient) -> None:
+    company = _books(client)
+    split_zip = _zip(
+        ("saft_1_2.xml", saft_file(year=LAST_YEAR)),
+        ("saft_2_2.xml", saft_file(year=LAST_YEAR)),
+    )
+    RECORDER.take()
+    resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        headers={"Accept-Language": "en"},
+        files=[("files", ("split.zip", split_zip, "application/zip"))],
+    )
+    assert resp.status_code == 422, resp.text
+    assert "split into 2 parts" in resp.json()["detail"]
+    templates = [occ.template for occ in RECORDER.take()]
+    assert not any("untranslated" in tpl.lower() for tpl in templates)

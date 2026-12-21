@@ -42,12 +42,12 @@ time. Accounts Myntos uses itself («Brukes av Myntos») cannot be deactivated.
 | --- | --- | --- |
 | No «Deaktiver» on the row, status «Brukes av Myntos» | Myntos posts to that account itself (bank, cash, VAT, customers, suppliers, equity, year-end); switched off, every payment would be refused | Leave it on. It can still be renamed |
 | No buttons at all | Their role is «Medlem» or «Leser» | Ask an «Administrator» or «Eier» |
-| Under «Betaling» or «Bankavstemming»: «konto … er deaktivert. Aktiver den i kontoplanen, eller velg en annen konto» | A payment category books to an account that has been switched off | Press «Aktiver» on that account here, or choose another category |
+| Under «Bokfør» or «Bankavstemming»: «konto … er deaktivert. Aktiver den i kontoplanen, eller velg en annen konto» | A payment category books to an account that has been switched off | Press «Aktiver» on that account here, or choose another category |
 
 ## Good to know
 
 - A payment category whose account is deactivated disappears from the list on
-  «Betaling».
+  «Bokfør».
 - Deactivating changes nothing already posted, and the account still shows in
   the years that used it.
 

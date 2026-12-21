@@ -33,6 +33,7 @@ import {
   signedFromDecimal,
   type BankPageContext,
 } from './state';
+import { isSubledgerSettlementType } from './subledger_settlement';
 
 export interface CompositeAndVoucherDialogsController {
   openCompositeDialog(line: BankLine): void;
@@ -107,7 +108,11 @@ export function createCompositeAndVoucherDialogs(
     );
     const syncTax = (): void => {
       const entry = findEntryType(ctx, typeSelect.value);
-      narrowTaxSelect(taxSelect, entry?.books_as ?? null);
+      const noVatOnly = isSubledgerSettlementType(typeSelect.value);
+      narrowTaxSelect(taxSelect, entry?.books_as ?? null, noVatOnly);
+      if (noVatOnly && taxSelect.value !== '' && taxSelect.value !== '0') {
+        taxSelect.value = '';
+      }
     };
     syncTax();
     taxField.append(node('span', t('Mva-kode (valgfritt)', 'VAT code (optional)')), taxSelect);

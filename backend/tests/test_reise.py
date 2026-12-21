@@ -179,12 +179,21 @@ def test_meal_deductions_and_nattillegg_and_year_bounds() -> None:
     assert nights.tax_free == Decimal("1356.00")
     assert nights.taxable == Decimal("0.00")
 
-    # Unsupported year (< 2026) refused; future year (> 2026) returns provisional 2026 rates
+    # Unsupported year (< 2026) refused; 2027 confirmed (712 kr hotel, 110 kr private);
+    # future year (> 2027) returns provisional 2027 rates.
     with pytest.raises(UnsupportedRateYearError):
         rates_for_year(2025)
-    provisional = rates_for_year(2027)
+    confirmed_2027 = rates_for_year(2027)
+    assert confirmed_2027.provisional is False
+    assert confirmed_2027.year == 2027
+    assert confirmed_2027.km_tax_free == Decimal("3.50")
+    assert confirmed_2027.diett[DiettType.OVER_HOTELL].tax_free == Decimal("712.00")
+    assert confirmed_2027.diett[DiettType.OVER_HOTELL].excess == Decimal("300.00")
+    assert confirmed_2027.diett[DiettType.OVER_HYBEL_MED_KOK].tax_free == Decimal("110.00")
+
+    provisional = rates_for_year(2028)
     assert provisional.provisional is True
-    assert provisional.year == 2027
+    assert provisional.year == 2028
     assert provisional.km_tax_free == Decimal("3.50")
 
 

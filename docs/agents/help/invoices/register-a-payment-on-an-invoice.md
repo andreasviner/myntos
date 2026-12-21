@@ -40,7 +40,7 @@ payments, or payments without a KID, reconcile under «Bankavstemming»:
 - **If they already entered the payment some other way, that entry must be
   reversed first**, or the money counts twice. Before this was built, a
   payment was often entered as a manual voucher (debit 1920, credit 1500) on
-  «Manuelt bilag», or as a sale under «Betaling». Reverse it:
+  «Manuelt bilag», or as a sale under «Bokfør». Reverse it:
   [Reverse a manual voucher](https://myntos.no/llms/help/opening-balance-and-year-end/reverse-a-manual-voucher.md)
   or [Reverse a payment](https://myntos.no/llms/help/payments/reverse-a-payment.md).
   An entry recorded as a sale counted the income twice as well, so reversing
@@ -108,7 +108,7 @@ To undo a single instalment (for example on a partially paid invoice):
    the right payment can be registered.
 
 The same payment can also be reversed with «Reverser» in the register under
-«Betaling», where it is listed as «Innbetaling på faktura». «Rediger» is not
+«Bokfør», where it is listed as «Innbetaling på faktura». «Rediger» is not
 offered there for it, because a corrected entry would no longer be linked to
 the invoice.
 
@@ -137,6 +137,13 @@ the invoice.
   shows what was paid. When the company pays the customer back, register the
   refund directly on the credit note with «Registrer utbetaling / refusjon»:
   [Refund a credit note](https://myntos.no/llms/help/invoices/refund-a-credit-note.md).
+- **Invoices brought over from a previous program (SAF-T / opening balance):**
+  Unpaid invoices imported via SAF-T or entered as open items on account 1500
+  in «Inngående balanse» are not listed under «Faktura». When the customer pays
+  one of those invoices, book the payment on «Manuelt bilag»
+  (`https://myntos.no/manuelt-bilag/`): **Debet 1920** (bank) and **Kredit
+  1500** (kundefordringer) with the customer selected and **no VAT**. Never
+  book it as a new sale under «Bokfør», or the income will be counted twice.
 
 ## Related
 

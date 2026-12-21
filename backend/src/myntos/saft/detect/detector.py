@@ -24,6 +24,7 @@ from myntos.saft.detect.types import (
     _orgnr_warning,
     _years_label,
 )
+from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.formats.common import (
     decode_text_bytes,
     identify_program,
@@ -217,13 +218,37 @@ def detect_file(
 
     # 6. Tripletex standalone Kontospesifikasjon / Bilagsoversikt CSV
     if formats.is_tripletex_ledger_csv(head):
+        if formats.is_tripletex_subledger_filename(filename):
+            return DetectedFile(
+                filename=filename,
+                size=size,
+                export_type="unsupported",
+                export_type_label=_EXPORT_LABELS["unsupported"],
+                target_route="unsupported",
+                confidence="high",
+                program_slug="tripletex",
+                program_name="Tripletex",
+                summary=(
+                    "Dette er en reskontrospesifikasjon fra Tripletex som dupliserer linjer "
+                    "fra hovedboken. Last opp Kontospesifikasjon, Bilagsoversikt eller hele "
+                    "Årsregnskap-ZIP-en i stedet."
+                ),
+            )
         years_ttx: set[int] = set()
         for m in _YEAR_RE.finditer(filename):
             yr = int(m.group(1))
             if 2000 <= yr <= 2100:
                 years_ttx.add(yr)
         if not years_ttx:
-            rows_ttx = parse_csv_matrix(head)
+            csv_head = head
+            if size > len(head):
+                last_nl = csv_head.rfind(b"\n")
+                if last_nl > 0:
+                    csv_head = csv_head[:last_nl]
+            try:
+                rows_ttx = parse_csv_matrix(csv_head)
+            except InvalidSaftFileError:
+                rows_ttx = []
             for row in rows_ttx[1:50]:
                 for cell in row[:5]:
                     d = parse_date(cell)
@@ -248,10 +273,18 @@ def detect_file(
         )
 
     # 7. Tabular CSV: Journal, Saldobalanse, Parties, or Products
-    rows = parse_csv_matrix(head)
+    csv_sample = head
+    if size > len(head):
+        last_nl = csv_sample.rfind(b"\n")
+        if last_nl > 0:
+            csv_sample = csv_sample[:last_nl]
+    try:
+        rows = parse_csv_matrix(csv_sample)
+    except InvalidSaftFileError:
+        rows = []
     if len(rows) >= 2:
         col_map = formats.detect_journal_columns(rows)
-        if col_map is not None and len(rows) > col_map.header_row_index + 1:
+        if col_map is not None and formats.has_parseable_journal_rows(rows, col_map):
             years_csv = _sniff_years_from_journal_rows(rows, col_map.date, col_map.header_row_index)
             prog_slug, prog_name = _infer_program_from_banner(rows, filename)
             if prog_slug is None and col_map.vendor_hint:

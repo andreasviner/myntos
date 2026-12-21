@@ -68,6 +68,17 @@ async def get_altinn_toll_status(
     inbox_url = correspondence.altinn_inbox_url(cfg)
     resource_id = correspondence.TOLL_DEKLARASJONSOVERSIKT_RESOURCE
 
+    if getattr(company, "is_test", False):
+        return AltinnCustomsStatus(
+            available=False,
+            status="ikke_konfigurert",
+            status_message=(
+                "Testforetak kan ikke hente tolldeklarasjoner fra Altinn og Tolletaten."
+            ),
+            resource_id=resource_id,
+            altinn_inbox_url=inbox_url,
+        )
+
     if not company.has_orgnr or company.orgnr is None:
         return AltinnCustomsStatus(
             available=False,

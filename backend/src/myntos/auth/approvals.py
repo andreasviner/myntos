@@ -47,6 +47,7 @@ from sqlalchemy.orm import selectinload
 from starlette.datastructures import UploadFile
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from myntos.api.psd2_gate import parse_int_path_param
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.domain.identity.errors import (
@@ -99,6 +100,7 @@ class Replay:
     route_template: str | None = None
     scope: str | None = None
     is_psd2: bool = False
+    is_mottak_mail: bool = False
 
 
 async def read_upload_bounded(
@@ -212,7 +214,12 @@ async def _received_body(request: Request, route: APIRoute) -> Any:
         return None
     content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if content_type == "application/json" or content_type.endswith("+json"):
-        return await request.json()
+        try:
+            return await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise RequestValidationError(
+                [{"type": "json_invalid", "loc": ("body",), "msg": "JSON decode error"}]
+            ) from exc
     return raw
 
 
@@ -263,6 +270,40 @@ async def _refuse_what_would_be_refused(request: Request, route: APIRoute) -> No
         raise RequestValidationError(errors)
 
 
+def _canonical_approval_path(request: Request) -> str:
+    """Canonicalize integer path parameters so ``/042`` and ``/+42`` match ``/42``."""
+    raw_path = str(request.scope["path"])
+    route = request.scope.get("route")
+    template = getattr(route, "path", None)
+    if not isinstance(template, str):
+        return raw_path
+    dependant = getattr(route, "dependant", None)
+    int_params: set[str] = set()
+    for field in getattr(dependant, "path_params", ()) or ():
+        annotation = getattr(getattr(field, "field_info", None), "annotation", None)
+        if annotation is int:
+            name = getattr(field, "alias", None) or getattr(field, "name", None)
+            if isinstance(name, str):
+                int_params.add(name)
+    if not int_params:
+        return raw_path
+    tpl_parts = template.split("/")
+    raw_parts = raw_path.split("/")
+    if len(tpl_parts) != len(raw_parts):
+        return raw_path
+    out: list[str] = []
+    for tpl_seg, raw_seg in zip(tpl_parts, raw_parts, strict=True):
+        if tpl_seg.startswith("{") and tpl_seg.endswith("}"):
+            param_name = tpl_seg[1:-1].split(":", 1)[0]
+            if param_name in int_params:
+                parsed = parse_int_path_param(raw_seg)
+                if parsed is not None:
+                    out.append(str(parsed))
+                    continue
+        out.append(raw_seg)
+    return "/".join(out)
+
+
 async def hold(
     request: Request,
     db: AsyncSession,
@@ -271,6 +312,7 @@ async def hold(
     scope: AgentKeyScope,
     label: str,
     is_psd2: bool = False,
+    is_mottak_mail: bool = False,
 ) -> NoReturn:
     """Store this request to wait for the key's person, and answer 202.
 
@@ -356,9 +398,10 @@ async def hold(
         scope=scope.value,
         label=label,
         is_psd2=is_psd2,
+        is_mottak_mail=is_mottak_mail,
         note=read_note(request.headers.get(NOTE_HEADER)),
         method=request.method,
-        path=request.scope["path"],
+        path=_canonical_approval_path(request),
         query=request.scope.get("query_string", b"").decode("latin-1"),
         content_type=content_type,
         body=body,
@@ -616,7 +659,8 @@ class _Answer:
                 return json.loads(self.content)
             except ValueError:
                 pass
-        if self.content_type and "pdf" in self.content_type.lower():
+        lowered_ct = (self.content_type or "").lower()
+        if "pdf" in lowered_ct or lowered_ct.startswith("image/") or "octet-stream" in lowered_ct:
             encoded = base64.b64encode(self.content).decode("ascii")
             if len(encoded) + 256 <= _RESULT_LENGTH:
                 return {
@@ -719,6 +763,7 @@ class Claimed:
                 route_template=route_template,
                 scope=approval.scope or None,
                 is_psd2=bool(approval.is_psd2),
+                is_mottak_mail=bool(approval.is_mottak_mail),
             ),
             company_id=approval.company_id,
             method=approval.method,

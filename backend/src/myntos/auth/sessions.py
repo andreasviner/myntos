@@ -22,15 +22,16 @@ immediately revoked and rejected without risking false logouts on normal use.
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 
 from sqlalchemy import select, update
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth.devices import client_class
 from myntos.auth.tokens import generate_token, hash_token
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
+from myntos.db.session import retry_first_read_on_disconnect
 from myntos.domain.identity.errors import SessionNotFoundError
 from myntos.domain.identity.models import User, UserSession
 
@@ -90,19 +91,12 @@ async def resolve_session(
     become a write hotspot.
     """
     query = select(UserSession).where(UserSession.token_hash == hash_token(token))
-    was_in_transaction = db.in_transaction()
-    try:
-        session = await db.scalar(query)
-    except DBAPIError as exc:
-        if was_in_transaction or not exc.connection_invalidated:
-            raise
-        # The engine skips pool_pre_ping to avoid an extra round trip per
-        # request (see myntos.db.session.get_engine). When a pooled connection
-        # was closed from the far side before this request's first read,
-        # SQLAlchemy has already invalidated it; clear the empty transaction
-        # and retry the lookup once on a fresh connection.
-        await db.rollback()
-        session = await db.scalar(query)
+    # The engine skips pool_pre_ping to avoid an extra round trip per request
+    # (see myntos.db.session.get_engine). Retry once on a fresh connection if a
+    # half-open pooled socket died on this request's very first read.
+    session: UserSession | None = await retry_first_read_on_disconnect(
+        db, partial(db.scalar, query)
+    )
     if session is None:
         return None
     if session.revoked_at is not None:

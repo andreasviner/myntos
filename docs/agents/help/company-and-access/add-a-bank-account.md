@@ -1,7 +1,7 @@
 ---
 title: Add a bank account
-description: How an administrator adds the company's bank account number (kontonummer) on the company page in Myntos, which every invoice needs before it can be issued. Use when someone asks where to put their account number, or when Myntos refuses to issue an invoice because no account is registered.
-pages: /organisasjon/
+description: How an administrator adds a Norwegian bank account (1920), brokerage account (1960, e.g. Nordnet), foreign bank account (1960), or other deposit account on the company page or Verdipapirer og formue page in Myntos. Use when someone asks where to put their bank account number, how to add Nordnet or a foreign bank account under 1960, or when Myntos refuses to issue an invoice because no invoice-eligible bank account is registered.
+pages: /organisasjon/ /verdipapirer/
 skill: myntos-selskap
 ---
 
@@ -20,31 +20,51 @@ invoice that has been issued can only be corrected with a credit note
 - «Hvor legger jeg inn kontonummeret i Myntos?»
 - «Myntos sier at ingen faktura kan utstedes uten konto»
 - «Hvordan legger jeg til en bankkonto til?»
-- "Where do I add my bank account number in Myntos?"
+- «Hvordan legger jeg til en meglerkonto hos Nordnet eller en utenlandsk bankkonto (1960)?»
+- "Where do I add my bank account number or brokerage account in Myntos?"
 
 ## Before they start
 
 - The role «Administrator» or «Eier» in this company:
   [Roles and what each may do](https://myntos.no/llms/help/company-and-access/roles-and-permissions.md).
-- The account number, eleven digits, from the online bank. Norwegian accounts
-  only.
+- For a Norwegian bank account: the 11-digit Norwegian account number.
+- For a brokerage account (e.g. Nordnet), foreign bank account, or other
+  deposit account: the account/depot number or IBAN and currency.
 
 ## Steps
 
 1. Open the company page: click the company's name at the top right and
    choose «Innstillinger for selskapet» (`https://myntos.no/organisasjon/`).
    Coming from the invoice page's warning about a missing account opens the
-   form straight away.
+   form straight away. (Brokerage and foreign accounts can also be added
+   directly under **Megler- og bankkontoer (1960)** on
+   `https://myntos.no/verdipapirer/`.)
 2. In the «Selskapet» section, find «Kontonummer». Press «Legg til konto»
    next to the heading, or «Legg inn kontonummer» on the line «Ingen konto
    lagt inn. Ingen faktura kan utstedes uten.»
-3. In «Kontonummer», type the Norwegian account number, for example
-   `1506.20.33158`. Dots and spaces are fine.
-4. In «Navn på kontoen (valgfritt)», give the account a name if the company has
-   more than one. It is optional and is not printed on invoices.
+3. Choose **Kontotype**:
+   - **Norsk bankkonto (1920)**: ordinary 11-digit Norwegian bank account
+     (used for invoicing, OCR/KID, and `pain.001`).
+   - **Aksjemegler / investeringskonto (1960)**: e.g. Nordnet or another
+     brokerage account. Automatically receives a sub-account under `1960`
+     (`1960`, `1961`, ...) in the chart of accounts, marked as a bank account.
+   - **Utenlandsk bankkonto (1960)**: foreign IBAN/bank account with currency
+     (e.g. EUR, USD, SEK). Automatically receives a `1960` sub-account; if IBAN
+     is provided, it can also be selected on foreign/cross-border invoices.
+   - **Annen innskuddskonto (1960)**: other deposit, PayPal, or client account,
+     automatically assigned a `1960` sub-account.
+4. For **Norsk bankkonto (1920)**, enter the 11-digit number in «Kontonummer»
+   (for example `1506.20.33158`; dots and spaces are fine). For **Utenlandsk
+   bankkonto**, enter the IBAN or foreign account number and choose **Valuta**.
+   For **Aksjemegler** or **Annen innskuddskonto**, enter the account name (e.g.
+   `Nordnet AF-konto`) and account/depot reference. You may optionally specify a
+   custom **Hovedbokskonto** or leave it blank for automatic `1960`/`1961`
+   creation.
 5. Optionally fill in «IBAN (valgfritt)» (for example `NO93 8601 1117 947`) and
-   «BIC/SWIFT (valgfritt)» (for example `DNBANOKK`). These are required for
-   foreign-currency invoices and are shown on invoices and PDFs.
+   «BIC/SWIFT (valgfritt)» (for example `DNBANOKK`). These are used for
+   foreign-currency and cross-border invoices (domestic Norwegian NOK EHF
+   invoices always use the 11-digit Norwegian account number so domestic KID
+   payments stay compatible).
 6. Only tick «Kontoen har OCR-avtale (KID) i banken» if your bank has an active
    Nets OCR/KID agreement on this account. When ticked (or whenever custom KID
    settings are saved), choose «KID-stil» («Dato + fakturanummer», «År +
@@ -69,7 +89,7 @@ invoice that has been issued can only be corrected with a credit note
 | --- | --- | --- |
 | No «Legg til konto», and «Be en administrator for dette regnskapet om å legge inn en.» | Their role is «Leser» or «Medlem» | Ask an «Administrator» or «Eier» of these books |
 | «kontonummeret … har feil kontrollsiffer. Kontroller det mot nettbanken» | The last digit does not match the others: almost always a typo | Copy the number from the online bank again |
-| «kontonummeret må være elleve siffer. Utenlandske kontonumre og IBAN utenfor Norge støttes ikke ennå» | Too few or too many digits, or a foreign account | Use the company's Norwegian account |
+| «kontonummeret må være elleve siffer. Utenlandske kontonumre og IBAN utenfor Norge støttes ikke ennå» | Norwegian account type selected with a foreign or malformed number | Switch **Kontotype** to **Utenlandsk bankkonto (1960)** or **Aksjemegler / investeringskonto (1960)**, or enter an 11-digit Norwegian number |
 | «selskapet har allerede kontonummer …» | That account is already on the list | Nothing to do |
 
 ## Good to know

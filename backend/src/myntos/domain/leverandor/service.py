@@ -1037,9 +1037,6 @@ async def register_payment(
     return invoice, voucher, updated
 
 
-pay_supplier_invoice = register_payment
-
-
 async def reverse_supplier_invoice(
     db: AsyncSession,
     *,

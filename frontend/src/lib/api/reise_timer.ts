@@ -99,19 +99,6 @@ export interface CreateTravelClaimPayload {
   items: TravelClaimItemPayload[];
 }
 
-export interface UpdateTravelClaimPayload {
-  claimant_name?: string | null;
-  employee_id?: number | null;
-  clear_employee_id?: boolean;
-  title?: string | null;
-  purpose?: string | null;
-  departure_at?: string | null;
-  return_at?: string | null;
-  destination?: string | null;
-  rate_scheme?: TravelRateScheme | null;
-  items?: TravelClaimItemPayload[] | null;
-}
-
 export interface TravelClaimAttachment {
   id: number;
   filename: string;
@@ -222,20 +209,10 @@ export const listTravelClaims = (
   );
 };
 
-export const getTravelClaim = (companyId: number, claimId: number): Promise<TravelClaim> =>
-  request<TravelClaim>(`/api/v1/companies/${companyId}/reise/${claimId}`);
-
 export const createTravelClaim = (
   companyId: number,
   payload: CreateTravelClaimPayload,
 ): Promise<TravelClaim> => json<TravelClaim>(`/api/v1/companies/${companyId}/reise`, 'POST', payload);
-
-export const updateTravelClaim = (
-  companyId: number,
-  claimId: number,
-  payload: UpdateTravelClaimPayload,
-): Promise<TravelClaim> =>
-  json<TravelClaim>(`/api/v1/companies/${companyId}/reise/${claimId}`, 'PATCH', payload);
 
 export const deleteTravelClaim = (companyId: number, claimId: number): Promise<void> =>
   request<void>(`/api/v1/companies/${companyId}/reise/${claimId}`, { method: 'DELETE' });
@@ -303,6 +280,11 @@ export interface TimeProjectSummary {
   budget_hours_remaining: string | null;
   unbilled_entry_count: number;
   unbilled_expense_count: number;
+  total_duration_seconds?: number;
+  total_duration_display?: string;
+  billable_duration_seconds?: number;
+  unbilled_duration_seconds?: number;
+  billed_duration_seconds?: number;
 }
 
 export interface TimeProject {
@@ -354,6 +336,9 @@ export interface TimeEntry {
   user_name: string | null;
   worked_on: string;
   hours: string;
+  duration_seconds?: number;
+  duration_minutes?: number | null;
+  duration_display?: string;
   hourly_rate: string;
   amount: string;
   billable: boolean;
@@ -367,19 +352,12 @@ export interface TimeEntry {
 export interface CreateTimeEntryPayload {
   project_id: number;
   worked_on: string;
-  hours: string;
+  hours?: string | null;
+  duration?: string | null;
+  duration_minutes?: number | null;
   hourly_rate?: string | null;
   billable?: boolean;
   activity: string;
-  description?: string;
-}
-
-export interface UpdateTimeEntryPayload {
-  worked_on?: string;
-  hours?: string;
-  hourly_rate?: string;
-  billable?: boolean;
-  activity?: string;
   description?: string;
 }
 
@@ -415,11 +393,16 @@ export interface InvoiceProjectPayload {
   group_by?: TimeInvoiceGroupBy;
   entry_ids?: number[] | null;
   expense_ids?: number[] | null;
+  date_from?: string | null;
+  date_to?: string | null;
   include_expenses?: boolean;
   include_outlay_attachments?: boolean;
   party_id?: number | null;
   delivery_date?: string | null;
   due_date?: string | null;
+  currency_code?: string;
+  exchange_rate?: string | null;
+  language?: 'nb' | 'en' | null;
   note?: string | null;
 }
 
@@ -433,12 +416,16 @@ export interface InvoiceProjectResult {
   project_name: string;
   billed_entry_count: number;
   billed_hours: string;
+  billed_duration_seconds?: number;
+  billed_duration_display?: string;
   billed_expense_count: number;
   net_total: string;
   vat_total: string;
   gross_total: string;
   line_count: number;
   attached_receipt_count?: number;
+  currency_code?: string;
+  exchange_rate?: string | null;
 }
 
 export const listTimeProjects = (
@@ -448,29 +435,6 @@ export const listTimeProjects = (
   const query = options?.activeOnly ? '?active_only=true' : '';
   return request<TimeProject[]>(`/api/v1/companies/${companyId}/timer/prosjekter${query}`);
 };
-
-export const getTimeProjectOverview = (
-  companyId: number,
-  projectId: number,
-): Promise<TimeProject> =>
-  request<TimeProject>(`/api/v1/companies/${companyId}/timer/prosjekter/${projectId}/oversikt`);
-
-export const createTimeProject = (
-  companyId: number,
-  payload: CreateTimeProjectPayload,
-): Promise<TimeProject> =>
-  json<TimeProject>(`/api/v1/companies/${companyId}/timer/prosjekter`, 'POST', payload);
-
-export const updateTimeProject = (
-  companyId: number,
-  projectId: number,
-  payload: UpdateTimeProjectPayload,
-): Promise<TimeProject> =>
-  json<TimeProject>(
-    `/api/v1/companies/${companyId}/timer/prosjekter/${projectId}`,
-    'PATCH',
-    payload,
-  );
 
 export const deleteTimeProject = (companyId: number, projectId: number): Promise<void> =>
   request<void>(`/api/v1/companies/${companyId}/timer/prosjekter/${projectId}`, {
@@ -505,13 +469,6 @@ export const createTimeEntry = (
   payload: CreateTimeEntryPayload,
 ): Promise<TimeEntry> =>
   json<TimeEntry>(`/api/v1/companies/${companyId}/timer/registreringer`, 'POST', payload);
-
-export const updateTimeEntry = (
-  companyId: number,
-  entryId: number,
-  payload: UpdateTimeEntryPayload,
-): Promise<TimeEntry> =>
-  json<TimeEntry>(`/api/v1/companies/${companyId}/timer/registreringer/${entryId}`, 'PATCH', payload);
 
 export const deleteTimeEntry = (companyId: number, entryId: number): Promise<void> =>
   request<void>(`/api/v1/companies/${companyId}/timer/registreringer/${entryId}`, {

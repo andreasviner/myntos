@@ -1,0 +1,374 @@
+---
+import { estimateAnnualCosts } from '../lib/gratis_estimator';
+
+/**
+ * Interaktiv årskostnadskalkulator for /gratis-regnskapsprogram/.
+ *
+ * Rendrer standardvalget (AS, ingen ansatte, filbasert bank) direkte i statisk
+ * HTML slik at både søkemotorer og brukere uten JavaScript ser fullstendige
+ * tall med en gang. Når brukeren endrer selskapsform, ansatte eller
+ * bankkobling, oppdateres tabellen lokalt i nettleseren uten nettverkskall.
+ */
+const defaultRows = estimateAnnualCosts({ form: 'as', employees: 0, bank: 'fil' });
+---
+
+<section class="estimator card" id="kostnadskalkulator" aria-labelledby="estimator-heading">
+  <div class="estimator-head">
+    <div>
+      <h2 id="estimator-heading">Regn ut hva regnskapsprogrammet koster i året</h2>
+      <p class="card-hint">
+        Velg selskapsform, ansatte og bankkobling for å se estimert årskostnad eks. mva inkludert
+        lovpålagt årsoppgjør. Tallene bygger på leverandørenes egne prissider.
+      </p>
+    </div>
+  </div>
+
+  <div class="estimator-controls" role="group" aria-label="Tilpass regnestykket">
+    <fieldset class="est-group">
+      <legend>Selskapsform</legend>
+      <div class="est-pills">
+        <button type="button" class="est-pill" data-est-form="as" aria-pressed="true">
+          Aksjeselskap (AS)
+        </button>
+        <button type="button" class="est-pill" data-est-form="enk" aria-pressed="false">
+          ENK (enkeltmannsforetak)
+        </button>
+        <button type="button" class="est-pill" data-est-form="holding" aria-pressed="false">
+          Holdingselskap
+        </button>
+      </div>
+    </fieldset>
+
+    <fieldset class="est-group">
+      <legend>Lønn og ansatte</legend>
+      <div class="est-pills">
+        <button type="button" class="est-pill" data-est-emp="0" aria-pressed="true">
+          Ingen lønn
+        </button>
+        <button type="button" class="est-pill" data-est-emp="1" aria-pressed="false">
+          Lønn til eier eller ansatt
+        </button>
+      </div>
+    </fieldset>
+
+    <fieldset class="est-group">
+      <legend>Bankavstemming</legend>
+      <div class="est-pills">
+        <button type="button" class="est-pill" data-est-bank="fil" aria-pressed="true">
+          Filbasert (camt.053)
+        </button>
+        <button type="button" class="est-pill" data-est-bank="direkte" aria-pressed="false">
+          Direkte bankkobling
+        </button>
+      </div>
+    </fieldset>
+  </div>
+
+  <div class="table-scroll estimator-table-wrap">
+    <table class="data estimator-table">
+      <caption class="visually-hidden">
+        Estimert årskostnad eks. mva for norske regnskapsprogrammer
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Program</th>
+          <th scope="col" class="num">Estimert årskostnad</th>
+          <th scope="col">Hva som er med og eventuelle forbehold</th>
+        </tr>
+      </thead>
+      <tbody id="estimator-tbody">
+        {
+          defaultRows.map((row) => (
+            <tr class:list={[row.highlight && 'est-row-highlight', !row.fullFit && 'est-row-gap']}>
+              <th scope="row">
+                <a class="est-prog-link" href={row.href}>
+                  {row.name}
+                </a>
+              </th>
+              <td data-label="Estimert årskostnad" class="num est-price">
+                {row.priceLabelNb}
+              </td>
+              <td data-label="Hva som er med og eventuelle forbehold" class="est-note">
+                {row.noteNb}
+              </td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+
+  <p class="estimator-footnote">
+    Alle priser er oppgitt eks. mva og inkluderer lovpålagt skattemelding/årsoppgjør der leverandøren
+    tilbyr det. *Gratisregnskap.no har 0 kr i grunnpakke, men mangler enkelte moduler avhengig av
+    valgene over.
+  </p>
+</section>
+
+<script>
+  import {
+    estimateAnnualCosts,
+    type EstimatorBankMode,
+    type EstimatorCompanyForm,
+    type EstimatorEmployees,
+  } from '../lib/gratis_estimator';
+  import { isEnglish, LANG_EVENT, t } from '../lib/i18n';
+
+  const tbody = document.getElementById('estimator-tbody');
+  if (tbody !== null) {
+    let form: EstimatorCompanyForm = 'as';
+    let employees: EstimatorEmployees = 0;
+    let bank: EstimatorBankMode = 'fil';
+
+    const formBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-est-form]'));
+    const empBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-est-emp]'));
+    const bankBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-est-bank]'));
+
+    function syncPressed(): void {
+      for (const btn of formBtns) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.estForm === form));
+      }
+      for (const btn of empBtns) {
+        btn.setAttribute('aria-pressed', String(Number(btn.dataset.estEmp) === employees));
+      }
+      for (const btn of bankBtns) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.estBank === bank));
+      }
+    }
+
+    function render(): void {
+      if (tbody === null) return;
+      const rows = estimateAnnualCosts({ form, employees, bank });
+      const isEn = isEnglish();
+      const priceColLabel = t('Estimert årskostnad', 'Estimated annual cost');
+      const noteColLabel = t(
+        'Hva som er med og eventuelle forbehold',
+        'What is included and caveats',
+      );
+      const nodes: HTMLTableRowElement[] = [];
+
+      for (const row of rows) {
+        const tr = document.createElement('tr');
+        if (row.highlight) tr.classList.add('est-row-highlight');
+        if (!row.fullFit) tr.classList.add('est-row-gap');
+
+        const th = document.createElement('th');
+        th.scope = 'row';
+        const link = document.createElement('a');
+        link.className = 'est-prog-link';
+        link.href = row.href;
+        link.textContent = row.name;
+        th.append(link);
+
+        const tdPrice = document.createElement('td');
+        tdPrice.className = 'num est-price';
+        tdPrice.dataset.label = priceColLabel;
+        tdPrice.textContent = isEn ? row.priceLabelEn : row.priceLabelNb;
+
+        const tdNote = document.createElement('td');
+        tdNote.className = 'est-note';
+        tdNote.dataset.label = noteColLabel;
+        tdNote.textContent = isEn ? row.noteEn : row.noteNb;
+
+        tr.append(th, tdPrice, tdNote);
+        nodes.push(tr);
+      }
+      tbody.replaceChildren(...nodes);
+    }
+
+    for (const btn of formBtns) {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.estForm;
+        if (next === 'as' || next === 'enk' || next === 'holding') {
+          form = next;
+          syncPressed();
+          render();
+        }
+      });
+    }
+    for (const btn of empBtns) {
+      btn.addEventListener('click', () => {
+        const next = Number(btn.dataset.estEmp);
+        if (next === 0 || next === 1) {
+          employees = next;
+          syncPressed();
+          render();
+        }
+      });
+    }
+    for (const btn of bankBtns) {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.estBank;
+        if (next === 'fil' || next === 'direkte') {
+          bank = next;
+          syncPressed();
+          render();
+        }
+      });
+    }
+    if (isEnglish()) render();
+    document.addEventListener(LANG_EVENT, render);
+  }
+</script>
+
+<style>
+  .estimator {
+    margin-top: 2.5rem;
+    border-color: var(--border);
+  }
+  .estimator-head h2 {
+    margin: 0 0 0.35rem;
+    font-size: 1.3rem;
+  }
+  .estimator-head .card-hint {
+    margin: 0;
+    max-width: 62ch;
+  }
+  .estimator-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+    gap: 1rem 1.25rem;
+    margin-top: 1.25rem;
+    padding-top: 1.15rem;
+    border-top: 1px solid var(--border);
+  }
+  .est-group {
+    border: 0;
+    padding: 0;
+    margin: 0;
+  }
+  .est-group legend {
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 0.5rem;
+    padding: 0;
+  }
+  .est-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  .est-pill {
+    min-height: 2.75rem;
+    padding: 0.45rem 0.9rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.88rem;
+    font-weight: 550;
+    cursor: pointer;
+    transition:
+      background 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease;
+  }
+  .est-pill:hover {
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .est-pill[aria-pressed='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 650;
+  }
+  .estimator-table-wrap {
+    margin-top: 1.25rem;
+  }
+  .estimator-table :global(th[scope='row']) {
+    font-size: 0.94rem;
+    font-weight: 650;
+    color: var(--fg-strong);
+    text-transform: none;
+    letter-spacing: normal;
+    white-space: nowrap;
+  }
+  .estimator-table :global(tbody tr:last-child th),
+  .estimator-table :global(tbody tr:last-child td) {
+    border-bottom: 0;
+  }
+  .estimator-table :global(.est-prog-link) {
+    color: var(--fg-strong);
+    text-decoration: none;
+  }
+  .estimator-table :global(.est-prog-link:hover) {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .estimator-table :global(.est-price) {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    white-space: nowrap;
+    color: var(--fg-strong);
+  }
+  .estimator-table :global(.est-row-highlight) {
+    background: color-mix(in srgb, var(--accent-soft) 45%, transparent);
+  }
+  .estimator-table :global(.est-row-highlight .est-price) {
+    color: var(--accent);
+  }
+  .estimator-table :global(.est-row-gap .est-note) {
+    color: var(--muted);
+  }
+  .estimator-table :global(.est-note) {
+    font-size: 0.9rem;
+    line-height: 1.5;
+  }
+  .estimator-footnote {
+    margin: 0.95rem 0 0;
+    font-size: 0.84rem;
+    color: var(--muted);
+    line-height: 1.55;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  @media (width < 46rem) {
+    .estimator-table thead {
+      display: none;
+    }
+    .estimator-table,
+    .estimator-table tbody,
+    .estimator-table :global(tr),
+    .estimator-table :global(th),
+    .estimator-table :global(td),
+    table.estimator-table :global(td.num) {
+      display: block;
+      text-align: left;
+    }
+    .estimator-table :global(tr) {
+      padding: 0.85rem 0.5rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .estimator-table :global(tr:last-child) {
+      border-bottom: 0;
+    }
+    .estimator-table :global(th[scope='row']),
+    .estimator-table :global(td) {
+      padding: 0;
+      border: 0;
+    }
+    .estimator-table :global(td) {
+      margin-top: 0.45rem;
+    }
+    .estimator-table :global(td::before) {
+      content: attr(data-label);
+      display: block;
+      font-family: var(--font);
+      font-size: 0.75rem;
+      font-weight: 650;
+      color: var(--muted);
+    }
+  }
+</style>

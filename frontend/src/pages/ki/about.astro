@@ -4,6 +4,7 @@ import Mascot from '../../components/Mascot.astro';
 import UltraBadge from '../../components/UltraBadge.astro';
 import { KI_PLANS_FROM } from '../../data/kiplaner';
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import '../../styles/ki-about.css';
 
 /**
  * Offentlig oversiktsside for kunstig intelligens i Myntos (/ki/about/).
@@ -27,7 +28,7 @@ const heroPoints = [
 const guarantees = [
   {
     title: 'Alltid innenfor EØS',
-    body: '«Lite» og all bildelesing kjører i Norge. Større modeller og «Ultra» kjører utelukkende i EU.',
+    body: '«Lite» og bakgrunnslesing i Analyse kjører i Norge. Større modeller og «Ultra» kjører utelukkende i EU.',
     icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-8.5 9h17M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18',
   },
   {
@@ -55,13 +56,13 @@ const pipelineSteps = [
   },
   {
     step: '2',
-    title: 'Tekst og tall leses i Norge',
-    text: 'Myntos leser beløp og datoer selv. Bilder transkriberes alltid på norske servere.',
+    title: 'Tekst og tall leses lokalt først',
+    text: 'Myntos leser digitale PDF-er, beløp og datoer lokalt. Bilder renses for stedsdata (EXIF).',
   },
   {
     step: '3',
     title: 'Behandling på valgt nivå',
-    text: 'Bare nødvendig tekst sendes i Norge/EU. Ingen websøk, ingen trening og ingen disklagring.',
+    text: 'Kun nødvendig tekst eller bilde sendes til valgt modell i Norge/EU. Ingen websøk, trening eller disklagring.',
   },
   {
     step: '4',
@@ -75,7 +76,7 @@ const surfaces = [
     title: 'Bilagslesing',
     text: 'Last opp PDF eller bilde, så foreslås konto, beskrivelse og mva.',
     href: '/kontantstrom/',
-    linkLabel: 'Betaling og bilag',
+    linkLabel: 'Bokfør og bilag',
     icon: 'M5 4h14v16l-3-2-4 2-4-2-3 2V4Zm3 5h8M8 13h5',
   },
   {
@@ -122,7 +123,7 @@ const levels = [
     modelType: 'Åpen modell · Norge (Løynd)',
     requires: 'Inkludert for alle selskaper',
     description:
-      'Kjører på norske servere uten kostnad og uten grense. Svarer automatisk når ingenting annet er valgt, og tar all bilde-OCR og bakgrunnslesing i Analyse.',
+      'Kjører på norske servere uten kostnad og uten grense. Svarer automatisk når ingenting annet er valgt, og tar all bakgrunnslesing i Analyse.',
   },
   {
     name: 'Medium',
@@ -167,6 +168,7 @@ const schema = [
   width="wide"
   schema={schema}
 >
+  <div class="ki-about-page">
   <header class="page-banner ki-hero" id="oversikt">
     <div class="page-banner-copy">
       <p class="pill">Myntos KI</p>
@@ -235,8 +237,8 @@ const schema = [
       <p class="eyebrow">Dataflyt</p>
       <h2>Slik flyter et bilag eller spørsmål</h2>
       <p class="section-lead">
-        Modellen får bare teksten som trengs for oppgaven: aldri råbilder utenfor Norge, aldri hele
-        databasen og aldri tilgang til nettsøk.
+        Modellen får bare det som trengs for oppgaven innenfor Norge og EU: aldri hele databasen og
+        aldri tilgang til nettsøk.
       </p>
     </div>
 
@@ -294,7 +296,7 @@ const schema = [
       <h2>Velg riktig modell til oppgaven</h2>
       <p class="section-lead">
         Velg «KI-nivå» under hver KI-boks og i KI-chat. Full funksjonalitet i hele Myntos virker
-        uten plan, og bilder leses alltid i Norge uansett nivå.
+        uten plan, og hvert nivå leser både tekst og bilder direkte i Norge/EU.
       </p>
     </div>
 
@@ -325,14 +327,13 @@ const schema = [
       <div class="cta-banner-lead">
         <Mascot pose="levert" width={92} />
         <div class="cta-banner-copy">
-          <div class="bridge-eyebrow">
-            <UltraBadge />
-            <span class="bridge-price-note">Fra {KI_PLANS_FROM}/md eks. mva · uten bindingstid</span>
-          </div>
           <h3>Vil du ha sterkere modeller eller kjøre dine egne?</h3>
           <p class="card-hint">
-            KI-planene gir større ukekvote og sterkere modeller (aldri låste funksjoner). Du kan også
-            selvhoste egne åpne modeller til 0 kr.
+            KI-planene gir større ukekvote, sterkere modeller og direkte PSD2-bankkobling (aldri
+            låste regnskapsfunksjoner). Du kan også selvhoste egne åpne modeller til 0 kr.
+          </p>
+          <p class="bridge-price-note">
+            Fra {KI_PLANS_FROM}/md eks. mva · uten bindingstid
           </p>
         </div>
       </div>
@@ -409,16 +410,16 @@ const schema = [
         <summary>
           <span class="ki-detail-head">
             <span class="ki-detail-title">KI-chat: hva som følger med</span>
-            <span class="ki-detail-hint">Regnskapssammendrag og inntil 25 relevante bilag, aldri PDF eller bilder</span>
+            <span class="ki-detail-hint">Regnskapssammendrag, relevante bilag samt Innboks e-post og Søppelpost ved behov</span>
           </span>
         </summary>
         <div class="ki-detail-body">
           <ul class="ticks">
             <li>
               <strong>Sendes til modellen:</strong> resultat og balanse per år, månedstall siste 12
-              måneder, største parter og faste kostnader, ubetalte fakturaer, mottatte bilag,
-              kommende frister og inntil 25 relevante bokførte bilag (dato, nummer, beskrivelse,
-              konto, beløp og motpart). Selve filene sendes ikke.
+              måneder, største parter og faste kostnader, ubetalte fakturaer, mottatte e-poster og
+              Søppelpost i Innboks, kommende frister og relevante bokførte bilag ved behov (bilder
+              uten EXIF-stedsdata og skannede PDF-er leses direkte av valgt KI-nivå i Norge/EU).
             </li>
             <li>
               <strong>Behandlingssted:</strong> «Lite», «Medium» og «Smart» hos Løynd i Norge/EU;
@@ -547,9 +548,10 @@ const schema = [
             havner. En lokal modell holder dem hos deg.
           </p>
           <p>
-            Du velger selv rettighetene per nøkkel. Alt en nøkkel vil sende til Skatteetaten venter
-            alltid på deg under <a href="/godkjenning/">Godkjenning</a>, og ingen nøkkel kan flytte
-            penger eller endre kontonummer.
+            Du velger selv rettighetene per nøkkel. Sending til Skatteetaten, PSD2-bankdata og lesing
+            av mottatte e-poster i Innboks venter på deg under <a href="/godkjenning/">Godkjenning</a>
+            (for PSD2 og Innboks-e-post kan du godkjenne fremover), og ingen nøkkel kan flytte penger eller endre kontonummer.
+            <a href="/llms/">Les om LLM-dokumentasjon og KI-støtte</a>.
           </p>
         </div>
       </details>
@@ -568,9 +570,9 @@ const schema = [
         <div class="faq-answer">
           <p>
             Nei. Ingen innebygde KI-nivåer trener på dataene dine, og all behandling skjer i Norge og
-            EU/EØS (bilder alltid i Norge). På «Ultra» brukes Google Gemini på Vertex AI i
-            EU-multiregion med flyktig RAM-buffer uten disklagring og uten websøk. Full oversikt
-            står i <a href="/personvern/">personvernerklæringen</a>.
+            EU/EØS. På «Ultra» brukes Google Gemini på Vertex AI i EU-multiregion med flyktig
+            RAM-buffer uten disklagring og uten websøk. Full oversikt står i
+            <a href="/personvern/">personvernerklæringen</a>.
           </p>
         </div>
       </details>
@@ -610,9 +612,9 @@ const schema = [
         <summary>Hvordan faktureres en KI-plan, og er det bindingstid?</summary>
         <div class="faq-answer">
           <p>
-            Månedlig faktura fra Lindeman Technologies AS som EHF eller PDF, helt uten bindingstid.
-            Bytt plan eller avslutt når du vil på <a href="/planer/">KI-planer</a>. Er ukekvoten
-            brukt opp, svarer «Lite» resten av uken.
+            Månedlig eller årlig faktura fra Lindeman Technologies AS som EHF eller PDF, helt uten
+            bindingstid (1 måned gratis ved årsbetaling). Bytt plan eller avslutt når du vil på
+            <a href="/planer/">KI-planer</a>. Er ukekvoten brukt opp, svarer «Lite» resten av uken.
           </p>
         </div>
       </details>
@@ -659,610 +661,8 @@ const schema = [
       slå KI av eller på for selskapet ditt.
     </p>
   </section>
+  </div>
 </BaseLayout>
-
-<style>
-  /* --- Hero --------------------------------------------------------------- */
-  .ki-hero {
-    padding: 1.5rem 0 0.5rem;
-    margin-bottom: 1.5rem;
-    scroll-margin-top: 5.5rem;
-  }
-
-  .ki-hero h1 {
-    margin-top: 0;
-  }
-
-  .ki-hero .lead {
-    max-width: 50ch;
-    margin-bottom: 0;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.65rem;
-    margin: 1.35rem 0 0;
-  }
-
-  .trust-strip {
-    list-style: none;
-    padding: 0;
-    margin: 1.15rem 0 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem 1.25rem;
-    color: var(--muted);
-    font-size: 0.87rem;
-    font-weight: 560;
-  }
-
-  .trust-strip li {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-  }
-
-  .trust-strip li::before {
-    content: '';
-    width: 0.36rem;
-    height: 0.36rem;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-    opacity: 0.75;
-  }
-
-  /* --- Klebrig navigasjon ------------------------------------------------- */
-  .jump-bar {
-    position: sticky;
-    top: 3.55rem;
-    z-index: 20;
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    overflow-x: auto;
-    scrollbar-width: none;
-    margin: 0 0 2.25rem;
-    padding: 0.45rem 0.6rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: color-mix(in srgb, var(--surface) 92%, transparent);
-    backdrop-filter: blur(12px);
-    box-shadow: var(--shadow);
-  }
-
-  .jump-bar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .jump-bar a {
-    flex: none;
-    display: inline-block;
-    padding: 0.36rem 0.76rem;
-    border: 1px solid transparent;
-    border-radius: var(--radius-pill);
-    color: var(--muted);
-    font-size: 0.85rem;
-    font-weight: 560;
-    text-decoration: none;
-    white-space: nowrap;
-    transition:
-      border-color 120ms ease,
-      color 120ms ease,
-      background-color 120ms ease;
-  }
-
-  .jump-bar a:hover,
-  .jump-bar a:focus-visible,
-  .jump-bar a[aria-current='location'] {
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .ki-section,
-  .card[id],
-  .ki-faq-section {
-    scroll-margin-top: 8.25rem;
-  }
-
-  .ki-section {
-    margin-bottom: 2.5rem;
-  }
-
-  .section-head {
-    max-width: 46rem;
-    margin-bottom: 1.25rem;
-  }
-
-  .section-head-tight {
-    margin-bottom: 1rem;
-  }
-
-  .section-head h2 {
-    margin-top: 0.2rem;
-    margin-bottom: 0.4rem;
-  }
-
-  .section-lead {
-    margin: 0;
-    color: var(--muted);
-    font-size: 0.96rem;
-  }
-
-  /* --- Felles rolig ikonbrikke (samme uttrykk som forsiden) --------------- */
-  .tile-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.2rem;
-    height: 2.2rem;
-    border-radius: var(--radius-small);
-    background: var(--accent-soft);
-    color: var(--accent);
-    flex: none;
-  }
-
-  .tile-icon svg {
-    width: 1.15rem;
-    height: 1.15rem;
-  }
-
-  /* --- Fire løfter -------------------------------------------------------- */
-  .pillars-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 1rem;
-  }
-
-  .pillars-grid > .card {
-    margin-top: 0;
-  }
-
-  .pillar-card {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    padding: 1.25rem;
-  }
-
-  .pillar-card h3 {
-    margin: 0.2rem 0 0;
-    font-size: 1rem;
-  }
-
-  .pillar-card p {
-    margin: 0;
-    font-size: 0.89rem;
-    line-height: 1.5;
-    color: var(--muted);
-  }
-
-  /* --- Dataflyt ----------------------------------------------------------- */
-  .pipeline-card {
-    margin-bottom: 2.5rem;
-  }
-
-  .pipeline-steps {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.9rem;
-  }
-
-  .pipeline-step {
-    padding: 1rem 1.05rem;
-    border-radius: var(--radius-small);
-    border: 1px solid var(--border);
-    background: var(--bg);
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-
-  .pipeline-num {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.7rem;
-    height: 1.7rem;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-size: 0.82rem;
-    font-weight: 740;
-    margin-bottom: 0.1rem;
-  }
-
-  .pipeline-step h3 {
-    margin: 0;
-    font-size: 0.95rem;
-  }
-
-  .pipeline-step p {
-    margin: 0;
-    font-size: 0.86rem;
-    line-height: 1.48;
-    color: var(--muted);
-  }
-
-  /* --- Bruksområder ------------------------------------------------------- */
-  .surfaces-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 1rem;
-  }
-
-  .surfaces-grid > .card {
-    margin-top: 0;
-  }
-
-  .surface-card {
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-    padding: 1.25rem;
-    text-decoration: none;
-    color: inherit;
-    transition:
-      border-color 140ms ease,
-      transform 140ms ease,
-      box-shadow 140ms ease;
-  }
-
-  .surface-card:hover {
-    border-color: var(--accent-line);
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-lifted);
-  }
-
-  .surface-card h3 {
-    margin: 0.2rem 0 0;
-    font-size: 1rem;
-    color: var(--fg-strong);
-  }
-
-  .surface-card p {
-    margin: 0;
-    font-size: 0.89rem;
-    line-height: 1.5;
-    color: var(--muted);
-    flex: 1;
-  }
-
-  .surface-link {
-    margin-top: 0.35rem;
-    font-size: 0.86rem;
-    font-weight: 640;
-    color: var(--accent);
-  }
-
-  /* --- Fire KI-nivåer (rolige kort; kun Ultra har blått merke) ------------ */
-  .levels-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 1rem;
-    margin-bottom: 1.35rem;
-  }
-
-  .levels-grid > .card {
-    margin-top: 0;
-  }
-
-  .level-card {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-    padding: 1.25rem;
-    overflow: hidden;
-  }
-
-  .level-card[data-ultra='true'] {
-    border-color: var(--ultra-line);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ultra) 18%, transparent), var(--shadow);
-    background: linear-gradient(
-      175deg,
-      color-mix(in srgb, var(--ultra-soft) 55%, var(--surface)) 0%,
-      var(--surface) 45%
-    );
-  }
-
-  .level-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-
-  .level-head h3 {
-    margin: 0;
-    font-size: 1.12rem;
-    font-weight: 740;
-  }
-
-  .level-pill {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.16rem 0.58rem;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--muted);
-    font-size: 0.74rem;
-    font-weight: 660;
-    white-space: nowrap;
-  }
-
-  .level-meta {
-    margin: 0;
-    font-size: 0.8rem;
-    font-weight: 620;
-    color: var(--accent);
-  }
-
-  .level-card[data-ultra='true'] .level-meta {
-    color: var(--ultra-ink);
-  }
-
-  .level-desc {
-    margin: 0;
-    font-size: 0.88rem;
-    line-height: 1.5;
-    color: var(--muted);
-    flex: 1;
-  }
-
-  .level-req {
-    margin: 0.35rem 0 0;
-    padding-top: 0.55rem;
-    border-top: 1px solid var(--border);
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: var(--fg);
-  }
-
-  /* --- Brokort til /planer/ ----------------------------------------------- */
-  .plans-bridge {
-    border-color: var(--accent-line);
-    background: linear-gradient(155deg, var(--accent-soft), var(--surface) 60%);
-    scroll-margin-top: 8.25rem;
-  }
-
-  .bridge-eyebrow {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.6rem;
-    margin-bottom: 0.4rem;
-  }
-
-  .bridge-price-note {
-    font-size: 0.84rem;
-    font-weight: 620;
-    color: var(--muted);
-  }
-
-  .plans-bridge h3 {
-    font-size: 1.18rem;
-    margin: 0 0 0.25rem;
-  }
-
-  .bridge-actions {
-    flex: 0 1 auto;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem;
-    align-items: center;
-  }
-
-  /* --- Sammenligningstabell ----------------------------------------------- */
-  .ki-compare-wrap {
-    margin-top: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--bg);
-  }
-
-  .ki-compare {
-    min-width: 40rem;
-  }
-
-  .table-tag {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.16rem 0.58rem;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--fg);
-    font-size: 0.76rem;
-    font-weight: 680;
-    white-space: nowrap;
-  }
-
-  .table-tag-accent {
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  /* --- Teknisk oversikt (trekkspill) -------------------------------------- */
-  .ki-details-list {
-    display: grid;
-    gap: 0.65rem;
-  }
-
-  .ki-details-list details {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--bg);
-    scroll-margin-top: 8.25rem;
-    transition: border-color 140ms ease;
-  }
-
-  .ki-details-list details:hover,
-  .ki-details-list details[open] {
-    border-color: var(--border-strong);
-  }
-
-  .ki-details-list summary {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.9rem 1.1rem;
-    cursor: pointer;
-    list-style: none;
-  }
-
-  .ki-details-list summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .ki-details-list summary::after {
-    content: '+';
-    flex: none;
-    margin-left: auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.5rem;
-    height: 1.5rem;
-    border-radius: var(--radius-pill);
-    background: var(--surface-2);
-    color: var(--muted);
-    font-size: 1rem;
-    line-height: 1;
-  }
-
-  .ki-details-list details[open] summary::after {
-    content: '−';
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .ki-detail-head {
-    display: flex;
-    flex-direction: column;
-    gap: 0.18rem;
-    min-width: 0;
-  }
-
-  .ki-detail-title {
-    font-weight: 660;
-    color: var(--fg-strong);
-    font-size: 0.95rem;
-  }
-
-  .ki-detail-hint {
-    font-size: 0.84rem;
-    color: var(--muted);
-  }
-
-  .ki-detail-body {
-    padding: 0 1.1rem 1.1rem;
-    border-top: 1px solid var(--border);
-  }
-
-  .ki-detail-body > p,
-  .ki-detail-body > .ticks {
-    max-width: 65ch;
-  }
-
-  .ki-detail-body > p:first-child,
-  .ki-detail-body > .ticks:first-child {
-    margin-top: 0.9rem;
-  }
-
-  .ticks {
-    list-style: none;
-    padding: 0;
-    margin: 0.85rem 0 0;
-    display: grid;
-    gap: 0.55rem;
-    font-size: 0.93rem;
-    line-height: 1.52;
-  }
-
-  .ticks li {
-    padding-left: 1.45rem;
-    position: relative;
-  }
-
-  .ticks li::before {
-    content: '✓';
-    position: absolute;
-    left: 0;
-    color: var(--accent);
-    font-weight: 700;
-  }
-
-  /* --- FAQ & bunnkort ----------------------------------------------------- */
-  .ki-faq-section {
-    margin-top: 2.5rem;
-  }
-
-  .control-card {
-    margin-top: 2rem;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem 2rem;
-    border-color: var(--accent-line);
-    background: linear-gradient(155deg, var(--accent-soft), var(--surface) 60%);
-  }
-
-  .control-card h2 {
-    margin-top: 0;
-    margin-bottom: 0.25rem;
-    font-size: 1.15rem;
-  }
-
-  .control-card p {
-    margin: 0;
-    color: var(--muted);
-  }
-
-  .control-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem;
-  }
-
-  .signed-out {
-    margin-top: 2rem;
-    text-align: center;
-  }
-
-  .signed-out p {
-    margin: 0;
-  }
-
-  /* --- Responsivt rutenett ------------------------------------------------ */
-  @media (max-width: 64rem) {
-    .pillars-grid,
-    .pipeline-steps,
-    .levels-grid,
-    .surfaces-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-
-  @media (max-width: 36rem) {
-    .pillars-grid,
-    .pipeline-steps,
-    .levels-grid,
-    .surfaces-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-</style>
 
 <script>
   import { returnedReference } from '../../lib/kiplan';

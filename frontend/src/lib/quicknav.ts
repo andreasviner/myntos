@@ -566,9 +566,9 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
 
 export const PRIMARY_NAV_QUICK_ITEMS: readonly NavModuleItem[] = [
   { href: '/', label: 'Oversikt', enLabel: 'Overview', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'forside dashboard start', enKeywords: 'home overview dashboard start' },
-  { href: '/kontantstrom/', label: 'Betaling', enLabel: 'Payments', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'kontantstrøm føre kvittering inn ut', enKeywords: 'cashflow payments record receipt income expense' },
+  { href: '/kontantstrom/', label: 'Bokfør', enLabel: 'Post', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'bokføre betaling kontantstrøm føre kvittering inn ut', enKeywords: 'post book cashflow payments record receipt income expense' },
   { href: '/faktura/', label: 'Faktura', enLabel: 'Invoices', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'salgsdokument ehf peppol kreditnota tap på krav', enKeywords: 'invoice sales ehf peppol credit note bad debt' },
-  { href: '/innkommende/', label: 'Mottatt', enLabel: 'Inbox', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'innboks leverandør ehf bilag', enKeywords: 'inbox incoming supplier ehf bills' },
+  { href: '/innkommende/', label: 'Innboks', enLabel: 'Inbox', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'innboks mottatt leverandør ehf bilag', enKeywords: 'inbox incoming received supplier ehf bills' },
   { href: '/analyse/', label: 'Analyse', enLabel: 'Analytics', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'ki-revisor grafer tall', enKeywords: 'analytics charts audit insights ai', kiOnly: true },
   { href: '/ki/', label: 'KI', enLabel: 'AI', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'chat assistent spør regnskapet', enKeywords: 'ai chat assistant ask books', kiOnly: true },
   { href: '/godkjenning/', label: 'Godkjenning', enLabel: 'Approvals', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'ki-agent api nøkkel forespørsel ventende godkjenn', enKeywords: 'approvals ai agent api key pending' },

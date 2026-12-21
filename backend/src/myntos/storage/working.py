@@ -49,10 +49,12 @@ if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
 from typing import BinaryIO, Protocol
 from xml.etree import ElementTree as ET
+from xml.parsers import expat
 
 import httpx
 
 from myntos.core.clock import utc_now
+from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_clark
 from myntos.storage.base import ObjectNotFoundError, StorageError
 from myntos.storage.crypto import (
     STREAM_MAGIC,
@@ -355,10 +357,9 @@ class R2WorkingStore:
         response = self._check(
             await self._send("POST", key, query={"uploads": ""}), "start av opplasting", 200
         )
-        # R2's own answer, not an upload: S314 is about XML from outside.
         try:
-            upload_id = ET.fromstring(response.content).findtext(f"{_S3}UploadId")  # noqa: S314
-        except (ET.ParseError, ValueError) as error:
+            upload_id = parse_xml_clark(response.content).findtext(f"{_S3}UploadId")
+        except (DeclarationRefusedError, expat.ExpatError, ET.ParseError, ValueError) as error:
             raise StorageError("R2 svarte med ugyldig XML ved start av opplasting") from error
         if not upload_id:
             raise StorageError("R2 svarte uten UploadId")
@@ -494,8 +495,8 @@ class R2WorkingStore:
                 query["continuation-token"] = token
             listed = self._check(await self._send("GET", None, query=query), "listing", 200)
             try:
-                page = ET.fromstring(listed.content)  # noqa: S314 - R2's own answer, as above
-            except (ET.ParseError, ValueError) as error:
+                page = parse_xml_clark(listed.content)
+            except (DeclarationRefusedError, expat.ExpatError, ET.ParseError, ValueError) as error:
                 raise StorageError("R2 svarte med ugyldig XML ved listing") from error
             for item in page.iter(f"{_S3}Contents"):
                 key = item.findtext(f"{_S3}Key") or ""

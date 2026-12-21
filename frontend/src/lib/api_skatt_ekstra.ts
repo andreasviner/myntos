@@ -385,12 +385,6 @@ export interface AssetScopeSummary {
   buckets: ScopeSaldoBucket[];
 }
 
-export function getAssetScopeTag(companyId: number, assetId: number): Promise<AssetScopeTag> {
-  return request<AssetScopeTag>(
-    `/api/v1/companies/${companyId}/utvidet/anlegg-gruppering/${assetId}`,
-  );
-}
-
 export function putAssetScopeTag(
   companyId: number,
   assetId: number,
@@ -692,13 +686,6 @@ export interface BulkCsvImportResponse {
   rows: CsvRowOutcome[];
 }
 
-export interface InvoiceStartNumberResponse {
-  company_id: number;
-  previous_next_number: number;
-  next_number: number;
-  highest_issued_number: number | null;
-}
-
 export interface BilagZipItem {
   path: string;
   filename: string;
@@ -750,17 +737,6 @@ export function importPartiesCsv(
   return request<BulkCsvImportResponse>(
     `/api/v1/companies/${companyId}/utvidet/migrering/parter-csv?${qs.toString()}`,
     { method: 'POST', body: form },
-  );
-}
-
-export function setInvoiceStartNumber(
-  companyId: number,
-  startNumber: number,
-): Promise<InvoiceStartNumberResponse> {
-  return json<InvoiceStartNumberResponse>(
-    `/api/v1/companies/${companyId}/utvidet/migrering/faktura-startnummer`,
-    'POST',
-    { start_number: startNumber },
   );
 }
 

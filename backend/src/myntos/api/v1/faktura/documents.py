@@ -25,6 +25,7 @@ from myntos.domain.faktura.errors import EhfNotAvailableError
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.peppol import service as peppol_service
 
 from .helpers import (
@@ -538,6 +539,7 @@ async def download_ehf(document_id: int, context: CurrentCompany, db: DbSession)
     request is one that can quietly differ from what was sent.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_non_test_company(context.company, feature="EHF-nedlasting")
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id, include_ehf=True
     )
@@ -589,6 +591,7 @@ async def download_pdf(
             document,
             logo=logo,
             attachment_names=[item.filename for item in extras],
+            is_test=bool(getattr(context.company, "is_test", False)),
         ),
         media_type="application/pdf",
         filename=faktura_pdf.filename_for(document),

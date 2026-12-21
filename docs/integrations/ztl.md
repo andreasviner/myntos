@@ -12,12 +12,12 @@ international split), cross-border FX (SPOT and FWD) with progress PDFs and
 outbound `bank.*` webhooks, and zero-PII `/drift/` operational metrics.
 
 Code:
-- `backend/src/myntos/integrations/ztl.py`: async HTTP client, OAuth2 client
+- `backend/src/myntos/integrations/ztl/`: async HTTP client, OAuth2 client
   credentials token cache with 401 retry, truthful PSU headers, HMAC-SHA256
   webhook verification, webhook subscription management API, supported banks,
   supported company types, cross-border requirements, entry details, progress
   PDFs, subscription deactivation, and layered error translation.
-- `backend/src/myntos/integrations/ztl_service.py`: company onboarding, consent
+- `backend/src/myntos/integrations/ztl_service/`: company onboarding, consent
   and per-consent `auto_sync_enabled` control, AIS balance & transaction sync
   (single & all linked accounts), 1-click registration of discovered accounts
   into `CompanyBankAccount`, payment/payroll/FX/workflow initiation
@@ -26,13 +26,14 @@ Code:
   agio/disagio `8060`/`8160`), progress PDF archiving to `/dokumentarkiv/`,
   company-closure subscription cancellation, and idempotent inbound webhook
   processing.
-- `backend/src/myntos/integrations/ztl_sync.py`: hourly background sweep loop
-  (polling non-final onboardings/payments, consent expiry states with outbound
-  `bank.samtykke_utloper` notifications, and unattended AIS syncs scheduled at
-  `00:15` and `12:15` Oslo time by default, staying safely within PSD2 RTS
-  Art. 36(5) max 4/day) plus operator CLI
+- `backend/src/myntos/integrations/ztl_sync.py` & `ztl_sync_cli.py`: hourly
+  background sweep loop (polling non-final onboardings/payments, consent expiry
+  states with outbound `bank.samtykke_utloper` notifications, and unattended
+  AIS syncs scheduled at `00:15` and `12:15` Oslo time by default, staying
+  safely within PSD2 RTS Art. 36(5) max 4/day and deduplicating superseded
+  active consents per physical bank account) plus operator CLI
   (`python -m myntos.integrations.ztl_sync check|on|off|status|test|deliveries|retry|rotate-secret|sweep`).
-- `backend/src/myntos/api/v1/open_banking_ztl.py` & `bank_payments.py`: REST
+- `backend/src/myntos/api/v1/open_banking_ztl/` & `bank_payments.py`: REST
   endpoints and `POST /api/v1/webhooks/ztl`.
 - `backend/src/myntos/domain/bank/payment_models.py` & migrations
   `20261211_s7a8b9c0d107_open_banking_ztl_v2.py`,
@@ -279,10 +280,21 @@ subscriptions (highest-priority loaded plugin wins, matching `ext.brand()`):
   renewal warnings and suppresses stale reminders on expired or expiring-soon
   consents once a newer active consent covers the same bank/branch/usage scope
   and all previously discovered accounts (while still warning if a different
-  bank or uncovered account lost consent). Booked transactions sync into `BankStatementFile`, `BankStatement`,
-  and `BankStatementLine` through `camt.dedup_keys` (so PSD2 and manual
-  `camt.053` imports never duplicate each other) with Norges Bank FX conversion
-  for non-NOK accounts, plus on-demand extended entry details («Bankdetaljer»).
+  bank or uncovered account lost consent). Booked transactions sync into
+  `BankStatementFile`, `BankStatement`, and `BankStatementLine` through
+  `camt.dedup_keys` and `domain/bank/service/dedup.plan_bank_lines` (preventing
+  duplicates across PSD2/`camt.053`/CSV in any order, rotating/changing bank
+  `transactionId` / `enc!!` tokens, `None` → ID transitions, `fp:` metadata
+  enrichment or `/entries/extended` → `/entries` fallbacks, ±2-day strong
+  KID/`EndToEndId` settlement shifts, and intra-response duplicate
+  `EndToEndId` rows, while automatically self-healing pre-existing excess
+  unmatched duplicate lines on re-sync without ever altering reconciled lines
+  or archived files) with Norges Bank FX conversion for non-NOK accounts, plus
+  on-demand extended entry details («Bankdetaljer»). Both
+  `sync_all_company_accounts` and unattended `_sweep_ais_accounts` select only
+  the newest/strongest active connected account per physical
+  `CompanyBankAccount` when overlapping consents exist, avoiding double PSD2
+  quota usage and consent-scoped ID churn.
   `BankStatementLine.bank_reference` is stored as `TEXT` (migration
   `o5e6f7a8b935`) because SpareBank 1 / ZTL encrypted `enc!!` transaction IDs
   exceed 128 characters and fail live `/entries/{transactionId}/details` calls

@@ -9,7 +9,13 @@
  * previews saved through `PATCH /api/v1/companies/{companyId}/faktura/logo`.
  */
 
-import { ApiError, updateFakturaLogoLayout, type LogoLayout, type PdfStyle } from './api';
+import {
+  ApiError,
+  updateFakturaLogoLayout,
+  type EmailLogoLayout,
+  type LogoLayout,
+  type PdfStyle,
+} from './api';
 import { setStatus, show } from './dom';
 import { t } from './i18n';
 import { openLogoLayoutExampleDialog } from './pdfstyle';
@@ -20,6 +26,14 @@ export const LOGO_LAYOUT_VALUES: readonly LogoLayout[] = [
   'side_by_side',
   'stacked',
   'compact_name',
+  'none',
+];
+
+export const EMAIL_LOGO_LAYOUT_VALUES: readonly EmailLogoLayout[] = [
+  'side_by_side',
+  'stacked',
+  'compact_name',
+  'top_right',
   'none',
 ];
 
@@ -36,6 +50,11 @@ export function normalizeLogoLayout(value: string | null | undefined): LogoLayou
   return DEFAULT_LOGO_LAYOUT;
 }
 
+export function normalizeEmailLogoLayout(value: string | null | undefined): EmailLogoLayout {
+  if (value === 'top_right') return 'top_right';
+  return normalizeLogoLayout(value);
+}
+
 export function logoLayoutLabel(layout: LogoLayout): string {
   if (layout === 'stacked') return t('Over navn', 'Above name');
   if (layout === 'compact_name') return t('Kun logo øverst', 'Logo only at top');
@@ -43,12 +62,17 @@ export function logoLayoutLabel(layout: LogoLayout): string {
   return t('Ved siden av navn', 'Beside name');
 }
 
+export function emailLogoLayoutLabel(layout: EmailLogoLayout): string {
+  if (layout === 'top_right') return t('Logo øverst til høyre', 'Logo top right');
+  return logoLayoutLabel(layout);
+}
+
 export interface LogoLayoutSyncState {
   companyId: number;
   companyName: string;
   orgnrText: string;
   dataUrl: string | null;
-  layout: LogoLayout | string | null | undefined;
+  layout: EmailLogoLayout | string | null | undefined;
   writable: boolean;
 }
 
@@ -56,15 +80,31 @@ export interface LogoLayoutPickerHandle {
   sync: (state: LogoLayoutSyncState) => void;
 }
 
-export interface MountLogoLayoutPickerOptions {
-  /** Return the active invoice PDF style when opening the dedicated logo-layout sample dialog. */
+export interface MountLogoLayoutPickerOptions<T extends EmailLogoLayout = LogoLayout> {
+  /** Return the active invoice PDF/email style when opening the dedicated logo-layout sample dialog. */
   getPreviewStyle?: () => PdfStyle;
+  /** Optional normalizer override (defaults to PDF `normalizeLogoLayout`). */
+  normalize?: (value: string | null | undefined) => T;
+  /** Optional display label override (defaults to `logoLayoutLabel`). */
+  labelOf?: (layout: T) => string;
+  /** Optional persistence override (defaults to `updateFakturaLogoLayout` for PDFs). */
+  saveLayout?: (companyId: number, layout: T) => Promise<T>;
+  /** Optional success status copy override after saving. */
+  savedMessage?: () => string;
+  /** Optional custom preview modal opener (defaults to the sample invoice PDF dialog). */
+  onPreview?: (args: {
+    companyId: number;
+    style: PdfStyle;
+    currentLayout: T;
+    writable: boolean;
+    onChooseLayout?: (layout: T) => void;
+  }) => void;
 }
 
-export function mountLogoLayoutPicker(
+export function mountLogoLayoutPicker<T extends EmailLogoLayout = LogoLayout>(
   root: HTMLElement,
-  onSaved: (layout: LogoLayout) => void,
-  options?: MountLogoLayoutPickerOptions,
+  onSaved: (layout: T) => void,
+  options?: MountLogoLayoutPickerOptions<T>,
 ): LogoLayoutPickerHandle {
   const radios = [...root.querySelectorAll<HTMLInputElement>('input[type="radio"][data-logo-layout]')];
   const logoSlots = [...root.querySelectorAll<HTMLElement>('[data-logo-preview-slot]')];
@@ -74,17 +114,22 @@ export function mountLogoLayoutPicker(
   const statusEl = root.querySelector<HTMLElement>('[data-logo-layout-status]');
   const previewBtn = root.querySelector<HTMLButtonElement>('[data-logo-layout-preview]');
 
+  const normalizeValue = (value: string | null | undefined): T =>
+    options?.normalize ? options.normalize(value) : (normalizeLogoLayout(value) as T);
+  const labelFor = (layout: T): string =>
+    options?.labelOf ? options.labelOf(layout) : emailLogoLayoutLabel(layout);
+
   let currentCompanyId: number | null = null;
-  let currentLayout: LogoLayout = DEFAULT_LOGO_LAYOUT;
+  let currentLayout: T = normalizeValue(DEFAULT_LOGO_LAYOUT);
   let currentWritable = false;
   let saving = false;
 
-  function applyChecked(layout: LogoLayout): void {
+  function applyChecked(layout: T): void {
     for (const radio of radios) {
       radio.checked = radio.value === layout;
     }
     if (currentLabelEl !== null) {
-      currentLabelEl.textContent = logoLayoutLabel(layout);
+      currentLabelEl.textContent = labelFor(layout);
     }
   }
 
@@ -95,7 +140,7 @@ export function mountLogoLayoutPicker(
     }
   }
 
-  function saveLayout(nextLayout: LogoLayout): void {
+  function saveLayout(nextLayout: T): void {
     if (!currentWritable || saving || currentCompanyId === null) return;
     if (nextLayout === currentLayout) return;
 
@@ -106,16 +151,24 @@ export function mountLogoLayoutPicker(
     applyDisabled();
     if (statusEl !== null) setStatus(statusEl, '');
 
-    void updateFakturaLogoLayout(companyId, nextLayout)
-      .then((res) => {
+    const persist: Promise<T> = options?.saveLayout
+      ? options.saveLayout(companyId, nextLayout)
+      : updateFakturaLogoLayout(companyId, normalizeLogoLayout(nextLayout)).then((res) =>
+          normalizeValue(res.logo_layout ?? nextLayout),
+        );
+
+    void persist
+      .then((savedLayout) => {
         if (currentCompanyId !== companyId) return;
-        currentLayout = normalizeLogoLayout(res.logo_layout ?? nextLayout);
+        currentLayout = normalizeValue(savedLayout);
         applyChecked(currentLayout);
         onSaved(currentLayout);
         if (statusEl !== null) {
           setStatus(
             statusEl,
-            t('Utforming på PDF er lagret.', 'PDF header layout saved.'),
+            options?.savedMessage
+              ? options.savedMessage()
+              : t('Utforming på PDF er lagret.', 'PDF header layout saved.'),
             'ok',
           );
         }
@@ -142,14 +195,26 @@ export function mountLogoLayoutPicker(
   if (previewBtn !== null) {
     previewBtn.addEventListener('click', () => {
       if (currentCompanyId === null) return;
+      const previewStyle = options?.getPreviewStyle?.() ?? 'standard';
+      if (options?.onPreview !== undefined) {
+        options.onPreview({
+          companyId: currentCompanyId,
+          style: previewStyle,
+          currentLayout,
+          writable: currentWritable,
+          onChooseLayout: currentWritable ? (chosen) => saveLayout(chosen) : undefined,
+        });
+        return;
+      }
+      const pdfLayout = normalizeLogoLayout(currentLayout);
       openLogoLayoutExampleDialog({
         companyId: currentCompanyId,
-        style: options?.getPreviewStyle?.() ?? 'standard',
-        initialLayout: currentLayout,
-        activeLayout: currentLayout,
+        style: previewStyle,
+        initialLayout: pdfLayout,
+        activeLayout: pdfLayout,
         layoutValues: LOGO_LAYOUT_VALUES,
         layoutLabel: logoLayoutLabel,
-        onChooseLayout: currentWritable ? (chosen) => saveLayout(chosen) : undefined,
+        onChooseLayout: currentWritable ? (chosen) => saveLayout(chosen as T) : undefined,
       });
     });
   }
@@ -157,7 +222,7 @@ export function mountLogoLayoutPicker(
   function sync(state: LogoLayoutSyncState): void {
     const companyChanged = currentCompanyId !== state.companyId;
     currentCompanyId = state.companyId;
-    currentLayout = normalizeLogoLayout(state.layout);
+    currentLayout = normalizeValue(state.layout);
     currentWritable = state.writable;
 
     if (companyChanged) {
@@ -196,7 +261,7 @@ export function mountLogoLayoutPicker(
   for (const radio of radios) {
     radio.addEventListener('change', () => {
       if (!radio.checked) return;
-      saveLayout(normalizeLogoLayout(radio.value));
+      saveLayout(normalizeValue(radio.value));
     });
   }
 

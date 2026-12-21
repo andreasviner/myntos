@@ -167,6 +167,7 @@ export interface SendDocumentEmailPayload {
   document_kind: 'faktura' | 'tilbud' | 'purring';
   document_ref_id: number;
   recipient_email: string;
+  bcc_email?: string | null;
   subject?: string | null;
   message?: string | null;
   include_share_link?: boolean;
@@ -463,15 +464,6 @@ export function fetchQuotePakkseddelPdf(
   );
 }
 
-export function listInvoiceExtraAttachments(
-  companyId: number,
-  documentId: number,
-): Promise<InvoiceExtraAttachment[]> {
-  return request<InvoiceExtraAttachment[]>(
-    `/api/v1/companies/${companyId}/utsendelse/faktura/${documentId}/vedlegg`,
-  );
-}
-
 export function uploadInvoiceExtraAttachment(
   companyId: number,
   documentId: number,
@@ -517,18 +509,6 @@ export function createCustomerGroup(
   return json<CustomerGroup>(
     `/api/v1/companies/${companyId}/utsendelse/kundegrupper`,
     'POST',
-    payload,
-  );
-}
-
-export function updateCustomerGroup(
-  companyId: number,
-  groupId: number,
-  payload: { name?: string; description?: string | null; default_payment_terms_days?: number },
-): Promise<CustomerGroup> {
-  return json<CustomerGroup>(
-    `/api/v1/companies/${companyId}/utsendelse/kundegrupper/${groupId}`,
-    'PATCH',
     payload,
   );
 }

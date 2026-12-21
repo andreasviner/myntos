@@ -126,7 +126,7 @@ const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
 
       <div class="feedback-dialog-actions">
         <button type="submit" class="btn btn-primary" data-fb-send>Send tilbakemelding</button>
-        <a class="feedback-dialog-more" href={feedbackPageUrl} target="_blank" rel="noopener">
+        <a class="feedback-dialog-more" href={feedbackPageUrl} target="_blank" rel="noopener noreferrer">
           Åpne tilbakemeldingssiden ↗
         </a>
       </div>
@@ -143,7 +143,7 @@ const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
         også følge status eller slette tilbakemeldingen når som helst.
       </p>
       <p class="fb-link-line">
-        <a data-fb-link data-no-translate href={feedbackPageUrl} target="_blank" rel="noopener"></a>
+        <a data-fb-link data-no-translate href={feedbackPageUrl} target="_blank" rel="noopener noreferrer"></a>
       </p>
       <div class="feedback-dialog-actions">
         <button type="button" class="btn btn-ghost btn-sm" data-fb-copy>Kopier lenken</button>

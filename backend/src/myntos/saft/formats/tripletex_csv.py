@@ -45,9 +45,9 @@ from myntos.saft.formats.common import (
     infer_vat_code_from_rate,
     normalize_account_id,
     normalize_header,
-    normalize_vat_code,
     parse_amount,
     parse_date,
+    resolve_tabular_vat_code,
     vat_rate_for_code,
 )
 from myntos.saft.reader import (
@@ -121,6 +121,20 @@ def _parse_dict_rows(raw: bytes) -> tuple[set[str], list[dict[str, str]]]:
     return headers, rows
 
 
+_TRIPLETEX_SUBLEDGER_PREFIXES = (
+    "kundespesifikasjon",
+    "leverandørspesifikasjon",
+    "leverandorspesifikasjon",
+    "ansattspesifikasjon",
+)
+
+
+def is_tripletex_subledger_filename(name: str) -> bool:
+    """Whether ``name`` is a Tripletex subledger report that duplicates primary GL rows."""
+    base = name.rsplit("/", 1)[-1].lower()
+    return base.startswith(_TRIPLETEX_SUBLEDGER_PREFIXES)
+
+
 def is_tripletex_ledger_csv(raw: bytes) -> bool:
     """Whether ``raw`` is a Tripletex ``Kontospesifikasjon`` or ``Bilagsoversikt`` CSV."""
     sample = raw[:8192]
@@ -149,11 +163,13 @@ def is_tripletex_dump_zip(archive: zipfile.ZipFile) -> bool:
     has_named = any(n.startswith(("kontospesifikasjon", "bilagsoversikt")) for n in lower_names)
     if has_named:
         return True
-    # Fall back to sniffing the first CSV member in case the user renamed files.
+    # Fall back to sniffing non-subledger CSV members in case the user renamed files.
     for info in archive.infolist():
         if info.is_dir() or not info.filename.lower().endswith(".csv"):
             continue
-        if info.flag_bits & 0x1:
+        if "__MACOSX/" in info.filename or info.flag_bits & 0x1:
+            continue
+        if is_tripletex_subledger_filename(info.filename):
             continue
         try:
             with archive.open(info) as member:
@@ -209,9 +225,7 @@ def parse_tripletex_dump(
                 or "kunde_organisasjonsnummer" in headers
             ):
                 konto_rows.extend((name, r) for r in rows)
-            elif base.startswith(
-                ("kundespesifikasjon", "leverandorspesifikasjon", "ansattspesifikasjon")
-            ):
+            elif is_tripletex_subledger_filename(base):
                 # Subledger reports duplicate lines already in Kontospesifikasjon/Bilagsoversikt;
                 # skip them as primary voucher rows so nothing is counted twice.
                 continue
@@ -237,7 +251,9 @@ def parse_tripletex_dump(
             dt = row.get("dato", "")
             acct = normalize_account_id(row.get("kontonummer", ""))
             amt = parse_amount(row.get("belop", ""))
-            mva_code = normalize_vat_code(row.get("mva_kode", ""))
+            mva_code = resolve_tabular_vat_code(
+                row.get("mva_kode", ""), account_number=acct, amount=amt or ZERO
+            )
             mva_name = row.get("mva_navn", "")
             if bnr and acct and amt is not None and mva_code and mva_code != "0":
                 bilag_mva_lookup[(byr, bnr, dt, acct, amt.quantize(ORE))].append(
@@ -445,7 +461,9 @@ def parse_tripletex_dump(
                 # Determine VAT information on non-VAT basis lines
                 taxes: tuple[SourceTax, ...] = ()
                 if not _is_vat_account(acct):
-                    mva_code = normalize_vat_code(r.get("mva_kode", ""))
+                    mva_code = resolve_tabular_vat_code(
+                        r.get("mva_kode", ""), account_number=acct, amount=amt
+                    )
                     if (not mva_code or mva_code == "0") and bilag_mva_lookup:
                         key = (byr, bnr, r.get("dato", ""), acct, amt)
                         matched_codes = bilag_mva_lookup.get(key)
@@ -634,6 +652,7 @@ def parse_tripletex_zip(
 __all__ = [
     "is_tripletex_dump_zip",
     "is_tripletex_ledger_csv",
+    "is_tripletex_subledger_filename",
     "parse_tripletex_dump",
     "parse_tripletex_zip",
 ]

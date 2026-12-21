@@ -27,7 +27,11 @@ uv run alembic upgrade head
 | `myntos.domain` | Accounting core (ledger and the cash-flow register, bilag, faktura, bank, mva, arsoppgjor) plus accounts and organizations; business logic |
 | `myntos.integrations` | Skatteetaten / Altinn / Brreg / Ademico (Peppol) / Norges Bank / Open Banking API clients |
 | `myntos.ext` | Optional in-process plugin hooks (`myntos.plugins` entry points) |
-| `myntos.saft` | SAF-T Financial export |
+| `myntos.saft` | SAF-T Financial export/import, `regnskapsdump`, and repatriation ZIP |
+| `myntos.skattemelding` | AS & ENK skattemelding and næringsspesifikasjon XML |
+| `myntos.aksjonaer` | Aksjonærregisteroppgaven (RF-1086) XML and PDF |
+| `myntos.aarsregnskap` | Årsregnskap (RR-0002) XML, PDF notes, and Altinn 3 filing |
+| `myntos.amelding` | A-melding (A02/A03/A07) XML and reconciliation |
 | `myntos.db` | SQLAlchemy base + session handling (`migrations/` holds Alembic) |
 | `myntos.storage` | Document storage backends for bilag attachments |
 

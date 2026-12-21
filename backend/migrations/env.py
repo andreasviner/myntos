@@ -13,6 +13,7 @@ from sqlalchemy.schema import SchemaItem
 from myntos.core.config import get_settings
 from myntos.db.base import Base
 from myntos.db.models import load_all_core_models
+from myntos.db.session import direct_migration_url, is_pooled_database_url
 
 # Imported for the side effect of registering every core table on Base.metadata,
 # which autogenerate diffs against. The single list lives in myntos.db.models.
@@ -23,7 +24,7 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+config.set_main_option("sqlalchemy.url", direct_migration_url(get_settings().database_url))
 
 target_metadata = Base.metadata
 
@@ -76,10 +77,15 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
+    url = config.get_main_option("sqlalchemy.url") or ""
+    connect_args: dict[str, object] = (
+        {"statement_cache_size": 0} if is_pooled_database_url(url) else {}
+    )
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

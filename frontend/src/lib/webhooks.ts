@@ -54,7 +54,7 @@ export const WEBHOOK_EVENT_OPTIONS: readonly WebhookEventOption[] = [
   {
     value: 'innkommende.mottatt',
     label: 'Innkommende bilag mottatt',
-    description: 'Når en EHF-faktura eller e-postfaktura lander i Mottatt.',
+    description: 'Når en EHF-faktura eller e-postfaktura lander i Innboks.',
   },
   {
     value: 'periodelas.endret',

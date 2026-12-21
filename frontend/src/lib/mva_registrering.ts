@@ -23,6 +23,7 @@ import { describeMvaGoal } from './dashboard_goals';
 import { el, setStatus, show } from './dom';
 import { companyOrgnrLabel, isoDate, kroner } from './format';
 import { t } from './i18n';
+import { safeExternalHttpsUrl } from './links';
 import { createRetroController } from './mva_registrering_retro';
 import { canInCompany, loadSession, redirectToLogin, setActiveCompany } from './session';
 
@@ -32,11 +33,22 @@ const ETTER_TAX_CODES: ReadonlyArray<{ value: string; labelNb: string; labelEn: 
   { value: '33', labelNb: '12 % (kode 33)', labelEn: '12 % (code 33)' },
 ];
 
+const ETTER_LINE_TAX_CODES: ReadonlyArray<{ value: string; labelNb: string; labelEn: string }> = [
+  ...ETTER_TAX_CODES,
+  { value: '5', labelNb: '0 % fritatt (kode 5)', labelEn: '0 % zero-rated (code 5)' },
+  { value: '52', labelNb: '0 % utførsel (kode 52)', labelEn: '0 % export (code 52)' },
+  { value: '6', labelNb: 'Unntatt mva (kode 6)', labelEn: 'VAT-exempt (code 6)' },
+];
+
 export function mountMvaRegistreringPage(): void {
   let company: Company | null = null;
   let overview: MvaRegistrationOverview | null = null;
-  let activePreview: { documentId: number; taxCode: string; preview: EtterfakturaPreview } | null =
-    null;
+  let activePreview: {
+    documentId: number;
+    taxCode: string;
+    lineTaxCodes: Record<number, string>;
+    preview: EtterfakturaPreview;
+  } | null = null;
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const retro = createRetroController(
@@ -148,7 +160,8 @@ export function mountMvaRegistreringPage(): void {
     }
 
     const canManage = canInCompany(active, 'organization:manage');
-    show(el('#goal-settings-bar'), canManage);
+    // Threshold tier and overview-visibility toggles only apply before VAT registration.
+    show(el('#goal-settings-bar'), canManage && !data.vat_registered);
     el<HTMLInputElement>('#charitable-toggle').checked = data.charitable_threshold;
     const hideBtn = el<HTMLButtonElement>('#goal-hide-toggle');
     hideBtn.textContent = data.goal_hidden
@@ -159,7 +172,14 @@ export function mountMvaRegistreringPage(): void {
   }
 
   function renderActivation(active: Company, data: MvaRegistrationOverview): void {
-    el<HTMLAnchorElement>('#skatteetaten-link').href = data.skatteetaten_url;
+    const skatteetatenLink = el<HTMLAnchorElement>('#skatteetaten-link');
+    const safeSkattUrl = safeExternalHttpsUrl(data.skatteetaten_url);
+    if (safeSkattUrl !== null) {
+      skatteetatenLink.href = safeSkattUrl;
+      show(skatteetatenLink, true);
+    } else {
+      show(skatteetatenLink, false);
+    }
     const canManage = canInCompany(active, 'organization:manage');
 
     const activeBox = el('#already-registered-box');
@@ -191,7 +211,7 @@ export function mountMvaRegistreringPage(): void {
     }
   }
 
-  function renderEtterPreview(preview: EtterfakturaPreview): void {
+  function renderEtterPreview(preview: EtterfakturaPreview, scrollIntoView = true): void {
     const panel = el('#etter-preview-panel');
     el('#etter-preview-title').textContent = t(
       `Forhåndsvisning for faktura ${preview.original_document_number}`,
@@ -206,6 +226,93 @@ export function mountMvaRegistreringPage(): void {
     el('#etter-preview-gross').textContent = kroner(preview.new_gross_total);
     el('#etter-preview-paid').textContent = kroner(preview.already_paid_amount);
     el('#etter-preview-remaining').textContent = kroner(preview.remaining_to_pay);
+
+    const linesBody = el<HTMLTableSectionElement>('#etter-preview-lines-body');
+    linesBody.replaceChildren();
+    for (const line of preview.lines) {
+      const tr = document.createElement('tr');
+
+      const descTd = document.createElement('td');
+      descTd.textContent = `${line.line_no}. ${line.description}`;
+
+      const codeTd = document.createElement('td');
+      const codeSel = document.createElement('select');
+      codeSel.setAttribute(
+        'aria-label',
+        t(`Mva-kode for linje ${line.line_no}`, `VAT code for line ${line.line_no}`),
+      );
+      for (const opt of ETTER_LINE_TAX_CODES) {
+        const o = document.createElement('option');
+        o.value = opt.value;
+        o.textContent = t(opt.labelNb, opt.labelEn);
+        codeSel.append(o);
+      }
+      if (!ETTER_LINE_TAX_CODES.some((opt) => opt.value === line.tax_code)) {
+        const extra = document.createElement('option');
+        extra.value = line.tax_code;
+        extra.textContent = line.tax_code;
+        codeSel.append(extra);
+      }
+      codeSel.value = line.tax_code;
+      codeSel.addEventListener('change', () => {
+        if (company === null || activePreview === null) return;
+        const nextLineCodes: Record<number, string> = {
+          ...activePreview.lineTaxCodes,
+          [line.line_no]: codeSel.value,
+        };
+        codeSel.disabled = true;
+        setStatus(el<HTMLParagraphElement>('#etter-preview-status'), '');
+        void previewEtterfakturering(company.id, {
+          document_id: activePreview.documentId,
+          tax_code: activePreview.taxCode,
+          line_tax_codes: nextLineCodes,
+          issue_date: el<HTMLInputElement>('#etter-issue-date').value || null,
+          due_date: el<HTMLInputElement>('#etter-due-date').value || null,
+        })
+          .then((updated) => {
+            if (activePreview === null) return;
+            activePreview = {
+              documentId: activePreview.documentId,
+              taxCode: activePreview.taxCode,
+              lineTaxCodes: nextLineCodes,
+              preview: updated,
+            };
+            renderEtterPreview(updated, false);
+          })
+          .catch((err: unknown) => {
+            codeSel.value = line.tax_code;
+            setStatus(
+              el<HTMLParagraphElement>('#etter-preview-status'),
+              err instanceof ApiError
+                ? err.message
+                : t(
+                    'Kunne ikke oppdatere forhåndsvisningen.',
+                    'Could not refresh the preview.',
+                  ),
+            );
+          })
+          .finally(() => {
+            codeSel.disabled = false;
+          });
+      });
+      codeTd.append(codeSel);
+
+      const netTd = document.createElement('td');
+      netTd.className = 'num';
+      netTd.textContent = kroner(line.net_amount);
+
+      const vatTd = document.createElement('td');
+      vatTd.className = 'num';
+      vatTd.textContent = kroner(line.vat_amount);
+
+      const grossTd = document.createElement('td');
+      grossTd.className = 'num';
+      grossTd.textContent = kroner(line.gross_amount);
+
+      tr.append(descTd, codeTd, netTd, vatTd, grossTd);
+      linesBody.append(tr);
+    }
+    show(el('#etter-preview-lines-wrap'), preview.lines.length > 0);
 
     el<HTMLInputElement>('#etter-issue-date').value = preview.issue_date;
     el<HTMLInputElement>('#etter-due-date').value = preview.due_date;
@@ -227,7 +334,7 @@ export function mountMvaRegistreringPage(): void {
     execBtn.disabled = !preview.can_proceed;
     setStatus(el<HTMLParagraphElement>('#etter-preview-status'), '');
     show(panel, true);
-    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function renderEtterfakturering(active: Company, data: MvaRegistrationOverview): void {
@@ -295,7 +402,16 @@ export function mountMvaRegistreringPage(): void {
             tax_code: rateSel.value,
           })
             .then((preview) => {
-              activePreview = { documentId: cand.document_id, taxCode: rateSel.value, preview };
+              const lineTaxCodes: Record<number, string> = {};
+              for (const ln of preview.lines) {
+                lineTaxCodes[ln.line_no] = ln.tax_code;
+              }
+              activePreview = {
+                documentId: cand.document_id,
+                taxCode: rateSel.value,
+                lineTaxCodes,
+                preview,
+              };
               renderEtterPreview(preview);
             })
             .catch((err: unknown) => {
@@ -547,6 +663,7 @@ export function mountMvaRegistreringPage(): void {
     void executeEtterfakturering(company.id, {
       document_id: activePreview.documentId,
       tax_code: activePreview.taxCode,
+      line_tax_codes: activePreview.lineTaxCodes,
       issue_date: el<HTMLInputElement>('#etter-issue-date').value || null,
       due_date: el<HTMLInputElement>('#etter-due-date').value || null,
       note: el<HTMLTextAreaElement>('#etter-note-input').value.trim() || null,

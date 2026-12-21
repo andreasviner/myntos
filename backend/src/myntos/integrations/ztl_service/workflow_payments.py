@@ -44,6 +44,7 @@ from ._common import (
     _IBAN_PREFIX_RE,
     InitiatePaymentsResult,
     PaymentLineInput,
+    logger,
 )
 from ._common import (
     pkg_oslo_now as oslo_now,
@@ -280,6 +281,7 @@ async def initiate_mva_filing_payment(
                 raw_xml = await storage.load(payment_doc.storage_key)
                 parsed_pay = mva_melding.parse_payment(raw_xml)
             except Exception:
+                logger.exception("Failed to load or parse MVA payment document %s", payment_doc.id)
                 parsed_pay = None
             if parsed_pay is not None:
                 pay_account = pay_account or (parsed_pay.kontonummer or "").strip() or None

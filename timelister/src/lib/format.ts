@@ -1,5 +1,5 @@
 /**
- * Formatting, ISO week calendar, and safe HTML utilities for Timelister.
+ * Formatting, exact duration parsing, ISO week calendar, and safe HTML utilities for Timelister.
  * Respects the active UI language (`nb` default, `en` opt-in).
  */
 
@@ -73,6 +73,33 @@ export const ROLE_LABELS_EN: Record<string, string> = {
   ansatt: 'Employee (timesheets & employee portal only)',
 };
 
+export type DurationLocale = 'nb' | 'en';
+
+export type ParsedDurationErrorReason =
+  | 'empty'
+  | 'format'
+  | 'minutes_range'
+  | 'range'
+  | 'too_many_decimals';
+
+export type ParsedDurationInput =
+  | { ok: true; kind: 'zero' }
+  | { ok: true; kind: 'hhmm'; durationMinutes: number; durationSeconds: number }
+  | { ok: true; kind: 'decimal'; hours: string; durationSeconds: number }
+  | { ok: false; reason: ParsedDurationErrorReason };
+
+const SECONDS_PER_MINUTE = 60;
+const SECONDS_PER_HOUR = 3600;
+const MAX_DURATION_MINUTES = 24 * 60;
+
+function fromHundredths(hundredths: number): string {
+  const sign = hundredths < 0 ? '-' : '';
+  const abs = Math.abs(hundredths);
+  const whole = Math.floor(abs / 100);
+  const frac = String(abs % 100).padStart(2, '0');
+  return `${sign}${whole}.${frac}`;
+}
+
 export function weekdayShort(index: number): string {
   return (isEnglish() ? WEEKDAY_SHORT_EN : WEEKDAY_SHORT)[index] ?? '';
 }
@@ -118,13 +145,138 @@ export function fmtSignedHoursUnit(value: string | number | null | undefined): s
   return `${fmtSignedHours(value)} ${hourUnit()}`;
 }
 
-export function parseHoursInput(raw: string): string | null {
-  const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.');
-  if (!cleaned) return null;
-  if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
+/** Convert a decimal hour value (e.g. `"7.50"`) to exact integer seconds. */
+export function durationSecondsFromHours(value: string | number | null | undefined): number {
+  if (value === null || value === undefined) return 0;
+  const cleaned = String(value).trim().replace(/\s+/g, '').replace(',', '.');
   const num = Number(cleaned);
-  if (!Number.isFinite(num) || num < 0 || num > 24) return null;
-  return num.toFixed(2);
+  if (!Number.isFinite(num)) return 0;
+  return Math.round(num * SECONDS_PER_HOUR);
+}
+
+/** Resolve exact duration in seconds from an API item that carries optional `duration_seconds`. */
+export function resolveDurationSeconds(
+  explicitSeconds: number | null | undefined,
+  fallbackHours: string | number | null | undefined,
+): number {
+  if (typeof explicitSeconds === 'number' && Number.isFinite(explicitSeconds)) {
+    return explicitSeconds;
+  }
+  return durationSecondsFromHours(fallbackHours);
+}
+
+/** Format an API item's duration using exact seconds when present, else fallback hours. */
+export function fmtDurationOrHours(
+  explicitSeconds: number | null | undefined,
+  fallbackHours: string | number | null | undefined,
+): string {
+  return formatDuration(resolveDurationSeconds(explicitSeconds, fallbackHours));
+}
+
+/**
+ * Format an exact duration in seconds (`1 t 20 min` / `4 t 00 min` in `nb`,
+ * `1 h 20 min` / `4 h 00 min` in `en`) when whole minutes, falling back to
+ * clean 2-decimal hours (`1,33 t` / `1.33 h`) otherwise.
+ */
+export function formatDuration(seconds: number, locale?: DurationLocale): string {
+  const lang: DurationLocale = locale ?? (isEnglish() ? 'en' : 'nb');
+  const safe = Number.isFinite(seconds) ? Math.round(seconds) : 0;
+  const sign = safe < 0 ? '-' : '';
+  const abs = Math.abs(safe);
+  const unit = lang === 'en' ? 'h' : 't';
+
+  if (abs % SECONDS_PER_MINUTE === 0) {
+    const totalMinutes = abs / SECONDS_PER_MINUTE;
+    const hoursPart = Math.floor(totalMinutes / 60);
+    const minutesPart = totalMinutes % 60;
+    return `${sign}${hoursPart} ${unit} ${String(minutesPart).padStart(2, '0')} min`;
+  }
+
+  let roundedHundredths = Math.floor((abs * 100 + 1800) / SECONDS_PER_HOUR);
+  if (abs > 0 && roundedHundredths === 0) {
+    roundedHundredths = 1;
+  }
+  const dec = fromHundredths(roundedHundredths);
+  return `${sign}${lang === 'en' ? dec : dec.replace('.', ',')} ${unit}`;
+}
+
+/**
+ * Format an exact cell duration for the compact weekly grid `<input>`.
+ *
+ * Non-terminating minute values such as `1:20` (4800 s, not divisible by 36 s)
+ * render as `1:20` so re-focusing or tabbing through the cell never truncates
+ * them to `1,33`. Terminating decimal values render cleanly as `7,50` / `7.50`.
+ */
+export function formatGridCellDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const rounded = Math.round(seconds);
+  if (rounded % SECONDS_PER_MINUTE === 0 && rounded % 36 !== 0) {
+    const totalMinutes = rounded / SECONDS_PER_MINUTE;
+    const h = Math.floor(totalMinutes / 60);
+    const m = totalMinutes % 60;
+    return `${h}:${String(m).padStart(2, '0')}`;
+  }
+  return fmtHours(rounded / SECONDS_PER_HOUR);
+}
+
+/**
+ * Parse both `H:MM` / `HH:MM` (e.g. `"1:20"`, `"0:45"`, `"24:00"`) and decimal
+ * hours (`"7,5"`, `"1.25"`). Optionally allows `"0"` / `"0:00"` for clearing a
+ * weekly grid cell.
+ */
+export function parseDurationInput(
+  raw: string,
+  options?: { allowZero?: boolean },
+): ParsedDurationInput {
+  const allowZero = options?.allowZero === true;
+  const text = raw.trim();
+  if (!text) return { ok: false, reason: 'empty' };
+
+  if (text.includes(':')) {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(text);
+    if (!match) return { ok: false, reason: 'format' };
+    const hoursPart = Number(match[1]);
+    const minutesPart = Number(match[2]);
+    if (minutesPart >= 60) return { ok: false, reason: 'minutes_range' };
+    const totalMinutes = hoursPart * 60 + minutesPart;
+    if (totalMinutes === 0) {
+      return allowZero ? { ok: true, kind: 'zero' } : { ok: false, reason: 'range' };
+    }
+    if (totalMinutes > MAX_DURATION_MINUTES) {
+      return { ok: false, reason: 'range' };
+    }
+    return {
+      ok: true,
+      kind: 'hhmm',
+      durationMinutes: totalMinutes,
+      durationSeconds: totalMinutes * SECONDS_PER_MINUTE,
+    };
+  }
+
+  const normalized = text.replace(/\s+/g, '').replace(',', '.');
+  if (!/^-?\d+(?:\.\d+)?$/.test(normalized)) {
+    return { ok: false, reason: 'format' };
+  }
+  if (normalized.startsWith('-')) {
+    return { ok: false, reason: 'range' };
+  }
+  const [wholePart, fracPart = ''] = normalized.split('.');
+  if (fracPart.length > 2) {
+    return { ok: false, reason: 'too_many_decimals' };
+  }
+  const hundredths = Number(wholePart) * 100 + Number(fracPart.padEnd(2, '0'));
+  if (!Number.isFinite(hundredths) || hundredths > 2400) {
+    return { ok: false, reason: 'range' };
+  }
+  if (hundredths === 0) {
+    return allowZero ? { ok: true, kind: 'zero' } : { ok: false, reason: 'range' };
+  }
+  return {
+    ok: true,
+    kind: 'decimal',
+    hours: fromHundredths(hundredths),
+    durationSeconds: hundredths * 36,
+  };
 }
 
 export function fmtDurationClock(totalSeconds: number): string {
@@ -176,7 +328,12 @@ export function fmtShortDateNo(iso: string): string {
   return `${d}.${m}`;
 }
 
-export function computeRangeHours(startHHMM: string, endHHMM: string, breakMin: number): number | null {
+/** Compute exact net duration in seconds from HH:MM start/end minus break minutes. */
+export function computeRangeSeconds(
+  startHHMM: string,
+  endHHMM: string,
+  breakMin: number,
+): number | null {
   const m1 = /^(\d{2}):(\d{2})$/.exec(startHHMM.trim());
   const m2 = /^(\d{2}):(\d{2})$/.exec(endHHMM.trim());
   if (!m1 || !m2) return null;
@@ -184,7 +341,7 @@ export function computeRangeHours(startHHMM: string, endHHMM: string, breakMin: 
   const e = Number(m2[1]) * 60 + Number(m2[2]);
   const netMin = e - s - Math.max(0, breakMin);
   if (netMin <= 0) return null;
-  return Math.round((netMin / 60) * 100) / 100;
+  return netMin * SECONDS_PER_MINUTE;
 }
 
 export function escapeHtml(input: string): string {

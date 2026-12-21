@@ -50,6 +50,7 @@ from myntos.domain.ledger.report_csv import (
     _safe_text,
 )
 from myntos.domain.timer import service as timer_service
+from myntos.domain.timer.duration import compute_amount_from_seconds, seconds_to_hours_2dp
 from myntos.domain.timer.errors import (
     InvalidTimerDataError,
     MilestoneExceedsContractError,
@@ -121,6 +122,10 @@ class ProjectProfitability:
     gross_margin_percent: Decimal | None
     remaining_contract_value_nok: Decimal | None
     milestone_invoices: tuple[MilestoneInvoiceItem, ...]
+    total_duration_seconds: int = 0
+    billable_duration_seconds: int = 0
+    unbilled_duration_seconds: int = 0
+    billed_duration_seconds: int = 0
 
 
 @dataclass(frozen=True)
@@ -347,30 +352,44 @@ async def _compute_profitability_for_projects(
             if member is not None and member.dimension_value_id is not None:
                 dim_value_ids.append(member.dimension_value_id)
 
-        total_hours = ZERO
-        billable_hours = ZERO
-        unbilled_hours = ZERO
-        billed_hours = ZERO
-        unbilled_hours_amount = ZERO
-        internal_labor_cost = ZERO
+        total_seconds = 0
+        billable_seconds = 0
+        unbilled_seconds = 0
+        billed_seconds = 0
+        unbilled_by_group: dict[tuple[str, Decimal], int] = defaultdict(int)
+        labor_seconds_by_emp: dict[int, int] = defaultdict(int)
 
         proj_doc_ids: set[int] = set()
         for entry in proj_entries:
-            total_hours += entry.hours
+            secs = entry.duration_seconds
+            total_seconds += secs
             if entry.billable:
-                billable_hours += entry.hours
+                billable_seconds += secs
             if entry.invoiced_document_id is not None:
-                billed_hours += entry.hours
+                billed_seconds += secs
                 proj_doc_ids.add(entry.invoiced_document_id)
             elif entry.billable:
-                unbilled_hours += entry.hours
-                unbilled_hours_amount += timer_service.compute_entry_amount(
-                    entry.hours, entry.hourly_rate
-                )
+                unbilled_seconds += secs
+                unbilled_by_group[(entry.activity, entry.hourly_rate)] += secs
             if entry.employee_id is not None:
-                rate = cost_rates.get(entry.employee_id, ZERO)
-                if rate > ZERO:
-                    internal_labor_cost += _q2(entry.hours * rate)
+                labor_seconds_by_emp[entry.employee_id] += secs
+
+        total_hours = seconds_to_hours_2dp(total_seconds)
+        billable_hours = seconds_to_hours_2dp(billable_seconds)
+        unbilled_hours = seconds_to_hours_2dp(unbilled_seconds)
+        billed_hours = seconds_to_hours_2dp(billed_seconds)
+        unbilled_hours_amount = sum(
+            (
+                compute_amount_from_seconds(group_secs, rate)
+                for (_, rate), group_secs in unbilled_by_group.items()
+            ),
+            ZERO,
+        )
+        internal_labor_cost = ZERO
+        for emp_id, emp_secs in labor_seconds_by_emp.items():
+            rate = cost_rates.get(emp_id, ZERO)
+            if rate > ZERO:
+                internal_labor_cost += compute_amount_from_seconds(emp_secs, rate)
 
         rebill_cost_nok = ZERO
         unbilled_expenses_billable = ZERO
@@ -519,6 +538,10 @@ async def _compute_profitability_for_projects(
                 gross_margin_percent=gross_margin_pct,
                 remaining_contract_value_nok=remaining_contract,
                 milestone_invoices=tuple(milestone_items),
+                total_duration_seconds=total_seconds,
+                billable_duration_seconds=billable_seconds,
+                unbilled_duration_seconds=unbilled_seconds,
+                billed_duration_seconds=billed_seconds,
             )
         )
     return results
@@ -766,10 +789,10 @@ def render_project_profitability_csv(
         ]
     )
 
-    sum_hours = ZERO
-    sum_billable = ZERO
-    sum_billed_h = ZERO
-    sum_unbilled_h = ZERO
+    sum_total_s = 0
+    sum_billable_s = 0
+    sum_billed_s = 0
+    sum_unbilled_s = 0
     sum_billed_rev = ZERO
     sum_draft_rev = ZERO
     sum_wip = ZERO
@@ -780,10 +803,10 @@ def render_project_profitability_csv(
     sum_margin = ZERO
 
     for item in rows:
-        sum_hours += item.total_hours
-        sum_billable += item.billable_hours
-        sum_billed_h += item.billed_hours
-        sum_unbilled_h += item.unbilled_hours
+        sum_total_s += item.total_duration_seconds
+        sum_billable_s += item.billable_duration_seconds
+        sum_billed_s += item.billed_duration_seconds
+        sum_unbilled_s += item.unbilled_duration_seconds
         sum_billed_rev += item.billed_revenue_nok
         sum_draft_rev += item.draft_billed_nok
         sum_wip += item.unbilled_wip_nok
@@ -823,6 +846,10 @@ def render_project_profitability_csv(
             ]
         )
 
+    sum_hours = seconds_to_hours_2dp(sum_total_s)
+    sum_billable = seconds_to_hours_2dp(sum_billable_s)
+    sum_billed_h = seconds_to_hours_2dp(sum_billed_s)
+    sum_unbilled_h = seconds_to_hours_2dp(sum_unbilled_s)
     total_margin_pct = _q2(sum_margin / sum_total_rev * _HUNDRED) if sum_total_rev > ZERO else None
     csv_rows.append([])
     csv_rows.append(

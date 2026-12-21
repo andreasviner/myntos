@@ -1,22 +1,22 @@
 ---
-import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
-import { banker, formaterKr, gebyrRangering, SJEKKET, type Bank } from '../data/bankpriser';
+import '../styles/bankpriser.css';
+import '../styles/bankpriser-modals.css';
+import BankpriserDialogs from '../components/BankpriserDialogs.astro';
+import Mascot from '../components/Mascot.astro';
+import {
+  banker,
+  formaterBelop,
+  formaterKr,
+  formaterOre,
+  gebyrRangering,
+  SJEKKET,
+  type SkjulteGebyrer,
+} from '../data/bankpriser';
+import { computeBankSummary, sortBanks } from '../lib/bankpriser';
 
-/**
- * Sortert på det som faktisk avgjør valget for et regnskapsprogram: hva det
- * koster per måned å få bankintegrasjon i det hele tatt. Banker uten publisert
- * pris havner sist, siden de ikke kan sammenlignes.
- */
-const sortert = [...banker].sort((a, b) => {
-  const pa = a.nettbankApi.nok;
-  const pb = b.nettbankApi.nok;
-  if (pa === null && pb === null) return a.navn.localeCompare(b.navn, 'nb');
-  if (pa === null) return 1;
-  if (pb === null) return -1;
-  if (pa !== pb) return pa - pb;
-  return gebyrRangering[a.skjulteGebyrer] - gebyrRangering[b.skjulteGebyrer];
-});
+const sortert = sortBanks(banker, 'api', 'asc');
+const stats = computeBankSummary(banker);
 
 const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   day: 'numeric',
@@ -24,14 +24,8 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   year: 'numeric',
 });
 
-const medPris = banker.filter((b) => b.nettbankApi.nok !== null);
-const billigst = Math.min(...medPris.map((b) => b.nettbankApi.nok as number));
-const dyrest = Math.max(...medPris.map((b) => b.nettbankApi.nok as number));
-// Regnes ut, ikke skrives inn, slik at påstanden aldri skal kunne bli usann av at et tall endres.
-const faktor = (dyrest / billigst).toLocaleString('nb-NO', { maximumFractionDigits: 1 });
-const utenKid = banker.filter((b) => !b.kid);
-
-const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]}`;
+const gebyrKlasse = (niva: SkjulteGebyrer) => `gebyr-niva gebyr-niva-${gebyrRangering[niva]}`;
+const meterBars = (niva: SkjulteGebyrer) => gebyrRangering[niva];
 
 const schema = [
   {
@@ -44,9 +38,9 @@ const schema = [
   {
     '@type': 'Dataset',
     '@id': 'https://myntos.no/bankpriser/#dataset',
-    name: 'Bankpriser for bedrift i Norge (nettbank og regnskapsintegrasjon)',
+    name: 'Bankpriser for bedrift i Norge (nettbank, regnskapsintegrasjon og KID/OCR)',
     description:
-      'Sammenligning av publiserte priser hos norske banker for bedriftskonto, nettbank bedrift og regnskapsintegrasjon, med kilde og kontrolldato.',
+      'Sammenligning av publiserte priser hos norske banker for bedriftskonto, nettbank bedrift, regnskapsintegrasjon og KID/OCR-avtale, med kilde og kontrolldato.',
     url: 'https://myntos.no/bankpriser/',
     inLanguage: 'nb-NO',
     dateModified: SJEKKET,
@@ -62,487 +56,472 @@ const schema = [
 ---
 
 <BaseLayout
-  title="Bankpriser for bedrift: nettbank og regnskapsintegrasjon | Myntos"
-  description="Sammenligning av hva norske banker tar for nettbank bedrift, bankintegrasjon mot regnskapssystem og oppstart, med kilde og dato på hvert tall."
+  title="Pris på bedriftskonto: bankpriser, integrasjon og KID/OCR | Myntos"
+  description="Sammenlign pris på bedriftskonto, nettbank for bedrift, regnskapsintegrasjon, KID/OCR-avtale og skjulte gebyrer i norske banker. Alle tall har kilde og dato."
   width="wide"
   schema={schema}
   dateModified={SJEKKET}
 >
-  <div class="wide">
-    <div class="head page-banner">
+  <div class="bankpriser-wrap">
+    <header class="bank-hero page-banner">
       <div class="page-banner-copy">
-        <p class="pill">Bankpriser</p>
         <h1>Bankpriser for bedrift</h1>
         <p class="lead">
-          Hva koster det å drive bedriftskonto i Norge, og hva koster det å koble kontoen til et
-          regnskapsprogram? Tallene under er hentet fra bankenes egne prislister, med kilde og dato på
-          hver rad.
+          Hva koster det å drive bedriftskonto i Norge, koble kontoen til et regnskapsprogram og ta
+          imot betalinger med KID og OCR? Tallene under er lest direkte fra bankenes egne prislister,
+          med kilde og kontrolldato på hver rad.
         </p>
       </div>
       <div class="page-banner-art">
-        <Mascot pose="bank" width={152} />
+        <Mascot pose="bank" width={144} />
       </div>
-    </div>
+    </header>
 
     {/*
-      This one stays: it is about the accuracy of someone else's prices, not
-      about our liability, and the tables would be misleading without it.
+      Stays visible above the table: it is about the accuracy of third-party
+      price lists, not our liability, and the numbers would mislead without it.
     */}
-    <aside class="note" role="note" aria-label="Om prisdataene">
-      <strong>Kontroller prisen hos banken før du bestemmer deg.</strong> Prislister endres uten
-      forvarsel, priser forhandles individuelt, og tall kan være feil lest. Myntos har ingen avtale
-      med noen av bankene. Alle beløp er sist kontrollert {sjekketNorsk}. Følg lenken i
-      <em>Prisside</em>-kolonnen og etterprøv selv.
+    <aside class="bank-disclaimer" role="note" aria-label="Om prisdataene">
+      <svg class="bank-disclaimer-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.65" />
+        <path d="M10 9v4.5M10 6.3h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+      </svg>
+      <p>
+        <strong>Kontroller prisen hos banken før du bestemmer deg.</strong> Prislister endres uten
+        forvarsel, vilkår forhandles individuelt, og satser kan være misforstått. Myntos har ingen
+        avtale med noen av bankene. Alle tall er sist kontrollert {sjekketNorsk}. Følg lenken under
+        hvert banknavn eller i detaljvinduet for å etterprøve selv.
+      </p>
     </aside>
 
-    <h2>Sammenligning</h2>
-    <p class="tabellhjelp">
-      Sortert etter månedspris med regnskapsintegrasjon. Månedsprisene gjelder <em>en bruker</em>,
-      og kolonnen «Nettbank + API» er totalprisen for nettbank <em>og</em> integrasjon, ikke et
-      påslag. Priser er eks. mva. der banken oppgir det.
-    </p>
-
-    <div class="tabellramme">
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Bank</th>
-            <th scope="col" class="tall">Nettbank only</th>
-            <th scope="col" class="tall">Nettbank + API</th>
-            <th scope="col" class="tall">Oppstart</th>
-            <th scope="col">Skjulte gebyrer</th>
-            <th scope="col">KID/OCR</th>
-            <th scope="col">Prisside</th>
-          </tr>
-        </thead>
-        <tbody>
-          {
-            sortert.map((b) => (
-              <tr class={b.ubekreftet ? 'ubekreftet' : undefined}>
-                <th scope="row">
-                  <span class="banknavn">{b.navn}</span>
-                  {b.tidligere && <span class="tidligere">{b.tidligere}</span>}
-                  {!b.norskBank && (
-                    <span class="merke merke-utland">Ikke norsk bank</span>
-                  )}
-                </th>
-                <td class="tall">
-                  <span class="belop">{formaterKr(b.nettbank)}</span>
-                  <span class="enhet">{b.nettbank.nok === null ? '' : '/mnd'}</span>
-                  {b.nettbank.note && <span class="note">{b.nettbank.note}</span>}
-                </td>
-                <td class="tall">
-                  <span class="belop">{formaterKr(b.nettbankApi)}</span>
-                  <span class="enhet">{b.nettbankApi.nok === null ? '' : '/mnd'}</span>
-                  {b.nettbankApi.note && <span class="note">{b.nettbankApi.note}</span>}
-                </td>
-                <td class="tall">
-                  <span class="belop">{formaterKr(b.oppstart)}</span>
-                  <span class="enhet">{b.oppstart.nok === null ? '' : 'engangs'}</span>
-                  {b.oppstart.note && <span class="note">{b.oppstart.note}</span>}
-                </td>
-                <td>
-                  <span class={gebyrKlasse(b)}>{b.skjulteGebyrer}</span>
-                  <details>
-                    <summary>Hva ligger utenfor</summary>
-                    <p>{b.skjulteGebyrerHvorfor}</p>
-                    <ul>
-                      {b.detaljer.map((d) => (
-                        <li>{d}</li>
-                      ))}
-                    </ul>
-                  </details>
-                </td>
-                <td class="midt">
-                  {b.kid ? (
-                    <span class="kid kid-ja" title="Støtter KID/OCR-innbetaling">
-                      <span aria-hidden="true">✓</span> Ja
-                    </span>
-                  ) : (
-                    <span class="kid kid-nei" title="Ingen KID/OCR, innbetalinger må matches manuelt">
-                      <span aria-hidden="true">✗</span> Nei
-                    </span>
-                  )}
-                </td>
-                <td>
-                  <a href={b.kilde} rel="noopener nofollow external" data-no-translate>{b.kildeTekst.split('/').map((del, i) => (<>{i > 0 && <>/<wbr /></>}{del}</>))}</a>
-                  {b.ubekreftet && <span class="note">{b.ubekreftet}</span>}
-                </td>
-              </tr>
-            ))
-          }
-        </tbody>
-      </table>
-    </div>
-
-    <div class="info-cards-grid">
-      <section class="card info-card">
-        <p class="eyebrow">KID og OCR</p>
-        <h2 id="kid">Hvorfor KID-kolonnen er avgjørende</h2>
-        <p>
-          KID knytter en innbetaling automatisk til riktig faktura. Uten KID og OCR-avtale må hver
-          innbetaling matches manuelt.
-        </p>
-        <p>
-          Utenlandske banker og e-pengeforetak mangler ofte norsk kontonummer, OCR-avtale og
-          bankintegrasjon mot norske regnskapssystemer. Da flyttes kostnaden bare over i manuelt
-          arbeid.
-        </p>
-        {
-          utenKid.length > 0 && (
-            <p>
-              <strong>Uten KID/OCR her:</strong> {utenKid.map((b) => b.navn).join(', ')}.
-            </p>
-          )
-        }
-        <p>
-          <a href="/kid-og-ocr/">Slik setter du opp OCR/KID i banken →</a>
-        </p>
-      </section>
-
-      <section class="card info-card">
-        <p class="eyebrow">Bankintegrasjon</p>
-        <h2>«API» betyr bankintegrasjon, ikke et åpent API</h2>
-        <p>
-          Ingen av bankene selger et åpent utvikler-API til denne prisen. Du betaler for at banken
-          kobler kontoen til regnskapssystemer den allerede har godkjent (som Fiken, Tripletex,
-          PowerOffice Go eller Visma).
-        </p>
-        <p>
-          I Myntos kan du enten avstemme gratis med kontoutskrift (camt.053) og betalingsfil
-          (pain.001) uten å betale bankens API-pakke, eller aktivere direkte PSD2-bankkobling via
-          ZTL Payment (krever aktivt betalt abonnement, ikke prøveperiode; støtter 90 norske banker).
-          Gjennomførte utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands
-          lønnstransaksjon og 0 kr for utland (eks. mva, fakturert månedlig når samlet beløp når
-          100 kr). Flere banker krever likevel egen bedriftspakke i nettbanken før PSD2-samtykke kan
-          aktiveres, så kontroller vilkårene hos banken din.
-        </p>
-      </section>
-    </div>
-
-    <section class="card info-card">
-      <p class="eyebrow">Vurderingsskala</p>
-      <h2>Hvordan «skjulte gebyrer» er vurdert</h2>
-      <p>
-        Nivået viser hvor stor del av den reelle månedskostnaden som ligger <em>utenfor</em>
-        månedsprisen (ekstra brukere, kontoer, stykkpris per betaling og oppstartsgebyr). Begrunnelsen
-        står under «Hva ligger utenfor» på hver rad.
+    <section aria-labelledby="sammenligning-heading">
+      <div class="bank-section-head">
+        <h2 id="sammenligning-heading">Sammenligning</h2>
+        <p class="bank-checked-date">Sist kontrollert {sjekketNorsk}</p>
+      </div>
+      <p class="bank-table-help">
+        Månedsprisene gjelder <em>en bruker</em>. «Nettbank + API» viser bankens totalpris med
+        regnskapsintegrasjon, men Myntos støtter ikke bankenes egne API-pakker og du trenger dem
+        ikke: klikk <em>Ikke nødvendig</em> på en pris for å se hvorfor. «KID og OCR» viser
+        månedspris, pris per KID-innbetaling og etablering. Åpne <em>Detaljer</em> på en rad for
+        alle gebyrer utenfor månedsprisen. Priser er eks. mva. der banken oppgir det.
       </p>
-      <dl class="skala">
-        <div>
-          <dt><span class="nivå nivå-0">Ingen</span></dt>
-          <dd>Månedsprisen dekker nettbank og integrasjon. Ingen stykkpris på vanlige betalinger.</dd>
+
+      <div class="bank-toolbar">
+        <div class="bank-filters" role="group" aria-label="Filtrer banker">
+          <button
+            type="button"
+            class="bank-filter-btn"
+            data-bank-filter="alle"
+            aria-pressed="true"
+          >
+            <span>Alle banker</span>
+            <span class="bank-filter-count">{stats.totalCount}</span>
+          </button>
+          <button
+            type="button"
+            class="bank-filter-btn"
+            data-bank-filter="kid"
+            aria-pressed="false"
+          >
+            <span>Med KID/OCR</span>
+            <span class="bank-filter-count">{stats.withKidCount}</span>
+          </button>
+          <button
+            type="button"
+            class="bank-filter-btn"
+            data-bank-filter="gratis-oppstart"
+            aria-pressed="false"
+          >
+            <span>0 kr oppstart</span>
+            <span class="bank-filter-count">{stats.zeroSetupCount}</span>
+          </button>
         </div>
-        <div>
-          <dt><span class="nivå nivå-1">Lav</span></dt>
-          <dd>Ett eller to små påslag, typisk per ekstra bruker. Ingen etableringsgebyr av betydning.</dd>
+
+        <div class="bank-toolbar-right">
+          <p class="bank-result-count" id="bank-result-count" aria-live="polite">
+            Viser {stats.totalCount} av {stats.totalCount} banker
+          </p>
+          <label class="bank-mobile-sort">
+            <span>Sorter etter</span>
+            <select id="bank-sort-select" aria-label="Sorter banker etter">
+              <option value="api">Nettbank + API</option>
+              <option value="nettbank">Kun nettbank</option>
+              <option value="oppstart">Oppstart</option>
+              <option value="ocr">KID og OCR</option>
+              <option value="gebyr">Skjulte gebyrer</option>
+              <option value="navn">Banknavn</option>
+            </select>
+          </label>
         </div>
-        <div>
-          <dt><span class="nivå nivå-2">Middels</span></dt>
-          <dd>Flere påslag, stykkpris på ordinære betalinger, eller etableringsgebyr som må med.</dd>
-        </div>
-        <div>
-          <dt><span class="nivå nivå-3">Høy</span></dt>
-          <dd>Prisen stables av flere abonnementsledd, eller oppstarten koster tusenvis av kroner.</dd>
-        </div>
-      </dl>
+      </div>
+
+      <div class="bank-table-wrap">
+        <table class="bank-table">
+          <thead>
+            <tr>
+              <th scope="col" aria-sort="none">
+                <button type="button" class="bank-sort-btn" data-sort-key="navn">
+                  <span>Bank</span>
+                  <svg class="bank-sort-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 3.5v9M4.5 9l3.5 3.5L11.5 9" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </th>
+              <th scope="col" class="tall" aria-sort="none">
+                <button type="button" class="bank-sort-btn" data-sort-key="nettbank">
+                  <span>Kun nettbank</span>
+                  <svg class="bank-sort-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 3.5v9M4.5 9l3.5 3.5L11.5 9" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </th>
+              <th scope="col" class="tall" aria-sort="ascending">
+                <button type="button" class="bank-sort-btn" data-sort-key="api">
+                  <span>Nettbank + API</span>
+                  <svg class="bank-sort-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 3.5v9M4.5 9l3.5 3.5L11.5 9" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </th>
+              <th scope="col" class="tall" aria-sort="none">
+                <button type="button" class="bank-sort-btn" data-sort-key="oppstart">
+                  <span>Oppstart</span>
+                  <svg class="bank-sort-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 3.5v9M4.5 9l3.5 3.5L11.5 9" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </th>
+              <th scope="col" class="tall" aria-sort="none">
+                <button type="button" class="bank-sort-btn" data-sort-key="ocr">
+                  <span>KID og OCR</span>
+                  <svg class="bank-sort-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 3.5v9M4.5 9l3.5 3.5L11.5 9" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </th>
+              <th scope="col" aria-sort="none">
+                <button type="button" class="bank-sort-btn" data-sort-key="gebyr">
+                  <span>Skjulte gebyrer</span>
+                  <svg class="bank-sort-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 3.5v9M4.5 9l3.5 3.5L11.5 9" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </th>
+              <th scope="col" class="col-actions">Detaljer</th>
+            </tr>
+          </thead>
+          <tbody id="bank-table-body">
+            {
+              sortert.map((b) => {
+                const bars = meterBars(b.skjulteGebyrer);
+                return (
+                  <tr data-bank-id={b.id}>
+                    <th scope="row">
+                      <div class="bank-navn-rad">
+                        <span class="bank-navn" id={`bank-navn-${b.id}`}>{b.navn}</span>
+                        {!b.norskBank && (
+                          <span class="bank-merke-utland">Ikke norsk bank</span>
+                        )}
+                      </div>
+                      {b.tidligere && <span class="bank-tidligere">{b.tidligere}</span>}
+                      <a
+                        class="bank-kilde-lenke"
+                        href={b.kilde}
+                        rel="noopener nofollow external"
+                        data-no-translate
+                      >
+                        {b.kildeTekst}
+                        <svg class="bank-ext-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M6.5 3.5h6v6M12.5 3.5 6 10M11 10.5v2H3.5V5h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                      </a>
+                    </th>
+
+                    <td class="tall">
+                      <span class="mobil-etikett" aria-hidden="true">Kun nettbank</span>
+                      <span class="pris-hoved">
+                        <span class={b.nettbank.nok === null ? 'belop belop-mangler' : 'belop'}>
+                          {formaterKr(b.nettbank)}
+                        </span>
+                        {b.nettbank.nok !== null && <span class="enhet">/mnd</span>}
+                      </span>
+                      {(b.nettbank.kortNote ?? b.nettbank.note) && (
+                        <span class="celle-merknad">{b.nettbank.kortNote ?? b.nettbank.note}</span>
+                      )}
+                    </td>
+
+                    <td class="tall">
+                      <span class="mobil-etikett" aria-hidden="true">Nettbank + API</span>
+                      <span class="pris-hoved">
+                        <span class={b.nettbankApi.nok === null ? 'belop belop-mangler' : 'belop'}>
+                          {formaterKr(b.nettbankApi)}
+                        </span>
+                        {b.nettbankApi.nok !== null && <span class="enhet">/mnd</span>}
+                      </span>
+                      {(b.nettbankApi.kortNote ?? b.nettbankApi.note) && (
+                        <span class="celle-merknad">
+                          {b.nettbankApi.kortNote ?? b.nettbankApi.note}
+                        </span>
+                      )}
+                      {b.nettbankApi.nok !== null && (
+                        <button
+                          type="button"
+                          class="api-unneeded-btn"
+                          data-open-api-info
+                          aria-haspopup="dialog"
+                          aria-controls="api-forklaring-dialog"
+                        >
+                          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.5" />
+                            <path d="M8 7.2v3.6M8 4.9h.01" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                          </svg>
+                          <span>Ikke nødvendig</span>
+                        </button>
+                      )}
+                    </td>
+
+                    <td class="tall">
+                      <span class="mobil-etikett" aria-hidden="true">Oppstart</span>
+                      <span class="pris-hoved">
+                        <span class={b.oppstart.nok === null ? 'belop belop-mangler' : 'belop'}>
+                          {formaterKr(b.oppstart)}
+                        </span>
+                        {b.oppstart.nok !== null && <span class="enhet">engangs</span>}
+                      </span>
+                      {(b.oppstart.kortNote ?? b.oppstart.note) && (
+                        <span class="celle-merknad">{b.oppstart.kortNote ?? b.oppstart.note}</span>
+                      )}
+                    </td>
+
+                    <td class="tall ocr-cell">
+                      <span class="mobil-etikett" aria-hidden="true">KID og OCR</span>
+                      {b.ocr.stottet ? (
+                        <>
+                          <span class="pris-hoved">
+                            <span class="belop">{formaterBelop(b.ocr.maned)}</span>
+                            {b.ocr.maned !== null && <span class="enhet">/mnd</span>}
+                          </span>
+                          <span class="ocr-meta">
+                            <span class="ocr-meta-del">
+                              <span class="ocr-tall">{formaterOre(b.ocr.perKid)}</span>
+                              <span>/KID</span>
+                            </span>
+                            <span class="ocr-meta-del">
+                              <span class="ocr-tall">{formaterBelop(b.ocr.etablering)}</span>
+                              <span>oppst.</span>
+                            </span>
+                          </span>
+                          {b.ocr.kortNote && (
+                            <span class="celle-merknad">{b.ocr.kortNote}</span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <span class="ocr-ikke-stottet">
+                            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                              <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5" />
+                              <path d="M5.5 10.5 10.5 5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                            </svg>
+                            <span>Ikke støttet</span>
+                          </span>
+                          {b.ocr.kortNote && (
+                            <span class="celle-merknad">{b.ocr.kortNote}</span>
+                          )}
+                        </>
+                      )}
+                    </td>
+
+                    <td class="col-fee">
+                      <span class="mobil-etikett" aria-hidden="true">Skjulte gebyrer</span>
+                      <span class={gebyrKlasse(b.skjulteGebyrer)}>
+                        <svg class="gebyr-meter" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                          <rect x="1" y="8" width="3" height="5" rx="0.8" fill="currentColor" opacity={bars >= 1 ? '1' : '0.22'} />
+                          <rect x="5.5" y="5" width="3" height="8" rx="0.8" fill="currentColor" opacity={bars >= 2 ? '1' : '0.22'} />
+                          <rect x="10" y="2" width="3" height="11" rx="0.8" fill="currentColor" opacity={bars >= 3 ? '1' : '0.22'} />
+                        </svg>
+                        <span>{b.skjulteGebyrer}</span>
+                      </span>
+                    </td>
+
+                    <td class="col-actions">
+                      <button
+                        type="button"
+                        class="bank-detalj-btn"
+                        data-open-bank={b.id}
+                        aria-haspopup="dialog"
+                        aria-controls="bank-detaljer-dialog"
+                        aria-labelledby={`bank-detalj-lbl-${b.id} bank-navn-${b.id}`}
+                      >
+                        <span id={`bank-detalj-lbl-${b.id}`}>Detaljer</span>
+                        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })
+            }
+          </tbody>
+        </table>
+      </div>
     </section>
 
-    <section class="card findings-card">
-      <p class="eyebrow">Hovedfunn</p>
-      <h2>Hva tallene viser</h2>
-      <ul class="funn">
+    <BankpriserDialogs banks={sortert} apiMin={stats.apiMin} apiMax={stats.apiMax} />
+
+    <section class="findings-panel" aria-labelledby="funn-heading">
+      <h2 id="funn-heading">Hva tallene viser</h2>
+      <ul class="findings-grid">
         <li>
-          Spennet på bankintegrasjon er <strong>{billigst}–{dyrest} kr/mnd</strong> ({faktor}×
-          forskjell mellom billigste og dyreste).
+          <strong>Bankenes API-pakker spenner {stats.apiMin}–{stats.apiMax} kr/mnd</strong>
+          ({stats.apiRatioNb}× forskjell), men støttes ikke og trengs ikke i Myntos: du betaler i
+          praksis bare for å slippe å fornye PSD2-samtykket med BankID hver 180. dag.
         </li>
         <li>
-          <strong>«0 kr» betyr sjelden gratis bank.</strong> Hos DNB krever drift pakken
+          <strong>KID og OCR varierer mer enn mange tror:</strong> Månedsavgift fra {stats.ocrMonthlyMin} kr
+          (Folio Standard+) og {stats.ocrMonthlyPaidMin} kr (Cultura Bank) til {stats.ocrMonthlyMax} kr
+          (Danske Bank). Pris per KID-innbetaling går fra {formaterOre(stats.ocrPerKidMin)} til {formaterOre(stats.ocrPerKidMax)}.
+        </li>
+        <li>
+          <strong>Etablering av OCR koster {stats.ocrSetupMin}–{stats.ocrSetupMax.toLocaleString('nb-NO')} kr:</strong>
+          Folio tar 0 kr og DNB 300 kr, mens de fleste sparebankene ligger på 500–550 kr og Danske
+          Bank tar 1 645 kr.
+        </li>
+        <li>
+          <strong>Pass på gebyret for innbetalinger uten KID:</strong> På avtaler med
+          totalinnbetaling (som DNB Innbetalingsavtale, eGiro og Cremul) tar bankene ofte
+          2,00–3,00 kr også for vanlige overføringer, refusjoner og Vipps- eller Stripe-utbetalinger.
+        </li>
+        <li>
+          <strong>«0 kr» betyr sjelden gratis bank:</strong> Hos DNB krever vanlig drift pakken
           Banktjenester (69 kr/mnd), og Sparebanken Norge krever basis kundeforhold (95 kr/mnd).
-          SpareBank 1 SMN er den eneste med reelt 0-gulv uten obligatorisk pakke.
+          SpareBank 1 SMN har reelt 0-gulv uten obligatorisk pakke.
         </li>
         <li>
-          <strong>Oppstart varierer mest:</strong> fra 0 kr (DNB, SpareBank 1 SMN) til 5 000 kr hos
-          Danske Bank (4 000 kr alene for API-oppsett).
-        </li>
-        <li>
-          <strong>Storbankene er dyrest:</strong> Nordea og Danske Bank er de eneste med «Høy».
-          Hos Nordea stables prisen per selskap, bruker og konto.
-        </li>
-        <li>
-          <strong>Navnebytter i 2025:</strong> Sparebanken Vest + Sør er nå
-          <strong>Sparebanken Norge</strong>, og SR-Bank er <strong>SpareBank 1 Sør-Norge</strong>,
-          men prislistene er fortsatt separate.
+          <strong>Oppdaterte sammenslåinger og prislister:</strong> Sparebanken Vest og Sparebanken
+          Sør har nå samlet prislisten under <strong>Sparebanken Norge</strong>, og Handelsbanken
+          har varslet nye OCR-priser fra 1. januar 2027.
         </li>
       </ul>
     </section>
 
-    <section class="card method-card">
-      <h2>Metode</h2>
-      <p>
-        Hvert tall er lest ut av bankens egen publiserte prisliste på datoen i rad-kilden, ikke fra
-        tredjeparts sammenligningssider. Der banken oppgir flere pakker, er den billigste pakken som
-        faktisk inneholder regnskapsintegrasjon brukt i «Nettbank + API». Der en pris ikke er publisert,
-        står det <em>Ikke oppgitt</em>, og den er ikke estimert.
-        Datagrunnlaget ligger i
-        <code>frontend/src/data/bankpriser.ts</code> og tar imot rettelser.
-      </p>
-      <p class="mangler">
-        Mangler banken din, eller er en pris feil? Prisdata blir utdatert fort, så send inn en rettelse
-        med lenke til prislisten, så blir raden oppdatert med ny dato.
-      </p>
-    </section>
+    <div class="guide-columns">
+      <section class="guide-block" id="kid">
+        <h2>Hvorfor KID og OCR er avgjørende</h2>
+        <p>
+          KID knytter en innbetaling automatisk til riktig faktura. For å bruke KID må bedriften ha
+          en aktiv OCR-avtale i banken (driftet av Mastercard Payment Services). Kostnaden består
+          nesten alltid av tre deler: et engangsgebyr for etablering, en fast månedsavgift per
+          avtale og stykkpris per innkommende betaling.
+        </p>
+        <p>
+          Sender du bare noen få fakturaer i måneden, trenger du ikke OCR-avtale i det hele tatt:
+          kunden betaler vanlig til kontonummeret med fakturanummeret i meldingsfeltet. Utenlandske
+          e-pengeforetak mangler ofte både norsk OCR-avtale og bankintegrasjon, slik at du heller
+          ikke får muligheten når volumet vokser.
+        </p>
+        {
+          stats.withoutKidBanks.length > 0 && (
+            <p>
+              <strong>Uten KID/OCR her:</strong>{' '}
+              {stats.withoutKidBanks.map((b) => b.navn).join(', ')}.
+            </p>
+          )
+        }
+        <p>
+          <a class="guide-cta-link" href="/kid-og-ocr/">
+            <span>Slik setter du opp OCR og KID i banken</span>
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </a>
+        </p>
+      </section>
+
+      <section class="guide-block">
+        <h2>Hvorfor Myntos ikke bruker bankenes API-pakker</h2>
+        <p>
+          Ingen av bankene selger et åpent utvikler-API til denne prisen, og Myntos støtter ikke
+          bankenes egne månedlige API-pakker i dag. Det du egentlig får for 89–550 kr/mnd hos banken
+          er i hovedsak en permanent kobling mot utvalgte regnskapssystemer (som Fiken, Tripletex,
+          PowerOffice Go eller Visma), i stedet for å fornye et vanlig PSD2-samtykke med BankID
+          hver 180. dag.
+        </p>
+        <p>
+          I Myntos kan du alltid avstemme gratis med kontoutskrift (camt.053), OCR-fil og
+          betalingsfil (pain.001) uten å betale bankens API-pakke. Vil du ha automatisk
+          kontosynk og direkte utbetalinger, kan du aktivere PSD2-bankkobling via ZTL Payment
+          (krever aktivt betalt abonnement, ikke prøveperiode; støtter 90 norske banker) og bare
+          fornye samtykket med BankID to ganger i året.
+        </p>
+        <p>
+          Gjennomførte utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands
+          lønnstransaksjon og 0 kr for utland (eks. mva, fakturert månedlig når samlet beløp når
+          100 kr). Flere banker krever likevel en ordinær bedriftspakke i nettbanken før
+          PSD2-samtykke kan aktiveres, så kontroller vilkårene hos banken din.
+        </p>
+      </section>
+    </div>
+
+    <div class="reference-columns">
+      <section class="ref-block" aria-labelledby="skala-heading">
+        <h2 id="skala-heading">Hvordan «skjulte gebyrer» er vurdert</h2>
+        <p>
+          Nivået viser hvor stor del av den reelle kostnaden som ligger <em>utenfor</em>
+          månedsprisen (ekstra brukere, kontoer, stykkpris per betaling, OCR-tillegg og
+          etableringsgebyr). Klikk <em>Detaljer</em> på en bank for full begrunnelse.
+        </p>
+        <dl class="skala">
+          {(
+            [
+              ['Ingen', 'Månedsprisen dekker nettbank og integrasjon. Ingen stykkpris på vanlige betalinger.'],
+              ['Lav', 'Ett eller to tydelige påslag, typisk per ekstra bruker eller OCR-transaksjon. Lite eller ingen etableringsgebyr.'],
+              ['Middels', 'Flere påslag, stykkpris på ordinære betalinger, eller etableringsgebyr som må regnes inn.'],
+              ['Høy', 'Prisen stables av flere abonnementsledd, eller oppstart og OCR-etablering koster tusenvis av kroner.'],
+            ] as [SkjulteGebyrer, string][]
+          ).map(([niva, forklaring]) => {
+            const bars = meterBars(niva);
+            return (
+              <div class="skala-rad">
+                <dt>
+                  <span class={gebyrKlasse(niva)}>
+                    <svg class="gebyr-meter" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                      <rect x="1" y="8" width="3" height="5" rx="0.8" fill="currentColor" opacity={bars >= 1 ? '1' : '0.22'} />
+                      <rect x="5.5" y="5" width="3" height="8" rx="0.8" fill="currentColor" opacity={bars >= 2 ? '1' : '0.22'} />
+                      <rect x="10" y="2" width="3" height="11" rx="0.8" fill="currentColor" opacity={bars >= 3 ? '1' : '0.22'} />
+                    </svg>
+                    <span>{niva}</span>
+                  </span>
+                </dt>
+                <dd>{forklaring}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      </section>
+
+      <section class="ref-block ref-block-muted" aria-labelledby="metode-heading">
+        <h2 id="metode-heading">Metode og rettelser</h2>
+        <p>
+          Hvert tall er lest direkte fra bankens egen publiserte prisliste på kontrolldatoen, ikke
+          fra tredjeparts sammenligningssider. Der banken har flere pakker, brukes den rimeligste
+          pakken med regnskapsintegrasjon i «Nettbank + API». Priser som ikke er publisert, merkes
+          <em>Ikke oppgitt</em> og estimeres aldri. Datagrunnlaget ligger åpent i
+          <code>frontend/src/data/bankpriser.ts</code>.
+        </p>
+        <p>
+          Mangler banken din, eller har en pris endret seg?{' '}
+          <a href="/tilbakemelding/">Send inn en rettelse med lenke til prislisten</a>, så blir
+          raden oppdatert med ny dato.
+        </p>
+      </section>
+    </div>
   </div>
 </BaseLayout>
 
-<style>
-  .wide {
-    max-width: 72rem;
-  }
-  .wide > p,
-  .wide > .skala,
-  .wide > .funn {
-    max-width: 48rem;
-  }
-  .head {
-    padding: 1.25rem 0 0.5rem;
-    margin-bottom: 1.25rem;
-  }
-  .head .page-banner-copy {
-    max-width: 44rem;
-  }
-  .lead {
-    font-size: 1.12rem;
-  }
-  .tabellhjelp {
-    font-size: 0.92rem;
-    color: var(--muted);
-  }
+<script>
+  import { initBankpriserPage } from '../lib/bankpriser_ui';
 
-  /* Tabellen er bredere enn små skjermer, så den skal skrolle i sin egen ramme,
-     aldri dra hele siden sidelengs. */
-  .tabellramme {
-    overflow-x: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    box-shadow: var(--shadow);
-    margin: 1rem 0 2.5rem;
-  }
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    min-width: 56rem;
-    font-size: 0.9rem;
-  }
-  thead th {
-    position: sticky;
-    top: 0;
-    background: var(--surface-2);
-    text-align: left;
-    font-size: 0.78rem;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--muted);
-    padding: 0.75rem 0.85rem;
-    border-bottom: 1px solid var(--border);
-    white-space: nowrap;
-  }
-  tbody tr + tr th,
-  tbody tr + tr td {
-    border-top: 1px solid var(--border);
-  }
-  tbody th,
-  tbody td {
-    padding: 0.8rem;
-    vertical-align: top;
-    text-align: left;
-    font-weight: 400;
-  }
-  tbody tr:nth-child(even) th,
-  tbody tr:nth-child(even) td {
-    background: color-mix(in srgb, var(--border) 22%, transparent);
-  }
-  .tall {
-    text-align: right;
-  }
-  th.tall {
-    text-align: right;
-  }
-  .banknavn {
-    display: block;
-    font-weight: 600;
-  }
-  .tidligere,
-  table .note {
-    display: block;
-    font-size: 0.78rem;
-    color: var(--muted);
-    line-height: 1.4;
-    margin: 0.15rem 0 0;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: none;
-    text-wrap: pretty;
-  }
-  .tabellramme td:last-child a {
-    overflow-wrap: break-word;
-    font-size: 0.84rem;
-  }
-  .belop {
-    font-variant-numeric: tabular-nums;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .enhet {
-    color: var(--muted);
-    font-size: 0.78rem;
-    margin-left: 0.2rem;
-  }
-  .midt {
-    text-align: center;
-  }
-  .ubekreftet .banknavn::after {
-    content: ' ·  ubekreftet';
-    font-weight: 400;
-    font-size: 0.78rem;
-    color: var(--gold);
-  }
-
-  .merke {
-    display: inline-block;
-    margin-top: 0.3rem;
-    font-size: 0.72rem;
-    padding: 0.05rem 0.45rem;
-    border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--border));
-    background: var(--gold-soft);
-    color: var(--fg);
-  }
-
-  /* Fire nivåer, skilt på både farge og tekst, for fargen alene skal ikke bære
-     informasjonen. */
-  .nivå {
-    display: inline-block;
-    font-size: 0.78rem;
-    font-weight: 600;
-    padding: 0.1rem 0.5rem;
-    border-radius: 999px;
-    border: 1px solid currentColor;
-    white-space: nowrap;
-  }
-  .nivå-0 {
-    color: var(--accent);
-  }
-  .nivå-1 {
-    color: var(--accent-hover);
-  }
-  .nivå-2 {
-    color: var(--gold);
-  }
-  .nivå-3 {
-    color: var(--danger);
-  }
-
-  .kid {
-    font-size: 0.82rem;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .kid-ja {
-    color: var(--accent);
-  }
-  .kid-nei {
-    color: var(--danger);
-  }
-
-  details {
-    margin-top: 0.45rem;
-    max-width: 22rem;
-  }
-  summary {
-    cursor: pointer;
-    font-size: 0.78rem;
-    color: var(--muted);
-  }
-  details p {
-    font-size: 0.82rem;
-    margin: 0.4rem 0;
-    text-wrap: pretty;
-  }
-  details ul {
-    font-size: 0.8rem;
-    margin: 0.4rem 0 0;
-    padding-left: 1.1rem;
-    color: var(--muted);
-  }
-  details li {
-    margin-bottom: 0.2rem;
-  }
-
-  .skala {
-    margin: 1rem 0 2rem;
-    display: grid;
-    gap: 0.6rem;
-  }
-  .skala div {
-    display: grid;
-    grid-template-columns: 6.5rem 1fr;
-    gap: 0.8rem;
-    align-items: baseline;
-  }
-  .skala dt,
-  .skala dd {
-    margin: 0;
-  }
-  .skala dd {
-    font-size: 0.92rem;
-    color: var(--muted);
-  }
-  @media (max-width: 34rem) {
-    .skala div {
-      grid-template-columns: 1fr;
-      gap: 0.2rem;
-    }
-  }
-
-  .funn li {
-    margin-bottom: 0.6rem;
-  }
-  .info-cards-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.25rem;
-    margin-bottom: 1.35rem;
-  }
-  @media (max-width: 52rem) {
-    .info-cards-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-  .info-card h2,
-  .findings-card h2 {
-    margin-top: 0.15rem;
-  }
-  .findings-card {
-    border-color: var(--accent-line);
-    background: linear-gradient(160deg, var(--accent-soft), var(--surface) 58%);
-  }
-  .method-card {
-    background: var(--surface-2);
-  }
-  .method-card > p:last-child {
-    margin-bottom: 0;
-  }
-  code {
-    font-size: 0.85em;
-    background: color-mix(in srgb, var(--border) 45%, transparent);
-    padding: 0.1rem 0.3rem;
-    border-radius: 4px;
-  }
-  .mangler {
-    font-size: 0.92rem;
-    color: var(--muted);
-  }
-</style>
+  initBankpriserPage();
+</script>

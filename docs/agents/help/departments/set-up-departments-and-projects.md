@@ -55,7 +55,7 @@ afterwards**, because it is written into the SAF-T file.
 
 ## Good to know
 
-- After this, «Betaling» shows a list for the dimension on the form, with
+- After this, «Bokfør» shows a list for the dimension on the form, with
   «Ingen» first: [Put a payment on an avdeling or prosjekt](https://myntos.no/llms/help/payments/put-a-payment-on-an-avdeling.md).
 - Payments posted before the value existed stay on no value; they are shown
   as «Uten avdeling» in the result. A posted payment is moved by correcting it.

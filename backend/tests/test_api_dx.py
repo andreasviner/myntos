@@ -214,6 +214,7 @@ def test_agent_me_exposes_permissions_rate_limit_and_company_features(
         "landbruk": False,
         "ki_enabled": True,
         "custom_ki_backend": False,
+        "is_test": False,
     }
 
 

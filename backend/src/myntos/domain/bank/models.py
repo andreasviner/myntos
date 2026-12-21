@@ -224,9 +224,10 @@ class BankStatementLine(Base):
     )
     # "bekreftet" when somebody confirmed an existing voucher, "opprettet" when
     # the voucher was posted from this line, "flere_bilag" when the line is
-    # reconciled against several existing vouchers via BankLineVoucherMatch, or
+    # reconciled against several existing vouchers via BankLineVoucherMatch,
     # "splittet_bilag" when one voucher is split across multiple bank lines via
-    # BankVoucherSplitLine.
+    # BankVoucherSplitLine, or "overforing" when two own-account lines are
+    # reconciled together via BankLineTransferPair.
     match_kind: Mapped[str | None] = mapped_column(String(16))
     matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     matched_by_user_id: Mapped[int | None] = mapped_column(
@@ -243,12 +244,63 @@ class BankStatementLine(Base):
 
     @property
     def is_matched(self) -> bool:
-        """True when reconciled to one voucher, several vouchers, or a split voucher."""
+        """True when reconciled to a voucher, several vouchers, a split, or an internal transfer."""
         return (
             self.transaction_pk is not None
             or bool(self.voucher_matches)
-            or self.match_kind == "splittet_bilag"
+            or self.match_kind in {"splittet_bilag", "overforing"}
         )
+
+
+class BankLineTransferPair(Base):
+    """Link reconciling an internal transfer between two of the company's own bank accounts.
+
+    Pairs an outgoing line (``from_line_id``, direction ``ut``) on one
+    :class:`CompanyBankAccount` with the matching incoming line (``to_line_id``,
+    direction ``inn``) of the exact same amount and currency on a second
+    :class:`CompanyBankAccount` in the same company.
+
+    - When the two physical bank accounts map to **different** GL accounts
+      (for example ``1920`` Driftskonto and ``1921`` Sparekonto), reconciling
+      the pair posts one balanced ``kontooverforing`` voucher
+      (``Dr to_gl / Cr from_gl``) and stores its id in ``transaction_pk``.
+    - When both physical bank accounts share the **same** GL account (for
+      example both mapped to ``1920``), the net GL effect is ``0.00 kr`` and
+      ``transaction_pk`` stays ``NULL`` so the ledger is not cluttered with
+      redundant self-debit/self-credit vouchers.
+
+    Removing the match on either side deletes this link and returns both lines
+    to unmatched status; any posted voucher remains immutable in the ledger.
+    """
+
+    __tablename__ = "bank_line_transfer_pair"
+    __table_args__ = (
+        UniqueConstraint("from_line_id", name="uq_bank_transfer_from_line"),
+        UniqueConstraint("to_line_id", name="uq_bank_transfer_to_line"),
+        CheckConstraint("from_line_id != to_line_id", name="ck_bank_transfer_distinct_lines"),
+        Index("ix_bank_transfer_company", "company_id"),
+        Index("ix_bank_transfer_tx", "transaction_pk"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    from_line_id: Mapped[int] = mapped_column(
+        ForeignKey("bank_statement_line.id", ondelete="CASCADE")
+    )
+    to_line_id: Mapped[int] = mapped_column(
+        ForeignKey("bank_statement_line.id", ondelete="CASCADE")
+    )
+    transaction_pk: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="SET NULL"), nullable=True
+    )
+    matched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    matched_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True
+    )
+
+    from_line: Mapped[BankStatementLine] = relationship(foreign_keys=[from_line_id])
+    to_line: Mapped[BankStatementLine] = relationship(foreign_keys=[to_line_id])
+    transaction: Mapped[Transaction | None] = relationship()
 
 
 class BankLineVoucherMatch(Base):

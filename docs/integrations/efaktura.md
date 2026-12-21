@@ -120,10 +120,15 @@ which is why `domain/ledger/bankkonto.py` borrows `kid.mod11_check_digit`
 instead of writing it twice. Each `CompanyBankAccount` may additionally carry
 an optional ISO 13616 **IBAN** (mod-97 validated via `validate_iban`) and ISO
 9362 **BIC/SWIFT** (`validate_bic`), snapshotted onto `SalesDocument.seller_iban`
-and `seller_bic` at issue. When present, EHF emits `seller_iban` in
-`cac:PayeeFinancialAccount/cbc:ID` (falling back to the Norwegian BBAN) and
-`seller_bic` in `cac:FinancialInstitutionBranch/cbc:ID`, and the PDF prints
-both formatted on the international payment line.
+and `seller_bic` at issue. For **domestic Norwegian NOK invoices** (`NO` seller,
+`NO` buyer, `NOK` currency, with an 11-digit `seller_bank_account`), EHF always
+emits the **11-digit Norwegian BBAN** in `cac:PayeeFinancialAccount/cbc:ID` and
+omits `cac:FinancialInstitutionBranch`, because Norwegian ERPs and banks treat
+an IBAN in `PayeeFinancialAccount/ID` as incompatible with domestic Norwegian
+KID (`cbc:PaymentID`). For **foreign-currency or cross-border invoices**, EHF
+emits `seller_iban` (falling back to the Norwegian BBAN) and `seller_bic` in
+`cac:FinancialInstitutionBranch/cbc:ID`. The PDF prints both the Norwegian
+account number and any stored IBAN/BIC on the international payment line.
 
 ### § 5-1-3: numbering
 
@@ -163,7 +168,7 @@ counting.
 
 Lines store UN/ECE Recommendation 20 unit codes (`HUR`, `EA`, `MON`, `MTK`, …)
 because EN 16931 / Peppol BIS Billing 3.0 requires `@unitCode` in the EHF XML.
-Human-readable surfaces, namely outgoing invoice PDFs (`domain/faktura/pdf.py`),
+Human-readable surfaces, namely outgoing invoice PDFs (`domain/faktura/pdf/`),
 packing slips (`domain/faktura/pakkseddel.py`), the public customer portal
 (`domain/faktura/portal.py`), and incoming EHF PDFs
 (`domain/peppol/incoming_pdf.py`), translate those codes through
@@ -235,11 +240,15 @@ three fixed length slots and Modulus 10/11 selector). Therefore:
 
 - When `payment_reference_auto` is omitted on draft creation (including manual
   invoices, recurring templates, time/project billing, quotes, and automated KI
-  subscription billing), Myntos enables automatic KID **only** when the chosen
+  subscription billing), Myntos enables automatic KID **only** for domestic
+  Norwegian NOK invoices (`NOK`, `NO` seller and `NO` buyer) when the chosen
   seller bank account has `ocr_enabled = true` (set per account on
-  `/organisasjon/#selskap`). Enabling KID manually on an account with
-  `ocr_enabled = false` raises a non-blocking compliance warning (`advarsel`)
-  before issue.
+  `/organisasjon/#selskap`). Foreign-currency and foreign-buyer drafts default
+  KID **off** even when `ocr_enabled = true`, because IBAN/international
+  transfers cannot carry a Norwegian KID. Enabling KID manually on an account
+  with `ocr_enabled = false`, or on a foreign-currency / cross-border invoice,
+  raises a non-blocking compliance warning (`advarsel`) before issue (and
+  auto-opens the review details panel on `/faktura/`).
 - Each bank account can configure its automatic KID structure to match its bank
   OCR agreement:
   - `ocr_kid_format`: `"dato_faktura"` (`YYYYMMDD` + invoice number + check

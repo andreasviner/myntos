@@ -1,0 +1,159 @@
+/* Styles for the payroll payment-recording modal dialog on /lonn/. */
+
+dialog.payout-dialog {
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.45rem 1.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  overflow-y: auto;
+  box-shadow:
+    0 4px 12px rgb(10 26 22 / 8%),
+    0 24px 48px -20px rgb(10 26 22 / 24%);
+}
+dialog.payout-dialog::backdrop {
+  background: rgb(6 19 16 / 0.45);
+}
+.payout-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.payout-dialog-head h3 {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+}
+.payout-dialog-lead {
+  margin: 0 0 1rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.payout-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+#payroll-payments-dialog .payout-item {
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+#payroll-payments-dialog .payout-item[data-state='paid'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+#payroll-payments-dialog .payout-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin-bottom: 0.3rem;
+}
+#payroll-payments-dialog .payout-item-title {
+  font-size: 0.94rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+}
+#payroll-payments-dialog .payout-item-meta {
+  margin: 0 0 0.7rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+#payroll-payments-dialog .payout-fields {
+  display: grid;
+  grid-template-columns: minmax(8.5rem, 10rem) minmax(7.5rem, 9rem) minmax(10rem, 1fr);
+  gap: 0.6rem;
+  margin-bottom: 0.7rem;
+}
+#payroll-payments-dialog .payout-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+#payroll-payments-dialog .payout-field input {
+  width: 100%;
+  padding: 0.48rem 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 400;
+  min-height: 2.35rem;
+}
+#payroll-payments-dialog .payout-field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+#payroll-payments-dialog .payout-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+#payroll-payments-dialog .payout-done-note {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--fg);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+#payroll-payments-dialog .payout-override {
+  margin-top: 0.6rem;
+  font-size: 0.83rem;
+}
+#payroll-payments-dialog .payout-override summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+}
+#payroll-payments-dialog .payout-override-body {
+  margin-top: 0.65rem;
+}
+#payroll-payments-dialog .payout-item .status {
+  margin: 0.55rem 0 0;
+  font-size: 0.84rem;
+}
+.payout-dialog-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1.15rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+.payout-dialog-foot .link-quiet {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+.payout-dialog-foot .link-quiet:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (max-width: 38rem) {
+  dialog.payout-dialog {
+    padding: 1.15rem;
+  }
+  #payroll-payments-dialog .payout-fields {
+    grid-template-columns: 1fr;
+  }
+}

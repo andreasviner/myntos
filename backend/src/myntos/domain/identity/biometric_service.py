@@ -202,6 +202,10 @@ async def _resolve_active_device_and_user(
         raise AccountDisabledError("kontoen er deaktivert")
     if await service.is_bankid_account(db, user.id):
         raise BankidAccountError("kontoen logger inn med BankID, så logg inn med BankID")
+    # SEC-20: password lockout (``user.locked_until``) intentionally does not
+    # block cryptographic P-256 biometric sign-in (matching ``auth/passkeys.py``),
+    # so remote password brute-force against a victim's email cannot DoS their
+    # hardware-backed device login; per-challenge attempts are still capped at 3.
     return device, user
 
 

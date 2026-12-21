@@ -2,6 +2,7 @@
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/amelding.css';
 ---
 
 <BaseLayout
@@ -483,372 +484,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </div>
 </BaseLayout>
 
-<style>
-  .page-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1rem;
-  }
-  .page-head h1 {
-    margin: 0;
-    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
-  }
-  .head-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-  .eyebrow {
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    font-size: 0.78rem;
-    font-weight: 700;
-    color: var(--muted);
-    margin: 0 0 0.4rem;
-  }
-  .orgnr {
-    margin: 0.2rem 0 0;
-  }
-  .lead {
-    color: var(--muted);
-    max-width: 72ch;
-    margin: 0 0 1rem;
-  }
-  .notice {
-    padding: 0.85rem 1rem;
-    border-radius: var(--radius-small);
-    border: 1px solid var(--border);
-    margin-bottom: 1rem;
-    font-size: 0.92rem;
-    line-height: 1.5;
-  }
-  .notice-warn {
-    background: var(--gold-soft);
-  }
-  .notice-sub {
-    display: block;
-    margin-top: 0.35rem;
-    color: var(--fg);
-  }
-  .external-hint {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem 1.25rem;
-    padding: 0.9rem 1.15rem;
-    margin-bottom: 1.1rem;
-    border-radius: var(--radius);
-    border: 1px solid var(--accent-line);
-    background: var(--accent-soft);
-    font-size: 0.92rem;
-  }
-  .external-hint p {
-    margin: 0;
-    max-width: 56ch;
-  }
-  .external-hint-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-  .card {
-    border: 1px solid var(--card-border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    box-shadow: var(--shadow);
-    padding: 1.35rem 1.5rem;
-    margin-bottom: 1.25rem;
-  }
-  .card-head {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 0.75rem;
-    margin-bottom: 0.9rem;
-  }
-  .card-title {
-    margin: 0;
-    font-size: 1.15rem;
-  }
-  .card-hint {
-    margin: 0.2rem 0 0;
-    color: var(--muted);
-    font-size: 0.88rem;
-  }
-  .period-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 0.5rem;
-  }
-  .inline-field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    font-size: 0.82rem;
-  }
-  .inline-field input,
-  .inline-field select {
-    padding: 0.42rem 0.65rem;
-    font-size: 0.9rem;
-    line-height: 1.2;
-  }
-  .inline-field input[type='number'] {
-    width: 5.5rem;
-  }
-  .inline-field select {
-    width: auto;
-  }
-  .totals {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-    gap: 0.65rem 1.25rem;
-    margin: 0 0 0.9rem;
-    padding: 0.75rem;
-    background: var(--bg-tint);
-    border-radius: var(--radius-small);
-    font-size: 0.9rem;
-  }
-  .totals dt {
-    color: var(--muted);
-    font-size: 0.82rem;
-  }
-  .totals dd {
-    margin: 0.1rem 0 0;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-  .findings {
-    margin: 0 0 0.85rem;
-    padding: 0.65rem 1rem 0.65rem 1.8rem;
-    border-radius: var(--radius-small);
-    font-size: 0.88rem;
-  }
-  .findings.errors {
-    background: var(--danger-bg);
-    color: var(--negative);
-  }
-  .findings.notes {
-    background: var(--gold-soft);
-  }
-  .form-actions,
-  .amelding-page :global(.form-actions) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 0.9rem;
-  }
-  .table-scroll {
-    overflow-x: auto;
-  }
-  .data {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.9rem;
-  }
-  .data th,
-  .amelding-page :global(.data td) {
-    padding: 0.55rem 0.65rem;
-    border-bottom: 1px solid var(--border);
-    text-align: left;
-    vertical-align: top;
-  }
-  .data th.num,
-  .amelding-page :global(.data td.num) {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .amelding-page :global(.diff-bad) {
-    color: var(--negative);
-    font-weight: 700;
-  }
-  .amelding-page :global(.diff-ok) {
-    color: var(--positive);
-    font-weight: 600;
-  }
-  .subs-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.85rem;
-  }
-  .amelding-page :global(.sub-card) {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    padding: 0.95rem;
-  }
-  .amelding-page :global(.sub-head) {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.5rem;
-  }
-  .amelding-page :global(.sub-meta) {
-    color: var(--muted);
-    font-size: 0.85rem;
-    margin: 0.25rem 0;
-  }
-  .amelding-page :global(.pay-grid) {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-    gap: 0.5rem 1rem;
-    padding: 0.7rem;
-    margin-top: 0.55rem;
-    border-radius: var(--radius-small);
-    background: var(--bg-tint);
-    font-size: 0.86rem;
-  }
-  .amelding-page :global(.badge) {
-    display: inline-block;
-    padding: 0.15rem 0.55rem;
-    border-radius: 999px;
-    font-size: 0.78rem;
-    font-weight: 600;
-    border: 1px solid var(--border);
-    background: var(--bg-tint);
-  }
-  .amelding-page :global(.badge[data-tone='positive']) {
-    color: var(--positive);
-    border-color: var(--positive);
-  }
-  .amelding-page :global(.badge[data-tone='warning']) {
-    background: var(--gold-soft);
-  }
-  .amelding-page :global(.badge[data-tone='negative']) {
-    background: var(--danger-bg);
-    color: var(--negative);
-    border-color: var(--negative);
-  }
-  .empty {
-    color: var(--muted);
-    font-size: 0.92rem;
-    margin: 0.6rem 0;
-  }
-  .a07-mode-switch {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-bottom: 0.85rem;
-  }
-  .a07-mode-btn {
-    padding: 0.55rem 0.9rem;
-    min-height: 2.75rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    color: var(--fg);
-    font-size: 0.88rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .a07-mode-btn[aria-pressed='true'] {
-    background: var(--accent-soft);
-    border-color: var(--accent-line);
-    color: var(--accent);
-  }
-  .a07-mode-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .a07-source-panel {
-    margin-bottom: 0.75rem;
-  }
-  .a07-file-field input[type='file'] {
-    padding: 0.35rem 0.5rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    font-size: 0.88rem;
-  }
-  .a07-preview {
-    margin-top: 0.9rem;
-    padding-top: 0.9rem;
-    border-top: 1px solid var(--border);
-  }
-  .a07-info-note {
-    margin-top: 0.85rem;
-    margin-bottom: 0.75rem;
-    background: var(--bg-tint);
-  }
-  .a07-info-note p {
-    margin: 0;
-  }
-  .a07-check-field {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    min-height: 2.75rem;
-    margin-top: 0.85rem;
-    font-size: 0.9rem;
-    line-height: 1.45;
-    cursor: pointer;
-  }
-  .a07-check-field input[type='checkbox'] {
-    flex-shrink: 0;
-  }
-  .a07-done-box {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    margin-top: 0.9rem;
-    padding: 0.85rem 1rem;
-    border: 1px solid var(--accent-line);
-    border-radius: var(--radius-small);
-    background: var(--accent-soft);
-  }
-  .a07-done-box p {
-    margin: 0;
-    font-size: 0.92rem;
-    font-weight: 600;
-  }
-  .amelding-page :global(.mono-cell) {
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .elsewhere-panel {
-    margin: 0 0 1rem;
-    padding: 0.9rem 1rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--bg-tint);
-  }
-  .elsewhere-fields {
-    margin-top: 0.65rem;
-  }
-  .elsewhere-note-field {
-    flex: 1 1 14rem;
-    min-width: 12rem;
-  }
-  .elsewhere-note-field input {
-    width: 100%;
-  }
-  .ew-amounts-details {
-    margin-top: 0.7rem;
-  }
-  .ew-amounts-details summary {
-    cursor: pointer;
-    font-size: 0.86rem;
-    font-weight: 600;
-    color: var(--accent);
-  }
-  .rec-payment-hint {
-    margin-top: 0.85rem;
-  }
-  .poll-status {
-    margin: 0 0 0.75rem;
-  }
-</style>
-
 <script>
   import {
     ApiError,
@@ -894,9 +529,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { normaliseAmount } from '../lib/amount';
   import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, isoDate, kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, formatDecimalDisplay, formatDecimalInput, isoDate, kroner, orgnummer } from '../lib/format';
   import { t } from '../lib/i18n';
-  import { MONTH_NAMES, formatPeriodLabel } from '../lib/lonn';
+  import { MONTH_NAMES, formatPeriodLabel, formatPeriodLabelEn } from '../lib/lonn';
+  import {
+    isIsoDateString,
+    parseMonthInput,
+    parseYearInput,
+  } from '../lib/lonn_page/form_validation';
   import { createStatusPoller } from '../lib/polling';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -939,7 +579,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       onDone: async (updated) => {
         subsPollStatus.textContent = '';
         show(subsPollStatus, false);
-        await Promise.all([refreshOverview(), loadReconciliation()]);
         setStatus(
           subsStatus,
           updated.status === 'avvist'
@@ -947,6 +586,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             : `Hentet A03-tilbakemelding for ${updated.period}.`,
           updated.status === 'avvist' ? undefined : 'ok',
         );
+        await Promise.all([refreshOverview(), loadReconciliation()]).catch(() => undefined);
       },
       onTimeout: () => {
         subsPollStatus.textContent =
@@ -1085,7 +725,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const tr = document.createElement('tr');
         const afText = rec.arbeidsforhold.length
           ? rec.arbeidsforhold
-              .map((a) => `${a.arbeidsforhold_id} (${a.fte_percent} %, kode ${a.occupation_code})`)
+              .map((a) => `${a.arbeidsforhold_id} (${formatDecimalInput(a.fte_percent)} %, kode ${a.occupation_code})`)
               .join(', ')
           : 'Ingen';
         const incText = rec.inntekter.length
@@ -1095,8 +735,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 const qtySuffix =
                   i.antall && Number(i.antall) > 0
                     ? i.beskrivelse === 'kilometergodtgjoerelseBil'
-                      ? ` (${i.antall} km)`
-                      : ` (${i.antall} t)`
+                      ? ` (${formatDecimalDisplay(i.antall)} km)`
+                      : ` (${formatDecimalDisplay(i.antall)} t)`
                     : '';
                 const taxSuffix = !i.trekkpliktig && !i.utloeser_arbeidsgiveravgift ? ' [trekkfri]' : '';
                 return `${label}${qtySuffix}${taxSuffix}: ${kroner(i.beloep)}`;
@@ -1201,7 +841,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           card.append(pay);
         }
 
-        if (sub.error_message) {
+        const a03List = Array.isArray(sub.a03_messages)
+          ? sub.a03_messages.filter(
+              (m): m is { alvorlighetsgrad?: string; kode?: string; beskrivelse?: string } =>
+                Boolean(m && typeof m === 'object' && (m.beskrivelse || m.kode)),
+            )
+          : [];
+        if (a03List.length > 0) {
+          const ul = document.createElement('ul');
+          ul.className = `a03-messages${sub.status === 'avvist' ? ' is-rejected' : ''}`;
+          for (const item of a03List) {
+            const li = document.createElement('li');
+            const parts = [item.kode, item.alvorlighetsgrad].filter(Boolean).join(' · ');
+            li.textContent = parts
+              ? `${parts}: ${item.beskrivelse ?? ''}`
+              : (item.beskrivelse ?? '');
+            ul.append(li);
+          }
+          card.append(ul);
+        } else if (sub.error_message) {
           const errP = document.createElement('p');
           errP.className = 'sub-meta diff-bad';
           errP.textContent = sub.error_message;
@@ -1211,16 +869,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const actions = document.createElement('div');
         actions.className = 'form-actions';
         if (writable && sub.status !== 'opphevet' && sub.status !== 'avvist') {
-          const periodLabel = formatPeriodLabel(sub.year, sub.month);
+          const periodLabelNb = formatPeriodLabel(sub.year, sub.month);
+          const periodLabelEn = formatPeriodLabelEn(sub.year, sub.month);
           if (Number(sub.total_forskuddstrekk) > 0) {
             const taxLink = document.createElement('a');
             taxLink.className = 'btn btn-soft btn-small';
             const taxText = sub.forskuddstrekk_kid
               ? t(
-                  `Forskuddstrekk ${periodLabel} (KID ${sub.forskuddstrekk_kid})`,
-                  `Withholding tax ${periodLabel} (KID ${sub.forskuddstrekk_kid})`,
+                  `Forskuddstrekk ${periodLabelNb} (KID ${sub.forskuddstrekk_kid})`,
+                  `Withholding tax ${periodLabelEn} (KID ${sub.forskuddstrekk_kid})`,
                 )
-              : t(`Forskuddstrekk ${periodLabel}`, `Withholding tax ${periodLabel}`);
+              : t(`Forskuddstrekk ${periodLabelNb}`, `Withholding tax ${periodLabelEn}`);
             const taxParams = new URLSearchParams({
               type: 'forskuddstrekk',
               belop: sub.total_forskuddstrekk,
@@ -1237,10 +896,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             agaLink.className = 'btn btn-soft btn-small';
             const agaText = sub.aga_kid
               ? t(
-                  `Arbeidsgiveravgift ${periodLabel} (KID ${sub.aga_kid})`,
-                  `Employer's NIC (AGA) ${periodLabel} (KID ${sub.aga_kid})`,
+                  `Arbeidsgiveravgift ${periodLabelNb} (KID ${sub.aga_kid})`,
+                  `Employer's NIC (AGA) ${periodLabelEn} (KID ${sub.aga_kid})`,
                 )
-              : t(`Arbeidsgiveravgift ${periodLabel}`, `Employer's NIC (AGA) ${periodLabel}`);
+              : t(`Arbeidsgiveravgift ${periodLabelNb}`, `Employer's NIC (AGA) ${periodLabelEn}`);
             const agaParams = new URLSearchParams({
               type: 'arbeidsgiveravgift_oppgjor',
               belop: sub.total_aga,
@@ -1264,7 +923,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             void withdrawAmeldingFiledElsewhere(company.id, sub.id)
               .then(() => {
                 setStatus(subsStatus, `Angret merking for ${sub.period}.`, 'ok');
-                return Promise.all([refreshOverview(), loadReconciliation()]);
+                return Promise.all([refreshOverview(), loadReconciliation()]).catch(() => undefined);
               })
               .catch((err: unknown) => {
                 setStatus(
@@ -1290,7 +949,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               void pollAmeldingA03(company.id, sub.id)
                 .then(() => {
                   setStatus(subsStatus, `Hentet A03-tilbakemelding for ${sub.period}.`, 'ok');
-                  return Promise.all([refreshOverview(), loadReconciliation()]);
+                  return Promise.all([refreshOverview(), loadReconciliation()]).catch(() => undefined);
                 })
                 .catch((err: unknown) => {
                   setStatus(
@@ -1398,22 +1057,52 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function loadPreview(): Promise<void> {
-    const year = Number(el<HTMLInputElement>('#am-year').value);
-    const month = Number(el<HTMLSelectElement>('#am-month').value);
+    const year = parseYearInput(el<HTMLInputElement>('#am-year').value);
+    const month = parseMonthInput(el<HTMLSelectElement>('#am-month').value);
+    if (year === null || month === null) {
+      setStatus(
+        sendStatus,
+        t(
+          'Oppgi gyldig år (2020–2100) og måned (1–12) før du oppdaterer forhåndsvisningen.',
+          'Enter a valid year (2020–2100) and month (1–12) before refreshing the preview.',
+        ),
+      );
+      return;
+    }
     const prev = await previewAmelding(company.id, year, month);
     renderPreview(prev);
   }
 
   async function loadReconciliation(): Promise<void> {
-    const year = Number(el<HTMLInputElement>('#rec-year').value);
-    const from = Number(el<HTMLInputElement>('#rec-from').value);
-    const to = Number(el<HTMLInputElement>('#rec-to').value);
+    const year = parseYearInput(el<HTMLInputElement>('#rec-year').value);
+    const from = parseMonthInput(el<HTMLInputElement>('#rec-from').value);
+    const to = parseMonthInput(el<HTMLInputElement>('#rec-to').value);
+    if (year === null || from === null || to === null || from > to) {
+      setStatus(
+        recStatus,
+        t(
+          'Oppgi gyldig år (2020–2100) og månedsintervall (1–12, fra må være før eller lik til).',
+          'Enter a valid year (2020–2100) and month range (1–12, start month must not exceed end month).',
+        ),
+      );
+      return;
+    }
     const rec = await getAmeldingReconciliation(company.id, year, from, to);
     renderReconciliation(rec);
   }
 
   async function loadSammenstilling(): Promise<void> {
-    const year = Number(el<HTMLInputElement>('#sam-year').value);
+    const year = parseYearInput(el<HTMLInputElement>('#sam-year').value);
+    if (year === null) {
+      setStatus(
+        pageStatus,
+        t(
+          'Oppgi et gyldig inntektsår mellom 2020 og 2100.',
+          'Enter a valid income year between 2020 and 2100.',
+        ),
+      );
+      return;
+    }
     const data = await listSammenstilling(company.id, year);
     renderSammenstilling(data);
   }
@@ -1482,7 +1171,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const tr = document.createElement('tr');
         const afText = rec.employments.length
           ? rec.employments
-              .map((a) => `${a.arbeidsforhold_id} (${a.fte_percent} %, kode ${a.occupation_code})`)
+              .map((a) => `${a.arbeidsforhold_id} (${formatDecimalInput(a.fte_percent)} %, kode ${a.occupation_code})`)
               .join(', ')
           : 'Ingen arbeidsforhold';
 
@@ -1548,14 +1237,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#elsewhere-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const btn = el<HTMLButtonElement>('#ew-submit-btn');
-    const year = Number(el<HTMLInputElement>('#ew-year').value);
-    const month = Number(el<HTMLSelectElement>('#ew-month').value);
+    const year = parseYearInput(el<HTMLInputElement>('#ew-year').value);
+    const month = parseMonthInput(el<HTMLSelectElement>('#ew-month').value);
     const filedOn = el<HTMLInputElement>('#ew-filed-on').value.trim();
     const note = el<HTMLInputElement>('#ew-note').value.trim();
     const grossRaw = el<HTMLInputElement>('#ew-gross').value.trim();
     const taxRaw = el<HTMLInputElement>('#ew-tax').value.trim();
     const agaRaw = el<HTMLInputElement>('#ew-aga').value.trim();
-    if (!filedOn) {
+    if (year === null || month === null) {
+      setStatus(
+        subsStatus,
+        t(
+          'Oppgi gyldig år (2020–2100) og måned (1–12).',
+          'Enter a valid year (2020–2100) and month (1–12).',
+        ),
+      );
+      return;
+    }
+    if (!filedOn || !isIsoDateString(filedOn)) {
       setStatus(subsStatus, 'Oppgi innsendingsdato før du lagrer merkingen.');
       return;
     }
@@ -1568,6 +1267,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         t(
           'Ett av beløpene kunne ikke leses. Bruk tall, for eksempel 15000 eller 15000,50.',
           'One of the amounts could not be parsed. Use numbers, for example 15000 or 15000.50.',
+        ),
+      );
+      return;
+    }
+    if (
+      (grossVal !== null && Number(grossVal) < 0) ||
+      (taxVal !== null && Number(taxVal) < 0) ||
+      (agaVal !== null && Number(agaVal) < 0)
+    ) {
+      setStatus(
+        subsStatus,
+        t(
+          'Beløp må oppgis som positive tall (0 eller høyere), også for forskuddstrekk.',
+          'Amounts must be non-negative numbers (0 or higher), including withholding tax.',
         ),
       );
       return;
@@ -1594,7 +1307,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           `Merket a-melding for ${sub.period} som sendt fra et annet program.`,
           'ok',
         );
-        return Promise.all([refreshOverview(), loadReconciliation()]);
+        return Promise.all([refreshOverview(), loadReconciliation()]).catch(() => undefined);
       })
       .catch((err: unknown) => {
         setStatus(
@@ -1627,11 +1340,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#am-send-btn').addEventListener('click', () => {
     stopA03Polling();
+    const year = parseYearInput(el<HTMLInputElement>('#am-year').value);
+    const month = parseMonthInput(el<HTMLSelectElement>('#am-month').value);
+    if (year === null || month === null) {
+      setStatus(
+        sendStatus,
+        t(
+          'Oppgi gyldig år (2020–2100) og måned (1–12) før du sender a-melding.',
+          'Enter a valid year (2020–2100) and month (1–12) before submitting A-melding.',
+        ),
+      );
+      return;
+    }
     const btn = el<HTMLButtonElement>('#am-send-btn');
     btn.disabled = true;
     setStatus(sendStatus, '');
-    const year = Number(el<HTMLInputElement>('#am-year').value);
-    const month = Number(el<HTMLSelectElement>('#am-month').value);
     void submitAmelding(company.id, year, month)
       .then(async (sub) => {
         const willPoll =
@@ -1645,10 +1368,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             : `A-melding for ${sub.period} er sendt til Skatteetaten (status: ${ameldingStatusMeta(sub.status).label}).`,
           'ok',
         );
-        await Promise.all([refreshOverview(), loadReconciliation()]);
         if (willPoll) {
           startA03Polling(sub, 3500);
         }
+        await Promise.all([refreshOverview(), loadReconciliation()]).catch(() => undefined);
       })
       .catch((err: unknown) => {
         setStatus(
@@ -1657,7 +1380,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         );
       })
       .finally(() => {
-        btn.disabled = false;
+        if (lastPreview !== null) {
+          renderPreview(lastPreview);
+        } else {
+          btn.disabled = false;
+        }
       });
   });
 
@@ -1672,12 +1399,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#rec-fetch-a07-btn').addEventListener('click', () => {
+    const year = parseYearInput(el<HTMLInputElement>('#rec-year').value);
+    const from = parseMonthInput(el<HTMLInputElement>('#rec-from').value);
+    const to = parseMonthInput(el<HTMLInputElement>('#rec-to').value);
+    if (year === null || from === null || to === null || from > to) {
+      setStatus(
+        recStatus,
+        t(
+          'Oppgi gyldig år (2020–2100) og månedsintervall (1–12, fra må være før eller lik til).',
+          'Enter a valid year (2020–2100) and month range (1–12, start month must not exceed end month).',
+        ),
+      );
+      return;
+    }
     const btn = el<HTMLButtonElement>('#rec-fetch-a07-btn');
     btn.disabled = true;
     setStatus(recStatus, '');
-    const year = Number(el<HTMLInputElement>('#rec-year').value);
-    const from = Number(el<HTMLInputElement>('#rec-from').value);
-    const to = Number(el<HTMLInputElement>('#rec-to').value);
     void fetchA07Reconciliation(company.id, year, from, to)
       .then((rec) => {
         renderReconciliation(rec);
@@ -1691,7 +1428,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               : `Hentet A07 fra Skatteetaten og bekreftet ${monthText}. Se avvikene som er markert under.`,
             rec.is_balanced ? 'ok' : undefined,
           );
-          return refreshOverview();
+          return refreshOverview().catch(() => undefined);
         }
         setStatus(
           recStatus,
@@ -1748,10 +1485,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   el('#a07-preview-live-btn').addEventListener('click', () => {
+    const year = parseYearInput(el<HTMLInputElement>('#a07-year').value);
+    const from = parseMonthInput(el<HTMLInputElement>('#a07-from').value);
+    const to = parseMonthInput(el<HTMLInputElement>('#a07-to').value);
+    if (year === null || from === null || to === null || from > to) {
+      setStatus(
+        a07Status,
+        t(
+          'Oppgi gyldig år (2020–2100) og månedsintervall (1–12, fra må være før eller lik til).',
+          'Enter a valid year (2020–2100) and month range (1–12, start month must not exceed end month).',
+        ),
+      );
+      return;
+    }
     const btn = el<HTMLButtonElement>('#a07-preview-live-btn');
-    const year = Number(el<HTMLInputElement>('#a07-year').value);
-    const from = Number(el<HTMLInputElement>('#a07-from').value);
-    const to = Number(el<HTMLInputElement>('#a07-to').value);
     btn.disabled = true;
     btn.textContent = 'Henter A07 fra Skatteetaten …';
     setStatus(a07Status, '');
@@ -1835,9 +1582,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     let req: Promise<A07ImportResult>;
     if (a07Mode === 'live') {
-      const year = a07PreviewPeriod?.year ?? Number(el<HTMLInputElement>('#a07-year').value);
-      const from = a07PreviewPeriod?.from ?? Number(el<HTMLInputElement>('#a07-from').value);
-      const to = a07PreviewPeriod?.to ?? Number(el<HTMLInputElement>('#a07-to').value);
+      const year = a07PreviewPeriod?.year ?? parseYearInput(el<HTMLInputElement>('#a07-year').value);
+      const from = a07PreviewPeriod?.from ?? parseMonthInput(el<HTMLInputElement>('#a07-from').value);
+      const to = a07PreviewPeriod?.to ?? parseMonthInput(el<HTMLInputElement>('#a07-to').value);
+      if (year === null || from === null || to === null || from > to) {
+        btn.disabled = false;
+        btn.textContent = 'Importer fra A07';
+        setStatus(
+          a07Status,
+          t(
+            'Oppgi gyldig år (2020–2100) og månedsintervall (1–12, fra må være før eller lik til).',
+            'Enter a valid year (2020–2100) and month range (1–12, start month must not exceed end month).',
+          ),
+        );
+        return;
+      }
       req = importA07FromSkatteetaten(company.id, {
         year,
         month_from: from,
@@ -1909,7 +1668,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       stopA03Polling();
       el<HTMLInputElement>('#am-year').value = String(wantedPeriod.year);
       el<HTMLSelectElement>('#am-month').value = String(wantedPeriod.month);
-      if (company !== undefined) {
+      if (company !== undefined && overview !== undefined) {
         void loadPreview()
           .then(() => {
             maybeStartActiveMonthA03Polling();

@@ -1,0 +1,168 @@
+/* Delt forhåndsvisningsdialog for faktura-PDF-utseende («Vis eksempel» på /organisasjon/ og /faktura/). */
+dialog.pdf-style-preview-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(56rem, calc(100vw - 1.5rem));
+  height: min(54rem, calc(100dvh - 1.5rem));
+  max-width: 100%;
+  max-height: calc(100dvh - 1.5rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-lifted);
+  overflow: hidden;
+}
+
+dialog.pdf-style-preview-dialog::backdrop {
+  background: rgb(6 19 16 / 45%);
+  backdrop-filter: blur(3px);
+}
+
+dialog.pdf-style-preview-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.pdf-style-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1.2rem 0.8rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-tint);
+  flex: 0 0 auto;
+}
+
+.pdf-style-preview-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 740;
+  line-height: 1.25;
+  color: var(--fg-strong);
+}
+
+.pdf-style-preview-sub {
+  margin: 0.2rem 0 0;
+  font-size: 0.83rem;
+  color: var(--muted);
+  max-width: 62ch;
+}
+
+.pdf-style-preview-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.65rem 1.2rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex: 0 0 auto;
+}
+
+.pdf-style-preview-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.15rem;
+  padding: 0.28rem 0.78rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 0.83rem;
+  font-weight: 560;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.pdf-style-preview-pill:hover,
+.pdf-style-preview-pill:focus-visible {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pdf-style-preview-pill[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 660;
+}
+
+.pdf-style-preview-stage {
+  flex: 1 1 auto;
+  min-height: 14rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-2);
+  padding: 0.75rem;
+  overflow: hidden;
+  gap: 0.55rem;
+}
+
+.email-style-preview-meta {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  font-size: 0.82rem;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.email-style-preview-meta strong {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+
+.pdf-style-preview-state {
+  margin: 0;
+  padding: 1rem 1.25rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+  text-align: center;
+  max-width: 48ch;
+}
+
+.pdf-style-preview-frame {
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: #ffffff;
+  transition: opacity 150ms ease;
+}
+
+.pdf-style-preview-frame.is-reloading {
+  opacity: 0.55;
+}
+
+.pdf-style-preview-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding: 0.75rem 1.2rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  flex: 0 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-style-preview-pill,
+  .pdf-style-preview-frame {
+    transition: none;
+  }
+}

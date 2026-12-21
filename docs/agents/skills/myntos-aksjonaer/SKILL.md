@@ -124,8 +124,13 @@ on «Godkjenning». Amounts and par values are decimal strings (`"30000.00"`,
 
 - `POST /api/v1/companies/{company_id}/aksjonaer/aksjeklasser`: create a share
   class (`code` `"01"`..`"13"`, `name`, optional `isin` and opening figures).
+  `opening_year` is the prior year whose 31.12 closing balance is used as the
+  01.01 opening balance of `opening_year + 1` (e.g. `2025` for 01.01.2026);
+  leave it `null` when recording a company from its `stiftelse` event.
 - `PATCH /api/v1/companies/{company_id}/aksjonaer/aksjeklasser/{share_class_id}`:
-  update share class name, ISIN, or opening balances.
+  update share class name, ISIN, or opening balances. Pass `"opening_year": null`
+  (or `"clear_opening_year": true`) to clear `opening_year`; omit the field to
+  keep it unchanged (same for `isin`).
 - `DELETE /api/v1/companies/{company_id}/aksjonaer/aksjeklasser/{share_class_id}`:
   delete an unused share class (refused if it has events or filings).
 - `POST /api/v1/companies/{company_id}/aksjonaer/aksjonaerer`: add a

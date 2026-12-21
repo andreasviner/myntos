@@ -8,7 +8,7 @@ Proves the hard zero-books boundary for ``OrganizationRole.EMPLOYEE`` (``ansatt`
    while injecting ZERO accounting or colleague data into the prompt, blocking
    cross-scope / cross-user thread access (404), dropping books action proposals,
    and executing confirmed ``registrer_timer`` proposals safely.
-4. Remote MCP server hides all 7 accounting tools in ``tools/list`` for ``ansatt``,
+4. Remote MCP server hides all 11 accounting tools in ``tools/list`` for ``ansatt``,
    refuses them with ``permission_denied`` on ``tools/call``, and executes the 8
    self-scoped employee/timelister tools cleanly.
 5. Full upgraded Timelister (pause/resume clock, Fra-Til, copy previous week,
@@ -536,3 +536,76 @@ def test_zero_financial_and_colleague_leaks_across_self_endpoints(client: TestCl
     assert emp_client.get("/api/v1/klienter").json()["clients"] == []
     # Verify /companies/{cid} redacted bank_accounts
     assert emp_client.get(f"/api/v1/companies/{cid}").json()["bank_accounts"] == []
+
+
+def test_remote_mcp_hides_and_refuses_all_accounting_tools_for_ansatt(
+    client: TestClient,
+) -> None:
+    """An ``ansatt`` agent key never sees or calls any accounting MCP tool."""
+    company = _setup_owner_company(client)
+    cid = int(company["id"])
+    _enable_agent_access(client, cid)
+    seeded = _seed_sensitive_books_and_colleague(client, cid)
+
+    emp_client, _ = _invite_and_accept_ansatt(
+        client,
+        cid,
+        email="mcp-ansatt@nordlys.no",
+        full_name="MCP Ansatt",
+        employee_id=seeded["kari_emp_id"],
+        portal="timelister",
+    )
+    token = _issue_agent_access_token(emp_client, cid, scopes=["read", "write"])
+    anon_client = _new_client(client)
+
+    listed = anon_client.post(
+        "/api/v1/mcp",
+        headers=_bearer(token),
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    )
+    assert listed.status_code == 200, listed.text
+    names = {tool["name"] for tool in listed.json()["result"]["tools"]}
+    forbidden = {
+        "get_company_overview",
+        "list_vouchers",
+        "get_resultat_balanse",
+        "list_invoices",
+        "list_deadlines",
+        "search_kontohjelp",
+        "get_agent_permissions",
+        "list_projects",
+        "get_project_report",
+        "get_dimension_report",
+        "create_invoice_draft",
+        "upload_to_mottak",
+    }
+    assert names.isdisjoint(forbidden), (
+        f"Accounting MCP tools leaked to ansatt: {names & forbidden}"
+    )
+    assert "list_my_projects" in names
+
+    # Calling accounting tools directly must fail closed with permission_denied
+    for idx, tool_name in enumerate(
+        (
+            "get_agent_permissions",
+            "list_projects",
+            "get_project_report",
+            "get_dimension_report",
+            "upload_to_mottak",
+        ),
+        start=2,
+    ):
+        call = anon_client.post(
+            "/api/v1/mcp",
+            headers=_bearer(token),
+            json={
+                "jsonrpc": "2.0",
+                "id": idx,
+                "method": "tools/call",
+                "params": {"name": tool_name, "arguments": {}},
+            },
+        )
+        assert call.status_code == 200, call.text
+        res = call.json()["result"]
+        assert res["isError"] is True, res
+        assert res["structuredContent"]["error"] == "permission_denied", res

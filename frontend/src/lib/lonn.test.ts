@@ -57,7 +57,7 @@ describe('payroll display helpers', () => {
         skattekort_frikort_belop: null,
         skattekort_year: 2026,
       }),
-    ).toBe('Tabell 8000 / 34.00 % (2026)');
+    ).toBe('Tabell 8000 / 34 % (2026)');
     expect(
       formatSkattekort({
         skattekort_type: 'kildeskatt',
@@ -66,7 +66,7 @@ describe('payroll display helpers', () => {
         skattekort_frikort_belop: null,
         skattekort_year: 2026,
       }),
-    ).toBe('Kildeskatt 25.00 % (2026)');
+    ).toBe('Kildeskatt 25 % (2026)');
     expect(
       formatSkattekort({
         skattekort_type: 'mangler',

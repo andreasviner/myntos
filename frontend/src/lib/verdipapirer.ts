@@ -6,7 +6,15 @@
  * All monetary math runs in integer øre via BigInt (zero binary floats).
  */
 
-import type { FormueAssetKind, FormueValuation, OwnedSecurity, SecurityType } from './api';
+import type {
+  BrokerAccountBalance,
+  FormueAssetKind,
+  FormueValuation,
+  OwnedSecurity,
+  SecurityEventType,
+  SecurityType,
+} from './api';
+import { t } from './i18n';
 
 export const SECURITY_TYPE_LABELS: Record<SecurityType, string> = {
   aksje_norsk: 'Norsk aksje',
@@ -17,11 +25,94 @@ export const SECURITY_TYPE_LABELS: Record<SecurityType, string> = {
   annet: 'Annet verdipapir',
 };
 
+export function securityTypeLabel(kind: SecurityType): string {
+  switch (kind) {
+    case 'aksje_norsk':
+      return t('Norsk aksje', 'Norwegian share');
+    case 'aksje_utenlandsk':
+      return t('Utenlandsk aksje', 'Foreign share');
+    case 'aksjefond':
+      return t('Aksjefond', 'Equity fund');
+    case 'rentefond':
+      return t('Rentefond', 'Bond fund');
+    case 'obligasjon':
+      return t('Obligasjon', 'Bond');
+    case 'annet':
+      return t('Annet verdipapir', 'Other security');
+  }
+}
+
+export const SECURITY_EVENT_TYPE_LABELS: Record<SecurityEventType, string> = {
+  kjop: 'Kjøp',
+  salg: 'Salg',
+  utbytte: 'Utbytte',
+  verdiendring: 'Verdiendring',
+};
+
+export function securityEventTypeLabel(kind: SecurityEventType): string {
+  switch (kind) {
+    case 'kjop':
+      return t('Kjøp', 'Purchase');
+    case 'salg':
+      return t('Salg', 'Sale');
+    case 'utbytte':
+      return t('Utbytte', 'Dividend');
+    case 'verdiendring':
+      return t('Verdiendring', 'Valuation');
+  }
+}
+
 export const ASSET_KIND_LABELS: Record<FormueAssetKind, string> = {
   eiendom: 'Fast eiendom',
   verdipapir: 'Verdipapir / aksje',
   annet: 'Annen eiendel',
 };
+
+export function assetKindLabel(kind: FormueAssetKind): string {
+  switch (kind) {
+    case 'eiendom':
+      return t('Fast eiendom', 'Real estate');
+    case 'verdipapir':
+      return t('Verdipapir / aksje', 'Security / share');
+    case 'annet':
+      return t('Annen eiendel', 'Other asset');
+  }
+}
+
+/** Suggested default fritaksmetoden flag when creating a new security (never forces edits). */
+export function defaultFritaksmetodenForType(kind: SecurityType): boolean {
+  return kind === 'aksje_norsk' || kind === 'aksje_utenlandsk' || kind === 'aksjefond';
+}
+
+/** Parse a decimal quantity with up to 6 decimals into integer micro-units (1e-6), or null. */
+export function parseDecimalToMicros(raw: string): bigint | null {
+  const cleaned = raw.trim().replace(/[\s\u00a0\u202f]/g, '').replace(',', '.');
+  if (cleaned === '') return 0n;
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(cleaned);
+  if (match === null) return null;
+  const sign = match[1] === '-' ? -1n : 1n;
+  const whole = BigInt(match[2] ?? '0');
+  const fracRaw = match[3] ?? '';
+  if (fracRaw.length > 6) return null;
+  const padded = (fracRaw + '000000').slice(0, 6);
+  return sign * (whole * 1_000_000n + BigInt(padded));
+}
+
+/** Normalize a positive decimal quantity string for API payloads, or null if invalid / <= 0. */
+export function normalizePositiveQuantity(raw: string): string | null {
+  const micros = parseDecimalToMicros(raw);
+  if (micros === null || micros <= 0n) return null;
+  const cleaned = raw.trim().replace(/[\s\u00a0\u202f]/g, '').replace(',', '.');
+  return cleaned.startsWith('+') ? cleaned.slice(1) : cleaned;
+}
+
+/** Format a decimal quantity cleanly without trailing zeroes (e.g. "100.000000" -> "100"). */
+export function formatQuantity(raw: string): string {
+  const cleaned = raw.trim().replace(',', '.');
+  if (!/^-?\d+(?:\.\d+)?$/.test(cleaned)) return raw;
+  const trimmed = cleaned.includes('.') ? cleaned.replace(/\.?0+$/, '') : cleaned;
+  return (trimmed === '' || trimmed === '-0' ? '0' : trimmed).replace('.', ',');
+}
 
 /**
  * Parse a decimal string ("12 345,67", "-500.5", "0") into integer øre,
@@ -132,7 +223,10 @@ export function validateKommuneNr(raw: string): string | null {
   const cleaned = raw.trim();
   if (cleaned === '') return null;
   if (!/^\d{4}$/.test(cleaned)) {
-    return 'Kommunenummer må være 4 sifre (for eksempel 0301).';
+    return t(
+      'Kommunenummer må være 4 sifre (for eksempel 0301).',
+      'Municipality code must be 4 digits (for example 0301).',
+    );
   }
   return null;
 }
@@ -142,7 +236,10 @@ export function validateOptionalOrgnr(raw: string): string | null {
   const cleaned = raw.replace(/\s+/g, '');
   if (cleaned === '') return null;
   if (!/^\d{9}$/.test(cleaned)) {
-    return 'Organisasjonsnummer må være 9 sifre.';
+    return t(
+      'Organisasjonsnummer må være 9 sifre.',
+      'Organisation number must be 9 digits.',
+    );
   }
   return null;
 }
@@ -154,4 +251,136 @@ export function formatByteSize(bytes: number): string {
     return `${(bytes / 1024).toFixed(1).replace('.', ',')} kB`;
   }
   return `${(bytes / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
+}
+
+export interface SecuritiesBookSummary {
+  totalCost: string;
+  totalBookValue: string;
+  totalAdjustment: string;
+  activeCount: number;
+}
+
+/** Sum cost basis, book value, and valuation adjustments across owned securities. */
+export function computeSecuritiesBookSummary(
+  securities: Pick<OwnedSecurity, 'acquisition_cost' | 'book_value' | 'book_value_adjustment' | 'quantity'>[],
+): SecuritiesBookSummary {
+  let costOre = 0n;
+  let bookOre = 0n;
+  let adjOre = 0n;
+  let activeCount = 0;
+
+  for (const sec of securities) {
+    const cost = parseDecimalToOre(sec.acquisition_cost) ?? 0n;
+    const adj = parseDecimalToOre(sec.book_value_adjustment ?? '0') ?? 0n;
+    const book =
+      sec.book_value !== undefined
+        ? (parseDecimalToOre(sec.book_value) ?? cost + adj)
+        : cost + adj;
+    costOre += cost;
+    bookOre += book;
+    adjOre += adj;
+    const qty = parseDecimalToMicros(sec.quantity) ?? 0n;
+    if (qty > 0n || book > 0n) activeCount += 1;
+  }
+
+  return {
+    totalCost: oreToDecimalString(costOre),
+    totalBookValue: oreToDecimalString(bookOre),
+    totalAdjustment: oreToDecimalString(adjOre),
+    activeCount,
+  };
+}
+
+/** Sum GL balances across non-Norwegian / brokerage deposit accounts (1960+ sub-accounts). */
+export function sumBrokerBalancesOre(
+  accounts: Pick<BrokerAccountBalance, 'account_kind' | 'gl_balance'>[],
+): { totalOre: bigint; count: number } {
+  let totalOre = 0n;
+  let count = 0;
+  for (const acc of accounts) {
+    if (acc.account_kind === 'norsk_bank') continue;
+    count += 1;
+    totalOre += parseDecimalToOre(acc.gl_balance) ?? 0n;
+  }
+  return { totalOre, count };
+}
+
+/** Exact integer-øre preview for a securities purchase (gross + brokerage fee). */
+export function previewPurchaseTotalOre(
+  grossRaw: string,
+  feeRaw: string,
+): { grossOre: bigint; feeOre: bigint; totalOre: bigint } | null {
+  const grossOre = parseDecimalToOre(grossRaw);
+  const feeOre = parseDecimalToOre(feeRaw);
+  if (grossOre === null || feeOre === null || grossOre <= 0n || feeOre < 0n) return null;
+  return { grossOre, feeOre, totalOre: grossOre + feeOre };
+}
+
+export interface SalePreviewEstimate {
+  netProceedsOre: bigint;
+  estimatedCostBasisOre: bigint;
+  estimatedGainLossOre: bigint;
+}
+
+/** Exact BigInt preview of net proceeds, proportional average cost basis, and gain/loss. */
+export function previewSaleEstimate(opts: {
+  ownedQty: string;
+  ownedCost: string;
+  sellQtyRaw: string;
+  grossRaw: string;
+  feeRaw: string;
+}): SalePreviewEstimate | null {
+  const ownedMicros = parseDecimalToMicros(opts.ownedQty);
+  const sellMicros = parseDecimalToMicros(opts.sellQtyRaw);
+  const ownedCostOre = parseDecimalToOre(opts.ownedCost);
+  const grossOre = parseDecimalToOre(opts.grossRaw);
+  const feeOre = parseDecimalToOre(opts.feeRaw);
+  if (
+    ownedMicros === null ||
+    sellMicros === null ||
+    ownedCostOre === null ||
+    grossOre === null ||
+    feeOre === null ||
+    ownedMicros <= 0n ||
+    sellMicros <= 0n ||
+    sellMicros > ownedMicros ||
+    grossOre <= 0n ||
+    feeOre < 0n
+  ) {
+    return null;
+  }
+  const netProceedsOre = grossOre - feeOre;
+  const estimatedCostBasisOre =
+    sellMicros === ownedMicros
+      ? ownedCostOre
+      : (ownedCostOre * sellMicros + ownedMicros / 2n) / ownedMicros;
+  return {
+    netProceedsOre,
+    estimatedCostBasisOre,
+    estimatedGainLossOre: netProceedsOre - estimatedCostBasisOre,
+  };
+}
+
+/** Exact integer-øre preview for a received dividend (gross minus foreign withholding tax). */
+export function previewDividendNetOre(
+  grossRaw: string,
+  taxRaw: string,
+): { grossOre: bigint; taxOre: bigint; netOre: bigint } | null {
+  const grossOre = parseDecimalToOre(grossRaw);
+  const taxOre = parseDecimalToOre(taxRaw);
+  if (grossOre === null || taxOre === null || grossOre <= 0n || taxOre < 0n || taxOre > grossOre) {
+    return null;
+  }
+  return { grossOre, taxOre, netOre: grossOre - taxOre };
+}
+
+/** Exact integer-øre preview for a year-end valuation adjustment (new book minus current book). */
+export function previewValuationDeltaOre(
+  currentBook: string,
+  newBookRaw: string,
+): { currentOre: bigint; nextOre: bigint; deltaOre: bigint } | null {
+  const currentOre = parseDecimalToOre(currentBook);
+  const nextOre = parseDecimalToOre(newBookRaw);
+  if (currentOre === null || nextOre === null || nextOre < 0n) return null;
+  return { currentOre, nextOre, deltaOre: nextOre - currentOre };
 }

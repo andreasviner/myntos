@@ -110,6 +110,18 @@ export function incomeDescriptionLabel(code: string): string {
       return 'Diett uten overnatting';
     case 'reiseNattillegg':
       return 'Ulegitimert nattillegg';
+    case 'elektroniskKommunikasjon':
+      return 'Elektronisk kommunikasjon (EKOM)';
+    case 'bil':
+      return 'Firmabil';
+    case 'skattepliktigDelForsikringer':
+      return 'Skattepliktig del av forsikring';
+    case 'bolig':
+      return 'Fri bolig';
+    case 'styrehonorarOgGodtgjoerelseIVerv':
+      return 'Styrehonorar / godtgjørelse i verv';
+    case 'honorarAkkordProsentEllerProvisjonsloenn':
+      return 'Honorar / frilanser / provisjon';
     default:
       return code;
   }
@@ -117,6 +129,7 @@ export function incomeDescriptionLabel(code: string): string {
 
 export function incomeFordelLabel(fordel: string | undefined): string {
   if (fordel === 'utgiftsgodtgjoerelse') return 'Utgiftsgodtgjørelse';
+  if (fordel === 'naturalytelse') return 'Naturalytelse';
   return 'Kontantytelse';
 }
 

@@ -9,8 +9,12 @@ however many times it talks to Frankfurt, and that is the number worth keeping
 down, not the SQL.
 """
 
-from collections.abc import AsyncIterator
+import os
+from collections.abc import AsyncIterator, Awaitable, Callable
+from urllib.parse import urlsplit
 
+from sqlalchemy import event
+from sqlalchemy.exc import DBAPIError, DisconnectionError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -31,6 +35,149 @@ POOL_RECYCLE_SECONDS = 240
 POOL_SIZE = 10
 POOL_MAX_OVERFLOW = 20
 POOL_TIMEOUT_SECONDS = 30
+
+_TRUE_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default
+
+
+def is_pooled_database_url(url: str) -> bool:
+    """Whether ``url`` targets a transaction-mode connection pooler (e.g. Neon ``-pooler``).
+
+    PgBouncer in transaction pooling mode breaks ``asyncpg``'s client-side
+    prepared-statement cache across pooled backend connections unless
+    ``statement_cache_size=0`` is passed in ``connect_args``. Detecting Neon's
+    ``-pooler`` hostname (or explicit ``DB_DISABLE_STATEMENT_CACHE=true``) lets
+    deployments switch to pooled endpoints without code changes or runtime
+    ``DuplicatePreparedStatementError`` failures.
+    """
+    if os.environ.get("DB_DISABLE_STATEMENT_CACHE", "").strip().lower() in _TRUE_ENV_VALUES:
+        return True
+    parsed = urlsplit(url.strip())
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    return "-pooler." in host or host.endswith("-pooler")
+
+
+def direct_migration_url(url: str) -> str:
+    """Return a direct (non-PgBouncer) URL for Alembic DDL migrations when on Neon.
+
+    Neon recommends running DDL migrations against the direct compute hostname
+    rather than the transaction-mode ``-pooler`` PgBouncer endpoint. Replacing
+    only the ``-pooler.`` suffix inside a ``.neon.tech`` host lets production
+    keep one pooled ``DATABASE_URL`` in ``.env`` while Alembic still executes
+    transactional DDL safely. Non-Neon URLs are returned unchanged.
+    """
+    raw = url.strip()
+    parsed = urlsplit(raw)
+    host = parsed.hostname or ""
+    lower_host = host.lower()
+    if "-pooler." not in lower_host or not lower_host.endswith(".neon.tech"):
+        return raw
+    idx = lower_host.index("-pooler.")
+    direct_host = host[:idx] + host[idx + len("-pooler") :]
+    return raw.replace(host, direct_host, 1)
+
+
+def database_engine_kwargs(url: str) -> dict[str, object]:
+    """Build ``create_async_engine`` keyword arguments for ``url``."""
+    kwargs: dict[str, object] = {
+        "pool_recycle": _positive_int_env("DB_POOL_RECYCLE_SECONDS", POOL_RECYCLE_SECONDS),
+    }
+    if not url.startswith("sqlite"):
+        kwargs.update(
+            pool_size=_positive_int_env("DB_POOL_SIZE", POOL_SIZE),
+            max_overflow=_positive_int_env("DB_POOL_MAX_OVERFLOW", POOL_MAX_OVERFLOW),
+            pool_timeout=_positive_int_env("DB_POOL_TIMEOUT_SECONDS", POOL_TIMEOUT_SECONDS),
+        )
+        if is_pooled_database_url(url):
+            kwargs["connect_args"] = {"statement_cache_size": 0}
+    return kwargs
+
+
+async def release_db_before_io(db: AsyncSession, *, commit_dirty: bool = False) -> None:
+    """Return a checked-out DB connection to the pool before slow external I/O.
+
+    Routes that inject ``DbSession`` open an implicit read transaction during
+    ``CurrentCompany`` / permission checks. If the handler then awaits a slow
+    external call (AI inference, OCR, object storage, government API) for
+    10-120 seconds, that connection stays checked out ``idle in transaction``
+    and can exhaust ``pool_size + max_overflow`` under moderate concurrency.
+
+    When the session holds no pending writes (or ``commit_dirty=True``), this
+    commits the transaction so SQLAlchemy immediately returns the underlying
+    connection to the pool while preserving already-loaded ORM attributes
+    (``expire_on_commit=False``). Pending writes are left untouched by default
+    so multi-step atomic handlers are never partially committed.
+    """
+    if not db.in_transaction():
+        return
+    has_pending_writes = bool(db.new or db.dirty or db.deleted)
+    if has_pending_writes and not commit_dirty:
+        return
+    await db.commit()
+
+
+async def retry_first_read_on_disconnect[T](
+    db: AsyncSession,
+    read_fn: Callable[[], Awaitable[T]],
+) -> T:
+    """Run a read-only first query, retrying once if a stale pooled connection died.
+
+    Complements :func:`install_closed_connection_guard` for half-open TCP
+    connections where the far end dropped the socket without sending a FIN
+    before checkout (so ``is_closed()`` was still ``False`` until the first
+    round trip hit a reset). Never retries if ``db`` was already in a
+    transaction or if SQLAlchemy did not invalidate the connection, and never
+    swallows a persistent outage on the second attempt.
+    """
+    was_in_transaction = db.in_transaction()
+    try:
+        return await read_fn()
+    except DBAPIError as exc:
+        if was_in_transaction or not exc.connection_invalidated:
+            raise
+        await db.rollback()
+        return await read_fn()
+
+
+def _reject_closed_driver_connection(
+    dbapi_connection: object,
+    _connection_record: object,
+    _connection_proxy: object,
+) -> None:
+    """Reject a pooled connection whose async driver already noticed EOF.
+
+    ``get_engine()`` intentionally omits ``pool_pre_ping`` to avoid an extra
+    round trip to Frankfurt on every checkout. When Neon or an intermediary
+    closes an idle TCP connection before ``pool_recycle`` expires, ``asyncpg``'s
+    event-loop protocol learns about the EOF while the connection is still
+    idle in the pool and flips ``driver_connection.is_closed()`` to ``True`` in
+    memory. Checking that boolean on checkout costs zero network round trips and
+    tells SQLAlchemy's pool to invalidate the dead connection and reconnect
+    transparently before handing it to callers (especially background sweeps and
+    unauthenticated routes that bypass ``auth.sessions.resolve_session``).
+    """
+    driver_conn = getattr(dbapi_connection, "driver_connection", dbapi_connection)
+    is_closed = getattr(driver_conn, "is_closed", None)
+    if callable(is_closed) and is_closed():
+        raise DisconnectionError("Pooled driver connection is already closed")
+
+
+def install_closed_connection_guard(engine: AsyncEngine) -> None:
+    """Attach :func:`_reject_closed_driver_connection` to ``engine``'s pool."""
+    if not event.contains(engine.sync_engine, "checkout", _reject_closed_driver_connection):
+        event.listen(engine.sync_engine, "checkout", _reject_closed_driver_connection)
 
 
 def get_engine() -> AsyncEngine:
@@ -53,23 +200,20 @@ def get_engine() -> AsyncEngine:
     idle that long is about to be woken up too. What matters is that somebody
     working in the app, request after request, now pays nothing for either.
 
-    Two ways this is weaker than pre-ping, both bounded. A connection killed
-    from the far side for some reason *other* than idleness, inside four
-    minutes, is handed out dead and costs one failed request. And a request that
-    lands between the fourth and fifth minute reconnects when it did not have
-    to. Neither is worth 100 ms on every request that is not in those cases.
+    :func:`install_closed_connection_guard` closes the main gap left by skipping
+    ``pool_pre_ping``: when the far end closes an idle ``asyncpg`` socket inside
+    the four-minute window and the event loop has already received the FIN/RST,
+    checking ``driver_connection.is_closed()`` on checkout rejects the dead
+    connection at zero RTT and lets SQLAlchemy reconnect transparently. For
+    silent half-open drops where no FIN arrived before checkout, first-read
+    callers can also wrap their initial query in
+    :func:`retry_first_read_on_disconnect`.
     """
     global _engine
     if _engine is None:
         url = get_settings().database_url
-        kwargs: dict[str, object] = {"pool_recycle": POOL_RECYCLE_SECONDS}
-        if not url.startswith("sqlite"):
-            kwargs.update(
-                pool_size=POOL_SIZE,
-                max_overflow=POOL_MAX_OVERFLOW,
-                pool_timeout=POOL_TIMEOUT_SECONDS,
-            )
-        _engine = create_async_engine(url, **kwargs)
+        _engine = create_async_engine(url, **database_engine_kwargs(url))
+        install_closed_connection_guard(_engine)
     return _engine
 
 

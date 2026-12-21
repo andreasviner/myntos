@@ -25,8 +25,8 @@ export const MVA_REG_EXACT: TranslationDict = {
   'Plikten til å registrere seg i Merverdiavgiftsregisteret oppstår når avgiftspliktig omsetning overstiger 50 000 kr (140 000 kr for veldedige og allmennyttige organisasjoner) i løpet av en hvilken som helst sammenhengende 12-månedersperiode, ikke bare kalenderåret.':
     'The obligation to register in Merverdiavgiftsregisteret begins when taxable turnover exceeds 50,000 NOK (140,000 NOK for charitable and non-profit organisations) over any rolling 12-month period, not just a calendar year.',
   'Hva som teller med:': 'What counts:',
-  'Bokført salgsinntekt på konto 3000–3199 (unntatt mva-kode 6). Inntekter på konto 3200–3999 regnes ikke med og vises separat dersom de finnes.':
-    'Booked sales revenue on accounts 3000–3199 (excluding VAT code 6). Income on accounts 3200–3999 is excluded and displayed separately if present.',
+  'Bokført salgsinntekt på konto 3000–3199 (både avgiftspliktig omsetning og avgiftsfri/fritatt omsetning etter kap. 6, som eksport og bøker, unntatt mva-kode 6). Omsetning som er unntatt fra merverdiavgiftsloven (kap. 3, for eksempel helse, undervisning og kultur) føres på konto 3200 (velg «Unntatt mva» på fakturalinjen eller «Salg unntatt mva» i Inn og ut) og holdes utenfor sammen med øvrige inntekter på 3200–3999.':
+    'Booked sales revenue on accounts 3000–3199 (both taxable turnover and zero-rated turnover under Ch. 6 such as exports and books, excluding VAT code 6). Turnover exempt from the VAT Act (Ch. 3, such as healthcare, education, and culture) is booked to account 3200 (select "VAT-exempt" on the invoice line or "VAT-exempt sales" under In & out) and excluded along with other income on 3200–3999.',
   'Mens søknaden behandles:': 'While the application is pending:',
   'Fakturaer utstedes uten mva til Skatteetaten har godkjent registreringen. Legg gjerne inn merknad på fakturaen om at mva blir etterfakturert så snart registreringen er godkjent.':
     'Issue invoices without VAT until Skatteetaten approves registration. Add a note on the invoice stating that VAT will be invoiced once registration is approved.',
@@ -64,6 +64,11 @@ export const MVA_REG_EXACT: TranslationDict = {
   'Ny sum inkl. mva': 'New total incl. VAT',
   'Allerede innbetalt (overføres)': 'Already paid (transferred)',
   'Gjenstår for kunden å betale': 'Remaining for customer to pay',
+  Linje: 'Line',
+  'Mva-kode': 'VAT code',
+  Netto: 'Net',
+  Mva: 'VAT',
+  Sum: 'Total',
   'Ny fakturadato': 'New invoice date',
   'Merknad på den nye fakturaen': 'Note on the replacement invoice',
   'Utsted kreditnota og ny faktura med mva': 'Issue credit note and new VAT invoice',

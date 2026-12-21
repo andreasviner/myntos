@@ -3,22 +3,17 @@ import {
   bookIncomingMailFromBankLine,
   createFromBankLine,
   createFromBankLineWithAttachments,
-  fetchIncomingEhfPdfBlob,
-  fetchIncomingMailBlob,
-  incomingEhfPdfUrl,
-  incomingMailFileUrl,
-  interpretDocument,
   type BankLine,
+  type BankLineKiProposal,
   type CompanyCatalogue,
 } from '../api';
 import { setStatus, show } from '../dom';
-import { fileSize, isoDate, kroner } from '../format';
+import { isoDate } from '../format';
 import { t, translateText } from '../i18n';
 import { isVatActiveOn } from '../oppgjor';
 import { fillTaxSelect, narrowTaxSelect, reverseChargeHint } from '../taxcodes';
+import { createLineAttachmentsController } from './line_create_attachments';
 import {
-  applyKiProposalToLineControls,
-  describe,
   findEntryType,
   getCatalogueForDate,
   message,
@@ -30,160 +25,113 @@ import {
   signed,
   type BankPageContext,
 } from './state';
+import {
+  hasPositiveOpenBalance,
+  isSubledgerSettlementType,
+  missingSubledgerPartyConfirmMessage,
+  populateLineTypeSelect,
+  subledgerTargetForType,
+  syncSubledgerPartyField,
+} from './subledger_settlement';
 
-export function createActionControls(ctx: BankPageContext, line: BankLine): HTMLElement {
-  const wrapper = node('div');
-  const actions = node('div', undefined, 'line-actions');
+export interface LineActionControls {
+  toggleBtn: HTMLButtonElement;
+  menu: HTMLDetailsElement;
+  form: HTMLFormElement;
+  openWithKiProposal: (proposal: BankLineKiProposal) => void;
+}
 
+function createChevronIcon(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'line-menu-icon');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M4 6l4 4 4-4');
+  svg.append(path);
+  return svg;
+}
+
+export function createActionControls(ctx: BankPageContext, line: BankLine): LineActionControls {
   const open = node(
     'button',
     t('Før som nytt bilag', 'Post as new voucher'),
-    'btn btn-ghost btn-small',
+    'btn btn-ghost btn-tiny line-create-toggle',
   );
   open.type = 'button';
+  open.setAttribute('aria-expanded', 'false');
+
+  const menu = node('details', undefined, 'line-menu');
+  const summary = node('summary', undefined, 'btn btn-ghost btn-tiny line-menu-trigger');
+  summary.append(node('span', t('Flere valg', 'More actions')), createChevronIcon());
+
+  const menuList = node('div', undefined, 'line-menu-list');
 
   const multi = node(
     'button',
     t('Fordel på flere fakturaer', 'Allocate across multiple invoices'),
-    'btn btn-ghost btn-small',
+    'line-menu-item',
   );
   multi.type = 'button';
   multi.addEventListener('click', () => {
+    menu.open = false;
     void ctx.actions.openMultiMatchDialog(line);
   });
 
   const composite = node(
     'button',
     t('Del opp i sammensatt bilag', 'Split into compound voucher'),
-    'btn btn-ghost btn-small',
+    'line-menu-item',
   );
   composite.type = 'button';
   composite.addEventListener('click', () => {
+    menu.open = false;
     ctx.actions.openCompositeDialog(line);
   });
 
   const multiVoucher = node(
     'button',
     t('Koble til eksisterende bilag', 'Link to existing voucher'),
-    'btn btn-ghost btn-small',
+    'line-menu-item',
   );
   multiVoucher.type = 'button';
   multiVoucher.addEventListener('click', () => {
+    menu.open = false;
     void ctx.actions.openMultiVoucherDialog(line);
   });
 
-  actions.append(open, multi, composite, multiVoucher);
+  menuList.append(multi, composite, multiVoucher);
+
+  if (line.connected_account_id && line.bank_reference) {
+    const sep = node('div', undefined, 'line-menu-sep');
+    sep.setAttribute('role', 'separator');
+    const detailsBtn = node('button', t('Bankdetaljer', 'Bank details'), 'line-menu-item');
+    detailsBtn.type = 'button';
+    detailsBtn.addEventListener('click', () => {
+      menu.open = false;
+      void ctx.actions.openEntryDetailsDialog(line);
+    });
+    menuList.append(sep, detailsBtn);
+  }
+
+  menu.append(summary, menuList);
 
   const form = node('form', undefined, 'create-form');
   form.noValidate = true;
   form.hidden = true;
-
-  let selectedFiles: File[] = [];
-  let kiRequestSeq = 0;
-
-  // --- Compact receipt dropzone (1-10 files) ---
-  const dropzone = node('div', undefined, 'line-dropzone');
-  const dzRow = node('div', undefined, 'line-dropzone-row');
-  const dzCopy = node(
-    'span',
-    t(
-      'Slipp kvittering eller PDF her (valgfritt, maks 10 filer)',
-      'Drop receipt or PDF here (optional, max 10 files)',
-    ),
-    'line-dropzone-copy',
-  );
-  const dzActions = node('div', undefined, 'line-dropzone-actions');
-  const fileInput = node('input');
-  fileInput.type = 'file';
-  fileInput.accept = '.pdf,.png,.jpg,.jpeg,.webp,.gif,.heic,application/pdf,image/*';
-  fileInput.multiple = true;
-  fileInput.hidden = true;
-  const pickFileBtn = node('button', t('Velg kvittering', 'Choose receipt'), 'btn btn-ghost btn-tiny');
-  pickFileBtn.type = 'button';
-  const formKiBtn = node('button', t('Les med KI', 'Read with AI'), 'btn btn-ghost btn-tiny');
-  formKiBtn.type = 'button';
-  formKiBtn.hidden = true;
-  dzActions.append(fileInput, pickFileBtn, formKiBtn);
-  dzRow.append(dzCopy, dzActions);
-  const fileChipList = node('ul', undefined, 'line-file-chips');
-  fileChipList.hidden = true;
-  const formKiNote = node('p', '', 'ki-inline-note');
-  formKiNote.hidden = true;
-  dropzone.append(dzRow, fileChipList, formKiNote);
-
-  // --- Optional picker for any open (ny) EHF or Mottatt receipt ---
-  const compatibleEhfs = ctx.openIncomingEhfs.filter(
-    (ehf) =>
-      (ehf.document_type === 'faktura' && line.direction === 'ut') ||
-      (ehf.document_type === 'kreditnota' && line.direction === 'inn'),
-  );
-  const hasOpenMottak = compatibleEhfs.length > 0 || ctx.openIncomingMails.length > 0;
-  const mottakRow = node('div', undefined, 'mottak-pick-row');
-  const mottakField = node('label', undefined, 'field mottak-pick-field');
-  const mottakSelect = node('select');
-  const mottakNone = node(
-    'option',
-    t(
-      'Ingen fra Mottatt (nytt bilag eller egne filer)',
-      'None from Inbox (new voucher or own files)',
-    ),
-  );
-  mottakNone.value = '';
-  mottakSelect.append(mottakNone);
-  if (compatibleEhfs.length > 0) {
-    const grp = node('optgroup');
-    grp.label = t('Mottatt EHF', 'Received EHF');
-    for (const ehf of compatibleEhfs) {
-      const amt =
-        ehf.currency === 'NOK' ? kroner(ehf.gross_amount) : `${ehf.gross_amount} ${ehf.currency}`;
-      const opt = node('option', `${ehf.seller_name} · nr. ${ehf.invoice_number} (${amt})`);
-      opt.value = `ehf:${ehf.id}`;
-      grp.append(opt);
-    }
-    mottakSelect.append(grp);
-  }
-  if (ctx.openIncomingMails.length > 0) {
-    const grp = node('optgroup');
-    grp.label = t('Mottatt e-post og opplastet', 'Received email and uploads');
-    for (const mail of ctx.openIncomingMails) {
-      const base = mail.subject || mail.filename;
-      const labelParts = [
-        mail.hint_vendor && !base.toLowerCase().includes(mail.hint_vendor.toLowerCase())
-          ? `${mail.hint_vendor} · ${base}`
-          : base,
-      ];
-      if (mail.hint_gross_amount) labelParts.push(`(${kroner(mail.hint_gross_amount)})`);
-      const opt = node('option', labelParts.join(' '));
-      opt.value = `mail:${mail.id}`;
-      grp.append(opt);
-    }
-    mottakSelect.append(grp);
-  }
-  mottakField.append(
-    node('span', t('Eller koble til bilag i Mottatt', 'Or link a document from Inbox')),
-    mottakSelect,
-  );
-  const mottakPreviewBtn = node(
-    'button',
-    t('Åpne vedlegg', 'Open attachment'),
-    'btn btn-ghost btn-tiny',
-  );
-  mottakPreviewBtn.type = 'button';
-  mottakPreviewBtn.hidden = true;
-  mottakRow.append(mottakField, mottakPreviewBtn);
-  mottakRow.hidden = !hasOpenMottak;
 
   const typeField = node('label', undefined, 'field');
   const typeSelect = node('select');
   typeSelect.required = true;
   // Bare typer som går samme vei som pengene: en inntektstype på en utbetaling
   // ville ført bilaget baklengs. Backend avviser det uansett.
-  for (const entry of ctx.catalogue?.types ?? []) {
-    if (entry.direction !== line.direction) continue;
-    const option = node('option', translateText(entry.label));
-    option.value = entry.code;
-    typeSelect.append(option);
-  }
+  populateLineTypeSelect(typeSelect, ctx.catalogue?.types ?? [], line.direction);
   typeField.append(node('span', t('Hva var dette?', 'What was this?')), typeSelect);
 
   const note = node('span', '', 'field-hint');
@@ -195,6 +143,8 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): HTML
   const taxSelect = node('select');
   const taxReverseHint = node('span', '', 'field-hint tax-reverse-hint');
   taxReverseHint.hidden = true;
+  const subledgerVatHint = node('span', '', 'field-hint');
+  subledgerVatHint.hidden = true;
   const vatDateHint = node('span', '', 'field-hint');
   if (
     (ctx.company.vat_registered_from !== null || ctx.company.vat_registered_until !== null) &&
@@ -218,6 +168,8 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): HTML
 
   const populateLineTaxSelect = (cat: CompanyCatalogue | null, keepSelected: boolean): void => {
     const rawCodes = cat?.tax_codes ?? [];
+    const subledgerTarget = subledgerTargetForType(typeSelect.value);
+    const noVatOnly = subledgerTarget !== null;
     const codes =
       !vatActiveOnLineDate && (cat?.vat_registered ?? false)
         ? rawCodes.filter((code) => code.code === '0')
@@ -228,16 +180,33 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): HTML
     const entry =
       cat?.types.find((item) => item.code === typeSelect.value) ??
       findEntryType(ctx, typeSelect.value);
-    narrowTaxSelect(taxSelect, entry?.books_as ?? line.direction);
+    narrowTaxSelect(taxSelect, entry?.books_as ?? line.direction, noVatOnly);
     const hasOption = (val: string): boolean =>
       Array.from(taxSelect.options).some((opt) => opt.value === val);
-    if (keepSelected && prevTax !== '' && hasOption(prevTax)) {
+    if (noVatOnly) {
+      if (hasOption('0')) taxSelect.value = '0';
+    } else if (keepSelected && prevTax !== '' && hasOption(prevTax)) {
       taxSelect.value = prevTax;
     } else {
       const preferred = vatActiveOnLineDate ? (entry?.default_tax_code ?? '0') : '0';
       if (hasOption(preferred)) {
         taxSelect.value = preferred;
       }
+    }
+    if (subledgerTarget !== null && vatActiveOnLineDate) {
+      subledgerVatHint.textContent =
+        subledgerTarget.accountNumber === '1500'
+          ? t(
+              'Oppgjør mot kundefordringer (1500) føres alltid uten mva (kode 0).',
+              'Settlement against accounts receivable (1500) is always posted without VAT (code 0).',
+            )
+          : t(
+              'Oppgjør mot leverandørgjeld (2400) føres alltid uten mva (kode 0).',
+              'Settlement against accounts payable (2400) is always posted without VAT (code 0).',
+            );
+      subledgerVatHint.hidden = false;
+    } else {
+      subledgerVatHint.hidden = true;
     }
     syncLineReverseHint();
     const visibleOpts = Array.from(taxSelect.options).filter((opt) => !opt.hidden).length;
@@ -252,27 +221,57 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): HTML
     note.textContent = rawNote ? translateText(rawNote) : '';
   };
 
+  const partyField = node('label', undefined, 'field');
+  const partyLabel = node('span', t('Motpart (valgfritt)', 'Party (optional)'));
+  const partySelect = node('select');
+  const partyBalanceHint = node('span', '', 'field-hint party-balance-hint');
+  partyBalanceHint.hidden = true;
+  const partyEmptyHint = node('span', '', 'field-hint party-empty-hint');
+  partyEmptyHint.hidden = true;
+  partyField.append(partyLabel, partySelect, partyBalanceHint, partyEmptyHint);
+
+  const syncPartyField = (repopulateOptions: boolean): void => {
+    syncSubledgerPartyField(
+      { partyField, partyLabel, partySelect, partyBalanceHint, partyEmptyHint },
+      {
+        typeCode: typeSelect.value,
+        lineAmount: line.amount,
+        parties: ctx.parties,
+        customerOpenBalances: ctx.customerOpenBalances,
+        supplierOpenBalances: ctx.supplierOpenBalances,
+        populateAllParties: () =>
+          populatePartySelect(ctx, partySelect, t('Ingen motpart', 'No party')),
+        repopulateOptions,
+      },
+    );
+  };
+
   populateLineTaxSelect(activeLineCatalogue, false);
   updateNote();
+  syncPartyField(true);
 
   typeSelect.addEventListener('change', () => {
     updateNote();
     delete taxSelect.dataset.userPicked;
     populateLineTaxSelect(activeLineCatalogue, false);
+    syncPartyField(true);
   });
   taxSelect.addEventListener('change', () => {
     taxSelect.dataset.userPicked = '1';
     syncLineReverseHint();
   });
+  partySelect.addEventListener('change', () => {
+    syncPartyField(false);
+  });
 
   typeField.append(note);
-  taxField.append(node('span', t('Mva-kode', 'VAT code')), taxSelect, vatDateHint, taxReverseHint);
-
-  const partyField = node('label', undefined, 'field');
-  const partySelect = node('select');
-  populatePartySelect(ctx, partySelect, t('Ingen motpart', 'No party'));
-  partyField.append(node('span', t('Motpart (valgfritt)', 'Party (optional)')), partySelect);
-  show(partyField, ctx.parties.length > 0);
+  taxField.append(
+    node('span', t('Mva-kode', 'VAT code')),
+    taxSelect,
+    vatDateHint,
+    subledgerVatHint,
+    taxReverseHint,
+  );
 
   const textField = node('label', undefined, 'field create-desc-field');
   const text = node('input');
@@ -302,282 +301,46 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): HTML
     'btn btn-primary btn-small',
   );
   submit.type = 'submit';
-  submitRow.append(submit);
+  const cancelBtn = node('button', t('Avbryt', 'Cancel'), 'btn btn-ghost btn-small');
+  cancelBtn.type = 'button';
+  cancelBtn.addEventListener('click', () => {
+    form.hidden = true;
+    open.setAttribute('aria-expanded', 'false');
+  });
+  submitRow.append(submit, cancelBtn);
 
   const status = node('p', undefined, 'status');
   status.hidden = true;
 
-  const syncKiButtonVisibility = (): void => {
-    const hasAttachmentSource = selectedFiles.length > 0 || mottakSelect.value !== '';
-    show(formKiBtn, ctx.company.ki_enabled && hasAttachmentSource);
-  };
-
-  const runFormKiRead = async (): Promise<void> => {
-    if (!ctx.company.ki_enabled) return;
-    const seq = ++kiRequestSeq;
-    let filesToRead: File[] = [];
-    let hintText = describe(line);
-
-    if (selectedFiles.length > 0) {
-      filesToRead = [...selectedFiles];
-    } else if (mottakSelect.value.startsWith('ehf:')) {
-      const ehfId = Number(mottakSelect.value.slice(4));
-      const ehf = compatibleEhfs.find((item) => item.id === ehfId);
-      const blob = await fetchIncomingEhfPdfBlob(ctx.company.id, ehfId);
-      if (blob === null) {
-        throw new Error(
-          t(
-            'Fikk ikke hentet PDF-en fra EHF-fakturaen.',
-            'Could not fetch the PDF from the EHF invoice.',
-          ),
-        );
-      }
-      filesToRead = [
-        new File([blob], `ehf-${ehf?.invoice_number || ehfId}.pdf`, { type: 'application/pdf' }),
-      ];
-      if (ehf) hintText = `${ehf.seller_name} ${ehf.invoice_number}`.trim();
-    } else if (mottakSelect.value.startsWith('mail:')) {
-      const mailId = Number(mottakSelect.value.slice(5));
-      const mail = ctx.openIncomingMails.find((item) => item.id === mailId);
-      const blob = await fetchIncomingMailBlob(ctx.company.id, mailId);
-      if (blob === null) {
-        throw new Error(t('Fikk ikke hentet vedlegget.', 'Could not fetch the attachment.'));
-      }
-      filesToRead = [
-        new File([blob], mail?.filename ?? `bilag-${mailId}.pdf`, {
-          type: mail?.content_type ?? 'application/pdf',
-        }),
-      ];
-      if (mail?.subject) hintText = mail.subject;
-    } else {
-      return;
-    }
-
-    formKiBtn.disabled = true;
-    formKiBtn.textContent = t('Leser …', 'Reading …');
-    status.hidden = true;
-    formKiNote.textContent = t(
-      'Leser vedlegget med KI (Løynd) …',
-      'Reading the attachment with AI (Løynd) …',
-    );
-    show(formKiNote, true);
-    try {
-      const proposal = await interpretDocument(
-        ctx.company.id,
-        filesToRead,
-        hintText,
-        line.direction,
-        'free',
-        true,
-      );
-      if (seq !== kiRequestSeq) return;
-      applyKiProposalToLineControls(
-        ctx,
-        proposal,
-        line,
-        typeSelect,
-        taxSelect,
-        text,
-        partySelect,
-        (keepTax) => populateLineTaxSelect(activeLineCatalogue, keepTax),
-        syncLineReverseHint,
-        updateNote,
-      );
-      formKiNote.textContent =
-        proposal.warnings.length > 0
-          ? proposal.warnings.join(' ')
-          : t(
-              'Forslaget er fylt ut med KI. Kontroller kategori og mva-kode før du bokfører.',
-              'Filled with AI. Check the category and VAT code before booking.',
-            );
-    } catch (error: unknown) {
-      if (seq !== kiRequestSeq) return;
-      show(formKiNote, false);
-      setStatus(
-        status,
-        message(
-          error,
-          t('Fikk ikke lest vedlegget med KI.', 'Could not read the attachment with AI.'),
-        ),
-      );
-    } finally {
-      if (seq === kiRequestSeq) {
-        formKiBtn.disabled = false;
-        formKiBtn.textContent = t('Les med KI', 'Read with AI');
-      }
-    }
-  };
-
-  const renderFileChips = (): void => {
-    fileChipList.replaceChildren();
-    show(fileChipList, selectedFiles.length > 0);
-    selectedFiles.forEach((file, idx) => {
-      const li = node('li', undefined, 'line-file-chip');
-      li.append(node('span', `${file.name} (${fileSize(file.size)})`));
-      const rm = node('button', '×', 'line-file-remove');
-      rm.type = 'button';
-      rm.setAttribute('aria-label', t(`Fjern ${file.name}`, `Remove ${file.name}`));
-      rm.addEventListener('click', () => {
-        selectedFiles = selectedFiles.filter((_, i) => i !== idx);
-        renderFileChips();
-        syncKiButtonVisibility();
-        if (selectedFiles.length === 0) show(formKiNote, false);
-      });
-      li.append(rm);
-      fileChipList.append(li);
-    });
-  };
-
-  const addReceiptFiles = (incoming: FileList | File[]): void => {
-    const added = Array.from(incoming);
-    if (added.length === 0) return;
-    const merged = [...selectedFiles, ...added];
-    if (merged.length > 10) {
-      setStatus(
-        status,
-        t(
-          'Du kan legge ved høyst 10 filer samtidig.',
-          'You can attach at most 10 files at a time.',
-        ),
-      );
-      return;
-    }
-    status.hidden = true;
-    selectedFiles = merged;
-    if (mottakSelect.value !== '') {
-      mottakSelect.value = '';
-      show(mottakPreviewBtn, false);
-    }
-    renderFileChips();
-    syncKiButtonVisibility();
-    if (ctx.company.ki_enabled) {
-      void runFormKiRead();
-    }
-  };
-
-  pickFileBtn.addEventListener('click', () => {
-    fileInput.click();
-  });
-  fileInput.addEventListener('change', () => {
-    if (fileInput.files && fileInput.files.length > 0) {
-      addReceiptFiles(fileInput.files);
-      fileInput.value = '';
-    }
-  });
-  let dzDragDepth = 0;
-  dropzone.addEventListener('dragenter', (event) => {
-    event.preventDefault();
-    dzDragDepth += 1;
-    dropzone.dataset.dragging = 'true';
-  });
-  dropzone.addEventListener('dragover', (event) => {
-    event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-  });
-  dropzone.addEventListener('dragleave', () => {
-    dzDragDepth = Math.max(0, dzDragDepth - 1);
-    if (dzDragDepth === 0) delete dropzone.dataset.dragging;
-  });
-  dropzone.addEventListener('drop', (event) => {
-    event.preventDefault();
-    dzDragDepth = 0;
-    delete dropzone.dataset.dragging;
-    const dropped = event.dataTransfer?.files;
-    if (dropped && dropped.length > 0) {
-      addReceiptFiles(dropped);
-    }
+  const attachments = createLineAttachmentsController({
+    ctx,
+    line,
+    vatActiveOnLineDate,
+    typeSelect,
+    taxSelect,
+    text,
+    partySelect,
+    status,
+    populateLineTaxSelect: (keepTax) => populateLineTaxSelect(activeLineCatalogue, keepTax),
+    syncLineReverseHint,
+    updateNote,
+    syncPartyField,
   });
 
-  formKiBtn.addEventListener('click', () => {
-    void runFormKiRead();
-  });
+  form.append(
+    attachments.dropzone,
+    attachments.mottakRow,
+    fieldsGrid,
+    dimWrap,
+    fixed,
+    submitRow,
+    status,
+  );
 
-  mottakSelect.addEventListener('change', () => {
-    const picked = mottakSelect.value;
-    show(mottakPreviewBtn, picked !== '');
-    show(formKiNote, false);
-    if (picked !== '' && selectedFiles.length > 0) {
-      selectedFiles = [];
-      renderFileChips();
-    }
-    if (picked.startsWith('ehf:')) {
-      const ehf = compatibleEhfs.find((item) => item.id === Number(picked.slice(4)));
-      if (ehf) {
-        const label =
-          ehf.document_type === 'kreditnota'
-            ? t(
-                `${ehf.seller_name}, kreditnota ${ehf.invoice_number}`,
-                `${ehf.seller_name}, credit note ${ehf.invoice_number}`,
-              )
-            : t(
-                `${ehf.seller_name}, faktura ${ehf.invoice_number}`,
-                `${ehf.seller_name}, invoice ${ehf.invoice_number}`,
-              );
-        text.value = label.slice(0, 255);
-        if (
-          vatActiveOnLineDate &&
-          ehf.suggested_tax_code &&
-          Array.from(taxSelect.options).some((opt) => opt.value === ehf.suggested_tax_code)
-        ) {
-          taxSelect.value = ehf.suggested_tax_code;
-          taxSelect.dataset.userPicked = '1';
-          syncLineReverseHint();
-        }
-        if (
-          ehf.suggested_party_id !== null &&
-          Array.from(partySelect.options).some((opt) => opt.value === String(ehf.suggested_party_id))
-        ) {
-          partySelect.value = String(ehf.suggested_party_id);
-        }
-      }
-    } else if (picked.startsWith('mail:')) {
-      const mail = ctx.openIncomingMails.find((item) => item.id === Number(picked.slice(5)));
-      if (mail) {
-        const base = mail.subject || mail.filename;
-        const label =
-          mail.hint_vendor && !base.toLowerCase().includes(mail.hint_vendor.toLowerCase())
-            ? `${mail.hint_vendor}, ${base}`
-            : base;
-        text.value = label.slice(0, 255);
-      }
-    }
-    syncKiButtonVisibility();
-  });
-
-  mottakPreviewBtn.addEventListener('click', () => {
-    const picked = mottakSelect.value;
-    if (picked.startsWith('ehf:')) {
-      const ehfId = Number(picked.slice(4));
-      const ehf = compatibleEhfs.find((item) => item.id === ehfId);
-      void ctx.actions.openBlobPreview(
-        fetchIncomingEhfPdfBlob(ctx.company.id, ehfId),
-        incomingEhfPdfUrl(ctx.company.id, ehfId),
-        ehf
-          ? t(
-              `EHF nr. ${ehf.invoice_number} fra ${ehf.seller_name}`,
-              `EHF no. ${ehf.invoice_number} from ${ehf.seller_name}`,
-            )
-          : t('Mottatt EHF', 'Received EHF'),
-        `ehf-${ehf?.invoice_number || ehfId}.pdf`,
-      );
-    } else if (picked.startsWith('mail:')) {
-      const mailId = Number(picked.slice(5));
-      const mail = ctx.openIncomingMails.find((item) => item.id === mailId);
-      void ctx.actions.openBlobPreview(
-        fetchIncomingMailBlob(ctx.company.id, mailId),
-        incomingMailFileUrl(ctx.company.id, mailId),
-        mail?.subject || mail?.filename || t('Vedlegg fra Mottatt', 'Attachment from Inbox'),
-        mail?.filename || `bilag-${mailId}.pdf`,
-      );
-    }
-  });
-
-  form.append(dropzone, mottakRow, fieldsGrid, dimWrap, fixed, submitRow, status);
-
-  open.addEventListener('click', () => {
-    form.hidden = !form.hidden;
+  const openForm = (): void => {
+    form.hidden = false;
+    open.setAttribute('aria-expanded', 'true');
     if (
-      !form.hidden &&
       !dateCatalogueLoaded &&
       ctx.catalogue !== null &&
       vatActiveOnLineDate !== ctx.catalogue.vat_registered
@@ -592,23 +355,88 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): HTML
           dateCatalogueLoaded = false;
         });
     }
+  };
+
+  open.addEventListener('click', () => {
+    if (form.hidden) {
+      openForm();
+    } else {
+      form.hidden = true;
+      open.setAttribute('aria-expanded', 'false');
+    }
   });
+
+  const openWithKiProposal = (proposal: BankLineKiProposal): void => {
+    openForm();
+    if (proposal.suggested_ehf_id !== null) {
+      attachments.setMottakValue(`ehf:${proposal.suggested_ehf_id}`);
+    } else if (proposal.suggested_mail_id !== null) {
+      attachments.setMottakValue(`mail:${proposal.suggested_mail_id}`);
+    }
+    if (
+      proposal.type_code &&
+      Array.from(typeSelect.options).some((opt) => opt.value === proposal.type_code)
+    ) {
+      typeSelect.value = proposal.type_code;
+      updateNote();
+      delete taxSelect.dataset.userPicked;
+      populateLineTaxSelect(activeLineCatalogue, false);
+      syncPartyField(true);
+    }
+    if (
+      vatActiveOnLineDate &&
+      proposal.tax_code &&
+      !isSubledgerSettlementType(typeSelect.value) &&
+      Array.from(taxSelect.options).some((opt) => !opt.hidden && opt.value === proposal.tax_code)
+    ) {
+      taxSelect.value = proposal.tax_code;
+      taxSelect.dataset.userPicked = '1';
+      syncLineReverseHint();
+    }
+    if (proposal.description && proposal.description.trim() !== '') {
+      text.value = proposal.description.trim().slice(0, 255);
+    }
+    if (
+      proposal.party_id !== null &&
+      Array.from(partySelect.options).some((opt) => opt.value === String(proposal.party_id))
+    ) {
+      partySelect.value = String(proposal.party_id);
+      syncPartyField(false);
+    }
+    typeSelect.focus();
+  };
+
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    submit.disabled = true;
-    status.hidden = true;
     const desc = text.value.trim();
     const dimIds = readDimensionPickers(dimWrap);
     const chosenParty = partySelect.value ? Number(partySelect.value) : null;
+    const subledgerTarget = subledgerTargetForType(typeSelect.value);
+    if (subledgerTarget !== null && chosenParty === null) {
+      const openMap =
+        subledgerTarget.partyType === 'kunde'
+          ? ctx.customerOpenBalances
+          : ctx.supplierOpenBalances;
+      if (hasPositiveOpenBalance(openMap)) {
+        if (!window.confirm(missingSubledgerPartyConfirmMessage(subledgerTarget.partyType))) {
+          partySelect.focus();
+          return;
+        }
+      }
+    }
+    submit.disabled = true;
+    status.hidden = true;
+    const isSubledger = isSubledgerSettlementType(typeSelect.value);
     const basePayload = {
       type_code: typeSelect.value,
       description: desc,
-      ...(taxSelect.value ? { tax_code: taxSelect.value } : {}),
+      ...(isSubledger ? { tax_code: '0' } : taxSelect.value ? { tax_code: taxSelect.value } : {}),
       ...(chosenParty !== null ? { party_id: chosenParty } : {}),
       ...(dimIds.length > 0 ? { dimension_value_ids: dimIds } : {}),
     };
 
-    const picked = mottakSelect.value;
+    const picked = attachments.getMottakValue();
+    const selectedFiles = attachments.getSelectedFiles();
     submit.textContent =
       selectedFiles.length > 0 && picked === ''
         ? t('Fører og laster opp …', 'Posting and uploading …')
@@ -654,10 +482,12 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): HTML
       if (shouldRefreshMottak) {
         await ctx.actions.refreshOpenMottak().catch(() => undefined);
       }
+      if (isSubledger) {
+        await ctx.actions.refreshSubledgers().catch(() => undefined);
+      }
       await ctx.actions.refreshLines();
     })();
   });
 
-  wrapper.append(actions, form);
-  return wrapper;
+  return { toggleBtn: open, menu, form, openWithKiProposal };
 }

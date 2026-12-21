@@ -33,7 +33,8 @@ from __future__ import annotations
 
 import enum
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -429,12 +430,25 @@ class TimeActivityPreset(Base):
     )
 
 
+def _default_duration_seconds(context: Any) -> int | None:
+    """Derive exact seconds from ``hours`` when ``TimeEntry(hours=...)`` is built directly."""
+    params = context.get_current_parameters()
+    hours = params.get("hours")
+    if hours is None:
+        return None
+    return int((Decimal(str(hours)) * Decimal("3600")).to_integral_value(rounding=ROUND_HALF_UP))
+
+
 class TimeEntry(Base):
     """One timesheet entry recorded against a project."""
 
     __tablename__ = "time_entry"
     __table_args__ = (
         CheckConstraint("hours > 0 AND hours <= 24", name="hours_range"),
+        CheckConstraint(
+            "duration_seconds > 0 AND duration_seconds <= 86400",
+            name="duration_seconds_range",
+        ),
         CheckConstraint("hourly_rate >= 0", name="rate_non_negative"),
         CheckConstraint("break_minutes >= 0 AND break_minutes <= 1440", name="break_range"),
         CheckConstraint(
@@ -466,6 +480,11 @@ class TimeEntry(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     hours: Mapped[Decimal] = mapped_column(HOURS)
+    # Exact duration in integer seconds (1..86400); source of truth for sums,
+    # reports, and billing so entries like 1:20 (4 800 s) never suffer 2-decimal drift.
+    duration_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=_default_duration_seconds
+    )
     hourly_rate: Mapped[Decimal] = mapped_column(MONEY)
     billable: Mapped[bool] = mapped_column(Boolean, default=True)
     entry_kind: Mapped[str] = mapped_column(

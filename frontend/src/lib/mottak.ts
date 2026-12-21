@@ -1,11 +1,15 @@
 import type {
+  DuplicateReason,
+  InboundEmailSettings,
   IncomingEhfSummary,
   IncomingMailSummary,
+  MailDocumentStatus,
   SenderPolicy,
   SenderTrust,
 } from './api';
 
 export type SourceFilter = 'alle' | 'ehf' | 'epost';
+export type InboxStatusFilter = MailDocumentStatus | 'alle';
 
 export type UnifiedInboxItem =
   | {
@@ -137,6 +141,81 @@ export function parseSourceFilter(raw: string | null | undefined): SourceFilter 
   return 'alle';
 }
 
+export function parseInboxFilter(raw: string | null | undefined): InboxStatusFilter {
+  if (raw === 'ny' || raw === 'bokfort' || raw === 'avvist' || raw === 'spam' || raw === 'alle') {
+    return raw;
+  }
+  return 'ny';
+}
+
+/** Whether ``senderEmail`` is already trusted as a company member or via exact/domain allowlist. */
+export function isSenderApproved(
+  senderEmail: string,
+  settings: Pick<InboundEmailSettings, 'member_emails' | 'allowed_senders'> | null,
+): boolean {
+  if (settings === null) return false;
+  const normalised = senderEmail.trim().toLowerCase();
+  if (!normalised) return false;
+  if (settings.member_emails.some((m) => m.toLowerCase() === normalised)) return true;
+  for (const rawRule of settings.allowed_senders) {
+    const rule = rawRule.trim().toLowerCase();
+    if (!rule) continue;
+    if (rule.startsWith('@')) {
+      if (normalised.endsWith(rule)) return true;
+    } else if (normalised === rule) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whole days left before a quarantined Søppelpost item is auto-deleted, or null. */
+export function spamDaysRemaining(
+  spamExpiresAt: string | null | undefined,
+  now: Date = new Date(),
+): number | null {
+  if (!spamExpiresAt) return null;
+  const parsed = Date.parse(spamExpiresAt);
+  if (Number.isNaN(parsed)) return null;
+  const diffMs = parsed - now.getTime();
+  return Math.max(0, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+}
+
+/** Short retention countdown label for a row or detail banner in Søppelpost. */
+export function spamExpiryShortLabel(
+  spamExpiresAt: string | null | undefined,
+  now: Date = new Date(),
+): string {
+  const days = spamDaysRemaining(spamExpiresAt, now);
+  if (days === null) return 'Slettes automatisk etter 30 dager';
+  if (days <= 1) return 'Slettes innen 1 dag';
+  return `Slettes om ${days} dager`;
+}
+
+/** Human-readable Bokmål explanation for why an item in Innboks was flagged as a possible duplicate. */
+export function duplicateReasonLabel(reason: DuplicateReason): string {
+  switch (reason) {
+    case 'same_file':
+      return 'Identisk fil (samme filinnhold) finnes allerede i Innboks eller på et bokført bilag.';
+    case 'same_email_body':
+      return 'Samme e-postinnhold er mottatt tidligere de siste 30 dagene.';
+    case 'same_invoice_number':
+      return 'Samme leverandør og fakturanummer finnes allerede i Innboks.';
+    case 'same_amount_and_date':
+      return 'Samme leverandør, beløp og dato finnes allerede i Innboks.';
+  }
+}
+
+/** Whether temporary bulk-import mode is currently active (bulk_import_until is in the future). */
+export function isBulkImportActive(
+  bulkImportUntil: string | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!bulkImportUntil) return false;
+  const parsed = Date.parse(bulkImportUntil);
+  return !Number.isNaN(parsed) && parsed > now.getTime();
+}
+
 export interface DetailQueryTarget {
   source: 'ehf' | 'epost';
   id: number;
@@ -196,18 +275,18 @@ export function countOtherUnreadItems(
   return unreadItems.reduce((acc, item) => (item.key === currentKey ? acc : acc + 1), 0);
 }
 
-/** Count pill beside «Mottatt» in the menu. Empty at 0 so the badge hides. */
+/** Count pill beside «Innboks» in the menu. Empty at 0 so the badge hides. */
 export function incomingBadge(count: number): string {
   if (!Number.isFinite(count) || count <= 0) return '';
   const whole = Math.floor(count);
   return whole > 99 ? '99+' : String(whole);
 }
 
-/** Accessible label / tooltip for the «Mottatt» count badge. */
+/** Accessible label / tooltip for the «Innboks» count badge. */
 export function incomingBadgeTitle(count: number): string {
   if (!Number.isFinite(count) || count <= 0) return '';
   const whole = Math.floor(count);
   return whole === 1
-    ? '1 ubehandlet faktura i Mottatt'
-    : `${whole} ubehandlede fakturaer i Mottatt`;
+    ? '1 ubehandlet faktura i Innboks'
+    : `${whole} ubehandlede fakturaer i Innboks`;
 }

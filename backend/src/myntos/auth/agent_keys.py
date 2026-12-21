@@ -28,10 +28,7 @@ enough).
 
 from __future__ import annotations
 
-import math
 import re
-import time
-from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -41,6 +38,24 @@ from sqlalchemy import and_, delete, event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, UOWTransaction, selectinload
 
+from myntos.auth.agent_key_limits import (
+    RateLimitState as RateLimitState,
+)
+from myntos.auth.agent_key_limits import (
+    _refusals as _refusals,
+)
+from myntos.auth.agent_key_limits import (
+    _requests as _requests,
+)
+from myntos.auth.agent_key_limits import (
+    check_rate_limit as check_rate_limit,
+)
+from myntos.auth.agent_key_limits import (
+    count_refusal as count_refusal,
+)
+from myntos.auth.agent_key_limits import (
+    forget_counts as forget_counts,
+)
 from myntos.auth.tokens import generate_token, hash_token
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
@@ -211,10 +226,14 @@ def parse_approval_scopes(
     return frozenset(found)
 
 
+def role_allows_scope(role: OrganizationRole, scope: AgentKeyScope) -> bool:
+    """Whether ``role`` currently carries a permission covering ``scope``."""
+    return any(has_permission(role, perm) for perm in _SCOPE_NEEDS_ANY[scope])
+
+
 def require_role_allows(role: OrganizationRole, scopes: Iterable[AgentKeyScope]) -> None:
     for scope in scopes:
-        allowed_perms = _SCOPE_NEEDS_ANY[scope]
-        if not any(has_permission(role, perm) for perm in allowed_perms):
+        if not role_allows_scope(role, scope):
             raise InvalidAgentScopeError(
                 "rollen din i selskapet kan ikke gi en nøkkel denne tilgangen. En nøkkel kan "
                 "aldri gjøre mer enn den som lager den."
@@ -530,6 +549,7 @@ async def refresh(
                 AgentToken.token_hash == hash_token(refresh_token),
                 AgentToken.kind == AgentTokenKind.REFRESH,
             )
+            .with_for_update(of=(AgentToken, AgentKey))
         )
     ).first()
     if row is None:
@@ -554,7 +574,26 @@ async def refresh(
         )
     await _require_person(db, key)
     if token.used_at is None:
-        token.used_at = now
+        # Atomically claim first use so concurrent refreshes cannot overwrite
+        # ``used_at`` or double-mint outside the 30-second parallel-retry grace window.
+        claimed = await db.execute(
+            update(AgentToken)
+            .where(AgentToken.id == token.id, AgentToken.used_at.is_(None))
+            .values(used_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        if getattr(claimed, "rowcount", 0) != 1:
+            stored_used_at = await db.scalar(
+                select(AgentToken.used_at).where(AgentToken.id == token.id)
+            )
+            if stored_used_at is not None and now - as_utc(stored_used_at) > REFRESH_REUSE_GRACE:
+                if key.revoked_at is not None:
+                    _require_usable(key, company, now)
+                stop_key(key, AgentKeyStop.REUSE, now=now)
+                return StoppedForReuse(key=key, person=person, company=company)
+            token.used_at = stored_used_at or now
+        else:
+            token.used_at = now
     # Prevent forked refresh chains during the parallel-retry grace window:
     # retire any other unspent refresh token for this key so only the latest
     # rotation continues beyond REFRESH_REUSE_GRACE.
@@ -726,6 +765,7 @@ def stop_key(key: AgentKey, reason: AgentKeyStop, *, now: datetime | None = None
         key.revoked_at = now or utc_now()
         key.revoked_reason = reason
     key.psd2_read_allowed = False
+    key.mottak_mail_read_allowed = False
 
 
 async def stop_keys(
@@ -749,7 +789,12 @@ async def stop_keys(
     statement = (
         update(AgentKey)
         .where(AgentKey.revoked_at.is_(None))
-        .values(revoked_at=utc_now(), revoked_reason=reason, psd2_read_allowed=False)
+        .values(
+            revoked_at=utc_now(),
+            revoked_reason=reason,
+            psd2_read_allowed=False,
+            mottak_mail_read_allowed=False,
+        )
         .execution_options(synchronize_session="fetch")
     )
     if user_id is not None:
@@ -897,80 +942,6 @@ def client_name(user_agent: str | None) -> str | None:
     words = user_agent.split()
     chosen = named[0] if named else (products[0] if products else (words[0] if words else ""))
     return chosen[:64] or None
-
-
-# --- Limits (docs/agents-and-api.md rule 10) --------------------------------------
-#
-# Counted in the process rather than the database: a row written on every
-# request would make the limit itself the load. Exact with the one uvicorn
-# process this deployment runs; with more, each worker counts its own share.
-
-_WINDOW = 60.0
-_REFUSAL_WINDOW = 600.0
-_requests: dict[int, deque[float]] = {}
-_refusals: dict[int, deque[float]] = {}
-
-
-@dataclass(frozen=True)
-class RateLimitState:
-    """Rolling-minute rate-limit state for one API or integration key."""
-
-    allowed: bool
-    limit: int
-    remaining: int
-    reset_seconds: int
-
-
-def _prune_store(store: dict[int, deque[float]], now: float, window: float) -> None:
-    if len(store) <= 512:
-        return
-    stale = [k for k, q in store.items() if not q or q[-1] <= now - window]
-    for k in stale:
-        store.pop(k, None)
-
-
-def _count(store: dict[int, deque[float]], key_id: int, window: float) -> int:
-    now = time.monotonic()
-    _prune_store(store, now, window)
-    seen = store.setdefault(key_id, deque())
-    seen.append(now)
-    while seen and seen[0] <= now - window:
-        seen.popleft()
-    return len(seen)
-
-
-def check_rate_limit(key_id: int) -> RateLimitState:
-    """Evaluate and record one request against the key's rolling-minute quota."""
-    now = time.monotonic()
-    _prune_store(_requests, now, _WINDOW)
-    limit = get_settings().agent_key_requests_per_minute
-    seen = _requests.setdefault(key_id, deque())
-    while seen and seen[0] <= now - _WINDOW:
-        seen.popleft()
-    if len(seen) >= limit:
-        reset = max(1, math.ceil((seen[0] + _WINDOW) - now)) if seen else int(_WINDOW)
-        return RateLimitState(allowed=False, limit=limit, remaining=0, reset_seconds=reset)
-    seen.append(now)
-    remaining = max(0, limit - len(seen))
-    reset = max(1, math.ceil((seen[0] + _WINDOW) - now))
-    return RateLimitState(allowed=True, limit=limit, remaining=remaining, reset_seconds=reset)
-
-
-def admit_request(key_id: int) -> bool:
-    """Count one request; ``False`` once the key is past its limit for the minute."""
-    return check_rate_limit(key_id).allowed
-
-
-def count_refusal(key_id: int) -> bool:
-    """Count one refusal; ``True`` when it is the one that should stop the key."""
-    limit = get_settings().agent_key_refusals_before_suspension
-    return _count(_refusals, key_id, _REFUSAL_WINDOW) >= limit
-
-
-def forget_counts() -> None:
-    """Empty the counters. For the tests, where every database starts its ids at 1."""
-    _requests.clear()
-    _refusals.clear()
 
 
 # --- The record on the voucher ----------------------------------------------------

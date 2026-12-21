@@ -936,28 +936,6 @@ async def list_ocr_imports(
     return views
 
 
-async def get_ocr_import(db: AsyncSession, *, company: Company, ocr_file_id: int) -> OcrImportView:
-    """Fetch one OCR import scoped to ``company``, or raise 404."""
-    record = await db.scalar(
-        select(OcrImportFile).where(
-            OcrImportFile.id == ocr_file_id,
-            OcrImportFile.company_id == company.id,
-        )
-    )
-    if record is None:
-        raise OcrImportNotFoundError("finner ikke OCR-importfilen")
-    items, matched_count, settled_count = await _evaluate_items(
-        db, company=company, raw_items=record.items_json
-    )
-    return OcrImportView(
-        record=record,
-        already_imported=False,
-        items=items,
-        matched_count=matched_count,
-        settled_count=settled_count,
-    )
-
-
 async def settle_ocr_import(
     db: AsyncSession,
     *,

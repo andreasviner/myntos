@@ -562,29 +562,6 @@ export const listPayrollRuns = (companyId: number, year?: number): Promise<Payro
     `/api/v1/companies/${companyId}/lonn/kjoringer${year !== undefined ? `?year=${year}` : ''}`,
   );
 
-export const previewPayrollRun = (
-  companyId: number,
-  payload: PayrollRunInputPayload,
-): Promise<PayrollPreview> =>
-  json<PayrollPreview>(`/api/v1/companies/${companyId}/lonn/kjoringer/forhandsvis`, 'POST', payload);
-
-export const createPayrollRun = (
-  companyId: number,
-  payload: PayrollRunInputPayload,
-): Promise<PayrollRun> =>
-  json<PayrollRun>(`/api/v1/companies/${companyId}/lonn/kjoringer`, 'POST', payload);
-
-export const updatePayrollRun = (
-  companyId: number,
-  payrollRunId: number,
-  payload: UpdatePayrollRunDraftPayload,
-): Promise<PayrollRun> =>
-  json<PayrollRun>(
-    `/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}`,
-    'PATCH',
-    payload,
-  );
-
 export const deletePayrollRun = (companyId: number, payrollRunId: number): Promise<void> =>
   request<void>(`/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}`, {
     method: 'DELETE',

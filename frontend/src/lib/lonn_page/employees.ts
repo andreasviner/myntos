@@ -11,7 +11,8 @@ import {
 } from '../api';
 import { linkEmployeeUser, type ExtendedEmployee } from '../api_hr';
 import { el, setStatus, show } from '../dom';
-import { isoDate, kroner, todayIso } from '../format';
+import { formatDecimalInput, isoDate, kroner, todayIso } from '../format';
+import { t } from '../i18n';
 import {
   formatAccountNumber,
   formatExtraTaxAmountDisplay,
@@ -23,7 +24,20 @@ import {
   parseStandingExtraTaxMinPercent,
   validateEmploymentDraft,
 } from '../lonn';
-import { cell, mayWrite, syncFeriepengerHints, type LonnPageContext } from './state';
+import {
+  formatSkattekortFetchStatus,
+  parseYearInput,
+  validateEmployeeCoreFields,
+  validateManualSkattekortDraft,
+} from './form_validation';
+import {
+  cell,
+  mayManageMembers,
+  mayWrite,
+  refreshSafely,
+  syncFeriepengerHints,
+  type LonnPageContext,
+} from './state';
 
 export interface EmployeesController {
   renderEmployees(list: ExtendedEmployee[]): void;
@@ -140,13 +154,14 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
   function renderEmployees(list: ExtendedEmployee[]): void {
     ctx.employees = list;
     const writable = mayWrite(ctx);
+    const canLinkUsers = mayManageMembers(ctx);
     const tbody = el('#employees-body');
     tbody.replaceChildren(
       ...list.map((emp) => {
         const tr = document.createElement('tr');
         const activeAf = emp.employments.find((e) => e.is_primary) ?? emp.employments[0];
         const afSummary = activeAf
-          ? `${kroner(activeAf.monthly_salary)}/mnd (${activeAf.fte_percent} %, fra ${isoDate(activeAf.start_date)}, kode ${activeAf.occupation_code})`
+          ? `${kroner(activeAf.monthly_salary)}/mnd (${formatDecimalInput(activeAf.fte_percent)} %, fra ${isoDate(activeAf.start_date)}, kode ${activeAf.occupation_code})`
           : 'Mangler arbeidsforhold';
         const skattTd = document.createElement('td');
         skattTd.append(document.createTextNode(formatSkattekort(emp)));
@@ -185,19 +200,22 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
           afBtn.textContent = 'Arbeidsforhold';
           afBtn.addEventListener('click', () => openEmploymentForm(emp, activeAf));
 
-          const ulBtn = document.createElement('button');
-          ulBtn.type = 'button';
-          ulBtn.className = 'btn btn-ghost btn-small';
-          ulBtn.textContent = 'Koble bruker';
-          ulBtn.addEventListener('click', () => openUserLinkForm(emp));
-
           const editBtn = document.createElement('button');
           editBtn.type = 'button';
           editBtn.className = 'btn btn-ghost btn-small';
           editBtn.textContent = 'Endre';
           editBtn.addEventListener('click', () => openEmployeeForm(emp));
 
-          wrap.append(tcBtn, afBtn, ulBtn, editBtn);
+          if (canLinkUsers) {
+            const ulBtn = document.createElement('button');
+            ulBtn.type = 'button';
+            ulBtn.className = 'btn btn-ghost btn-small';
+            ulBtn.textContent = 'Koble bruker';
+            ulBtn.addEventListener('click', () => openUserLinkForm(emp));
+            wrap.append(tcBtn, afBtn, ulBtn, editBtn);
+          } else {
+            wrap.append(tcBtn, afBtn, editBtn);
+          }
           tdAct.append(wrap);
         }
         tr.append(tdAct);
@@ -261,7 +279,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
     void linkEmployeeUser(ctx.company.id, empId, userId)
       .then(() => {
         show(ctx.userlinkForm, false);
-        return ctx.actions.refreshAll();
+        return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
         setStatus(
@@ -277,6 +295,16 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
   ctx.empForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     setStatus(ctx.empStatus, '');
+    const editId = el<HTMLInputElement>('#emp-edit-id').value;
+    const coreParsed = validateEmployeeCoreFields({
+      fullName: el<HTMLInputElement>('#emp-name').value,
+      fnr: el<HTMLInputElement>('#emp-fnr').value,
+      isCreate: !editId,
+    });
+    if (!coreParsed.ok) {
+      setStatus(ctx.empStatus, coreParsed.error);
+      return;
+    }
     const extraAmtParsed = parseStandingExtraTaxAmount(
       el<HTMLInputElement>('#emp-extra-tax-amount').value,
     );
@@ -293,10 +321,9 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
     }
     const btn = el<HTMLButtonElement>('#emp-save');
     btn.disabled = true;
-    const editId = el<HTMLInputElement>('#emp-edit-id').value;
     const fpRate = el<HTMLSelectElement>('#emp-fp-rate').value || null;
     const common = {
-      full_name: el<HTMLInputElement>('#emp-name').value.trim(),
+      full_name: coreParsed.fullName,
       employee_number: el<HTMLInputElement>('#emp-number').value.trim() || null,
       email: el<HTMLInputElement>('#emp-email').value.trim() || null,
       bank_account: el<HTMLInputElement>('#emp-bank').value.trim() || null,
@@ -316,12 +343,12 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
         })
       : createEmployee(ctx.company.id, {
           ...common,
-          fnr: el<HTMLInputElement>('#emp-fnr').value.trim(),
+          fnr: coreParsed.fnr,
         });
     void op
       .then(() => {
         show(ctx.empForm, false);
-        return ctx.actions.refreshAll();
+        return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
         setStatus(
@@ -337,24 +364,25 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
   ctx.taxcardForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     setStatus(ctx.tcStatus, '');
+    const draft = validateManualSkattekortDraft({
+      skattekortType: el<HTMLSelectElement>('#tc-type').value,
+      year: el<HTMLInputElement>('#tc-year').value,
+      tabellnummer: el<HTMLInputElement>('#tc-tabell').value,
+      prosent: el<HTMLInputElement>('#tc-prosent').value,
+      frikortBelop: el<HTMLInputElement>('#tc-frikort').value,
+      frikortBrukt: el<HTMLInputElement>('#tc-frikort-brukt').value,
+    });
+    if (!draft.ok) {
+      setStatus(ctx.tcStatus, draft.error);
+      return;
+    }
     const btn = el<HTMLButtonElement>('#tc-save');
     btn.disabled = true;
     const empId = Number(el<HTMLInputElement>('#tc-emp-id').value);
-    const type = el<HTMLSelectElement>('#tc-type').value;
-    const pctRaw = el<HTMLInputElement>('#tc-prosent').value.trim().replace(',', '.');
-    const friRaw = el<HTMLInputElement>('#tc-frikort').value.trim().replace(',', '.');
-    const bruktRaw = el<HTMLInputElement>('#tc-frikort-brukt').value.trim().replace(',', '.');
-    void setManualSkattekort(ctx.company.id, empId, {
-      skattekort_type: type,
-      year: Number(el<HTMLInputElement>('#tc-year').value),
-      tabellnummer: type === 'tabellkort' ? el<HTMLInputElement>('#tc-tabell').value.trim() : null,
-      prosent: pctRaw ? pctRaw : null,
-      frikort_belop: type === 'frikort' && friRaw ? friRaw : null,
-      frikort_brukt: type === 'frikort' && bruktRaw ? bruktRaw : null,
-    })
+    void setManualSkattekort(ctx.company.id, empId, draft.payload)
       .then(() => {
         show(ctx.taxcardForm, false);
-        return ctx.actions.refreshAll();
+        return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
         setStatus(
@@ -398,7 +426,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
     void op
       .then(() => {
         show(ctx.employmentForm, false);
-        return ctx.actions.refreshAll();
+        return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
         setStatus(
@@ -411,18 +439,37 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
       });
   });
 
+  const skattekortYearInput = el<HTMLInputElement>('#skattekort-year');
+  skattekortYearInput.value = String(new Date().getFullYear());
+
   el('#fetch-skattekort-btn').addEventListener('click', () => {
+    const year = parseYearInput(skattekortYearInput.value);
+    if (year === null) {
+      setStatus(
+        ctx.fetchStatus,
+        t(
+          'Oppgi et gyldig inntektsår mellom 2020 og 2100.',
+          'Enter a valid income year between 2020 and 2100.',
+        ),
+      );
+      return;
+    }
     const btn = el<HTMLButtonElement>('#fetch-skattekort-btn');
     btn.disabled = true;
+    btn.textContent = t('Henter skattekort …', 'Fetching tax cards …');
     setStatus(ctx.fetchStatus, '');
-    const year = Number(el<HTMLInputElement>('#run-year').value) || new Date().getFullYear();
     void fetchSkattekort(ctx.company.id, year)
-      .then((res) => {
-        renderEmployees(res.employees);
+      .then(async (res) => {
+        if (ctx.showInactiveEmployees) {
+          await refreshSafely(ctx);
+        } else {
+          renderEmployees(res.employees as ExtendedEmployee[]);
+        }
+        const statusInfo = formatSkattekortFetchStatus(res);
         setStatus(
           ctx.fetchStatus,
-          `Hentet skattekort for ${res.updated_count} ansatte for ${res.year} fra Skatteetaten.`,
-          'ok',
+          statusInfo.text,
+          statusInfo.tone === 'ok' ? 'ok' : undefined,
         );
       })
       .catch((err: unknown) => {
@@ -435,6 +482,10 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
       })
       .finally(() => {
         btn.disabled = false;
+        btn.textContent = t(
+          'Hent skattekort fra Skatteetaten',
+          'Fetch tax cards from Skatteetaten',
+        );
       });
   });
 

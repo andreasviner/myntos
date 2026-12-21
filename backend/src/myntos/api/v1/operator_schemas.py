@@ -33,6 +33,7 @@ class OperatorFeedback(BaseModel):
     created_at: datetime
     changed_at: datetime | None
     resolved_at: datetime | None
+    has_screenshot: bool = False
 
 
 class FeedbackStatusChange(BaseModel):
@@ -115,6 +116,10 @@ class OperatorCompanyStats(BaseModel):
         description="Closed companies kept locked for five-year statutory retention."
     )
     users: int = Field(description="Active user accounts (not deleted tombstones).")
+    test: int = Field(
+        default=0,
+        description="Open practice test companies and developer sandboxes (excluded from active).",
+    )
 
 
 class OperatorCompanyHistoryPoint(BaseModel):

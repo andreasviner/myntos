@@ -29,7 +29,7 @@ All paths are on `https://api.myntos.no`.
 - You have an access token and `company_id` ([myntos-connect](https://myntos.no/llms/skills/myntos-connect.md)).
 - Reading needs `read` scope (`time:self:read`). Logging, editing, deleting, copying weeks, clocking in/out, and submitting periods need `write` scope (`time:self:write`).
 - Send `Myntos-Note: <one sentence for the person>` on every write, percent-encoded UTF-8.
-- Hours are decimal strings (`"7.50"`), never floats. Valid `entry_kind` values: `normal`, `overtid_50`, `overtid_100`, `kveld_helg`, `avspasering`.
+- Hours are decimal strings (`"7.50"`), never floats; you can also pass exact `"H:MM"` / `"HH:MM"` duration strings (e.g. `"1:20"`) via `duration` or integer minutes via `duration_minutes` (`1..1440`), stored as exact `duration_seconds`. Valid `entry_kind` values: `normal`, `overtid_50`, `overtid_100`, `kveld_helg`, `avspasering`.
 - Equivalent Remote MCP tools are also exposed via Myntos's Remote MCP server: `list_my_projects`, `get_my_week`, `log_my_hours`, `start_my_clock`, `stop_my_clock`.
 
 ## Steps
@@ -43,7 +43,7 @@ All paths are on `https://api.myntos.no`.
 
 3. **Log, edit, or delete own time entries.**
    - `POST /api/v1/companies/{company_id}/timelister/meg/registreringer`
-     Body: `project_id`, `worked_on`, `activity`, plus either `hours` or both `started_at` and `ended_at` (`break_minutes` optional), optional `description`, `billable`, `entry_kind`.
+     Body: `project_id`, `worked_on`, `activity`, plus one duration input: `duration` (`"1:20"` / `"1,5"`), `duration_minutes` (`1..1440`), `hours`, or both `started_at` and `ended_at` (`break_minutes` optional), plus optional `description`, `billable`, `entry_kind`. Responses carry `hours`, `duration_seconds`, `duration_minutes`, and `duration_display`.
    - `PATCH /api/v1/companies/{company_id}/timelister/meg/registreringer/{entry_id}`
    - `DELETE /api/v1/companies/{company_id}/timelister/meg/registreringer/{entry_id}`
 

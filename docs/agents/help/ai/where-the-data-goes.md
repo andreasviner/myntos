@@ -31,16 +31,18 @@ anybody can make a key.
   An AI with a key can read all of it.
 - The AI is told to read only what the task needs.
 - Myntos's own KI (reading receipts, filling in invoices, reading the
-  vouchers for «Analyse», KI chat) is different: built-in open models («Lite»,
-  «Medium», «Smart») and all image/PDF OCR run via Løynd in Norway and France
+  vouchers for «Analyse», KI chat) is different: built-in open multimodal
+  models («Lite», «Medium», «Smart») run via Løynd in Norway and France
   (OVHcloud AI Endpoints, EEA) with nothing stored or trained, and optional
-  «Ultra» on KI Pro and KI Ekspert runs text-only on Google Cloud Vertex AI in
-  the EU (ephemeral RAM cache only, zero training, no disk retention)
+  «Ultra» on KI Pro and KI Ekspert runs natively (text, EXIF-stripped images,
+  and scanned PDFs) on Google Cloud Vertex AI in the EU (ephemeral RAM cache
+  only, zero training, no disk retention)
   (https://myntos.no/llms/help/ai/what-myntos-ki-does.md), unless an owner or
   administrator explicitly configures a custom AI backend under
   «Utviklerinnstillinger» (`https://myntos.no/utvikler/#ki-backend`), in which
-  case text prompts for the configured levels go to the endpoint the company
-  chose and the company itself is responsible for where it runs
+  case prompts and images for the configured levels go to the endpoint the
+  company chose (falling back to built-in Løynd OCR in Norway only if a custom
+  model is text-only) and the company itself is responsible for where it runs
   ([Configure your own AI backend (Egen KI-backend)](https://myntos.no/llms/help/ai/configure-custom-ai-backend.md)).
   The card «KI-agenter og API-nøkler» and the window «Inviter en KI eller et
   program» on the company page say so too, with the link «Les mer om KI i

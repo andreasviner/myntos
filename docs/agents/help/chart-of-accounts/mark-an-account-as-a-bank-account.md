@@ -54,7 +54,7 @@ and posts nothing, and it can be undone.
 ## Good to know
 
 - After marking, «Inn i år», «Ut i år» and «Netto» on «Oversikt», and «Kasse
-  og bank» beside the register on «Betaling», include the account. A credit
+  og bank» beside the register on «Bokfør», include the account. A credit
   line that is drawn shows as a negative bank balance, which is true.
 - New payments still go to 1920. Moving the balance from 2390 to 1920 instead
   is a manual voucher, and a question for the accountant:

@@ -15,6 +15,7 @@ from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, ke
 from myntos.core.clock import utc_now
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import kontoplan
+from myntos.domain.ledger.errors import InvalidAccountNumberError
 from myntos.domain.ledger.models import AccountType
 from myntos.saft import codes
 
@@ -197,7 +198,17 @@ async def get_kontoplan(
 
 @router.get("/companies/{company_id}/kontoplan/forslag", openapi_extra=KEY_READ)
 async def suggest(
-    context: CurrentCompany, nummer: str = Query(max_length=32), aar: int | None = None
+    context: CurrentCompany,
+    # Default None so callers omitting ``nummer`` (or guessing another query
+    # name like ``?q=8070``) receive a localized domain 422
+    # (invalid_account_number) logged at WARNING rather than a Pydantic
+    # RequestValidationError logged at ERROR to /drift/.
+    nummer: str | None = Query(
+        default=None,
+        max_length=32,
+        description="Required four-digit NS 4102 account number (e.g. 6940).",
+    ),
+    aar: int | None = None,
 ) -> DefaultGroupingResponse:
     """Suggest default NS 4102 account type and SAF-T grouping for a four-digit account number.
 
@@ -207,6 +218,10 @@ async def suggest(
     Refusals: 422 ``invalid_account_number``. Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    if nummer is None:
+        raise InvalidAccountNumberError(
+            "oppgi et firesifret kontonummer i parameteren nummer, som i NS 4102"
+        )
     number = kontoplan.validate_number(nummer)
     category, code = kontoplan.default_grouping(number, aar or utc_now().year)
     return DefaultGroupingResponse(

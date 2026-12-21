@@ -32,7 +32,8 @@ from myntos.domain.faktura.models import (
     SalesDocumentLine,
 )
 from myntos.domain.faktura.totals import line_net
-from myntos.domain.ledger import posting, vatstatus
+from myntos.domain.ledger import kontoplan, posting, vatstatus
+from myntos.domain.ledger.chart import EXEMPT_SALES_ACCOUNT
 from myntos.domain.ledger.errors import UnknownTaxCodeError
 from myntos.domain.ledger.models import (
     Account,
@@ -263,6 +264,61 @@ async def update_company_pdf_style(
     return validated
 
 
+def company_email_style_of(company: Company) -> PdfStyle:
+    """Return ``company``'s resolved outbound email style, falling back to PDF style."""
+    raw = getattr(company, "invoice_email_style", None)
+    if isinstance(raw, PdfStyle):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return PdfStyle(raw.strip().lower())
+        except ValueError:
+            return company_pdf_style_of(company)
+    return company_pdf_style_of(company)
+
+
+def effective_email_style_of(
+    company: Company,
+    *,
+    document_style: PdfStyle | str | None = None,
+) -> PdfStyle:
+    """Resolve the visual style for an outbound email.
+
+    An explicit ``company.invoice_email_style`` takes precedence so email look
+    can be customized independently from PDFs; when unset (``None``), emails
+    inherit ``document_style`` (if supplied) or the company's default PDF style.
+    """
+    raw = getattr(company, "invoice_email_style", None)
+    if isinstance(raw, PdfStyle):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return PdfStyle(raw.strip().lower())
+        except ValueError:
+            pass
+    if isinstance(document_style, PdfStyle):
+        return document_style
+    if isinstance(document_style, str) and document_style.strip():
+        try:
+            return PdfStyle(document_style.strip().lower())
+        except ValueError:
+            pass
+    return company_pdf_style_of(company)
+
+
+async def update_company_email_style(
+    db: AsyncSession,
+    *,
+    company: Company,
+    email_style: PdfStyle,
+) -> PdfStyle:
+    """Persist ``company``'s dedicated visual style for outgoing document emails."""
+    validated = PdfStyle(_validate_pdf_style(email_style))
+    company.invoice_email_style = validated.value
+    await db.flush()
+    return validated
+
+
 def _validate_currency(currency_code: str) -> str:
     cleaned = currency_code.strip().upper()
     if len(cleaned) != 3 or cleaned not in SUPPORTED_CURRENCIES:
@@ -341,6 +397,12 @@ async def _validate_income_account(db: AsyncSession, company: Company, account_n
             Account.account_number == cleaned,
         )
     )
+    if account is None and cleaned == EXEMPT_SALES_ACCOUNT:
+        # Companies created before 3200 joined STANDARD_ACCOUNTS get it on first
+        # use so unregistered or mixed-activity businesses can mark exempt lines.
+        account = await kontoplan.ensure_seeded_account(
+            db, company=company, number=EXEMPT_SALES_ACCOUNT
+        )
     if account is None:
         raise InvalidLineError(f"salgskonto {cleaned} finnes ikke i selskapets kontoplan")
     if account.account_type is not AccountType.INNTEKT:

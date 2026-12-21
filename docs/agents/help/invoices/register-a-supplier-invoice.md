@@ -27,14 +27,14 @@ until the payment actually leaves. The same page handles supplier credit notes
 - The supplier registered under «Leverandører» (they can also create one
   inline with «Ny leverandør» directly in the form).
 - If the bill arrived as an EHF or to the company's `@myntos.no` address, it
-  is faster to book it straight from «Mottatt» (`https://myntos.no/innkommende/`)
+  is faster to book it straight from «Innboks» (`https://myntos.no/innkommende/`)
   as an unpaid supplier invoice: see
   [Receive and book an e-invoice](https://myntos.no/llms/help/invoices/receive-and-book-an-e-invoice.md).
 
 ## Steps
 
 1. Open «Leverandørfakturaer» (`https://myntos.no/leverandorfaktura/`), linked
-   from the bottom note on «Oversikt», from «Mottatt», and from
+   from the bottom note on «Oversikt», from «Innboks», and from
    «Bankavstemming».
 2. Under «Registrer leverandørfaktura», tick «Dette er en leverandørkreditnota»
    if the document is a credit note from the supplier.
@@ -46,8 +46,11 @@ until the payment actually leaves. The same page handles supplier credit notes
    (valgfritt)» and «Beskrivelse (valgfritt)».
 5. Under «Kostnadslinjer», choose «Kostnadskategori», check «Mva-kode», enter
    the gross NOK amount in «Beløp (inkl. mva)», and add an optional
-   «Linjetekst». Press «Legg til linje» if the invoice spans several cost
-   categories or VAT rates.
+   «Linjetekst». If the company has active dimensions (such as «Prosjekt» or
+   «Avdeling» under «Avdelinger»), optional dimension dropdowns appear on each
+   cost line so the expense posts directly to that project or department. Press
+   «Legg til linje» if the invoice spans several cost categories, VAT rates, or
+   projects.
 6. Optionally choose one or more PDF or image files under «Vedlegg / bilag
    (valgfritt, PDF eller bilde)».
 7. Check the numbers and press «Registrer leverandørfaktura» (or «Registrer
@@ -81,6 +84,7 @@ until the payment actually leaves. The same page handles supplier credit notes
 
 ## Related
 
+- [What a receipt or invoice (bilag) must legally show](https://myntos.no/llms/help/payments/what-a-legal-receipt-must-show.md)
 - [Pay a supplier invoice](https://myntos.no/llms/help/invoices/pay-a-supplier-invoice.md)
 - [Reverse a supplier invoice](https://myntos.no/llms/help/invoices/reverse-a-supplier-invoice.md)
 - [Pay a supplier invoice from a bank line](https://myntos.no/llms/help/bank/pay-a-supplier-invoice-in-the-bank.md)

@@ -249,6 +249,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </label>
   </section>
 
+  <section class="card" id="mottak-pref-kort" aria-labelledby="mottak-pref-tittel">
+    <h2 class="card-title" id="mottak-pref-tittel">Bokføring i Innboks</h2>
+    <p class="card-hint">
+      Som standard velger du fra en forenklet kategoriliste når du bokfører under Innboks. Slår du
+      på dette, velger du i stedet kontonummer direkte fra kontoplanen. Valget følger kontoen din
+      på tvers av selskaper og kan også byttes rett i skjemaet under Innboks.
+    </p>
+    <p class="status" id="mottak-direkte-konto-status" hidden></p>
+    <label class="avkrysning">
+      <input type="checkbox" id="mottak-direkte-konto" />
+      <span>Velg kontonummer direkte når jeg bokfører i Innboks</span>
+    </label>
+  </section>
+
   {/* Tofaktorautentisering (TOTP + gjenopprettingskoder) gjelder bare kontoer
       med passord. BankID-kontoer logger inn med BankID alene, og kontoer som
       bare bruker Google eller Microsoft bruker tofaktorautentisering der.
@@ -908,14 +922,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getTotpStatus,
     listAccountIdentities,
     listAccountSessions,
-    listBiometricDevices,
     listClosedCompanies,
     providerStartUrl,
     regenerateTotpRecoveryCodes,
     reopenCompany,
     requestSwitchToEmail,
-    revokeAllBiometricDevices,
-    revokeBiometricDevice,
     sendVerificationMail,
     startBankidLink,
     startProviderLink,
@@ -924,7 +935,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateAccountEmail,
     type AccountIdentity,
     type AccountSession,
-    type BiometricDevice,
     type ClosedCompany,
     type ErasurePlan,
     type ProviderSummary,
@@ -947,7 +957,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { orgnummer } from '../lib/format';
-  import { currentLanguage, LANG_EVENT, setLanguage, t, type AppLanguage } from '../lib/i18n';
+  import { t } from '../lib/i18n';
+  import { mountKontoBiometricDevices, mountKontoPreferences } from '../lib/konto_preferences';
   import { safeExternalHttpsUrl } from '../lib/links';
   import { callbackErrorMessage } from '../lib/providers';
   import { renderQrSvg } from '../lib/qrcode';
@@ -986,6 +997,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       case 'epost':
       case 'epost-kort':
       case 'innloggingsmater':
+      case 'sprak':
+      case 'sprak-kort':
+      case 'mottak-pref-kort':
+      case 'bokforing':
       case 'tofaktor':
       case 'passnokler':
         return 'sikkerhet';
@@ -1033,6 +1048,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const key = options.scrollTarget.replace(/^#/, '').toLowerCase();
       if (
         key === 'epost-kort' ||
+        key === 'sprak-kort' ||
+        key === 'mottak-pref-kort' ||
         key === 'tofaktor' ||
         key === 'passnokler' ||
         key === 'mobilenheter' ||
@@ -1082,10 +1099,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
   const sessionStatus = el<HTMLParagraphElement>('#innlogging-status');
   const sessionList = el<HTMLUListElement>('#sesjoner');
-  const biometricStatus = el<HTMLParagraphElement>('#mobilenhet-status');
-  const biometricList = el<HTMLUListElement>('#mobilenhet-liste');
-  const biometricEmpty = el<HTMLParagraphElement>('#mobilenhet-tom');
-  const revokeAllDevicesBtn = el<HTMLButtonElement>('#fjern-alle-mobilenheter');
   const endOthers = el<HTMLButtonElement>('#logg-ut-andre');
   const eraseStatus = el<HTMLParagraphElement>('#slett-status');
   const eraseStep = el<HTMLFormElement>('#slett-steg');
@@ -1992,78 +2005,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   // --- Mobilenheter med biometri -----------------------------------------------
-
-  function biometricDeviceRow(row: BiometricDevice): HTMLLIElement {
-    const item = document.createElement('li');
-    const text = document.createElement('div');
-    const name = document.createElement('span');
-    name.className = 'enhet';
-    name.textContent = row.device_name;
-    text.append(name);
-
-    const badge = document.createElement('span');
-    badge.className = 'her';
-    badge.textContent = row.platform === 'ios' ? 'iOS · Face ID' : 'Android · Biometri';
-    text.append(badge);
-
-    const times = document.createElement('span');
-    times.className = 'tider';
-    const lastUsed =
-      row.last_used_at !== null
-        ? `, sist brukt ${TIME.format(new Date(row.last_used_at))}`
-        : ', ikke brukt ennå';
-    times.textContent = `Aktivert ${TIME.format(new Date(row.created_at))}${lastUsed}`;
-    text.append(times);
-    item.append(text);
-
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-ghost btn-small';
-    button.textContent = 'Fjern';
-    button.addEventListener('click', () => {
-      button.disabled = true;
-      void revokeBiometricDevice(row.id)
-        .then(refreshBiometricDevices)
-        .then(() => {
-          setStatus(biometricStatus, `«${row.device_name}» er fjernet.`, 'ok');
-        })
-        .catch((error: unknown) => {
-          setStatus(biometricStatus, message(error, 'Vi fikk ikke fjernet mobilenheten.'));
-          button.disabled = false;
-        });
-    });
-    item.append(button);
-    return item;
-  }
-
-  async function refreshBiometricDevices(): Promise<void> {
-    clearStatusOf(biometricStatus);
-    try {
-      const rows = await listBiometricDevices();
-      biometricList.replaceChildren(...rows.map(biometricDeviceRow));
-      show(biometricEmpty, rows.length === 0);
-      show(revokeAllDevicesBtn, rows.length > 1);
-    } catch (error: unknown) {
-      setStatus(biometricStatus, message(error, 'Vi fikk ikke hentet mobilenhetene.'));
-    } finally {
-      el('#mobilenhet-laster').hidden = true;
-    }
-  }
-
-  revokeAllDevicesBtn.addEventListener('click', () => {
-    revokeAllDevicesBtn.disabled = true;
-    void revokeAllBiometricDevices()
-      .then(refreshBiometricDevices)
-      .then(() => {
-        setStatus(biometricStatus, 'Alle mobilenheter med biometri er fjernet.', 'ok');
-      })
-      .catch((error: unknown) => {
-        setStatus(biometricStatus, message(error, 'Vi fikk ikke fjernet mobilenhetene.'));
-      })
-      .finally(() => {
-        revokeAllDevicesBtn.disabled = false;
-      });
-  });
+  const biometricDevices = mountKontoBiometricDevices(TIME);
 
   // --- Passnøkler (WebAuthn / FIDO2) ------------------------------------------
 
@@ -2400,6 +2342,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       '#epost-kort',
       '#innloggingsmater',
       '#sprak-kort',
+      '#mottak-pref-kort',
       '#tofaktor',
       '#passnokler',
       '#innlogginger',
@@ -2427,24 +2370,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
-  const sprakSelect = el<HTMLSelectElement>('#sprak-velger');
-  const sprakStatus = el('#sprak-status');
-  sprakSelect.value = currentLanguage();
-  document.addEventListener(LANG_EVENT, () => {
-    sprakSelect.value = currentLanguage();
-    renderHeaderEmail();
-  });
-  sprakSelect.addEventListener('change', () => {
-    const next: AppLanguage = sprakSelect.value === 'en' ? 'en' : 'nb';
-    void setLanguage(next, { persist: true, syncAccount: true })
-      .then(() => {
-        setStatus(
-          sprakStatus,
-          t('Språkinnstillingen er lagret.', 'Language preference saved.'),
-          'ok',
-        );
-      })
-      .catch(() => undefined);
+  const kontoPrefs = mountKontoPreferences({
+    getUser: () => (sessionLoaded ? session.user : null),
+    onUserUpdated: (patch) => {
+      if (sessionLoaded) {
+        session = { ...session, user: { ...session.user, ...patch } };
+      }
+    },
+    onLanguageChanged: () => {
+      renderHeaderEmail();
+    },
   });
 
   void loadSession().then((current) => {
@@ -2454,7 +2389,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     session = current;
     sessionLoaded = true;
-    sprakSelect.value = currentLanguage();
+    kontoPrefs.syncFromSession(current.user);
     renderHeaderEmail();
     renderEmailSection();
     if (switched !== null || linkError !== null) forgetQuery();
@@ -2470,7 +2405,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     void refreshTotp();
     void refreshPasskeys();
     void refreshSessions();
-    void refreshBiometricDevices();
+    void biometricDevices.refresh();
     void refreshPlan();
     void refreshClosed();
   });

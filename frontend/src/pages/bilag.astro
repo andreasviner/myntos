@@ -219,25 +219,52 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0.55rem 0 0;
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 0.75rem;
     font-size: 0.86rem;
+  }
+  #vouchers :global(.voucher-upload-note) {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  #vouchers :global(.voucher-upload-note[data-tone='error']) {
+    color: var(--danger);
+  }
+  #vouchers :global(.voucher-upload-note[data-tone='ok']) {
+    color: var(--accent);
   }
 </style>
 
 <script>
   import {
     ApiError,
+    checkDuplicateDocuments,
     documentUrl,
     listFinancialYears,
     listVouchers,
+    removeDocument,
+    uploadDocument,
     type Company,
     type Voucher,
+    type VoucherDocument,
     type VoucherPage,
   } from '../lib/api';
+  import {
+    buildRemovedAttachmentsDetails,
+    createRemoveAttachmentButton,
+    removeAttachmentErrorText,
+    syncRemovedAttachmentsDetails,
+  } from '../lib/bilag-attachments';
+  import {
+    duplicateRowConfirmMessage,
+    groupDuplicateFiles,
+    sha256Hex,
+  } from '../lib/bilag-duplicates';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, fileSize, isoDate, kroner } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { ATTACHMENT_ACCEPT } from '../lib/kontantstrom/state';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   /** Kortere navn på journalene enn de lagrede, til merkelappen på raden. */
@@ -318,7 +345,46 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#vouchers-head').replaceChildren(row);
   }
 
-  function linesRow(voucher: Voucher, span: number): HTMLTableRowElement {
+  function documentItem(
+    document_: VoucherDocument,
+    options?: {
+      canRemove: boolean;
+      onRemove: (doc: VoucherDocument, item: HTMLLIElement) => Promise<void>;
+      onError: (error: unknown) => void;
+    },
+  ): HTMLLIElement {
+    const item = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = documentUrl(company.id, document_.id);
+    link.textContent = document_.filename;
+    const size = document.createElement('span');
+    size.className = 'size';
+    size.textContent = fileSize(document_.byte_size);
+    item.append(link, size);
+    if (options?.canRemove) {
+      item.append(
+        createRemoveAttachmentButton({
+          filename: document_.filename,
+          variant: 'link',
+          onRemove: () => options.onRemove(document_, item),
+          onError: options.onError,
+        }),
+      );
+    }
+    return item;
+  }
+
+  function docCountLabel(count: number): string {
+    return count === 1
+      ? t('1 dokument', '1 document')
+      : t(`${count} dokumenter`, `${count} documents`);
+  }
+
+  function linesRow(
+    voucher: Voucher,
+    span: number,
+    onDocumentsChanged: () => void,
+  ): HTMLTableRowElement {
     const row = document.createElement('tr');
     row.className = 'lines-row';
     row.hidden = true;
@@ -345,56 +411,158 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       table.append(tr);
     }
     td.append(table);
-    if (voucher.documents.length > 0) {
-      // Lenker rett til filen, som i registeret: et bilag fra Tripletex har sin
-      // PDF her og ingen andre steder å bli funnet.
-      const list = document.createElement('ul');
-      list.className = 'documents';
-      list.setAttribute('aria-label', `Dokumenter i bilag ${voucher.voucher_no}`);
-      for (const document_ of voucher.documents) {
-        const item = document.createElement('li');
-        const link = document.createElement('a');
-        link.href = documentUrl(company.id, document_.id);
-        link.textContent = document_.filename;
-        const size = document.createElement('span');
-        size.className = 'size';
-        size.textContent = fileSize(document_.byte_size);
-        item.append(link, size);
-        list.append(item);
-      }
-      td.append(list);
+
+    // Lenker rett til filen, som i registeret: også bilag hentet fra et tidligere
+    // regnskapsprogram har sine PDF-er og vedlegg her.
+    const mayWrite = canInCompany(company, 'ledger:write');
+    const removedDocs = [...(voucher.removed_documents ?? [])];
+    const removedDetails = buildRemovedAttachmentsDetails(company.id, removedDocs);
+    const note = document.createElement('span');
+    note.className = 'voucher-upload-note';
+    note.setAttribute('aria-live', 'polite');
+    note.hidden = true;
+
+    const showNote = (message: string, tone: 'ok' | 'error'): void => {
+      note.dataset.tone = tone;
+      note.textContent = message;
+      note.hidden = false;
+    };
+
+    const docList = document.createElement('ul');
+    docList.className = 'documents';
+    docList.setAttribute('aria-label', `Dokumenter i bilag ${voucher.voucher_no}`);
+
+    const handleRemoveDoc = async (doc: VoucherDocument, itemEl: HTMLLIElement): Promise<void> => {
+      const removed = await removeDocument(company.id, doc.id);
+      const idx = voucher.documents.findIndex((entry) => entry.id === doc.id);
+      if (idx !== -1) voucher.documents.splice(idx, 1);
+      itemEl.remove();
+      docList.hidden = voucher.documents.length === 0;
+      removedDocs.push(removed);
+      voucher.removed_documents = removedDocs;
+      syncRemovedAttachmentsDetails(removedDetails, company.id, removedDocs);
+      onDocumentsChanged();
+      showNote(
+        t(
+          'Vedlegget er fjernet fra bilaget og lagret i revisjonssporet.',
+          'Attachment removed from the voucher and kept in the audit trail.',
+        ),
+        'ok',
+      );
+    };
+    const removeOpts = {
+      canRemove: mayWrite,
+      onRemove: handleRemoveDoc,
+      onError: (error: unknown) => showNote(removeAttachmentErrorText(error), 'error'),
+    };
+    for (const document_ of voucher.documents) {
+      docList.append(documentItem(document_, removeOpts));
     }
+    docList.hidden = voucher.documents.length === 0;
+    td.append(docList, removedDetails);
+
     if (voucher.created_by_name !== null) {
       const who = document.createElement('p');
       who.className = 'source';
       who.textContent = `Ført av ${voucher.created_by_name}`;
       td.append(who);
     }
-    if (
-      canInCompany(company, 'ledger:write') &&
-      voucher.reversed_by_id === null &&
-      voucher.reverses_id === null
-    ) {
+    if (mayWrite && voucher.reversed_by_id === null && voucher.reverses_id === null) {
+      const actions = document.createElement('div');
+      actions.className = 'voucher-actions';
+
+      // Bilagsarkivet er append-only (bokføringsloven § 13): ethvert bokført bilag
+      // på tvers av journaler og år, inkludert importerte bilag, kan få lagt ved dokumentasjon.
+      const attachLabel = document.createElement('label');
+      attachLabel.className = 'btn-link';
+      attachLabel.textContent = t('Legg ved bilag', 'Attach document');
+      const fileInput = document.createElement('input');
+      fileInput.type = 'file';
+      fileInput.multiple = true;
+      fileInput.accept = ATTACHMENT_ACCEPT;
+      fileInput.className = 'visually-hidden';
+
+      fileInput.addEventListener('change', () => {
+        const files = [...(fileInput.files ?? [])];
+        fileInput.value = '';
+        if (files.length === 0) return;
+        fileInput.disabled = true;
+        delete note.dataset.tone;
+        note.textContent = t('Laster opp …', 'Uploading …');
+        note.hidden = false;
+        void (async () => {
+          const hashes = await Promise.all(files.map((file) => sha256Hex(file)));
+          const digests = [...new Set(hashes.filter((hex): hex is string => hex !== null))];
+          if (digests.length > 0) {
+            const check = await checkDuplicateDocuments(company.id, digests.slice(0, 50)).catch(
+              () => null,
+            );
+            if (check !== null && check.matches.length > 0) {
+              const digestMap = new Map<File, string | null>(
+                files.map((file, idx) => [file, hashes[idx] ?? null]),
+              );
+              const groups = groupDuplicateFiles(files, digestMap, check.matches);
+              if (groups.length > 0 && !window.confirm(duplicateRowConfirmMessage(groups))) {
+                note.hidden = true;
+                return;
+              }
+            }
+          }
+          let uploaded = 0;
+          for (const file of files) {
+            const saved = await uploadDocument(company.id, voucher.id, file);
+            const doc: VoucherDocument = {
+              id: saved.id,
+              filename: saved.filename,
+              content_type: saved.content_type,
+              byte_size: saved.byte_size,
+            };
+            voucher.documents.push(doc);
+            docList.append(documentItem(doc, removeOpts));
+            docList.hidden = false;
+            onDocumentsChanged();
+            uploaded += 1;
+          }
+          showNote(
+            uploaded === 1
+              ? t('Dokumentet er lagt ved.', 'Document attached.')
+              : t(`${uploaded} dokumenter er lagt ved.`, `${uploaded} documents attached.`),
+            'ok',
+          );
+        })()
+          .catch((error: unknown) => {
+            showNote(
+              error instanceof ApiError
+                ? error.message
+                : t('Vi fikk ikke lagret dokumentet.', 'We could not save the document.'),
+              'error',
+            );
+          })
+          .finally(() => {
+            fileInput.disabled = false;
+          });
+      });
+      attachLabel.append(fileInput);
+      actions.append(attachLabel);
+
       if (voucher.journal === 'KONTANT') {
-        const actions = document.createElement('p');
-        actions.className = 'voucher-actions';
         const link = document.createElement('a');
         link.className = 'btn-link';
         const yearParam = year.value ? `&aar=${encodeURIComponent(year.value)}` : '';
         link.href = `/kontantstrom/?rediger=${voucher.id}${yearParam}`;
         link.textContent = 'Rediger betaling →';
         actions.append(link);
-        td.append(actions);
       } else if (voucher.journal === 'MANUELT') {
-        const actions = document.createElement('p');
-        actions.className = 'voucher-actions';
         const link = document.createElement('a');
         link.className = 'btn-link';
         link.href = '/manuelt-bilag/';
         link.textContent = 'Åpne under Manuelt bilag →';
         actions.append(link);
-        td.append(actions);
       }
+      actions.append(note);
+      td.append(actions);
+    } else if (mayWrite) {
+      td.append(note);
     }
     row.append(td);
     return row;
@@ -404,7 +572,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const row = document.createElement('tr');
     row.dataset.reversed = String(voucher.reversed_by_id !== null);
     const span = withAccount ? 7 : 5;
-    const lines = linesRow(voucher, span);
+
+    const text = cell(voucher.description);
+    if (voucher.source_document !== null) {
+      const source = document.createElement('span');
+      source.className = 'source';
+      source.textContent = voucher.source_document;
+      text.append(source);
+    }
+    const count = document.createElement('span');
+    count.className = 'doc-count';
+    const syncDocCount = (): void => {
+      if (voucher.documents.length > 0) {
+        count.textContent = docCountLabel(voucher.documents.length);
+        count.hidden = false;
+      } else {
+        count.textContent = '';
+        count.hidden = true;
+      }
+    };
+    syncDocCount();
+    text.append(count);
+
+    const lines = linesRow(voucher, span, syncDocCount);
 
     const number = document.createElement('td');
     const toggle = document.createElement('button');
@@ -420,20 +610,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     });
     number.append(toggle);
 
-    const text = cell(voucher.description);
-    if (voucher.source_document !== null) {
-      const source = document.createElement('span');
-      source.className = 'source';
-      source.textContent = voucher.source_document;
-      text.append(source);
-    }
-    if (voucher.documents.length > 0) {
-      const count = document.createElement('span');
-      count.className = 'doc-count';
-      count.textContent =
-        voucher.documents.length === 1 ? '1 dokument' : `${voucher.documents.length} dokumenter`;
-      text.append(count);
-    }
     const from = document.createElement('td');
     const badge = document.createElement('span');
     badge.className = 'journal';

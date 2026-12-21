@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from myntos.api.v1.bank import booking, reconciliation, rules, statements
+from myntos.api.v1.bank import booking, reconciliation, rules, statements, triage
 from myntos.api.v1.bank.booking import (
     book_incoming_ehf_from_line,
     book_incoming_mail_from_line,
@@ -65,8 +65,12 @@ from myntos.api.v1.bank.schemas import (
     BankRuleResponse,
     BatchApplyBankRulesRequest,
     BatchApplyRuleItemRequest,
+    BatchInternalTransfersRequest,
+    BatchInternalTransfersResponse,
     BookIncomingEhfFromLineRequest,
     BookIncomingMailFromLineRequest,
+    BookSmartLinesRequest,
+    BookSmartLinesResponse,
     CompositeFromLineItemRequest,
     ConfirmMatchRequest,
     CreateBankRuleRequest,
@@ -79,13 +83,19 @@ from myntos.api.v1.bank.schemas import (
     ImportResponse,
     IncomingEhfSuggestionResponse,
     IncomingMailSuggestionResponse,
+    InternalTransferSuggestionResponse,
     InvoiceHintResponse,
     LinePsd2PaymentResponse,
     LineResponse,
     MatchedVoucherResponse,
     MatchMultipleVouchersRequest,
     MultiMatchInvoicesRequest,
+    ReconciledTransferResponse,
+    ReconcileInternalTransferRequest,
+    ReconcileInternalTransferResponse,
+    RefundHintResponse,
     RuleSuggestionResponse,
+    SmartSuggestionResponse,
     StarterRulesResultResponse,
     StatementResponse,
     SuggestionResponse,
@@ -101,12 +111,18 @@ from myntos.api.v1.bank.statements import (
     list_statements,
     preview_csv_statement,
 )
+from myntos.api.v1.bank.triage import (
+    book_smart_lines,
+    reconcile_internal_transfer,
+    reconcile_internal_transfers_batch,
+)
 
 router = APIRouter()
 router.include_router(statements.router)
 router.include_router(reconciliation.router)
 router.include_router(booking.router)
 router.include_router(rules.router)
+router.include_router(triage.router)
 
 __all__ = [
     "ApplyBankRuleRequest",
@@ -114,8 +130,12 @@ __all__ = [
     "BankRuleResponse",
     "BatchApplyBankRulesRequest",
     "BatchApplyRuleItemRequest",
+    "BatchInternalTransfersRequest",
+    "BatchInternalTransfersResponse",
     "BookIncomingEhfFromLineRequest",
     "BookIncomingMailFromLineRequest",
+    "BookSmartLinesRequest",
+    "BookSmartLinesResponse",
     "CompositeFromLineItemRequest",
     "ConfirmMatchRequest",
     "CreateBankRuleRequest",
@@ -128,13 +148,19 @@ __all__ = [
     "ImportResponse",
     "IncomingEhfSuggestionResponse",
     "IncomingMailSuggestionResponse",
+    "InternalTransferSuggestionResponse",
     "InvoiceHintResponse",
     "LinePsd2PaymentResponse",
     "LineResponse",
     "MatchMultipleVouchersRequest",
     "MatchedVoucherResponse",
     "MultiMatchInvoicesRequest",
+    "ReconcileInternalTransferRequest",
+    "ReconcileInternalTransferResponse",
+    "ReconciledTransferResponse",
+    "RefundHintResponse",
     "RuleSuggestionResponse",
+    "SmartSuggestionResponse",
     "StarterRulesResultResponse",
     "StatementResponse",
     "SuggestionResponse",
@@ -158,6 +184,7 @@ __all__ = [
     "batch_apply_rule_proposals",
     "book_incoming_ehf_from_line",
     "book_incoming_mail_from_line",
+    "book_smart_lines",
     "confirm_match",
     "create_composite_from_line",
     "create_from_line",
@@ -175,6 +202,8 @@ __all__ = [
     "list_unmatched_bank_vouchers",
     "match_multiple_vouchers",
     "preview_csv_statement",
+    "reconcile_internal_transfer",
+    "reconcile_internal_transfers_batch",
     "remove_match",
     "router",
     "settle_invoice_from_line",

@@ -4,14 +4,12 @@ import { activeCompanyId } from '../tenant';
 import { API_BASE_URL, ApiError, json, messageFrom, request, WrongCompanyError } from './core';
 import type {
   EhfSending,
+  EmailLogoLayout,
   ExchangeRate,
   Faktura,
-  InvoiceLanguage,
-  LinePayload,
   LogoLayout,
   PaymentState,
   PdfStyle,
-  RecurringInterval,
 } from './faktura';
 
 export type ReminderKind = 'betalingspaminnelse' | 'purring' | 'inkassovarsel';
@@ -139,6 +137,22 @@ export interface PdfStyleStatus {
   invoice_pdf_style: PdfStyle;
 }
 
+export interface EmailStyleStatus {
+  invoice_email_style: PdfStyle;
+  email_logo_layout: EmailLogoLayout;
+}
+
+export interface EmailStylePreview {
+  company_id: number;
+  style: PdfStyle;
+  logo_layout: EmailLogoLayout;
+  subject: string;
+  text_body: string;
+  html_body: string;
+  reply_to: string | null;
+  has_logo: boolean;
+}
+
 export interface LogoStatus {
   has_logo: boolean;
   logo_version?: string | null;
@@ -187,51 +201,7 @@ export interface ProductPayload {
   active?: boolean;
 }
 
-export interface RecurringInvoice {
-  id: number;
-  party_id: number;
-  party_name: string;
-  title: string;
-  interval: RecurringInterval;
-  next_issue_date: string;
-  end_date: string | null;
-  payment_terms_days: number;
-  language: InvoiceLanguage;
-  delivery_place: string | null;
-  buyer_reference: string | null;
-  order_reference: string | null;
-  note: string | null;
-  document_discount_percent: string;
-  document_discount_amount: string;
-  lines: LinePayload[];
-  active: boolean;
-  last_generated_at: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface RecurringInvoicePayload {
-  party_id?: number;
-  title?: string;
-  interval?: RecurringInterval;
-  next_issue_date?: string;
-  end_date?: string | null;
-  payment_terms_days?: number;
-  language?: InvoiceLanguage;
-  delivery_place?: string | null;
-  buyer_reference?: string | null;
-  order_reference?: string | null;
-  note?: string | null;
-  document_discount_percent?: string;
-  document_discount_amount?: string;
-  lines?: LinePayload[];
-  active?: boolean;
-}
-
-export interface GeneratedRecurringResult {
-  draft: Faktura;
-  template: RecurringInvoice;
-}
+// Recurring invoice types and functions live in `./faktura_recurring.ts`.
 
 // --- Invoice logo ---------------------------------------------------------------
 
@@ -296,6 +266,29 @@ export const updateFakturaPdfStyle = (
   json<PdfStyleStatus>(`/api/v1/companies/${companyId}/faktura/utseende`, 'PATCH', {
     invoice_pdf_style: pdfStyle,
   });
+
+export const updateFakturaEmailStyle = (
+  companyId: number,
+  payload: { invoice_email_style?: PdfStyle; email_logo_layout?: EmailLogoLayout },
+): Promise<EmailStyleStatus> =>
+  json<EmailStyleStatus>(`/api/v1/companies/${companyId}/faktura/epost-utseende`, 'PATCH', payload);
+
+export const fetchFakturaEmailStyleExample = (
+  companyId: number,
+  options: {
+    style?: PdfStyle;
+    logoLayout?: EmailLogoLayout;
+    language?: AppLanguage;
+  } = {},
+): Promise<EmailStylePreview> => {
+  const qs = new URLSearchParams();
+  if (options.style !== undefined) qs.set('stil', options.style);
+  if (options.logoLayout !== undefined) qs.set('logo_utforming', options.logoLayout);
+  qs.set('spraak', options.language ?? currentLanguage());
+  return request<EmailStylePreview>(
+    `/api/v1/companies/${companyId}/faktura/epost-utseende/eksempel?${qs.toString()}`,
+  );
+};
 
 export const fakturaStyleExamplePdfUrl = (
   companyId: number,
@@ -394,60 +387,7 @@ export const deleteProduct = (companyId: number, productId: number): Promise<voi
     method: 'DELETE',
   });
 
-// --- Recurring invoice templates (faste fakturaer) ------------------------------
-
-export const listRecurringInvoices = (
-  companyId: number,
-  activeOnly = false,
-): Promise<RecurringInvoice[]> => {
-  const qs = activeOnly ? '?active_only=true' : '';
-  return request<RecurringInvoice[]>(`/api/v1/companies/${companyId}/faste-fakturaer${qs}`);
-};
-
-export const createRecurringInvoice = (
-  companyId: number,
-  payload: RecurringInvoicePayload & {
-    party_id: number;
-    title: string;
-    interval: RecurringInterval;
-    next_issue_date: string;
-    lines: LinePayload[];
-  },
-): Promise<RecurringInvoice> =>
-  json<RecurringInvoice>(`/api/v1/companies/${companyId}/faste-fakturaer`, 'POST', payload);
-
-export const updateRecurringInvoice = (
-  companyId: number,
-  recurringId: number,
-  payload: RecurringInvoicePayload,
-): Promise<RecurringInvoice> =>
-  json<RecurringInvoice>(
-    `/api/v1/companies/${companyId}/faste-fakturaer/${recurringId}`,
-    'PATCH',
-    payload,
-  );
-
-export const deleteRecurringInvoice = (companyId: number, recurringId: number): Promise<void> =>
-  request<void>(`/api/v1/companies/${companyId}/faste-fakturaer/${recurringId}`, {
-    method: 'DELETE',
-  });
-
-export const generateRecurringDraft = (
-  companyId: number,
-  recurringId: number,
-): Promise<GeneratedRecurringResult> =>
-  request<GeneratedRecurringResult>(
-    `/api/v1/companies/${companyId}/faste-fakturaer/${recurringId}/generer`,
-    { method: 'POST' },
-  );
-
-export const generateDueRecurringDrafts = (
-  companyId: number,
-): Promise<GeneratedRecurringResult[]> =>
-  request<GeneratedRecurringResult[]>(
-    `/api/v1/companies/${companyId}/faste-fakturaer/generer-forfalte`,
-    { method: 'POST' },
-  );
+// Recurring invoice routes live in `./faktura_recurring.ts`.
 
 export interface RegisterPaymentPayload {
   paid_on: string;

@@ -1,13 +1,13 @@
 ---
 title: Describe what a payment was for
-description: How a person uses the «Beskrivelse» box on the Betaling page in Myntos to say what a payment was for, and have the form filled in again with that sentence. Use when someone asks what to write in the description, or how to explain a payment the receipt does not explain.
+description: How a person uses the «Beskrivelse» box on the Bokfør page in Myntos to say what a payment was for, and have the form filled in again with that sentence. Use when someone asks what to write in the description, or how to explain a payment the receipt does not explain.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
 
 # Describe what a payment was for
 
-Under the upload box on the «Betaling» page is one box, «Beskrivelse
+Under the upload box on the «Bokfør» page is one box, «Beskrivelse
 (valgfritt)», with the hint «Hva gjaldt betalingen?» (or «Hva gjaldt inntekten?»
 when «Penger inn» is chosen). It does two jobs. It is
 the text the payment is filed under in the books, and it is what Myntos's AI

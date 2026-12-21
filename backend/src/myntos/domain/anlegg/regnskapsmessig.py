@@ -785,12 +785,12 @@ async def post_writedown(
     reason: str,
     created_by_user_id: int | None = None,
 ) -> AccountingEventView:
-    """Post an impairment write-down (nedskrivning) on one fixed asset.
-
-    Debits ``6050`` (auto-created on demand from ``chart.ANLEGG_ACCOUNTS``) and
-    credits ``asset.account_number`` in journal ``AVSKR``. Leaves tax
-    ``saldogruppe`` figures untouched per Norwegian tax law.
-    """
+    """Post a write-down (Dr 6050 / Cr asset in AVSKR), leaving tax saldogruppe untouched."""
+    await db.execute(
+        select(FixedAsset.id)
+        .where(FixedAsset.id == asset_id, FixedAsset.company_id == company.id)
+        .with_for_update()
+    )
     asset = await register.get_asset(db, company=company, asset_id=asset_id)
     cleaned_reason = reason.strip()
     if not cleaned_reason:

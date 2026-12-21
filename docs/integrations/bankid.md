@@ -9,10 +9,10 @@ Skatteetaten; every filing still asks for its own ID-porten login at level high.
 Code: `backend/src/myntos/auth/oidc/providers.py` (`bankid_profile`, the
 `IdentityProvider.BANKID` branch of `_build`), `auth/oidc/client.py` (the
 `private_key_jwt` assertion), `domain/identity/provider_signup.py` (signup),
-`domain/identity/service.py` (`is_bankid_account`, `link_provider`,
+`domain/identity/service/` (`is_bankid_account`, `link_provider`,
 `unlink_provider`, `confirm_identity`), `domain/identity/email_tokens.py` (the reset refusal, the switch to e-mail,
 and releasing an unconfirmed address), the callback, `POST /auth/bankid/link`
-and `POST /auth/email/release` in `api/v1/auth.py`, `/account/identities`,
+and `POST /auth/email/release` in `api/v1/auth/`, `/account/identities`,
 `POST /account/switch-to-email` and `PUT /account/email` in
 `api/v1/account.py`. Frontend: `/logg-inn/`, `/registrer/`,
 `/fullfor-registrering/`, `/konto/`, `/bytt-til-epost/`, `/frigjor-epost/`.
@@ -204,7 +204,7 @@ Ask in writing, and keep the answer here:
    refresh chain that can live a year, counts as a derived identity. Until Stø
    answers, a BankID account makes no keys (`auth/agent_keys.issue_key`
    refuses with `bankid_account`), and an account switched to BankID loses the
-   keys it had (`api/v1/auth.py`, where the switch ends the other sessions).
+   keys it had (`api/v1/auth/`, where the switch ends the other sessions).
 
 If BankID and a password on one account is ever wanted, the route is the
 permission (*Vilkår for tillatelse til ID-veksling*, prices on Stø's site, § 4).

@@ -41,6 +41,7 @@ const schema = [
   description="Full oversikt over alt som koster penger i Myntos, hvorfor vi må ta betalt for eksterne kostnader, og hvordan du bruker gratisalternativene til 0 kr."
   width="wide"
   schema={schema}
+  dateModified="2026-12-18"
 >
   <header class="page-banner paid-hero">
     <div class="page-banner-copy">
@@ -194,7 +195,10 @@ const schema = [
             planene ({planPrice(kiStart?.priceExclVat ?? '49.00')},{' '}
             {planPrice(kiPluss?.priceExclVat ?? '149.00')},{' '}
             {planPrice(kiPro?.priceExclVat ?? '399.00')} og {highestPlanPrice} eks. mva) dekker
-            denne regnekraften med en fast ukekvote som nullstilles hver mandag.
+            denne regnekraften med en fast ukekvote som nullstilles hver mandag. Velger du å betale
+            årlig, får du 1 måned gratis (12 måneder til pris av 11), fordi samling i færre
+            fakturaer sparer 11 bankgebyrer på 2,50 kr per KID-innbetaling og fordi snittbruken
+            over et år normalt ligger under 100 % av ukekvoten hver eneste uke.
           </p>
         </div>
         <div class="paid-col paid-col-alt">
@@ -242,6 +246,7 @@ const schema = [
         <li>Manuell bankavstemming (camt.053, OCR/camt.054 og pain.001)</li>
         <li>Ubegrenset antall brukere, roller og selskaper</li>
         <li>KI på nivået «Lite» og 100 % gratis EHF over Peppol (sending og mottak)</li>
+        <li>Direkte nettbutikk-, betalings- og kassekoblinger (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og webhook)</li>
         <li>SAF-T inn og ut, REST API, webhooks og offentlig kildekode</li>
       </ul>
       <div class="paid-links">

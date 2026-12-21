@@ -15,7 +15,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.crm.errors import (
     CrmActivityNotFoundError,
     CrmContactNotFoundError,
@@ -506,7 +506,7 @@ async def get_pipeline_summary(
     db: AsyncSession, *, company: Company, today: date | None = None
 ) -> PipelineSummary:
     """Compute per-stage pipeline totals, weighted forecast, win rate, and open tasks."""
-    as_of = today or utc_now().date()
+    as_of = today or oslo_today()
     deals = list(await db.scalars(select(CrmDeal).where(CrmDeal.company_id == company.id)))
     by_stage: dict[str, list[CrmDeal]] = {st: [] for st in DEAL_STAGE_ORDER}
     for deal in deals:

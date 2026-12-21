@@ -112,14 +112,6 @@ class PrefillPage:
     dokumenter: tuple[PrefillDocument, ...]
 
 
-@dataclass(frozen=True)
-class DokumentPage:
-    total_items: int
-    total_pages: int
-    current_page: int
-    dokumenter: tuple[str, ...]
-
-
 def base_url(settings: Settings | None = None) -> str:
     """Resolve Skatteetaten's RF-1086 base URL from ``SKATTEETATEN_API_BASE_URL``."""
     cfg = settings or get_settings()
@@ -428,94 +420,3 @@ async def fetch_all_prefill(
             break
         all_docs.extend(next_page.dokumenter)
     return first.oppgave_status, all_docs
-
-
-async def fetch_documents(
-    token: str,
-    *,
-    year: int,
-    forsendelse_id: str,
-    page: int = 0,
-    size: int = 50,
-    settings: Settings | None = None,
-) -> DokumentPage:
-    """GET ``/{year}/forsendelser/{forsendelse_id}/dokumenter``."""
-    from urllib.parse import quote
-
-    url = f"{base_url(settings)}/{year}/forsendelser/{quote(forsendelse_id, safe='')}/dokumenter"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-    }
-    try:
-        async with _client() as client:
-            response = await client.get(url, params={"page": page, "size": size}, headers=headers)
-    except httpx.HTTPError as err:
-        logger.error(
-            "Skatteetaten RF-1086 documents GET failed: %s", type(err).__name__, exc_info=err
-        )
-        raise SkatteetatenAksjonaerError(
-            "Klarte ikke å hente arkiverte dokumenter fra Skatteetaten."
-        ) from err
-
-    if response.status_code >= 400:
-        if response.status_code >= 500:
-            logger.error("Skatteetaten RF-1086 documents answered HTTP %d", response.status_code)
-        raise _parse_error(response)
-
-    try:
-        body: Any = response.json()
-    except ValueError as err:
-        logger.error("Skatteetaten RF-1086 documents returned unreadable JSON", exc_info=err)
-        raise SkatteetatenAksjonaerError(
-            "Uventet svar fra Skatteetaten ved henting av arkiverte dokumenter.",
-            status_code=response.status_code,
-        ) from err
-    if not isinstance(body, dict):
-        logger.error("Skatteetaten RF-1086 documents returned non-object JSON")
-        raise SkatteetatenAksjonaerError(
-            "Uventet svar fra Skatteetaten ved henting av arkiverte dokumenter.",
-            status_code=response.status_code,
-        )
-    docs = tuple(str(item) for item in (body.get("dokumenter") or []) if isinstance(item, str))
-    return DokumentPage(
-        total_items=_safe_int(body.get("totalItems"), len(docs)),
-        total_pages=max(1, _safe_int(body.get("totalPages"), 1)),
-        current_page=_safe_int(body.get("currentPage"), page),
-        dokumenter=docs,
-    )
-
-
-async def fetch_document(
-    token: str,
-    *,
-    year: int,
-    forsendelse_id: str,
-    dokument_id: str,
-    settings: Settings | None = None,
-) -> tuple[bytes, str]:
-    """GET ``/{year}/forsendelser/{forsendelse_id}/dokumenter/{dokument_id}``."""
-    from urllib.parse import quote
-
-    safe_f = quote(forsendelse_id, safe="")
-    safe_d = quote(dokument_id, safe="")
-    url = f"{base_url(settings)}/{year}/forsendelser/{safe_f}/dokumenter/{safe_d}"
-    headers = {"Authorization": f"Bearer {token}"}
-    try:
-        async with _client() as client:
-            response = await client.get(url, headers=headers)
-    except httpx.HTTPError as err:
-        logger.error(
-            "Skatteetaten RF-1086 document GET failed: %s", type(err).__name__, exc_info=err
-        )
-        raise SkatteetatenAksjonaerError(
-            "Klarte ikke å hente dokumentet fra Skatteetaten."
-        ) from err
-
-    if response.status_code >= 400:
-        if response.status_code >= 500:
-            logger.error("Skatteetaten RF-1086 document answered HTTP %d", response.status_code)
-        raise _parse_error(response)
-
-    media = (response.headers.get("content-type") or "application/octet-stream").split(";")[0]
-    return response.content, media.strip()

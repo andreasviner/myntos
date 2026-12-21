@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from myntos.api.deps import NO_KEY_NEEDED, CurrentCompany, CurrentUser, DbSession
 from myntos.core.clock import as_utc
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.webhooks import service as webhook_service
 from myntos.domain.webhooks.models import WebhookDelivery, WebhookEndpoint
 
@@ -243,6 +244,7 @@ async def create_webhook(
     Requires ``organization:manage``; closed to all agent and integration keys.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_non_test_company(context.company, feature="Utgående webhooks")
     created = await webhook_service.create_endpoint(
         db,
         company=context.company,
@@ -359,6 +361,7 @@ async def test_webhook(
     agent and integration keys.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_non_test_company(context.company, feature="Utgående webhooks")
     delivery = await webhook_service.send_test_ping(
         db, company=context.company, webhook_id=webhook_id, transport=transport
     )
@@ -418,6 +421,7 @@ async def retry_webhook_delivery(
     agent and integration keys.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_non_test_company(context.company, feature="Utgående webhooks")
     delivery = await webhook_service.retry_delivery(
         db,
         company=context.company,

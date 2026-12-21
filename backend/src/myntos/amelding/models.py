@@ -47,14 +47,6 @@ class AmeldingStatus(enum.StrEnum):
     OPPHEVET = "opphevet"
 
     @property
-    def is_accepted(self) -> bool:
-        return self is AmeldingStatus.GODKJENT
-
-    @property
-    def is_filed_elsewhere(self) -> bool:
-        return self is AmeldingStatus.ANNET_PROGRAM
-
-    @property
     def is_closed(self) -> bool:
         return self in (AmeldingStatus.GODKJENT, AmeldingStatus.ANNET_PROGRAM)
 

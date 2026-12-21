@@ -1,0 +1,108 @@
+---
+import '../styles/quick-supplier.css';
+
+/* Inline hurtigoppretting av leverandør (delt mellom /innkommende/ og
+   /leverandorfaktura/). Viser kun navn + org.nr. + Brreg-oppslag som standard,
+   med «Adresse og land (valgfritt)» sammenklappet for utenlandske leverandører
+   og manuelle adresser. */
+interface Props {
+  idPrefix?: string;
+}
+
+const { idPrefix = '' } = Astro.props;
+const p = idPrefix;
+---
+
+<div class="quick-supplier" id={`${p}new-supplier-panel`} hidden>
+  <p class="quick-supplier-title">Opprett leverandør</p>
+  <div class="quick-supplier-grid">
+    <label class="field" for={`${p}quick-supplier-name`}>
+      <span>Leverandørnavn</span>
+      <input
+        type="text"
+        id={`${p}quick-supplier-name`}
+        maxlength="255"
+        autocomplete="off"
+      />
+    </label>
+    <div class="field">
+      <label for={`${p}quick-supplier-orgnr`}>Organisasjonsnummer (valgfritt)</label>
+      <div class="quick-supplier-orgnr-row">
+        <input
+          type="text"
+          id={`${p}quick-supplier-orgnr`}
+          maxlength="24"
+          inputmode="numeric"
+          placeholder="9 siffer"
+          autocomplete="off"
+        />
+        <button
+          type="button"
+          class="btn btn-ghost btn-small"
+          id={`${p}quick-supplier-lookup`}
+        >
+          Hent fra Brreg
+        </button>
+      </div>
+    </div>
+  </div>
+  <ul
+    class="quick-supplier-results"
+    id={`${p}quick-supplier-results`}
+    aria-label="Treff i Enhetsregisteret"
+    hidden
+  ></ul>
+  <p class="field-hint quick-supplier-address" id={`${p}quick-supplier-address`} hidden></p>
+
+  <details class="quick-supplier-more" id={`${p}quick-supplier-more`}>
+    <summary>
+      <span>Adresse og land (valgfritt)</span>
+      <span class="quick-supplier-more-badge" id={`${p}quick-supplier-country-badge`} hidden></span>
+    </summary>
+    <div class="quick-supplier-more-body">
+      <label class="field" for={`${p}quick-supplier-country`}>
+        <span>Land</span>
+        <select id={`${p}quick-supplier-country`}></select>
+      </label>
+      <label class="field" for={`${p}quick-supplier-address-line`}>
+        <span>Gateadresse</span>
+        <input
+          type="text"
+          id={`${p}quick-supplier-address-line`}
+          maxlength="255"
+          autocomplete="off"
+        />
+      </label>
+      <div class="quick-supplier-postal-row">
+        <label class="field" for={`${p}quick-supplier-postal-code`}>
+          <span>Postnummer</span>
+          <input
+            type="text"
+            id={`${p}quick-supplier-postal-code`}
+            maxlength="16"
+            autocomplete="off"
+          />
+        </label>
+        <label class="field" for={`${p}quick-supplier-city`}>
+          <span>Poststed</span>
+          <input
+            type="text"
+            id={`${p}quick-supplier-city`}
+            maxlength="128"
+            autocomplete="off"
+          />
+        </label>
+      </div>
+    </div>
+  </details>
+
+  <p class="status" id={`${p}quick-supplier-status`} role="status" hidden></p>
+  <div class="quick-supplier-actions">
+    <button type="button" class="btn btn-primary btn-small" id={`${p}quick-supplier-save`}>
+      Lagre leverandør
+    </button>
+    <button type="button" class="btn btn-ghost btn-small" id={`${p}quick-supplier-cancel`}>
+      Avbryt
+    </button>
+  </div>
+</div>

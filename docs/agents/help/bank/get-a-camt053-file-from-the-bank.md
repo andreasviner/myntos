@@ -36,9 +36,11 @@ directly: download CSV or camt.053 instead, or save the spreadsheet as CSV
 - «Banken min gir meg bare CSV, hvordan bruker jeg den?»
 - «Hva er camt.053?»
 - «Banken gir meg bare PDF eller Excel, hva gjør jeg?»
+- «Hvordan importerer jeg transaksjoner fra Folio?»
 - "Which file do I download from my bank for Myntos?"
 - "Can I import a CSV file from my bank?"
 - "What CSV format does Myntos require for bank statements?"
+- "How do I import transactions from Folio?"
 
 ## Before they start
 
@@ -73,7 +75,7 @@ directly: download CSV or camt.053 instead, or save the spreadsheet as CSV
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| The online bank offers only CSV (no camt.053) | Many basic accounts and banks (Folio, Sbanken, Bulder, Revolut, Wise, or standard ENK agreements) do not include camt.053 without a corporate file agreement | Upload the `.csv` file directly on «Bankavstemming», or connect the bank automatically via PSD2 |
+| The online bank offers only CSV (no camt.053) | Many basic accounts and banks (Folio, Sbanken, Bulder, Revolut, Wise, or standard ENK agreements) do not include camt.053 without a corporate file agreement | Upload the `.csv` file directly on «Bankavstemming» (`/bank/`), or connect via PSD2 if your bank supports Open Banking |
 | The online bank offers only Excel (`.xlsx`) | Binary Excel files cannot be uploaded directly | Open the file in Excel/LibreOffice/Numbers and choose «Save as CSV (.csv)», then upload the `.csv` file |
 | The online bank offers only PDF | PDF statements are layout pictures rather than structured data | Look for a CSV or camt.053 export under «Transaksjoner» / «Kontobevegelser», or connect the bank with PSD2 |
 | Myntos says «filen er camt.052, ikke camt.053 …» (or camt.054) | Another ISO 20022 format was chosen | Download camt.053 (or CSV) instead |
@@ -86,6 +88,12 @@ directly: download CSV or camt.053 instead, or save the spreadsheet as CSV
   converted to NOK at Norges Bank's rate (or a manual exchange rate).
 - The account must be registered on the company under «Selskapet» →
   «Kontonummer» before importing.
+- **Folio and similar business banks:** Folio is a business bank, not an
+  accounting system (so it does not export SAF-T). To bring transactions from
+  Folio into Myntos, export a **CSV** statement from Folio and upload it on
+  «Bankavstemming» (`/bank/`), where Myntos auto-detects the Folio format for
+  0 kr. Upload or forward card receipts and invoices via «Innboks»
+  (`/innkommende/`).
 - **CSV format requirements:** Plain `.csv` text in `UTF-8` (with or without
   BOM), `Windows-1252` (`cp1252`), or `Latin-1`, separated by semicolon `;`,
   comma `,`, or tab (up to 25 000 rows). Each row needs a booking/transaction

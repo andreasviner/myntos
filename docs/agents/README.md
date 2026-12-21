@@ -72,6 +72,7 @@ search this folder for the old label.
 | `myntos-meldinger` | Altinn Dialogporten correspondence, receipts, and skatteoppgjør, plus Skatteetaten Krav og betalinger (open claims, payments, and refunds) |
 | `myntos-kontantstrom` | Payments in and out, proposals read off a bilag, the bilag archive, corrections |
 | `myntos-oppgjor` | Payment-service settlements (Vipps, Stripe, Klarna CSV) with VAT-free fee splitting and daily cash register Z-reports (`dagsoppgjør`) |
+| `myntos-koblinger` | Live third-party webshop, payment, and POS connectors (Stripe, Shopify, WooCommerce, Vipps MobilePay, Klarna, Zettle, SumUp, signed webhook): catalog, active connections, sync, canonical voucher preview, and booking |
 | `myntos-bilag` | Every posted voucher, from every journal; one account's movements with its balance |
 | `myntos-regnskap` | The accounts for every year: resultatregnskap and balanse, side by side |
 | `myntos-budsjett` | Annual and monthly budgets per account or NS 4102 group, scenarios, dimension budgets, balance/liquidity budgets, seeding from prior year (+/- %), live budget vs. actual variance and charts, PDF/CSV export |
@@ -259,7 +260,7 @@ features in the order a person does.
 | --- | --- | --- |
 | `getting-started` | `/registrer/`, `/logg-inn/`, `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/`, `/fullfor-registrering/`, `/invitasjon/`, `/nytt-selskap/`, `/kom-i-gang/`, `/selvhosting/` | – |
 | `overview` | `/`, `/frister/`, `/meldinger/`, `/kontohjelp/`, `/forening/`, `/avtaler/`, `/dokumentarkiv/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger`, `myntos-kontohjelp`, `myntos-forening`, `myntos-avtaler`, `myntos-dokumentarkiv` |
-| `payments` | `/kontantstrom/`, `/oppgjor/`, `/firmakort/` | `myntos-kontantstrom`, `myntos-oppgjor`, `myntos-firmakort` |
+| `payments` | `/kontantstrom/`, `/oppgjor/`, `/firmakort/` | `myntos-kontantstrom`, `myntos-oppgjor`, `myntos-koblinger`, `myntos-firmakort` |
 | `travel` | `/reise/` | `myntos-reise` |
 | `vouchers` | `/bilag/` | `myntos-bilag` |
 | `reports` | `/regnskap/`, `/budsjett/`, `/likviditet/`, `/konsern/`, `/klimaregnskap/` | `myntos-regnskap`, `myntos-budsjett`, `myntos-likviditet`, `myntos-konsern`, `myntos-klima` |
@@ -277,8 +278,8 @@ features in the order a person does.
 | `departments` | `/avdelinger/` | `myntos-avdelinger` |
 | `farming` | The «Landbruk» card on `/kontoplan/`, the farm types on `/kontantstrom/`, NIBIO's driftsgrener on `/avdelinger/`, the year-end count and ENK tax cards on `/buskap/`, `/skattemelding/` and `/private-uttak/` | `myntos-landbruk`, `myntos-avdelinger`, `myntos-landbruk-arsoppgjor` |
 | `saf-t` | `/saft/` | `myntos-saft` |
-| `company-and-access` | `/klienter/`, `/byraa/`, `/organisasjon/`, `/slett-selskap/`, `/datadeling/`, `/databehandleravtale/` | `myntos-selskap`, `myntos-byraa` |
-| `ai` | `/api/`, `/ki/`, `/ki/selvhosting/`, `/utvikler/`, `/oauth-godkjenn/`, `/godkjenning/`, `/webhooks/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |
+| `company-and-access` | `/klienter/`, `/byraa/`, `/organisasjon/`, `/slett-selskap/`, `/datadeling/`, `/databehandleravtale/` | `myntos-selskap`, `myntos-byraa`, `myntos-koblinger` |
+| `ai` | `/api/`, `/llms/`, `/ki/`, `/ki/selvhosting/`, `/utvikler/`, `/oauth-godkjenn/`, `/godkjenning/`, `/webhooks/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |
 | `your-account` | `/konto/`, `/bytt-til-epost/` | – |
 | `feedback` | `/tilbakemelding/`, `/status/`, `/sikkerhet/`, and the «Si fra» link on `/funksjoner/` | `myntos-tilbakemelding`, `myntos-connect` |
 

@@ -28,7 +28,7 @@ entries, then check and send the termin again.
 ## Steps
 
 1. Correct the entry in the books, in the termin it belongs to: a payment on
-   «Betaling» (correct or reverse it), an invoice with a credit note, a VAT
+   «Bokfør» (correct or reverse it), an invoice with a credit note, a VAT
    adjustment by reversing it and entering it again. A reversal lands in the
    same termin as the entry it reverses.
 2. Open `https://myntos.no/mva/`. The termin is marked «Endret etter

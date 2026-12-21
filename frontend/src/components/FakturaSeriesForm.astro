@@ -1,0 +1,250 @@
+---
+/**
+ * Fakturanummerering-skjemaet inne i «Fakturanummerering»-raden under
+ * `/faktura/#nummerserie`.
+ */
+---
+
+<p class="card-hint series-intro">
+  Allerede utstedte dokumenter endres ikke, og løpenummeret kan bare flyttes fremover
+  (bokføringsforskriften § 5-1-3).
+</p>
+<p class="status" id="series-status" role="status" hidden></p>
+
+<div class="series-preview" id="series-preview" hidden>
+  <div class="series-preview-item">
+    <span class="series-preview-label">Neste fakturanummer</span>
+    <strong class="series-mono" id="series-preview-number"></strong>
+  </div>
+  <div class="series-preview-item">
+    <span class="series-preview-label">Forventet KID i dag</span>
+    <span class="series-mono" id="series-preview-kid"></span>
+  </div>
+</div>
+
+<form id="series-form" novalidate>
+  <fieldset class="series-fieldset">
+    <legend class="series-legend">Nummerformat</legend>
+    <div class="series-format-grid">
+      <label class="series-option">
+        <input type="radio" name="number_format" value="year_sequence" id="series-fmt-year" />
+        <span class="series-option-body">
+          <span class="series-option-head">
+            <strong>Årstall og løpenummer</strong>
+            <code class="series-example" id="series-example-year">2026-0001</code>
+          </span>
+          <span class="series-option-hint">
+            Nullstilles ved hvert årsskifte med årstall først.
+          </span>
+        </span>
+      </label>
+      <label class="series-option">
+        <input type="radio" name="number_format" value="sequential" id="series-fmt-seq" />
+        <span class="series-option-body">
+          <span class="series-option-head">
+            <strong>Fortløpende nummer</strong>
+            <code class="series-example" id="series-example-seq">1, 2, 3 …</code>
+          </span>
+          <span class="series-option-hint">
+            Løper videre uten å nullstilles ved årsskifte.
+          </span>
+        </span>
+      </label>
+    </div>
+  </fieldset>
+
+  <div class="series-controls-row">
+    <label class="field series-option-field">
+      <span>Antall sifre</span>
+      <select id="series-digits-select"></select>
+    </label>
+    <label class="field series-option-field" id="series-separator-field">
+      <span>Skilletegn</span>
+      <select id="series-separator-select">
+        <option value="-">Bindestrek (2026-0001)</option>
+        <option value="">Ingen skilletegn (20260001)</option>
+      </select>
+    </label>
+    <label class="field series-next-field">
+      <span id="series-next-label">Neste løpenummer</span>
+      <input
+        type="number"
+        id="series-next-input"
+        min="1"
+        max="999999999"
+        step="1"
+        inputmode="numeric"
+      />
+    </label>
+  </div>
+
+  <div class="series-foot-row">
+    <p class="card-hint series-next-hint" id="series-next-hint"></p>
+    <div class="actions" id="series-actions" hidden>
+      <button type="submit" class="btn btn-primary btn-small" id="series-submit">
+        Lagre fakturanummerering
+      </button>
+    </div>
+  </div>
+</form>
+
+<style>
+  .series-intro {
+    margin: 0 0 0.75rem;
+    max-width: 65ch;
+  }
+  .status {
+    margin: 0 0 0.7rem;
+  }
+  .series-preview {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 2rem;
+    padding: 0.65rem 0.95rem;
+    margin-bottom: 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .series-preview[hidden] {
+    display: none;
+  }
+  .series-preview-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+  .series-preview-label {
+    font-size: 0.76rem;
+    color: var(--muted);
+  }
+  .series-mono {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.96rem;
+  }
+  .series-fieldset {
+    border: 0;
+    margin: 0 0 0.85rem;
+    padding: 0;
+  }
+  .series-legend {
+    font-size: 0.86rem;
+    font-weight: 600;
+    margin-bottom: 0.45rem;
+    padding: 0;
+  }
+  .series-format-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+  @media (max-width: 44rem) {
+    .series-format-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .series-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    min-height: 2.75rem;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .series-option:hover {
+    border-color: var(--border-strong);
+  }
+  .series-option:has(input:checked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .series-option:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .series-option:has(input:disabled) {
+    cursor: default;
+    opacity: 0.85;
+  }
+  .series-option input[type='radio'] {
+    margin-top: 0.18rem;
+    accent-color: var(--accent);
+    flex-shrink: 0;
+  }
+  .series-option-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.14rem;
+    min-width: 0;
+    flex: 1;
+  }
+  .series-option-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.3rem 0.6rem;
+    font-size: 0.9rem;
+  }
+  .series-example {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.82rem;
+    color: var(--muted);
+    background: transparent;
+    padding: 0;
+  }
+  .series-option-hint {
+    font-size: 0.81rem;
+    color: var(--muted);
+  }
+  .series-controls-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14.5rem, 1fr));
+    gap: 0.75rem 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .series-option-field,
+  .series-next-field {
+    margin: 0;
+    min-width: 0;
+  }
+  .series-option-field select,
+  .series-next-field input {
+    width: 100%;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+  }
+  .series-foot-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.55rem 1rem;
+  }
+  .series-next-hint {
+    margin: 0;
+    font-size: 0.82rem;
+  }
+  .series-foot-row .actions {
+    margin: 0;
+  }
+  @media (max-width: 44rem) {
+    .series-controls-row {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .series-option {
+      transition: none;
+    }
+  }
+</style>

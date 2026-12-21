@@ -8,7 +8,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       <p id="mgr-company" class="page-eyebrow"></p>
       <h1>Godkjenning &amp; team</h1>
     </div>
-    <a id="link-billing" class="btn btn-ghost btn-sm" href="https://myntos.no/timer/" target="_blank" rel="noopener" hidden>
+    <a id="link-billing" class="btn btn-ghost btn-sm" href="https://myntos.no/timer/" target="_blank" rel="noopener noreferrer" hidden>
       Fakturering &amp; lønnsomhet i Myntos ↗
     </a>
   </header>
@@ -56,7 +56,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       </div>
 
       <div class="kpi-grid">
-        <div class="kpi"><div class="kpi-label">Totalt ført i teamet</div><div id="tm-kpi-hours" class="kpi-value num">0,00 t</div></div>
+        <div class="kpi"><div class="kpi-label">Totalt ført i teamet</div><div id="tm-kpi-hours" class="kpi-value num">0 t 00 min</div></div>
         <div class="kpi"><div class="kpi-label">Til godkjenning</div><div id="tm-kpi-sub" class="kpi-value num">0</div></div>
         <div class="kpi"><div class="kpi-label">Godkjent</div><div id="tm-kpi-app" class="kpi-value num">0</div></div>
         <div class="kpi"><div class="kpi-label">Ikke sendt inn</div><div id="tm-kpi-miss" class="kpi-value num">0</div></div>
@@ -117,7 +117,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         <code>timelister.myntos.no</code> og <code>ansatt.myntos.no</code>, med null innsyn i regnskap,
         bank, fakturaer, timesatser, kolleger eller regnskaps-KI. For andre roller med regnskapstilgang,
         inviter fra
-        <a id="link-org-access" href="https://myntos.no/organisasjon/#tilgang" target="_blank" rel="noopener" data-no-translate>
+        <a id="link-org-access" href="https://myntos.no/organisasjon/#tilgang" target="_blank" rel="noopener noreferrer" data-no-translate>
           myntos.no/organisasjon/#tilgang ↗
         </a>.
       </p>
@@ -250,14 +250,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   } from '../lib/api';
   import { reportUnexpectedError } from '../lib/clienterrors';
   import {
-    addDaysIso,
-    escapeHtml,
-    fmtDateNo,
-    fmtHoursUnit,
-    fmtShortDateNo,
-    isoDate,
-    periodStatusLabel,
-    roleLabel,
+    addDaysIso, escapeHtml, fmtDateNo, fmtDurationOrHours, fmtHoursUnit, fmtShortDateNo,
+    isoDate, periodStatusLabel, roleLabel,
   } from '../lib/format';
   import { LANG_EVENT, t, withLangParam } from '../lib/i18n';
   import { canInCompany, requirePortalContext } from '../lib/session';
@@ -271,6 +265,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   let cachedInvitations: CompanyInvitation[] | null = null;
   let cachedProjectAccess: ProjectAccess | null = null;
   let cachedPresets: ActivityPreset[] | null = null;
+  let teamWeekGen = 0;
   let projectAccessGen = 0;
   let pendingRejectPeriod: ManagerTimesheetPeriod | null = null;
   let pendingPayrollPeriod: ManagerTimesheetPeriod | null = null;
@@ -304,7 +299,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     if (!cachedTeamWeek) return;
     const ov = cachedTeamWeek;
     $('tm-heading').textContent = `${t('Uke', 'Week')} ${ov.iso_week} (${fmtShortDateNo(ov.week_start)}–${fmtDateNo(ov.week_end)})`;
-    $('tm-kpi-hours').textContent = fmtHoursUnit(ov.total_hours);
+    $('tm-kpi-hours').textContent = fmtDurationOrHours(ov.total_duration_seconds, ov.total_hours);
     $('tm-kpi-sub').textContent = String(ov.submitted_count);
     $('tm-kpi-app').textContent = String(ov.approved_count);
     $('tm-kpi-miss').textContent = String(ov.missing_count);
@@ -315,7 +310,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         <tr>
           <td data-no-translate><strong>${escapeHtml(m.full_name)}</strong><div class="muted-sm">${escapeHtml(m.email ?? '')}</div></td>
           <td>${escapeHtml(m.role ? roleLabel(m.role) : t('Ansatt (lønn)', 'Employee (payroll)'))}</td>
-          <td class="num">${fmtHoursUnit(m.total_worked_hours)}</td>
+          <td class="num">${escapeHtml(fmtDurationOrHours(m.total_worked_duration_seconds, m.total_worked_hours))}</td>
           <td class="num">${fmtHoursUnit(m.overtime_hours)}</td>
           <td><span class="badge ${m.period_status === 'godkjent' || m.period_status === 'overfort_lonn' ? 'badge-ok' : m.period_status === 'innsendt' ? 'badge-warn' : ''}">${escapeHtml(periodStatusLabel(m.period_status))}</span></td>
         </tr>`,
@@ -325,7 +320,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
   async function loadTeamWeek() {
     if (!company) return;
-    cachedTeamWeek = await api.getTeamWeek(company.id, teamDate);
+    const gen = ++teamWeekGen;
+    const nextTeamWeek = await api.getTeamWeek(company.id, teamDate);
+    if (gen !== teamWeekGen) return;
+    cachedTeamWeek = nextTeamWeek;
     renderTeamWeek();
   }
 
@@ -355,7 +353,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
             <td>${canApprove ? `<input type="checkbox" class="chk-period" value="${p.id}" aria-label="${escapeHtml(t(`Velg ${p.employee_name} (${periodLabel})`, `Select ${p.employee_name} (${periodLabel})`))}" />` : ''}</td>
             <td><strong data-no-translate>${escapeHtml(p.employee_name)}</strong>${p.employee_id === null ? ` <span class="badge">${escapeHtml(t('Ekstern', 'External'))}</span>` : ''}</td>
             <td class="mono-cell">${periodLabel}</td>
-            <td class="num"><strong>${fmtHoursUnit(p.hours.total_worked_hours)}</strong></td>
+            <td class="num"><strong>${escapeHtml(fmtDurationOrHours(p.hours.total_worked_duration_seconds, p.hours.total_worked_hours))}</strong></td>
             <td><span class="badge ${p.status === 'godkjent' || p.status === 'overfort_lonn' ? 'badge-ok' : p.status === 'avvist' ? 'badge-err' : 'badge-warn'}">${escapeHtml(periodStatusLabel(p.status))}</span></td>
             <td class="actions-col">
               <div class="row-actions">
@@ -457,7 +455,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
                 ${
                   i.role === 'ansatt'
                     ? `<button class="btn btn-ghost btn-sm" type="button" data-resend="${i.id}">${escapeHtml(t('Ny lenke', 'New link'))}</button><button class="btn btn-ghost btn-sm" type="button" data-revoke="${i.id}">${escapeHtml(t('Trekk tilbake', 'Revoke'))}</button>`
-                    : `<a class="btn btn-ghost btn-sm" href="${escapeHtml(withLangParam(`${MYNTOS_BASE_URL}/organisasjon/#tilgang`))}" target="_blank" rel="noopener">${escapeHtml(t('Administrer i Myntos ↗', 'Manage in Myntos ↗'))}</a>`
+                    : `<a class="btn btn-ghost btn-sm" href="${escapeHtml(withLangParam(`${MYNTOS_BASE_URL}/organisasjon/#tilgang`))}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('Administrer i Myntos ↗', 'Manage in Myntos ↗'))}</a>`
                 }
               </div>
             </td>
@@ -792,8 +790,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       renderPresets();
     });
 
-    $('tm-prev').onclick = () => {
-      teamDate = addDaysIso(teamDate, -7);
+    const stepTeamWeek = (days: number) => {
+      teamDate = addDaysIso(teamDate, days);
       void loadTeamWeek().catch((err: unknown) => {
         reportUnexpectedError(err);
         showBanner(
@@ -802,16 +800,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         );
       });
     };
-    $('tm-next').onclick = () => {
-      teamDate = addDaysIso(teamDate, 7);
-      void loadTeamWeek().catch((err: unknown) => {
-        reportUnexpectedError(err);
-        showBanner(
-          err instanceof Error ? err.message : t('Kunne ikke laste uken.', 'Could not load week.'),
-          'err',
-        );
-      });
-    };
+    $('tm-prev').onclick = () => stepTeamWeek(-7);
+    $('tm-next').onclick = () => stepTeamWeek(7);
 
     $<HTMLInputElement>('chk-all-periods').onchange = (ev) => {
       const checked = (ev.target as HTMLInputElement).checked;

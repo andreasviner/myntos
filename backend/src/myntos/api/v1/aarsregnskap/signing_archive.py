@@ -24,6 +24,7 @@ from myntos.api.deps import (
 from myntos.api.files import file_response
 from myntos.core.clock import utc_now
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations.aarsregnskap import AarsregnskapClientError
 from myntos.integrations.altinn.instances import AltinnInstanceError, InstanceRef
 from myntos.integrations.altinn.tokens import AltinnError
@@ -76,6 +77,9 @@ async def sign_aarsregnskap_filing(
     ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(
+        context.company, feature="Signering og status for årsregnskap i Altinn"
+    )
     filing = await aarsregnskap_service.get_filing(db, context.company, aarsregnskap_filing_id)
     if not payload.bekreftet:
         raise AarsregnskapConfirmationRequiredError(
@@ -195,6 +199,9 @@ async def refresh_aarsregnskap_status(
     signing. Needs ``ledger:write`` and an active ID-porten login.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(
+        context.company, feature="Signering og status for årsregnskap i Altinn"
+    )
     filing = await aarsregnskap_service.get_filing(db, context.company, aarsregnskap_filing_id)
     app_url = _require_app_url()
     if not filing.altinn_instance_id:

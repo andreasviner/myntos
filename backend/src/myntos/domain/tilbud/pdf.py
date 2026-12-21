@@ -437,8 +437,17 @@ def render(quote: Quote, company: Company, *, logo: LogoImage | None = None) -> 
     foot_height = _foot_height(quote, computed)
     pages: list[_Page] = []
 
+    is_test = bool(getattr(company, "is_test", False))
+    en = _lang(quote) == "en"
     for index, chunk in enumerate(chunks):
         page = _Page()
+        if is_test:
+            page.diagonal_watermark("TEST")
+            page.test_banner(
+                "TEST DOCUMENT - NOT A BINDING OFFER (TEST COMPANY)"
+                if en
+                else "TESTDOKUMENT - IKKE ET BINDENDE TILBUD (TESTFORETAK)"
+            )
         pages.append(page)
         y = _table_head(
             page,

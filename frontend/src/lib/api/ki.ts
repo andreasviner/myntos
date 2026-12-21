@@ -1,3 +1,4 @@
+import type { ChatActionProposal } from '../api_autopost';
 import { reportClientError } from '../clienterrors';
 import { t } from '../i18n';
 import { activeCompanyId } from '../tenant';
@@ -12,6 +13,7 @@ import {
   withLanguageInit,
   WrongCompanyError,
 } from './core';
+import type { RecurringFakturaDraft } from './faktura_recurring';
 
 // --- KI: levels, plans, subscriptions, invoices, file reading, and chat -----------
 
@@ -23,20 +25,7 @@ import {
  * falls back gracefully with a warning, never refused.
  */
 export type KiLevel = 'free' | 'medium' | 'thinking' | 'ultra';
-
-/** A KI plan available for monthly subscription (or one-off Mollie checkout). */
-export interface KiPlan {
-  code: string;
-  name: string;
-  /** Kroner, decimal strings like every amount. */
-  price_excl_vat: string;
-  vat: string;
-  price_incl_vat: string;
-  quota_label: string;
-  summary: string;
-  includes_ultra?: boolean;
-  ehf_monthly_limit?: number | null;
-}
+export type KiBillingInterval = 'monthly' | 'yearly';
 
 /** A one-off Mollie month bought, or a checkout started. */
 export interface KiPeriod {
@@ -56,6 +45,8 @@ export interface KiPeriod {
 export interface KiSubscription {
   plan: string;
   plan_name: string;
+  billing_interval?: KiBillingInterval;
+  current_period_interval?: KiBillingInterval;
   status: 'active' | 'canceling' | 'canceled';
   quota_label: string;
   price_excl_vat: string;
@@ -379,15 +370,17 @@ export const startMicrosoftMailboxOAuth = (
     payload,
   );
 
-/** Activate or switch the company's monthly invoiced KI subscription (owner only). */
+/** Activate or switch the company's monthly or yearly invoiced KI subscription (owner only). */
 export const setKiSubscription = (
   companyId: number,
   plan: string,
   billingEmail?: string | null,
   termsAccepted = true,
+  billingInterval: KiBillingInterval = 'monthly',
 ): Promise<KiSubscriptionActivation> =>
   json<KiSubscriptionActivation>(`/api/v1/companies/${companyId}/ki/abonnement`, 'PUT', {
     plan,
+    billing_interval: billingInterval,
     terms_accepted: termsAccepted,
     ...(billingEmail !== undefined && billingEmail !== null && billingEmail.trim() !== ''
       ? { billing_email: billingEmail.trim() }
@@ -451,12 +444,19 @@ export interface KiChatAttachmentSummary {
 
 /**
  * Read a picture, PDF, or text/CSV/JSON/XML file into plain text for a KI text
- * box. Uses Løynd's Norwegian extractor/vision model (with local PDF fallback),
- * stores nothing, and counts against no weekly quota.
+ * box. Digital PDFs extract locally (0 kr); images and scanned PDFs use the
+ * chosen KI level (default `free` / Lite at 0 kr). Stores nothing.
  */
-export const readKiFile = (companyId: number, file: File): Promise<ReadKiFileResult> => {
+export const readKiFile = (
+  companyId: number,
+  file: File,
+  level?: KiLevel,
+): Promise<ReadKiFileResult> => {
   const form = new FormData();
   form.append('file', file);
+  if (level !== undefined) {
+    form.append('level', level);
+  }
   return request(`/api/v1/companies/${companyId}/ki/les`, { method: 'POST', body: form });
 };
 
@@ -466,6 +466,7 @@ export type KiRouteActionKind =
   | 'inline_answer'
   | 'ki_chat'
   | 'faktura_fyll'
+  | 'fast_faktura_fyll'
   | 'tilbud_fyll'
   | 'kontantstrom_fyll'
   | 'manuelt_bilag_fyll'
@@ -552,17 +553,20 @@ export interface KiRouteDecision {
   thinking?: string | null;
   reads_books?: boolean;
   links: KiSuggestedLink[];
+  proposed_actions?: ChatActionProposal[];
   ki_level: KiLevel | null;
   notices: string[];
   tilbud: TilbudPrefill | null;
   kontantstrom: KontantstromPrefill | null;
   manuelt_bilag: ManueltBilagPrefill | null;
+  fast_faktura?: RecurringFakturaDraft | null;
 }
 
 export interface KiRouteStreamHandlers {
   onStatus?: (status: KiStatusEvent) => void;
   onThinking?: (text: string) => void;
   onDelta?: (text: string) => void;
+  onAction?: (proposal: ChatActionProposal) => void;
   onReset?: () => void;
 }
 
@@ -698,6 +702,7 @@ export const streamRouteKiIntent = async (
     if (name === 'status') handlers.onStatus?.(payload as KiStatusEvent);
     else if (name === 'tenker') handlers.onThinking?.((payload as { tekst: string }).tekst);
     else if (name === 'delta') handlers.onDelta?.((payload as { tekst: string }).tekst);
+    else if (name === 'forslag') handlers.onAction?.(payload as ChatActionProposal);
     else if (name === 'nullstill') handlers.onReset?.();
     else if (name === 'ferdig') state.decision = payload as KiRouteDecision;
     else if (name === 'feil') state.failure = (payload as { melding: string }).melding;

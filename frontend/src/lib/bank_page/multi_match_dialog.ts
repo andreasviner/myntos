@@ -314,6 +314,7 @@ export function createMultiMatchDialog(ctx: BankPageContext): MultiMatchDialogCo
           ),
           'ok',
         );
+        await ctx.actions.refreshSubledgers().catch(() => undefined);
         await ctx.actions.refreshLines();
       })
       .catch((error: unknown) => {

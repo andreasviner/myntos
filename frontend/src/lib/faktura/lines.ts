@@ -10,13 +10,29 @@ import {
   type SalesTaxOption,
 } from '../api';
 import { el, show } from '../dom';
-import { isoDate, kroner, todayIso } from '../format';
+import {
+  formatDecimalInput,
+  formatExchangeRateValue,
+  formatPriceInput,
+  isoDate,
+  kroner,
+  todayIso,
+} from '../format';
 import { t } from '../i18n';
 import { isVatActiveOn } from '../oppgjor';
 import { parseInvoiceLines, productToInvoiceLine, type RawInvoiceLine } from '../produkter';
 import { DOCUMENT_TEXT_ATTR, documentLanguage } from '../spellcheck';
+import { blankBuyerField, getBuyerField } from './buyer_fields';
 import { blank, focusLineField, setField, value } from './dom';
-import { NO_VAT_CODE, formatDecimal, formatMoney } from './labels';
+import {
+  EXEMPT_SALES_ACCOUNT,
+  NO_VAT_CODE,
+  UNREGISTERED_EXEMPT_VALUE,
+  formatMoney,
+  isExemptSalesAccount,
+  parseTaxSelectValue,
+  selectValueForLine,
+} from './labels';
 import type { FakturaContext } from './state';
 
 // --- The line editor ---------------------------------------------------------
@@ -84,7 +100,12 @@ export function addLine(ctx: FakturaContext, preset?: LinePayload, source?: 'ki'
   description.lang = documentLanguage(value(ctx.dom.form, 'language'));
   description.value = preset?.description ?? '';
 
-  const quantity = numberInput(ctx, 'quantity', preset?.quantity ?? '1', t('Antall', 'Quantity'));
+  const quantity = numberInput(
+    ctx,
+    'quantity',
+    formatDecimalInput(preset?.quantity ?? '1'),
+    t('Antall', 'Quantity'),
+  );
   const unit = document.createElement('select');
   unit.name = 'unit_code';
   for (const entry of ctx.state.catalogue.units) {
@@ -95,28 +116,41 @@ export function addLine(ctx: FakturaContext, preset?: LinePayload, source?: 'ki'
   }
   unit.value = preset?.unit_code ?? ctx.state.catalogue.default_unit;
 
-  const price = numberInput(ctx, 'unit_price', preset?.unit_price ?? '', t('Pris', 'Price'));
+  const price = numberInput(
+    ctx,
+    'unit_price',
+    formatPriceInput(preset?.unit_price ?? ''),
+    t('Pris', 'Price'),
+  );
 
   // Only the codes this company may actually sell under. Making the wrong
   // answer unavailable beats catching it afterwards, which is the same call
   // the backend makes when it lets a model propose lines. A company outside
   // Merverdiavgiftsregisteret may not charge output VAT at all
-  // (merverdiavgiftsloven § 15-14), so for it there is one code and it is
-  // selected: the banner that says so is not a substitute for doing it.
+  // (merverdiavgiftsloven § 15-14), so it only gets 0 % options: ordinary
+  // pre-registration turnover (3100, counts toward 50 000 kr) and exempt
+  // kap. 3 turnover (3200, excluded from 50 000 kr).
   const tax = document.createElement('select');
   tax.name = 'tax_code';
-  for (const option of sellableTaxOptions(ctx, preset?.tax_code)) {
+  const vatActive = invoiceVatActive(ctx);
+  const isBusiness = ctx.state.company.orgnr !== null;
+  const initialTaxValue = selectValueForLine(vatActive, isBusiness, preset, defaultTaxCode(ctx));
+  for (const option of sellableTaxOptions(ctx, initialTaxValue)) {
     const node = document.createElement('option');
     node.value = option.tax_code;
     node.textContent = option.label;
     node.title = option.note;
     tax.append(node);
   }
-  tax.value = preset?.tax_code ?? defaultTaxCode(ctx);
+  tax.value = initialTaxValue;
+  if (initialTaxValue === UNREGISTERED_EXEMPT_VALUE && !isExemptSalesAccount(row.dataset.incomeAccount)) {
+    row.dataset.incomeAccount = EXEMPT_SALES_ACCOUNT;
+  }
 
-  const discount = numberInput(ctx, 
+  const discount = numberInput(
+    ctx,
     'discount_percent',
-    preset?.discount_percent ?? '0',
+    formatDecimalInput(preset?.discount_percent ?? '0'),
     t('Rabatt %', 'Discount %'),
   );
 
@@ -142,7 +176,15 @@ export function addLine(ctx: FakturaContext, preset?: LinePayload, source?: 'ki'
   for (const input of [quantity, price, discount]) {
     input.addEventListener('input', () => recalculate(ctx));
   }
-  tax.addEventListener('change', () => recalculate(ctx));
+  tax.addEventListener('change', () => {
+    const resolved = parseTaxSelectValue(tax.value, row.dataset.incomeAccount);
+    if (resolved.income_account_number) {
+      row.dataset.incomeAccount = resolved.income_account_number;
+    } else {
+      delete row.dataset.incomeAccount;
+    }
+    recalculate(ctx);
+  });
   ctx.dom.linesBox.append(row);
   renumber(ctx);
   recalculate(ctx);
@@ -190,21 +232,37 @@ export function defaultTaxCode(ctx: FakturaContext): string {
  */
 export function sellableTaxOptions(ctx: FakturaContext, keep?: string): SalesTaxOption[] {
   if (invoiceVatActive(ctx)) return ctx.state.catalogue.tax_options;
-  const allowed = ctx.state.catalogue.tax_options.filter(
-    (option) => option.tax_code === NO_VAT_CODE || option.tax_code === keep,
-  );
-  return allowed.length > 0 ? allowed : ctx.state.catalogue.tax_options;
+  const baseNoVat = ctx.state.catalogue.tax_options.find((option) => option.tax_code === NO_VAT_CODE);
+  const options: SalesTaxOption[] = baseNoVat ? [baseNoVat] : [];
+  if (ctx.state.company.orgnr !== null) {
+    options.push({
+      tax_code: UNREGISTERED_EXEMPT_VALUE,
+      label: t('Unntatt mva (utenfor mva-loven)', 'VAT-exempt (outside VAT Act)'),
+      income_account: EXEMPT_SALES_ACCOUNT,
+      rate_percent: '0',
+      note: t(
+        'Utenfor merverdiavgiftsloven (kap. 3), f.eks. helse, undervisning eller kultur. Føres på konto 3200 og teller ikke mot 50 000 kr-grensen.',
+        'Outside the VAT Act (Ch. 3), e.g. healthcare, education, or culture. Posted to account 3200 and excluded from the 50 000 kr threshold.',
+      ),
+    });
+  }
+  if (keep && !options.some((option) => option.tax_code === keep)) {
+    const kept = ctx.state.catalogue.tax_options.find((option) => option.tax_code === keep);
+    if (kept) options.push(kept);
+  }
+  return options.length > 0 ? options : ctx.state.catalogue.tax_options;
 }
 
 /** Re-sync VAT banner and line tax selects when delivery_date moves across a VAT boundary. */
 export function syncInvoiceVatState(ctx: FakturaContext): void {
   const active = invoiceVatActive(ctx);
+  const isBusiness = ctx.state.company.orgnr !== null;
   show(el('#vat-note'), ctx.state.mayWrite && !active);
-  const options = active
-    ? ctx.state.catalogue.tax_options
-    : ctx.state.catalogue.tax_options.filter((option) => option.tax_code === NO_VAT_CODE);
+  const options = sellableTaxOptions(ctx);
   const allowedCodes = new Set(options.map((option) => option.tax_code));
-  for (const select of ctx.dom.linesBox.querySelectorAll<HTMLSelectElement>('select[name="tax_code"]')) {
+  for (const row of ctx.dom.linesBox.querySelectorAll<HTMLDivElement>('.line')) {
+    const select = row.querySelector<HTMLSelectElement>('select[name="tax_code"]');
+    if (select === null) continue;
     const prev = select.value;
     select.replaceChildren(
       ...options.map((option) => {
@@ -215,7 +273,19 @@ export function syncInvoiceVatState(ctx: FakturaContext): void {
         return node;
       }),
     );
-    select.value = allowedCodes.has(prev) ? prev : defaultTaxCode(ctx);
+    let next = allowedCodes.has(prev) ? prev : defaultTaxCode(ctx);
+    if (active && prev === UNREGISTERED_EXEMPT_VALUE && allowedCodes.has('6')) {
+      next = '6';
+    } else if (!active && isBusiness && prev === '6' && allowedCodes.has(UNREGISTERED_EXEMPT_VALUE)) {
+      next = UNREGISTERED_EXEMPT_VALUE;
+    }
+    select.value = next;
+    const resolved = parseTaxSelectValue(next, row.dataset.incomeAccount);
+    if (resolved.income_account_number) {
+      row.dataset.incomeAccount = resolved.income_account_number;
+    } else {
+      delete row.dataset.incomeAccount;
+    }
   }
   recalculate(ctx);
 }
@@ -242,15 +312,18 @@ export function renumber(ctx: FakturaContext): void {
 }
 
 export function rawLinesFromDom(ctx: FakturaContext): RawInvoiceLine[] {
-  return [...ctx.dom.linesBox.querySelectorAll<HTMLDivElement>('.line')].map((row) => ({
-    description: value(row, 'description'),
-    quantity: value(row, 'quantity'),
-    unit_price: value(row, 'unit_price'),
-    tax_code: value(row, 'tax_code'),
-    unit_code: value(row, 'unit_code'),
-    discount_percent: value(row, 'discount_percent'),
-    income_account_number: row.dataset.incomeAccount || null,
-  }));
+  return [...ctx.dom.linesBox.querySelectorAll<HTMLDivElement>('.line')].map((row) => {
+    const resolved = parseTaxSelectValue(value(row, 'tax_code'), row.dataset.incomeAccount);
+    return {
+      description: value(row, 'description'),
+      quantity: value(row, 'quantity'),
+      unit_price: value(row, 'unit_price'),
+      tax_code: resolved.tax_code,
+      unit_code: value(row, 'unit_code'),
+      discount_percent: value(row, 'discount_percent'),
+      income_account_number: resolved.income_account_number,
+    };
+  });
 }
 
 export function selectedCurrency(ctx: FakturaContext): string {
@@ -340,11 +413,12 @@ export async function fetchNorgesBankRate(ctx: FakturaContext): Promise<void> {
   );
   try {
     const rate = await getExchangeRate(ctx.state.company.id, currency, lookupDate);
-    setField(ctx.dom, 'exchange_rate', formatDecimal(rate.exchange_rate));
+    const formattedRate = formatExchangeRateValue(rate.exchange_rate);
+    setField(ctx.dom, 'exchange_rate', formattedRate);
     setField(ctx.dom, 'exchange_rate_date', rate.quoted_on);
     hint.textContent = t(
-      `Norges Bank midkurs per ${isoDate(rate.quoted_on)}: 1 ${rate.currency_code} = ${rate.exchange_rate.replace('.', ',')} NOK.`,
-      `Norges Bank mid-rate on ${isoDate(rate.quoted_on)}: 1 ${rate.currency_code} = ${rate.exchange_rate} NOK.`,
+      `Norges Bank midkurs per ${isoDate(rate.quoted_on)}: 1 ${rate.currency_code} = ${formattedRate} NOK.`,
+      `Norges Bank mid-rate on ${isoDate(rate.quoted_on)}: 1 ${rate.currency_code} = ${formattedRate} NOK.`,
     );
     recalculate(ctx);
   } catch (error: unknown) {
@@ -549,14 +623,14 @@ export function buildPayload(ctx: FakturaContext) {
       buyer_name:
         partyId === null
           ? ctx.state.editing !== null
-            ? value(ctx.dom.form, 'buyer_name')
-            : blank(ctx.dom, 'buyer_name')
+            ? getBuyerField(ctx, 'buyer_name')
+            : blankBuyerField(ctx, 'buyer_name')
           : null,
-      buyer_orgnr: partyId === null ? blank(ctx.dom, 'buyer_orgnr') : null,
-      buyer_address_line: partyId === null ? blank(ctx.dom, 'buyer_address_line') : null,
-      buyer_postal_code: partyId === null ? blank(ctx.dom, 'buyer_postal_code') : null,
-      buyer_city: partyId === null ? blank(ctx.dom, 'buyer_city') : null,
-      buyer_country: partyId === null ? (blank(ctx.dom, 'buyer_country') ?? 'NO') : null,
+      buyer_orgnr: partyId === null ? blankBuyerField(ctx, 'buyer_orgnr') : null,
+      buyer_address_line: partyId === null ? blankBuyerField(ctx, 'buyer_address_line') : null,
+      buyer_postal_code: partyId === null ? blankBuyerField(ctx, 'buyer_postal_code') : null,
+      buyer_city: partyId === null ? blankBuyerField(ctx, 'buyer_city') : null,
+      buyer_country: partyId === null ? (blankBuyerField(ctx, 'buyer_country') ?? 'NO') : null,
       buyer_is_business:
         ctx.dom.form.querySelector<HTMLInputElement>('[name="buyer_is_business"]')?.checked ?? true,
       issue_date: blank(ctx.dom, 'issue_date'),
@@ -619,6 +693,7 @@ export function bindLinesEvents(ctx: FakturaContext): void {
 
   ctx.dom.form.querySelector('[name="currency_code"]')?.addEventListener('change', () => {
     syncFxUI(ctx);
+    ctx.actions.syncAutoKidForPaymentContext();
     ctx.actions.updateAdvancedSummary();
   });
 

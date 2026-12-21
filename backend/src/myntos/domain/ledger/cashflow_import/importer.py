@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -20,7 +20,6 @@ from myntos.domain.ledger.errors import InvalidCashFlowImportError, LedgerError
 from myntos.domain.ledger.models import (
     Account,
     Company,
-    FinancialYear,
     Journal,
     Party,
     PartyType,
@@ -52,40 +51,6 @@ from .types import (
     CashFlowImportRowOutcome,
     _RowCandidate,
 )
-
-
-async def _check_date_postable(db: AsyncSession, company: Company, on: date) -> str | None:
-    """Read-only date guard mirroring ``record_cash_flow`` for accurate previews."""
-    wound_up = company.wound_up_on
-    if wound_up is not None and (on.year > wound_up.year or on > wound_up):
-        return (
-            f"selskapet er oppløst, og regnskapet sluttet {wound_up:%d.%m.%Y}; "
-            "det går ikke an å føre etter det"
-        )
-    existing = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id,
-            FinancialYear.year == on.year,
-        )
-    )
-    if existing is not None:
-        if existing.closed_at is not None:
-            return f"regnskapsåret {on.year} er avsluttet"
-    else:
-        earliest = await db.scalar(
-            select(func.min(FinancialYear.year)).where(FinancialYear.company_id == company.id)
-        )
-        if earliest is not None and on.year < int(earliest):
-            return (
-                f"selskapets første regnskapsår i Myntos er {int(earliest)}; "
-                f"det går ikke an å føre på {on.year}"
-            )
-    if await period_locks.is_period_locked(db, company=company, year=on.year, month=on.month):
-        return (
-            f"perioden {on.year:04d}-{on.month:02d} er låst. Lås den opp under Periodelås "
-            "før du bokfører i denne måneden"
-        )
-    return None
 
 
 async def _existing_cashflow_signatures(
@@ -489,7 +454,7 @@ async def _evaluate_and_book_candidates(
             matched_party = party_by_name.get(_name_key(clean_party))
 
         # 9. Period lock / closed year / tax rate verification
-        period_err = await _check_date_postable(db, company, occurred_on)
+        period_err = await period_locks.check_date_postable_readonly(db, company, occurred_on)
         if period_err is not None:
             error_count += 1
             outcomes.append(

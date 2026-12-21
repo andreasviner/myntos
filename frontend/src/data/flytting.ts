@@ -66,9 +66,9 @@ export const guider: Guide[] = [
           'Trykk «Last ned full regnskapsdump (ZIP)» for å få med alle regnskapsår, kontoplan, kunder, leverandører, produkter, bilag, kvitteringsbilder, faktura-PDF-er og CSV-rapporter i en samlet ZIP-fil.',
       },
       {
-        tittel: 'Last opp i Myntos under «Flytt fra Kronel»',
+        tittel: 'Last opp regnskapsdumpen i Myntos',
         tekst:
-          'Gå til «Hent regnskapet fra et annet program» i Myntos og bruk kortet «Flytt fra Kronel». Du ser en full oversikt over kontoer, parter, bilag og vedlegg før noe bokføres.',
+          'Gå til «Hent regnskapet fra et annet program» i Myntos og slipp ZIP-filen rett i opplastingsfeltet. Myntos gjenkjenner Kronel-dumpen automatisk og viser en full oversikt over kontoer, parter, bilag og vedlegg før noe bokføres.',
       },
     ],
     taVarePa: [
@@ -285,6 +285,7 @@ export const guider: Guide[] = [
       'Fakturaer du har sendt fra Conta, som PDF',
     ],
     verdtAVite: [
+      'Myntos støtter både SAF-T v1.30 og v1.40 (ZIP eller XML).',
       'Bruker du Safari, pakkes ZIP-en ut automatisk ved nedlasting. Skru av «Åpne sikre filer etter nedlasting» under Innstillinger → Generelt, ellers mister du filen slik den ble levert.',
       'Har du startet lønnsåret i Conta, fullfør og send a-meldingen derfra før du flytter.',
     ],
@@ -347,8 +348,6 @@ export const guider: Guide[] = [
     ],
   },
 ];
-
-export const guideEtterSlug = new Map(guider.map((guide) => [guide.slug, guide]));
 
 /**
  * Det som gjelder uansett hvor du kommer fra. Rekkefølgen er ikke tilfeldig:

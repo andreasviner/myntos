@@ -54,6 +54,7 @@ from myntos.domain.identity.models import (
     TotpLoginChallenge,
     User,
 )
+from myntos.domain.koblinger.models import CommerceOAuthAttempt
 from myntos.domain.notifications import service as notifications_service
 
 
@@ -69,6 +70,7 @@ class PruneResult:
     passkey_challenges: int = 0
     oauth_auth_codes: int = 0
     oauth_dynamic_clients: int = 0
+    commerce_oauth_attempts: int = 0
     ki_mailbox_oauth_attempts: int = 0
     notification_delivery_logs: int = 0
     tombstones: int = 0
@@ -84,6 +86,7 @@ class PruneResult:
             + self.passkey_challenges
             + self.oauth_auth_codes
             + self.oauth_dynamic_clients
+            + self.commerce_oauth_attempts
             + self.ki_mailbox_oauth_attempts
             + self.notification_delivery_logs
             + self.tombstones
@@ -170,6 +173,15 @@ async def prune_oauth_auth_codes(db: AsyncSession, *, now: datetime | None = Non
     return _rowcount(result)
 
 
+async def prune_commerce_oauth_attempts(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Delete ``CommerceOAuthAttempt`` rows whose callback window has expired."""
+    cutoff = now or utc_now()
+    result = await db.execute(
+        delete(CommerceOAuthAttempt).where(CommerceOAuthAttempt.expires_at <= cutoff)
+    )
+    return _rowcount(result)
+
+
 async def prune_ki_mailbox_oauth_attempts(db: AsyncSession, *, now: datetime | None = None) -> int:
     """Delegate plugin-owned OAuth attempt pruning to installed plugins."""
     cutoff = now or utc_now()
@@ -210,6 +222,7 @@ async def prune_expired(db: AsyncSession, *, now: datetime | None = None) -> Pru
         passkey_challenges=await prune_passkey_challenges(db, now=cutoff),
         oauth_auth_codes=await prune_oauth_auth_codes(db, now=cutoff),
         oauth_dynamic_clients=await oauth_mcp.prune_unused_dynamic_oauth_clients(db, now=cutoff),
+        commerce_oauth_attempts=await prune_commerce_oauth_attempts(db, now=cutoff),
         ki_mailbox_oauth_attempts=await prune_ki_mailbox_oauth_attempts(db, now=cutoff),
         notification_delivery_logs=await notifications_service.prune_old_delivery_logs(
             db, now=cutoff

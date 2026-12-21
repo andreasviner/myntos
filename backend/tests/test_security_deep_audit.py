@@ -51,7 +51,7 @@ from myntos.saft import dump_export
 from myntos.saft.formats import tripletex_csv
 from myntos.skattemelding import prior_import as skatt_prior
 from myntos.skattemelding.errors import InvalidSkattemeldingImportError
-from tests.conftest import agent_header, register
+from tests.conftest import TEST_ORIGIN, agent_header, register
 from tests.test_cashflow_api import create_company
 
 
@@ -183,6 +183,13 @@ def test_apple_native_identity_token_cannot_be_replayed(
     app = cast(Any, client.app)
     app.dependency_overrides[auth_endpoints._apple_verifier] = lambda: verifier
     try:
+        register(
+            client,
+            email="replay.test@privaterelay.appleid.com",
+            full_name="Replay Test",
+        )
+        client.post("/api/v1/auth/logout", headers={"Origin": TEST_ORIGIN})
+
         raw_nonce = secrets.token_urlsafe(32)
         import hashlib
 

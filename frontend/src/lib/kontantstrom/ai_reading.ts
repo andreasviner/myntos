@@ -1,6 +1,6 @@
 import {
   ApiError,
-  answerSuggestion,
+  answerSuggestionStreaming,
   interpretDocumentStreaming,
   type Direction,
   type SuggestionOption,
@@ -9,10 +9,11 @@ import {
 import { normaliseAmount } from '../amount';
 import { isDuplicateWarningLine } from '../bilag-duplicates';
 import { activeFormDirection } from '../cashflow-form';
-import { el, setStatus } from '../dom';
+import { el, setStatus, show } from '../dom';
 import { isKiAvailable } from '../features';
 import { t } from '../i18n';
 import { forwardFilesToInput, pastedFiles } from '../kiinput';
+import { mountInlineThinking, type LiveThinkingController } from '../kithinking';
 import { countLabel, howToAnswer, nextLabel, remember, stillOpen } from '../questions';
 import {
   currentDirection,
@@ -47,6 +48,42 @@ export interface AiReadingController {
 }
 
 export function createAiReading(ctx: KontantstromContext): AiReadingController {
+  let activeThinking: LiveThinkingController | null = null;
+  let thinkingHost: HTMLDivElement | null = null;
+
+  function ensureThinkingHost(): HTMLDivElement {
+    if (thinkingHost === null) {
+      thinkingHost = document.createElement('div');
+      thinkingHost.className = 'kontantstrom-ki-thinking';
+      thinkingHost.hidden = true;
+      ctx.reading.insertAdjacentElement('afterend', thinkingHost);
+    }
+    return thinkingHost;
+  }
+
+  function startThinking(initialLabel: string, hasAttachments: boolean): LiveThinkingController {
+    activeThinking?.stop();
+    const host = ensureThinkingHost();
+    const ctrl = mountInlineThinking(host, {
+      initialLabel,
+      hasAttachments,
+      mode: 'pipeline',
+    });
+    activeThinking = ctrl;
+    // Keep the legacy spinner bar hidden while the unified thinking block is active.
+    ctx.reading.hidden = true;
+    return ctrl;
+  }
+
+  function clearThinking(): void {
+    activeThinking?.stop();
+    activeThinking = null;
+    if (thinkingHost !== null) {
+      thinkingHost.replaceChildren();
+      show(thinkingHost, false);
+    }
+  }
+
   /**
    * Take the questions a proposal asks.
    *
@@ -100,6 +137,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     }
     if (question === null) {
       ctx.shown = null;
+      ctx.actions.refreshCompactCard();
       return;
     }
     const way = howToAnswer(question);
@@ -132,6 +170,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
         way === 'amount' ? 'Beløpet i kroner, for eksempel 1 250,00' : 'Skriv svaret ditt';
     }
     if (answering && (fresh || document.activeElement === ctx.askBox)) focusAnswer();
+    ctx.actions.refreshCompactCard();
   }
 
   /**
@@ -293,28 +332,44 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     } else {
       resetReadingIndicators(ctx);
       ctx.readingText.textContent = WAITING[why];
-      ctx.reading.hidden = false;
     }
+    const thinking = startThinking(WAITING[why], ctx.chosen.length > 0);
     showQuestion();
     ctx.submit.disabled = true;
     ctx.actions.syncAiFillButton(true);
     try {
       const level = ctx.ki.level('bilag');
-      const suggestion = await answerSuggestion(
+      const suggestion = await answerSuggestionStreaming(
         ctx.company.id,
         ctx.readingId,
-        ctx.answers,
-        keepDescription ? ctx.descriptionBox.value : undefined,
-        level,
+        {
+          answers: ctx.answers,
+          forklaring: keepDescription ? ctx.descriptionBox.value : undefined,
+          niva: level,
+        },
+        {
+          onStatus: (status) => {
+            if (read !== ctx.reads) return;
+            thinking.pushStatus(status);
+          },
+          onThinking: (piece) => {
+            if (read !== ctx.reads) return;
+            thinking.appendThinking(piece);
+          },
+        },
       );
       ctx.ki.answered(level, suggestion.ki_level);
       if (read !== ctx.reads) return;
+      const done = thinking.finish();
+      if (!done.hasThinking && done.steps.length === 0) clearThinking();
       ctx.actions.applySuggestion(suggestion, { keepDescription });
       ctx.sending = false;
       ctx.askStatus.hidden = true;
       offerQuestions(suggestion.questions);
+      ctx.actions.syncCompactCard();
     } catch (error: unknown) {
       if (read !== ctx.reads) return;
+      clearThinking();
       if (error instanceof ApiError && error.code === 'reading_not_found') {
         // Borte etter ti minutter, eller fordi KI ble slått av. Bilaget leses
         // på nytt, og svarene følger med til den nye lesingen.
@@ -379,36 +434,52 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
       ctx.readWith = ctx.descriptionBox.value;
     }
     resetReadingIndicators(ctx);
-    ctx.readingText.textContent = isTextOnly
+    const confirmOpening = isTextOnly
       ? t(
           'Tolker beskrivelsen og velger kategori …',
           'Interpreting description and choosing category …',
         )
       : t('Velger kategori og fyller ut feltene …', 'Choosing category and filling in fields …');
-    ctx.reading.hidden = false;
+    ctx.readingText.textContent = confirmOpening;
+    const thinking = startThinking(confirmOpening, !isTextOnly);
     ctx.submit.disabled = true;
     ctx.actions.syncAiFillButton(true);
     setStatus(ctx.formStatus, '');
     dropQuestions();
     const level = ctx.ki.level('bilag');
     try {
-      const suggestion = await answerSuggestion(
+      const suggestion = await answerSuggestionStreaming(
         ctx.company.id,
         pendingId,
-        [],
-        keepDescription ? ctx.descriptionBox.value : undefined,
-        level,
-        picked,
+        {
+          answers: [],
+          forklaring: keepDescription ? ctx.descriptionBox.value : undefined,
+          niva: level,
+          retning: picked,
+        },
+        {
+          onStatus: (status) => {
+            if (read !== ctx.reads) return;
+            thinking.pushStatus(status);
+          },
+          onThinking: (piece) => {
+            if (read !== ctx.reads) return;
+            thinking.appendThinking(piece);
+          },
+        },
       );
       ctx.ki.answered(level, suggestion.ki_level);
       if (read !== ctx.reads) return;
+      const done = thinking.finish();
+      if (!done.hasThinking && done.steps.length === 0) clearThinking();
       ctx.actions.applySuggestion(suggestion, { keepDescription });
       ctx.actions.markUnread(suggestion);
       ctx.readingId = suggestion.reading_id;
       offerQuestions(suggestion.questions);
-      ctx.actions.revealFields();
+      ctx.actions.syncCompactCard();
     } catch (error: unknown) {
       if (read !== ctx.reads) return;
+      clearThinking();
       if (error instanceof ApiError && error.code === 'reading_not_found') {
         void readDocuments({ keepDescription, bekreftetRetning: true });
         return;
@@ -427,6 +498,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
         ctx.submit.disabled = false;
         ctx.actions.syncAiFillButton(false);
         ctx.actions.describing(false);
+        ctx.actions.refreshCompactCard();
       }
     }
   }
@@ -483,7 +555,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     ctx.actions.showFiles();
     resetReadingIndicators(ctx);
     const imageCount = ctx.chosen.filter((file) => file.type.startsWith('image/')).length;
-    ctx.readingText.textContent = isTextOnly
+    const openingLabel = isTextOnly
       ? t('Tolker beskrivelsen …', 'Interpreting description …')
       : ctx.chosen.length === 1
         ? imageCount === 1
@@ -498,7 +570,8 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
               `Leser tekst fra ${ctx.chosen.length} dokumenter …`,
               `Reading text from ${ctx.chosen.length} documents …`,
             );
-    ctx.reading.hidden = false;
+    ctx.readingText.textContent = openingLabel;
+    const thinking = startThinking(openingLabel, !isTextOnly);
     ctx.submit.disabled = true;
     ctx.actions.syncAiFillButton(true);
     setStatus(ctx.formStatus, '');
@@ -524,8 +597,13 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
           },
           onStatus: (status) => {
             if (read !== ctx.reads) return;
-            ctx.readingText.textContent = status.melding;
+            thinking.pushStatus(status);
+            if (status.melding) ctx.readingText.textContent = status.melding;
             setReadingProgress(ctx, status.steg, status.totalt);
+          },
+          onThinking: (piece) => {
+            if (read !== ctx.reads) return;
+            thinking.appendThinking(piece);
           },
           onNotice: (message) => {
             if (read !== ctx.reads) return;
@@ -535,10 +613,13 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
           onDescription: (piece) => {
             if (read !== ctx.reads || effectiveKeep) return;
             if (ctx.written === '') {
-              ctx.readingText.textContent = t(
+              const descLabel = t(
                 'Skriver beskrivelse og fullfører forslaget …',
                 'Writing description and finishing proposal …',
               );
+              thinking.setPhase('tenker', descLabel);
+              thinking.setProgress();
+              ctx.readingText.textContent = descLabel;
               setReadingProgress(ctx);
             }
             ctx.actions.describing(false);
@@ -551,6 +632,8 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
       );
       ctx.ki.answered(niva, suggestion.ki_level);
       if (read !== ctx.reads) return;
+      const done = thinking.finish();
+      if (!done.hasThinking && done.steps.length === 0) clearThinking();
       if (suggestion.needs_direction_confirmation && ctx.actions.showDirectionConfirm(suggestion)) {
         ctx.actions.markUnread(suggestion);
         if (suggestion.duplicate_attachments && suggestion.duplicate_attachments.length > 0) {
@@ -574,12 +657,13 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
       ctx.actions.markUnread(suggestion);
       ctx.readingId = suggestion.reading_id;
       offerQuestions(suggestion.questions);
-      ctx.actions.revealFields();
+      ctx.actions.syncCompactCard();
       if (ctx.answers.length > 0 && ctx.readingId !== null) {
         queueMicrotask(() => void continueReading('again'));
       }
     } catch (error: unknown) {
       if (read !== ctx.reads) return;
+      clearThinking();
       ctx.actions.revealFields();
       setStatus(
         ctx.formStatus,
@@ -597,6 +681,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
         ctx.submit.disabled = false;
         ctx.actions.syncAiFillButton(false);
         ctx.actions.describing(false);
+        ctx.actions.refreshCompactCard();
       }
     }
   }

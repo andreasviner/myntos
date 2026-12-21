@@ -1,6 +1,8 @@
-import type { AccountType, AttachmentInfo, TaxCode } from './cashflow';
+import type { AccountType, AttachmentInfo, RemovedAttachmentInfo, TaxCode } from './cashflow';
 import { API_BASE_URL, json, queryString, request } from './core';
 import type { PartyType } from './parties_quotes';
+
+export * from './bilag';
 
 // --- Inngående balanse og årsavslutning --------------------------------------------
 //
@@ -105,6 +107,7 @@ export interface SaftAccountToAdd {
   grouping_code: string;
   /** The file's own account ids that land on this number. */
   source_accounts: string[];
+  is_bank_account?: boolean;
 }
 
 /** A customer or supplier with open items in a SAF-T file that Myntos does not have. */
@@ -140,86 +143,6 @@ export const readSaft = (companyId: number, file: File): Promise<SaftOpening> =>
   form.append('file', file);
   return request<SaftOpening>(`${openingPath(companyId)}/saft`, { method: 'POST', body: form });
 };
-
-// --- The bilagsjournal ----------------------------------------------------------------
-
-export interface VoucherLine {
-  account_number: string;
-  account_description: string;
-  description: string | null;
-  debit: string;
-  credit: string;
-  party_name: string | null;
-  tax_code: string | null;
-  dimensions: string[];
-}
-
-export interface Voucher {
-  id: number;
-  journal: string;
-  journal_description: string;
-  voucher_no: string;
-  transaction_date: string;
-  description: string;
-  voucher_type: string | null;
-  source_document: string | null;
-  total: string;
-  reverses_id: number | null;
-  reversed_by_id: number | null;
-  created_by_name: string | null;
-  lines: VoucherLine[];
-  /** With an account asked about: the voucher's movement on it, debit positive. */
-  movement: string | null;
-  balance: string | null;
-  /** The files the bilag archive holds for it, each downloaded with `documentUrl`. */
-  documents: VoucherDocument[];
-}
-
-export interface VoucherDocument {
-  id: number;
-  filename: string;
-  content_type: string;
-  byte_size: number;
-}
-
-export interface VoucherPage {
-  company_id: number;
-  year: number;
-  month: number | null;
-  total_count: number;
-  offset: number;
-  vouchers: Voucher[];
-  journals: { code: string; description: string; vouchers: number }[];
-  account_number: string | null;
-  account_description: string | null;
-  opening_balance: string | null;
-  closing_balance: string | null;
-}
-
-export interface VoucherFilter {
-  year: number;
-  month?: number | null;
-  journal?: string | null;
-  account?: string | null;
-  search?: string | null;
-  /** Only vouchers with a document in the bilag archive. */
-  withDocuments?: boolean;
-  /** The newest first; the API's default is the oldest first. */
-  newestFirst?: boolean;
-  offset?: number;
-}
-
-export function listVouchers(companyId: number, filter: VoucherFilter): Promise<VoucherPage> {
-  const query = new URLSearchParams({ aar: String(filter.year) });
-  if (filter.month) query.set('maaned', String(filter.month));
-  if (filter.journal) query.set('journal', filter.journal);
-  if (filter.account) query.set('konto', filter.account);
-  if (filter.search) query.set('sok', filter.search);
-  if (filter.withDocuments) query.set('med_dokument', 'true');
-  if (filter.newestFirst) query.set('rekkefolge', 'nyeste');
-  if (filter.offset) query.set('fra', String(filter.offset));
-  return request<VoucherPage>(`/api/v1/companies/${companyId}/bilag?${query.toString()}`);
-}
 
 /** Posts the opening balance; `correct` reverses the standing one and replaces it. */
 export const postOpening = (
@@ -441,6 +364,7 @@ export interface ManualVoucher {
   created_by_name: string | null;
   created_via: string | null;
   attachments: AttachmentInfo[];
+  removed_attachments?: RemovedAttachmentInfo[];
 }
 
 export interface ManualVoucherList {

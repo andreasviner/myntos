@@ -1,6 +1,24 @@
 ---
 import Mascot from '../components/Mascot.astro';
+import {
+  backupCmd,
+  bareMetalBackend,
+  bareMetalCaddy,
+  bareMetalFrontend,
+  dockerCloneCmd,
+  dockerInitCmd,
+  dockerUpCmd,
+  dockerVerifyCmd,
+  driftKeyCmd,
+  mcpConfigSnippet,
+  prodInitCmd,
+  prodPortsSnippet,
+  reverseProxyCaddy,
+  selvhostingSchema,
+  upgradeCmd,
+} from '../data/selvhosting';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/selvhosting.css';
 
 /**
  * Offentlig steg-for-steg-guide for å selvhoste hele Myntos på egen server
@@ -9,136 +27,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
  * Indeksert i lib/indexing.ts. All kode i <pre>/<code> har data-no-translate
  * slik at engelsk oversettelse ikke rører kommandoer eller konfigurasjon.
  */
-
-const dockerCloneCmd = `git clone https://github.com/andreasviner/myntos.git
-cd myntos`;
-
-const dockerInitCmd = `# Lager minimal .env med tilfeldig databasepassord og Fernet-krypteringsnøkler
-./scripts/init-selfhost.sh`;
-
-const dockerUpCmd = `docker compose up -d --build`;
-
-const dockerVerifyCmd = `# Sjekk at API-et svarer (features: {} betyr ren selvhostet kjerne uten KI-tillegg)
-curl -s http://localhost:8080/api/v1/health`;
-
-const prodInitCmd = `# Sett ditt eget domene med en gang (setter ENVIRONMENT=production og CORS)
-./scripts/init-selfhost.sh https://regnskap.dittdomene.no`;
-
-const prodPortsSnippet = `    ports:
-      - "\${MYNTOS_HTTP_PORT:-80}:80"
-      - "443:443"`;
-
-const reverseProxyCaddy = `regnskap.dittdomene.no {
-    reverse_proxy 127.0.0.1:8080
-}`;
-
-const bareMetalBackend = `# 1. Installer avhengigheter og opprett tabeller i PostgreSQL
-cp .env.example .env
-# Rediger .env: DATABASE_URL, FRONTEND_BASE_URL, CORS_ORIGINS og Fernet-nøkler
-
-cd backend
-uv sync --no-dev
-uv run alembic upgrade head
-uv run uvicorn myntos.main:app --host 127.0.0.1 --port 8000 --proxy-headers`;
-
-const bareMetalFrontend = `# 2. Bygg statisk nettapp (tom PUBLIC_API_BASE_URL bruker samme opphav via Caddy)
-cd ../frontend
-PUBLIC_API_BASE_URL="" pnpm install --frozen-lockfile
-PUBLIC_API_BASE_URL="" pnpm build`;
-
-const bareMetalCaddy = `regnskap.dittdomene.no {
-    encode zstd gzip
-
-    handle /api/v1/* {
-        reverse_proxy 127.0.0.1:8000
-    }
-
-    handle {
-        root * /sti/til/myntos/frontend/dist/client
-        try_files {path} {path}/ =404
-        file_server
-    }
-}`;
-
-const mcpConfigSnippet = `{
-  "mcpServers": {
-    "myntos": {
-      "url": "https://regnskap.dittdomene.no/api/v1/mcp"
-    }
-  }
-}`;
-
-const driftKeyCmd = `docker compose exec backend python -m myntos.auth.operator`;
-
-const backupCmd = `# 1. Database (PostgreSQL)
-docker compose exec -T db pg_dump -U myntos myntos \\
-  | gzip > "myntos-db-$(date +%F).sql.gz"
-
-# 2. Bilagsarkiv og krypteringsnøkler (ta vare på alle tre sammen)
-tar -czf "myntos-bilag-$(date +%F).tar.gz" \\
-  data/bilag .env secrets/`;
-
-const upgradeCmd = `git pull
-docker compose up -d --build`;
-
-const quickSteps = [
-  {
-    name: 'Hent kildekoden',
-    text: 'Klon det offentlige Myntos-repositoriet fra GitHub til serveren eller maskinen din.',
-  },
-  {
-    name: 'Lag konfigurasjon og krypteringsnøkler',
-    text: 'Kjør ./scripts/init-selfhost.sh for å generere .env med tilfeldig databasepassord og Fernet-nøkler for 2FA, lønn og webhooks.',
-  },
-  {
-    name: 'Start PostgreSQL, backend og nettapp',
-    text: 'Kjør docker compose up -d --build. Databasen migreres automatisk og Myntos åpner på http://localhost:8080.',
-  },
-  {
-    name: 'Opprett bruker og regnskap',
-    text: 'Åpne nettleseren, lag din første konto og sett opp selskapet. E-postserver er valgfritt for å komme i gang.',
-  },
-];
-
-const schema = [
-  {
-    '@type': 'BreadcrumbList',
-    itemListElement: [
-      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
-      {
-        '@type': 'ListItem',
-        position: 2,
-        name: 'Selvhosting av Myntos',
-        item: 'https://myntos.no/selvhosting/',
-      },
-    ],
-  },
-  {
-    '@type': 'HowTo',
-    name: 'Slik selvhoster du Myntos med Docker Compose',
-    description:
-      'Steg-for-steg-guide for å kjøre hele regnskapskjernen i Myntos på din egen server med PostgreSQL, FastAPI og Caddy.',
-    totalTime: 'PT5M',
-    tool: [
-      { '@type': 'HowToTool', name: 'Docker og Docker Compose v2' },
-      { '@type': 'HowToTool', name: 'Git' },
-    ],
-    step: quickSteps.map((s, idx) => ({
-      '@type': 'HowToStep',
-      position: idx + 1,
-      name: s.name,
-      text: s.text,
-    })),
-  },
-];
 ---
 
 <BaseLayout
   title="Selvhosting av Myntos: steg-for-steg-guide"
   description="Selvhost regnskapsprogrammet Myntos på egen server med Docker Compose, PostgreSQL og Caddy. Full bokføring, faktura, lønn, SAF-T, REST-API og MCP."
   width="wide"
-  schema={schema}
+  schema={selvhostingSchema}
+  dateModified="2026-12-18"
 >
+  <div class="selfhost-page">
   <header class="page-banner selfhost-hero">
     <div class="page-banner-copy">
       <h1>Selvhost Myntos på din egen server</h1>
@@ -202,8 +100,9 @@ const schema = [
             bilagsarkiv, periodelås, periodisering, anleggsregister og årsavslutning.
           </li>
           <li>
-            <strong>Faktura, leverandør og bank:</strong> salgsfaktura (§ 5-1), KID, EHF-filer,
-            leverandørreskontro, attestering, <code>camt.053</code>/<code>camt.054</code> og
+            <strong>Faktura, tilkoblinger og bank:</strong> salgsfaktura (§ 5-1), KID, EHF-filer,
+            leverandørreskontro, attestering, nettbutikk- og kassekoblinger (Shopify, WooCommerce,
+            Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og webhook), <code>camt.053</code>/<code>camt.054</code> og
             <code>pain.001</code>.
           </li>
           <li>
@@ -678,6 +577,11 @@ const schema = [
             <td><code>ADEMICO_CLIENT_ID</code>, <code>ADEMICO_CLIENT_SECRET</code>, <code>ADEMICO_TOKEN</code></td>
           </tr>
           <tr>
+            <td><strong>Direkte bankkobling (PSD2)</strong></td>
+            <td>Automatisk kontosynk, sanntidssaldo og BankID-betalinger via ZTL Payment (manuell camt.053/OCR/pain.001 virker alltid uten)</td>
+            <td><code>ZTL_ENVIRONMENT</code>, <code>ZTL_CLIENT_ID</code>, <code>ZTL_CLIENT_SECRET</code></td>
+          </tr>
+          <tr>
             <td><strong>Ekstern innlogging</strong></td>
             <td>Logg inn med Google, Microsoft, Apple eller BankID via Idura</td>
             <td><code>GOOGLE_*</code>, <code>MICROSOFT_*</code>, <code>APPLE_*</code>, <code>BANKID_*</code></td>
@@ -798,6 +702,7 @@ const schema = [
       <a class="btn btn-ghost" href="/funksjoner/">Se alle funksjoner</a>
     </div>
   </section>
+  </div>
 </BaseLayout>
 
 <script>
@@ -840,410 +745,17 @@ const schema = [
       if (!selector) return;
       const source = document.querySelector<HTMLElement>(selector);
       const text = source?.textContent?.trim() ?? '';
-      if (text === '') return;
+      if (text === '' || !navigator.clipboard?.writeText) return;
       const original = copyBtn.textContent ?? t('Kopier', 'Copy');
-      void navigator.clipboard.writeText(text).then(() => {
-        copyBtn.textContent = t('Kopiert!', 'Copied!');
-        window.setTimeout(() => {
-          copyBtn.textContent = original;
-        }, 1800);
-      });
+      void navigator.clipboard
+        .writeText(text)
+        .then(() => {
+          copyBtn.textContent = t('Kopiert!', 'Copied!');
+          window.setTimeout(() => {
+            copyBtn.textContent = original;
+          }, 1800);
+        })
+        .catch(() => undefined);
     });
   }
 </script>
-
-<style>
-  .selfhost-hero {
-    margin-bottom: 1.5rem;
-  }
-
-  .selfhost-hero h1 {
-    text-wrap: balance;
-  }
-
-  .hero-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.65rem;
-    margin-top: 1.15rem;
-  }
-
-  .scope-section,
-  .tutorial-section,
-  .mcp-section,
-  .integrations-section,
-  .ops-section {
-    padding-top: 2rem;
-    margin-top: 2rem;
-    border-top: 1px solid var(--border);
-  }
-
-  .scope-section {
-    margin-top: 0.5rem;
-  }
-
-  .sh-section > h2,
-  .mcp-grid h2 {
-    margin: 0 0 0.45rem;
-    text-wrap: balance;
-  }
-
-  .section-lead {
-    margin: 0 0 1.35rem;
-    color: var(--muted);
-    max-width: 58ch;
-    text-wrap: pretty;
-  }
-
-  .scope-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.1rem;
-  }
-
-  .scope-pane {
-    padding: 1.25rem 1.35rem;
-  }
-
-  .scope-pane--included {
-    background: var(--accent-soft);
-    border-color: var(--accent-line);
-  }
-
-  .scope-pane-head {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    margin-bottom: 0.75rem;
-  }
-
-  .scope-pane-head h3 {
-    margin: 0;
-    font-size: 1.02rem;
-  }
-
-  .scope-icon {
-    width: 1.2rem;
-    height: 1.2rem;
-    flex: 0 0 auto;
-  }
-
-  .scope-icon--ok {
-    color: var(--accent);
-  }
-
-  .scope-icon--muted {
-    color: var(--muted);
-  }
-
-  .scope-list {
-    margin: 0;
-    padding-left: 1.15rem;
-    display: grid;
-    gap: 0.6rem;
-    font-size: 0.94rem;
-    line-height: 1.55;
-  }
-
-  .scope-list li {
-    text-wrap: pretty;
-  }
-
-  .setup-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-bottom: 1.25rem;
-    padding-bottom: 0.9rem;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .tab-btn {
-    appearance: none;
-    font: inherit;
-    font-size: 0.92rem;
-    font-weight: 600;
-    padding: 0.58rem 0.95rem;
-    min-height: 44px;
-    border-radius: var(--radius-small);
-    border: 1px solid var(--border-strong);
-    background: var(--surface);
-    color: var(--fg);
-    cursor: pointer;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-  }
-
-  .tab-btn:hover {
-    background: var(--surface-2);
-  }
-
-  .tab-btn[aria-selected='true'] {
-    background: var(--accent-soft);
-    border-color: var(--accent-line);
-    color: var(--accent);
-  }
-
-  .prereq-line {
-    margin: 0 0 1.35rem;
-    padding: 0.8rem 1rem;
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    font-size: 0.93rem;
-    color: var(--fg);
-    max-width: 66ch;
-    text-wrap: pretty;
-  }
-
-  .tutorial-steps {
-    list-style: none;
-    counter-reset: sh-step;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 1.5rem;
-  }
-
-  .tutorial-step {
-    counter-increment: sh-step;
-    display: grid;
-    grid-template-columns: 2rem minmax(0, 1fr);
-    gap: 0.9rem;
-    align-items: start;
-  }
-
-  .tutorial-step::before {
-    content: counter(sh-step);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2rem;
-    height: 2rem;
-    border-radius: 999px;
-    background: var(--accent-soft);
-    border: 1px solid var(--accent-line);
-    color: var(--accent);
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-    font-size: 0.86rem;
-    font-weight: 700;
-    margin-top: 0.1rem;
-  }
-
-  .step-body h3 {
-    margin: 0 0 0.35rem;
-    font-size: 1.04rem;
-  }
-
-  .step-body p {
-    margin: 0 0 0.75rem;
-    color: var(--muted);
-    max-width: 60ch;
-    font-size: 0.95rem;
-    text-wrap: pretty;
-  }
-
-  .step-note {
-    margin-top: 0.9rem !important;
-  }
-
-  .code-box {
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    overflow: hidden;
-  }
-
-  .code-box-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.45rem 0.75rem;
-    background: var(--surface-2);
-    border-bottom: 1px solid var(--border);
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--muted);
-  }
-
-  .code-box pre {
-    margin: 0;
-    padding: 0.9rem 1rem;
-    overflow-x: auto;
-    font-family: var(--font-numeric);
-    font-size: 0.85rem;
-    line-height: 1.55;
-    color: var(--fg-strong);
-  }
-
-  .code-caption {
-    margin: 0;
-    padding: 0.65rem 1rem;
-    border-top: 1px solid var(--border);
-    background: var(--surface-2);
-    font-size: 0.85rem;
-    color: var(--muted);
-  }
-
-  .mcp-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
-    gap: 1.75rem;
-    align-items: start;
-  }
-
-  .compact-steps {
-    margin: 0 0 1.2rem;
-    padding-left: 1.25rem;
-    display: grid;
-    gap: 0.55rem;
-    font-size: 0.95rem;
-    max-width: 56ch;
-  }
-
-  .compact-steps li {
-    text-wrap: pretty;
-  }
-
-  .actions-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem;
-  }
-
-  .integrations-wrap {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    padding: 0.25rem 1rem;
-  }
-
-  .integrations-table {
-    width: 100%;
-  }
-
-  .integrations-table code {
-    overflow-wrap: anywhere;
-  }
-
-  .drift-tip {
-    margin-top: 1.5rem;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-    gap: 1.25rem;
-    align-items: center;
-  }
-
-  .drift-tip h3 {
-    margin: 0 0 0.35rem;
-    font-size: 1rem;
-  }
-
-  .drift-tip p {
-    margin: 0;
-    color: var(--muted);
-    font-size: 0.93rem;
-    max-width: 56ch;
-    text-wrap: pretty;
-  }
-
-  .legal-notice {
-    margin: 0.5rem 0 1.4rem;
-    padding: 0.95rem 1.15rem;
-    border-radius: var(--radius-small);
-    background: var(--warn-bg);
-    border: 1px solid var(--warn-line);
-    color: var(--warn-ink);
-    font-size: 0.94rem;
-  }
-
-  .legal-notice p {
-    margin: 0;
-    max-width: 62ch;
-    text-wrap: pretty;
-  }
-
-  .ops-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.5rem;
-    align-items: start;
-  }
-
-  .ops-grid h3 {
-    margin: 0 0 0.4rem;
-    font-size: 1.02rem;
-  }
-
-  .ops-grid p {
-    margin: 0 0 0.85rem;
-    color: var(--muted);
-    font-size: 0.94rem;
-    max-width: 54ch;
-    text-wrap: pretty;
-  }
-
-  .cta-banner {
-    margin-top: 2.25rem;
-  }
-
-  .cta-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem;
-    align-items: center;
-  }
-
-  @media (max-width: 56rem) {
-    .scope-grid,
-    .mcp-grid,
-    .drift-tip,
-    .ops-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  @media (max-width: 44rem) {
-    .integrations-wrap {
-      padding: 0.15rem 0.95rem;
-    }
-
-    .integrations-table thead {
-      display: none;
-    }
-
-    .integrations-table tbody,
-    .integrations-table tr,
-    .integrations-table td {
-      display: block;
-      width: 100%;
-    }
-
-    .integrations-table tr {
-      padding: 0.85rem 0;
-      border-bottom: 1px solid var(--border);
-    }
-
-    .integrations-table tr:last-child {
-      border-bottom: 0;
-    }
-
-    .integrations-table td {
-      padding: 0.15rem 0;
-      border: 0;
-    }
-
-    .integrations-table td:last-child {
-      margin-top: 0.2rem;
-      font-size: 0.86rem;
-    }
-  }
-
-  @media (max-width: 36rem) {
-    .tutorial-step {
-      grid-template-columns: 1fr;
-      gap: 0.45rem;
-    }
-  }
-</style>

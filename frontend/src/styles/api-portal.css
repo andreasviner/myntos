@@ -1,0 +1,636 @@
+/* Scoped styles for /api/ (extracted from api.astro for modularity). */
+
+.api-page {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5rem;
+  padding-bottom: 2rem;
+}
+
+.api-page .api-hero {
+  align-items: center;
+}
+
+.api-page .eyebrow {
+  margin: 0 0 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.api-page .api-hero h1 {
+  margin: 0 0 0.75rem;
+  font-size: clamp(1.8rem, 1.3rem + 2vw, 2.6rem);
+  line-height: 1.15;
+  color: var(--fg-strong);
+}
+
+.api-page .lead {
+  margin: 0 0 1.25rem;
+  font-size: 1.05rem;
+  line-height: 1.6;
+  color: var(--muted);
+  max-width: 66ch;
+}
+
+.api-page .hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.7rem 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.api-page .hero-inline-link {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.api-page .hero-inline-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.api-page .hero-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1.25rem;
+}
+
+.api-page .stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.api-page .stat-pill strong {
+  color: var(--fg-strong);
+}
+
+.api-page .jump-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.45rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.api-page .jump-nav a {
+  padding: 0.34rem 0.74rem;
+  border-radius: var(--radius-small);
+  font-size: 0.87rem;
+  font-weight: 560;
+  color: var(--muted);
+  text-decoration: none;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.api-page .jump-nav a:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.api-page .api-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  scroll-margin-top: 5.5rem;
+}
+
+.api-page .section-head h2 {
+  margin: 0 0 0.35rem;
+  font-size: clamp(1.35rem, 1.1rem + 1vw, 1.75rem);
+  color: var(--fg-strong);
+}
+
+.api-page .section-lead {
+  margin: 0;
+  color: var(--muted);
+  max-width: 72ch;
+  line-height: 1.55;
+}
+
+.api-page .freedom-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(19.5rem, 100%), 1fr));
+  gap: 1.2rem;
+}
+
+.api-page .freedom-grid > .card,
+.api-page .info-pair > .card {
+  margin-top: 0;
+}
+
+.api-page .info-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: 1.2rem;
+}
+
+.api-page .card {
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 1.5rem 1.65rem;
+}
+
+.api-page .card h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+  color: var(--fg-strong);
+}
+
+.api-page .card p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.api-page .table-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.api-page .table-scroll {
+  overflow-x: auto;
+}
+
+.api-page .data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.api-page .data th,
+.api-page .data td {
+  padding: 0.75rem 1rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.api-page .data th {
+  background: var(--surface-2);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.api-page .code-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.9rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.7rem;
+}
+
+.api-page #api-explorer .code-tabs .btn {
+  margin-left: auto;
+}
+
+.api-page .tab-btn {
+  padding: 0.4rem 0.85rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.api-page .tab-btn[aria-selected='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.api-page .code-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.55rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.api-page pre {
+  margin: 0;
+  padding: 0.95rem 1rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  font-family: var(--font-numeric);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--fg);
+}
+
+.api-page .event-list {
+  margin: 0.25rem 0 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.api-page .card-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+/* --- Interaktiv OpenAPI-utforsker --- */
+.api-page .explorer-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.api-page .explorer-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) minmax(160px, 1fr) minmax(160px, 1fr);
+  gap: 0.65rem;
+}
+
+@media (max-width: 48rem) {
+  .api-page .explorer-toolbar {
+    grid-template-columns: 1fr;
+  }
+}
+
+.api-page .explorer-toolbar input,
+.api-page .explorer-toolbar select,
+.api-page .err-toolbar input {
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.api-page .method-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.api-page .pill-btn {
+  padding: 0.3rem 0.7rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.api-page .pill-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.api-page .exp-count {
+  margin-left: auto;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.api-page .tag-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  max-height: 6.2rem;
+  overflow-y: auto;
+  padding-bottom: 0.2rem;
+}
+
+.api-page .explorer-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.95fr) minmax(320px, 1.45fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 58rem) {
+  .api-page .explorer-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.api-page .op-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 44rem;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+  min-width: 0;
+}
+
+.api-page .op-detail {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+  padding: 1.1rem;
+  min-height: 18rem;
+  min-width: 0;
+}
+
+.api-page .err-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.8rem;
+}
+
+.api-page .err-toolbar .search-field {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.api-page .err-scroll {
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+.api-page .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+/* Skript-bygde noder i utforskeren og feilkodekatalogen (docs/frontend-conventions.md) */
+.api-page #api-explorer .tag-chip {
+  padding: 0.22rem 0.6rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.api-page #api-explorer .tag-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.api-page #api-explorer .op-row {
+  display: grid;
+  grid-template-columns: 4.1rem minmax(0, 1fr);
+  gap: 0.55rem;
+  align-items: start;
+  width: 100%;
+  text-align: left;
+  padding: 0.6rem 0.7rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+}
+
+.api-page #api-explorer .op-row:hover {
+  border-color: var(--accent-line);
+  background: var(--surface-2);
+}
+
+.api-page #api-explorer .op-row.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.api-page #api-explorer .m-badge {
+  display: inline-flex;
+  justify-content: center;
+  padding: 0.18rem 0.4rem;
+  border-radius: 6px;
+  font-family: var(--font-numeric);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.api-page #api-explorer .m-GET {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.api-page #api-explorer .m-POST {
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+.api-page #api-explorer .m-PUT,
+.api-page #api-explorer .m-PATCH {
+  background: var(--surface-3);
+  color: var(--fg-strong);
+}
+
+.api-page #api-explorer .m-DELETE {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.api-page #api-explorer .op-path {
+  font-family: var(--font-numeric);
+  font-size: 0.8rem;
+  word-break: break-word;
+  color: var(--fg-strong);
+}
+
+.api-page #api-explorer .op-sum {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.api-page #api-explorer .det-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.55rem;
+}
+
+.api-page #api-explorer .det-path {
+  font-family: var(--font-numeric);
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  word-break: break-all;
+}
+
+.api-page #api-explorer .det-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.8rem;
+}
+
+.api-page #api-explorer .scope-badge {
+  display: inline-block;
+  padding: 0.18rem 0.55rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.api-page #api-explorer .scope-ok {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.api-page #api-explorer .scope-warn {
+  background: var(--gold-soft);
+  border-color: var(--border);
+  color: var(--gold);
+}
+
+.api-page #api-explorer .det-desc {
+  margin: 0 0 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--fg);
+}
+
+.api-page #api-explorer .det-desc p {
+  margin: 0;
+}
+
+.api-page #api-explorer .det-block {
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+
+.api-page #api-explorer .det-block h4 {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+  color: var(--fg-strong);
+}
+
+.api-page #api-explorer .param-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.api-page #api-explorer .param-table th,
+.api-page #api-explorer .param-table td {
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.api-page #api-explorer .param-table th {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.api-page #api-explorer .try-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.85rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.api-page #api-explorer .try-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.5rem;
+}
+
+.api-page #api-explorer .try-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.api-page #api-explorer .try-field input,
+.api-page #api-explorer .try-box textarea {
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-numeric);
+  font-size: 0.82rem;
+}
+
+.api-page #api-explorer .try-box textarea {
+  min-height: 7rem;
+  resize: vertical;
+}
+
+.api-page #api-explorer .try-headers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  font-family: var(--font-numeric);
+  font-size: 0.76rem;
+}
+
+.api-page #error-catalog .status-chip {
+  display: inline-block;
+  padding: 0.14rem 0.45rem;
+  border-radius: 6px;
+  font-family: var(--font-numeric);
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  color: var(--fg-strong);
+}

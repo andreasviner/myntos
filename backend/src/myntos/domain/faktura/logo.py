@@ -67,6 +67,21 @@ class LogoLayout(StrEnum):
     NONE = "none"
 
 
+class EmailLogoLayout(StrEnum):
+    """How a company's uploaded logo is arranged in outgoing document email headers.
+
+    Includes the four PDF header placements plus ``top_right``, which keeps the
+    exact text-only header of ``none`` while placing the logo in the top-right
+    corner of the email header (where PDFs reserve space for the document title).
+    """
+
+    SIDE_BY_SIDE = "side_by_side"
+    STACKED = "stacked"
+    COMPACT_NAME = "compact_name"
+    TOP_RIGHT = "top_right"
+    NONE = "none"
+
+
 @dataclass(frozen=True)
 class LogoImage:
     """Normalised baseline RGB JPEG bytes with pixel dimensions and layout for PDF embedding."""
@@ -75,6 +90,16 @@ class LogoImage:
     width_px: int
     height_px: int
     layout: LogoLayout = LogoLayout.SIDE_BY_SIDE
+
+
+@dataclass(frozen=True)
+class EmailLogoImage:
+    """Normalised baseline RGB JPEG bytes with pixel dimensions and layout for email embedding."""
+
+    jpeg_bytes: bytes
+    width_px: int
+    height_px: int
+    layout: EmailLogoLayout = EmailLogoLayout.SIDE_BY_SIDE
 
 
 @dataclass(frozen=True)
@@ -114,6 +139,23 @@ def logo_layout_of(company: Company) -> LogoLayout:
     return LogoLayout.SIDE_BY_SIDE
 
 
+def email_logo_layout_of(company: Company) -> EmailLogoLayout:
+    """Return ``company``'s configured email logo layout, falling back to PDF ``logo_layout``."""
+    raw = getattr(company, "email_logo_layout", None)
+    if isinstance(raw, EmailLogoLayout):
+        return raw
+    if isinstance(raw, LogoLayout):
+        return EmailLogoLayout(raw.value)
+    if isinstance(raw, str) and raw.strip():
+        if raw == "switcher_only":
+            return EmailLogoLayout.NONE
+        try:
+            return EmailLogoLayout(raw.strip().lower())
+        except ValueError:
+            return EmailLogoLayout(logo_layout_of(company).value)
+    return EmailLogoLayout(logo_layout_of(company).value)
+
+
 async def update_logo_layout(
     db: AsyncSession,
     *,
@@ -122,6 +164,18 @@ async def update_logo_layout(
 ) -> LogoLayout:
     """Persist ``company``'s preferred PDF header arrangement for its logo."""
     company.logo_layout = layout.value
+    await db.flush()
+    return layout
+
+
+async def update_email_logo_layout(
+    db: AsyncSession,
+    *,
+    company: Company,
+    layout: EmailLogoLayout,
+) -> EmailLogoLayout:
+    """Persist ``company``'s preferred outbound email header arrangement for its logo."""
+    company.email_logo_layout = layout.value
     await db.flush()
     return layout
 
@@ -194,6 +248,8 @@ def _child_semaphore() -> asyncio.Semaphore:
 
 async def _normalize_in_child(content: bytes) -> bytes:
     """Decode and normalise uploaded logo bytes in a bounded child interpreter (SEC-28)."""
+    from myntos.core.media_subprocess import safe_media_subprocess_env
+
     async with _child_semaphore():
         process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -203,6 +259,7 @@ async def _normalize_in_child(content: bytes) -> bytes:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=safe_media_subprocess_env(),
         )
         try:
             stdout, stderr = await asyncio.wait_for(
@@ -264,17 +321,12 @@ async def upload_logo(
     )
 
 
-async def load_logo(
+async def _load_logo_bytes_and_size(
     storage: DocumentStorage,
     *,
     company: Company,
-    layout_override: LogoLayout | None = None,
-) -> LogoImage | None:
-    """Load the company's logo for PDF rendering, or ``None`` if unset, hidden, or unavailable."""
+) -> tuple[bytes, int, int] | None:
     if not company.logo_storage_key:
-        return None
-    layout = layout_override if layout_override is not None else logo_layout_of(company)
-    if layout is LogoLayout.NONE:
         return None
     try:
         raw = await storage.load(company.logo_storage_key)
@@ -286,7 +338,41 @@ async def load_logo(
     except InvalidLogoError:
         logger.exception("Stored logo blob for company %s is unreadable", company.id)
         return None
+    return raw, width_px, height_px
+
+
+async def load_logo(
+    storage: DocumentStorage,
+    *,
+    company: Company,
+    layout_override: LogoLayout | None = None,
+) -> LogoImage | None:
+    """Load the company's logo for PDF rendering, or ``None`` if unset, hidden, or unavailable."""
+    layout = layout_override if layout_override is not None else logo_layout_of(company)
+    if layout is LogoLayout.NONE:
+        return None
+    loaded = await _load_logo_bytes_and_size(storage, company=company)
+    if loaded is None:
+        return None
+    raw, width_px, height_px = loaded
     return LogoImage(jpeg_bytes=raw, width_px=width_px, height_px=height_px, layout=layout)
+
+
+async def load_email_logo(
+    storage: DocumentStorage,
+    *,
+    company: Company,
+    layout_override: EmailLogoLayout | None = None,
+) -> EmailLogoImage | None:
+    """Load the company's logo for outbound email rendering, or ``None`` if unset or hidden."""
+    layout = layout_override if layout_override is not None else email_logo_layout_of(company)
+    if layout is EmailLogoLayout.NONE:
+        return None
+    loaded = await _load_logo_bytes_and_size(storage, company=company)
+    if loaded is None:
+        return None
+    raw, width_px, height_px = loaded
+    return EmailLogoImage(jpeg_bytes=raw, width_px=width_px, height_px=height_px, layout=layout)
 
 
 async def get_logo_bytes(storage: DocumentStorage, *, company: Company) -> tuple[bytes, str]:

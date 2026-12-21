@@ -161,6 +161,11 @@ def _write_readme_and_manifest(
         f"Eksportert fra: Myntos {__version__}",
         f"Eksportert: {local_stamp} (norsk tid)",
         f"Regnskapsår: {years_label}",
+        *(
+            ["MERKNAD: TESTFORETAK - kun for testing, ikke gyldig regnskapsmateriale."]
+            if getattr(company, "is_test", False)
+            else []
+        ),
         "",
         "INNHOLD I ARKIVET",
         "-----------------",
@@ -186,7 +191,7 @@ def _write_readme_and_manifest(
         "- data/: Strukturerte JSON-filer for tapsfri import til Myntos eller Kronel.",
         "- manifest.json: Maskinlesbar innholdsfortegnelse med SHA-256-kontrollsummer.",
         "",
-        "Arkivet kan importeres direkte i Myntos (Importer Myntos-dump) "
+        "Arkivet kan importeres direkte i Myntos (Hent regnskapet fra et annet program) "
         "og Kronel (Flytt fra Myntos).",
         "Inneholder personopplysninger og regnskapsdokumentasjon "
         "(bokføringsloven § 13). Oppbevar filen trygt.",

@@ -28,7 +28,7 @@ a supplier cannot be deleted, so check the list first.
 
 1. Open the page `https://myntos.no/parter/`. It is reached with «Kunder og
    leverandører» at the top right of the «Faktura» page, or with «Se
-   motpartene dine» under the counterparty field on the «Betaling» page.
+   motpartene dine» under the counterparty field on the «Bokfør» page.
 2. Look in the list on the right that the supplier is not there already.
 3. In «Legg til», choose «Leverandør».
 4. Fill in «Navn», and «Organisasjonsnummer (valgfritt)» for a Norwegian

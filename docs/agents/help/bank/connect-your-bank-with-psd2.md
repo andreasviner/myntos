@@ -115,20 +115,24 @@ aggregator fee, while manual `camt.053` and `CSV` import, OCR/`camt.054`, and
    «Registrer i selskapet» to create the `CompanyBankAccount`, link it, and run
    its first sync in one click (requires «Administrator» or «Eier»).
 3. To pull fresh transactions manually at any time, press «Synkroniser alle
-   kontoer» (under «Bankintegrasjon» or «Bankavstemming»), or press
-   «Synkroniser bank» directly on «Oversikt» (`/`) or on the «Fakturaer» tab of
-   «Faktura» (`/faktura/`). You can also use «Oppdater saldo» and «Synkroniser
-   til bankavstemming» on an individual account, with optional date bounds in
-   «Synkroniser fra dato (valgfritt)» and «Synkroniser til dato (valgfritt)».
+   kontoer» (under «Bankintegrasjon» or «Bankavstemming»), press «Synkroniser»
+   in the «Bank i sanntid» card on «Oversikt» (`/`), or press «Synkroniser
+   bank» on the «Fakturaer» tab of «Faktura» (`/faktura/`). You can also use
+   «Oppdater saldo» and «Synkroniser til bankavstemming» on an individual
+   account, with optional date bounds in «Synkroniser fra dato (valgfritt)» and
+   «Synkroniser til dato (valgfritt)».
 
 ### 4. View live balances across Myntos
 
 - **Faktura (`/faktura/`):** on the «Fakturaer» tab, press «Synkroniser bank»
   beside «Utstedte fakturaer og utkast» to fetch new bank movements and
   immediately mark matching KID and exact-amount invoices as «Betalt».
-- **Oversikt (`/`):** the «Bank i sanntid» card shows live booked and
-  available balances, consent expiry alerts, pending payment approvals, and a
-  «Synkroniser bank» button.
+- **Oversikt (`/`):** «Bank i sanntid» sits beside «Trenger handling» and
+  shows live account balances (with «Disponibelt» shown separately whenever it
+  differs from the booked balance), comparison against booked bank accounts,
+  estimated cash after owed VAT, and a «Synkroniser» button. Pending BankID
+  approvals, expiring consents, completed payments ready to book, and
+  unmatched bank lines are surfaced in the adjacent «Trenger handling» queue.
 - **Likviditetsprognose (`/likviditet/`):** «Sanntidssaldo i banken (PSD2)»
   shows booked vs. available balance, ledger difference, and pending PSD2
   payments. Tick «Start fra sanntidssaldo i banken (PSD2)» to base the cash

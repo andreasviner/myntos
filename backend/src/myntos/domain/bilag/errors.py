@@ -24,6 +24,10 @@ class AttachmentNotFoundError(AttachmentError):
     """No such document in this company."""
 
 
+class AttachmentAlreadyRemovedError(AttachmentError):
+    """The document has already been marked removed from its voucher."""
+
+
 class NoThumbnailError(AttachmentNotFoundError):
     """The document exists and has no thumbnail: a PDF, or an image no decoder opens.
 

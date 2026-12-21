@@ -56,9 +56,13 @@ def validate_redirect_uri(uri: str) -> str:
     cleaned = uri.strip()
     if not cleaned or len(cleaned) > 512:
         raise InvalidOAuthRequestError("redirect_uri må være mellom 1 og 512 tegn")
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned) or "\\" in cleaned:
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in cleaned) or "\\" in cleaned:
         raise InvalidOAuthRequestError("redirect_uri inneholder ugyldige tegn")
     parsed = urlparse(cleaned)
+    try:
+        _ = parsed.port
+    except ValueError as err:
+        raise InvalidOAuthRequestError("redirect_uri har ugyldig portnummer") from err
     if parsed.fragment:
         raise InvalidOAuthRequestError("redirect_uri kan ikke inneholde fragment (#)")
     if parsed.username is not None or parsed.password is not None:
@@ -192,7 +196,7 @@ async def register_dynamic_oauth_client(
         cleaned_method = token_endpoint_auth_method.strip().lower()
         if cleaned_method and cleaned_method != "none":
             raise InvalidOAuthRequestError(
-                "Myntos støtter bare offentlige OAuth 2.1 + PKCE-klienter "
+                "bare offentlige OAuth 2.1 + PKCE-klienter støttes "
                 "(token_endpoint_auth_method=none)"
             )
 
@@ -333,9 +337,14 @@ async def verify_oauth_refresh_client(
     if token_row is None:
         return
     key = await db.get(AgentKey, token_row.key_id)
-    if key is None or key.oauth_client_id is None:
+    if key is None:
         return
-    if client_id is not None and client_id.strip() and client_id.strip() != key.oauth_client_id:
+    clean_client_id = client_id.strip() if client_id is not None else ""
+    if key.oauth_client_id is None:
+        if clean_client_id:
+            raise InvalidOAuthRequestError("client_id stemmer ikke med utstedt refresh_token")
+        return
+    if clean_client_id and clean_client_id != key.oauth_client_id:
         raise InvalidOAuthRequestError("client_id stemmer ikke med utstedt refresh_token")
     client = await db.scalar(
         select(OAuthClient).where(

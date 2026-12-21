@@ -1,0 +1,174 @@
+/* Shared inline quick-supplier creation panel (Mottatt + Leverandørfaktura). */
+.quick-supplier {
+  margin: 0.4rem 0 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.quick-supplier-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 680;
+  color: var(--fg-strong, var(--fg));
+}
+
+.quick-supplier-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  gap: 0.45rem 0.75rem;
+}
+
+.quick-supplier-orgnr-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.45rem;
+}
+
+.quick-supplier-orgnr-row input[type='text'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.quick-supplier-orgnr-row .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.quick-supplier-results {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0.2rem 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  max-height: 11rem;
+  overflow-y: auto;
+}
+
+.quick-supplier-result-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.06rem;
+  padding: 0.44rem 0.65rem;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quick-supplier-result-btn:hover,
+.quick-supplier-result-btn:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+.quick-supplier-result-name {
+  font-size: 0.84rem;
+  font-weight: 620;
+  color: var(--fg-strong, var(--fg));
+}
+
+.quick-supplier-result-meta {
+  font-size: 0.77rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.quick-supplier-address {
+  margin: 0.38rem 0 0;
+  font-size: 0.79rem;
+  color: var(--accent);
+}
+
+.quick-supplier-address[data-tone='warn'] {
+  color: var(--gold-ink, var(--danger));
+  font-weight: 600;
+}
+
+/* Auto-collapsed disclosure for the ~10 % foreign / manual-address case. */
+.quick-supplier-more {
+  margin-top: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
+}
+
+.quick-supplier-more > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--muted);
+  user-select: none;
+}
+
+.quick-supplier-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.quick-supplier-more > summary::before {
+  content: '▸';
+  font-size: 0.72rem;
+  transition: transform 140ms ease;
+}
+
+.quick-supplier-more[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.quick-supplier-more > summary:hover {
+  color: var(--fg-strong, var(--fg));
+}
+
+.quick-supplier-more > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.quick-supplier-more-badge {
+  margin-left: auto;
+  font-size: 0.73rem;
+  font-weight: 640;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.quick-supplier-more-body {
+  margin-top: 0.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4rem;
+}
+
+.quick-supplier-postal-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr);
+  gap: 0.5rem;
+}
+
+.quick-supplier-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.6rem;
+}
+
+@media (max-width: 640px) {
+  .quick-supplier-orgnr-row {
+    flex-direction: column;
+  }
+
+  .quick-supplier-postal-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -27,9 +27,10 @@ at any time, by anyone with access to the books. It cannot be deleted.
 
 1. Open «Oversikt» in the top menu, then the link «Bankavstemming»
    (`https://myntos.no/bank/`).
-2. Scroll to «Importerte kontoutskrifter». Each row is one statement:
-   «Konto», «Periode», the opening and closing balance («Inngående»,
-   «Utgående»), and «Nye linjer».
+2. Open the collapsible «Importerte kontoutskrifter» section at the bottom.
+   Each row is one statement: «Konto», «Periode», the opening and closing
+   balance («Inngående», «Utgående»), and «Nye linjer». Press «Vis flere» if
+   more than 10 statements are stored.
 3. In the column «Fil», click the file name. The file downloads as it was
    uploaded.
 

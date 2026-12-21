@@ -15,6 +15,7 @@ from myntos.domain.faktura.models import (
 from myntos.domain.faktura.totals import effective_exchange_rate
 from myntos.domain.ledger.country import country_name
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.test_company import is_test_document_number
 
 from .canvas import _Page, masthead, right_column_left
 from .metrics import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _Rgb, text_width, wrap
@@ -103,15 +104,17 @@ def _header(
     page_count: int,
     logo: LogoImage | None = None,
     spec: _StyleSpec | None = None,
+    is_test: bool = False,
 ) -> float:
     """The seller block, optional logo, title block and buyer block. Returns the next y."""
     active = spec or _style_of(document)
     serif = active.serif
     labels = _labels(document)
-    top = PAGE_HEIGHT - MARGIN
+    is_test_doc = is_test or is_test_document_number(document.document_number)
+    top = PAGE_HEIGHT - MARGIN - (10.0 if is_test_doc else 0.0)
     right = PAGE_WIDTH - MARGIN
 
-    if active.top_bar_height > 0 and active.top_bar_rgb is not None:
+    if not is_test_doc and active.top_bar_height > 0 and active.top_bar_rgb is not None:
         page.rect(
             0,
             PAGE_HEIGHT - active.top_bar_height,
@@ -120,7 +123,14 @@ def _header(
             fill_rgb=active.top_bar_rgb,
         )
 
-    raw_title = labels["credit_note"] if document.is_credit_note else labels["invoice"]
+    if is_test_doc:
+        en = (getattr(document, "language", DEFAULT_LANGUAGE) or DEFAULT_LANGUAGE) == "en"
+        if document.is_credit_note:
+            raw_title = "TEST CREDIT NOTE" if en else "TESTKREDITNOTA"
+        else:
+            raw_title = "TEST INVOICE" if en else "TESTFAKTURA"
+    else:
+        raw_title = labels["credit_note"] if document.is_credit_note else labels["invoice"]
     title = _display_title(raw_title, active)
     page.right(
         right,
@@ -135,8 +145,17 @@ def _header(
     # The title block, right-aligned against the seller block. Built before the
     # seller block is drawn, because the name beside a logo must stop short of it.
     number_label = labels["credit_number"] if document.is_credit_note else labels["number"]
-    meta: list[tuple[str, str]] = [(number_label, document.document_number or labels["draft"])]
-    bold_meta_labels: set[str] = {number_label}
+    if is_test_doc:
+        en = (getattr(document, "language", DEFAULT_LANGUAGE) or DEFAULT_LANGUAGE) == "en"
+        # Fiken-style test company: never print a statutory invoice number on
+        # a practice PDF so it cannot be mistaken for a valid § 5-1 invoice.
+        status_label = "Status"
+        status_value = "Test (no invoice no.)" if en else "Test (ikke fakturanr.)"
+        meta: list[tuple[str, str]] = [(status_label, status_value)]
+        bold_meta_labels: set[str] = {status_label}
+    else:
+        meta = [(number_label, document.document_number or labels["draft"])]
+        bold_meta_labels = {number_label}
 
     if document.issue_date is not None:
         meta.append((labels["issue_date"], document.issue_date.isoformat()))
@@ -149,7 +168,7 @@ def _header(
     if document.due_date is not None and not document.is_credit_note:
         meta.append((labels["due_date"], document.due_date.isoformat()))
 
-    kid_value = _effective_kid(document, labels)
+    kid_value = None if is_test_doc else _effective_kid(document, labels)
     if kid_value is not None:
         meta.append((labels["kid"], kid_value))
         bold_meta_labels.add(labels["kid"])

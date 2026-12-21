@@ -1,12 +1,17 @@
 ---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/compact-cards.css';
 import ClaimedDialog from '../components/ClaimedDialog.astro';
 import FakturaBuyerSection from '../components/FakturaBuyerSection.astro';
+import FakturaLegalFooter from '../components/FakturaLegalFooter.astro';
+import FakturaRecurringSection from '../components/FakturaRecurringSection.astro';
+import FakturaReviewCard from '../components/FakturaReviewCard.astro';
+import FakturaSettingsSection from '../components/FakturaSettingsSection.astro';
 import KiInput from '../components/KiInput.astro';
 import Loader from '../components/Loader.astro';
 import LogoLayoutPicker from '../components/LogoLayoutPicker.astro';
 import Mascot from '../components/Mascot.astro';
 import PdfStylePicker from '../components/PdfStylePicker.astro';
-import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
 <BaseLayout
@@ -27,20 +32,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
   </header>
 
-  <p class="lead">
-    Skriv og send fakturaer som e-faktura (EHF) eller PDF, kontrollert mot bokføringsforskriften § 5-1.
-  </p>
-  <details class="page-guide">
-    <summary>Om nummerering og retting av fakturaer</summary>
-    <div class="page-guide-body">
-      <p>
-        Fakturaen får først et nummer når den utstedes. Et utkast kan endres og slettes fritt, mens
-        en utstedt faktura bare kan rettes med kreditnota, slik bokføringsforskriften § 5-2-7
-        krever.
-      </p>
-    </div>
-  </details>
-
   <p class="status" id="page-status" hidden></p>
 
   {/* Egen markering og ikke en status-melding, fordi den må inneholde en lenke
@@ -50,7 +41,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <p class="status" id="konto-missing" data-tone="error" hidden>
     Selskapet har ikke noe kontonummer, så ingen faktura kan utstedes. Den ville sagt hva kunden
     skylder, men ikke hvor det skal betales.
-    <a href="/organisasjon/#selskap">Legg det inn under Organisasjon</a>.
+    <a href="/organisasjon/#selskap">Legg det inn under Innstillinger for selskapet</a>.
   </p>
 
   {/* Informasjon og ikke en feil: det er ikke noe galt med å ikke være
@@ -58,18 +49,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <p class="notice" id="vat-note" hidden>
     Selskapet er ikke registrert i Merverdiavgiftsregisteret, så linjene settes til «Ikke
     mva-registrert» og fakturaen viser ingen merverdiavgift.
-    <a href="/organisasjon/#selskap">Endre det under Organisasjon</a> når registreringen er på
-    plass.
+    <a href="/organisasjon/#selskap">Endre det under Innstillinger for selskapet</a> når
+    registreringen er på plass.
   </p>
 
   <div class="loading-box" id="loading">
-    <Loader variant="screen" label="Henter fakturaer …" />
+    <Loader variant="inline" label="Klargjør siden …" />
   </div>
 
-  {/* Ett steg under det andre, hvert i hele bredden. Skjemaet sto i en smal
-      kolonne ved siden av listen, så hver linje ble fire rader med felt, og en
-      faktura med seks linjer var lengre enn skjermen. En linje i et
-      salgsdokument er én rad, og slik står den her også. */}
   <div id="content" hidden>
     <div class="faktura-tabs" role="tablist" aria-label="Fakturaseksjoner">
       <button
@@ -127,48 +114,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       role="tabpanel"
       aria-labelledby="tab-ny"
     >
-    {/* Fra 1. januar 2027 er e-faktura (EHF over Peppol) lovpålagt ved salg til
-        andre bokføringspliktige, og e-faktura er standard i Myntos. Når
-        installasjonen har tilgangspunkt og selskapet ikke har aktivert sending
-        ennå, møter brukeren dette oppsettet før første faktura, med sending og
-        mottak slått på som standard (brukeren kan velge bort mottak). Privatkunder
-        (B2C) er unntatt fra kravet og kan faktureres uten EHF via lenken under. */}
-    <div class="card efaktura-setup" id="efaktura-setup-card" hidden>
-      <h2 class="card-title">Sett opp e-faktura (EHF) før første faktura</h2>
-      <p class="card-hint">
-        Fra <span id="efaktura-setup-date"></span> skal fakturaer til andre bedrifter sendes som
-        e-faktura (EHF), og e-faktura er standard i Myntos. Når du utsteder en faktura til en
-        bedrift som kan ta imot e-faktura, sendes den automatisk som EHF.
-      </p>
-      <p class="efaktura-setup-conflict" id="efaktura-setup-conflict" hidden></p>
-      <label class="efaktura-setup-check" id="efaktura-setup-receive-row" hidden>
-        <input type="checkbox" id="efaktura-setup-receive" checked />
-        <span>
-          Ta også imot leverandørfakturaer som e-faktura (EHF) i Myntos (kan slås av når som helst
-          under Selskap → E-faktura)
-        </span>
-      </label>
-      <p class="card-hint" id="efaktura-setup-step"></p>
-      <p class="status" id="efaktura-setup-status" hidden></p>
-      <div class="form-actions">
-        <button type="button" class="btn btn-primary" id="efaktura-setup-confirm" hidden>
-          Bekreft med ID-porten og aktiver e-faktura
-        </button>
-        <button type="button" class="btn btn-primary" id="efaktura-setup-activate" hidden>
-          Aktiver sending og mottak av e-faktura
-        </button>
-        <a class="btn btn-ghost" id="efaktura-setup-settings" href="/organisasjon/#selskap" hidden>
-          Oppdater selskapsadresse
-        </a>
-      </div>
-      <p class="card-hint efaktura-setup-escape">
-        Fakturerer du bare en privatperson?
-        <button type="button" class="btn-link" id="efaktura-setup-consumer">
-          Skriv faktura uten e-faktura
-        </button>
-      </p>
-    </div>
-
+    {/* Skjemaet er alltid åpent for utkast med en gang. Hvis selskapet skal
+        utstede en bedriftsfaktura (B2B) uten aktivert e-faktura (EHF), vises
+        aktiveringen først i «Se over fakturaen» (#review-efaktura), mens
+        privatfakturaer utstedes direkte som PDF uten e-faktura. */}
     <div class="card form-card" id="form-card" hidden>
       <div class="form-card-head">
         <h2 class="card-title" id="form-title">Ny faktura</h2>
@@ -221,7 +170,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <label class="sr-only" for="fill-text">
               Lim inn fakturaopplysningene fra kunden, eller beskriv salget
             </label>
-            <KiInput id="faktura-fyll">
+            <KiInput id="faktura-fyll" attachMode="context">
               <textarea
                 id="fill-text"
                 rows="3"
@@ -274,7 +223,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         {/* novalidate: hver mangel skal navngis av kontrollen i «se over», med
             paragrafen den kommer fra. Nettleserens egen boble ville stoppet
             lagringen før den kontrollen i det hele tatt kjørte. */}
-        <form id="faktura-form" novalidate>
+        <form id="faktura-form" autocomplete="off" novalidate>
         {/* 1. Kjøper og referanse / kontaktperson (egen komponent). */}
         <FakturaBuyerSection />
 
@@ -377,7 +326,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <div class="advanced-grid">
                 <label class="field">
                   <span>Leveringssted</span>
-                  <input type="text" name="delivery_place" maxlength="255" placeholder="Oslo" />
+                  <input
+                    type="text"
+                    name="delivery_place"
+                    maxlength="255"
+                    autocomplete="section-faktura-buyer nope"
+                    placeholder="Oslo"
+                  />
                 </label>
                 <label class="field">
                   <span>Bestillingsnummer (PO)</span>
@@ -385,7 +340,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                     type="text"
                     name="order_reference"
                     maxlength="128"
-                    autocomplete="off"
+                    autocomplete="section-faktura-buyer nope"
                     placeholder="Kundens innkjøpsordre"
                   />
                 </label>
@@ -484,7 +439,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                         class="kid-help-link"
                         href="/kid-og-ocr/"
                         target="_blank"
-                        rel="noopener"
+                        rel="noopener noreferrer"
                       >
                         Slik setter du opp OCR/KID i banken
                       </a>
@@ -704,9 +659,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               </div>
             </div>
 
-            {/* Én knapp. Utkastet lagres som en del av å se over. */}
+            {/* En knapp. Utkastet lagres som en del av å se over. type="button"
+                hindrer at Chrome tolker kundens adressefelt som en personlig
+                adressesubmisjon og viser «Lagre adresse?»-boblen. */}
             <div class="form-actions">
-              <button class="btn btn-primary" type="submit" id="review">Se over fakturaen</button>
+              <button class="btn btn-primary" type="button" id="review">Se over fakturaen</button>
             </div>
           </div>
         </div>
@@ -714,168 +671,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </div>
 
-    {/* Steget mellom skjemaet og et nummer i en ubrutt serie. Holder seg inne i
-        siden under toppmenyen, men skjuler detaljpanelet til venstre som standard
-        slik at utkast-PDF-en fyller hele bredden med minst mulig støy rundt. */}
-    <div
-      class="card review-card"
-      id="review-card"
-      role="region"
-      aria-label="Se over fakturaen"
-      hidden
-    >
-      <header class="review-topbar">
-        <div class="review-topbar-left">
-          <button class="btn btn-ghost btn-small review-icon-btn" type="button" id="back-to-form">
-            <svg
-              viewBox="0 0 24 24"
-              width="15"
-              height="15"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <line x1="19" y1="12" x2="5" y2="12"></line>
-              <polyline points="12 19 5 12 12 5"></polyline>
-            </svg>
-            <span>Tilbake og endre</span>
-          </button>
-        </div>
-
-        <div class="review-topbar-right">
-          <button
-            class="btn btn-ghost btn-small review-icon-btn"
-            type="button"
-            id="review-details-toggle"
-            aria-expanded="false"
-            aria-controls="review-details-panel"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width="15"
-              height="15"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <rect x="3" y="4" width="18" height="16" rx="2"></rect>
-              <line x1="9" y1="4" x2="9" y2="20"></line>
-            </svg>
-            <span id="review-details-toggle-label">Vis detaljer</span>
-            <span class="review-details-badge" id="review-details-badge" hidden></span>
-          </button>
-          <a
-            class="btn btn-ghost btn-small review-icon-btn"
-            id="review-pdf"
-            href="#"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width="15"
-              height="15"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.9"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
-            </svg>
-            <span>Last ned PDF-utkast</span>
-          </a>
-          {/* Hovedknappen sender også når kunden kan ta imot EHF, og heter da
-              «Utsted og send som EHF» (lib/peppol.ts). Den andre er for den
-              som vil utstede nå og sende senere, og står bare når det er noe
-              å la være å sende. */}
-          <button class="btn btn-ghost btn-small" type="button" id="issue-only" hidden>
-            Utsted uten å sende
-          </button>
-          <button class="btn btn-primary btn-small" type="button" id="issue">
-            Utsted fakturaen
-          </button>
-        </div>
-      </header>
-
-      <p class="status review-status-banner" id="review-status" hidden></p>
-
-      <div class="review-stage">
-        <aside class="review-details-panel" id="review-details-panel" hidden>
-          <div class="review-details-head">
-            <h2 class="card-title">Se over fakturaen</h2>
-            <button
-              type="button"
-              class="btn btn-ghost btn-small review-details-close"
-              id="review-details-close"
-              aria-label="Skjul detaljer"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="16"
-                height="16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
-              </svg>
-            </button>
-          </div>
-          <p class="card-hint" id="review-lead"></p>
-
-          <div id="review-findings" hidden>
-            <h3 class="findings-title" id="findings-title"></h3>
-            <ul class="violations" id="violations"></ul>
-          </div>
-
-          <div class="review-efaktura" id="review-efaktura" hidden>
-            <p class="efaktura-setup-conflict" id="review-efaktura-conflict" hidden></p>
-            <label class="efaktura-setup-check" id="review-efaktura-receive-row" hidden>
-              <input type="checkbox" id="review-efaktura-receive" checked />
-              <span>Aktiver også mottak av leverandørfakturaer som e-faktura (EHF)</span>
-            </label>
-            <p class="status" id="review-efaktura-status" hidden></p>
-            <div class="form-actions">
-              <button type="button" class="btn btn-primary" id="review-efaktura-confirm" hidden>
-                Bekreft med ID-porten og aktiver e-faktura
-              </button>
-              <button type="button" class="btn btn-primary" id="review-efaktura-activate" hidden>
-                Aktiver sending og mottak av e-faktura
-              </button>
-            </div>
-          </div>
-
-          <dl class="summary" id="review-summary"></dl>
-          <p class="card-hint" id="review-note"></p>
-        </aside>
-
-        {/* PDF-visning i hele kortets bredde: utkastet vises direkte,
-            merket som utkast, nøyaktig slik kunden vil motta dokumentet. */}
-        <div class="review-pdf-stage">
-          <div class="pdf-pane review-pdf-pane" id="review-preview" hidden>
-            <p class="pdf-text" id="review-preview-text"></p>
-            <iframe
-              class="pdf-frame review-pdf-frame"
-              id="review-preview-frame"
-              title="Utkastet som PDF"
-              hidden
-            ></iframe>
-          </div>
-        </div>
-      </div>
-    </div>
+    {/* Kompakt «Se over og send»-steg mellom skjemaet og et endelig fakturanummer. */}
+    <FakturaReviewCard />
 
     {/* Etter utstedelse: dokumentet ligger her, ikke nede i tabellen. Den
         som nettopp utstedte en faktura skal sende den, og skal ikke måtte
@@ -1039,12 +836,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <p class="list-filter-summary" id="list-filter-summary" aria-live="polite" hidden></p>
       </div>
       <p class="sr-only" id="list-sort-status" aria-live="polite"></p>
+      <div class="loading-box" id="faktura-list-loading" hidden>
+        <Loader variant="screen" label="Henter fakturaer …" />
+      </div>
       <div
         class="table-scroll faktura-list-scroll"
         id="list-table-wrap"
         role="region"
         aria-label="Utstedte fakturaer og utkast"
         tabindex="0"
+        hidden
       >
         <table class="data faktura-list-table">
           <thead>
@@ -1754,390 +1555,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
     </section>
 
-    {/* Faste fakturaer / abonnement: maler som oppretter vanlige utkast uten automatisk utsendelse. */}
-    <section
-      id="recurring-section"
-      class="workspace-stack"
-      role="tabpanel"
-      aria-labelledby="tab-faste"
-      hidden
-    >
-      <div class="card">
-        <div class="section-head">
-          <div>
-            <h2 class="card-title">Faste fakturaer og abonnement</h2>
-            <p class="card-hint">
-              Opprett maler for faste fakturaer (månedlig, kvartalsvis, halvårlig eller årlig).
-              Generering lager alltid vanlige fakturautkast som du ser over før utstedelse og
-              sending.
-            </p>
-          </div>
-          <div class="form-actions" id="recurring-top-actions" hidden>
-            <button type="button" class="btn btn-primary" id="recurring-generate-due">
-              Opprett forfalte utkast
-            </button>
-          </div>
-        </div>
-        <p class="status" id="recurring-status" hidden></p>
+    <FakturaRecurringSection />
 
-        <div class="table-scroll">
-          <table class="data" id="recurring-table">
-            <thead>
-              <tr>
-                <th>Tittel</th>
-                <th>Kunde</th>
-                <th>Intervall</th>
-                <th>Neste dato</th>
-                <th>Språk</th>
-                <th>Status</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="recurring-body"></tbody>
-          </table>
-        </div>
-        <div class="empty-box empty-box-compact" id="recurring-empty" hidden>
-          <Mascot pose="faktura" width={100} />
-          <p>Ingen faste fakturaer ennå. Opprett din første mal nedenfor.</p>
-        </div>
-      </div>
+    <FakturaSettingsSection />
 
-      <div class="card" id="recurring-form-card" hidden>
-        <h2 class="card-title" id="recurring-form-title">Ny fast faktura</h2>
-        <p class="status" id="recurring-form-status" hidden></p>
-        <form id="recurring-form" novalidate>
-          <div class="field-row">
-            <label class="field">
-              <span>Tittel</span>
-              <input
-                type="text"
-                name="title"
-                required
-                maxlength="255"
-                placeholder="F.eks. Månedlig driftsavtale"
-              />
-            </label>
-            <label class="field">
-              <span>Kunde</span>
-              <select name="party_id" id="recurring-party" required></select>
-            </label>
-          </div>
-
-          <div class="field-row">
-            <label class="field">
-              <span>Intervall</span>
-              <select name="interval">
-                <option value="maanedlig">Månedlig</option>
-                <option value="kvartalsvis">Kvartalsvis</option>
-                <option value="halvaarlig">Halvårlig</option>
-                <option value="aarlig">Årlig</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Neste fakturadato</span>
-              <input type="date" name="next_issue_date" required />
-            </label>
-            <label class="field">
-              <span>Sluttdato <span class="muted">(valgfritt)</span></span>
-              <input type="date" name="end_date" />
-            </label>
-          </div>
-
-          <div class="field-row">
-            <label class="field">
-              <span>Betalingsfrist (dager)</span>
-              <input type="number" name="payment_terms_days" min="0" max="365" value="14" required />
-            </label>
-            <label class="field">
-              <span>Språk på faktura-PDF</span>
-              <select name="language">
-                <option value="nb">Norsk (bokmål)</option>
-                <option value="en">Engelsk (English)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Leveringssted <span class="muted">(valgfritt)</span></span>
-              <input type="text" name="delivery_place" maxlength="255" placeholder="Selskapets poststed" />
-            </label>
-          </div>
-
-          <div class="field-row">
-            <label class="field">
-              <span>Deres referanse / kontaktperson <span class="muted">(valgfritt)</span></span>
-              <input
-                type="text"
-                name="buyer_reference"
-                maxlength="128"
-                placeholder="F.eks. Ola Nordmann, avdeling eller prosjekt"
-              />
-            </label>
-            <label class="field">
-              <span>Bestillingsnummer (PO) <span class="muted">(valgfritt)</span></span>
-              <input type="text" name="order_reference" maxlength="128" autocomplete="off" />
-            </label>
-          </div>
-          <label class="field">
-            <span>Fritekst <span class="muted">(valgfritt)</span></span>
-            <textarea
-              class="note-text"
-              name="note"
-              rows="4"
-              maxlength="20000"
-              spellcheck="true"
-              lang="nb"
-              data-doc-text
-              placeholder="Valgfri melding eller fast spesifikasjon som kopieres til hvert fakturautkast."
-            ></textarea>
-          </label>
-
-          <div class="recurring-lines-wrap">
-            <h3 class="findings-title">Linjer i malen</h3>
-            <div class="table-scroll">
-              <table class="data" id="recurring-lines-table">
-                <thead>
-                  <tr>
-                    <th>Beskrivelse</th>
-                    <th class="num">Antall</th>
-                    <th>Enhet</th>
-                    <th class="num">Pris eks. mva</th>
-                    <th>Mva</th>
-                    <th class="num">Rabatt %</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody id="recurring-lines-body"></tbody>
-              </table>
-            </div>
-            <div class="line-actions">
-              <button type="button" class="btn btn-ghost btn-small" id="recurring-add-line">
-                Legg til linje
-              </button>
-              <select
-                id="recurring-product-picker"
-                class="product-picker"
-                aria-label="Legg til linje fra produktregisteret i fast faktura"
-                hidden
-              ></select>
-            </div>
-          </div>
-
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary" id="recurring-submit">
-              Lagre fast faktura
-            </button>
-            <button type="button" class="btn btn-ghost" id="recurring-cancel" hidden>
-              Avbryt
-            </button>
-          </div>
-        </form>
-      </div>
-    </section>
-
-    {/* Fakturainnstillinger: nummerserie og firmalogo på faktura-PDF og i selskapsvelgeren. */}
-    <section
-      id="logo-section"
-      class="workspace-stack"
-      role="tabpanel"
-      aria-labelledby="tab-logo"
-      hidden
-    >
-      <div class="card" id="nummerserie">
-        <div class="list-head logo-card-head">
-          <h2 class="card-title">Fakturanummerering</h2>
-        </div>
-        <p class="card-hint logo-card-hint">
-          Velg format for faktura- og kreditnotanummer. Allerede utstedte dokumenter endres ikke,
-          og løpenummeret kan bare flyttes fremover (bokføringsforskriften § 5-1-3).
-        </p>
-        <p class="status" id="series-status" role="status" hidden></p>
-
-        <div class="series-preview" id="series-preview" hidden>
-          <div class="series-preview-item">
-            <span class="series-preview-label">Neste fakturanummer</span>
-            <strong class="series-mono" id="series-preview-number"></strong>
-          </div>
-          <div class="series-preview-item">
-            <span class="series-preview-label">Forventet KID i dag</span>
-            <span class="series-mono" id="series-preview-kid"></span>
-          </div>
-        </div>
-        <div class="series-kid-bar" id="series-kid-bar">
-          <div class="series-kid-copy">
-            <p class="card-hint series-kid-summary" id="series-kid-summary"></p>
-            <p class="card-hint series-kid-hint">
-              KID-stil, fast eller variabel lengde og OCR-avtale styres per bankkonto.
-              <a href="/kid-og-ocr/">Slik setter du opp OCR/KID i banken</a>.
-            </p>
-          </div>
-          <button type="button" class="btn btn-soft btn-small" id="series-kid-settings-open">
-            KID-innstillinger
-          </button>
-        </div>
-
-        <form id="series-form" novalidate>
-          <fieldset class="series-fieldset">
-            <legend class="series-legend">Nummerformat</legend>
-            <div class="series-format-grid">
-              <label class="series-option">
-                <input
-                  type="radio"
-                  name="number_format"
-                  value="year_sequence"
-                  id="series-fmt-year"
-                />
-                <span class="series-option-body">
-                  <span class="series-option-head">
-                    <strong>Årstall og løpenummer</strong>
-                    <code class="series-example" id="series-example-year">2026-0001</code>
-                  </span>
-                  <span class="series-option-hint">
-                    Nullstilles ved hvert årsskifte med årstall først.
-                  </span>
-                </span>
-              </label>
-              <label class="series-option">
-                <input
-                  type="radio"
-                  name="number_format"
-                  value="sequential"
-                  id="series-fmt-seq"
-                />
-                <span class="series-option-body">
-                  <span class="series-option-head">
-                    <strong>Fortløpende nummer</strong>
-                    <code class="series-example" id="series-example-seq">1, 2, 3 …</code>
-                  </span>
-                  <span class="series-option-hint">
-                    Løper videre uten å nullstilles ved årsskifte.
-                  </span>
-                </span>
-              </label>
-            </div>
-          </fieldset>
-
-          <div class="series-options-row">
-            <label class="field series-option-field">
-              <span>Antall sifre</span>
-              <select id="series-digits-select"></select>
-            </label>
-            <label class="field series-option-field" id="series-separator-field">
-              <span>Skilletegn</span>
-              <select id="series-separator-select">
-                <option value="-">Bindestrek (2026-0001)</option>
-                <option value="">Ingen skilletegn (20260001)</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="series-next-row">
-            <label class="field series-next-field">
-              <span id="series-next-label">Neste løpenummer</span>
-              <input
-                type="number"
-                id="series-next-input"
-                min="1"
-                max="999999999"
-                step="1"
-                inputmode="numeric"
-              />
-            </label>
-            <p class="card-hint series-next-hint" id="series-next-hint"></p>
-          </div>
-
-          <div class="actions" id="series-actions" hidden>
-            <button type="submit" class="btn btn-primary" id="series-submit">
-              Lagre fakturanummerering
-            </button>
-          </div>
-        </form>
-      </div>
-
-      <div class="card">
-        <div class="list-head logo-card-head">
-          <h2 class="card-title">Firmalogo på faktura-PDF og i selskapsvelgeren</h2>
-          <div class="list-head-actions" id="logo-actions" hidden>
-            <button type="button" class="btn btn-ghost btn-small" id="logo-upload-btn">
-              Last opp firmalogo
-            </button>
-            <button type="button" class="btn btn-ghost btn-small" id="logo-delete-btn" hidden>
-              Fjern logo
-            </button>
-          </div>
-        </div>
-        <p class="card-hint logo-card-hint">
-          Vises øverst til venstre på nye fakturaer, kreditnotaer, tilbud, pakksedler og purringer,
-          og i selskapsvelgeren. Du finner den samme innstillingen under
-          <a href="/organisasjon/#selskap-logo">Innstillinger for selskapet → Tilpasning</a>.
-        </p>
-        <p class="status" id="logo-status" role="status" hidden></p>
-        <input type="file" id="logo-file" accept="image/png,image/jpeg,image/webp" hidden />
-
-        <div class="logo-dropzone" id="logo-dropzone">
-          <div class="logo-preview-wrap" id="logo-preview-wrap" hidden>
-            <div class="logo-preview-box" id="logo-preview-box"></div>
-            <span class="logo-preview-divider" aria-hidden="true"></span>
-            <div class="logo-selector-preview">
-              <span class="logo-selector-label">I selskapsvelgeren</span>
-              <div class="logo-selector-chip">
-                <span
-                  class="nav-selskap-avatar"
-                  id="logo-selector-avatar"
-                  aria-hidden="true"
-                ></span>
-                <span class="logo-selector-text">
-                  <strong id="logo-selector-name"></strong>
-                  <span id="logo-selector-orgnr"></span>
-                </span>
-              </div>
-            </div>
-            <span class="logo-drop-hint" id="logo-drop-hint" hidden>
-              <span>Slipp nytt bilde for å bytte</span>
-              <span>PNG, JPEG eller WebP · maks 2 MB</span>
-            </span>
-          </div>
-
-          <button type="button" class="logo-empty-drop" id="logo-empty-drop" hidden>
-            <span class="logo-empty-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                width="16"
-                height="16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.9"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="17 8 12 3 7 8" />
-                <line x1="12" y1="3" x2="12" y2="15" />
-              </svg>
-            </span>
-            <span class="logo-empty-title">
-              Slipp firmalogo her, eller klikk for å velge bilde
-            </span>
-            <span class="logo-empty-format">PNG, JPEG eller WebP · maks 2 MB</span>
-          </button>
-        </div>
-        <p class="card-hint logo-empty-text" id="logo-empty-hint" hidden>
-          Ingen firmalogo er lastet opp ennå.
-        </p>
-
-        <LogoLayoutPicker idPrefix="faktura-logo" />
-      </div>
-
-      <div class="card" id="utseende">
-        <div class="list-head logo-card-head">
-          <h2 class="card-title">Utseende på faktura-PDF</h2>
-        </div>
-        <p class="card-hint logo-card-hint">
-          Velg standard utseende for nye fakturaer. Du kan fortsatt velge et annet utseende på
-          enkeltfakturaer under Avansert, og allerede utstedte fakturaer beholder utseendet de ble
-          utstedt med.
-        </p>
-        <PdfStylePicker idPrefix="settings-style" hideHeading />
-      </div>
-    </section>
+    <FakturaLegalFooter />
   </div>
   <ClaimedDialog />
 </BaseLayout>
@@ -2178,7 +1600,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 1.25rem;
-    margin-top: 1.5rem;
+    margin-top: 1.15rem;
   }
   .workspace-stack {
     display: grid;
@@ -2303,375 +1725,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 1rem;
     margin: 0.75rem 0 1rem;
   }
-  .recurring-lines-wrap {
-    margin: 1rem 0;
-  }
-  .logo-card-head {
-    margin-bottom: 0.35rem;
-  }
-  .logo-card-hint {
-    margin: 0 0 0.75rem;
-  }
-  #logo-section .status {
-    margin: 0 0 0.65rem;
-  }
-  .series-preview {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.75rem 1.75rem;
-    padding: 0.75rem 0.95rem;
-    margin-bottom: 0.65rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-  }
-  .series-kid-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem 1rem;
-    margin: 0 0 1rem;
-    padding: 0.7rem 0.95rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-  }
-  .series-kid-copy {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    min-width: 0;
-  }
-  .series-kid-summary {
-    margin: 0;
-    color: var(--fg-strong);
-    font-weight: 560;
-    font-variant-numeric: tabular-nums;
-  }
-  .series-kid-hint {
-    margin: 0;
-  }
-  .series-preview-item {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-  }
-  .series-preview-label {
-    font-size: 0.78rem;
-    color: var(--muted);
-  }
-  .series-mono {
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-    font-size: 0.98rem;
-  }
-  .series-fieldset {
-    border: 0;
-    margin: 0 0 1rem;
-    padding: 0;
-  }
-  .series-legend {
-    font-size: 0.88rem;
-    font-weight: 600;
-    margin-bottom: 0.5rem;
-    padding: 0;
-  }
-  .series-format-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.75rem;
-  }
-  @media (max-width: 44rem) {
-    .series-format-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-  .series-option {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.65rem;
-    min-height: 2.75rem;
-    padding: 0.75rem 0.85rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    cursor: pointer;
-    transition:
-      border-color 120ms ease,
-      background-color 120ms ease;
-  }
-  .series-option:hover {
-    border-color: var(--border-strong);
-  }
-  .series-option:has(input:checked) {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-  }
-  .series-option:has(input:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .series-option:has(input:disabled) {
-    cursor: default;
-    opacity: 0.85;
-  }
-  .series-option input[type='radio'] {
-    margin-top: 0.2rem;
-    accent-color: var(--accent);
-    flex-shrink: 0;
-  }
-  .series-option-body {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    min-width: 0;
-    flex: 1;
-  }
-  .series-option-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.35rem 0.65rem;
-  }
-  .series-example {
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-    font-size: 0.84rem;
-    color: var(--muted);
-    background: transparent;
-    padding: 0;
-  }
-  .series-option-hint {
-    font-size: 0.84rem;
-    color: var(--muted);
-  }
-  .series-options-row {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(13rem, 18rem));
-    gap: 0.75rem 1.25rem;
-    margin-bottom: 0.9rem;
-  }
-  .series-option-field {
-    margin: 0;
-  }
-  .series-option-field select {
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-  }
-  .series-next-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 0.75rem 1.25rem;
-    margin-bottom: 1rem;
-  }
-  .series-next-field {
-    max-width: 15rem;
-    margin: 0;
-  }
-  .series-next-field input {
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-  }
-  .series-next-hint {
-    margin: 0;
-    padding-bottom: 0.45rem;
-  }
-  .logo-preview-wrap {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem 1.05rem;
-    padding: 0.65rem 0.9rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    transition:
-      border-color 120ms ease,
-      background-color 120ms ease;
-  }
-  .logo-preview-wrap[hidden] {
-    display: none;
-  }
-  .logo-dropzone[data-dragover='true'] .logo-preview-wrap {
-    border-style: dashed;
-    border-color: var(--accent);
-    background: var(--accent-soft);
-  }
-  .logo-preview-box {
-    height: 3.25rem;
-    min-width: 3.75rem;
-    max-width: 9.5rem;
-    padding: 0.3rem 0.6rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    /* Faktura-PDF-en har hvitt papir, så forhåndsvisningen viser logoen mot hvitt også i mørk modus. */
-    background: #ffffff;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-  }
-  .logo-preview-box :global(img) {
-    max-width: 8.3rem;
-    max-height: 2.6rem;
-    width: auto;
-    height: auto;
-    object-fit: contain;
-    display: block;
-  }
-  .logo-preview-divider {
-    width: 1px;
-    align-self: stretch;
-    margin: 0.25rem 0;
-    background: var(--border);
-    flex: 0 0 auto;
-  }
-  .logo-selector-preview {
-    display: flex;
-    flex-direction: column;
-    gap: 0.22rem;
-    min-width: 0;
-  }
-  .logo-selector-label {
-    font-size: 0.72rem;
-    line-height: 1.1;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--faint);
-    font-weight: 700;
-  }
-  .logo-selector-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.26rem 0.6rem 0.26rem 0.35rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
-  }
-  .logo-selector-text {
-    display: flex;
-    flex-direction: column;
-    gap: 0.02rem;
-    line-height: 1.2;
-  }
-  .logo-selector-text strong {
-    font-size: 0.84rem;
-    font-weight: 600;
-    color: var(--fg-strong);
-  }
-  .logo-selector-text span {
-    font-size: 0.74rem;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .logo-drop-hint {
-    margin-left: auto;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 0.1rem;
-    text-align: right;
-    font-size: 0.76rem;
-    line-height: 1.3;
-    color: var(--faint);
-  }
-  .logo-drop-hint span:first-child {
-    color: var(--muted);
-    font-weight: 500;
-  }
-  .logo-empty-drop {
-    width: 100%;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem 0.7rem;
-    padding: 0.65rem 0.9rem;
-    border: 1px dashed var(--border-strong);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-    transition:
-      border-color 120ms ease,
-      background-color 120ms ease;
-  }
-  .logo-empty-drop:hover:not(:disabled),
-  .logo-empty-drop:focus-visible,
-  .logo-dropzone[data-dragover='true'] .logo-empty-drop {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-  }
-  .logo-empty-drop:disabled {
-    opacity: 0.6;
-    cursor: wait;
-  }
-  .logo-empty-icon {
-    width: 2rem;
-    height: 2rem;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--accent);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-  }
-  .logo-empty-title {
-    font-size: 0.87rem;
-    font-weight: 500;
-    color: var(--fg-strong);
-  }
-  .logo-empty-format {
-    margin-left: auto;
-    font-size: 0.76rem;
-    color: var(--faint);
-  }
-  .logo-empty-text {
-    margin: 0;
-  }
-  @media (max-width: 640px) {
-    .logo-preview-divider {
-      display: none;
-    }
-    .logo-drop-hint {
-      margin-left: 0;
-      align-items: flex-start;
-      text-align: left;
-      flex-basis: 100%;
-    }
-    .logo-empty-format {
-      margin-left: 0;
-    }
-  }
-  #credit-lines-table :global(input),
-  #recurring-lines-table :global(input),
-  #recurring-lines-table :global(select) {
+  #credit-lines-table :global(input) {
     width: 100%;
     min-width: 4.5rem;
   }
-  #credit-lines-table :global(input[name='description']),
-  #recurring-lines-table :global(input[name='description']) {
+  #credit-lines-table :global(input[name='description']) {
     min-width: 14rem;
-  }
-  #recurring-lines-table :global(select[name='tax_code']) {
-    min-width: 9rem;
-  }
-  #recurring-table :global(.rec-actions) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    justify-content: flex-end;
-  }
-  #recurring-table :global(.rec-inactive) {
-    opacity: 0.65;
   }
   /* --- Kompakt «Ny faktura»-skjema ------------------------------------------ */
   .form-card {
@@ -3129,11 +2188,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   /* A field the box at the top filled in, until the person changes it. Tinted
      like a proposed line, and marked «KI» after its label, because a value a
      model wrote must not pass for one the person typed (/ki promises that). */
-  .field[data-source='ki'] > :is(input, select) {
+  .field[data-source='ki'] > :is(input, select, textarea) {
     background: var(--accent-soft);
     border-color: var(--accent-line);
   }
-  .field[data-source='ki'] > span:first-child::after {
+  .field[data-source='ki'] > span:first-child::after,
+  #note-details[data-source='ki'] .disclosure-title::after {
     content: 'KI';
     margin-left: 0.4rem;
     font-size: 0.62rem;
@@ -3399,9 +2459,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: 0.92rem;
     margin-bottom: 1rem;
   }
-  .efaktura-setup .form-actions {
-    margin-top: 1rem;
-  }
   .efaktura-setup-check {
     display: flex;
     align-items: flex-start;
@@ -3425,162 +2482,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--gold-ink);
     font-size: 0.86rem;
     line-height: 1.45;
-  }
-  .efaktura-setup .form-actions .btn {
-    flex: 0 1 auto;
-  }
-  .efaktura-setup-escape {
-    margin-top: 1rem;
-    padding-top: 0.85rem;
-    border-top: 1px solid var(--border);
-  }
-  .review-efaktura {
-    margin-bottom: 1rem;
-  }
-  /* Forhåndsvisning på «Se over fakturaen» inne i kortet (ikke fullskjerm):
-     detaljfeltet til venstre ligger skjult bak «Vis detaljer» til brukeren
-     åpner det (eller noe blokkerer utstedelse), slik at PDF-en fyller hele
-     bredden av kortet med minst mulig støy rundt. */
-  .review-card {
-    padding: 0;
-    overflow: hidden;
-    min-width: 0;
-  }
-  .review-topbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem 0.75rem;
-    min-height: 3.25rem;
-    padding: 0.65rem 1rem;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }
-  .review-topbar-left,
-  .review-topbar-right {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
-  }
-  .review-icon-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-  .review-details-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 1.25rem;
-    height: 1.25rem;
-    padding: 0 0.35rem;
-    border-radius: var(--radius-pill);
-    font-size: 0.72rem;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    line-height: 1;
-    background: var(--accent-soft);
-    color: var(--accent);
-    border: 1px solid var(--accent-line);
-  }
-  .review-details-badge[data-tone='error'] {
-    background: var(--danger);
-    color: var(--danger-fg);
-    border-color: var(--danger);
-  }
-  .review-details-badge[data-tone='warn'] {
-    background: var(--gold-soft);
-    color: var(--gold-ink);
-    border-color: var(--gold-line);
-  }
-  .review-status-banner {
-    margin: 0;
-    border-radius: 0;
-    border-left: 0;
-    border-right: 0;
-    border-top: 0;
-    padding: 0.55rem 1rem;
-  }
-  .review-stage {
-    position: relative;
-    min-width: 0;
-    display: flex;
-    align-items: stretch;
-  }
-  .review-details-panel {
-    flex: 0 0 auto;
-    width: min(24rem, 40%);
-    max-width: 100%;
-    max-height: clamp(44rem, 84vh, 66rem);
-    overflow-y: auto;
-    padding: 1.2rem 1.35rem 1.5rem;
-    background: var(--surface);
-    border-right: 1px solid var(--border);
-  }
-  .review-details-panel.is-standalone {
-    width: 100%;
-    max-width: none;
-    max-height: none;
-    border-right: 0;
-  }
-  .review-details-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    margin-bottom: 0.35rem;
-  }
-  .review-details-head .card-title {
-    margin: 0;
-  }
-  .review-details-close {
-    padding: 0.35rem;
-    min-width: 2.25rem;
-    min-height: 2.25rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .review-pdf-stage {
-    flex: 1 1 auto;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .review-pdf-pane {
-    flex: 1 1 auto;
-    min-height: 24rem;
-    width: 100%;
-    border: 0;
-    border-radius: 0;
-    background: var(--surface-2);
-  }
-  .review-pdf-frame {
-    display: block;
-    width: 100%;
-    height: clamp(44rem, 84vh, 66rem);
-  }
-  @media (max-width: 56rem) {
-    .review-topbar {
-      padding: 0.55rem 0.75rem;
-    }
-    .review-topbar .btn {
-      min-height: 2.75rem;
-    }
-    .review-stage {
-      flex-direction: column;
-    }
-    .review-details-panel:not(.is-standalone) {
-      width: 100%;
-      max-height: none;
-      border-right: 0;
-      border-bottom: 1px solid var(--border);
-    }
-    .review-pdf-frame {
-      height: min(76vh, 46rem);
-    }
   }
   /* The issued invoice receipt: what to read and press on the left, the PDF on
      the right. Stacked on a narrow screen with the buttons first, since a PDF
@@ -3860,51 +2761,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-bottom: 0.5rem;
     font-size: 0.88rem;
   }
-  #review-summary :global(dd.grand) {
-    font-weight: 700;
-  }
-  #review-summary :global(dd.lines-value) {
-    white-space: pre-line;
-    line-height: 1.45;
-  }
-  .findings-title {
-    font-size: 0.92rem;
-    margin: 0 0 0.6rem;
-  }
-  #review-findings {
-    border-top: 1px solid var(--border);
-    padding-top: 0.9rem;
-    margin-bottom: 1.1rem;
-  }
   .done-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 0.6rem;
     margin-top: 0.9rem;
-  }
-  .violations {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-  /* Findings, table rows and their cells are all generated. See the note above. */
-  #violations :global(li) {
-    border-left: 3px solid var(--border-strong);
-    padding: 0.4rem 0 0.4rem 0.7rem;
-    margin-bottom: 0.6rem;
-    font-size: 0.9rem;
-  }
-  #violations :global(li[data-severity='blokkerende']) {
-    border-left-color: var(--danger);
-  }
-  #violations :global(li[data-severity='advarsel']) {
-    border-left-color: var(--gold);
-  }
-  #violations :global(.rule) {
-    display: block;
-    font-size: 0.76rem;
-    color: var(--muted);
-    margin-top: 0.15rem;
   }
   .num {
     text-align: right;

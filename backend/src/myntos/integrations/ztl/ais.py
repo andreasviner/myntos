@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from datetime import date
 from typing import Any
-from urllib.parse import quote
 
 from myntos.domain.bank.errors import OpenBankingNotFoundError, OpenBankingRemoteError
 from myntos.domain.ledger.posting import ORE, ZERO
@@ -18,6 +17,8 @@ from .errors import (
     _parse_error_detail,
     _parse_sca,
     _redact_log_message,
+    _safe_country_code,
+    _safe_path_segment,
     _validate_https_url,
 )
 from .transport import _ZtlTransportBase
@@ -47,7 +48,7 @@ class _ZtlAisMixin(_ZtlTransportBase):
     async def list_supported_banks(
         self, country_code: str = "NO", *, force_refresh: bool = False
     ) -> tuple[ZtlSupportedBank, ...]:
-        cc = country_code.strip().upper()
+        cc = _safe_country_code(country_code)
         creds = self._require_credentials()
         cache_key = (creds.environment, cc)
         now = time.monotonic()
@@ -58,7 +59,7 @@ class _ZtlAisMixin(_ZtlTransportBase):
 
         raw, _ = await self._request(
             "GET",
-            f"/api/v2/banks/{quote(cc, safe='')}/supported",
+            f"/api/v2/banks/{cc}/supported",
             action_nb="henting av støttede banker",
         )
         if not isinstance(raw, list):
@@ -141,10 +142,10 @@ class _ZtlAisMixin(_ZtlTransportBase):
         return out
 
     async def get_country_payment_requirements(self, country_code: str) -> dict[str, Any]:
-        cc = country_code.strip().upper()
+        cc = _safe_country_code(country_code)
         raw, _ = await self._request(
             "GET",
-            f"/api/country/{quote(cc, safe='')}/paymentrequirement",
+            f"/api/country/{cc}/paymentrequirement",
             action_nb="henting av betalingskrav for mottakerland",
         )
         return raw if isinstance(raw, dict) else {}
@@ -152,10 +153,10 @@ class _ZtlAisMixin(_ZtlTransportBase):
     async def list_regulatory_reporting_codes(
         self, country_code: str = "NO"
     ) -> list[dict[str, Any]]:
-        cc = country_code.strip().upper()
+        cc = _safe_country_code(country_code)
         raw, _ = await self._request(
             "GET",
-            f"/api/v2/payments/regulatory-reporting/codes/{quote(cc, safe='')}",
+            f"/api/v2/payments/regulatory-reporting/codes/{cc}",
             action_nb="henting av rapporteringskoder for utenlandsbetaling",
         )
         return raw if isinstance(raw, list) else []
@@ -163,7 +164,7 @@ class _ZtlAisMixin(_ZtlTransportBase):
     async def list_supported_company_types(
         self, country_code: str = "NO", *, force_refresh: bool = False
     ) -> tuple[ZtlSupportedCompanyType, ...]:
-        cc = country_code.strip().upper()
+        cc = _safe_country_code(country_code)
         creds = self._require_credentials()
         cache_key = (creds.environment, cc)
         now = time.monotonic()
@@ -174,7 +175,7 @@ class _ZtlAisMixin(_ZtlTransportBase):
 
         raw, _ = await self._request(
             "GET",
-            f"/api/companies/supported/{quote(cc, safe='')}",
+            f"/api/companies/supported/{cc}",
             action_nb="henting av støttede selskapsformer",
         )
         if not isinstance(raw, list):
@@ -220,11 +221,11 @@ class _ZtlAisMixin(_ZtlTransportBase):
         """Activate per-company ZTL subscription via
         ``PATCH /api/companies/subscription/activate/{countryCode}/{organizationNumber}``.
         """
-        cc = country_code.strip().upper()
-        orgnr = organization_number.strip()
+        cc = _safe_country_code(country_code)
+        orgnr = _safe_path_segment(organization_number, label="organisasjonsnummer")
         _, req_id = await self._request(
             "PATCH",
-            (f"/api/companies/subscription/activate/{quote(cc, safe='')}/{quote(orgnr, safe='')}"),
+            f"/api/companies/subscription/activate/{cc}/{orgnr}",
             action_nb="aktivering av ZTL-abonnement",
             expect_no_content=True,
         )
@@ -236,11 +237,11 @@ class _ZtlAisMixin(_ZtlTransportBase):
         """Cancel per-company ZTL subscription via
         ``PATCH /api/companies/subscription/cancel/{countryCode}/{organizationNumber}``.
         """
-        cc = country_code.strip().upper()
-        orgnr = organization_number.strip()
+        cc = _safe_country_code(country_code)
+        orgnr = _safe_path_segment(organization_number, label="organisasjonsnummer")
         _, req_id = await self._request(
             "PATCH",
-            (f"/api/companies/subscription/cancel/{quote(cc, safe='')}/{quote(orgnr, safe='')}"),
+            f"/api/companies/subscription/cancel/{cc}/{orgnr}",
             action_nb="avslutning av ZTL-abonnement",
             expect_no_content=True,
         )
@@ -331,7 +332,7 @@ class _ZtlAisMixin(_ZtlTransportBase):
     async def get_onboarding_status(self, onboarding_id: str) -> ZtlOnboardingStatus:
         raw, req_id = await self._request(
             "GET",
-            f"/onboarding/{quote(onboarding_id, safe='')}/status",
+            f"/onboarding/{_safe_path_segment(onboarding_id, label='onboarding-ID')}/status",
             action_nb="statusoppslag på onboarding",
         )
         return self._parse_onboarding_status(raw, req_id)
@@ -401,7 +402,7 @@ class _ZtlAisMixin(_ZtlTransportBase):
     async def cancel_onboarding(self, onboarding_id: str) -> str | None:
         _, req_id = await self._request(
             "POST",
-            f"/onboarding/{quote(onboarding_id, safe='')}/cancel",
+            f"/onboarding/{_safe_path_segment(onboarding_id, label='onboarding-ID')}/cancel",
             action_nb="avbryting av onboarding",
             expect_no_content=True,
         )
@@ -566,7 +567,7 @@ class _ZtlAisMixin(_ZtlTransportBase):
     ) -> ZtlAccountBalance:
         raw, req_id = await self._request(
             "GET",
-            f"/api/v2/accounts/{quote(account_id, safe='')}/balance",
+            f"/api/v2/accounts/{_safe_path_segment(account_id, label='konto-ID')}/balance",
             action_nb="henting av kontosaldo",
             extra_headers={"consent-id": consent_id},
             psu=psu,
@@ -610,11 +611,12 @@ class _ZtlAisMixin(_ZtlTransportBase):
             params["fromDate"] = from_date.isoformat()
         if to_date is not None:
             params["toDate"] = to_date.isoformat()
+        safe_account_id = _safe_path_segment(account_id, label="konto-ID")
         suffix = "/entries/extended" if extended else "/entries"
         try:
             raw, req_id = await self._request(
                 "GET",
-                f"/api/v2/accounts/{quote(account_id, safe='')}{suffix}",
+                f"/api/v2/accounts/{safe_account_id}{suffix}",
                 action_nb="henting av kontotransaksjoner",
                 params=params or None,
                 extra_headers={"consent-id": consent_id},
@@ -625,7 +627,7 @@ class _ZtlAisMixin(_ZtlTransportBase):
                 raise
             raw, req_id = await self._request(
                 "GET",
-                f"/api/v2/accounts/{quote(account_id, safe='')}/entries",
+                f"/api/v2/accounts/{safe_account_id}/entries",
                 action_nb="henting av kontotransaksjoner",
                 params=params or None,
                 extra_headers={"consent-id": consent_id},
@@ -652,6 +654,20 @@ class _ZtlAisMixin(_ZtlTransportBase):
             cred: dict[str, Any] = cred_raw if isinstance(cred_raw, dict) else {}
             debt_raw = row.get("debtor")
             debt: dict[str, Any] = debt_raw if isinstance(debt_raw, dict) else {}
+            unstructured_raw = remit.get("unstructured")
+            if isinstance(unstructured_raw, list):
+                unstructured_text = (
+                    " ".join(
+                        str(item).strip()
+                        for item in unstructured_raw
+                        if item is not None and str(item).strip()
+                    )
+                    or None
+                )
+            elif unstructured_raw:
+                unstructured_text = str(unstructured_raw).strip() or None
+            else:
+                unstructured_text = None
             entries.append(
                 ZtlAccountEntry(
                     transaction_id=(
@@ -669,9 +685,7 @@ class _ZtlAisMixin(_ZtlTransportBase):
                     remittance_reference=(
                         str(remit["reference"]).strip() if remit.get("reference") else None
                     ),
-                    remittance_unstructured=(
-                        str(remit["unstructured"]).strip() if remit.get("unstructured") else None
-                    ),
+                    remittance_unstructured=unstructured_text,
                     creditor_name=str(cred["name"]).strip() if cred.get("name") else None,
                     creditor_account=(
                         str(cred.get("bban") or cred.get("iban") or "").strip() or None
@@ -699,8 +713,8 @@ class _ZtlAisMixin(_ZtlTransportBase):
         raw, _ = await self._request(
             "GET",
             (
-                f"/api/v2/accounts/{quote(account_id, safe='')}"
-                f"/entries/{quote(transaction_id, safe='')}/details"
+                f"/api/v2/accounts/{_safe_path_segment(account_id, label='konto-ID')}"
+                f"/entries/{_safe_path_segment(transaction_id, label='transaksjons-ID')}/details"
             ),
             action_nb="henting av transaksjonsdetaljer",
             extra_headers={"consent-id": consent_id},

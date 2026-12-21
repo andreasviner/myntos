@@ -1,0 +1,90 @@
+---
+/**
+ * Kompakt «Bekreft og bokfør»-kort for /kontantstrom/.
+ *
+ * Vises når KI har lest et bilag eller en beskrivelse med nok opplysninger til
+ * en komplett føring, slik at brukeren ser motpart, beløp, konto, mva, bilag
+ * og eventuelle dimensjoner i ett samlet overblikk (også på mobil) før de
+ * trykker «Bekreft og bokfør» eller «Rediger».
+ */
+---
+
+<section
+  class="compact-stage compact-stage--flush"
+  id="ks-compact-card"
+  aria-label="Bekreft bokføring"
+  hidden
+>
+  <article class="compact-card">
+    <div class="compact-card__badge-row" id="ks-compact-badge-row" hidden>
+      <span class="compact-badge" id="ks-compact-badge">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+          <path
+            d="M8 1.75L9.45 5.8L13.5 7.25L9.45 8.7L8 12.75L6.55 8.7L2.5 7.25L6.55 5.8L8 1.75Z"
+            stroke="currentColor"
+            stroke-width="1.45"
+            stroke-linejoin="round"
+          ></path>
+        </svg>
+        <span id="ks-compact-badge-text">Myntos KI leste bilaget</span>
+      </span>
+    </div>
+
+    <header class="compact-card__head">
+      <div class="compact-card__identity">
+        <span class="compact-avatar" id="ks-compact-avatar" aria-hidden="true">B</span>
+        <div class="compact-card__titles">
+          <h3 class="compact-card__title" id="ks-compact-title">–</h3>
+          <p class="compact-card__sub" id="ks-compact-sub"></p>
+        </div>
+      </div>
+      <div class="compact-card__amount" id="ks-compact-amount">–</div>
+    </header>
+
+    <div class="compact-card__body">
+      <dl class="compact-rows" id="ks-compact-rows"></dl>
+
+      <div class="compact-inline-picker" id="ks-compact-dim-picker" hidden></div>
+
+      <div class="compact-callout" id="ks-compact-callout" hidden>
+        <svg class="compact-callout__icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.65"></circle>
+          <path
+            d="M10 9.2v4.2M10 6.5h.01"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linecap="round"
+          ></path>
+        </svg>
+        <span id="ks-compact-callout-text"></span>
+      </div>
+    </div>
+
+    <footer class="compact-card__footer compact-card__footer--end">
+      <div class="compact-card__footer-right">
+        <button type="button" class="btn btn-ghost" id="ks-compact-edit">
+          Rediger
+        </button>
+        <button type="button" class="btn btn-primary" id="ks-compact-submit">
+          Bekreft og bokfør
+        </button>
+      </div>
+    </footer>
+  </article>
+</section>
+
+<dialog
+  class="compact-preview-dialog"
+  id="ks-bilag-preview-dialog"
+  aria-labelledby="ks-bilag-preview-title"
+>
+  <header class="compact-preview-dialog__head">
+    <h2 class="compact-preview-dialog__title" id="ks-bilag-preview-title">Forhåndsvisning av bilag</h2>
+    <div class="compact-preview-dialog__actions">
+      <button type="button" class="btn btn-primary btn-small" id="ks-bilag-preview-close">
+        Lukk
+      </button>
+    </div>
+  </header>
+  <div class="compact-preview-dialog__body" id="ks-bilag-preview-body"></div>
+</dialog>

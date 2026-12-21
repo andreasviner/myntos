@@ -1,0 +1,407 @@
+---
+import EmailStylePicker from './EmailStylePicker.astro';
+import FakturaLogoPanel from './FakturaLogoPanel.astro';
+import FakturaRecurringSettingsCard from './FakturaRecurringSettingsCard.astro';
+import FakturaSeriesForm from './FakturaSeriesForm.astro';
+import LogoLayoutPicker from './LogoLayoutPicker.astro';
+import PdfStylePicker from './PdfStylePicker.astro';
+---
+
+{/* Fakturainnstillinger delt tydelig i to seksjoner: Vanlige fakturaer og Faste fakturaer.
+    Radene under Vanlige fakturaer er sammenfoldet som standard med oppdatert statusverdi,
+    samme mønster som under /organisasjon/#tilpasning. */}
+<section
+  id="logo-section"
+  class="workspace-stack settings-stack"
+  role="tabpanel"
+  aria-labelledby="tab-logo"
+  hidden
+>
+  <div class="settings-section" id="innstillinger-vanlige">
+    <div class="settings-section-head">
+      <h2>Vanlige fakturaer</h2>
+      <p class="card-hint">
+        Fakturanummerering, KID, firmalogo og standard PDF-utseende for utgående fakturaer.
+      </p>
+    </div>
+
+    <div class="card settings-acc-card">
+      <details class="settings-acc" id="nummerserie">
+        <summary class="settings-acc-summary">
+          <span class="settings-acc-main">
+            <span class="settings-acc-title">Fakturanummerering</span>
+            <span class="settings-acc-desc">
+              Format, sifferlengde og neste løpenummer for faktura og kreditnota.
+            </span>
+          </span>
+          <span class="settings-acc-end">
+            <span class="settings-acc-value settings-acc-value-mono" id="settings-summary-series">
+              Henter …
+            </span>
+            <span class="settings-acc-chevron" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </span>
+        </summary>
+
+        <div class="settings-acc-body">
+          <FakturaSeriesForm />
+        </div>
+      </details>
+
+      <details class="settings-acc" id="kid">
+        <summary class="settings-acc-summary">
+          <span class="settings-acc-main">
+            <span class="settings-acc-title">KID og OCR på faktura</span>
+            <span class="settings-acc-desc">
+              OCR-avtale, KID-stil, lengde (4–25 siffer) og kontrollsiffer per bankkonto.
+            </span>
+          </span>
+          <span class="settings-acc-end">
+            <span class="settings-acc-value" id="settings-summary-kid">OCR av</span>
+            <span class="settings-acc-chevron" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </span>
+        </summary>
+
+        <div class="settings-acc-body">
+          <div id="faktura-kid-editor"></div>
+        </div>
+      </details>
+
+      <details class="settings-acc" id="firmalogo">
+        <summary class="settings-acc-summary">
+          <span class="settings-acc-main">
+            <span class="settings-acc-title">Firmalogo</span>
+            <span class="settings-acc-desc">
+              Vises på fakturaer, tilbud, purringer og i selskapsvelgeren.
+            </span>
+          </span>
+          <span class="settings-acc-end">
+            <span class="settings-acc-value" id="settings-summary-logo">Ingen logo</span>
+            <span class="settings-acc-chevron" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </span>
+        </summary>
+
+        <div class="settings-acc-body">
+          <FakturaLogoPanel />
+        </div>
+      </details>
+
+      <details class="settings-acc" id="utseende">
+        <summary class="settings-acc-summary">
+          <span class="settings-acc-main">
+            <span class="settings-acc-title">Utseende på faktura-PDF</span>
+            <span class="settings-acc-desc">
+              Stil på faktura og plassering av firmalogo på PDF-toppen.
+            </span>
+          </span>
+          <span class="settings-acc-end">
+            <span class="settings-acc-value" id="settings-summary-utseende">Standard</span>
+            <span class="settings-acc-chevron" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </span>
+        </summary>
+
+        <div class="settings-acc-body">
+          <PdfStylePicker
+            idPrefix="settings-style"
+            heading="Stil på faktura-PDF"
+            hint="Standard utseende for nye fakturaer. Enkeltfakturaer kan overstyres under Avansert."
+          />
+
+          <LogoLayoutPicker
+            idPrefix="faktura-logo"
+            embedded
+            heading="Firmalogo på PDF-toppen"
+            editLogoHref="#firmalogo"
+          />
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <div class="settings-section" id="innstillinger-faste">
+    <div class="settings-section-head">
+      <h2>Faste fakturaer</h2>
+      <p class="card-hint">
+        Oppsett, svaradresse, blindkopi og e-postutseende for faste fakturaer og abonnement.
+      </p>
+    </div>
+
+    <div class="card settings-acc-card">
+      <details class="settings-acc" id="oppsett-faste">
+        <summary class="settings-acc-summary">
+          <span class="settings-acc-main">
+            <span class="settings-acc-title">Oppsett for faste fakturaer</span>
+            <span class="settings-acc-desc">
+              Svaradresse, standard blindkopi (BCC) og leveringsmåte for automatiske utsendelser.
+            </span>
+          </span>
+          <span class="settings-acc-end">
+            <span class="settings-acc-value" id="recurring-settings-badge" data-tone="warn">
+              Ikke satt opp
+            </span>
+            <span class="settings-acc-chevron" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </span>
+        </summary>
+
+        <div class="settings-acc-body">
+          <FakturaRecurringSettingsCard />
+        </div>
+      </details>
+
+      <details class="settings-acc" id="epost-utseende">
+        <summary class="settings-acc-summary">
+          <span class="settings-acc-main">
+            <span class="settings-acc-title">Utseende på e-post</span>
+            <span class="settings-acc-desc">
+              Stil på utgående e-poster og plassering av firmalogo i e-posttoppen.
+            </span>
+          </span>
+          <span class="settings-acc-end">
+            <span class="settings-acc-value" id="settings-summary-epost-utseende">Standard</span>
+            <span class="settings-acc-chevron" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </span>
+        </summary>
+
+        <div class="settings-acc-body">
+          <EmailStylePicker idPrefix="settings-email-style" />
+
+          <LogoLayoutPicker
+            idPrefix="faktura-email-logo"
+            embedded
+            context="email"
+            heading="Firmalogo i e-post"
+            hint="Plassering av firmalogo og selskapsnavn øverst i utgående e-poster."
+            editLogoHref="#firmalogo"
+          />
+        </div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<style>
+  .workspace-stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.75rem;
+  }
+  .workspace-stack[hidden] {
+    display: none;
+  }
+  .settings-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    scroll-margin-top: 5.5rem;
+  }
+  .settings-section-head h2 {
+    margin: 0 0 0.15rem;
+    font-size: 1.18rem;
+    color: var(--fg-strong);
+  }
+  .settings-section-head .card-hint {
+    margin: 0;
+  }
+  .settings-acc-card {
+    margin-top: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  .settings-acc {
+    scroll-margin-top: 5.5rem;
+  }
+  .settings-acc:not([hidden]) ~ .settings-acc:not([hidden]) {
+    border-top: 1px solid var(--border);
+  }
+  .settings-acc-summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.15rem;
+    min-height: 3.45rem;
+    padding: 0.78rem 1.2rem;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 140ms ease;
+  }
+  .settings-acc-summary::-webkit-details-marker {
+    display: none;
+  }
+  .settings-acc-summary:hover {
+    background: var(--surface-2);
+  }
+  .settings-acc-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .settings-acc[open] > .settings-acc-summary {
+    background: var(--surface-2);
+  }
+  .settings-acc-main {
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+    min-width: 0;
+  }
+  .settings-acc-title {
+    font-size: 0.95rem;
+    font-weight: 640;
+    line-height: 1.3;
+    color: var(--fg-strong);
+  }
+  .settings-acc-desc {
+    font-size: 0.81rem;
+    line-height: 1.38;
+    color: var(--muted);
+  }
+  .settings-acc-end {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex: 0 0 auto;
+    max-width: 48%;
+  }
+  .settings-acc-value {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.62rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 0.76rem;
+    font-weight: 620;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .settings-acc-value[data-tone='active'] {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .settings-acc-value[data-tone='warn'] {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+  }
+  .settings-acc-value-mono {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+  }
+  .settings-acc-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    flex: 0 0 auto;
+    transition: transform 160ms ease-out;
+  }
+  .settings-acc[open] > .settings-acc-summary .settings-acc-chevron {
+    transform: rotate(180deg);
+  }
+  .settings-acc-body {
+    padding: 0.95rem 1.2rem 1.15rem;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+  }
+  @media (max-width: 44rem) {
+    .settings-acc-summary {
+      flex-wrap: wrap;
+      padding: 0.72rem 0.95rem;
+    }
+    .settings-acc-end {
+      max-width: 100%;
+      margin-left: auto;
+    }
+    .settings-acc-body {
+      padding: 0.85rem 0.95rem 1rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .settings-acc-summary,
+    .settings-acc-chevron {
+      transition: none;
+    }
+  }
+</style>

@@ -38,6 +38,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -47,6 +48,8 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    UniqueConstraint,
+    false,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -100,6 +103,8 @@ class SaftImport(Base):
     company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
     purpose: Mapped[str] = mapped_column(String(16), default=ImportPurpose.IMPORT.value)
     status: Mapped[str] = mapped_column(String(16), default=ImportStatus.READING.value)
+    #: First financial year to bring over (inclusive), or None for every year in the files.
+    fra_aar: Mapped[int | None] = mapped_column(Integer)
     #: The last day to bring over or compare, or None for everything in the files.
     til: Mapped[date | None] = mapped_column(Date)
     # Actor columns are SET NULL, as every one is (docs/gdpr.md): the vouchers
@@ -129,6 +134,13 @@ class SaftImport(Base):
     total: Mapped[int] = mapped_column(Integer, default=0)
     #: What reading found: the move's report, or the comparison.
     review: Mapped[dict[str, Any] | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
+    #: Explicit per-source-account target overrides chosen before posting:
+    #: ``{source_id: {"target_number": "1921", "description": "...", "is_bank_account": True}}``.
+    #: ``None`` means use company saved mappings plus automatic bank sub-account split proposals;
+    #: ``{}`` means the user explicitly cleared every override back to 4-digit defaults.
+    account_mappings: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql")
+    )
     #: What posting did.
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
     #: Why it failed, or why the post was stopped, for the person.
@@ -221,3 +233,32 @@ class ImportedDocument(Base):
     kept_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL")
     )
+
+
+class SaftAccountMapping(Base):
+    """Durable per-company source-to-target account mapping remembered across imports.
+
+    Saved atomically when a SAF-T/ledger import is posted so later years'
+    imports and parallel-run comparisons (``myntos.saft.compare``) keep routing
+    suffixed source accounts (such as Fiken ``1920:02`` -> ``1921``) identically
+    even when the company opened at zero or added the bank account mid-year.
+    """
+
+    __tablename__ = "saft_account_mapping"
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id",
+            "source_account_id",
+            name="uq_saft_account_mapping_company_source",
+        ),
+        Index("ix_saft_account_mapping_company_id", "company_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    source_account_id: Mapped[str] = mapped_column(String(64))
+    target_account_number: Mapped[str] = mapped_column(String(32))
+    description: Mapped[str | None] = mapped_column(String(255))
+    is_bank_account: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    source_software: Mapped[str | None] = mapped_column(String(255))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

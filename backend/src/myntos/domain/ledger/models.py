@@ -35,7 +35,6 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
-    JSON,
     Boolean,
     CheckConstraint,
     Date,
@@ -48,15 +47,22 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     false,
-    func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from myntos.core.clock import utc_now
 from myntos.db.base import Base
 from myntos.domain.identity.models import EMAIL_LENGTH, Organization
+from myntos.domain.ledger.company_submodels import (
+    BankAccountKind as BankAccountKind,
+)
+from myntos.domain.ledger.company_submodels import (
+    CompanyBankAccount as CompanyBankAccount,
+)
+from myntos.domain.ledger.company_submodels import (
+    CompanyRegisterSnapshot as CompanyRegisterSnapshot,
+)
 from myntos.domain.ledger.period_lock_models import (
     PeriodLock as PeriodLock,
 )
@@ -65,6 +71,15 @@ from myntos.domain.ledger.period_lock_models import (
 )
 from myntos.domain.ledger.period_lock_models import (
     PeriodLockEvent as PeriodLockEvent,
+)
+from myntos.domain.ledger.voucher_models import (
+    Transaction as Transaction,
+)
+from myntos.domain.ledger.voucher_models import (
+    TransactionLine as TransactionLine,
+)
+from myntos.domain.ledger.voucher_models import (
+    TransactionLineAnalysis as TransactionLineAnalysis,
 )
 
 # SAF-T v1.40 widened the monetary datatype to 38 digits. Scale 2 is øre:
@@ -426,12 +441,50 @@ class Company(Base):
     # Python-side default only (backfilled and dropped in migration g7c8d9e0f127)
     # so autogenerate sees no phantom server default.
     invoice_pdf_style: Mapped[str] = mapped_column(String(32), default="standard")
+    # Optional dedicated visual style for outgoing invoice, quote, and reminder
+    # emails. ``None`` inherits the document/company PDF style until customized.
+    invoice_email_style: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Optional dedicated logo header layout for outgoing emails (``side_by_side``,
+    # ``stacked``, ``compact_name``, ``top_right``, or ``none``). ``None`` inherits ``logo_layout``.
+    email_logo_layout: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    # --- Planned / recurring invoice defaults & setup gate -------------------
+    # Optional default blind copy (BCC) inbox for outgoing recurring/document
+    # emails. Never inferred automatically; opt-in under Faktura -> Innstillinger.
+    invoice_bcc_email: Mapped[str | None] = mapped_column(String(EMAIL_LENGTH), nullable=True)
+    # Default delivery channel for newly created recurring invoice templates
+    # (``auto``, ``ehf``, ``epost``, ``ehf_og_epost``, or ``ingen``).
+    # Python-side default only (backfilled and dropped in migration t0d1e2f3a440).
+    recurring_default_channel: Mapped[str] = mapped_column(String(24), default="auto")
+    # Timestamp when an owner/admin explicitly completed the «Faste fakturaer»
+    # setup under Faktura -> Innstillinger. Combined with a reply-to email and
+    # bank account, this gates the recurring-invoices workflow cleanly instead
+    # of interrupting users mid-form.
+    recurring_setup_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # When these books were set up in Myntos. Kept on the company row itself
     # rather than derived from ``company_membership``: GDPR erasure deletes a
     # departing user's memberships, which would otherwise move or erase the
     # company's creation date for ``/drift/`` growth statistics.
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    # Synthetic practice company (*testforetak* or developer sandbox). Immutable
+    # after creation: blocks every external transmission/filing/billing action,
+    # issues non-statutory ``TEST-`` references with watermarked PDFs, excludes
+    # the company from real-company operator stats and push sweeps, and allows
+    # immediate permanent deletion without a five-year retention lock.
+    is_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+    @property
+    def is_recurring_setup_complete(self) -> bool:
+        """Whether prerequisites for planned/recurring invoices are in place."""
+        return (
+            self.recurring_setup_completed_at is not None
+            and bool((self.email or "").strip())
+            and len(self.bank_accounts) > 0
+        )
 
     @property
     def is_verified(self) -> bool:
@@ -485,166 +538,6 @@ class Company(Base):
         lazy="selectin",
         order_by="(CompanyBankAccount.is_primary.desc(), CompanyBankAccount.id)",
     )
-
-
-class CompanyBankAccount(Base):
-    """One kontonummer the company is paid into.
-
-    A table and not a column, because a company has as many accounts as its bank
-    gave it: a driftskonto to invoice against, a skattetrekkskonto that
-    skattebetalingsloven § 5-12 requires be kept apart from the operating money,
-    a currency account, a savings account. The column that used to be here
-    (``company.bank_account``) could hold exactly one, so everyone with two put
-    the second one nowhere.
-
-    Three rules, each one load-bearing:
-
-    1. **The number is stored normalised**, eleven digits with no separators,
-       checked by :func:`myntos.domain.ledger.bankkonto.validate_bank_account`
-       before it is written. It reaches the outside world on every invoice and
-       an issued salgsdokument cannot be corrected.
-    2. **Unique per company, not globally.** Two sets of books may legitimately
-       name the same account (a sole trader's ENK and the AS that took it over
-       is the ordinary case), and a global constraint would let whoever typed it
-       first lock everybody else out. Same reasoning as ``orgnr`` on
-       :class:`Company`.
-    3. **At most one primary**, enforced by a partial unique index rather than
-       by hoping the service always clears the old one first. ``is_primary`` is
-       what an invoice falls back to when it names no account of its own, so two
-       of them would make "where does this get paid" depend on row order.
-
-    Deleting one is allowed and does not rewrite history: an issued
-    salgsdokument carries its own copy of the number
-    (``SalesDocument.seller_bank_account``), and the foreign key from the
-    document is ``SET NULL`` so a closed account takes nothing with it.
-    """
-
-    __tablename__ = "company_bank_account"
-    __table_args__ = (
-        UniqueConstraint("company_id", "account", name="uq_company_bank_account_number"),
-        # Partial, so it binds the primary and leaves the rest alone. Being
-        # checked statement by statement is what shapes the service: it demotes
-        # in one flush and promotes in the next, because a single flush is free
-        # to write the two updates in either order. This index is the backstop
-        # for two requests promoting different rows at once, where a
-        # check-then-write would let both through and leave the company with two
-        # answers to "which account is this invoice paid to".
-        Index(
-            "uq_company_bank_account_primary",
-            "company_id",
-            unique=True,
-            sqlite_where=text("is_primary"),
-            postgresql_where=text("is_primary"),
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
-    # Eleven digits, no separators. String and not an integer: a kontonummer is
-    # a written identifier that may begin with a zero, and arithmetic on one is
-    # never the right thing to do.
-    account: Mapped[str] = mapped_column(String(11))
-    # What the person calls it: "Drift", "Skattetrekk", "Valuta". Optional,
-    # because a company with one account does not need to name it, and required
-    # naming would be a form field to skip rather than a fact to record.
-    label: Mapped[str | None] = mapped_column(String(64))
-    # Optional IBAN (ISO 13616, compact uppercase) and BIC/SWIFT (ISO 9362, 8 or
-    # 11 chars) for international and foreign-currency invoices. Snapshotted onto
-    # SalesDocument at issue so editing the account later never alters issued docs.
-    iban: Mapped[str | None] = mapped_column(String(34))
-    bic: Mapped[str | None] = mapped_column(String(11))
-    # Optional GL account number this physical bank account reconciles against
-    # (defaults to "1920" when NULL; supports "1921", "1925", "2390" driftskreditt, etc.).
-    ledger_account_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    # ISO 4217 currency code of this bank account (default "NOK").
-    currency: Mapped[str] = mapped_column(
-        String(3), nullable=False, default="NOK", server_default="NOK"
-    )
-    # The one an invoice is paid to when it names none itself. A Python-side
-    # default only, like the booleans on Company: the migration carries the
-    # server default that backfills the existing rows and then drops it.
-    is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
-    # Whether this Norwegian bank account has an active Nets OCR/KID agreement
-    # with the bank. Off by default because Norwegian banks reject KID payments
-    # to any account without an OCR agreement (INVALID_OCR / No valid OCR
-    # agreement was found). Outgoing invoices default to automatic KID only when
-    # the chosen seller account has this flag enabled.
-    ocr_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=false()
-    )
-    # Per-account OCR/KID generation format, optional fixed total length (4-25
-    # digits including check digit; NULL means variable length, or 10 for "unik"),
-    # and check-digit scheme ("mod10" or "mod11"). Defaults to fixed 10-digit
-    # unique non-pattern KID with MOD10, matching Norway's standard OCR length.
-    ocr_kid_format: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="unik", server_default="unik"
-    )
-    ocr_kid_length: Mapped[int | None] = mapped_column(
-        Integer, nullable=True, default=10, server_default="10"
-    )
-    ocr_kid_modulus: Mapped[str] = mapped_column(
-        String(8), nullable=False, default="mod10", server_default="mod10"
-    )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-    company: Mapped[Company] = relationship(back_populates="bank_accounts")
-
-    @property
-    def effective_ledger_account(self) -> str:
-        """GL account number mapped to this bank account (defaults to 1920)."""
-        return self.ledger_account_number or "1920"
-
-
-class CompanyRegisterSnapshot(Base):
-    """Everything Enhetsregisteret answered about a company, kept whole.
-
-    The columns on :class:`Company` are the handful the system reads by name:
-    the næringskode a næringsspesifikasjon asks for, the address and flags an
-    invoice repeats. This is the rest, and the reason it is stored rather than
-    shown and discarded is that the alternative is asking Brønnøysund again for
-    something we already had. Styre and revisor, kapital and formål, tidligere
-    navn, stiftelsesdato: none of it is used today, and all of it is one answer
-    away from being usable without a second round trip.
-
-    Kept as JSON rather than as columns on purpose. Nothing in here is queried
-    by field, the register adds fields without asking, and a column per field
-    would make every one of those additions a migration. What *is* queried
-    (which company, and how old the answer is) is a column.
-
-    One row per company, replaced rather than appended: this is the current
-    picture, not a history. A register answer that has been superseded says
-    nothing useful about a business, only about our fetching.
-
-    Held in its own table rather than on ``company`` because every page load
-    lists companies and none of them wants a document-sized blob dragged along
-    for the ride.
-
-    It is public data (Enhetsregisteret publishes all of it), but it does name
-    people, and a copy that is never refreshed is a copy that quietly goes
-    wrong. ``fetched_at`` is what keeps it honest, and it is shown next to the
-    data wherever the data is shown.
-    """
-
-    __tablename__ = "company_register_snapshot"
-    __table_args__ = (
-        UniqueConstraint("company_id", name="uq_company_register_snapshot_company_id"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
-    # The orgnr the answer is *about*. Not derived from the company at read
-    # time: an unconfirmed company's orgnr can still be corrected, and a
-    # snapshot describing the number that was there before must be recognisable
-    # as stale rather than silently reread as the new one's.
-    orgnr: Mapped[str] = mapped_column(String(9))
-    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    # The unit as :class:`myntos.integrations.brreg.RegisteredUnit` renders it,
-    # and the roles as the same module returns them. JSONB where we have it,
-    # because a JSON column on PostgreSQL reparses on every read for nothing.
-    unit: Mapped[dict[str, object]] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
-    roles: Mapped[list[dict[str, object]]] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
-
-    company: Mapped[Company] = relationship(back_populates="register_snapshot")
 
 
 class FinancialYear(Base):
@@ -984,263 +877,3 @@ class Journal(Base):
     transactions: Mapped[list[Transaction]] = relationship(
         back_populates="journal", cascade="all, delete-orphan"
     )
-
-
-class Transaction(Base):
-    """A voucher (bilag): SAF-T ``Journal/Transaction``.
-
-    ``posted_at`` is the immutability switch. Before it is set the transaction
-    is a draft and may be edited freely; once set, bokføringsloven's
-    requirement that a posted entry not be altered takes over and the posting
-    engine refuses further changes. Corrections are made by posting a reversing
-    transaction, never by editing history.
-
-    ``reverses_transaction_pk`` is what makes that correction legible. Without
-    it a reversal is just another voucher that happens to carry mirrored
-    amounts, and neither a user interface nor an auditor can tell which entry
-    it undoes, or whether one has already been undone twice. The unique index
-    enforces at most one reversal per voucher.
-    """
-
-    __tablename__ = "gl_transaction"
-    __table_args__ = (
-        UniqueConstraint("journal_id", "transaction_id", name="uq_gl_transaction_journal_id"),
-        CheckConstraint("period BETWEEN 1 AND 12", name="period_is_a_month"),
-        # An index rather than a UNIQUE constraint: SQLite can add a unique
-        # index to an existing table, while a unique constraint would force a
-        # full table rebuild in the migration.
-        Index("uq_gl_transaction_reverses", "reverses_transaction_pk", unique=True),
-        # Not unique: a replacement voucher can itself be corrected later, and
-        # each link in that chain points at the entry before it. The listing
-        # reads the register newest-first and then asks which of those vouchers
-        # correct something, so the lookup goes through this column.
-        Index("ix_gl_transaction_corrects", "corrects_transaction_pk"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    journal_id: Mapped[int] = mapped_column(ForeignKey("journal.id", ondelete="CASCADE"))
-    # SAF-T TransactionID: the bilagsnummer the user sees.
-    transaction_id: Mapped[str] = mapped_column(String(64))
-    financial_year: Mapped[int] = mapped_column(Integer)
-    period: Mapped[int] = mapped_column(Integer)
-    # SAF-T keeps three distinct dates and they genuinely differ: the document
-    # date, the date the system recorded it, and the date it hits the ledger.
-    transaction_date: Mapped[date] = mapped_column(Date)
-    gl_posting_date: Mapped[date] = mapped_column(Date)
-    system_entry_date: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
-    # Who entered it. ``system_entry_date`` says when the system recorded the
-    # voucher and said nothing about by whom, which is fine for one person and
-    # useless the moment a second one has a CompanyMembership on the same books:
-    # a regnskapsfører and the owner both post to the same journal, and "who
-    # booked this as a private withdrawal" had no answer in the data at all.
-    #
-    # Nullable, and not because a voucher may lack an author. Two reasons it
-    # can be NULL: rows posted before this column existed, and a voucher some
-    # future job posts with nobody logged in. GDPR erasure is *not* one of them
-    # any more: an account a voucher names is kept as a tombstone with its id
-    # and name, precisely so this column goes on answering (docs/gdpr.md). A
-    # reader must therefore treat NULL as "not recorded" and never as "nobody":
-    # the register shows «ukjent» for it rather than inventing a name or quietly
-    # leaving the field out.
-    #
-    # SET NULL rather than CASCADE, for the same reason as the bilag archive:
-    # deleting the person must never delete the bookkeeping they did. A posted
-    # voucher is history (bokføringsloven § 13) and outlives every account.
-    #
-    # Exported as SAF-T ``Transaction/SourceID`` ("details of person or
-    # application that entered the transaction"), as the user's id. An earlier
-    # version of this comment said the standard had no such field; it does, and
-    # it is the one an auditor reads to ask who booked something.
-    created_by_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("app_user.id", ondelete="SET NULL")
-    )
-    # The key the author worked through, when they did (docs/agents-and-api.md
-    # rule 6). The person above is still the one who registered the entry, as
-    # bokføringsforskriften needs somebody to be; this says how. The register
-    # shows "Kari Nordmann via «Claude»".
-    #
-    # Never set by the code that builds a voucher. It is stamped on every new
-    # voucher flushed during a request a key made (myntos.api.deps), so a new
-    # way of posting cannot forget it, and a voucher posted in a browser
-    # session can never claim it.
-    #
-    # SET NULL for the same reason as the author: the voucher outlives
-    # everything that made it.
-    created_via_agent_key_id: Mapped[int | None] = mapped_column(
-        ForeignKey("agent_key.id", ondelete="SET NULL")
-    )
-    description: Mapped[str] = mapped_column(String(255))
-    # SAF-T TransactionType: bilagstype.
-    voucher_type: Mapped[str | None] = mapped_column(String(64))
-    # SAF-T SourceDocumentID. A plain reference for now; roadmap phase 2 turns
-    # this into a foreign key once the bilag archive exists.
-    source_document_id: Mapped[str | None] = mapped_column(String(128))
-    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Set on a reversing voucher, pointing at the one it undoes.
-    reverses_transaction_pk: Mapped[int | None] = mapped_column(
-        ForeignKey("gl_transaction.id", ondelete="CASCADE")
-    )
-    # Set on the replacement voucher a correction posts, pointing at the entry
-    # it was written to replace.
-    #
-    # Correcting a posted entry produces three vouchers: the original, the
-    # reversal that cancels it, and this one. ``reverses_transaction_pk`` joins
-    # the first two and stops there, which left the third indistinguishable
-    # from an unrelated entry posted the same day (for the register, and for
-    # anyone auditing it). Without the link the only way to pair them is to
-    # guess from dates and amounts, and a guess that is usually right is worse
-    # here than no answer at all.
-    #
-    # SET NULL rather than CASCADE: this voucher is the one that is still true.
-    # Losing the entry it replaced must not take the replacement with it.
-    corrects_transaction_pk: Mapped[int | None] = mapped_column(
-        ForeignKey("gl_transaction.id", ondelete="SET NULL")
-    )
-
-    journal: Mapped[Journal] = relationship(back_populates="transactions")
-    lines: Mapped[list[TransactionLine]] = relationship(
-        back_populates="transaction", cascade="all, delete-orphan"
-    )
-
-    @property
-    def is_posted(self) -> bool:
-        return self.posted_at is not None
-
-
-class TransactionLine(Base):
-    """One ledger line: SAF-T ``Transaction/Line``.
-
-    Amounts are a debit/credit pair in NOK. Foreign-currency amounts sit
-    alongside in ``currency_amount`` / ``exchange_rate``; the NOK columns are
-    always populated, which is what SAF-T v1.40 requires for tax amounts when
-    the transaction currency is not NOK (VAT is fixed in NOK,
-    bokføringsforskriften § 4-2).
-
-    ``TaxInformation`` belongs on the **basis** line, not on the VAT account
-    line (the classic exporter bug). This model does not prevent it, but the
-    posting engine's :func:`~myntos.domain.ledger.posting.apply_tax` puts it in
-    the right place.
-    """
-
-    __tablename__ = "gl_transaction_line"
-    __table_args__ = (
-        UniqueConstraint(
-            "transaction_pk", "record_id", name="uq_gl_transaction_line_transaction_pk"
-        ),
-        CheckConstraint("debit >= 0 AND credit >= 0", name="amounts_are_non_negative"),
-        CheckConstraint("NOT (debit > 0 AND credit > 0)", name="one_side_only"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    transaction_pk: Mapped[int] = mapped_column(ForeignKey("gl_transaction.id", ondelete="CASCADE"))
-    # SAF-T RecordID: unique within the transaction.
-    record_id: Mapped[str] = mapped_column(String(64))
-    account_id: Mapped[int] = mapped_column(ForeignKey("account.id", ondelete="RESTRICT"))
-    party_id: Mapped[int | None] = mapped_column(ForeignKey("party.id", ondelete="RESTRICT"))
-    description: Mapped[str] = mapped_column(String(255))
-
-    debit: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
-    credit: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
-
-    currency_code: Mapped[str] = mapped_column(String(3), default="NOK")
-    currency_amount: Mapped[Decimal | None] = mapped_column(MONEY)
-    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
-
-    tax_code_id: Mapped[int | None] = mapped_column(ForeignKey("tax_code.id", ondelete="RESTRICT"))
-    # Snapshot of the rate that applied on the transaction date (see the
-    # module docstring on why this is not a lookup).
-    tax_rate: Mapped[Decimal | None] = mapped_column(RATE)
-    tax_base: Mapped[Decimal | None] = mapped_column(MONEY)
-    # Mandatory whenever TaxInformation is present; 0.00 is a valid value and
-    # an empty element fails SAF-T validation.
-    debit_tax_amount: Mapped[Decimal | None] = mapped_column(MONEY)
-    credit_tax_amount: Mapped[Decimal | None] = mapped_column(MONEY)
-    # The MVA-melding's ``spesifikasjon`` for this line: ``uttak``,
-    # ``tapPåKrav``, ``justering`` or ``tilbakeføringAvInngåendeMerverdiavgift``,
-    # spelled exactly as Skatteetaten's code list spells them
-    # (:class:`myntos.domain.mva.codes.Spesifikasjon`). NULL on every ordinary
-    # line, which is nearly all of them.
-    #
-    # On the line rather than derived from the voucher type, because the melding
-    # groups lines and not vouchers (``GROUP BY (mvaKode, spesifikasjon,
-    # sats)``), and because a reversal copies lines: a tap på krav undone has to
-    # net against the tap på krav, not against the period's ordinary deductions.
-    # Only set where tax information is set, on the same line. Not a SAF-T
-    # field; the export does not read it.
-    vat_specification: Mapped[str | None] = mapped_column(String(64))
-    # The register category this line was booked as
-    # (:mod:`myntos.domain.ledger.cashflow`), on the line describing the trade.
-    #
-    # The voucher's ``voucher_type`` says the same for an ordinary entry, where
-    # one voucher is one category. A composite entry has several: a settlement
-    # from Tine is milk sold, a levy deducted and feed set off against it, all
-    # behind one bank line, and reading it back as what it was entered as needs
-    # the category per line. Set by the register on every trade line it
-    # writes; NULL on lines written before it existed, and on the payment and
-    # VAT lines, which belong to no category. Copied by a reversal like the
-    # rest of the line. Not a SAF-T field.
-    entry_type: Mapped[str | None] = mapped_column(String(64))
-    # The issued invoice this 1500 line settles, on a customer's payment
-    # (myntos.domain.faktura.payments). What is paid of an invoice is then read
-    # off the ledger, credits less debits on the lines that name it, rather than
-    # kept in a table beside the vouchers that could disagree with them. Copied
-    # by a reversal like the rest of the line, which is what makes a payment
-    # undone in the register count as unpaid again without anything else
-    # having to know. NULL on every other line. Not a SAF-T field.
-    settles_document_pk: Mapped[int | None] = mapped_column(
-        ForeignKey("sales_document.id", ondelete="RESTRICT"), index=True
-    )
-    # The supplier invoice this 2400 line settles, on a payment of a supplier
-    # invoice or refund of a supplier credit note (myntos.domain.leverandor).
-    # Explicit FK name keeps the identifier inside PostgreSQL's 63-byte limit.
-    # Copied by a reversal so undoing a payment reopens the bill automatically.
-    settles_supplier_invoice_pk: Mapped[int | None] = mapped_column(
-        ForeignKey(
-            "supplier_invoice.id",
-            ondelete="RESTRICT",
-            name="fk_gl_line_settles_supplier_invoice",
-        ),
-        nullable=True,
-        index=True,
-    )
-
-    transaction: Mapped[Transaction] = relationship(back_populates="lines")
-    account: Mapped[Account] = relationship()
-    # SAF-T CustomerID / SupplierID on the line: who the trade was with.
-    party: Mapped[Party | None] = relationship()
-    tax_code: Mapped[TaxCode | None] = relationship()
-    analysis: Mapped[list[TransactionLineAnalysis]] = relationship(
-        back_populates="line", cascade="all, delete-orphan"
-    )
-
-
-class TransactionLineAnalysis(Base):
-    """A dimension allocation on a line: SAF-T ``Line/Analysis`` (repeatable).
-
-    The table is ``gl_line_analysis`` rather than the more symmetrical
-    ``gl_transaction_line_analysis``: the latter pushes the generated foreign
-    key name to 66 characters, and PostgreSQL truncates identifiers at 63,
-    which makes the database disagree with the model in a way that only
-    surfaces as autogenerate churn much later.
-    """
-
-    __tablename__ = "gl_line_analysis"
-    __table_args__ = (
-        UniqueConstraint("line_id", "dimension_value_id", name="uq_gl_line_analysis_line_id"),
-        # The report per avdeling reads by value, and so does the question
-        # «is this value in use», which decides whether it may be deleted. The
-        # unique constraint above leads with the line and helps neither.
-        Index("ix_gl_line_analysis_dimension_value_id", "dimension_value_id"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    line_id: Mapped[int] = mapped_column(ForeignKey("gl_transaction_line.id", ondelete="CASCADE"))
-    dimension_value_id: Mapped[int] = mapped_column(
-        ForeignKey("dimension_value.id", ondelete="RESTRICT")
-    )
-    amount: Mapped[Decimal] = mapped_column(MONEY)
-
-    line: Mapped[TransactionLine] = relationship(back_populates="analysis")
-    dimension_value: Mapped[DimensionValue] = relationship()

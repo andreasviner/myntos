@@ -1,0 +1,963 @@
+/* Globale stiler for /organisasjon/ (alt henger under .org).
+   Importeres fra organisasjon.astro fordi dynamiske rader laget med
+   document.createElement ikke får Astro sitt scope-attributt. */
+
+/* --- Skjemaene ----------------------------------------------------------
+   To kolonner der det er plass, og alt som gjelder hele selskapet (de to
+   avkrysningene og knappene) over hele bredden. */
+
+.org-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 0 1.2rem;
+  /* A measure, not the card's width. The card is 72rem across on a desktop,
+     and a text field that wide is one nobody can see both ends of. */
+  max-width: 38rem;
+}
+.org-form > .field {
+  min-width: 0;
+}
+.org-form-tittel,
+.org-form .check,
+.org-form .org-par,
+.org-form-knapper {
+  grid-column: 1 / -1;
+}
+.org-form-tittel {
+  margin: 0 0 0.8rem;
+}
+.org-par {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(8rem, 1fr);
+  gap: 0 1.2rem;
+}
+.org-form .check .field-hint {
+  display: block;
+  margin-top: 0.15rem;
+}
+.org-form-knapper {
+  margin-top: 0.8rem;
+}
+@media (max-width: 34rem) {
+  .org-par {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- KI-agenter og API-nøkler -------------------------------------------- */
+
+/* Fremhevet «Inviter en KI»-knapp ved ?focus=ki-invite#tilgang.
+   Solid hovedgrønn (.btn-primary) med en rolig, tydelig fokusramme og en
+   kort inngangsmarkering så knappen er umiddelbar å finne. */
+.org .org-agent-spotlight {
+  position: relative;
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  box-shadow:
+    0 2px 10px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 1px 2px rgb(0 0 0 / 16%);
+  animation: org-agent-spotlight-enter 950ms cubic-bezier(0.16, 1, 0.3, 1) 1;
+}
+@keyframes org-agent-spotlight-enter {
+  0% {
+    transform: scale(1);
+    outline-offset: 8px;
+    outline-color: transparent;
+  }
+  35% {
+    transform: scale(1.045);
+    outline-offset: 3px;
+    outline-color: var(--accent);
+  }
+  100% {
+    transform: scale(1);
+    outline-offset: 3px;
+    outline-color: var(--accent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .org .org-agent-spotlight {
+    animation: none;
+  }
+}
+
+.org-agent-ingress {
+  margin: 1rem 0 0.4rem;
+  font-weight: 600;
+}
+.org-agent-punkter {
+  margin: 0 0 1rem;
+  padding-left: 1.2rem;
+}
+.org-agent-punkter li + li {
+  margin-top: 0.4rem;
+}
+.org-agent-check {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  margin: 0 0 0.9rem;
+}
+.org-agent-check input {
+  margin-top: 0.25rem;
+  flex: none;
+}
+.org-agent-venter {
+  margin: 0 0 0.8rem;
+  font-weight: 600;
+}
+.org-agent-av {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+.org-mcp-box {
+  margin: 0.85rem 0 1.05rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.org-mcp-copy strong {
+  display: block;
+  font-size: 0.95rem;
+  color: var(--fg-strong);
+}
+.org-mcp-copy .field-hint {
+  margin: 0.2rem 0 0;
+}
+.org-mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.org-mcp-url {
+  font-family: var(--font-numeric);
+  font-size: 0.84rem;
+  padding: 0.28rem 0.55rem;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  word-break: break-all;
+}
+.org-mcp-hint {
+  padding: 0.75rem 0.9rem;
+  margin-bottom: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.org-mcp-hint .field-hint {
+  margin: 0;
+}
+.org-agent-advarsel-boks {
+  padding: 0.95rem 1.05rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  color: var(--fg-strong);
+}
+.org-agent-advarsel-boks p {
+  margin: 0;
+}
+.org-agent-advarsel-boks p + p {
+  margin-top: 0.6rem;
+}
+.org-agent-advarsel-tittel {
+  font-weight: 700;
+  color: var(--gold-ink);
+}
+.org-agenter .org-agent-rett-celle {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+}
+.org-agenter .org-agent-psd2-merke {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.55rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.org-agenter .org-agent-handlinger {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.8rem;
+  align-items: center;
+}
+
+/* Vinduet. Bredt nok til at rettighetene står på én linje hver på en
+   vanlig skjerm, og aldri bredere enn skjermen på en telefon. */
+.org-dialog {
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.4rem 1.5rem 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  overflow-y: auto;
+}
+.org-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+.org-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.6rem;
+}
+.org-dialog-head h3 {
+  margin: 0;
+}
+.org-dialog-lukk {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.org-agent-skjema .field {
+  display: block;
+  margin-bottom: 1rem;
+}
+.org-agent-rettigheter {
+  margin: 0 0 0.6rem;
+  padding: 0;
+  border: 0;
+}
+.org-agent-rettigheter legend {
+  margin-bottom: 0.4rem;
+  font-weight: 600;
+}
+.org-agent-rett {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--border);
+}
+.org-agent-rett > div:first-child {
+  flex: 1 1 14rem;
+}
+.org-agent-rett .field-hint {
+  display: block;
+  margin-top: 0.1rem;
+}
+.org-agent-fast {
+  color: var(--muted);
+  font-size: 0.9rem;
+  padding-top: 0.1rem;
+}
+.org-agent-valg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.org-agent-valg label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.org-agent-valg label:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.org-agent-valg label:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.org-dialog .org-kopirad {
+  align-items: flex-start;
+  margin-bottom: 1rem;
+}
+.org-dialog .org-kopirad textarea {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-numeric);
+  font-size: 0.85rem;
+  resize: vertical;
+}
+
+/* --- Registeret ---------------------------------------------------------- */
+
+.org-roller td {
+  vertical-align: top;
+}
+.org-roller-navn {
+  font-weight: 600;
+}
+.org-roller-orgnr {
+  display: block;
+  color: var(--faint);
+  font-family: var(--font-numeric);
+  font-size: 0.85rem;
+}
+/* Rollene som merkelapper, én per rolle. Én person står på én rad, og
+   hvor mange hatter vedkommende har er da noe man ser i stedet for å lete
+   etter navnet en gang til lenger ned. */
+.org-rollemerker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.org-rollemerker li {
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+/* --- Merket: kan denne personen åpne regnskapet? --------------------------
+
+   Fire tilstander, og forskjellen mellom dem er hvor sikre vi er, ikke hvor
+   alvorlig det er. Derfor er ingen av dem rød: et styremedlem uten tilgang er
+   helt normalt, ofte med vilje, og en rød prikk ville lest som en feil noen
+   skulle rette.
+
+   «Bekreftet» er fylt, «trolig» er den samme fargen i omriss. At sikkerheten
+   leses som fyll og ikke som en annen farge er poenget: de sier det samme,
+   med ulik tyngde. Ordene bærer det uansett, for den som ikke ser forskjell
+   på to grønnfarger. */
+.org-tilgang {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.org-tilgang-bekreftet {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.org-tilgang-trolig {
+  background: transparent;
+  border-color: var(--accent-line);
+  color: var(--muted);
+}
+.org-tilgang-invitert {
+  background: var(--gold-soft);
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.org-tilgang-ingen {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--faint);
+  font-weight: 400;
+}
+/* Rollen står inne i merket, dempet: «Har tilgang Administrator» er ett
+   utsagn, ikke to merkelapper som konkurrerer. */
+.org-tilgang-rolle {
+  font-weight: 400;
+  opacity: 0.8;
+}
+/* Navnet vi koblet mot, adressen invitasjonen gikk til, «Representant for de
+   ansatte». Alt sammen under merket, i samme dempede form, fordi det er
+   begrunnelse og ikke svar. */
+.org-tilgang-detalj {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--faint);
+  font-size: 0.82rem;
+}
+.org-tilgang-detalj + .btn-link,
+.org-tilgang + .btn-link {
+  display: inline-block;
+  margin-top: 0.3rem;
+}
+
+.org-mer {
+  margin-top: 1.4rem;
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--border);
+}
+.org-mer > summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 0.93rem;
+  font-weight: 600;
+}
+.org-mer[open] > summary {
+  margin-bottom: 0.4rem;
+}
+
+/* --- Altinn-listen -------------------------------------------------------
+   Selve grunnen til at dette arket er globalt: hver rad her er laget i
+   JavaScript. Navnet på én linje, nummeret og enhetstypen under, rollene
+   dempet til slutt, i stedet for alt sammen i én midtstilt klump, som er
+   det en knapp gjør når ingen har sagt noe annet. */
+
+.org-altinn {
+  margin: 1.2rem 0;
+  padding-bottom: 1.4rem;
+  border-bottom: 1px solid var(--border);
+}
+.org-altinn h3 {
+  margin: 0 0 0.3rem;
+}
+.org-altinn > .btn {
+  margin-top: 0.9rem;
+}
+.org-parter {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+  /* Nok til en håndfull uten å rulle, og en rullelist for regnskapsføreren
+     med førti klienter i stedet for en side som aldri tar slutt. */
+  max-height: 22rem;
+  overflow-y: auto;
+}
+.org-part {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  width: 100%;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+.org-part:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+/* Navnet, nummeret og rollene under hverandre, og hver på sin linje: det er
+   hele forskjellen fra listen som sto her før, der navnet og de ni sifrene
+   var sveiset sammen til ett ord. */
+.org-part-tekst {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.1rem;
+}
+.org-part-navn {
+  font-weight: 620;
+  line-height: 1.3;
+}
+.org-part-meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.org-part-orgnr {
+  font-family: var(--font-numeric);
+}
+.org-part-roller {
+  color: var(--faint);
+  font-size: 0.8rem;
+}
+/* Statusen til høyre, der øyet leter etter den, og på egen linje når raden
+   blir smal. */
+.org-part-tag {
+  padding: 0.2rem 0.6rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+/* Allerede satt opp. Blir stående i listen i stedet for å bli filtrert bort:
+   å se at en klient er der er svaret på «la jeg inn Bergen avdeling eller
+   ikke?», og en liste som stilltiende kortet seg selv ned kunne ikke svart. */
+.org-part:disabled {
+  cursor: default;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.org-part:disabled .org-part-navn {
+  font-weight: 600;
+}
+/* Tatt av noen andre. Ikke deaktivert, slik «allerede satt opp» er: her er
+   det noe å gjøre, det er bare ikke det man trodde. */
+.org-part[data-claimed='true'] .org-part-tag {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+@media (max-width: 34rem) {
+  .org-part {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+}
+
+/* --- Medlemmer ----------------------------------------------------------- */
+
+.org select.role {
+  min-width: 10rem;
+  padding-block: 0.35rem;
+  font-size: 0.88rem;
+}
+.org-deg {
+  margin-left: 0.35rem;
+  color: var(--faint);
+  font-weight: 400;
+}
+/* The action column, and only that one: the roles table's last column is a
+   merknad, and pushing prose to the right edge would read as a number. */
+.org-medlemmer td:last-child {
+  text-align: right;
+}
+
+#invite {
+  margin-top: 1.4rem;
+  padding-top: 1.3rem;
+  border-top: 1px solid var(--border);
+}
+/* Hvem invitasjonen ble startet for, når den kom fra en rad i styret. Over
+   hele skjemaet, fordi den svarer på spørsmålet skjemaet ellers stiller. */
+.org-invite-for {
+  grid-column: 1 / -1;
+  margin: 0 0 0.2rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+/* To handlinger i samme celle. De står med luft mellom seg fordi den ene
+   sender en ny lenke og den andre gjør invitasjonen ugyldig, og de skal ikke
+   kunne treffes i stedet for hverandre. */
+.org-invitasjoner td:last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+.org-invitasjoner td:last-child .btn-link + .btn-link {
+  margin-left: 0.9rem;
+}
+.org-lenke {
+  grid-column: 1 / -1;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+.org .card-hint + .card-hint {
+  margin-top: 0.6rem;
+}
+.org .card-hint + .org-knapperad,
+.org .card-hint + .org-agent-check,
+.org .card-hint + .org-datadeling-velg,
+.org .org-felt + .card-hint {
+  margin-top: 0.85rem;
+}
+.org-efaktura-mottak {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+.org-kopirad {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+.org-kopirad input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  font-family: var(--font-numeric);
+  font-size: 0.85rem;
+}
+
+/* --- Varselet øverst ------------------------------------------------------ */
+
+.org .varsel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  margin-bottom: 1.5rem;
+  padding: 1rem 1.25rem;
+  background: var(--gold-soft);
+  border: 1px solid var(--gold);
+  border-left-width: 3px;
+  border-radius: var(--radius-small);
+}
+.org .varsel-tittel {
+  margin: 0 0 0.3rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+}
+.org .varsel-tekst {
+  margin: 0;
+  max-width: 46rem;
+  color: var(--fg);
+}
+.org .varsel .status {
+  margin: 0.6rem 0 0;
+}
+.org .varsel-knapper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.org .visually-hidden,
+.org .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --- Del data med Myntos ----------------------------------------------------
+   En nedtrekksliste, laveste nivå først. Det øverste er rødt i listen der
+   nettleseren lar oss farge et valg, og hele feltet blir rødt når det er
+   valgt, sammen med setningen under: det er det eneste nivået som ikke er
+   anonymisert, og det skal ikke gå an å velge det uten å ha sett det. */
+.org-datadeling-velg {
+  position: relative;
+  max-width: 24rem;
+}
+.org-datadeling {
+  margin-bottom: 0;
+}
+/* Valgene arver ellers feltets farge, så alle ville blitt røde i listen så
+   snart det røde er valgt. */
+.org-datadeling option {
+  color: var(--fg);
+  background: var(--surface);
+}
+.org-datadeling option[data-fare] {
+  color: var(--danger);
+}
+.org-datadeling select[data-fare] {
+  color: var(--danger);
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+}
+.org-datadeling-om {
+  margin: 0.4rem 0 0.9rem;
+}
+.org-datadeling-om[data-fare] {
+  color: var(--danger);
+}
+/* Et lite takk over høyre ende av listen, et øyeblikk. Skriptet skjuler det
+   igjen; animasjonen er bare pynt, så den slås helt av for den som har bedt
+   om lite bevegelse, i stedet for å bli et blink av den globale regelen. */
+.org-takk {
+  position: absolute;
+  top: -0.3rem;
+  right: 0;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+.org-takk.org-takk-vis {
+  animation: org-takk 1.4s ease forwards;
+}
+@keyframes org-takk {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.9);
+  }
+  15%,
+  75% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .org-takk.org-takk-vis {
+    animation: none !important;
+  }
+}
+.org-datadeling-fare {
+  margin: 0 0 0.9rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-small);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.org-datadeling-fare p {
+  margin: 0 0 0.7rem;
+}
+.org-datadeling-fare .org-agent-check {
+  margin: 0;
+  color: var(--fg);
+}
+.org-epost-hode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+.org-epost-hode h3 {
+  margin: 0;
+}
+.org-epost-antall {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.org-epost-liste {
+  list-style: none;
+  margin: 0.85rem 0 1rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+/* Genererte rader i #ki-epost-liste (denne blokken er allerede is:global). */
+#ki-epost-liste .org-epost-rad {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+#ki-epost-liste .org-epost-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 14rem;
+  flex: 1 1 18rem;
+}
+#ki-epost-liste .org-epost-tittelrad {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+#ki-epost-liste .org-epost-merke {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+#ki-epost-liste .org-epost-merke[data-tone='ok'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+#ki-epost-liste .org-epost-merke[data-tone='warn'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+#ki-epost-liste .org-epost-meta {
+  font-size: 0.85rem;
+  color: var(--muted);
+  word-break: break-word;
+}
+#ki-epost-liste .org-epost-feil {
+  font-size: 0.85rem;
+  color: var(--danger);
+}
+#ki-epost-liste .org-epost-knapper {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.org-epost-koble {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.org-epost-samtykke {
+  margin: 0;
+}
+.org-epost-microsoft {
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+.org-epost-microsoft h3,
+.org-epost-microsoft h4 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+.org-epost-ms-rad {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 0.6rem;
+}
+.org-epost-felt-smal {
+  flex: 1 1 15rem;
+  margin: 0;
+}
+.org-epost-imap-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+}
+.org-epost-imap-summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fg);
+}
+.org-epost-imap-form {
+  margin-top: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.org-epost-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem;
+}
+
+/* --- Altinn-tilkobling: sammenfoldet «Avansert»-valg --------------------- */
+.org-altinn-advanced {
+  margin-top: 1.25rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+.org-altinn-advanced > summary {
+  padding: 0.65rem 0.25rem;
+  line-height: 1.45;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+  border-radius: var(--radius-small);
+}
+.org-altinn-advanced > summary:hover {
+  color: var(--accent);
+}
+.org-altinn-advanced > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  color: var(--accent);
+}
+.org-altinn-advanced-body {
+  margin-top: 0.5rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+.org-altinn-advanced-hint {
+  margin: 0;
+  max-width: 44rem;
+  font-size: 0.9rem;
+}
+.org-altinn-presets {
+  margin: 0;
+}
+.org-altinn-ressurser {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  gap: 0.45rem 0.85rem;
+}
+.org-altinn-resource {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.75rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 0.92rem;
+  line-height: 1.35;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+.org-altinn-resource:hover {
+  border-color: var(--border-strong);
+}
+.org-altinn-resource:has(input:focus-visible) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.org-altinn-resource input[type='checkbox'] {
+  flex: 0 0 auto;
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.org-altinn-empty-hint {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+.org-altinn-advanced-actions {
+  margin-top: 0.15rem;
+}

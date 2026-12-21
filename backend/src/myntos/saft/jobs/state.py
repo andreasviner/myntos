@@ -40,6 +40,11 @@ _ORPHAN_GRACE = timedelta(hours=1)
 #: The imports this process is working on now. See the package docstring.
 _running: set[int] = set()
 
+#: Transient per-year progress updated while a database transaction is open,
+#: avoiding nested write transactions (which lock SQLite and tie up extra
+#: pool connections on PostgreSQL). Cleared on finish and in job ``finally``.
+_live_progress: dict[int, tuple[str, int, int]] = {}
+
 #: The tasks :func:`resume` started, held so they are not collected mid-run.
 _resumed: set[asyncio.Task[None]] = set()
 
@@ -109,10 +114,24 @@ async def forget(working: WorkingStore, keys: Sequence[str]) -> None:
     await intake.forget(working, keys)
 
 
+def _set_live_progress(import_pk: int, step: str, done: int, total: int) -> None:
+    """Update in-memory per-year progress while a job holds its main DB transaction."""
+    _live_progress[import_pk] = (step, done, total)
+
+
+def live_progress(job: SaftImport) -> tuple[str | None, int, int]:
+    """Current ``(step, done, total)`` for ``job``, preferring live in-flight state."""
+    current = _live_progress.get(job.id)
+    if current is not None:
+        return current
+    return job.step, job.done, job.total
+
+
 async def _progress(
     sessions: Sessions, import_pk: int, step: str, done: int, total: int | None = None
 ) -> None:
     """Say how far the work has come, in a transaction of its own so the page sees it now."""
+    _live_progress.pop(import_pk, None)
     values: dict[str, Any] = {"step": step, "done": done, "updated_at": utc_now()}
     if total is not None:
         values["total"] = total
@@ -122,6 +141,7 @@ async def _progress(
 
 
 async def _finish(sessions: Sessions, import_pk: int, **values: Any) -> None:
+    _live_progress.pop(import_pk, None)
     async with sessions() as db:
         await db.execute(
             update(SaftImport)

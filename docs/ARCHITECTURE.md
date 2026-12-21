@@ -23,8 +23,8 @@ flowchart LR
     IDURA[Idura, EU<br/>BankID sign-in]
     ALT[Altinn 3<br/>instance APIs]
     SKE[Skatteetaten APIs]
-    LOYND[Løynd, EEA<br/>Lite, Medium, Smart & OCR]
-    VERTEX[Google Cloud Vertex AI, EU<br/>Ultra tier, text-only]
+    LOYND[Løynd, EEA<br/>Lite, Medium, Smart]
+    VERTEX[Google Cloud Vertex AI, EU<br/>Ultra tier, multimodal]
     MOLLIE[Mollie, EEA<br/>KI plan payments]
 
     FE -->|/api/*| CADDY
@@ -38,8 +38,8 @@ flowchart LR
     BE -->|code exchange, private_key_jwt| IDURA
     BE -->|token exchange| ALT
     BE --> SKE
-    BE -->|KI on: open models & OCR| LOYND
-    BE -->|KI Pro/Ekspert: Ultra only| VERTEX
+    BE -->|KI on: open models| LOYND
+    BE -->|KI Pro/Ekspert: Ultra| VERTEX
     BE -->|create, re-fetch| MOLLIE
     MOLLIE -.->|webhook: a payment id| CADDY
     FE -->|checkout redirect| MOLLIE
@@ -711,7 +711,7 @@ three questions: how much moved, when, and **what it was for**.
 That third one is the whole design. A bank statement cannot tell a deductible
 cost from a private withdrawal, and the difference is exactly what the
 næringsspesifikasjon and the MVA-melding are built from. So the register asks,
-with a catalogue of types (`domain/ledger/cashflow.py`) that each carry:
+with a catalogue of types (`domain/ledger/cashflow/`) that each carry:
 
 - the **account** the amount books to and, through that account, the per-year
   `GroupingCategory`/`GroupingCode` that becomes a skattemelding post;
@@ -770,7 +770,7 @@ Salg 1 250 kr, 25 % mva                 Kontorrekvisita 625 kr, 25 % mva
   code 0 for every category, so the gross amount goes to the cost, and is
   refused codes that deduct or charge VAT. Switching the status moves what new
   entries are offered and never touches a posted one
-  ([integrations/mva.md](integrations/mva.md#registration-status-built-2026-10-09)).
+  ([integrations/mva.md](integrations/mva.md#registration-status-built-2026-10-09-updated-2026-11-29)).
 - A category may be booked to **another account of the same type** the company
   added to its kontoplan, never across types and never to a deactivated or
   locked account (`service._basis_account`).
@@ -824,11 +824,18 @@ year, so changing either would rewrite what past filings said.
 `myntos.storage`). PDF, PNG, JPEG, WebP, GIF and HEIC, each verified by magic
 number rather than by the uploader's `Content-Type` or extension; the storage
 key is generated and never derived from the filename; the SHA-256 is stored so the file handed to an auditor can be
-proven to be the one uploaded. The archive is **append-only**: there is no
-delete endpoint, because bokføringsloven § 13 requires primary documentation to
-stay available for five years after the financial year ends. The one thing
-that deletes a stored file is the daily purge of companies an owner deleted
-from Myntos, and only once those five years are over
+proven to be the one uploaded. The archive is **append-only**: there is no hard-delete endpoint, because
+bokføringsloven § 13 requires primary documentation to stay available for five
+years after the financial year ends. When a wrong file is accidentally attached
+to a voucher, `POST /api/v1/companies/{company_id}/dokument/{attachment_id}/fjern`
+records `removed_at`, `removed_by_user_id` and an optional `removed_reason`
+while leaving the database row, SHA-256 digest and stored bytes untouched for
+the five-year audit trail (excluded from active voucher lists, duplicate checks,
+tax-return linking and KI reading, while still downloadable by id, inspectable
+under `removed_documents` / `removed_attachments`, and preserved under
+`bilag/fjernet/` in repatriation exports). The one thing that deletes a stored
+file is the daily purge of companies an owner deleted from Myntos, and only
+once those five years are over
 ([gdpr.md § Deleting a company](gdpr.md#deleting-a-company)).
 
 **Dokumentarkiv** (`company_document`, `/dokumentarkiv/`) is deliberately
@@ -1186,7 +1193,7 @@ everywhere is no easier to find than one present where you are.
 | `/reise/` | Travel claims (`reiseregning`), employee receipt outlays (`utlegg`), and ENK mileage log (`kjorebok`) with verified year-versioned 2026 Norwegian statutory rates (`domain/reise/rates.py`): live Skatteetaten tax-free (`3.50 kr/km`) vs. Statens reiseregulativ (`5.30 kr/km`) calculator and tax-free/taxable split, diett and meal deductions (`-20 % / -30 % / -50 %`), ENK `< 6 000 km/yr` per-vehicle cap and progress bars, ENK flat-rate diett refusal (skatteloven § 6-1), balanced double-entry booking in journal `REISE` (`7100`/`7150`/`7140`/`7160`/`2710` against `2910`, payout `2910`/`1920`, ENK `7080`/`2060`), receipt attachments, pure-Python printable PDF (`domain/reise/pdf.py`), and reversal with written reason. Reached from the company menu («Reise og kjørebok») |
 | `/tidligere-program/` | «Hent regnskapet fra et annet program»: the old program's SAF-T files, one per year, uploaded once and read and posted on the server (see [§ Work done after the answer](#work-done-after-the-answer)); the review in tiles and folded lists; «Programmet du kommer fra», which adds what one program has (`lib/programs.ts`); with Tripletex chosen, «Vedlegg fra Tripletex», Tripletex's printout of the vouchers with attachments, each voucher's pages put on the voucher with its number ([integrations/saf-t.md](integrations/saf-t.md)); the parallel run's comparison. Reached from the overview (a card while the books are empty, and the note), `/inngaende-balanse/` and the move guides (with `?fra=` naming the guide's program) |
 | `/bilag/` | The bilagsjournal: every posted voucher of a year from every journal, newest first, with its lines and its documents in the bilag archive; narrowed to an account, its movements and balance (1920: the bank's ins and outs), or to the vouchers with a document («Bare bilag med dokument»). Reached from «Se alle bilag →» on the overview and from a finished import |
-| `/regnskap/` | Statutory accounting reports (bokføringsloven § 5) in five tabs, each with pure-Python PDF and Norwegian Excel CSV exports: «Resultat og balanse» (every year side by side or custom date range `fra`/`til`, grouped by NS 4102 class, `domain/ledger/report.py`), «Saldobalanse» (trial balance with IB, period debit/credit, net change, UB), «Hovedbok» (general ledger specification per account), «Kunde- og leverandørspesifikasjon» (aged open items reconciled to 1500/2400), and «MVA-spesifikasjon» (SAF-T VAT code summary plus underlying posted lines) (`domain/ledger/statutory.py`, `report_pdf.py`, `report_csv.py`). Reached from «Regnskapet år for år» on the overview, which also says where the books stop once a VAT deadline has passed with nothing posted since (`positions_as_of` on the summary) |
+| `/regnskap/` | Statutory accounting reports (bokføringsloven § 5) in five tabs, each with pure-Python PDF and Norwegian Excel CSV exports: «Resultat og balanse» (every year side by side or custom date range `fra`/`til`, grouped by NS 4102 class, `domain/ledger/report.py`), «Saldobalanse» (trial balance with IB, period debit/credit, net change, UB), «Hovedbok» (general ledger specification per account), «Kunde- og leverandørspesifikasjon» (aged open items reconciled to 1500/2400), and «MVA-spesifikasjon» (SAF-T VAT code summary plus underlying posted lines) (`domain/ledger/statutory/`, `report_pdf.py`, `report_csv.py`). Reached from «Regnskapet år for år» on the overview, which also says where the books stop once a VAT deadline has passed with nothing posted since (`positions_as_of` on the summary) |
 | `/analyse/` | Inntekter, kostnader and resultat før skatt for this year, the last twelve months or an earlier year, against the same dates a year earlier: three figures, two or three template sentences, columns per month and donuts per account, every number from the books and none from a model (supplied by the optional `myntos-ki` plugin via `myntos.ext`; `GET …/analyse`). The period and the comparison are remembered per company in the browser. In the top menu when KI is enabled (`myntos-ki/docs/analyse.md`) |
 | `/arsavslutning/` | One financial year's result, tax (AS) and disposition, shown line by line before a confirmed close; reopening with a reason and the log of both. Reached from the overview's note |
 | `/perioder/` | Monthly period locks (`periodelas`) for any open financial year (lock single month, lock up to a cutoff month, unlock with mandatory written reason, immutable lock/unlock history) and the company's filterable chronological event log (`hendelseslogg`) with Norwegian Excel CSV export. Reached from the company menu («Periodelås og hendelseslogg») and the overview's note |
@@ -1320,13 +1327,13 @@ Integration code contains no business logic. The exceptions are few enough to
 name, and each is acceptable for the same reason: it lets the domain describe
 something without reaching out for it.
 
-- `domain/bilag/service.py`, `domain/faktura/service.py` and
-  `domain/bank/service.py` take a `storage.base.DocumentStorage`, which is a
+- `domain/bilag/service.py`, `domain/faktura/service/` and
+  `domain/bank/service/` take a `storage.base.DocumentStorage`, which is a
   `Protocol`: the caller passes the backend, and the domain never chooses local
   or R2. `domain/bilag/service.py` also uses `storage.keys.thumbnail_key`, a
   pure function, because where a thumbnail lives is derived from the original's
   key and a second copy of that rule would drift.
-- `domain/ledger/service.py` imports `integrations.brreg.RegisteredUnit`, the
+- `domain/ledger/service/` imports `integrations.brreg.RegisteredUnit`, the
   data type a register lookup returns, to copy its fields onto a company. The
   lookup itself happens in the endpoint (`api/v1/companies.py`).
 
@@ -1347,27 +1354,30 @@ Norway and the EU/EEA with zero model training and no disk retention.** Routing
 splits cleanly across two audited built-in providers, plus an explicit opt-in
 custom backend:
 
-- **Open models and all receipt/image OCR on [Løynd](https://loynd.no):**
-  built-in open models (`Lite`, `Medium`, `Smart`), background `Analyse`
-  reading, and all image/PDF transcription run via Løynd with zero training and
-  zero retention. `Lite`, all receipt/image OCR, and background `Analyse`
+- **Open multimodal models on [Løynd](https://loynd.no):** built-in open
+  models (`Lite`, `Medium`, `Smart`) and background `Analyse` reading run via
+  Løynd with zero training and zero retention. `Lite` and background `Analyse`
   reading always run on Løynd's own servers in Norway; `Medium` and `Smart` run
   on Løynd's servers in Norway when free and otherwise on **OVHcloud (AI
-  Endpoints) in France** (Løynd's EEA sub-processor).
+  Endpoints) in France** (Løynd's EEA sub-processor). Images and scanned PDFs
+  are read natively by whichever level the user chose (digital PDFs extract
+  locally in an isolated `pypdf` child process with zero AI calls).
 - **Optional «Ultra» tier on Google Cloud Vertex AI in the EU:** (`Level.ULTRA`,
   owner's decision of 2026-11-30), available exclusively when a user in a
-  company on `KI Pro` or `KI Ekspert` selects «Ultra». Routes **text-only**
-  prompts to a closed-weights Google Gemini model on Google Cloud Vertex AI
-  (`myntos_ki.integrations.vertex`), hard-pinned to the `eu` multi-region with
-  `EPHEMERAL` RAM-only caching (no disk retention), zero model training, and no
-  web search or grounding (Google's automated safety filters may in rare flagged
-  cases retain a flagged request in the EU for up to 90 days for abuse
-  monitoring). Raw images and raw PDFs are never sent here; image transcription
-  always stays on Løynd's Norwegian servers.
+  company on `KI Pro` or `KI Ekspert` selects «Ultra». Routes text, EXIF-stripped
+  images, and scanned PDFs natively to a closed-weights Google Gemini model on
+  Google Cloud Vertex AI (`myntos_ki.integrations.vertex`), hard-pinned to the
+  `eu` multi-region with `EPHEMERAL` RAM-only caching (no disk retention), zero
+  model training, and no web search or grounding (Google's automated safety
+  filters may in rare flagged cases retain a flagged request in the EU for up
+  to 90 days for abuse monitoring). Digital PDFs still extract locally via
+  `pypdf` first.
 - **Optional per-company custom AI backend (`/utvikler/#ki-backend`):**
   explicitly configured and enabled by an owner or administrator (see below),
   in which case the company accepts EEA/privacy responsibility for its chosen
-  endpoint.
+  endpoint. Images go to the custom endpoint first when it supports vision,
+  falling back automatically to built-in Løynd OCR if the custom endpoint is
+  text-only (when built-in Løynd is configured and fallback is allowed).
 
 No other built-in model provider and no non-EU endpoints exist. That shape does
 three jobs at once:
@@ -1380,13 +1390,12 @@ three jobs at once:
   (`frontend/src/data/underdatabehandlere.ts`) that renders both `/personvern/`
   and `/databehandleravtale/`. Until 2026-11 every page said "in Norway"; the
   paid levels ended that, so the built-in promise everywhere is Norway/EU (EEA),
-  while «Lite», background `Analyse` reading, and all receipt/image OCR remain
-  Norway-only.
+  while «Lite» and background `Analyse` reading remain Norway-only.
 - **Small, audited outbound surface.** Every built-in prompt leaves through two
   explicit client modules in `myntos-ki` (`myntos_ki.integrations.loynd` for
-  open models/OCR and `myntos_ki.integrations.vertex` for `Ultra` text-only),
-  plus the opt-in custom OpenAI-compatible client (`myntos_ki.ki.backend`).
-  There are no ad-hoc model calls anywhere else in the codebase.
+  open models and `myntos_ki.integrations.vertex` for `Ultra`), plus the opt-in
+  custom OpenAI-compatible client (`myntos_ki.ki.backend`). There are no ad-hoc
+  model calls anywhere else in the codebase.
 - **Configurable without a rewrite.** Løynd speaks the OpenAI chat-completions
   shape behind `LOYND_BASE_URL` for deployment-level switching, and individual
   companies can point `Medium`/`Smart` (and optionally `Lite`) at their own
@@ -1419,8 +1428,10 @@ choices sit beside it:
   key / Løynd on-prem (`loynd.no/on-prem/`) or a self-hosted / custom server,
   for «Medium» and «Smart» (and optionally «Lite» under Advanced settings).
   Levels covered by an enabled custom backend unlock without a Myntos KI plan
-  and never count against Myntos's weekly quota. Image/PDF OCR (`extract_file`
-  and `ask_about_image`) always stays on built-in Løynd in Norway. Every API key
+  and never count against Myntos's weekly quota. Digital PDFs extract locally
+  via `pypdf`; images are sent to the company's custom endpoint first and fall
+  back automatically to built-in Løynd OCR in Norway only if the custom model
+  is text-only (and built-in fallback is allowed). Every API key
   and custom HTTP header is sealed at rest with Fernet (`KI_BACKEND_ENCRYPTION_KEY`,
   falling back to `WEBHOOK_ENCRYPTION_KEY` / `TOTP_ENCRYPTION_KEY` /
   `GOVERNMENT_TOKEN_KEY`; fail-closed 503 if unset), every URL passes strict
@@ -1447,14 +1458,16 @@ first three are Løynd configuration (`LOYND_MODEL`, `LOYND_MODEL_MEDIUM`,
 | --- | --- | --- |
 | `free` | Løynd's own open model on its own machines in Norway | Nobody: it costs Myntos nothing per call, so it is counted against nothing and every company has it, for good |
 | `medium`, `thinking` | Løynd's own machines in Norway when free, otherwise OVHcloud (AI Endpoints) in France (Løynd's EEA sub-processor), zero training/retention | Any active KI plan (`start`, `pluss`, `pro`, `ekspert`), deducted at Løynd's live NOK prices against a weekly NOK value budget (shown as % remaining) |
-| `ultra` | Closed-weights Google Gemini on Google Cloud Vertex AI in the EU (`eu` multi-region, text-only, never raw images/PDFs, `EPHEMERAL` RAM-only caching, zero training, no disk retention, no search/grounding; `myntos_ki.integrations.vertex` hard-refuses non-EU locations) | Exclusively **`KI Pro`** and **`KI Ekspert`**, deducted from the same weekly NOK value budget including Gemini's reasoning tokens and discounted RAM cache hits |
+| `ultra` | Closed-weights Google Gemini on Google Cloud Vertex AI in the EU (`eu` multi-region, native text + EXIF-stripped images + scanned PDFs, `EPHEMERAL` RAM-only caching, zero training, no disk retention, no search/grounding; `myntos_ki.integrations.vertex` hard-refuses non-EU locations) | Exclusively **`KI Pro`** and **`KI Ekspert`**, deducted from the same weekly NOK value budget including Gemini's reasoning tokens and discounted RAM cache hits |
 
-**Pictures never leave the free model.** `/ki/les` and a bilag's images go to
-`settings.loynd_model` whatever the level, and count against no plan: the
-larger models (including `ultra`) do not look at pictures, and a picture is the
-most personal thing a box is given. Only the text read from it goes on at the
-chosen level. That is what keeps "pictures are read in Norway" true on the help
-pages.
+**Each level reads images natively (never downgraded through `Lite`).** Digital
+PDFs extract deterministically in an isolated local `pypdf` process (0 kr, no
+model call). Uploaded receipt/chat images (EXIF/GPS stripped) and scanned PDFs
+are read natively by the chosen level (`Lite` in Norway, `Medium`/`Smart` on
+Løynd EU, `Ultra` on Vertex AI EU, or a multimodal custom backend with automatic
+fallback to Løynd OCR for text-only custom endpoints). In-memory `reading_cache`
+entries are scoped per company and KI level so upgrading from `Lite` to a higher
+tier never replays a weaker model's transcription.
 
 **Paid plans have weekly value-based quotas (% for users, NOK in the backend)
 and monthly section 5-1 invoicing** (optional `myntos-ki` plugin:
@@ -1629,6 +1642,7 @@ cost:
 | `avdrag_lan` / `laneopptak` | 2220 | Principal. Deducting it would deduct the same money twice, once when the loan bought something |
 | `valutatap` / `valutagevinst` | 8160 / 8060 | A finance line. `Annen driftskostnad` put an exchange-rate movement among the running expenses, at 25 % input VAT on a deduction nobody was charged |
 | `salg_driftsmiddel` | 1250 | Used equipment sold is the asset leaving, not turnover. Output VAT is real and does apply |
+| `kundefordring_oppgjor` / `leverandorgjeld_oppgjor` | 1500 / 2400 | Settles open opening-balance or SAF-T customer receivables / supplier payables without double-counting revenue, expense, or VAT; always VAT code `0`, locked to 1500/2400, enforces matching party type, and FIFO-nets open items in `subledger.py` |
 
 `valutatap` and `valutagevinst` are what the eBay bilag's 1 584,41 actually is:
 27 850,81 out and 26 266,40 back for the same GBP 2 137,00. The warning about a
@@ -2134,13 +2148,25 @@ buyer, not the company, not the ledger. The question does not need them.
   same SAF-T code as food).
 - **Money is exact decimals.** Floating point never touches amounts.
 - **A company is paid into many accounts, and a document says which.**
-  `CompanyBankAccount` is a table with exactly one `is_primary` row per company
-  (partial unique index), because a business keeps its skattetrekk apart from
-  its operating money (skattebetalingsloven § 5-12), and one column could hold
-  only the first of them. `SalesDocument.bank_account_id` is the choice and is
+  `CompanyBankAccount` holds Norwegian bank accounts (`norsk_bank`, `1920`),
+  brokerage accounts (`aksjemegler`, e.g. Nordnet), foreign bank accounts
+  (`utenlandsk_bank`), and other deposit accounts (`annet`). Non-Norwegian
+  kinds automatically provision NS 4102 sub-accounts under `1960` (`1960`,
+  `1961`, ...) marked `is_bank_account=True` (SAF-T `1920`), while brokerage
+  and `annet` accounts are excluded from `is_primary`, outgoing invoices, and
+  `pain.001`. At most one invoice-eligible row per company is `is_primary`
+  (partial unique index). `SalesDocument.bank_account_id` is the choice and is
   `ON DELETE SET NULL`; `SalesDocument.seller_bank_account` is the snapshot the
   PDF and the EHF read, so closing an account never rewrites what an issued
   invoice said. See [integrations/efaktura.md](integrations/efaktura.md).
+- **Securities & broker ledger (`domain/verdipapirer/`, journal `VERD`):**
+  `OwnedSecurity` + `SecurityTransaction` post immutable vouchers in `VERD` for
+  bank↔broker transfers (`1920 <-> 1960`), purchases (capitalising *kurtasje*),
+  partial/full FIFO or average-cost sales (`8074`/`8174`), dividends with
+  optional withholding tax (`8090`/`8179`), and year-end valuation adjustments
+  (`8115`/`8100`/`8080`, enforcing `13xx` historical cost ceiling), with
+  audit-trail reversals, GL reconciliation, and year-accurate AS fritaksmetoden
+  integration into `skattemelding`.
 - **The bank's statement is evidence, and reconciling is a link.** An imported
   camt.053 file is archived whole and refused unless it adds up to its own
   closing balance; its lines are unique per account on the bank's reference (or
@@ -2160,7 +2186,7 @@ buyer, not the company, not the ledger. The question does not need them.
   Fernet-encrypted at rest (`PAYROLL_PII_ENCRYPTION_KEY`) and deduplicated per
   company via keyed HMAC-SHA256. Skatteetaten Skattekort
   (`integrations/skatteetaten/skattekort.py`) and A-melding A02/A03/A07
-  (`integrations/skatteetaten/amelding.py`) run over Maskinporten systembruker;
+  (`integrations/skatteetaten/amelding/`) run over Maskinporten systembruker;
   A07 figures reconcile against `LONN` accounts `5000`, `2600`, and `2770` down
   to 1 øre; monthly `a_melding` and annual `sammenstillingsoppgave` deadlines
   appear in `/frister/` exclusively for companies with active employees or
@@ -2192,11 +2218,25 @@ buyer, not the company, not the ledger. The question does not need them.
   `@lru_cache`d. Deploy with `./update.sh`, which syncs, migrates, restarts,
   and verifies rather than leaving that to memory.
 - **Database:** **Neon managed PostgreSQL in Frankfurt, Germany
-  (`eu-central-1`, EEA)** with continuous point-in-time recovery (PITR).
-  Connect directly with asyncpg; Hyperdrive is JS-Workers-only and its default
-  query caching is dangerous for ledger reads anyway. EEA-owned managed
-  Postgres providers (such as Aiven) remain a straightforward migration hedge
-  against US CLOUD-Act concerns if ever needed.
+  (`eu-central-1`, EEA)** with continuous point-in-time recovery (PITR) and
+  5-minute scale-to-zero compute. Connect directly with asyncpg (or via Neon's
+  `-pooler` PgBouncer endpoint — `myntos.db.session` auto-detects `-pooler`
+  hostnames and passes `statement_cache_size=0`); Hyperdrive is JS-Workers-only
+  and its default query caching is dangerous for ledger reads anyway.
+  `myntos.db.session` uses `pool_recycle=240` plus a zero-RTT SQLAlchemy
+  `checkout` listener (`driver_connection.is_closed()`) instead of
+  `pool_pre_ping` so healthy checkouts pay no extra round trip to Frankfurt
+  while pooled sockets closed asynchronously by Neon or PgBouncer are replaced
+  transparently before use; `retry_first_read_on_disconnect` handles silent
+  half-open TCP resets on a fresh session's first read. To let serverless
+  compute scale to zero during quiet periods, periodic background sweeps
+  coalesce onto shared UTC `:00` / `:30` wall-clock ticks
+  (`myntos.core.schedule`, with 30-minute defaults for status snapshots,
+  Peppol reconciliation, and daytime-only notifications), and the web header
+  badge poller (`frontend/src/lib/header_badges.ts`) pauses after 10 minutes
+  of user inactivity instead of polling unattended desktop tabs overnight.
+  EEA-owned managed Postgres providers (such as Aiven) remain a
+  straightforward migration hedge against US CLOUD-Act concerns if ever needed.
 - **Documents:** **Cloudflare R2** bucket created with **`jurisdiction=eu`**
   (immutable after creation: create it right the first time; location *hints*
   are not a compliance mechanism), operated as an append-only bilag archive
@@ -2220,13 +2260,14 @@ buyer, not the company, not the ledger. The question does not need them.
     Financial XML, Excel workbooks, all bilag files, and a SHA-256 manifest) at
     any time from `/saft/`.
 - **Peppol access point:** Ademico Software (Belgium), which hosts in the
-  EU, with one Basic Auth + access-token credential for the deployment.
+  EU, using OAuth2 client credentials (`ADEMICO_CLIENT_ID` /
+  `ADEMICO_CLIENT_SECRET` + `ADEMICO_TOKEN`, with legacy Basic Auth fallback).
   Companies are registered without email or phone details and send-only by
   default; receiving in ELMA/SMP is an explicit per-company opt-in. Ademico
   pushes incoming EHF documents and delivery updates for all companies to one
   webhook, which believes nothing it is told until Ademico confirms it, and a
-  sweep every 15 minutes catches what no push brought. See
-  [integrations/peppol.md](integrations/peppol.md).
+  wall-clock aligned safety-net sweep every 30 minutes catches what no push
+  brought. See [integrations/peppol.md](integrations/peppol.md).
 
 ### Why EEA hosting is legal (and what the product must do about it)
 
@@ -2276,8 +2317,8 @@ ordered to store in Norway after a compliance breach.
 - **Transport/API hardening:** security headers middleware on every response
   (`core/security.py`), explicit CORS allow-list, `Cache-Control: no-store` on
   API responses. The OpenAPI document is served in production too, at
-  `/api/v1/openapi.json` without a credential (since 2026-10-21, not
-  deployed), because it is the reference agents and integrations build against
+  `/api/v1/openapi.json` without a credential (live since 2026-10-22), because
+  it is the reference agents and integrations build against
   ([agents-and-api.md](agents-and-api.md) rule 11) and says nothing the public
   source does not. The interactive `/docs` page stays off in production: it
   loads its script from a CDN and sends requests from a form, which is a
@@ -2317,8 +2358,8 @@ ordered to store in Norway after a compliance breach.
   are closed to every AI agent key and integration key. Just like agent keys,
   the company chooses and is responsible for its own receiver URL (which may
   lie outside the EEA).
-- **Connected read-only company mailboxes for KI (`domain/ki_mail/`, `api/v1/ki_mail.py`,
-  `/organisasjon/#ki-epost` under Tilkoblinger):** owners and administrators (`organization:manage`, strictly
+- **Connected read-only company mailboxes for KI (`myntos_ki.ki_mail`,
+  `myntos_ki.api.v1.ki_mail`, `/organisasjon/#ki-epost` under Tilkoblinger):** owners and administrators (`organization:manage`, strictly
   closed to all agent and integration keys) can connect up to 5 shared company
   mailboxes via **Microsoft Graph** (separate OAuth 2.0 PKCE + `bind_flow` cookie flow
   requesting only `User.Read`, `Mail.Read`, `offline_access` with `prompt=select_account`)
@@ -2333,7 +2374,7 @@ ordered to store in Norway after a compliance breach.
   and omits email-assisted answers from `ki_question_log`. Closing a company immediately
   deletes all `ki_mailbox` and `ki_mailbox_oauth_attempt` rows.
 - **Time tracking, projects and re-invoicing (`domain/timer/`,
-  `api/v1/timer.py`, `/timer/`):** company-scoped projects (`time_project`,
+  `api/v1/timer/`, `/timer/`):** company-scoped projects (`time_project`,
   optionally linked to a customer `party` and an analytical `dimension_value`),
   decimal hour entries (`time_entry`), and billable outlays with markup
   (`project_rebill_expense`). One-click billing
@@ -2405,10 +2446,10 @@ ordered to store in Norway after a compliance breach.
     readable with zero downtime; encrypted rows fail closed if the key is
     missing or tampered with.
 - **Public service status (`/status/`, `GET /api/v1/status`, `/sikkerhet/`):**
-  `status_check` (90-day retention, recorded every 5 minutes in lifespan and
-  purged daily) and `status_incident` (zero-PII public notices managed from
-  `/drift/`) power the public `/status/` page and live encryption verification
-  on `/sikkerhet/`. Because `/status/` is served from Cloudflare Workers
+  `status_check` (90-day retention, recorded every 30 minutes wall-clock aligned
+  in lifespan to preserve Neon scale-to-zero and purged daily) and
+  `status_incident` (zero-PII public notices managed from `/drift/`) power the
+  public `/status/` page and live encryption verification on `/sikkerhet/`. Because `/status/` is served from Cloudflare Workers
   independently of the API server, it remains reachable during an origin outage
   and supports an optional independent Cron monitor in
   `infra/cloudflare/status-worker/` (`PUBLIC_STATUS_EDGE_URL`).

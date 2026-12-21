@@ -261,9 +261,6 @@ export interface CreateDividendPayload {
 export const listLoans = (companyId: number): Promise<LoanListResponse> =>
   request<LoanListResponse>(`/api/v1/companies/${companyId}/laan`);
 
-export const getLoan = (companyId: number, loanId: number): Promise<CompanyLoan> =>
-  request<CompanyLoan>(`/api/v1/companies/${companyId}/laan/${loanId}`);
-
 export const createLoan = (companyId: number, payload: CreateLoanPayload): Promise<CompanyLoan> =>
   json<CompanyLoan>(`/api/v1/companies/${companyId}/laan`, 'POST', payload);
 
@@ -337,9 +334,6 @@ export const reverseLoanEvent = (
 export const listDividends = (companyId: number): Promise<DividendListResponse> =>
   request<DividendListResponse>(`/api/v1/companies/${companyId}/utbytte`);
 
-export const getDividend = (companyId: number, dividendId: number): Promise<DividendDecision> =>
-  request<DividendDecision>(`/api/v1/companies/${companyId}/utbytte/${dividendId}`);
-
 export const createDividend = (
   companyId: number,
   payload: CreateDividendPayload,
@@ -404,6 +398,33 @@ export type SecurityType =
   | 'obligasjon'
   | 'annet';
 
+export type SecurityEventType = 'kjop' | 'salg' | 'utbytte' | 'verdiendring';
+export type SecurityCostMethod = 'fifo' | 'snitt';
+
+export interface SecurityTransaction {
+  id: number;
+  security_id: number;
+  event_type: SecurityEventType;
+  event_date: string;
+  quantity: string;
+  price_per_unit: string | null;
+  gross_amount: string;
+  fee_amount: string;
+  withholding_tax: string;
+  cost_basis_delta: string;
+  book_value_adjustment_delta: string;
+  realized_gain_loss: string;
+  payment_account_number: string | null;
+  counter_account_number: string | null;
+  transaction_id: number | null;
+  voucher_no: string | null;
+  reversal_transaction_id: number | null;
+  reversal_voucher_no: string | null;
+  reversed: boolean;
+  note: string | null;
+  created_at: string;
+}
+
 export interface OwnedSecurity {
   id: number;
   company_id: number;
@@ -415,6 +436,10 @@ export interface OwnedSecurity {
   quantity: string;
   acquisition_cost: string;
   account_code: string;
+  broker_account_number?: string | null;
+  book_value_adjustment?: string;
+  book_value?: string;
+  average_cost_per_unit?: string | null;
   fritaksmetoden_eligible: boolean;
   acquired_on: string | null;
   disposed_on: string | null;
@@ -423,6 +448,7 @@ export interface OwnedSecurity {
   note: string | null;
   created_at: string;
   updated_at: string;
+  transactions?: SecurityTransaction[];
 }
 
 export interface OwnedSecurityCreate {
@@ -434,6 +460,8 @@ export interface OwnedSecurityCreate {
   quantity?: string;
   acquisition_cost?: string;
   account_code?: string;
+  broker_account_number?: string | null;
+  book_value_adjustment?: string;
   fritaksmetoden_eligible?: boolean;
   acquired_on?: string | null;
   disposed_on?: string | null;
@@ -448,8 +476,85 @@ export interface SecuritiesList {
   company_id: number;
   securities: OwnedSecurity[];
   total_acquisition_cost: string;
+  total_book_value?: string;
   total_dividends_received: string;
   total_realized_gain_loss: string;
+}
+
+export interface BrokerAccountBalance {
+  bank_account_id: number | null;
+  account_kind: 'norsk_bank' | 'aksjemegler' | 'utenlandsk_bank' | 'annet';
+  account: string | null;
+  label: string;
+  currency: string;
+  ledger_account_number: string;
+  ledger_account_description: string;
+  gl_balance: string;
+}
+
+export interface SecurityGlReconciliation {
+  account_number: string;
+  description: string;
+  register_book_value: string;
+  gl_balance: string;
+  difference: string;
+  status: 'avstemt' | 'avvik';
+}
+
+export interface FritaksmetodenOverview {
+  exempt_dividends: string;
+  taxable_three_percent: string;
+  exempt_realized_gain: string;
+  non_deductible_realized_loss: string;
+  security_count: number;
+}
+
+export interface AccountTransferItem {
+  voucher_id: number;
+  voucher_no: string;
+  occurred_on: string;
+  from_account: string;
+  from_account_description: string;
+  to_account: string;
+  to_account_description: string;
+  amount: string;
+  fee_amount: string;
+  description: string;
+  reversed: boolean;
+  reversal_voucher_no: string | null;
+  created_at: string;
+}
+
+export interface SecuritiesOverview {
+  company_id: number;
+  year: number;
+  as_of: string;
+  broker_accounts: BrokerAccountBalance[];
+  gl_reconciliation: SecurityGlReconciliation[];
+  year_fritaksmetoden: FritaksmetodenOverview;
+  recent_transfers: AccountTransferItem[];
+}
+
+export interface SecurityEventPosted {
+  company_id: number;
+  journal: string;
+  voucher_id: number;
+  voucher_no: string;
+  event: SecurityTransaction;
+  security: OwnedSecurity;
+}
+
+export interface AccountTransferPosted {
+  company_id: number;
+  journal: string;
+  voucher_id: number;
+  voucher_no: string;
+  occurred_on: string;
+  from_account: string;
+  to_account: string;
+  amount: string;
+  fee_amount: string;
+  description: string;
 }
 
 export type FormueAssetKind = 'eiendom' | 'verdipapir' | 'annet';
@@ -494,6 +599,12 @@ export interface FormueValuationList {
   total_formue_value: string;
 }
 
+export const getSecuritiesOverview = (
+  companyId: number,
+  year: number,
+): Promise<SecuritiesOverview> =>
+  request<SecuritiesOverview>(`/api/v1/companies/${companyId}/verdipapirer/oversikt?aar=${year}`);
+
 export const listSecurities = (companyId: number): Promise<SecuritiesList> =>
   request<SecuritiesList>(`/api/v1/companies/${companyId}/verdipapirer`);
 
@@ -516,6 +627,115 @@ export const updateSecurity = (
 
 export const deleteSecurity = (companyId: number, securityId: number): Promise<void> =>
   request<void>(`/api/v1/companies/${companyId}/verdipapirer/${securityId}`, { method: 'DELETE' });
+
+export const postSecurityPurchase = (
+  companyId: number,
+  securityId: number,
+  payload: {
+    event_date: string;
+    quantity: string;
+    gross_amount: string;
+    fee_amount?: string;
+    payment_account?: string | null;
+    note?: string | null;
+  },
+): Promise<SecurityEventPosted> =>
+  json<SecurityEventPosted>(
+    `/api/v1/companies/${companyId}/verdipapirer/${securityId}/kjop`,
+    'POST',
+    payload,
+  );
+
+export const postSecuritySale = (
+  companyId: number,
+  securityId: number,
+  payload: {
+    event_date: string;
+    quantity: string;
+    gross_amount: string;
+    fee_amount?: string;
+    payment_account?: string | null;
+    cost_method?: SecurityCostMethod;
+    note?: string | null;
+  },
+): Promise<SecurityEventPosted> =>
+  json<SecurityEventPosted>(
+    `/api/v1/companies/${companyId}/verdipapirer/${securityId}/salg`,
+    'POST',
+    payload,
+  );
+
+export const postSecurityDividend = (
+  companyId: number,
+  securityId: number,
+  payload: {
+    event_date: string;
+    gross_amount: string;
+    withholding_tax?: string;
+    payment_account?: string | null;
+    income_account?: string | null;
+    note?: string | null;
+  },
+): Promise<SecurityEventPosted> =>
+  json<SecurityEventPosted>(
+    `/api/v1/companies/${companyId}/verdipapirer/${securityId}/utbytte`,
+    'POST',
+    payload,
+  );
+
+export const postSecurityValuation = (
+  companyId: number,
+  securityId: number,
+  payload: {
+    event_date: string;
+    new_book_value: string;
+    note?: string | null;
+  },
+): Promise<SecurityEventPosted> =>
+  json<SecurityEventPosted>(
+    `/api/v1/companies/${companyId}/verdipapirer/${securityId}/verdiendring`,
+    'POST',
+    payload,
+  );
+
+export const reverseSecurityEvent = (
+  companyId: number,
+  eventId: number,
+  explanation: string,
+): Promise<SecurityEventPosted> =>
+  json<SecurityEventPosted>(
+    `/api/v1/companies/${companyId}/verdipapirer/hendelser/${eventId}/reverser`,
+    'POST',
+    { explanation },
+  );
+
+export const postAccountTransfer = (
+  companyId: number,
+  payload: {
+    occurred_on: string;
+    from_account: string;
+    to_account: string;
+    amount: string;
+    fee_amount?: string;
+    description?: string | null;
+  },
+): Promise<AccountTransferPosted> =>
+  json<AccountTransferPosted>(
+    `/api/v1/companies/${companyId}/verdipapirer/overforing`,
+    'POST',
+    payload,
+  );
+
+export const reverseAccountTransfer = (
+  companyId: number,
+  voucherId: number,
+  explanation: string,
+): Promise<AccountTransferPosted> =>
+  json<AccountTransferPosted>(
+    `/api/v1/companies/${companyId}/verdipapirer/overforinger/${voucherId}/reverser`,
+    'POST',
+    { explanation },
+  );
 
 export const listFormueValuations = (
   companyId: number,

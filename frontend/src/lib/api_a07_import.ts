@@ -35,7 +35,7 @@ export interface A07ImportRecipient {
 
 export interface A07ImportResult {
   company_id: number;
-  source: 'skatteetaten_a07' | 'fil' | string;
+  source: 'skatteetaten_a07' | 'fil' | 'pdf' | string;
   dry_run: boolean;
   a07_reference: string | null;
   opplysningspliktig_orgnr: string | null;

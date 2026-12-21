@@ -196,7 +196,9 @@ from myntos.saft.voucher_import.vat import (
     _reverse_charge_single as _reverse_charge_single,
 )
 from myntos.saft.voucher_import.vat import (
+    is_placeholder_tax_code,
     normalize_standard_tax_code,
+    resolve_tax_code,
     split_code,
     vat_home,
 )
@@ -216,10 +218,12 @@ __all__ = [
     "PlannedVoucher",
     "VoucherImport",
     "account_map",
+    "is_placeholder_tax_code",
     "normalize_standard_tax_code",
     "parts_by_date",
     "plan",
     "post",
+    "resolve_tax_code",
     "split_code",
     "vat_home",
     "voucher_number",

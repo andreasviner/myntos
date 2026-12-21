@@ -11,7 +11,7 @@ import {
   type LinePayload,
 } from '../api';
 import { el, setStatus, show } from '../dom';
-import { isoDate, kroner, todayIso } from '../format';
+import { formatDecimalInput, formatPriceInput, isoDate, kroner, todayIso } from '../format';
 import { t } from '../i18n';
 import { parseInvoiceLines } from '../produkter';
 import { fillDefinitionList, focusLineField, value } from './dom';
@@ -59,23 +59,23 @@ export function addCreditLineRow(ctx: FakturaContext, line: {
   qtyInput.type = 'text';
   qtyInput.inputMode = 'decimal';
   qtyInput.name = 'quantity';
-  qtyInput.value = line.quantity.replace('.', ',');
+  qtyInput.value = formatDecimalInput(line.quantity);
 
   const priceInput = document.createElement('input');
   priceInput.type = 'text';
   priceInput.inputMode = 'decimal';
   priceInput.name = 'unit_price';
-  priceInput.value = line.unit_price.replace('.', ',');
+  priceInput.value = formatPriceInput(line.unit_price);
 
   const taxOpt = ctx.state.catalogue.tax_options.find((o) => o.tax_code === line.tax_code);
   const taxCell = document.createElement('td');
-  taxCell.textContent = taxOpt ? `${Number(taxOpt.rate_percent)} %` : line.tax_code;
+  taxCell.textContent = taxOpt ? `${formatDecimalInput(taxOpt.rate_percent)} %` : line.tax_code;
 
   const discInput = document.createElement('input');
   discInput.type = 'text';
   discInput.inputMode = 'decimal';
   discInput.name = 'discount_percent';
-  discInput.value = line.discount_percent.replace('.', ',');
+  discInput.value = formatDecimalInput(line.discount_percent);
 
   const removeBtn = document.createElement('button');
   removeBtn.type = 'button';

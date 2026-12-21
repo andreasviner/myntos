@@ -25,13 +25,14 @@ fails validation where an absent one does not.
 from __future__ import annotations
 
 import enum
-import re
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
+
+from myntos.core.xml_safe import strip_illegal_xml_chars
 
 NAMESPACE = "urn:StandardAuditFile-Taxation-Financial:NO"
 
@@ -50,11 +51,6 @@ _V1_30_EXCHANGE_RATE_STEP = Decimal("0.00000001")
 # Dates in the file are Norwegian dates. A voucher entered at 00:30 on
 # 1 January in Oslo is a 1 January entry, though UTC still says 31 December.
 _OSLO = ZoneInfo("Europe/Oslo")
-
-# XML 1.0 forbids C0 control characters (except TAB, LF, CR), DEL, lone
-# surrogates, and U+FFFE/U+FFFF; ElementTree serializes them verbatim, which
-# breaks strict XML parsers (lxml, xmllint, Skatteetaten's validator).
-_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
 
 
 class SaftVersion(enum.StrEnum):
@@ -355,7 +351,7 @@ def _tag(name: str) -> str:
 
 def _xml_safe(text: str) -> str:
     """Strip characters forbidden by XML 1.0 so serialized XML is always well-formed."""
-    return _XML_ILLEGAL_RE.sub("", text)
+    return strip_illegal_xml_chars(text)
 
 
 def _sub(parent: ET.Element, name: str, text: str | None = None) -> ET.Element:

@@ -52,7 +52,7 @@ After an accrual schedule (periodiseringsplan) is created, you post monthly inst
 
 ## Good to know
 
-- Accrual vouchers live in the `PERIOD` journal and cannot be reversed from «Betaling»; always reverse them from «Periodisering» so the schedule status stays in sync with the general ledger.
+- Accrual vouchers live in the `PERIOD` journal and cannot be reversed from «Bokfør»; always reverse them from «Periodisering» so the schedule status stays in sync with the general ledger.
 - When reversing a whole schedule, all posted installments and the initial reclassification voucher are reversed together, returning both the balance account (1700/2970/2900) and the result account to a net impact of 0,00 kr.
 
 ## Related

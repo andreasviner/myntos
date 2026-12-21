@@ -1,0 +1,312 @@
+/* Front-page «Hva kan jeg hjelpe med?» KI welcome box and inline answer card. */
+
+.ki-welcome {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1.25rem 1.45rem;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: clamp(1.35rem, 2.8vh, 2.35rem) 0 clamp(2.4rem, 4.2vh, 3.25rem);
+}
+
+.ki-welcome-mascot {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0.1rem;
+  margin-inline-start: -0.75rem;
+  isolation: isolate;
+}
+
+.ki-welcome-mascot::before {
+  content: '';
+  position: absolute;
+  inset: 2% 4%;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 52% 52%,
+    color-mix(in srgb, var(--accent-soft) 86%, transparent) 0%,
+    transparent 68%
+  );
+  pointer-events: none;
+}
+
+:root[data-theme='dark'] .ki-welcome-mascot::before {
+  background: none;
+}
+
+.ki-welcome-mascot .myntos-mascot {
+  width: clamp(13rem, 16.5vw, 15.5rem);
+  height: auto;
+}
+
+.ki-welcome-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.75rem;
+  flex: 1 1 30rem;
+  max-width: 44rem;
+  min-width: 0;
+}
+
+.ki-welcome-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.45rem, 1.2rem + 0.7vw, 1.8rem);
+  font-weight: 720;
+  line-height: 1.16;
+  letter-spacing: -0.025em;
+  color: var(--fg-strong);
+}
+
+.ki-welcome-form {
+  width: 100%;
+}
+
+.ki-welcome-form .ki-input-box {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+:root[data-theme='dark'] .ki-welcome-form .ki-input-box {
+  border-color: var(--border-strong);
+}
+
+.ki-welcome-form .ki-input-box:hover {
+  border-color: var(--border-strong);
+}
+
+.ki-welcome-form .ki-input-box:focus-within {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    var(--shadow);
+}
+
+.ki-welcome-form .ki-input-box textarea {
+  min-height: 4.1rem;
+  max-height: 12rem;
+  padding: 0.9rem 1.1rem 0.65rem;
+  border-radius: var(--radius) var(--radius) 0 0;
+  font-size: 0.98rem;
+  line-height: 1.5;
+  resize: none;
+}
+
+.ki-welcome-form .ki-input-bar {
+  padding: 0.5rem 0.7rem 0.6rem;
+  border-top-color: color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.ki-welcome-form .ki-input-hint {
+  margin-top: 0.5rem;
+  padding-inline: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--faint);
+}
+
+.ki-home-status {
+  margin: 0.5rem 0 0;
+}
+
+.ki-home-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 1rem 1.2rem;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  box-shadow: var(--shadow);
+}
+
+.ki-home-answer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.ki-home-answer-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ki-home-answer-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.ki-home-answer-level {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 0.08rem 0.52rem;
+}
+
+.ki-home-answer-level[data-level='ultra'] {
+  color: var(--ultra-ink);
+  background: var(--ultra-soft);
+  border-color: var(--ultra-line);
+}
+
+.ki-home-answer-question {
+  margin: 0;
+  padding: 0 0 0.55rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ki-home-answer-close {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0.2rem 0.45rem;
+  font: inherit;
+  font-size: 0.84rem;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: var(--radius-small);
+}
+
+.ki-home-answer-close:hover {
+  color: var(--fg-strong);
+  background: var(--surface-2);
+}
+
+.ki-home-answer-body {
+  font-size: 0.96rem;
+  line-height: 1.55;
+  color: var(--fg);
+}
+
+.ki-home-answer-body.ki-home-streaming::after {
+  content: '▍';
+  margin-left: 0.12rem;
+  color: var(--accent);
+  animation: ki-home-blink 1s steps(2, start) infinite;
+}
+
+@keyframes ki-home-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ki-home-answer-body.ki-home-streaming::after {
+    animation: none;
+  }
+}
+
+.ki-home-answer-body p {
+  margin: 0 0 0.55rem;
+}
+
+.ki-home-answer-body p:last-child,
+.ki-home-answer-body ul:last-child,
+.ki-home-answer-body ol:last-child {
+  margin-bottom: 0;
+}
+
+.ki-home-answer-body ul,
+.ki-home-answer-body ol {
+  margin: 0 0 0.55rem;
+  padding-left: 1.25rem;
+}
+
+.ki-home-answer-body li {
+  margin: 0.2rem 0;
+}
+
+.ki-home-answer-body strong {
+  color: var(--fg-strong);
+}
+
+.ki-home-answer-body code {
+  font-size: 0.88em;
+  padding: 0.08rem 0.32rem;
+  border-radius: 0.3rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.ki-home-answer-body .chat-inline-link {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.ki-home-answer-notices {
+  margin: 0;
+  padding: 0.55rem 0.75rem 0.55rem 1.5rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-radius: var(--radius-small);
+}
+
+.ki-home-answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.15rem;
+}
+
+.ki-home-answer-actions:empty {
+  display: none;
+}
+
+@media (max-width: 48rem) {
+  .ki-welcome {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 1rem;
+    padding: 1rem 0 2.15rem;
+  }
+
+  .ki-welcome-mascot {
+    margin-top: 0;
+    margin-inline-start: 0;
+  }
+
+  .ki-welcome-mascot .myntos-mascot {
+    width: clamp(10.25rem, 38vw, 12.25rem);
+  }
+
+  .ki-welcome-copy {
+    width: 100%;
+    flex-basis: auto;
+    max-width: 100%;
+  }
+
+  .ki-welcome-form,
+  .ki-home-answer {
+    text-align: left;
+  }
+}

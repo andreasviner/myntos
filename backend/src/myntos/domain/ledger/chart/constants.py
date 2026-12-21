@@ -50,6 +50,13 @@ DEFERRED_TAX_CHANGE_ACCOUNT = "8320"
 # § 3-6 / erstatning) and land on 3900 and 8050; uncollectible receivables are
 # written off to 7830.
 REMINDER_FEE_ACCOUNT = "3900"
+# Sales outside the scope of merverdiavgiftsloven (kap. 3 unntatt: healthcare,
+# education, culture, real estate, financial services). Kept distinct from 3100
+# (0 % zero-rated / pre-registration turnover within the VAT Act) so the
+# rolling 12-month 50 000 kr registration threshold (mval § 2-1) excludes
+# unntatt turnover accurately while Skatteetaten's næringsspesifikasjon post
+# 3200 («Salg og uttak utenfor mva-loven») receives it directly.
+EXEMPT_SALES_ACCOUNT = "3200"
 INTEREST_INCOME_ACCOUNT = "8050"
 BAD_DEBT_ACCOUNT = "7830"
 # Customer overpayment advance liability (auto-seeded on demand from PERIODISERING_ACCOUNTS)
@@ -357,6 +364,39 @@ TAX_SETTLEMENT_VOUCHER_TYPE = "skatteoppgjor"
 TAX_PAYABLE_ACCOUNT = "2500"
 ADVANCE_TAX_ACCOUNT = "2540"
 TAX_EXPENSE_ACCOUNT = "8300"
+
+# Owned securities, broker cash accounts (1960+), and account transfers
+# (myntos.domain.verdipapirer). Kept in its own journal so purchases, sales,
+# dividends, fair-value adjustments, and broker transfers stay linked to their
+# security/transfer records and are reversed under /verdipapirer/ with a
+# written explanation. "verd" is four characters, inside SAF-T's nine-character
+# limit for Journal/Type.
+VERDIPAPIR_JOURNAL_ID = "VERD"
+VERDIPAPIR_JOURNAL_DESCRIPTION = "Verdipapirer og meglerkonto"
+VERDIPAPIR_JOURNAL_TYPE = "verd"
+VERDIPAPIR_BUY_VOUCHER_TYPE = "verdipapir_kjop"
+VERDIPAPIR_SELL_VOUCHER_TYPE = "verdipapir_salg"
+VERDIPAPIR_DIVIDEND_VOUCHER_TYPE = "verdipapir_utbytte"
+VERDIPAPIR_VALUATION_VOUCHER_TYPE = "verdipapir_verdiendring"
+VERDIPAPIR_TRANSFER_VOUCHER_TYPE = "kontooverforing"
+
+# Standard NS 4102 accounts used by securities and non-domestic/broker cash
+# accounts (created on demand via VERDIPAPIR_ACCOUNTS).
+BROKER_BANK_ACCOUNT = "1960"
+LONG_TERM_SHARES_ACCOUNT = "1350"
+LONG_TERM_BONDS_ACCOUNT = "1360"
+NON_MARKET_SHARES_ACCOUNT = "1800"
+MARKET_SHARES_ACCOUNT = "1810"
+MARKET_BONDS_ACCOUNT = "1830"
+OTHER_FINANCIAL_INSTRUMENTS_ACCOUNT = "1880"
+SECURITY_GAIN_ACCOUNT = "8074"
+OTHER_FINANCE_INCOME_ACCOUNT = "8079"
+FAIR_VALUE_INCREASE_ACCOUNT = "8080"
+DIVIDEND_INCOME_ACCOUNT = "8090"
+FAIR_VALUE_DECREASE_ACCOUNT = "8100"
+FINANCIAL_WRITEDOWN_ACCOUNT = "8115"
+SECURITY_LOSS_ACCOUNT = "8174"
+OTHER_FINANCE_COST_ACCOUNT = "8179"
 
 # VAT code meaning "no VAT treatment", the default for wages, interest,
 # insurance and everything else outside the VAT system. Excluded from the

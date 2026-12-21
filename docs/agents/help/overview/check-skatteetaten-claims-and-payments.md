@@ -64,7 +64,7 @@ Skatteetaten over the last 12 months.
   Skatteetaten's balance; figures are always fetched live for this company
   alone.
 - After paying from the bank, remember to record the payment in Myntos under
-  «Betaling» or match it under «Bankavstemming».
+  «Bokfør» or match it under «Bankavstemming».
 
 ## Related
 

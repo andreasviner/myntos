@@ -26,6 +26,7 @@ from myntos.auth.idporten import vault as idporten_vault
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.core.field_crypto import is_field_encryption_configured
+from myntos.core.schedule import seconds_until_aligned_tick
 from myntos.domain.lonn import pii as payroll_pii
 from myntos.domain.status.errors import InvalidStatusIncidentError, StatusIncidentNotFoundError
 from myntos.domain.status.models import (
@@ -272,7 +273,9 @@ async def record_regularly(sessions_factory: Callable[[], AsyncSession]) -> None
             # Never log at ERROR from the monitor loop itself, so transient DB
             # hiccups do not recurse into the error recorder.
             logger.warning("Periodic status check recording failed", exc_info=True)
-        await asyncio.sleep(max(30, get_settings().status_check_interval_seconds))
+        await asyncio.sleep(
+            seconds_until_aligned_tick(max(30, get_settings().status_check_interval_seconds))
+        )
 
 
 def _oslo_day(dt: datetime) -> date:
@@ -292,20 +295,24 @@ async def build_public_status(
     start_day = today_oslo - timedelta(days=days - 1)
     cutoff_utc = probe.checked_at - timedelta(days=days + 1)
 
-    checks: list[StatusCheck] = []
+    checks: list[tuple[datetime, str, int | None]] = []
     incidents: list[StatusIncident] = []
     if probe.db_ok:
-        checks = list(
-            (
-                await db.execute(
-                    select(StatusCheck)
-                    .where(StatusCheck.checked_at >= cutoff_utc)
-                    .order_by(StatusCheck.checked_at.asc())
+        check_rows = (
+            await db.execute(
+                select(
+                    StatusCheck.checked_at,
+                    StatusCheck.overall,
+                    StatusCheck.db_latency_ms,
                 )
+                .where(StatusCheck.checked_at >= cutoff_utc)
+                .order_by(StatusCheck.checked_at.asc())
             )
-            .scalars()
-            .all()
-        )
+        ).all()
+        checks = [
+            (checked_at, overall_val, latency_ms)
+            for checked_at, overall_val, latency_ms in check_rows
+        ]
         incidents = list(
             (
                 await db.execute(
@@ -345,12 +352,12 @@ async def build_public_status(
                         latency_ms=existing.latency_ms,
                     )
 
-    # Group status checks by Oslo calendar day.
-    by_day: dict[date, list[StatusCheck]] = {}
-    for chk in checks:
-        d = _oslo_day(chk.checked_at)
+    # Group status checks by Oslo calendar day (scalar projection skips JSONB components).
+    by_day: dict[date, list[tuple[str, int | None]]] = {}
+    for checked_at, check_overall, check_latency_ms in checks:
+        d = _oslo_day(checked_at)
         if start_day <= d <= today_oslo:
-            by_day.setdefault(d, []).append(chk)
+            by_day.setdefault(d, []).append((check_overall, check_latency_ms))
 
     # Map incidents that occurred over each calendar day so manual outage records
     # show honestly on the 90-day bar even if the server was unreachable then.
@@ -403,12 +410,14 @@ async def build_public_status(
             continue
 
         day_total = len(day_checks)
-        day_ok = sum(1 for c in day_checks if c.overall != ServiceHealth.OUTAGE.value)
+        day_ok = sum(
+            1 for check_overall, _ in day_checks if check_overall != ServiceHealth.OUTAGE.value
+        )
         total_checks_90d += day_total
         total_ok_90d += day_ok
-        latencies = [c.db_latency_ms for c in day_checks if c.db_latency_ms is not None]
+        latencies = [latency_ms for _, latency_ms in day_checks if latency_ms is not None]
         avg_latency = round(sum(latencies) / len(latencies)) if latencies else None
-        day_health = _worst_health(*(c.overall for c in day_checks))
+        day_health = _worst_health(*(check_overall for check_overall, _ in day_checks))
         if inc_state is not None:
             day_health = _worst_health(day_health, inc_state)
         uptime_pct = round(100.0 * day_ok / day_total, 2)

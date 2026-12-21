@@ -639,3 +639,88 @@ def test_avstemming_does_not_flag_pre_registration_terms_as_unsettled(client: Te
     assert res.status_code == 200, res.text
     codes = {item["kode"] for item in res.json()["funn"]}
     assert "uoppgjorte_tidligere_terminer" not in codes
+
+
+@pytest.mark.anyio
+async def test_uncoded_vat_vouchers_select_distinct_is_postgresql_valid_and_ordered(
+    client: TestClient,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """PostgreSQL rejects SELECT DISTINCT when ORDER BY columns omit the SELECT list."""
+    from sqlalchemy.dialects import postgresql
+
+    company_id, _ = _setup_vat_company(client)
+    # Two uncoded vouchers on different dates, with two 2710 lines on the earlier
+    # voucher so SELECT DISTINCT genuinely deduplicates while sorting chronologically.
+    await _insert_uncoded_voucher(
+        sessions,
+        company_id,
+        voucher_no=f"{THIS_YEAR}-9102",
+        posted_on=date(THIS_YEAR, 4, 20),
+        description="Senere direkte mva-føring",
+        lines=[
+            ("2710", Decimal("150.00"), Decimal("0.00")),
+            ("1920", Decimal("0.00"), Decimal("150.00")),
+        ],
+    )
+    await _insert_uncoded_voucher(
+        sessions,
+        company_id,
+        voucher_no=f"{THIS_YEAR}-9101",
+        posted_on=date(THIS_YEAR, 3, 10),
+        description="Tidligere direkte mva-føring med to linjer",
+        lines=[
+            ("2710", Decimal("100.00"), Decimal("0.00")),
+            ("2710", Decimal("50.00"), Decimal("0.00")),
+            ("1920", Decimal("0.00"), Decimal("150.00")),
+        ],
+    )
+
+    executed_sql: list[str] = []
+
+    def _capture_sql(
+        _conn: Any,
+        _cursor: Any,
+        statement: str,
+        _params: Any,
+        _context: Any,
+        _executemany: Any,
+    ) -> None:
+        if "SELECT DISTINCT" in statement.upper() and "ORDER BY" in statement.upper():
+            executed_sql.append(statement)
+
+    from myntos.domain.mva import reconciliation as mva_rec
+    from myntos.domain.mva.periods import PeriodType, Termin
+
+    async with sessions() as db:
+        company = await db.get(Company, company_id)
+        assert company is not None
+        bind = db.get_bind()
+        sa.event.listen(bind, "before_cursor_execute", _capture_sql)
+        try:
+            found = await mva_rec._uncoded_vat_vouchers(
+                db,
+                company,
+                Termin(PeriodType.TO_MAANEDER, THIS_YEAR, 2),
+                mva_rec.INPUT_VAT_ACCOUNTS,
+            )
+        finally:
+            sa.event.remove(bind, "before_cursor_execute", _capture_sql)
+
+    assert found == [f"{THIS_YEAR}-9101", f"{THIS_YEAR}-9102"]
+    assert len(executed_sql) == 1
+    sql = executed_sql[0]
+    select_part = sql.split("FROM", 1)[0]
+    order_part = sql.split("ORDER BY", 1)[1]
+    for expr in (part.strip() for part in order_part.split(",")):
+        assert expr in select_part, f"ORDER BY expr {expr!r} missing from SELECT DISTINCT: {sql}"
+
+    # Sanity check PostgreSQL compilation accepts the exact query shape too.
+    pg_dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
+    pg_sql = str(
+        select(Transaction.id, Transaction.transaction_id, Transaction.gl_posting_date)
+        .distinct()
+        .order_by(Transaction.gl_posting_date, Transaction.id)
+        .compile(dialect=pg_dialect)
+    )
+    assert "gl_transaction.gl_posting_date" in pg_sql.split("FROM", 1)[0]

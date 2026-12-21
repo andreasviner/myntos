@@ -1,0 +1,687 @@
+/* Globale stiler for /organisasjon/ (alt henger under .org).
+   Importeres fra organisasjon.astro fordi dynamiske rader laget med
+   document.createElement ikke får Astro sitt scope-attributt. */
+
+/* --- Toppen ------------------------------------------------------------- */
+
+.org-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.org-head h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+}
+.org .eyebrow {
+  margin-bottom: 0.4rem;
+}
+
+.org-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin: 0.25rem 0 1.4rem;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid var(--border);
+}
+.org-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+}
+.org-jump a {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.42rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.org-jump a:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.org-jump a[aria-selected='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.org-jump a[aria-selected='true']:hover {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.org-jump a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.org-tab-count {
+  display: inline-block;
+  min-width: 1.2rem;
+  margin-left: 0.4rem;
+  padding: 0 0.34rem;
+  border-radius: var(--radius-pill);
+  background: var(--danger);
+  color: var(--danger-fg);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.2rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.org-jump a[aria-selected='true'] .org-tab-count {
+  background: var(--surface);
+  color: var(--accent);
+}
+
+/* --- Søk i innstillinger ------------------------------------------------- */
+
+.org-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 17rem;
+  min-width: 12.5rem;
+  margin-left: auto;
+}
+.org-search-icon {
+  position: absolute;
+  left: 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  color: var(--faint);
+  pointer-events: none;
+}
+.org .org-search input.org-search-input {
+  width: 100%;
+  min-height: 2.3rem;
+  padding: 0.36rem 2.1rem 0.36rem 2.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.88rem;
+  line-height: 1.3;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    background-color 120ms ease;
+}
+[data-theme='dark'] .org .org-search input.org-search-input {
+  background: var(--bg);
+}
+.org .org-search input.org-search-input::placeholder {
+  color: var(--faint);
+}
+.org .org-search input.org-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.org .org-search input.org-search-input:hover {
+  border-color: var(--border-strong);
+}
+.org .org-search input.org-search-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.org-search-clear {
+  position: absolute;
+  right: 0.35rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.org-search-clear:hover,
+.org-search-clear:focus-visible {
+  background: var(--surface-2);
+  color: var(--fg-strong);
+}
+.org-search-clear:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.org-search-panel {
+  margin: -0.75rem 0 1.4rem;
+  padding: 0.35rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.08);
+}
+.org-search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  max-height: 22rem;
+  overflow-y: auto;
+}
+.org-search-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.12rem 0.75rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 100ms ease;
+}
+.org-search-option:hover,
+.org-search-option[aria-selected='true'] {
+  background: var(--accent-soft);
+}
+.org-search-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.org-search-option-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.org-search-option-sub {
+  grid-column: 1 / -1;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.org-search-option-badge {
+  grid-column: 2;
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.org-search-option[aria-selected='true'] .org-search-option-badge,
+.org-search-option:hover .org-search-option-badge {
+  border-color: var(--accent-line);
+  background: var(--surface);
+  color: var(--accent);
+}
+.org-search-empty {
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.org-search-hit {
+  animation: org-search-hit 1.25s ease-out;
+}
+@keyframes org-search-hit {
+  0% {
+    outline: 2px solid var(--accent);
+    outline-offset: 6px;
+    border-radius: var(--radius);
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: 6px;
+    border-radius: var(--radius);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .org-search-hit {
+    animation: none !important;
+  }
+}
+@media (max-width: 48rem) {
+  .org-bar {
+    align-items: stretch;
+  }
+  .org-jump a {
+    min-height: 2.75rem;
+  }
+  .org-search {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+  .org .org-search input.org-search-input {
+    min-height: 2.75rem;
+    padding: 0.45rem 2.6rem 0.45rem 2.35rem;
+    font-size: 1rem;
+  }
+  .org-search-clear {
+    width: 2.4rem;
+    height: 2.4rem;
+  }
+}
+
+/* --- Oppsett-sjekkliste -------------------------------------------------- */
+
+.org-setup-progress {
+  font-size: 0.88rem;
+  font-weight: 620;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.org-setup-bar-wrap {
+  margin: 0 0 1.15rem;
+}
+.org-setup-meter {
+  display: block;
+  width: 100%;
+  height: 0.45rem;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  overflow: hidden;
+  appearance: none;
+}
+.org-setup-meter::-webkit-meter-bar {
+  background: var(--surface-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+.org-setup-meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+}
+.org-setup-meter::-moz-meter-bar {
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+}
+.org-setup-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.org-setup-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.85rem 1rem;
+  padding: 1rem 0;
+  border-top: 1px solid var(--border);
+}
+.org-setup-row:first-child {
+  padding-top: 0.25rem;
+  border-top: 0;
+}
+.org-setup-row:last-child {
+  padding-bottom: 0.15rem;
+}
+.org-setup-row[data-state='done'] .org-setup-title,
+.org-setup-row[data-state='skipped'] .org-setup-title,
+.org-setup-row[data-state='locked'] .org-setup-title {
+  color: var(--muted);
+}
+.org-setup-row[data-state='locked'] {
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+  margin-inline: -1rem;
+  padding-inline: 1rem;
+  border-radius: var(--radius-small);
+}
+.org-setup-row[data-state='locked'] .org-setup-icon {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+.org-setup-row[data-state='locked'] .org-setup-desc,
+.org-setup-row[data-state='locked'] .org-setup-note {
+  color: var(--muted);
+}
+.org-setup-icon {
+  flex: none;
+  width: 1.65rem;
+  height: 1.65rem;
+  margin-top: 0.08rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.org-setup-icon svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+.org-setup-row[data-state='done'] .org-setup-icon {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.org-setup-row[data-state='progress'] .org-setup-icon {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+.org-setup-row[data-state='pending'] .org-setup-icon {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.org-setup-row[data-state='optional'] .org-setup-icon {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.org-setup-advanced {
+  margin-top: 1.75rem;
+}
+.org-setup-advanced-hint {
+  margin: 0 0 0.85rem;
+}
+.org-setup-body {
+  min-width: 0;
+}
+.org-setup-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+  margin-bottom: 0.25rem;
+}
+.org-setup-title {
+  font-size: 0.98rem;
+  font-weight: 660;
+  color: var(--fg-strong);
+}
+.org-setup-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.74rem;
+  font-weight: 650;
+  line-height: 1.35;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.org-setup-pill[data-tone='ok'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.org-setup-pill[data-tone='warn'] {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+.org-setup-desc {
+  margin: 0;
+  max-width: 65ch;
+  font-size: 0.91rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.org-setup-note {
+  margin: 0.35rem 0 0;
+  max-width: 65ch;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--gold-ink);
+  font-weight: 520;
+}
+.org-setup-row[data-state='done'] .org-setup-note {
+  color: var(--muted);
+  font-weight: 400;
+}
+.org-setup-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+.org-setup-skip,
+.org-setup-more {
+  background: none;
+  border: 0;
+  padding: 0.2rem 0.35rem;
+  font: inherit;
+  font-size: 0.81rem;
+  color: var(--muted);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.org-setup-skip:hover,
+.org-setup-skip:focus-visible,
+.org-setup-more:hover,
+.org-setup-more:focus-visible {
+  color: var(--fg-strong);
+}
+@media (max-width: 46rem) {
+  .org-setup-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .org-setup-actions {
+    grid-column: 2;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 0.35rem;
+  }
+}
+
+/* --- Seksjoner ----------------------------------------------------------
+   Overskriften og det man kan gjøre med seksjonen står på samme linje, så
+   «Endre» hører synlig til det den endrer. */
+
+.org-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin: 0 0 0.9rem;
+}
+.org-section-head h2,
+.org #tilgang > h2 {
+  margin: 0 0 0.9rem;
+}
+.org-section-head h2 {
+  margin: 0;
+}
+.org-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+}
+.org-stack > section {
+  scroll-margin-top: 5.5rem;
+}
+.org #register,
+.org #integrasjoner,
+.org #datadeling,
+.org #slett-selskap {
+  margin-top: 1.75rem;
+  scroll-margin-top: 5.5rem;
+}
+.org #selskap-kontoer,
+.org #eierskap,
+.org #agenter {
+  scroll-margin-top: 5.5rem;
+}
+.org #integrasjoner > h2,
+.org #slett-selskap > h2 {
+  margin: 0 0 0.9rem;
+}
+.org-section-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.org-synk {
+  color: var(--faint);
+  font-size: 0.85rem;
+}
+.org-kort-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.6rem;
+}
+.org-kort-head h3 {
+  margin: 0;
+}
+
+/* --- Selskapet, som opplysning ------------------------------------------ */
+
+/* Bekreftet eller ikke, sagt med ett ord der navnet står. Gull og ikke rødt:
+   ubekreftet er en oppgave som venter, ikke en feil som har skjedd. */
+.org-merke {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.7rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.org-merke[data-tone='vent'] {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+/* --- Opplysninger med blyant --------------------------------------------
+   Siden er en side med fakta. En linje er et faktum og en blyant, og
+   blyanten gjør om den ene linjen til et lite skjema, ikke hele kortet til
+   et stort. Den som kom for å lese, leser. */
+
+.org-felt {
+  display: grid;
+  grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0 1.5rem;
+  margin: 1.4rem 0 0;
+}
+.org-felt dt,
+.org-felt dd {
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--border);
+}
+/* Første linje trenger ingen strek over seg: kortkanten er der allerede. */
+.org-felt dt:first-of-type,
+.org-felt dt:first-of-type + dd {
+  border-top: none;
+}
+.org-felt dt {
+  color: var(--faint);
+  font-size: 0.9rem;
+}
+.org-felt dd {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.org-felt dd > span:first-child {
+  min-width: 0;
+}
+.org-felt [data-numerisk='true'] {
+  font-family: var(--font-numeric);
+}
+/* Det som mangler og som noe annet står og venter på. */
+.org-felt [data-tone='vent'] {
+  color: var(--gold);
+}
+.org-felt [data-tone='av'] {
+  color: var(--muted);
+}
+/* Ett ord i stedet for blyanten, der verdien er avgjort. */
+.org-felt-merke {
+  color: var(--faint);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Blyanten. Dempet til den trengs: den skal finnes, ikke rope. */
+.org-blyant {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 1.7rem;
+  height: 1.7rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+  /* Dempet, ikke skjult. En blyant som først kommer fram når musen er over
+     linjen, er en blyant man må finne ut at finnes. */
+  opacity: 0.5;
+  transition:
+    opacity 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+.org-blyant svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+.org-felt dd:hover .org-blyant,
+.org-blyant:hover,
+.org-blyant:focus-visible {
+  opacity: 1;
+  color: var(--accent);
+}
+.org-blyant:hover {
+  border-color: var(--border);
+}

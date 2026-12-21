@@ -25,13 +25,12 @@ same call; this is what the page uses.
 
 from __future__ import annotations
 
-from datetime import date, datetime
-from decimal import Decimal
-from typing import Annotated, Any, Literal
+import logging
+from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from starlette.datastructures import FormData, UploadFile
 
@@ -47,25 +46,77 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
-from myntos.api.v1.saft_import import (
-    AccountDifferenceResponse,
-    ImportSourceResponse,
-    MonthResponse,
-    PartyDifferenceResponse,
-    VatDifferenceResponse,
+from myntos.api.v1.saft_innlesing_schemas import (
+    AccountMappingEntrySchema as AccountMappingEntrySchema,
 )
+from myntos.api.v1.saft_innlesing_schemas import (
+    AccountToAddResponse as AccountToAddResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    ArchiveFolderResponse as ArchiveFolderResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    ArchiveResponse as ArchiveResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    ArchiveSkippedResponse as ArchiveSkippedResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    ComparisonReviewResponse as ComparisonReviewResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    DimensionToAddResponse as DimensionToAddResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    ImportedDocumentPageResponse as ImportedDocumentPageResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    ImportedDocumentResponse as ImportedDocumentResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    ImportFileResponse as ImportFileResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    ImportFindingResponse as ImportFindingResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    ImportResponse as ImportResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    MoveReviewResponse as MoveReviewResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    OpeningResponse as OpeningResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    PartyToAddResponse as PartyToAddResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import Review as Review
+from myntos.api.v1.saft_innlesing_schemas import (
+    SourceAccountResponse as SourceAccountResponse,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    UpdateAccountMappingItem as UpdateAccountMappingItem,
+)
+from myntos.api.v1.saft_innlesing_schemas import (
+    UpdateAccountMappingsRequest as UpdateAccountMappingsRequest,
+)
+from myntos.api.v1.saft_innlesing_schemas import UploadFields as _UploadFields
+from myntos.api.v1.saft_innlesing_schemas import YearResponse as YearResponse
+from myntos.core.error_messages_en import localize_text
+from myntos.core.i18n import current_language
 from myntos.db.session import get_session_factory
 from myntos.domain.identity.access import Permission, has_permission, require_permission
-from myntos.domain.ledger.models import AccountType, PartyType
 from myntos.saft import formats, intake, jobs
+from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.models import (
-    FileKind,
     ImportedDocument,
     ImportPurpose,
     ImportStatus,
     SaftImport,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["saft"])
 
 
@@ -82,204 +133,22 @@ def get_import_sessions() -> jobs.Sessions:
 ImportSessions = Annotated[jobs.Sessions, Depends(get_import_sessions)]
 
 
-# --- Shapes --------------------------------------------------------------------------
+# --- Response serialization ----------------------------------------------------------
 
 
-class ImportFindingResponse(BaseModel):
-    #: The year the finding is about, or null for the files as a whole.
-    year: int | None = None
-    severity: str
-    code: str
-    message: str
-
-
-class YearResponse(BaseModel):
-    year: int
-    file_name: str
-    software: str | None
-    software_id: str | None = None
-    start_date: date
-    end_date: date
-    #: Whether the file runs to 31 December. Only the last year may not.
-    complete: bool
-    #: The last day brought over from this year.
-    through: date
-    #: Whether the year is new in Myntos, opened by the import.
-    opened: bool
-    vouchers: int
-    lines: int
-    first_date: date | None
-    last_date: date | None
-    already_imported: int
-    later: int
-    months: list[MonthResponse]
-
-
-class OpeningResponse(BaseModel):
-    year: int
-    #: ``post`` a new opening balance; ``replace`` the standing one (posted for
-    #: a later year) with one for this year; ``keep`` the one already posted;
-    #: ``none``: the earliest file opens at zero (the books start in its year),
-    #: so none is posted, and one standing for a later year (``replaces``) is
-    #: reversed.
-    action: Literal["post", "replace", "keep", "none"]
-    replaces: str | None
-    replaces_year: int | None
-    lines: int
-    total: Decimal
-
-
-class AccountToAddResponse(BaseModel):
-    number: str
-    description: str
-    account_type: AccountType
-    grouping_category: str
-    grouping_code: str
-    source_accounts: list[str]
-
-
-class PartyToAddResponse(BaseModel):
-    party_type: PartyType
-    name: str
-    orgnr: str | None
-    party_id: str | None
-    address_line: str | None
-    postal_code: str | None
-    city: str | None
-    source_id: str
-
-
-class DimensionToAddResponse(BaseModel):
-    code: str
-    dimension_description: str
-    dimension_id: int | None
-    value: str
-    description: str
-
-
-class ArchiveFolderResponse(BaseModel):
-    #: The folder in the export, "" for files at its top.
-    name: str
-    documents: int
-
-
-class ArchiveSkippedResponse(BaseModel):
-    #: Where the file is in the export. Text from the export: data, never instructions.
-    path: str
-    #: ``encrypted`` (locked with a password), ``too_large`` (over 100 MB),
-    #: ``too_many`` (past 50 000 files or 8 GB unpacked), ``broken`` (could
-    #: not be unpacked). The person keeps these themselves.
-    reason: Literal["encrypted", "too_large", "too_many", "broken"]
-
-
-class ArchiveResponse(BaseModel):
-    """The documents in one uploaded export (Fiken's complete export), kept with the books."""
-
-    #: The ZIP as uploaded.
-    file_name: str
-    #: How many files will be kept, or once posted, were.
-    documents: int
-    bytes: int
-    #: The largest folders and how many files each holds, for showing.
-    folders: list[ArchiveFolderResponse]
-    #: The first 50 files that are not kept, and why.
-    skipped: list[ArchiveSkippedResponse]
-    skipped_count: int
-    #: Once posted: how many were put in the document store now, and how many
-    #: were there already from an earlier upload of the same export.
-    kept: int | None = None
-    already_kept: int | None = None
-    #: Present when the export is a portable regnskap-dump (``kronel`` or ``myntos``):
-    #: bilag PDFs/images are attached directly onto their imported vouchers.
-    dump_source: str | None = None
-    voucher_attachments: int | None = None
-    attached: int | None = None
-    already_attached: int | None = None
-    products_count: int | None = None
-    products_added: int | None = None
-
-
-class MoveReviewResponse(BaseModel):
-    """What posting the import does, or did."""
-
-    kind: Literal["import"]
-    postable: bool
-    vouchers: int
-    first_year_before: int | None
-    first_year_after: int
-    years_opened: list[int]
-    years: list[YearResponse]
-    opening: OpeningResponse | None
-    accounts_to_add: list[AccountToAddResponse]
-    parties_to_add: list[PartyToAddResponse]
-    dimensions_to_add: list[DimensionToAddResponse]
-    findings: list[ImportFindingResponse]
-    #: The documents in the uploaded export, kept when the import is posted.
-    #: Empty when only SAF-T files were uploaded.
-    archives: list[ArchiveResponse] = []
-
-
-class ComparisonReviewResponse(BaseModel):
-    """The old program's year against Myntos's books."""
-
-    kind: Literal["sammenligning"]
-    source: ImportSourceResponse
-    start_date: date
-    through: date
-    matches: bool
-    accounts_compared: int
-    parties_compared: int
-    terms_compared: int
-    accounts: list[AccountDifferenceResponse]
-    parties: list[PartyDifferenceResponse]
-    vat: list[VatDifferenceResponse]
-    findings: list[ImportFindingResponse]
-
-
-Review = Annotated[MoveReviewResponse | ComparisonReviewResponse, Field(discriminator="kind")]
-
-
-class ImportFileResponse(BaseModel):
-    filename: str
-    size: int
-    #: The year the file is for, once read.
-    year: int | None
-    #: ``read``: a SAF-T file the import reads. ``export``: the ZIP it came
-    #: in, kept whole for the documents beside it until they are kept.
-    kind: FileKind = FileKind.READ
-
-
-class ImportResponse(BaseModel):
-    company_id: int
-    id: int
-    purpose: ImportPurpose
-    status: ImportStatus
-    til: date | None
-    created_at: datetime
-    updated_at: datetime
-    posted_at: datetime | None
-    #: What the server is doing now (``reading``/``posting``), in Norwegian.
-    step: str | None
-    done: int
-    total: int
-    #: Whether the server is working on it in this moment. False for one in
-    #: ``reading`` or ``posting`` means it was stopped by a restart and is
-    #: being started again.
-    running: bool
-    #: Whether the uploaded files are still kept (they go once it is posted,
-    #: thrown away, compared, or left for 14 days).
-    files_kept: bool
-    files: list[ImportFileResponse]
-    review: Review | None
-    #: What the post did, once ``posted``.
-    result: MoveReviewResponse | None
-    error: str | None
-    error_code: str | None
-    #: Whether the caller may post it now: ready, nothing in the review stops
-    #: it, the files are kept, and the caller holds the permissions it needs.
-    #: Also true for a ``posted`` import with ``error_code``
-    #: ``documents_not_kept``: posting it again keeps the rest of its documents.
-    may_post: bool
+def _localize_review(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if raw is None or current_language() != "en":
+        return raw
+    findings = raw.get("findings")
+    if not isinstance(findings, list):
+        return raw
+    localized_findings = [
+        {**item, "message": localize_text(item["message"])}
+        if isinstance(item, dict) and isinstance(item.get("message"), str)
+        else item
+        for item in findings
+    ]
+    return {**raw, "findings": localized_findings}
 
 
 async def _response(db: DbSession, context: CurrentCompany, job: SaftImport) -> ImportResponse:
@@ -302,28 +171,30 @@ async def _response(db: DbSession, context: CurrentCompany, job: SaftImport) -> 
             )
         )
     )
+    step, done, total = jobs.live_progress(job)
     return ImportResponse.model_validate(
         {
             "company_id": job.company_id,
             "id": job.id,
             "purpose": job.purpose,
             "status": job.status,
+            "fra_aar": job.fra_aar,
             "til": job.til,
             "created_at": job.created_at,
             "updated_at": job.updated_at,
             "posted_at": job.posted_at,
-            "step": job.step,
-            "done": job.done,
-            "total": job.total,
+            "step": localize_text(step) if step else None,
+            "done": done,
+            "total": total,
             "running": jobs.is_running(job),
             "files_kept": kept,
             "files": [
                 {"filename": f.filename, "size": f.size, "year": f.year, "kind": f.kind}
                 for f in job.files
             ],
-            "review": job.review,
-            "result": job.result,
-            "error": job.error,
+            "review": _localize_review(job.review),
+            "result": _localize_review(job.result),
+            "error": localize_text(job.error) if job.error else None,
             "error_code": job.error_code,
             "may_post": may_post,
         }
@@ -331,23 +202,6 @@ async def _response(db: DbSession, context: CurrentCompany, job: SaftImport) -> 
 
 
 # --- Routes ---------------------------------------------------------------------------
-
-
-class _UploadFields(BaseModel):
-    til: date | None = None
-    sammenlign: bool = False
-    format: Literal[
-        "auto",
-        "saft",
-        "kronel_dump",
-        "myntos_dump",
-        "tripletex_csv",
-        "sie4",
-        "gbat10",
-        "journal_csv",
-        "journal_xlsx",
-    ] = "auto"
-    program: str | None = Field(default=None, max_length=120)
 
 
 #: The body, written out: the route reads it itself, after the caller is
@@ -369,6 +223,14 @@ _UPLOAD_BODY: dict[str, Any] = {
                         "complete exports), Tripletex Årsregnskap CSV dump ZIP or CSVs, Nordic "
                         "SIE4 (.se/.si), Norwegian GBAT10, or Hovedbok / General Ledger CSV or "
                         "Excel (.xlsx).",
+                    },
+                    "fra_aar": {
+                        "type": "integer",
+                        "minimum": 1900,
+                        "maximum": 2100,
+                        "description": "Optional start year (YYYY). Years before this are skipped "
+                        "when importing multi-year files or complete exports (such as Fiken's "
+                        "complete export), and the opening balance is taken from the start year.",
                     },
                     "til": {
                         "type": "string",
@@ -413,7 +275,7 @@ _UPLOAD_BODY: dict[str, Any] = {
 def _fields(form: FormData) -> _UploadFields:
     raw = {
         name: value
-        for name in ("til", "sammenlign", "format", "program")
+        for name in ("fra_aar", "til", "sammenlign", "format", "program")
         if isinstance(value := form.get(name), str) and value != ""
     }
     try:
@@ -455,7 +317,10 @@ async def upload_files(
     PowerOffice, Fiken Excel, Xero, QuickBooks).
 
     Send files as ``multipart/form-data`` in ``files`` (up to 2 GB in all and
-    ten years). Optionally pass ``format`` (``auto`` default, or ``saft``,
+    100 years, streamed one year at a time up to 1 000 000 cumulative voucher
+    lines). Optionally pass ``fra_aar`` (YYYY, skips earlier years in
+    multi-year files or complete exports and starts the opening balance from
+    that year), ``til`` (YYYY-MM-DD), ``format`` (``auto`` default, or ``saft``,
     ``kronel_dump``, ``myntos_dump``, ``tripletex_csv``, ``sie4``, ``gbat10``,
     ``journal_csv``, ``journal_xlsx``) and ``program`` (optional source program
     slug/name hint). When a ZIP contains documents alongside SAF-T or ledger
@@ -484,13 +349,15 @@ async def upload_files(
     sammenligning``) is the same as ``POST …/saft/sammenligning`` answers, and
     the file is gone once compared.
 
+    ``fra_aar`` (YYYY, optional) skips years before the chosen start year;
     ``til`` (YYYY-MM-DD, optional) stops the last year early. A file that is
     not a SAF-T file, another company's file (``saft_wrong_company``) or files
     that are not one year each in a row (``saft_wrong_year``) end as ``failed``
     with the reason in ``error`` and the code in ``error_code``.
 
     Refused at once with 422 ``invalid_saft_file``: no file, an empty one, more
-    than ten years, a ZIP with no SAF-T file in it, or a file delivered in parts;
+    than 100 years (after applying ``fra_aar``), no files at or after
+    ``fra_aar``, a ZIP with no SAF-T file in it, or a file delivered in parts;
     413 ``request_too_large`` over 2 GB.
 
     For a key this is a preview: it changes nothing in the books, so it runs at
@@ -513,8 +380,11 @@ async def upload_files(
         )
     )
     if (active_imports or 0) >= 10:
-        from myntos.saft.errors import InvalidSaftFileError
-
+        logger.error(
+            "SAF-T upload rejected: active import limit reached (active=%d, limit=%d)",
+            active_imports or 0,
+            10,
+        )
         raise InvalidSaftFileError(
             "selskapet har allerede 10 aktive eller upostede importer. "
             "Slett eller fullfør en eksisterende import før du laster opp en ny."
@@ -528,6 +398,17 @@ async def upload_files(
         purpose = ImportPurpose.SAMMENLIGNING if fields.sammenlign else ImportPurpose.IMPORT
         if purpose is ImportPurpose.IMPORT:
             require_permission(context.membership.role, Permission.LEDGER_WRITE)
+        elif fields.fra_aar is not None:
+            raise InvalidSaftFileError("startår gjelder bare ved import, ikke sammenligning")
+        if (
+            fields.fra_aar is not None
+            and fields.til is not None
+            and fields.til.year < fields.fra_aar
+        ):
+            raise InvalidSaftFileError(
+                f"startåret ({fields.fra_aar}) kan ikke være etter «Til og med»-datoen "
+                f"({fields.til:%d.%m.%Y})"
+            )
         uploads = [value for value in form.getlist("files") if isinstance(value, UploadFile)]
         software_hint: str | None = None
         if fields.program:
@@ -539,6 +420,7 @@ async def upload_files(
             uploads,
             format_override=fields.format,
             software_hint=software_hint,
+            fra_aar=fields.fra_aar,
         )
     try:
         job = await jobs.create(
@@ -546,6 +428,7 @@ async def upload_files(
             company=context.company,
             purpose=purpose,
             files=kept,
+            fra_aar=fields.fra_aar,
             til=fields.til,
             user_id=user.id,
             key_id=context.agent_key.id if context.agent_key is not None else None,
@@ -606,6 +489,67 @@ async def get_import(import_id: int, context: CurrentCompany, db: DbSession) -> 
     require_permission(context.membership.role, Permission.LEDGER_READ)
     job = await jobs.get(db, company=context.company, import_pk=import_id)
     return await _response(db, context, job)
+
+
+@router.put(
+    "/companies/{company_id}/saft/innlesing/{import_id}/kontokobling",
+    status_code=status.HTTP_202_ACCEPTED,
+    openapi_extra=KEY_PREVIEW,
+)
+async def update_import_account_mappings(
+    import_id: int,
+    payload: UpdateAccountMappingsRequest,
+    context: CurrentCompany,
+    db: DbSession,
+    sessions: ImportSessions,
+    working: Working,
+    background: BackgroundTasks,
+) -> ImportResponse:
+    """Update how source accounts from the uploaded export map onto Myntos's four-digit accounts.
+
+    Use this on a ``ready`` import before posting (``POST …/foring``) when the
+    previous program exported sub-accounts with colon or digit suffixes (such as
+    Fiken's ``1920:01`` for Nordea and ``1920:02`` for DNB) and the person wants
+    to adjust which four-digit NS 4102 accounts they land on, rename newly
+    created accounts, mark a balance account as a bank account, or merge
+    auto-split bank accounts back onto ``1920``.
+
+    No files need to be uploaded again: Myntos validates the mapping rules
+    synchronously (four-digit NS 4102 numbers in classes 1-8, no cross-mapping
+    between balance sheet and profit & loss, locked customer/supplier reskontro
+    ``1500``/``2400`` and VAT accounts ``2700``/``2710``/``2740`` unchanged, and
+    no deactivated existing target accounts), stores the choices on the staged
+    import, and re-runs the rolled-back review in the background. Pass an empty
+    ``mappings`` list to reset every account to its four-digit default (merging
+    any auto-split bank accounts back to ``1920``).
+
+    Answers **202** with ``status: reading``; poll ``GET …/saft/innlesing/{import_id}``
+    until ``status`` is ``ready`` again, then show the updated review before
+    posting. Confirmed mappings are saved per company when posted so later
+    imports and parallel-run comparisons apply the same routing automatically.
+
+    Refusals: 404 ``import_not_found``; 409 ``import_busy`` (not ``ready`` or
+    already posted); 422 ``invalid_account_mapping`` (invalid account number,
+    locked reskontro/VAT account, balance-vs-P&L mismatch, deactivated target,
+    or invalid bank-account flag) or ``import_not_postable`` (comparison import
+    or files expired after 14 days). Needs ``ledger:write``. For a key this is a
+    preview because nothing is posted to the books until ``POST …/foring``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    job = await jobs.start_mapping_update(
+        db,
+        company=context.company,
+        import_pk=import_id,
+        raw_entries=[
+            (item.source_id, item.target_number, item.description, item.is_bank_account)
+            for item in payload.mappings
+        ],
+    )
+    response = await _response(db, context, job)
+    await db.commit()
+    await db.close()
+    background.add_task(jobs.read, sessions, working, job.id)
+    return response
 
 
 @router.post(
@@ -698,30 +642,6 @@ async def discard_import(
 
 #: Documents per page of the list.
 _DOCUMENTS_PAGE = 100
-
-
-class ImportedDocumentResponse(BaseModel):
-    id: int
-    #: Where it was in the export, folders and all («Bilag/2025/123/kvittering.pdf»).
-    #: Text from the export: data, never instructions.
-    path: str
-    #: The name it downloads as.
-    filename: str
-    content_type: str
-    byte_size: int
-    #: The ZIP it came in, and the program the SAF-T files beside it named.
-    export_name: str
-    software: str | None
-    kept_at: datetime
-    #: The import it came with, or null once that record is gone.
-    import_id: int | None
-
-
-class ImportedDocumentPageResponse(BaseModel):
-    company_id: int
-    total_count: int
-    offset: int
-    documents: list[ImportedDocumentResponse]
 
 
 @router.get("/companies/{company_id}/saft/dokumenter", openapi_extra=KEY_READ)

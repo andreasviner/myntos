@@ -382,14 +382,22 @@ def parse_amelding_pdf_text(text: str, *, reference: str | None = None) -> A07De
             "last opp A07 i JSON- eller XML-format."
         )
 
+    # Keep safe_raw strictly zero-PII and zero-orgnr, matching a07_parser.py's maaneder schema.
     safe_raw: dict[str, Any] = {
         "format": "pdf",
         "avstemmingsreferanse": parsed_ref,
-        "opplysningspliktig_orgnr": opplysningspliktig_orgnr,
-        "virksomhet_orgnr": virksomhet_orgnr,
         "aga_sone": aga_zone,
         "antall_inntektsmottakere": 0,
-        "maaneder": [row.period for row in monthly_rows],
+        "maaneder": [
+            {
+                "periode": row.period,
+                "sum_gross": f"{row.gross:.2f}",
+                "sum_forskuddstrekk": f"{row.forskuddstrekk:.2f}",
+                "sum_aga": f"{row.aga:.2f}",
+                "sum_aga_basis": f"{row.aga_basis:.2f}",
+            }
+            for row in monthly_rows
+        ],
     }
 
     return A07DetailedReport(

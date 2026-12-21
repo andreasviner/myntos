@@ -54,8 +54,9 @@ CI must be green. Run the same checks locally:
 | Backend lint/format | `uv run ruff check .` / `uv run ruff format .` (in `backend/`) |
 | Backend types | `uv run mypy src tests` |
 | Backend tests | `uv run pytest` |
-| Frontend types | `pnpm check` (in `frontend/`) |
-| Frontend build | `pnpm build` |
+| Frontend tests | `pnpm test` (in `frontend/`, `ansatt/`, and `timelister/`) |
+| Frontend types | `pnpm check` (in `frontend/`, `ansatt/`, and `timelister/`) |
+| Frontend build | `pnpm build` (in `frontend/`, `ansatt/`, and `timelister/`) |
 | What search engines see | `pnpm check:seo`, after `pnpm build` |
 | English i18n coverage (100%) | `pnpm check:i18n --strict` (in `frontend/`), `pnpm check:i18n` (in `ansatt/` & `timelister/`), after `pnpm build` |
 
@@ -98,14 +99,17 @@ CI must be green. Run the same checks locally:
   with its exact labels), all listed in `docs/agents/llms.txt`. A renamed
   button or a new step on a page updates the articles that name that page.
   Every route also declares what a key may do with it (`openapi_extra=KEY_READ`,
-  `key_write("…")`, `key_post("…")` or `KEY_PREVIEW` from `myntos.api.deps`;
-  `key_post` for anything that cannot be undone, with the bokmål a person
-  approves when the key may only ask), or is listed in `_NOT_FOR_AGENTS` with
-  the reason no key may. A route that says nothing is closed to keys.
+  `key_write("…")`, `key_post("…")`, `key_send("…")`, or `KEY_PREVIEW` from
+  `myntos.api.deps`; `key_post` for anything that cannot be undone and
+  `key_send` for anything that leaves Myntos, with the bokmål a person approves
+  when the request waits on `/godkjenning/`), or is listed in `_NOT_FOR_AGENTS`
+  with the reason no key may. A route that says nothing is closed to keys.
   `backend/tests/test_agent_surface.py` fails a route, or a page, without all
-  of this. Nothing a key could call may file to Skatteetaten, move money,
-  change a kontonummer, manage access or approve requests. See
-  [docs/agents-and-api.md](docs/agents-and-api.md) and
+  of this. An AI agent's `key_send` always waits for human approval (and ID-porten
+  login where Skatteetaten requires it); only an owner-created, IP-bound
+  invoicing integration key (`FAKTURA_INTEGRATION`) may send invoices directly.
+  No key may move money, change a kontonummer, manage access, or approve
+  requests. See [docs/agents-and-api.md](docs/agents-and-api.md) and
   [docs/agents/README.md](docs/agents/README.md).
 
 ## Reporting bugs and proposing features

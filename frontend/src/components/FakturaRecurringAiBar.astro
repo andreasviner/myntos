@@ -1,0 +1,148 @@
+---
+/**
+ * Top AI setup bar for «Faste fakturaer og abonnement» (/faktura/#faste).
+ * Lets the user describe a recurring invoice or subscription (or drop/paste a
+ * contract/email) so AI fills out all 3 setup parts and explicitly marks any
+ * missing fields for review.
+ */
+import KiInput from './KiInput.astro';
+---
+
+<details class="ki-fill-bar" id="recurring-fill-card" open hidden>
+  <summary class="ki-fill-summary">
+    <span class="ki-fill-lead">
+      <svg
+        class="ki-fill-icon"
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M8 1.75L9.45 5.8L13.5 7.25L9.45 8.7L8 12.75L6.55 8.7L2.5 7.25L6.55 5.8L8 1.75Z"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linejoin="round"></path>
+      </svg>
+      <strong class="ki-fill-title">Sett opp med KI</strong>
+      <span class="ki-fill-hint">
+        Beskriv avtalen eller lim inn en e-post, så fyller KI ut alt og merker det som mangler
+      </span>
+    </span>
+    <svg
+      class="ki-fill-chevron"
+      width="14"
+      height="14"
+      viewBox="0 0 14 14"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M3.5 5.25L7 8.75L10.5 5.25"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"></path>
+    </svg>
+  </summary>
+
+  <div class="ki-fill-body">
+    <div class="field">
+      <label class="sr-only" for="recurring-fill-text">
+        Beskriv den faste fakturaen eller lim inn avtaletekst
+      </label>
+      <KiInput id="recurring-fyll" attachMode="context">
+        <textarea
+          id="recurring-fill-text"
+          rows="3"
+          placeholder="F.eks. Send 5 000 kr + mva månedlig for driftsavtale til Eksempel AS, send automatisk på e-post fra 1. januar"
+        ></textarea>
+        <button slot="actions" type="button" class="btn btn-primary btn-small" id="recurring-fill-btn">
+          Fyll ut oppsettet
+        </button>
+      </KiInput>
+      <span class="field-hint">
+        KI fyller inn det du beskriver og merker felt som ikke er oppgitt, slik at du kan se over
+        alt før du lagrer.
+      </span>
+    </div>
+    <p class="status" id="recurring-fill-status" role="status" hidden></p>
+  </div>
+</details>
+
+<style>
+  .ki-fill-bar {
+    margin-bottom: 1rem;
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    border-radius: var(--radius-small);
+  }
+  .ki-fill-bar[hidden] {
+    display: none;
+  }
+  .ki-fill-summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0.9rem;
+    cursor: pointer;
+    border-radius: var(--radius-small);
+    color: var(--fg-strong);
+    transition: background-color 160ms ease;
+  }
+  .ki-fill-bar[open] > .ki-fill-summary {
+    border-radius: calc(var(--radius-small) - 1px) calc(var(--radius-small) - 1px) 0 0;
+  }
+  .ki-fill-summary::-webkit-details-marker {
+    display: none;
+  }
+  .ki-fill-summary:hover {
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  .ki-fill-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .ki-fill-lead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.6rem;
+    min-width: 0;
+  }
+  .ki-fill-icon {
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+  .ki-fill-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--fg-strong);
+  }
+  .ki-fill-hint {
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+  .ki-fill-chevron {
+    color: var(--muted);
+    flex-shrink: 0;
+    transition: transform 180ms ease;
+  }
+  .ki-fill-bar[open] > .ki-fill-summary .ki-fill-chevron {
+    transform: rotate(180deg);
+  }
+  .ki-fill-body {
+    padding: 0.8rem 0.9rem 0.9rem;
+    border-top: 1px solid var(--accent-line);
+  }
+  .ki-fill-body .field {
+    margin-bottom: 0;
+  }
+  .ki-fill-body .status {
+    margin-top: 0.65rem;
+    margin-bottom: 0;
+  }
+</style>

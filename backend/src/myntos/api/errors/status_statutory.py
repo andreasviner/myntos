@@ -70,11 +70,15 @@ from myntos.domain.fravaer.errors import (
 )
 from myntos.domain.lonn.errors import (
     DuplicateEmployeeError,
+    DuplicatePayCodeError,
+    EmployeeBenefitNotFoundError,
+    EmployeeDeductionNotFoundError,
     EmployeeNotFoundError,
     EmploymentNotFoundError,
     InvalidPayrollDataError,
     NavRefundNotFoundError,
     NavRefundStateError,
+    PayCodeNotFoundError,
     PayrollPiiNotAvailableError,
     PayrollRunConflictError,
     PayrollRunNotFoundError,
@@ -104,6 +108,8 @@ from myntos.domain.verdipapirer.errors import (
     InvalidFormueValuationError,
     InvalidOwnedSecurityError,
     OwnedSecurityNotFoundError,
+    SecurityStateError,
+    SecurityTransactionNotFoundError,
 )
 from myntos.saft.errors import (
     SaftImportError,
@@ -232,12 +238,16 @@ STATUTORY_STATUS_BY_ERROR: dict[type[Exception], int] = {
     AarsregnskapRemoteError: status.HTTP_502_BAD_GATEWAY,
     # --- Lønn og a-melding ---
     EmployeeNotFoundError: status.HTTP_404_NOT_FOUND,
+    EmployeeBenefitNotFoundError: status.HTTP_404_NOT_FOUND,
+    EmployeeDeductionNotFoundError: status.HTTP_404_NOT_FOUND,
+    PayCodeNotFoundError: status.HTTP_404_NOT_FOUND,
     EmploymentNotFoundError: status.HTTP_404_NOT_FOUND,
     PayrollRunNotFoundError: status.HTTP_404_NOT_FOUND,
     PayslipNotFoundError: status.HTTP_404_NOT_FOUND,
     NavRefundNotFoundError: status.HTTP_404_NOT_FOUND,
     AmeldingNotFoundError: status.HTTP_404_NOT_FOUND,
     DuplicateEmployeeError: status.HTTP_409_CONFLICT,
+    DuplicatePayCodeError: status.HTTP_409_CONFLICT,
     PayrollRunStateError: status.HTTP_409_CONFLICT,
     PayrollRunConflictError: status.HTTP_409_CONFLICT,
     NavRefundStateError: status.HTTP_409_CONFLICT,
@@ -254,6 +264,8 @@ STATUTORY_STATUS_BY_ERROR: dict[type[Exception], int] = {
     # --- Verdipapirer, formuesverdier og skattemelding-vedlegg ---
     OwnedSecurityNotFoundError: status.HTTP_404_NOT_FOUND,
     FormueValuationNotFoundError: status.HTTP_404_NOT_FOUND,
+    SecurityTransactionNotFoundError: status.HTTP_404_NOT_FOUND,
+    SecurityStateError: status.HTTP_409_CONFLICT,
     InvalidOwnedSecurityError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidFormueValuationError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     SkattemeldingAttachmentNotFoundError: status.HTTP_404_NOT_FOUND,

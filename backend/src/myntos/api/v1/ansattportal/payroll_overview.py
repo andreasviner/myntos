@@ -282,6 +282,7 @@ async def download_own_payslip_pdf(
         filename=filename,
         disposition="attachment",
         fallback="lonnsslipp.pdf",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -317,6 +318,7 @@ async def download_own_sammenstilling_pdf(
         filename=filename,
         disposition="attachment",
         fallback="sammenstilling.pdf",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 

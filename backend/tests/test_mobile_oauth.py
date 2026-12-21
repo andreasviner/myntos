@@ -83,6 +83,9 @@ def _start_mobile(client: TestClient, challenge: str, provider: str = "google") 
 def test_mobile_google_oauth_pkce_roundtrip(
     client: TestClient, stub_provider: StubMobileProvider
 ) -> None:
+    register(client, email="mobil@gmail.com", password=PASSWORD, full_name="Kari Mobil")
+    client.post("/api/v1/auth/logout", headers={"Origin": TEST_ORIGIN})
+
     verifier, challenge = _pkce_pair()
     state = _start_mobile(client, challenge, provider="google")
 
@@ -120,10 +123,40 @@ def test_mobile_google_oauth_pkce_roundtrip(
     assert replay.status_code == 401
 
 
+def test_mobile_oauth_refuses_unregistered_account_without_creating_user(
+    client: TestClient, stub_provider: StubMobileProvider
+) -> None:
+    """Mobile OAuth must never register new accounts or organizations on-device."""
+    stub_provider.profile = OidcProfile(
+        subject="google-mobile-unregistered-sub",
+        email="ukjent.mobil@gmail.com",
+        email_verified=True,
+        full_name="Ukjent Mobil",
+    )
+    _, challenge = _pkce_pair()
+    state = _start_mobile(client, challenge, provider="google")
+
+    callback = client.get(
+        "/api/v1/auth/google/callback",
+        params={"code": "google-auth-code", "state": state},
+        follow_redirects=False,
+    )
+    assert callback.status_code == 303
+    assert callback.headers["location"] == "myntos://auth/callback?error=no_linked_account"
+    assert "myntos_session" not in callback.cookies
+
+    # Verify the address was not registered in the database.
+    reg = register(client, email="ukjent.mobil@gmail.com", password=PASSWORD)
+    assert reg["user"]["email"] == "ukjent.mobil@gmail.com"
+
+
 def test_mobile_oauth_succeeds_without_flow_cookie_and_binds_via_pkce(
     client: TestClient, stub_provider: StubMobileProvider
 ) -> None:
     """iOS ASWebAuthenticationSession can drop redirect Set-Cookie on first visit; PKCE binds it."""
+    register(client, email="mobil@gmail.com", password=PASSWORD, full_name="Kari Mobil")
+    client.post("/api/v1/auth/logout", headers={"Origin": TEST_ORIGIN})
+
     verifier, challenge = _pkce_pair()
     state = _start_mobile(client, challenge, provider="google")
 
@@ -185,6 +218,9 @@ def test_mobile_oauth_provider_error_logs_to_drift_without_flow_cookie_once(
 def test_mobile_oauth_wrong_pkce_verifier_burns_code(
     client: TestClient, stub_provider: StubMobileProvider
 ) -> None:
+    register(client, email="mobil@gmail.com", password=PASSWORD, full_name="Kari Mobil")
+    client.post("/api/v1/auth/logout", headers={"Origin": TEST_ORIGIN})
+
     verifier, challenge = _pkce_pair()
     wrong_verifier, _ = _pkce_pair()
     state = _start_mobile(client, challenge, provider="google")
@@ -337,7 +373,7 @@ def _sign_apple_jwt(
     return jwt.encode(claims, private_key, algorithm="RS256", headers={"kid": kid})
 
 
-def test_apple_native_first_and_returning_signin(
+def test_apple_native_existing_and_returning_signin_and_refuses_unknown(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     private_key, jwks = _rsa_keypair()
@@ -348,6 +384,58 @@ def test_apple_native_first_and_returning_signin(
     app = cast(Any, client.app)
     app.dependency_overrides[auth_endpoints._apple_verifier] = lambda: verifier
     try:
+        # Unknown Apple account must be refused with 403 no_linked_account and create no user.
+        unknown_nonce = secrets.token_urlsafe(32)
+        unknown_token = _sign_apple_jwt(
+            private_key,
+            sub="001234.unknown-apple.0001",
+            raw_nonce=unknown_nonce,
+            email="ukjent.apple@privaterelay.appleid.com",
+            email_verified="true",
+        )
+        refused = client.post(
+            "/api/v1/auth/apple/native",
+            json={
+                "identity_token": unknown_token,
+                "raw_nonce": unknown_nonce,
+                "full_name": "Ukjent Apple",
+                "issue_bearer_token": True,
+            },
+        )
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["code"] == "no_linked_account"
+
+        # English localization returns the translated refusal detail.
+        unknown_nonce_en = secrets.token_urlsafe(32)
+        unknown_token_en = _sign_apple_jwt(
+            private_key,
+            sub="001234.unknown-apple.0002",
+            raw_nonce=unknown_nonce_en,
+            email="ukjent.apple.en@privaterelay.appleid.com",
+            email_verified="true",
+        )
+        refused_en = client.post(
+            "/api/v1/auth/apple/native",
+            headers={"Accept-Language": "en"},
+            json={
+                "identity_token": unknown_token_en,
+                "raw_nonce": unknown_nonce_en,
+                "issue_bearer_token": True,
+            },
+        )
+        assert refused_en.status_code == 403, refused_en.text
+        assert refused_en.json()["code"] == "no_linked_account"
+        assert "No account is linked" in refused_en.json()["detail"]
+
+        # Existing account with matching verified email links Apple and signs in.
+        existing = register(
+            client,
+            email="ola.apple@privaterelay.appleid.com",
+            password=PASSWORD,
+            full_name="Ola Apple",
+        )
+        client.post("/api/v1/auth/logout", headers={"Origin": TEST_ORIGIN})
+
         raw_nonce = secrets.token_urlsafe(32)
         token = _sign_apple_jwt(
             private_key,
@@ -368,6 +456,7 @@ def test_apple_native_first_and_returning_signin(
         assert res.status_code == 200, res.text
         body = res.json()
         assert body["session_token"]
+        assert body["user"]["id"] == existing["user"]["id"]
         assert body["user"]["email"] == "ola.apple@privaterelay.appleid.com"
         assert body["user"]["full_name"] == "Ola Apple"
         assert body["user"]["email_verified"] is True
@@ -485,7 +574,7 @@ def test_apple_web_form_post_signin_and_client_secret(client: TestClient) -> Non
             follow_redirects=False,
         )
         assert callback.status_code == 303, callback.text
-        assert callback.headers["location"] == "https://app.example/registrert/#ny-konto=apple"
+        assert callback.headers["location"] == "https://app.example/nytt-selskap/"
 
         me = client.get("/api/v1/auth/me")
         assert me.status_code == 200

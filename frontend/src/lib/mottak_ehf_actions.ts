@@ -1,0 +1,402 @@
+/**
+ * EHF detail booking, PSD2 direct-payment, dismiss, and reopen actions for `/innkommende/`.
+ */
+
+import {
+  ApiError,
+  bookIncomingEhf,
+  dismissIncomingEhf,
+  getSupplierInvoice,
+  reopenIncomingEhf,
+  type Company,
+  type IncomingEhfDetail,
+  type SupplierInvoice,
+} from './api';
+import { clearStatus, el, setStatus } from './dom';
+import { t } from './i18n';
+import { parseOre } from './meldinger';
+import {
+  rememberRecentDirectAccount,
+  type MottakAccountPickerController,
+} from './mottak_account_picker';
+import {
+  confirmPsd2PaymentEntry,
+  estimatePsd2TargetFee,
+  formatMoneyWithCurrency,
+  openPsd2PayDialog,
+  type Psd2PaymentReadiness,
+  type Psd2SupplierInvoiceSummary,
+} from './psd2_pay_flow';
+
+/** Map a supplier invoice row into the summary payload expected by the PSD2 payment dialog. */
+export function supplierInvoiceToPsd2Summary(
+  invoice: SupplierInvoice,
+): Psd2SupplierInvoiceSummary {
+  return {
+    id: invoice.id,
+    invoice_number: invoice.invoice_number,
+    supplier_name: invoice.supplier_name,
+    amount: invoice.outstanding,
+    currency: invoice.currency,
+    due_date: invoice.due_date,
+    payment_reference: invoice.payment_reference,
+    supplier_bank_account: invoice.supplier_bank_account,
+    country: invoice.supplier_country ?? null,
+  };
+}
+
+/** Wire EHF booking, PSD2 pay-now, already-booked PSD2 pay, dismiss, and reopen buttons. */
+export function wireEhfDetailActions(options: {
+  detailStatus: HTMLParagraphElement;
+  detailBookedStatus: HTMLParagraphElement;
+  detailReopenStatus: HTMLParagraphElement;
+  ehfTypeSelect: HTMLSelectElement;
+  ehfTaxSelect: HTMLSelectElement;
+  getCompany: () => Company;
+  getSelectedEhf: () => IncomingEhfDetail | null;
+  isDirectAccountMode: () => boolean;
+  getAccountPicker: () => MottakAccountPickerController | null;
+  canPayViaPsd2: () => boolean;
+  getPsd2Readiness: () => Psd2PaymentReadiness;
+  clearAllEhfStatuses: () => void;
+  drawEhfDetail: (doc: IncomingEhfDetail) => void;
+  refreshList: () => Promise<void>;
+}): void {
+  const {
+    detailStatus,
+    detailBookedStatus,
+    detailReopenStatus,
+    ehfTypeSelect,
+    ehfTaxSelect,
+    getCompany,
+    getSelectedEhf,
+    isDirectAccountMode,
+    getAccountPicker,
+    canPayViaPsd2,
+    getPsd2Readiness,
+    clearAllEhfStatuses,
+    drawEhfDetail,
+    refreshList,
+  } = options;
+
+  const resolveEhfBookingTarget = (): {
+    type_code: string | null;
+    account_number: string | null;
+  } | null => {
+    if (!isDirectAccountMode()) {
+      return { type_code: ehfTypeSelect.value, account_number: null };
+    }
+    const picker = getAccountPicker();
+    const picked = picker?.getSelectedAccount() ?? null;
+    if (picked === null) {
+      setStatus(
+        detailStatus,
+        t(
+          'Velg en gyldig konto fra selskapets kontoplan før du bokfører.',
+          'Select a valid account from the company chart of accounts before posting.',
+        ),
+      );
+      picker?.focus();
+      return null;
+    }
+    return { type_code: null, account_number: picked.number };
+  };
+
+  const bookForm = el<HTMLFormElement>('#book-form');
+  const bookSubmit = el<HTMLButtonElement>('#book-submit');
+  bookForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const selectedEhf = getSelectedEhf();
+    if (selectedEhf === null) return;
+    const ehfId = selectedEhf.id;
+    clearAllEhfStatuses();
+    const target = resolveEhfBookingTarget();
+    if (target === null) return;
+    bookSubmit.disabled = true;
+    const rawAmount = el<HTMLInputElement>('#book-amount').value.trim().replace(',', '.');
+    const asSupplierInvoice = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
+    const isForeignAp = asSupplierInvoice && selectedEhf.currency !== 'NOK';
+    const rawRate = isForeignAp
+      ? el<HTMLInputElement>('#book-exchange-rate').value.trim().replace(',', '.')
+      : '';
+    const rawRateDate = isForeignAp
+      ? el<HTMLInputElement>('#book-exchange-rate-date').value || null
+      : null;
+    void bookIncomingEhf(getCompany().id, ehfId, {
+      type_code: target.type_code,
+      account_number: target.account_number,
+      occurred_on: el<HTMLInputElement>('#book-date').value || null,
+      gross_amount: rawAmount || null,
+      tax_code: ehfTaxSelect.value || null,
+      payment_method: el<HTMLSelectElement>('#book-method').value as 'bank' | 'kontant',
+      description: el<HTMLInputElement>('#book-desc').value.trim() || null,
+      create_supplier: asSupplierInvoice ? true : el<HTMLInputElement>('#book-supplier').checked,
+      as_supplier_invoice: asSupplierInvoice,
+      due_date: asSupplierInvoice ? el<HTMLInputElement>('#book-due-date').value || null : null,
+      payment_reference: asSupplierInvoice
+        ? el<HTMLInputElement>('#book-kid').value.trim() || null
+        : null,
+      exchange_rate: rawRate || null,
+      exchange_rate_date: rawRateDate,
+    })
+      .then(async (updated) => {
+        if (target.account_number !== null) {
+          rememberRecentDirectAccount(getCompany().id, target.account_number);
+        }
+        if (getSelectedEhf()?.id === ehfId) {
+          drawEhfDetail(updated);
+        }
+        await refreshList();
+      })
+      .catch((error: unknown) => {
+        if (getSelectedEhf()?.id !== ehfId) return;
+        setStatus(
+          detailStatus,
+          error instanceof ApiError
+            ? error.message
+            : t('Fikk ikke bokført e-fakturaen.', 'Could not post the e-invoice.'),
+        );
+      })
+      .finally(() => {
+        bookSubmit.disabled = false;
+      });
+  });
+
+  const bookPayNowBtn = el<HTMLButtonElement>('#book-pay-now-btn');
+  bookPayNowBtn.addEventListener('click', () => {
+    const doc = getSelectedEhf();
+    if (doc === null || !canPayViaPsd2()) return;
+    const ehfId = doc.id;
+    clearAllEhfStatuses();
+    const rawAmount = el<HTMLInputElement>('#book-amount').value.trim().replace(',', '.');
+    const occurredOn = el<HTMLInputElement>('#book-date').value;
+    const desc = el<HTMLInputElement>('#book-desc').value.trim();
+    const isForeign = doc.currency !== 'NOK';
+    const target = resolveEhfBookingTarget();
+    if (target === null) return;
+    if (!occurredOn || !desc || (!isForeign && !rawAmount)) {
+      setStatus(
+        detailStatus,
+        t(
+          'Oppgi dato, beløp og beskrivelse før du godkjenner og betaler.',
+          'Enter date, amount, and description before approving and paying.',
+        ),
+      );
+      return;
+    }
+
+    const payCurrency = doc.currency.toUpperCase();
+    const cleanedAmount = rawAmount.replace(/\s+/g, '');
+    const payAmount = isForeign ? doc.gross_amount.replace(/^-/, '') : cleanedAmount;
+    const readiness = getPsd2Readiness();
+    const feeEst = estimatePsd2TargetFee(
+      {
+        kind: 'supplier_invoices',
+        companyId: getCompany().id,
+        invoices: [
+          {
+            id: 0,
+            invoice_number: doc.invoice_number,
+            supplier_name: doc.seller_name,
+            amount: payAmount,
+            currency: payCurrency,
+            due_date: el<HTMLInputElement>('#book-due-date').value || doc.due_date || occurredOn,
+            payment_reference:
+              el<HTMLInputElement>('#book-kid').value.trim() || doc.payment_reference,
+            supplier_bank_account: doc.seller_bank_account,
+            country: payCurrency === 'NOK' ? 'NO' : null,
+          },
+        ],
+      },
+      readiness.feeStatus,
+    );
+
+    void (async () => {
+      const confirmed = await confirmPsd2PaymentEntry({
+        amountDisplay: formatMoneyWithCurrency(payAmount, payCurrency),
+        feeExclVat: feeEst.totalExclVat,
+        feeExclVatOre: feeEst.totalExclVatOre,
+        readiness,
+      });
+      if (!confirmed || getSelectedEhf()?.id !== ehfId) return;
+
+      bookPayNowBtn.disabled = true;
+      bookSubmit.disabled = true;
+      bookPayNowBtn.textContent = t('Bokfører …', 'Posting …');
+      try {
+        const isForeignAp = doc.currency !== 'NOK';
+        const rawRate = isForeignAp
+          ? el<HTMLInputElement>('#book-exchange-rate').value.trim().replace(',', '.')
+          : '';
+        const rawRateDate = isForeignAp
+          ? el<HTMLInputElement>('#book-exchange-rate-date').value || null
+          : null;
+        const companyId = getCompany().id;
+        const updated = await bookIncomingEhf(companyId, ehfId, {
+          type_code: target.type_code,
+          account_number: target.account_number,
+          occurred_on: occurredOn,
+          gross_amount: rawAmount || null,
+          tax_code: ehfTaxSelect.value || null,
+          payment_method: el<HTMLSelectElement>('#book-method').value as 'bank' | 'kontant',
+          description: desc,
+          create_supplier: true,
+          as_supplier_invoice: true,
+          due_date: el<HTMLInputElement>('#book-due-date').value || null,
+          payment_reference: el<HTMLInputElement>('#book-kid').value.trim() || null,
+          exchange_rate: rawRate || null,
+          exchange_rate_date: rawRateDate,
+        });
+        if (target.account_number !== null) {
+          rememberRecentDirectAccount(companyId, target.account_number);
+        }
+        if (getSelectedEhf()?.id === ehfId) {
+          drawEhfDetail(updated);
+        }
+        await refreshList();
+
+        if (updated.supplier_invoice_id !== null) {
+          let summary: Psd2SupplierInvoiceSummary;
+          try {
+            const supplierInv = await getSupplierInvoice(companyId, updated.supplier_invoice_id);
+            summary = supplierInvoiceToPsd2Summary(supplierInv);
+          } catch {
+            summary = {
+              id: updated.supplier_invoice_id,
+              invoice_number: updated.invoice_number,
+              supplier_name: updated.seller_name,
+              amount: payAmount,
+              currency: payCurrency,
+              due_date: updated.due_date ?? occurredOn,
+              payment_reference: updated.payment_reference,
+              supplier_bank_account: updated.seller_bank_account,
+              country: payCurrency === 'NOK' ? 'NO' : null,
+            };
+          }
+          openPsd2PayDialog(
+            {
+              kind: 'supplier_invoices',
+              companyId,
+              invoices: [summary],
+            },
+            readiness,
+            { skipEntryGate: true },
+          );
+        }
+      } catch (error: unknown) {
+        if (getSelectedEhf()?.id !== ehfId) return;
+        setStatus(
+          detailStatus,
+          error instanceof ApiError
+            ? error.message
+            : t('Fikk ikke bokført e-fakturaen.', 'Could not post the e-invoice.'),
+        );
+      } finally {
+        bookPayNowBtn.disabled = false;
+        bookSubmit.disabled = false;
+        bookPayNowBtn.textContent = t('Godkjenn og betal nå', 'Approve and pay now');
+      }
+    })();
+  });
+
+  const detailPayPsd2Btn = el<HTMLButtonElement>('#detail-pay-psd2-btn');
+  detailPayPsd2Btn.addEventListener('click', () => {
+    const selectedEhf = getSelectedEhf();
+    if (selectedEhf === null || selectedEhf.supplier_invoice_id === null || !canPayViaPsd2()) {
+      return;
+    }
+    const companyId = getCompany().id;
+    const supplierInvId = selectedEhf.supplier_invoice_id;
+    detailPayPsd2Btn.disabled = true;
+    clearStatus(detailBookedStatus);
+    void getSupplierInvoice(companyId, supplierInvId)
+      .then((invoice) => {
+        if (
+          invoice.is_credit_note ||
+          invoice.payment_state === 'betalt' ||
+          parseOre(invoice.outstanding) <= 0n
+        ) {
+          setStatus(
+            detailBookedStatus,
+            t('Leverandørfakturaen er allerede betalt.', 'The supplier invoice is already paid.'),
+          );
+          return;
+        }
+        openPsd2PayDialog(
+          {
+            kind: 'supplier_invoices',
+            companyId,
+            invoices: [supplierInvoiceToPsd2Summary(invoice)],
+          },
+          getPsd2Readiness(),
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          detailBookedStatus,
+          error instanceof ApiError
+            ? error.message
+            : t('Fikk ikke hentet leverandørfakturaen.', 'Could not load the supplier invoice.'),
+        );
+      })
+      .finally(() => {
+        detailPayPsd2Btn.disabled = false;
+      });
+  });
+
+  const dismissBtn = el<HTMLButtonElement>('#dismiss-btn');
+  dismissBtn.addEventListener('click', () => {
+    const selectedEhf = getSelectedEhf();
+    if (selectedEhf === null) return;
+    const ehfId = selectedEhf.id;
+    dismissBtn.disabled = true;
+    clearAllEhfStatuses();
+    void dismissIncomingEhf(getCompany().id, ehfId)
+      .then(async (updated) => {
+        if (getSelectedEhf()?.id === ehfId) {
+          drawEhfDetail(updated);
+        }
+        await refreshList();
+      })
+      .catch((error: unknown) => {
+        if (getSelectedEhf()?.id !== ehfId) return;
+        setStatus(
+          detailStatus,
+          error instanceof ApiError
+            ? error.message
+            : t('Fikk ikke avvist e-fakturaen.', 'Could not dismiss the e-invoice.'),
+        );
+      })
+      .finally(() => {
+        dismissBtn.disabled = false;
+      });
+  });
+
+  const reopenBtn = el<HTMLButtonElement>('#reopen-btn');
+  reopenBtn.addEventListener('click', () => {
+    const selectedEhf = getSelectedEhf();
+    if (selectedEhf === null) return;
+    const ehfId = selectedEhf.id;
+    reopenBtn.disabled = true;
+    clearAllEhfStatuses();
+    void reopenIncomingEhf(getCompany().id, ehfId)
+      .then(async (updated) => {
+        if (getSelectedEhf()?.id === ehfId) {
+          drawEhfDetail(updated);
+        }
+        await refreshList();
+      })
+      .catch((error: unknown) => {
+        if (getSelectedEhf()?.id !== ehfId) return;
+        setStatus(
+          detailReopenStatus,
+          error instanceof ApiError
+            ? error.message
+            : t('Fikk ikke åpnet e-fakturaen på nytt.', 'Could not reopen the e-invoice.'),
+        );
+      })
+      .finally(() => {
+        reopenBtn.disabled = false;
+      });
+  });
+}

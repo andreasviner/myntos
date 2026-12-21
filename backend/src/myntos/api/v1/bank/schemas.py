@@ -36,6 +36,8 @@ from myntos.api.v1.bank_schemas import (
     UnmatchedBankVoucherResponse as UnmatchedBankVoucherResponse,
 )
 from myntos.domain.bank.rules import MAX_BATCH_APPLY, MAX_PRIORITY, RuleDirection
+from myntos.domain.bank.smart_suggestions import MAX_BATCH_SMART_LINES, RefundRole, SmartKind
+from myntos.domain.bank.transfers import MAX_BATCH_TRANSFERS
 from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.leverandor.service import SupplierPaymentState
@@ -211,9 +213,69 @@ class IncomingMailSuggestionResponse(BaseModel):
     hint_vendor: str | None
     hint_invoice_number: str | None
     hint_kid: str | None
+    hint_currency: str | None = None
+    hint_foreign_amount: Decimal | None = None
+    suggested_type_code: str | None = None
+    suggested_tax_code: str | None = None
+    suggested_description: str | None = None
     score: int
     confidence: Literal["sterk", "mulig"]
     reasons: list[str]
+
+
+class InternalTransferSuggestionResponse(BaseModel):
+    """Detected internal transfer pair across two of the company's own bank accounts."""
+
+    from_line_id: int
+    to_line_id: int
+    paired_line_id: int
+    from_bank_account_id: int
+    from_account: str
+    from_account_label: str | None
+    from_ledger_account: str
+    to_bank_account_id: int
+    to_account: str
+    to_account_label: str | None
+    to_ledger_account: str
+    same_ledger_account: bool
+    booking_date: date
+    paired_booking_date: date
+    amount: Decimal
+    score: int
+    confidence: Literal["sterk", "mulig"]
+    reasons: list[str]
+
+
+class ReconciledTransferResponse(BaseModel):
+    """Partner-account metadata on a reconciled ``overforing`` bank line."""
+
+    paired_line_id: int
+    other_bank_account_id: int
+    other_account: str
+    other_account_label: str | None
+    other_ledger_account: str
+    same_ledger_account: bool
+
+
+class SmartSuggestionResponse(BaseModel):
+    """Built-in deterministic posting proposal for a routine bank fee or bank interest line."""
+
+    kind: SmartKind
+    type_code: str
+    type_label: str
+    tax_code: str
+    description: str
+    reason: str
+    no_receipt_required: bool = True
+
+
+class RefundHintResponse(BaseModel):
+    """Advisory link between an unmatched card purchase and its same-account refund."""
+
+    paired_line_id: int
+    paired_booking_date: date
+    paired_description: str
+    role: RefundRole
 
 
 class RuleSuggestionResponse(BaseModel):
@@ -281,8 +343,65 @@ class LineResponse(BaseModel):
     incoming_ehf_suggestions: list[IncomingEhfSuggestionResponse] = []
     incoming_mail_suggestions: list[IncomingMailSuggestionResponse] = []
     rule_suggestion: RuleSuggestionResponse | None = None
+    internal_transfer_suggestion: InternalTransferSuggestionResponse | None = None
+    transfer_pair: ReconciledTransferResponse | None = None
+    smart_suggestion: SmartSuggestionResponse | None = None
+    refund_hint: RefundHintResponse | None = None
+    split_line_count: int | None = None
     psd2_payment: LinePsd2PaymentResponse | None = None
     connected_account_id: int | None = None
+
+
+class ReconcileInternalTransferRequest(BaseModel):
+    """Pair one outgoing line and one incoming line across two own bank accounts."""
+
+    from_line_id: int
+    to_line_id: int
+    description: str | None = Field(default=None, max_length=255)
+
+
+class ReconcileInternalTransferResponse(BaseModel):
+    """Result of reconciling one internal transfer pair between two own accounts."""
+
+    company_id: int
+    from_line: LineResponse
+    to_line: LineResponse
+    voucher_id: int | None = None
+    voucher_no: str | None = None
+    same_ledger_account: bool
+
+
+class BatchInternalTransfersRequest(BaseModel):
+    """Atomically reconcile an explicitly confirmed list of internal transfer pairs."""
+
+    pairs: list[ReconcileInternalTransferRequest] = Field(
+        min_length=1, max_length=MAX_BATCH_TRANSFERS
+    )
+
+
+class BatchInternalTransfersResponse(BaseModel):
+    """Summary of atomically reconciled internal transfer pairs."""
+
+    company_id: int
+    reconciled_pairs: int
+    vouchers_created: int
+    results: list[ReconcileInternalTransferResponse]
+
+
+class BookSmartLinesRequest(BaseModel):
+    """Atomically book confirmed built-in bank fee / interest suggestions."""
+
+    line_ids: list[int] = Field(min_length=1, max_length=MAX_BATCH_SMART_LINES)
+    group_same_day: bool = True
+
+
+class BookSmartLinesResponse(BaseModel):
+    """Summary of atomically booked built-in bank fee and interest lines."""
+
+    company_id: int
+    vouchers_created: int
+    lines_reconciled: int
+    lines: list[LineResponse]
 
 
 class BankRuleResponse(BaseModel):

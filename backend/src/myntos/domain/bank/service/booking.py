@@ -30,6 +30,7 @@ from myntos.domain.mottak import service as mottak_service
 from myntos.domain.mottak.errors import (
     MailDocumentAlreadyBookedError,
     MailDocumentDismissedError,
+    MailDocumentInSpamError,
     MailDocumentNotFoundError,
 )
 from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
@@ -358,6 +359,10 @@ async def book_incoming_mail_from_line(
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
     if doc.status is MailDocumentStatus.BOKFORT:
         raise MailDocumentAlreadyBookedError("e-postfakturaen er allerede bokført")
+    if doc.status is MailDocumentStatus.SPAM:
+        raise MailDocumentInSpamError(
+            "e-posten ligger i søppelpost. Flytt den til Innboks før du bokfører den"
+        )
     if doc.status is MailDocumentStatus.AVVIST:
         raise MailDocumentDismissedError(
             "e-postfakturaen er avvist. Åpne den på nytt før du bokfører den"

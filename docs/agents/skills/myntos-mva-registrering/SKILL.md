@@ -8,7 +8,14 @@ description: Track a Norwegian company's rolling 12-month taxable turnover again
 Under Norwegian law (merverdiavgiftsloven § 2-1), a business must register in
 Merverdiavgiftsregisteret once its taxable turnover strictly exceeds 50 000 kr
 (or 140 000 kr for charitable and non-profit organisations) within any rolling
-12-month period. While registration is pending, the business may not charge VAT
+12-month period. Both taxable turnover (`3000–3099`) and zero-rated turnover
+within the VAT Act (`3100–3199`, kap. 6 such as books and exports, and ordinary
+pre-registration sales on `3100`) count toward the threshold, while turnover
+exempt from the VAT Act (kap. 3 unntatt, booked to `3200–3299` or coded with
+SAF-T code `6`) and other income (`3300–3999`) are excluded. For mixed-activity
+unregistered businesses, book exempt invoice lines with `tax_code: "0"` and
+`income_account_number: "3200"` (or use cash-flow type `salg_unntatt_mva`).
+While registration is pending, the business may not charge VAT
 on invoices; once Skatteetaten approves registration, the business activates VAT
 registration in Myntos, issues supplemental VAT invoices (etterfakturering) for
 the crossing and interim invoices, and may claim retroactive input VAT
@@ -46,6 +53,9 @@ Returns:
 - `status`: `under_grense`, `naermer_seg` (80 % or more), `passert` (crossed
   threshold, not yet VAT-registered), `registrert`, or `ikke_aktuelt` (private
   individual without orgnr).
+- `show_on_home`: `true` only while the company has an orgnr, is not yet
+  VAT-registered, and has not set `goal_hidden`; always `false` once
+  `vat_registered` is `true`.
 - `rolling_12m_turnover`, `excluded_income_12m`, `threshold_amount`,
   `remaining_amount`, `progress_percent`, `window_start`, `window_end`.
 - `crossed_on`, `crossing_voucher_id`, `crossing_invoice_id`,
@@ -78,9 +88,13 @@ Always preview first and wait for the person's confirmation:
 
 1. `POST /api/v1/companies/{company_id}/mva/registrering/etterfakturer/forhandsvis`
    with `{"document_id": 42, "tax_code": "3"}` (optional `line_tax_codes`,
-   `issue_date`, `due_date`, `note`). Show the person `next_credit_note_number`,
-   `next_invoice_number`, `new_vat_total`, `already_paid_amount`,
-   `remaining_to_pay`, and any `warnings` or `blocking` findings.
+   `issue_date`, `due_date`, `note`). Lines originally booked to `3200–3299`
+   default to code `6` (0 % exempt) and `3120` lines default to code `52` (0 %
+   export); `line_tax_codes` accepts `3`, `31`, `33`, `32`, `5`, `52`, and `6`
+   for mixed invoices (at least one line must carry output VAT). Show the person
+   `next_credit_note_number`, `next_invoice_number`, `new_vat_total`,
+   `already_paid_amount`, `remaining_to_pay`, per-line totals, and any
+   `warnings` or `blocking` findings.
 2. `POST /api/v1/companies/{company_id}/mva/registrering/etterfakturer` with the
    same body. Irreversible (`post` scope). Atomically credits the 0 % invoice,
    issues the replacement VAT invoice (with EHF XML and PDF), and transfers any

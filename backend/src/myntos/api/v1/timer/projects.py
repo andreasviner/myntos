@@ -19,6 +19,7 @@ from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.timer import prosjekt as prosjekt_service
 from myntos.domain.timer import self_service as timer_self_service
 from myntos.domain.timer import service as timer_service
+from myntos.domain.timer.duration import format_duration
 
 from .helpers import _profitability_response, _project_response
 from .schemas import (
@@ -321,15 +322,25 @@ async def fakturer_prosjekt(
 ) -> InvoiceProjectResponse:
     """Create a draft sales invoice (fakturautkast) from unbilled project hours and outlays.
 
-    Gathers either the selected ``entry_ids`` / ``expense_ids`` or all unbilled
-    billable time entries and unbilled rebill outlays on ``project_id``, builds
-    invoice lines (grouped by activity and hourly rate when
-    ``group_by="aktivitet"``, or one line per entry when ``group_by="linje"``),
+    Gathers either the selected ``entry_ids`` / ``expense_ids``, or all unbilled
+    billable time entries (optionally filtered to ``worked_on`` inside
+    ``[date_from, date_to]``) and unbilled rebill outlays on ``project_id``
+    (mutually exclusive with ``entry_ids``; ``date_from``/``date_to`` filter
+    time entries while ``include_expenses``/``expense_ids`` control outlays).
+    Builds invoice lines from exact ``duration_seconds`` (grouped by activity
+    and hourly rate when ``group_by="aktivitet"``, or one line per entry when
+    ``group_by="linje"``, with up to 6-decimal ``HUR`` quantities so
+    non-terminating durations like ``1:20`` bill to the exact øre),
     creates a normal ``utkast`` invoice for the project's customer, copies any
     EHF-compatible receipt attachments from linked outlay vouchers when
     ``include_outlay_attachments=true``, and stamps every included entry and
     outlay atomically with ``invoiced_document_id`` so nothing can be
     double-billed.
+
+    Pass ``currency_code`` (e.g. ``"GBP"``, ``"EUR"``, ``"USD"``) and optional
+    ``exchange_rate`` (omitted auto-fetches Norges Bank's latest midkurs) plus
+    optional ``language`` (``"nb"`` or ``"en"``) to convert NOK hourly rates and
+    rebill outlays into a foreign-currency draft invoice directly.
 
     Nothing is issued or sent automatically: review and issue the draft on
     ``/faktura/`` (or via the invoicing API). Discarding the draft frees the
@@ -338,8 +349,10 @@ async def fakturer_prosjekt(
     Refusals: 404 ``project_not_found``, ``time_entry_not_found``,
     ``rebill_expense_not_found``, or ``party_not_found``; 409
     ``nothing_to_invoice``, ``entry_already_invoiced``, or
-    ``expense_already_invoiced``; 422 ``project_customer_required`` or
-    ``invalid_timer_data``. Requires ``ledger:write``.
+    ``expense_already_invoiced``; 422 ``project_customer_required``,
+    ``unsupported_currency``, ``invalid_exchange_rate``, or
+    ``invalid_timer_data``; 502 ``exchange_rate_unavailable``. Requires
+    ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     body = payload or InvoiceProjectRequest()
@@ -350,10 +363,15 @@ async def fakturer_prosjekt(
         group_by=body.group_by,
         entry_ids=body.entry_ids,
         expense_ids=body.expense_ids,
+        date_from=body.date_from,
+        date_to=body.date_to,
         include_expenses=body.include_expenses,
         party_id=body.party_id,
         delivery_date=body.delivery_date,
         due_date=body.due_date,
+        currency_code=body.currency_code,
+        exchange_rate=body.exchange_rate,
+        language=body.language,
         note=body.note,
         storage=storage,
         include_outlay_attachments=body.include_outlay_attachments,
@@ -369,12 +387,16 @@ async def fakturer_prosjekt(
         project_name=billed.project_name,
         billed_entry_count=billed.billed_entry_count,
         billed_hours=billed.billed_hours,
+        billed_duration_seconds=billed.billed_duration_seconds,
+        billed_duration_display=format_duration(billed.billed_duration_seconds),
         billed_expense_count=billed.billed_expense_count,
         net_total=billed.net_total,
         vat_total=billed.vat_total,
         gross_total=billed.gross_total,
         line_count=billed.line_count,
         attached_receipt_count=billed.attached_receipt_count,
+        currency_code=billed.currency_code,
+        exchange_rate=billed.exchange_rate,
     )
 
 

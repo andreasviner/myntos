@@ -4,7 +4,11 @@ import {
   companyFileSlug,
   companyOrgnrLabel,
   fileSize,
+  formatDecimalDisplay,
+  formatDecimalInput,
+  formatExchangeRateValue,
   formatIban,
+  formatPriceInput,
   isoDate,
   kontonummer,
   kroner,
@@ -84,6 +88,59 @@ describe('format helpers', () => {
         expect(date).toContain('14');
         expect(date).toContain('May');
         expect(date).toContain('2026');
+      } finally {
+        delete (globalThis as unknown as { window?: unknown }).window;
+      }
+    });
+  });
+
+  describe('decimal formatters', () => {
+    it('strips PostgreSQL Numeric trailing zeros in Norwegian locale without float math', () => {
+      expect(formatDecimalInput('1.000')).toBe('1');
+      expect(formatDecimalInput('0.000')).toBe('0');
+      expect(formatDecimalInput('-0.000')).toBe('0');
+      expect(formatDecimalInput('25.000000')).toBe('25');
+      expect(formatDecimalInput('12.5000')).toBe('12,5');
+      expect(formatDecimalInput('11.110000')).toBe('11,11');
+      expect(formatDecimalInput('0.250000')).toBe('0,25');
+      expect(formatDecimalInput('1250.000')).toBe('1250');
+      expect(formatDecimalInput('')).toBe('');
+      expect(formatDecimalInput(null)).toBe('');
+      expect(formatDecimalInput(undefined)).toBe('');
+    });
+
+    it('formats unit prices with clean integers, two-digit øre, and full sub-øre precision', () => {
+      expect(formatPriceInput('10.0000')).toBe('10');
+      expect(formatPriceInput('1250.0000')).toBe('1250');
+      expect(formatPriceInput('0.0000')).toBe('0');
+      expect(formatPriceInput('10.5000')).toBe('10,50');
+      expect(formatPriceInput('10.0500')).toBe('10,05');
+      expect(formatPriceInput('10.5625')).toBe('10,5625');
+      expect(formatPriceInput('0.4500')).toBe('0,45');
+    });
+
+    it('formats grouped display decimals and 4+ decimal exchange rates cleanly', () => {
+      expect(formatDecimalDisplay('1250.500')).toBe('1\u00a0250,5');
+      expect(formatDecimalDisplay('25.000000')).toBe('25');
+      expect(formatExchangeRateValue('1.00000000')).toBe('1');
+      expect(formatExchangeRateValue('11.42500000')).toBe('11,4250');
+      expect(formatExchangeRateValue('11.42567800')).toBe('11,425678');
+    });
+
+    it('uses dot decimal and comma grouping when English is active', () => {
+      const store = new Map([[LANG_STORAGE_KEY, 'en']]);
+      (globalThis as unknown as { window?: unknown }).window = {
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => store.set(k, v),
+          removeItem: (k: string) => store.delete(k),
+        },
+      };
+      try {
+        expect(formatDecimalInput('12.5000')).toBe('12.5');
+        expect(formatPriceInput('10.5000')).toBe('10.50');
+        expect(formatDecimalDisplay('1250.500')).toBe('1,250.5');
+        expect(formatExchangeRateValue('11.42500000')).toBe('11.4250');
       } finally {
         delete (globalThis as unknown as { window?: unknown }).window;
       }

@@ -1,0 +1,253 @@
+.godkjenning-page .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.godkjenning-page .page-head h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+}
+.godkjenning-page .orgnr {
+  margin: 0.2rem 0 0;
+}
+.godkjenning-page .eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin: 0 0 0.4rem;
+}
+.godkjenning-page .utfall-boks {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1.4rem;
+}
+.godkjenning-page .utfall-tekst {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.godkjenning-page .utfall-tittel {
+  margin: 0 0 0.25rem;
+  font-weight: 700;
+}
+.godkjenning-page .utfall-melding {
+  margin: 0;
+}
+.godkjenning-page .utfall-lenke {
+  margin: 0.45rem 0 0;
+}
+.godkjenning-page .utfall-lenke a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.godkjenning-page .utfall-lukk {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  padding: 0.1rem 0.2rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  opacity: 0.85;
+}
+.godkjenning-page .utfall-lukk:hover {
+  opacity: 1;
+}
+.godkjenning-page .liste {
+  display: grid;
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+.godkjenning-page .list-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: -1.15rem 0 2rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.88rem;
+}
+.godkjenning-page .liste .foresporsel h3 {
+  margin: 0 0 0.3rem;
+}
+.godkjenning-page .liste .meta {
+  margin: 0 0 0.6rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.godkjenning-page .liste .endelig {
+  margin: 0 0 0.6rem;
+  font-weight: 600;
+}
+.godkjenning-page .liste .gjelder {
+  margin: 0 0 0.8rem;
+  overflow-wrap: anywhere;
+}
+.godkjenning-page .liste .gjelder p {
+  margin: 0;
+}
+.godkjenning-page .liste .gjelder-hva {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.godkjenning-page .liste .notat {
+  margin: 0 0 0.8rem;
+  padding: 0.5rem 0.8rem;
+  border-left: 3px solid var(--border-strong);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.godkjenning-page .liste .notat-hvem {
+  color: var(--muted);
+  font-weight: 600;
+}
+.godkjenning-page .liste .filer {
+  margin: 0 0 0.8rem;
+  padding-left: 1.2rem;
+}
+.godkjenning-page .liste .detaljer {
+  margin: 0 0 1rem;
+}
+.godkjenning-page .liste .detaljer summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.godkjenning-page .liste .felt {
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
+  gap: 0.3rem 1rem;
+  margin: 0.6rem 0 0;
+  font-size: 0.9rem;
+}
+.godkjenning-page .liste .felt dt {
+  color: var(--muted);
+  font-family: var(--font-numeric);
+}
+.godkjenning-page .liste .felt dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.godkjenning-page .liste .felt dd.blokk {
+  white-space: pre-wrap;
+  font-family: var(--font-numeric);
+}
+.godkjenning-page .liste .knapper {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.godkjenning-page .liste .avvis {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+  max-width: 32rem;
+}
+.godkjenning-page .liste .avgjort {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 0.4rem 1rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+  font-size: 0.92rem;
+}
+.godkjenning-page .liste .avgjort-dato {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.godkjenning-page .liste .utfall-failed,
+.godkjenning-page .liste .utfall-running {
+  font-weight: 600;
+  color: var(--danger);
+}
+.godkjenning-page .liste .psd2-merke-rad {
+  margin: 0 0 0.6rem;
+}
+.godkjenning-page .liste .psd2-merke {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.65rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.godkjenning-page .godkjenn-dialog {
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.4rem 1.5rem 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  overflow-y: auto;
+}
+.godkjenning-page .godkjenn-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+.godkjenning-page .godkjenn-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.9rem;
+}
+.godkjenning-page .godkjenn-dialog-head h3 {
+  margin: 0;
+}
+.godkjenning-page .godkjenn-dialog-lukk {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.godkjenning-page .psd2-advarsel-boks {
+  padding: 0.95rem 1.05rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  color: var(--fg-strong);
+}
+.godkjenning-page .psd2-advarsel-boks p {
+  margin: 0;
+}
+.godkjenning-page .psd2-advarsel-boks p + p {
+  margin-top: 0.6rem;
+}
+.godkjenning-page .psd2-nokkel-linje {
+  font-size: 0.92rem;
+  color: var(--gold-ink);
+}
+.godkjenning-page .godkjenn-dialog-knapper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+@media (max-width: 40rem) {
+  .godkjenning-page .liste .avgjort {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

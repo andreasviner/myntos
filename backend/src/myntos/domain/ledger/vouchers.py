@@ -33,7 +33,7 @@ an account the vouchers are only listed: a sum of every account is zero.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import Select, func, or_, select
@@ -80,6 +80,19 @@ class VoucherDocument:
 
 
 @dataclass(frozen=True)
+class RemovedVoucherDocument:
+    """A file previously attached to the voucher and marked removed in the § 13 audit trail."""
+
+    id: int
+    filename: str
+    content_type: str
+    byte_size: int
+    removed_at: datetime
+    removed_by_name: str | None = None
+    removed_reason: str | None = None
+
+
+@dataclass(frozen=True)
 class VoucherRow:
     id: int
     journal: str
@@ -101,6 +114,7 @@ class VoucherRow:
     movement: Decimal | None = None
     balance: Decimal | None = None
     documents: tuple[VoucherDocument, ...] = ()
+    removed_documents: tuple[RemovedVoucherDocument, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -180,7 +194,11 @@ def _filtered(
     if with_documents:
         query = query.where(
             select(Attachment.id)
-            .where(Attachment.transaction_pk == Transaction.id, Attachment.company_id == company.id)
+            .where(
+                Attachment.transaction_pk == Transaction.id,
+                Attachment.company_id == company.id,
+                Attachment.removed_at.is_(None),
+            )
             .exists()
         )
     return query
@@ -211,9 +229,12 @@ def _build_voucher_row(
     reversed_by_id: int | None,
     created_by_name: str | None,
     attachments: list[Attachment],
+    removed_by_names: dict[int, str] | None = None,
     movement: Decimal | None = None,
     balance: Decimal | None = None,
 ) -> VoucherRow:
+    active_atts, removed_atts = bilag_service.split_active_and_removed(attachments)
+    names = removed_by_names or {}
     return VoucherRow(
         id=transaction.id,
         journal=journal_row.journal_id,
@@ -252,7 +273,24 @@ def _build_voucher_row(
                 content_type=attachment.content_type,
                 byte_size=attachment.byte_size,
             )
-            for attachment in attachments
+            for attachment in active_atts
+        ),
+        removed_documents=tuple(
+            RemovedVoucherDocument(
+                id=attachment.id,
+                filename=attachment.filename,
+                content_type=attachment.content_type,
+                byte_size=attachment.byte_size,
+                removed_at=attachment.removed_at,
+                removed_by_name=(
+                    names.get(attachment.removed_by_user_id)
+                    if attachment.removed_by_user_id is not None
+                    else None
+                ),
+                removed_reason=attachment.removed_reason,
+            )
+            for attachment in removed_atts
+            if attachment.removed_at is not None
         ),
     )
 
@@ -276,7 +314,11 @@ async def get_voucher(db: AsyncSession, *, company: Company, voucher_pk: int) ->
     )
     authors = await ledger_service._author_names(db, [transaction.created_by_user_id])
     attached = await bilag_service.list_attachments(
-        db, company=company, voucher_pks=[transaction.id]
+        db, company=company, voucher_pks=[transaction.id], include_removed=True
+    )
+    tx_attachments = attached.get(transaction.id, [])
+    removed_names = await bilag_service.actor_names(
+        db, [a.removed_by_user_id for a in tx_attachments if a.removed_at is not None]
     )
     return _build_voucher_row(
         transaction,
@@ -287,7 +329,8 @@ async def get_voucher(db: AsyncSession, *, company: Company, voucher_pk: int) ->
             if transaction.created_by_user_id is not None
             else None
         ),
-        attachments=attached.get(transaction.id, []),
+        attachments=tx_attachments,
+        removed_by_names=removed_names,
     )
 
 
@@ -390,7 +433,18 @@ async def list_vouchers(
     authors = await ledger_service._author_names(
         db, [t.created_by_user_id for t in transactions.values()]
     )
-    attached = await bilag_service.list_attachments(db, company=company, voucher_pks=page_ids)
+    attached = await bilag_service.list_attachments(
+        db, company=company, voucher_pks=page_ids, include_removed=True
+    )
+    removed_names = await bilag_service.actor_names(
+        db,
+        [
+            a.removed_by_user_id
+            for items in attached.values()
+            for a in items
+            if a.removed_at is not None
+        ],
+    )
 
     # The balance after each voucher, carried in date order whatever order the
     # page is in, so the same voucher shows the same balance read either way.
@@ -406,53 +460,19 @@ async def list_vouchers(
         journal_row = journals[transaction.journal_id]
         movement = movements.get(pk) if account is not None else None
         rows.append(
-            VoucherRow(
-                id=transaction.id,
-                journal=journal_row.journal_id,
-                journal_description=journal_row.description,
-                voucher_no=transaction.transaction_id,
-                on=transaction.transaction_date,
-                description=transaction.description,
-                voucher_type=transaction.voucher_type,
-                source_document=transaction.source_document_id,
-                total=sum((line.debit for line in transaction.lines), ZERO),
-                reverses_id=transaction.reverses_transaction_pk,
+            _build_voucher_row(
+                transaction,
+                journal_row,
                 reversed_by_id=reversals.get(transaction.id),
                 created_by_name=(
                     authors.get(transaction.created_by_user_id)
                     if transaction.created_by_user_id is not None
                     else None
                 ),
-                lines=tuple(
-                    VoucherLine(
-                        account_number=line.account.account_number,
-                        account_description=line.account.description,
-                        description=line.description,
-                        debit=line.debit,
-                        credit=line.credit,
-                        party_name=line.party.name if line.party is not None else None,
-                        tax_code=line.tax_code.code if line.tax_code is not None else None,
-                        dimensions=tuple(
-                            f"{allocation.dimension_value.value} "
-                            f"{allocation.dimension_value.description}"
-                            for allocation in line.analysis
-                        ),
-                    )
-                    for line in sorted(
-                        transaction.lines, key=lambda li: (li.record_id or "").zfill(18)
-                    )
-                ),
+                attachments=attached.get(transaction.id, []),
+                removed_by_names=removed_names,
                 movement=movement,
                 balance=after.get(pk) if account is not None else None,
-                documents=tuple(
-                    VoucherDocument(
-                        id=attachment.id,
-                        filename=attachment.filename,
-                        content_type=attachment.content_type,
-                        byte_size=attachment.byte_size,
-                    )
-                    for attachment in attached.get(transaction.id, [])
-                ),
             )
         )
 

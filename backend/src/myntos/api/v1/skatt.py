@@ -44,21 +44,46 @@ And one endpoint that spends the login rather than creating it:
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import json
 import logging
 from datetime import timedelta
 from typing import Any, cast
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
-from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, Field
 from sqlalchemy import CursorResult, select, update
 
 from myntos.api.deps import CurrentUser, DbSession, OptionalUser, bind_flow, started_here
+from myntos.api.v1.skatt_helpers import (
+    _MOBILE_LAUNCH_LIFETIME,
+    _MOBILE_LAUNCHED,
+    _MOBILE_PENDING,
+    DEFAULT_RETURN_PATH,
+    _active_attempt,
+    _active_attempts,
+    _attempt_scopes,
+    _configured_scope_set,
+    _failed,
+    _frontend_url,
+    _mobile_failed,
+    _open_mobile_launch,
+    _pick_attempt,
+    _pkce_challenge,
+    _public_api_base,
+    _reportable,
+    _safe_redirect_path,
+    _seal_mobile_launch,
+    _unavailable,
+    mask_pid,
+    open_attempt_pid,
+)
+from myntos.api.v1.skatt_schemas import (
+    AuthorizedPartyResponse,
+    DelegatedClientResponse,
+    GovernmentLoginStatus,
+    MobileIdPortenStartRequest,
+    MobileIdPortenStartResponse,
+)
 from myntos.auth.idporten.client import (
     IDPORTEN_PURPOSES,
     IdPortenError,
@@ -67,13 +92,11 @@ from myntos.auth.idporten.client import (
     get_client,
     is_configured,
     new_pkce_pair,
-    required_scopes_for,
     resolve_scope_for_purpose,
     satisfied_purposes,
 )
 from myntos.auth.idporten.vault import (
     TokenVaultError,
-    derive_domain_fernet_key,
     open_sealed,
     seal,
 )
@@ -89,7 +112,6 @@ from myntos.domain.ledger import service as ledger_service
 from myntos.integrations.altinn.authorized_parties import (
     AuthorizedParty,
     fetch_authorized_parties,
-    flatten,
 )
 from myntos.integrations.altinn.client_delegations import (
     SCOPE as CLIENT_DELEGATIONS_SCOPE,
@@ -104,6 +126,18 @@ from myntos.integrations.altinn.tokens import (
     exchange_id_porten_token,
 )
 
+__all__ = [
+    "ATTEMPT_LIFETIME",
+    "DEFAULT_RETURN_PATH",
+    "authorized_parties_for",
+    "delegated_clients_for",
+    "government_login_for",
+    "has_usable_login",
+    "mask_pid",
+    "open_attempt_pid",
+    "router",
+]
+
 router = APIRouter(prefix="/skatt", tags=["skatt"])
 
 # The round trip through ID-porten happens in one sitting. Shorter than the
@@ -111,66 +145,7 @@ router = APIRouter(prefix="/skatt", tags=["skatt"])
 # holding their phone for, and a narrower window is a smaller replay target.
 ATTEMPT_LIFETIME = timedelta(minutes=10)
 
-# Mobile ID-porten handoff sentinels stored in ``redirect_to``. Because
-# ``_safe_redirect_path`` only accepts paths starting with ``/``, no web caller
-# can forge either sentinel.
-_MOBILE_PENDING = "mobile:idporten:pending"
-_MOBILE_LAUNCHED = "mobile:idporten:launched"
-_MOBILE_LAUNCH_LIFETIME = timedelta(minutes=2)
-_MOBILE_LAUNCH_HKDF_INFO = b"myntos.idporten.mobile_launch.v1"
-
-
-class MobileIdPortenStartRequest(BaseModel):
-    """Optional purpose narrowing the scopes asked of ID-porten from mobile."""
-
-    purpose: IdPortenPurpose | None = None
-
-
-class MobileIdPortenStartResponse(BaseModel):
-    """One-time launch URL for completing ID-porten in a mobile auth sheet."""
-
-    launch_url: str
-    callback_url: str
-    expires_at: str
-
-
-class GovernmentLoginStatus(BaseModel):
-    """What the frontend needs to decide whether to offer a submission."""
-
-    # False when ID-porten or the token key is unconfigured. The UI must not
-    # offer a login it cannot complete.
-    available: bool
-    # Whether a usable authorization exists right now (matching ``purpose`` when
-    # the caller asked for a specific purpose).
-    logged_in: bool
-    # Ordered list of ID-porten purposes covered across all live unspent logins
-    # currently held by this user (e.g. ``["identitet", "bekreft"]``).
-    purposes: list[str] = Field(default_factory=list)
-    # The person who authorized, when there is one. Shown so a user can see
-    # *who* is about to file - a regnskapsforer may hold several logins.
-    pid: str | None = None
-    acr: str | None = None
-    expires_at: str | None = None
-    # The durable link, which outlives the authorization above. ``linked`` stays
-    # true after the token expires: the question "have you shown us who you
-    # are" has a different answer from "can you file right now", and the
-    # interface asks both.
-    linked: bool = False
-    # The name ID-porten gave, when the deployment requests the ``profile``
-    # scope. Null otherwise, and the interface says "bekreftet" without a name
-    # rather than inventing one.
-    linked_name: str | None = None
-    linked_at: str | None = None
-
-
 logger = logging.getLogger(__name__)
-
-# Where a government login lands when the attempt did not say. ``/skatt/`` used
-# to be this value and is not a page: every failure went to a 404 carrying a
-# query string nothing read, which is a good way to lose a bug report. The
-# confirm-company flow is the only thing that starts this login today, so its
-# page is the honest fallback.
-DEFAULT_RETURN_PATH = "/organisasjon/"
 
 # The only two ID-porten error codes that mean the person changed their mind.
 # Everything else is our registration or our request being wrong, and reporting
@@ -179,206 +154,6 @@ DEFAULT_RETURN_PATH = "/organisasjon/"
 # afternoon once already: an unregistered scope in IDPORTEN_SCOPES arrives here
 # as invalid_scope and used to be indistinguishable from a cancelled BankID.
 _USER_CANCELLED = frozenset({"access_denied", "user_cancel"})
-
-
-def _unavailable() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="innlogging med ID-porten er ikke satt opp",
-    )
-
-
-def _safe_redirect_path(candidate: str | None) -> str | None:
-    """Keep only site-relative paths, for the reason auth.py spells out."""
-    if not candidate or not candidate.startswith("/") or candidate.startswith(("//", "/\\")):
-        return None
-    if "\\" in candidate or any(ord(char) < 0x20 or ord(char) == 0x7F for char in candidate):
-        return None
-    parsed = urlparse(candidate)
-    return None if (parsed.scheme or parsed.netloc) else candidate[:512]
-
-
-def _frontend_url(path: str) -> str:
-    return f"{get_settings().frontend_base_url.rstrip('/')}{path}"
-
-
-def _is_mobile_redirect(redirect_to: str | None) -> bool:
-    return redirect_to in (_MOBILE_PENDING, _MOBILE_LAUNCHED)
-
-
-def _mobile_failed(marker: str) -> RedirectResponse:
-    return RedirectResponse(
-        f"{core_brand.mobile_idporten_callback_uri()}?error={marker}",
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
-
-
-def _mobile_launch_cipher() -> Fernet:
-    key = get_settings().government_token_key.strip()
-    if not key:
-        raise _unavailable()
-    derived = derive_domain_fernet_key(key.encode(), info=_MOBILE_LAUNCH_HKDF_INFO)
-    return Fernet(derived)
-
-
-def _seal_mobile_launch(state: str, user_id: int, ui_locales: str) -> str:
-    payload = json.dumps({"s": state, "u": user_id, "l": ui_locales}, separators=(",", ":"))
-    return _mobile_launch_cipher().encrypt(payload.encode("utf-8")).decode("ascii")
-
-
-def _open_mobile_launch(token: str) -> tuple[str, int, str] | None:
-    try:
-        raw = _mobile_launch_cipher().decrypt(
-            token.encode("ascii"), ttl=int(_MOBILE_LAUNCH_LIFETIME.total_seconds())
-        )
-        data = json.loads(raw.decode("utf-8"))
-    except (InvalidToken, UnicodeError, ValueError, HTTPException):
-        return None
-    if not isinstance(data, dict):
-        return None
-    state = data.get("s")
-    user_id = data.get("u")
-    ui_locales = data.get("l")
-    if (
-        not isinstance(state, str)
-        or not state
-        or not isinstance(user_id, int)
-        or isinstance(user_id, bool)
-        or not isinstance(ui_locales, str)
-    ):
-        return None
-    return state, user_id, ui_locales
-
-
-def _pkce_challenge(verifier: str) -> str:
-    return (
-        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
-        .decode("ascii")
-        .rstrip("=")
-    )
-
-
-def _public_api_base(request: Request) -> str:
-    settings = get_settings()
-    if settings.environment == "production":
-        return core_brand.active_brand().public_api_url.rstrip("/")
-    return str(request.base_url).rstrip("/")
-
-
-def _failed(marker: str, *, redirect_to: str | None = None) -> RedirectResponse:
-    """Back to the frontend with our own error code, never ID-porten's text.
-
-    ``redirect_to`` is where the flow started, carried on the attempt row. The
-    success path has always honoured it; losing it here dropped somebody who was
-    confirming a company onto an unrelated page, holding a message about
-    something they had not done.
-    """
-    if _is_mobile_redirect(redirect_to):
-        return _mobile_failed(marker)
-    safe_path = _safe_redirect_path(redirect_to) or DEFAULT_RETURN_PATH
-    path, _, fragment = safe_path.partition("#")
-    query = "&" if "?" in path else "?"
-    target = f"{path}{query}error={marker}" + (f"#{fragment}" if fragment else "")
-    return RedirectResponse(_frontend_url(target), status_code=status.HTTP_303_SEE_OTHER)
-
-
-def _attempt_scopes(attempt: GovernmentLoginAttempt) -> set[str] | None:
-    if attempt.granted_scope is None:
-        return None
-    return set(attempt.granted_scope.split())
-
-
-def _configured_scope_set() -> set[str]:
-    return set(get_settings().idporten_scopes.split())
-
-
-async def _active_attempts(db: DbSession, user: User) -> list[GovernmentLoginAttempt]:
-    """All live, unspent government logins held by ``user``, newest first.
-
-    No ``LIMIT`` cap: a user may hold concurrent purpose-scoped logins (for
-    example ``bekreft`` and ``mva``) alongside earlier expired attempts within
-    the same day, so capping the query could silently hide a still-valid token.
-    """
-    now = utc_now()
-    rows = await db.scalars(
-        select(GovernmentLoginAttempt)
-        .where(
-            GovernmentLoginAttempt.user_id == user.id,
-            GovernmentLoginAttempt.sealed_token.is_not(None),
-            GovernmentLoginAttempt.used_at.is_(None),
-        )
-        .order_by(GovernmentLoginAttempt.id.desc())
-    )
-    return [
-        row
-        for row in rows
-        if row.token_expires_at is not None and as_utc(row.token_expires_at) > now
-    ]
-
-
-def _pick_attempt(
-    attempts: list[GovernmentLoginAttempt],
-    *,
-    purpose: IdPortenPurpose | None = None,
-    configured: set[str] | None = None,
-) -> GovernmentLoginAttempt | None:
-    if not attempts:
-        return None
-    if purpose is None:
-        return attempts[0]
-    required = required_scopes_for(purpose)
-    cfg = _configured_scope_set() if configured is None else configured
-    for row in attempts:
-        granted = _attempt_scopes(row)
-        if granted is None:
-            if purpose in satisfied_purposes(None, configured_scopes=cfg):
-                return row
-        elif required <= granted:
-            return row
-    return None
-
-
-async def _active_attempt(
-    db: DbSession,
-    user: User,
-    *,
-    purpose: IdPortenPurpose | None = None,
-) -> GovernmentLoginAttempt | None:
-    """The caller's newest usable government login, optionally narrowed to ``purpose``.
-
-    "Usable" is four conditions, and every one of them has to hold: a token was
-    stored, it has not been spent, ID-porten's own expiry has not passed, and it
-    belongs to this user. When ``purpose`` is given, the token's ``granted_scope``
-    must also cover every scope required for that purpose (legacy rows with
-    ``granted_scope IS NULL`` count as full-scope).
-    """
-    attempts = await _active_attempts(db, user)
-    return _pick_attempt(attempts, purpose=purpose)
-
-
-def open_attempt_pid(attempt: GovernmentLoginAttempt | None) -> str | None:
-    """Return the 11-digit fødselsnummer from ``attempt``, decrypting ``sealed_pid``."""
-    if attempt is None:
-        return None
-    sealed = getattr(attempt, "sealed_pid", None)
-    if sealed:
-        try:
-            return open_sealed(sealed)
-        except IdPortenError:
-            logger.warning("Could not decrypt stored ID-porten pid for attempt", exc_info=True)
-            return None
-    legacy = getattr(attempt, "pid", None)
-    return str(legacy) if legacy else None
-
-
-def mask_pid(pid: str | None) -> str | None:
-    """Return ``DDMMYY *****`` so browser status responses never expose full national IDs."""
-    if not pid:
-        return None
-    digits = pid.strip()
-    if len(digits) == 11 and digits.isascii() and digits.isdigit():
-        return f"{digits[:6]} *****"
-    return "****** *****"
 
 
 @router.get("/status")
@@ -444,122 +219,6 @@ async def government_login_status(
         linked_name=linked_name,
         linked_at=linked_at,
     )
-
-
-class AuthorizedPartyResponse(BaseModel):
-    """One company the logged-in person may report for.
-
-    Deliberately narrower than what Altinn returns. Three things are dropped on
-    the way through:
-
-    - **``personId``.** Altinn lists person parties too, and identifies them by
-      fødselsnummer. A picker of companies has no use for one, and a
-      fødselsnummer that reaches a browser is a fødselsnummer in a screenshot,
-      a bug report and a proxy log.
-    - **Parties with no organisasjonsnummer.** Myntos keeps books for entities
-      that have one. Everything else in the list is a person, and a person's
-      skattemelding is not a set of books.
-    - **Parties the person cannot actually act for**: the hierarchy
-      placeholders Altinn includes solely so a tree can be drawn
-      (``onlyHierarchyElementWithNoAccess``). Offering those would be offering
-      a 403 dressed up as a choice. Deleted organizations the person still
-      holds rights for *are* kept, marked with ``is_deleted=True``, because a
-      dissolved company still owes its final skattemelding (forhåndsfastsetting).
-
-    ``roles`` is passed on as Altinn's own role codes (``DAGL``, ``REGN``,
-    ``LEDE``...), kept for backward compatibility alongside Altinn 3
-    ``access_packages`` (tilgangspakker). Untranslated on purpose: both are
-    what Altinn shows the same person in its own interface, and a helpful
-    paraphrase here would be a second vocabulary for one fact. From 2026-12-01
-    Altinn roles stop counting in access checks and tilgangspakker replace
-    them, so a party may carry ``access_packages`` with an empty ``roles``
-    list.
-    """
-
-    orgnr: str
-    name: str
-    # Altinn's own key for the party. The instance a filing eventually lands in
-    # is created under it, so it travels with the choice rather than being
-    # looked up again later.
-    party_id: int
-    # "AS", "ENK", "BEDR"... the same code Enhetsregisteret uses, when Altinn
-    # knows it. Shown next to the name because a main unit and its subunit
-    # frequently share one.
-    unit_type: str | None
-    # The main unit this is a subunit of, when it is one. A regnskapsfører
-    # engaged for one department of a group needs to see which.
-    parent_orgnr: str | None
-    roles: list[str] = Field(
-        description=(
-            "Altinn role codes held for this party (for example DAGL, REGN, LEDE). "
-            "Kept untranslated for backward compatibility alongside Altinn 3 "
-            "access_packages (tilgangspakker)."
-        ),
-    )
-    access_packages: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Altinn 3 access packages (tilgangspakker) held for this party "
-            "(for example merverdiavgift, skatt-naering). Tilgangspakker replace "
-            "Altinn roles in access checks from 2026-12-01, so a party may have "
-            "access_packages even when roles is empty."
-        ),
-    )
-    is_deleted: bool = Field(
-        default=False,
-        description=(
-            "True when Altinn marks this company as deleted (isDeleted). Kept "
-            "so dissolved companies can still be set up and confirmed for "
-            "their final tax return, while being clearly marked in the picker."
-        ),
-    )
-    # True when another organization has already confirmed ownership of this
-    # orgnr: the "selskapet har allerede et regnskap registrert" case. Said
-    # here, next to the choice, so the person is warned when they pick it
-    # rather than when the confirmation asks afterwards. Which organization
-    # holds the claim is never disclosed: the
-    # caller is not a member of it, and the way in is to ask them, not us.
-    claimed: bool = False
-
-
-def _authorized_party_response(
-    party: AuthorizedParty, *, parent_orgnr: str | None, claimed: bool
-) -> AuthorizedPartyResponse:
-    return AuthorizedPartyResponse(
-        orgnr=party.orgnr or "",
-        name=party.name,
-        party_id=party.party_id,
-        unit_type=party.unit_type,
-        parent_orgnr=parent_orgnr,
-        roles=list(party.authorized_roles),
-        access_packages=list(party.authorized_access_packages),
-        is_deleted=party.is_deleted,
-        claimed=claimed,
-    )
-
-
-def _reportable(
-    parties: list[AuthorizedParty], *, claimed: set[str]
-) -> list[AuthorizedPartyResponse]:
-    """The parties worth offering, flattened, each knowing its main unit.
-
-    The parent is tracked here rather than in the integration because it is a
-    presentation fact: Altinn's tree already says it by nesting, and this is the
-    one place that turns the tree into a list and therefore has to say it in
-    words instead.
-    """
-    offered: list[AuthorizedPartyResponse] = []
-    for main_unit in parties:
-        for party in flatten([main_unit]):
-            if not party.is_usable or not party.is_organization:
-                continue
-            parent = main_unit.orgnr if party is not main_unit else None
-            offered.append(
-                _authorized_party_response(
-                    party, parent_orgnr=parent, claimed=(party.orgnr or "") in claimed
-                )
-            )
-    return offered
 
 
 async def has_usable_login(
@@ -677,26 +336,6 @@ async def list_authorized_parties(
     return offered
 
 
-class DelegatedClientResponse(BaseModel):
-    """One client organisation delegated to the signed-in person in Altinn."""
-
-    orgnr: str
-    name: str
-    unit_type: str | None = None
-    provider_name: str | None = None
-    provider_orgnr: str | None = None
-    access_packages: list[str] = Field(
-        default_factory=list,
-        description="Altinn 3 access packages (tilgangspakker) delegated for this client.",
-    )
-    roles: list[str] = Field(
-        default_factory=list,
-        description="Altinn role codes delegated for this client, when present.",
-    )
-    already_in_myntos: bool = False
-    company_id: int | None = None
-
-
 async def delegated_clients_for(db: DbSession, user: User) -> list[DelegatedClient]:
     """Fetch delegated client organisations from Altinn for ``user``.
 
@@ -754,7 +393,9 @@ async def list_altinn_clients(user: CurrentUser, db: DbSession) -> list[Delegate
     """
     clients = await delegated_clients_for(db, user)
     memberships = await ledger_service.list_companies(db, user_id=user.id)
-    company_by_orgnr = {company.orgnr: company.id for company, _ in memberships if company.orgnr}
+    company_by_orgnr = {
+        c.orgnr: c.id for c, _ in memberships if c.orgnr and not getattr(c, "is_test", False)
+    }
     return [
         DelegatedClientResponse(
             orgnr=client.orgnr,
@@ -812,7 +453,7 @@ async def idporten_start(
         expires_at=now + ATTEMPT_LIFETIME,
     )
     db.add(attempt)
-    await db.flush()
+    await db.commit()
 
     from myntos.core.i18n import normalize_language, parse_language_tag, pick_language
 
@@ -912,7 +553,7 @@ async def idporten_mobile_start(
         expires_at=now + ATTEMPT_LIFETIME,
     )
     db.add(attempt)
-    await db.flush()
+    await db.commit()
 
     ui_locales = pick_language(user_language=user.preferred_language)
     ticket = _seal_mobile_launch(attempt.state, user.id, ui_locales)
@@ -969,7 +610,7 @@ async def idporten_mobile_launch(
     )
     if attempt is None:
         return _mobile_failed("innlogging_utlopt")
-
+    await db.commit()
     challenge = _pkce_challenge(attempt.code_verifier)
     client = get_client()
     try:
@@ -1054,12 +695,30 @@ async def idporten_callback(
             attempt is not None
             and state is not None
             and attempt.consumed_at is None
+            and as_utc(attempt.expires_at) > now
             and started_here(request, state)
         )
+        if verified_flow and attempt is not None:
+            # Consume the attempt once so a leaked or held state cannot replay
+            # error callbacks to inflate /drift/ counts or re-arm alert mail.
+            claimed_err = await db.execute(
+                update(GovernmentLoginAttempt)
+                .where(
+                    GovernmentLoginAttempt.id == attempt.id,
+                    GovernmentLoginAttempt.consumed_at.is_(None),
+                    GovernmentLoginAttempt.expires_at > now,
+                )
+                .values(consumed_at=now)
+                .execution_options(synchronize_session=False)
+            )
+            verified_flow = (cast(CursorResult[Any], claimed_err).rowcount or 0) == 1
+            if verified_flow:
+                attempt.consumed_at = now
+                await db.flush()
         # ``error_description`` is written by ID-porten for us, not for the
         # person: it names scopes and client ids. Only elevate to ERROR when
-        # the callback matches a live browser-bound flow so unauthenticated
-        # probes cannot inject /drift/ rows or arm the 1-hour alert window.
+        # the callback matches a live, single-use browser-bound flow so probes
+        # or replayed states cannot inject /drift/ rows or arm the alert window.
         if not verified_flow:
             logger.warning(
                 "Ignored unverified ID-porten callback error: error=%s",
@@ -1171,7 +830,7 @@ async def idporten_callback(
         full_name=login.name,
         acr=login.acr,
     )
-    await db.flush()
+    await db.commit()
 
     if is_mobile:
         return RedirectResponse(

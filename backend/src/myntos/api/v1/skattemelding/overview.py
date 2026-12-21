@@ -20,6 +20,7 @@ from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations.skatteetaten import client as skattemelding_integration
 from myntos.skattemelding import codes, naeringsspesifikasjon, prior_import, service
 from myntos.skattemelding.models import SkattemeldingStatus
@@ -115,7 +116,7 @@ async def _build_year_response(
         forhaandsfastsetting=service.is_final(company, year),
         likvidasjonsvederlag_forslag=payout,
         revisor_unknown=prepared.auditor.deleted,
-        submission_available=_submission_configured(),
+        submission_available=(not getattr(company, "is_test", False) and _submission_configured()),
         systembruker_approved=sys_approved,
         regnskapsplikt=nsp.regnskapsplikt.value,
         rules=nsp.rules,
@@ -520,6 +521,7 @@ async def fetch_prior_year_from_skatteetaten(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
+    require_non_test_company(company, feature="Henting av skattemelding fra Skatteetaten")
     orgnr = require_company_orgnr(company, feature="Skattemelding for næringsdrivende (AS/ENK)")
     year = payload.aar
     prior_year = year - 1

@@ -31,6 +31,7 @@ import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.integrations.altinn import systemregister
+from myntos.integrations.nav._common import build_shared_inntektsmelding_payload
 from myntos.integrations.nav.errors import (
     NavAinntektResponse,
     NavLpsError,
@@ -38,7 +39,6 @@ from myntos.integrations.nav.errors import (
     avsender_payload,
     clean_str,
     encode_json_body,
-    naturalytelse_to_pascal,
     new_correlation_id,
     parse_ainntekt_payload,
     parse_decimal,
@@ -332,76 +332,20 @@ def build_inntektsmelding_payload(
     naturalytelser: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build the ``POST /v1/inntektsmelding/send-inn`` JSON body for NAV K9."""
-    cleaned_aarsaker: list[dict[str, Any]] = []
-    for item in endring_aarsaker or []:
-        entry: dict[str, Any] = {"aarsak": str(item["aarsak"])}
-        for src_key, dst_key in (
-            ("fom", "fom"),
-            ("tom", "tom"),
-            ("gjelderFra", "gjelderFra"),
-            ("gjelder_fra", "gjelderFra"),
-        ):
-            if item.get(src_key) and dst_key not in entry:
-                entry[dst_key] = str(item[src_key])
-        cleaned_aarsaker.append(entry)
-
-    refusjon_block: dict[str, Any] | None = None
-    if employer_requests_refund and refund_amount_monthly is not None:
-        cleaned_ref_changes: list[dict[str, Any]] = []
-        for ch in refusjon_endringer or []:
-            amt = parse_decimal(
-                ch.get("beloepPerMaaned") or ch.get("beloep_per_maaned") or ch.get("beloep")
-            )
-            start_str = ch.get("startdato") or ch.get("fom")
-            if amt is not None and start_str:
-                cleaned_ref_changes.append(
-                    {
-                        "beloepPerMaaned": wire_amount(amt),
-                        "startdato": str(start_str),
-                    }
-                )
-        refusjon_block = {
-            "beloepPerMaaned": wire_amount(refund_amount_monthly),
-            "endringer": cleaned_ref_changes,
-        }
-
-    nat_list: list[dict[str, Any]] = []
-    for nat in naturalytelser or []:
-        nat_type = naturalytelse_to_pascal(str(nat.get("naturalytelse") or "Annet"))
-        amt = parse_decimal(
-            nat.get("beloepPerMaaned") or nat.get("beloep_per_maaned") or nat.get("verdiBeloep")
-        )
-        bortfaller_fra = (
-            nat.get("bortfallerFra") or nat.get("bortfaller_fra") or nat.get("sluttdato")
-        )
-        bortfaller_til = nat.get("bortfallerTil") or nat.get("bortfaller_til")
-        if amt is not None and bortfaller_fra:
-            nat_entry: dict[str, Any] = {
-                "naturalytelse": nat_type,
-                "beloepPerMaaned": wire_amount(amt),
-                "bortfallerFra": str(bortfaller_fra),
-            }
-            if bortfaller_til:
-                nat_entry["bortfallerTil"] = str(bortfaller_til)
-            nat_list.append(nat_entry)
-
-    return {
-        "forespoerselId": validate_nav_uuid(forespoersel_id, label="forespoerselId"),
-        "soekerFnr": soeker_fnr,
-        "startdato": startdato.isoformat(),
-        "ytelse": to_nav_ytelse(ytelse),
-        "inntekt": {
-            "beloepPerMaaned": wire_amount(monthly_income),
-            "endringAarsaker": cleaned_aarsaker,
-        },
-        "refusjon": refusjon_block,
-        "naturalytelser": nat_list,
-        "kontaktinformasjon": {
-            "arbeidsgiverNavn": contact_name,
-            "arbeidsgiverTlf": contact_phone,
-        },
-        "avsender": avsender_payload(),
-    }
+    return build_shared_inntektsmelding_payload(
+        forespoersel_id=forespoersel_id,
+        soeker_fnr=soeker_fnr,
+        startdato=startdato,
+        nav_ytelse=to_nav_ytelse(ytelse),
+        monthly_income=monthly_income,
+        contact_name=contact_name,
+        contact_phone=contact_phone,
+        endring_aarsaker=endring_aarsaker,
+        employer_requests_refund=employer_requests_refund,
+        refund_amount_monthly=refund_amount_monthly,
+        refusjon_endringer=refusjon_endringer,
+        naturalytelser=naturalytelser,
+    )
 
 
 def build_omsorgspenger_refusjon_payload(

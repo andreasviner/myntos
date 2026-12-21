@@ -1,6 +1,6 @@
 import { currentLanguage } from '../i18n';
 import { API_BASE_URL, json, request } from './core';
-import type { LogoLayout, PdfStyle } from './faktura';
+import type { EmailLogoLayout, LogoLayout, PdfStyle } from './faktura';
 
 // --- Deleting a company ----------------------------------------------------------
 //
@@ -19,6 +19,8 @@ export interface ClosurePlan {
   live_keys: number;
   requires_password: boolean;
   recent_login_until: string | null;
+  /** True when this is a blank practice test company (instant deletion, no 5-year lock). */
+  is_test?: boolean;
 }
 
 export const getClosurePlan = (companyId: number): Promise<ClosurePlan> =>
@@ -66,22 +68,30 @@ export const reopenCompany = (companyId: number): Promise<Company> =>
 
 export type OcrKidFormat = 'dato_faktura' | 'aar_faktura' | 'faktura' | 'unik';
 export type OcrKidModulus = 'mod10' | 'mod11';
+export type BankAccountKind = 'norsk_bank' | 'aksjemegler' | 'utenlandsk_bank' | 'annet';
 
 export interface BankAccount {
   id: number;
-  /** Eleven digits, no separators. `kontonummer()` in `lib/format.ts` groups it. */
+  /** Eleven digits for norsk_bank, or IBAN/depot/account reference for broker/foreign accounts. */
   account: string;
-  /** What the owner calls it: «Drift», «Skattetrekk». Null when unnamed. */
+  /** Account classification: standard Norwegian bank, brokerage (1960), foreign bank (1960), or other. */
+  account_kind?: BankAccountKind;
+  /** What the owner calls it: «Drift», «Nordnet Aksje- og fondskonto». Null when unnamed. */
   label: string | null;
+  /** Bank-provided account name from PSD2 open banking (e.g. «Firmak», «Sponset»), when synced. */
+  bank_name?: string | null;
   /** Optional ISO 13616 IBAN for international and foreign-currency invoices. */
   iban?: string | null;
   /** Optional ISO 9362 BIC/SWIFT code. */
   bic?: string | null;
+  /** ISO 4217 currency code (defaults to NOK). */
+  currency?: string;
+  /** Mapped NS 4102 GL account number (null means default 1920; broker/foreign default to 1960+). */
+  ledger_account_number?: string | null;
   /**
    * The account an invoice is paid into when it names none itself.
    *
-   * Exactly one carries it for as long as the company has any account at all,
-   * which is why the list can be read as "the first one is where money goes".
+   * Never set on `aksjemegler` or `annet` accounts.
    */
   is_primary: boolean;
   /**
@@ -105,6 +115,8 @@ export interface Company {
   organization_id: number;
   orgnr: string | null;
   is_private?: boolean;
+  /** True for Fiken-style blank practice test companies (synthetic 999xxxxxx orgnr, no external sends). */
+  is_test?: boolean;
   name: string;
   address_line: string | null;
   postal_code: string | null;
@@ -177,6 +189,18 @@ export interface Company {
   logo_layout?: LogoLayout;
   /** Default visual PDF style for newly created sales invoices. */
   invoice_pdf_style?: PdfStyle;
+  /** Visual style theme for outgoing invoice, quote, and reminder emails (null = follow PDF style). */
+  invoice_email_style?: PdfStyle | null;
+  /** How the uploaded company logo is arranged in outgoing email headers (null = follow PDF layout). */
+  email_logo_layout?: EmailLogoLayout | null;
+  /** Optional default blind copy (BCC) email for outgoing recurring/document emails. */
+  invoice_bcc_email?: string | null;
+  /** Default delivery channel for newly created recurring invoices. */
+  recurring_default_channel?: 'auto' | 'ehf' | 'epost' | 'ehf_og_epost' | 'ingen';
+  /** Whether company prerequisites for recurring invoices have been completed. */
+  recurring_setup_completed?: boolean;
+  /** When recurring invoice setup was completed (ISO 8601), or null. */
+  recurring_setup_completed_at?: string | null;
   /** Unhandled (`ny`) incoming EHF + e-mail invoices waiting in Mottatt. */
   unbooked_incoming_count?: number;
   /**
@@ -263,6 +287,8 @@ export interface CompanySetupStatus {
   actionable_remaining_count: number;
   all_done: boolean;
   steps: CompanySetupStep[];
+  /** Optional advanced setup items (e.g. recurring invoices, future KID/OCR setup). */
+  advanced_steps?: CompanySetupStep[];
 }
 
 export const getCompanySetup = (companyId: number): Promise<CompanySetupStatus> =>
@@ -272,7 +298,8 @@ export const createCompany = (payload: {
   organization_id: number;
   orgnr?: string | null;
   is_private?: boolean;
-  name: string;
+  is_test?: boolean;
+  name?: string | null;
   first_financial_year?: number;
   address_line?: string | null;
   postal_code?: string | null;
@@ -300,6 +327,14 @@ export const updateCompany = (
     address_line?: string | null;
     postal_code?: string | null;
     city?: string | null;
+    /** Company contact / Reply-To email on outgoing invoices. Null or empty clears it. */
+    email?: string | null;
+    /** Optional default blind copy (BCC) inbox for outgoing recurring emails. Null or empty clears it. */
+    invoice_bcc_email?: string | null;
+    /** Default delivery channel for newly created recurring invoices. */
+    recurring_default_channel?: 'auto' | 'ehf' | 'epost' | 'ehf_og_epost' | 'ingen';
+    /** Mark recurring invoice prerequisites as completed (requires email + bank account). */
+    complete_recurring_setup?: boolean;
     vat_registered?: boolean;
     /** Null clears it; leaving the key out leaves it alone. */
     vat_registered_from?: string | null;
@@ -333,10 +368,13 @@ export const updateCompany = (
 export const addBankAccount = (
   companyId: number,
   payload: {
-    account: string;
+    account?: string;
+    account_kind?: BankAccountKind;
     label?: string | null;
     iban?: string | null;
     bic?: string | null;
+    currency?: string;
+    ledger_account_number?: string | null;
     is_primary?: boolean;
     ocr_enabled?: boolean;
     ocr_kid_format?: OcrKidFormat;
@@ -360,9 +398,12 @@ export const updateBankAccount = (
   bankAccountId: number,
   payload: {
     account?: string;
+    account_kind?: BankAccountKind;
     label?: string | null;
     iban?: string | null;
     bic?: string | null;
+    currency?: string;
+    ledger_account_number?: string | null;
     is_primary?: boolean;
     ocr_enabled?: boolean;
     ocr_kid_format?: OcrKidFormat;
@@ -720,114 +761,16 @@ export interface AuthorizedParty {
 export const listAuthorizedParties = (): Promise<AuthorizedParty[]> =>
   request<AuthorizedParty[]>('/api/v1/skatt/altinn/authorized-parties');
 
-// --- Members and invitations -----------------------------------------------------
+// --- Members and invitations (extracted to company_members.ts) -------------------
 
-export interface Member {
-  user_id: number;
-  email: string;
-  full_name: string;
-  role: string;
-  is_self: boolean;
-  /**
-   * Whether this colleague has proved through ID-porten who they are.
-   *
-   * The fact travels; the fødselsnummer behind it never leaves the server.
-   */
-  government_linked: boolean;
-  /** The name ID-porten gave, when there is one. */
-  government_name: string | null;
-  /** ISO 8601, when the link was last renewed by a login. */
-  government_verified_at: string | null;
-}
-
-export interface Invitation {
-  id: number;
-  email: string;
-  role: string;
-  expires_at: string;
-  /** Who it was addressed to, when the inviter named somebody. */
-  full_name: string | null;
-  /** ISO 8601. Null only on responses that predate the field. */
-  created_at: string | null;
-  /** The colleague who sent it. Null once that account is gone. */
-  invited_by: string | null;
-  /** Only ever populated on the response that created it, since the token is stored hashed. */
-  invite_url: string | null;
-  /**
-   * Whether the mail service took the invitation.
-   *
-   * False covers both a deployment with no mail configured and a message the
-   * relay refused; either way the invitation exists and the link is the way
-   * round it. True is not "arrived": Cloudflare answers before its spam filter
-   * runs, which is why the pages show the link whatever this says. Null on the
-   * listing, which is not about a fresh invitation and where nobody is waiting
-   * to hear.
-   */
-  email_sent: boolean | null;
-}
-
-// Members and invitations belong to one company, not to the account. Inviting
-// somebody to help with one client used to hand them every client on the
-// account, and the form that did it sat under the account, where nothing said
-// so. See docs/company-isolation.md.
-
-export const listMembers = (companyId: number): Promise<Member[]> =>
-  request<Member[]>(`/api/v1/companies/${companyId}/members`);
-
-export const listInvitations = (companyId: number): Promise<Invitation[]> =>
-  request<Invitation[]>(`/api/v1/companies/${companyId}/invitations`);
-
-/**
- * Invite an address to one company's books, optionally naming the person.
- *
- * The name is a label and never a check: acceptance still requires signing in
- * as the invited address. What it buys is an email that greets somebody and a
- * register role list that can show a board member has been asked.
- */
-export const inviteMember = (
-  companyId: number,
-  email: string,
-  role: string,
-  fullName?: string | null,
-  options?: { employeeId?: number | null; portal?: 'regnskap' | 'timelister' | 'ansatt' | null },
-): Promise<Invitation> =>
-  json<Invitation>(`/api/v1/companies/${companyId}/invitations`, 'POST', {
-    email,
-    role,
-    full_name: fullName ?? null,
-    ...(options?.employeeId !== undefined ? { employee_id: options.employeeId } : {}),
-    ...(options?.portal !== undefined && options.portal !== null ? { portal: options.portal } : {}),
-  });
-
-/**
- * Send a pending invitation again, with a new link.
- *
- * The previous link stops working, because only the token's hash is stored and
- * there is no way to send the old one twice. The message says so. The row keeps
- * its id, its role and its name, which is the difference from revoking and
- * retyping the address.
- */
-export const resendInvitation = (companyId: number, invitationId: number): Promise<Invitation> =>
-  json<Invitation>(
-    `/api/v1/companies/${companyId}/invitations/${invitationId}/send-again`,
-    'POST',
-    {},
-  );
-
-export const revokeInvitation = (companyId: number, invitationId: number): Promise<void> =>
-  request<void>(`/api/v1/companies/${companyId}/invitations/${invitationId}`, {
-    method: 'DELETE',
-  });
-
-export const changeMemberRole = (
-  companyId: number,
-  userId: number,
-  role: string,
-): Promise<Member> =>
-  json<Member>(`/api/v1/companies/${companyId}/members/${userId}`, 'PATCH', { role });
-
-/** Take away someone's access to these books, or give up your own. */
-export const removeMember = (companyId: number, userId: number): Promise<void> =>
-  request<void>(`/api/v1/companies/${companyId}/members/${userId}`, {
-    method: 'DELETE',
-  });
+export {
+  changeMemberRole,
+  inviteMember,
+  listInvitations,
+  listMembers,
+  removeMember,
+  resendInvitation,
+  revokeInvitation,
+  type Invitation,
+  type Member,
+} from './company_members';

@@ -18,6 +18,7 @@ be deleted under bokføringsloven (only reversed or corrected in the register).
 
 ## They might ask
 
+- «Hvor finner jeg inn-ut-mal (importmal) for Myntos?»
 - «Hvordan masseimporterer jeg betalinger fra Excel?»
 - «Kan jeg laste ned en Excel-mal for Inn og ut i Myntos?»
 - «Jeg har 100 betalinger jeg vil føre samlet, må jeg ta en og en?»
@@ -35,13 +36,14 @@ be deleted under bokføringsloven (only reversed or corrected in the register).
 
 ## Steps
 
-1. Open «Inn og ut» (`/kontantstrom/`, «Betaling» in the top menu).
+1. Open «Inn og ut» (`/kontantstrom/`, «Bokfør» in the top menu).
 2. Click «Importer fra Excel» in the top-right corner of the page (or click
    «Importer mange fra Excel» under «Beskrivelse»). The «Importer betalinger
    fra Excel» panel opens at the top of the page.
-3. Click «Last ned importmal (.xlsx)» to download the Excel template (the
-   headers and dropdown lists match the active UI language, Norwegian Bokmål or
-   English).
+3. Click «Last ned importmal (.xlsx)» to download the Excel template
+   (`myntos-inn-og-ut-mal.xlsx` in Norwegian Bokmål or
+   `myntos-in-and-out-template.xlsx` in English; the headers and dropdown lists
+   match the active UI language).
 4. Open the `.xlsx` file in Excel, Numbers, or Google Sheets:
    - Keep the column headers in row 3 intact: do not rename, reorder, or delete
      columns, otherwise the import will fail.

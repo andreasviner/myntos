@@ -22,10 +22,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import CurrentUser, DbSession
+from myntos.auth import rate_limit
 from myntos.domain.notifications import service as notifications_service
 from myntos.domain.notifications.models import ApnsEnvironment, PushDevice, PushPlatform
 
@@ -205,7 +206,11 @@ async def list_push_devices(
     return PushDeviceListResponse(devices=[_device_info(d) for d in devices])
 
 
-@router.put("/devices", response_model=PushDeviceInfo)
+@router.put(
+    "/devices",
+    response_model=PushDeviceInfo,
+    dependencies=[Depends(rate_limit.check_push_device_register_rate_limit)],
+)
 async def register_push_device(
     payload: PushDeviceRegisterRequest,
     user: CurrentUser,

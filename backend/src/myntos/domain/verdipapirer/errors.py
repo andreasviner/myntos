@@ -25,3 +25,11 @@ class InvalidOwnedSecurityError(VerdipapirError):
 
 class InvalidFormueValuationError(VerdipapirError):
     """One or more fields of the formue valuation are invalid."""
+
+
+class SecurityTransactionNotFoundError(VerdipapirError):
+    """No such security transaction or transfer in this company."""
+
+
+class SecurityStateError(VerdipapirError):
+    """Action conflicts with the security's or transaction's current state."""

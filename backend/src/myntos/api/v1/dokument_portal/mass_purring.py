@@ -14,6 +14,7 @@ from myntos.api.deps import (
     key_send,
     key_write,
 )
+from myntos.core.brand import brand_name
 from myntos.core.clock import as_utc
 from myntos.domain.faktura import mass as mass_service
 from myntos.domain.faktura.totals import totals as invoice_totals
@@ -333,7 +334,7 @@ async def update_purreplan(
     if context.agent_key is not None and payload.auto_email_via_eea:
         raise NotForAgentKeysError(
             "en API-nøkkel kan ikke slå på automatisk utsendelse av e-post for purreplan "
-            "(regel 5). Personen må slå på e-postutsendelse selv i Myntos."
+            f"(regel 5). Personen må slå på e-postutsendelse selv i {brand_name()}."
         )
     plan = await mass_service.upsert_auto_purring_plan(
         db,

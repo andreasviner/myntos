@@ -12,7 +12,7 @@ has: usually the e-mail in which the customer sent their invoice details
 (name, invoice address, organisation number, what to mark the invoice with),
 or a sentence about the sale, or both. Myntos's KI reads it and fills in
 the form: the buyer, «Deres referanse / kontaktperson», «Leveringsdato»,
-«Leveringssted», «Forfallsdato» and, if the text says what was sold, the lines. It only fills in
+«Leveringssted», «Forfallsdato», «Fritekst på fakturaen» (when requested) and, if the text says what was sold, the lines. It only fills in
 the form. Nothing is saved or issued until the person has checked it and
 issued the invoice themselves.
 
@@ -59,10 +59,11 @@ filled in.
 2. Paste the customer's e-mail, greeting and signature included, or write
    what was sold, for example «Faktura til Bygg AS for 10 timer rådgivning
    levert 14. oktober, 1 500 kroner timen. Deres ref: Ola Nordmann».
-   If they only have the e-mail as a screenshot or a photo, paste it straight
-   into the box (Ctrl+V / Cmd+V), or press «Legg ved bilde» under the box and
-   choose the picture: its text is added to the box, and the page says «Teksten
-   fra bildet er lagt inn. Se over den før du sender.». Check it before going on.
+   If they have the e-mail or order as a screenshot, photo, PDF, or text file,
+   paste it straight into the box (Ctrl+V / Cmd+V), drag and drop it, or press
+   «Legg ved fil» under the box: it appears as an attachment chip above the
+   text field without dumping text into the box, and they can optionally write
+   extra instructions alongside it.
 3. Optional: at «KI-nivå» under the box, choose «Medium» or «Smart» if the
    company has a KI plan and the e-mail is long or muddled. «Lite» is chosen
    otherwise ([Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md)).
@@ -71,12 +72,20 @@ filled in.
    «AS» at the end and Enhetsregisteret has exactly one active company with
    «AS» at the end, Myntos pauses and asks «Mente du «… AS» (org.nr. …)?»:
    press **«Ja, fortsett»** to fill in that company's name, organisation number
-   and address, or **«Nei, bruk «…»»** to keep the bare name. Once confirmed
-   (or straight away otherwise), all the invoice fields appear underneath.
+   and address, or **«Nei, bruk «…»»** to keep the bare name. When KI has both
+   the buyer and at least one complete line ready, Myntos saves the draft and
+   opens the compact confirmation card directly (tagged «Fylt ut med KI», with
+   **«Rediger»** to open all fields, **«Forhåndsvis»** to inspect the draft PDF,
+   and **«Utsted og send som EHF»** / **«Utsted fakturaen»**). If something is
+   still missing, all invoice fields appear underneath for manual completion.
 5. Every field it filled in is tinted and marked «KI» after its label, and a
    message under the box says what it filled in, such as «Fylte inn kjøperen
-   og referansen.». The mark goes away from a field when they change it.
-   Lines it added are marked «KI» the same way. When there is an
+   og referansen.». If the text asked for free text on the invoice,
+   «Fritekst på fakturaen» opens automatically and is marked «KI» too. The mark
+   goes away from a field or line when they change it.
+   Lines it added are marked «KI» the same way. Pressing «Fyll ut fakturaen»
+   again updates untouched «KI» lines instead of adding duplicates, while any
+   lines the person typed or edited stay intact. When there is an
    organisation number, the line under «Organisasjonsnummer» shows the
    registered name and company form, and the address fields fill in from
    Enhetsregisteret a moment later. Check that it is the right company.
@@ -104,7 +113,7 @@ filled in.
 | «Teksten sier ikke hva som er solgt, så fakturaen har ingen linjer ennå.» | Normal for a customer's e-mail | Describe the sale under «Linjer», or type the lines |
 | «Vi fant verken kjøper eller fakturalinjer i teksten. …» | Nothing in the text could be used | Paste the part with the invoice details, or fill in the form by hand |
 | «Vi fikk ikke svar fra Løynd nå. Fyll ut selv, eller prøv igjen.» | The model did not answer | Try again in a moment, or fill in the form |
-| «Vi fant ingen tekst i bildet. Skriv det inn selv.» | The picture added with «Legg ved bilde» had no text Myntos could read | Paste or type the details |
+| «Vi fant ingen lesbar tekst i det vedlagte bildet. …» | The screenshot or photo attached with Ctrl+V or «Legg ved fil» had no text Myntos could read | Try a clearer image, or paste or type the details |
 | «… svaret kommer fra «Lite». …» | «Medium» or «Smart» was chosen, but the company's plan has ended or its weekly quota is spent, or the larger model did not answer. «Lite» filled in the form | Check the form as usual. See [Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md) |
 
 ## Good to know
@@ -115,9 +124,10 @@ filled in.
   `/utvikler/`. What it sees is explained on the KI about page
   (`https://myntos.no/ki/about/`). The company's customer list is not sent to
   it.
-- A picture added with «Legg ved bilde» is read on Løynd's own machines in
-  Norway and is not kept. Only the text in the box is sent when they press
-  «Fyll ut fakturaen».
+- A photo, screenshot, or file added with Ctrl+V or «Legg ved fil» is shown as
+  an attachment chip above the text field and read by the chosen KI level inside
+  the EEA when they press «Fyll ut fakturaen». Images are not stored in the
+  database.
 - A date or a place the form filled in by itself (today, 14 days ahead, the
   company's town) is replaced if the text names another. Anything they typed
   is never replaced.

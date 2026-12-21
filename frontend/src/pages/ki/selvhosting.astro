@@ -142,7 +142,7 @@ const schema = [
     <h2>Hva trenger du for å kjøre selv?</h2>
     <p class="section-lead">
       Myntos kaller vanlig <code>POST /v1/chat/completions</code> over offentlig <strong>HTTPS</strong>
-      med Bearer-nøkkel. Du trenger ingen plugin og ingen vision-modell (bilde-OCR kjører i Norge).
+      med Bearer-nøkkel. Har modellen vision-støtte leser den bilder direkte; tekstmodeller faller automatisk tilbake til innebygd Løynd-OCR i Norge.
     </p>
 
     <div class="table-scroll krav-table-wrap">
@@ -329,8 +329,9 @@ const schema = [
     <h2>Bilder, data og vanlige feilmeldinger</h2>
     <ul class="ticks krav-ticks">
       <li>
-        <strong>Bilder og kvitteringer (OCR):</strong> Gjøres fortsatt om til tekst av innebygd
-        Løynd i Norge. Serveren din får kun teksten og trenger ikke vision-støtte.
+        <strong>Bilder og kvitteringer:</strong> Digitale PDF-er leses lokalt i Myntos. Bilder
+        sendes først til din egen modell hvis den støtter vision; tekstmodeller faller automatisk
+        tilbake til innebygd Løynd-OCR i Norge (med mindre «Lite» også er overstyrt).
       </li>
       <li>
         <strong>Hva som sendes:</strong> Bilagstekst, offentlig Brreg-info, spørsmål i KI-chat og

@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 from zoneinfo import ZoneInfo
 
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -743,3 +746,360 @@ def test_ansatt_employee_never_sees_psd2_company_ids_in_notification_prefs(
     assert emp_prefs.status_code == 200, emp_prefs.text
     assert emp_prefs.json()["has_active_psd2"] is False
     assert emp_prefs.json()["psd2_company_ids"] == []
+
+
+def test_register_device_recovers_from_concurrent_unique_insert_race(
+    client: TestClient, database_url: str
+) -> None:
+    """Concurrent PUT /account/notifications/devices on the same installation_id must upsert."""
+    reg_a = register(client, email="race-a@example.no", full_name="Race A")
+    user_a_id = int(reg_a["user"]["id"])
+    write(client, "POST", "/api/v1/auth/logout")
+    reg_b = register(client, email="race-b@example.no", full_name="Race B")
+    user_b_id = int(reg_b["user"]["id"])
+
+    shared_native = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"
+    winner_expo = "ExponentPushToken[winnerExpoTok1234]"
+
+    async def _run() -> None:
+        engine, sessions = _session_factory(database_url)
+        try:
+            # Seed User A holding the shared native token and User B's winning
+            # concurrent row that committed right after our initial SELECT.
+            async with sessions() as seed_db:
+                seed_db.add(
+                    PushDevice(
+                        user_id=user_a_id,
+                        installation_id="install-old-user-a",
+                        platform=PushPlatform.IOS.value,
+                        device_name="Old A Phone",
+                        native_push_token=shared_native,
+                    )
+                )
+                seed_db.add(
+                    PushDevice(
+                        user_id=user_b_id,
+                        installation_id="install-race-001",
+                        platform=PushPlatform.IOS.value,
+                        device_name="Winner iPhone",
+                        expo_push_token=winner_expo,
+                        native_push_token=None,
+                    )
+                )
+                await seed_db.commit()
+
+            async with sessions() as db:
+                user_b = await db.get(User, user_b_id)
+                assert user_b is not None
+
+                # Simulate the exact TOCTOU window: first PushDevice SELECT sees
+                # None, forcing INSERT into uq_push_device_user_install to hit
+                # IntegrityError and recover inside a savepoint.
+                orig_scalar = db.scalar
+                device_selects = 0
+
+                async def raced_scalar(statement: Any, *args: Any, **kwargs: Any) -> Any:
+                    nonlocal device_selects
+                    if "FROM push_device" in str(statement):
+                        device_selects += 1
+                        if device_selects == 1:
+                            return None
+                    return await orig_scalar(statement, *args, **kwargs)
+
+                db.scalar = raced_scalar  # type: ignore[method-assign]
+
+                device = await notifications_service.register_device(
+                    db,
+                    user_b,
+                    installation_id="install-race-001",
+                    platform=PushPlatform.IOS,
+                    device_name="Updated iPhone",
+                    expo_push_token=None,
+                    native_push_token=shared_native,
+                    app_version="2.2.1",
+                )
+                await db.commit()
+
+                assert device_selects == 2
+                assert device.user_id == user_b_id
+                assert device.installation_id == "install-race-001"
+                assert device.device_name == "Updated iPhone"
+                assert device.expo_push_token == winner_expo
+                assert device.native_push_token == shared_native
+                assert device.app_version == "2.2.1"
+
+            async with sessions() as verify_db:
+                b_devices = list(
+                    await verify_db.scalars(
+                        select(PushDevice).where(PushDevice.user_id == user_b_id)
+                    )
+                )
+                assert len(b_devices) == 1
+                assert b_devices[0].expo_push_token == winner_expo
+                assert b_devices[0].native_push_token == shared_native
+                assert b_devices[0].device_name == "Updated iPhone"
+
+                # Outer DELETE detaching User A's token survived the savepoint rollback.
+                a_devices = list(
+                    await verify_db.scalars(
+                        select(PushDevice).where(PushDevice.user_id == user_a_id)
+                    )
+                )
+                assert a_devices == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
+
+
+def test_register_device_reraises_non_race_integrity_error(
+    client: TestClient, database_url: str
+) -> None:
+    """Genuine non-race IntegrityError (e.g. missing user FK) must not be swallowed."""
+    register(client, email="fk-check@example.no", full_name="FK Check")
+
+    async def _run() -> None:
+        engine, sessions = _session_factory(database_url)
+        try:
+            async with sessions() as db:
+                await db.execute(text("PRAGMA foreign_keys = ON"))
+                ghost = User(
+                    id=999_999_999,
+                    email="ghost@example.no",
+                    full_name="Ghost",
+                )
+                with pytest.raises(IntegrityError):
+                    await notifications_service.register_device(
+                        db,
+                        ghost,
+                        installation_id="install-ghost-001",
+                        platform=PushPlatform.IOS,
+                        expo_push_token="ExponentPushToken[ghostToken123456]",
+                    )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
+
+
+def test_update_preferences_recovers_from_concurrent_insert_and_mute_races(
+    client: TestClient, database_url: str
+) -> None:
+    """Concurrent first-time PATCH on preferences and company mutes must merge cleanly."""
+    reg = register(client, email="prefs-race@example.no", full_name="Prefs Race")
+    user_id = int(reg["user"]["id"])
+    company = create_company(client, _org_id(reg), name="Prefs Race AS")
+    company_id = int(company["id"])
+
+    async def _run() -> None:
+        engine, sessions = _session_factory(database_url)
+        try:
+            # Seed the winning concurrent preference + company mute rows.
+            async with sessions() as seed_db:
+                seed_db.add(
+                    NotificationPreference(
+                        user_id=user_id,
+                        incoming_invoices=False,
+                    )
+                )
+                seed_db.add(
+                    NotificationCompanyMute(
+                        user_id=user_id,
+                        company_id=company_id,
+                    )
+                )
+                await seed_db.commit()
+
+            async with sessions() as db:
+                user = await db.get(User, user_id)
+                assert user is not None
+
+                orig_scalar = db.scalar
+                orig_scalars = db.scalars
+                pref_selects = 0
+                mute_list_selects = 0
+
+                async def raced_scalar(statement: Any, *args: Any, **kwargs: Any) -> Any:
+                    nonlocal pref_selects
+                    if "FROM notification_preference" in str(statement):
+                        pref_selects += 1
+                        if pref_selects == 1:
+                            return None
+                    return await orig_scalar(statement, *args, **kwargs)
+
+                async def raced_scalars(statement: Any, *args: Any, **kwargs: Any) -> Any:
+                    nonlocal mute_list_selects
+                    if "FROM notification_company_mute" in str(statement):
+                        mute_list_selects += 1
+                        if mute_list_selects == 1:
+                            return []
+                    return await orig_scalars(statement, *args, **kwargs)
+
+                db.scalar = raced_scalar  # type: ignore[method-assign]
+                db.scalars = raced_scalars  # type: ignore[method-assign]
+
+                snap = await notifications_service.update_preferences(
+                    db,
+                    user,
+                    deadlines=False,
+                    muted_company_ids=[company_id],
+                )
+                await db.commit()
+
+                assert pref_selects >= 2
+                assert mute_list_selects >= 2
+                # Winning request's incoming_invoices=False AND this request's deadlines=False.
+                assert snap.incoming_invoices is False
+                assert snap.deadlines is False
+                assert snap.muted_company_ids == [company_id]
+
+            async with sessions() as verify_db:
+                prefs_rows = list(
+                    await verify_db.scalars(
+                        select(NotificationPreference).where(
+                            NotificationPreference.user_id == user_id
+                        )
+                    )
+                )
+                assert len(prefs_rows) == 1
+                assert prefs_rows[0].incoming_invoices is False
+                assert prefs_rows[0].deadlines is False
+
+                mute_rows = list(
+                    await verify_db.scalars(
+                        select(NotificationCompanyMute).where(
+                            NotificationCompanyMute.user_id == user_id
+                        )
+                    )
+                )
+                assert len(mute_rows) == 1
+                assert mute_rows[0].company_id == company_id
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
+
+
+def test_register_device_skips_redundant_writes_when_unchanged(
+    client: TestClient, database_url: str
+) -> None:
+    """Identical active device re-registrations within 5 min must not issue DB writes."""
+    from myntos.core.clock import as_utc
+
+    reg = register(client, email="noop-push@example.no", full_name="Noop Push")
+    user_id = int(reg["user"]["id"])
+
+    async def _run() -> None:
+        engine, sessions = _session_factory(database_url)
+        try:
+            async with sessions() as db:
+                user = await db.get(User, user_id)
+                assert user is not None
+                first = await notifications_service.register_device(
+                    db,
+                    user,
+                    installation_id="install-noop-001",
+                    platform=PushPlatform.IOS,
+                    device_name="Kari sin iPhone",
+                    expo_push_token="ExponentPushToken[noopToken123456789]",
+                    native_push_token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+                    app_version="2.2.1",
+                )
+                await db.commit()
+                first_seen = as_utc(first.last_seen_at)
+                first_updated = as_utc(first.updated_at)
+
+            async with sessions() as db:
+                user = await db.get(User, user_id)
+                assert user is not None
+                executed_writes = 0
+                orig_execute = db.execute
+
+                async def spy_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
+                    nonlocal executed_writes
+                    sql = str(statement).lstrip().upper()
+                    if sql.startswith(("DELETE", "UPDATE", "INSERT")):
+                        executed_writes += 1
+                    return await orig_execute(statement, *args, **kwargs)
+
+                db.execute = spy_execute  # type: ignore[method-assign]
+
+                second = await notifications_service.register_device(
+                    db,
+                    user,
+                    installation_id="install-noop-001",
+                    platform=PushPlatform.IOS,
+                    device_name="Kari sin iPhone",
+                    expo_push_token="ExponentPushToken[noopToken123456789]",
+                    native_push_token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+                    app_version="2.2.1",
+                )
+                assert executed_writes == 0
+                assert not db.dirty
+                assert as_utc(second.last_seen_at) == first_seen
+                assert as_utc(second.updated_at) == first_updated
+
+                # Rotating a token DOES write and update the row.
+                third = await notifications_service.register_device(
+                    db,
+                    user,
+                    installation_id="install-noop-001",
+                    platform=PushPlatform.IOS,
+                    device_name="Kari sin iPhone",
+                    expo_push_token="ExponentPushToken[rotatedToken987654]",
+                    native_push_token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+                    app_version="2.2.1",
+                )
+                assert executed_writes == 1
+                assert third.expo_push_token == "ExponentPushToken[rotatedToken987654]"
+                await db.commit()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
+
+
+def test_put_push_device_rate_limits_before_db_session(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Looping PUT /account/notifications/devices must shed load with 429 before DB auth."""
+    from myntos.api import deps as api_deps
+    from myntos.core.config import get_settings
+
+    register(client, email="storm-push@example.no", full_name="Storm Push")
+    payload = {
+        "installation_id": "install-storm-001",
+        "platform": "ios",
+        "device_name": "Looping iPhone",
+        "expo_push_token": "ExponentPushToken[stormToken12345678]",
+        "native_push_token": "f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4",
+        "apns_environment": "production",
+        "app_version": "2.2.1",
+    }
+
+    limit = get_settings().push_device_register_max_per_minute
+    for _ in range(limit):
+        ok = write(client, "PUT", "/api/v1/account/notifications/devices", json=payload)
+        assert ok.status_code == 200, ok.text
+
+    # Once rate-limited, the route MUST reject with 429 before resolve_session touches DB.
+    async def fail_if_db_auth_called(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("resolve_session must not be called once rate-limited")
+
+    monkeypatch.setattr(api_deps, "resolve_session", fail_if_db_auth_called)
+
+    throttled = write(client, "PUT", "/api/v1/account/notifications/devices", json=payload)
+    assert throttled.status_code == 429
+    assert throttled.json()["code"] == "push_device_rate_limited"
+    retry_after = int(throttled.headers["Retry-After"])
+    assert 1 <= retry_after <= 60
+
+    throttled_en = write(
+        client,
+        "PUT",
+        "/api/v1/account/notifications/devices",
+        headers={"Accept-Language": "en"},
+        json=payload,
+    )
+    assert throttled_en.status_code == 429
+    assert "Too many push device registration requests" in throttled_en.json()["detail"]

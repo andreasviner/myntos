@@ -1,12 +1,12 @@
 ---
 title: Review security and encryption
 description: How a person verifies how Myntos encrypts documents, payroll national IDs, tax filings, and secrets at rest and in transit, and where data is stored in Norway and the EEA. Use when someone asks about Myntos security, encryption, or data breach protection.
-pages: /sikkerhet/
+pages: /sikkerhet/ /kvantesikkerhet/
 ---
 
 # Review security and encryption
 
-The **Sikkerhet og kryptering** page (`https://myntos.no/sikkerhet/`) documents every layer of application-level encryption, EEA data residency, and security boundaries in Myntos, and verifies active production encryption flags live against `api.myntos.no`.
+The **Sikkerhet og kryptering** page (`https://myntos.no/sikkerhet/`) documents every layer of application-level encryption, EEA data residency, and security boundaries in Myntos, and verifies active production encryption flags live against `api.myntos.no`. The dedicated **Kvantesikkerhet** page (`https://myntos.no/kvantesikkerhet/`) gives an honest breakdown of post-quantum key exchange (`X25519MLKEM768`), quantum-resistant `AES-256-GCM` storage, planned migrations, and what remains classical.
 
 ## They might ask
 

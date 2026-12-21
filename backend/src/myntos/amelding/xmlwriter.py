@@ -37,6 +37,7 @@ from myntos import __version__
 from myntos.amelding.builder import AmeldingPayload
 from myntos.amelding.errors import InvalidAmeldingDataError
 from myntos.core.clock import utc_now
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.ledger.posting import ZERO
 
 AMELDING_NAMESPACE = "urn:ske:fastsetting:innsamling:a-meldingen:v2_3"
@@ -55,7 +56,7 @@ _A02_AGA_RULE_CODES: dict[str, str] = {
 def _sub(parent: ET.Element, tag: str, text: str | None = None) -> ET.Element:
     elem = ET.SubElement(parent, tag)
     if text is not None:
-        elem.text = text
+        elem.text = strip_illegal_xml_chars(text)
     return elem
 
 

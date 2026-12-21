@@ -440,6 +440,9 @@ describe('register prefill helpers', () => {
     });
     expect(registerClassPrefill({ ...established, par_value_exact: false }, 2026)).toBeNull();
     expect(registerClassPrefill({ ...established, currency: 'EUR' }, 2026)).toBeNull();
+    // Never suggest opening balances for a year on or before the founding year.
+    expect(registerClassPrefill({ ...established, newly_founded_in_year: false }, 2022)).toBeNull();
+    expect(registerClassPrefill({ ...established, newly_founded_in_year: false }, 2023)).toBeNull();
   });
 
   it('filters out board candidates already added to the shareholder register', () => {
@@ -673,5 +676,50 @@ describe('register prefill helpers', () => {
         ],
       ),
     ).toBe(1000);
+
+    // Shares already accounted for by earlier-year events (e.g. a 2021 stiftelse)
+    // leave 0 unassigned opening shares for a newly added shareholder in 2026.
+    expect(
+      remainingOpeningShares(
+        {
+          id: 7,
+          opening_shares: 3000,
+          opening: {
+            shares: 3000,
+            par_value: '10.00',
+            share_capital: '30000.00',
+            paid_in_capital: '30000.00',
+            paid_in_premium: '0.00',
+          },
+          shareholders: [
+            { shareholder_id: 1, opening_shares: 1500 } as never,
+            { shareholder_id: 2, opening_shares: 1500 } as never,
+          ],
+        },
+        [
+          { id: 1, opening_holdings: {} },
+          { id: 2, opening_holdings: {} },
+        ],
+      ),
+    ).toBe(0);
+
+    // Viewing a year prior to opening_year (computed opening.shares === 0) suggests 0.
+    expect(
+      remainingOpeningShares(
+        {
+          id: 7,
+          opening_shares: 3000,
+          opening: {
+            shares: 0,
+            par_value: '0',
+            share_capital: '0.00',
+            paid_in_capital: '0.00',
+            paid_in_premium: '0.00',
+          },
+          shareholders: [],
+        },
+        [],
+      ),
+    ).toBe(0);
   });
 });

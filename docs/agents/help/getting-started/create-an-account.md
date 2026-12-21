@@ -47,9 +47,12 @@ the books show beside every entry the person registers.
      long passphrase beats a short, complicated password.
 4. Press «Opprett konto».
 
-They are signed in at once and land on the front page. It says «Ingen
-regnskap ennå» with the button «Legg til selskapet ditt», which is the next
-step: [Set up the books for your company](https://myntos.no/llms/help/getting-started/set-up-the-books-for-your-company.md).
+They are signed in at once and go straight to «Sett opp regnskapet»
+(`https://myntos.no/nytt-selskap/`) to add their company, register as a private
+individual, or create a practice test company:
+[Set up the books for your company](https://myntos.no/llms/help/getting-started/set-up-the-books-for-your-company.md).
+(If they started from an invitation link, they return directly to the
+invitation instead.)
 
 If this Myntos sends e-mail, a confirmation link goes to the address as well.
 The account works fully without it; see
@@ -74,8 +77,6 @@ The account works fully without it; see
 - **The account is the person, not the company.** Access to books is given
   one company at a time: the person who sets up a company's books owns them,
   and colleagues are invited into that company's books, not into the account.
-  The page's own intro line («Kollegaer inviteres inn i den samme») is older
-  than that rule.
 - **No company details are needed at sign-up.** Signing up creates a personal
   account first; company name and organisation number are added in the next step
   when setting up the books.

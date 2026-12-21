@@ -92,7 +92,7 @@ UNPAID_PAYMENT_STATES: frozenset[PaymentState] = frozenset(
 )
 
 _WHITESPACE_RE = re.compile(r"\s+")
-_SPLIT_MATCH_KIND = "splittet_bilag"
+_NON_RECONCILED_EXCLUDE_MATCH_KINDS = ("splittet_bilag", "overforing")
 
 
 @dataclass(frozen=True)
@@ -272,6 +272,7 @@ async def _eligible_company_ids(db: AsyncSession) -> list[int]:
             .where(
                 CompanyMembership.user_id.in_(unpaid_user_ids),
                 Company.closed_at.is_(None),
+                Company.is_test.is_(False),
             )
         )
     ).all()
@@ -350,7 +351,7 @@ async def _unmatched_incoming_bank_lines(
         BankStatementLine.transaction_pk.is_(None),
         or_(
             BankStatementLine.match_kind.is_(None),
-            BankStatementLine.match_kind != _SPLIT_MATCH_KIND,
+            BankStatementLine.match_kind.not_in(_NON_RECONCILED_EXCLUDE_MATCH_KINDS),
         ),
         ~BankStatementLine.voucher_matches.any(),
     )
@@ -403,7 +404,11 @@ async def sweep_unpaid_invoices(
     companies = list(
         await db.scalars(
             select(Company)
-            .where(Company.id.in_(qualifying_ids), Company.closed_at.is_(None))
+            .where(
+                Company.id.in_(qualifying_ids),
+                Company.closed_at.is_(None),
+                Company.is_test.is_(False),
+            )
             .order_by(Company.id)
         )
     )

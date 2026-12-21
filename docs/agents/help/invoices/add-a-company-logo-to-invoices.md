@@ -8,12 +8,16 @@ skill: myntos-faktura
 # Add a company logo to invoices and the company selector
 
 A company can upload one PNG, JPEG or WebP logo (up to 2 MB). The logo is
-normalised automatically and appears in two places:
+normalised automatically and appears in three places:
 
 - **On customer PDFs:** top left corner of newly rendered and archived sales
   invoices, credit notes, quotes, order confirmations, packing slips and
   payment reminders. Already issued documents keep the archived PDF they were
   issued with.
+- **In outgoing customer emails:** embedded directly inside the email header of
+  invoice, credit note, quote, and payment reminder emails sent from Myntos (no
+  external image links or tracking pixels), with independent style and logo
+  placement settings under «Utseende på e-post».
 - **In the web company selector:** next to the company's name in the top-right
   header, in the «Selskaper» switcher menu when the account has multiple
   companies, and on «Klientoversikt» (`/klienter/`).
@@ -23,6 +27,7 @@ normalised automatically and appears in two places:
 - «Hvordan legger jeg til firmalogo på fakturaene mine?»
 - «Hvordan får jeg firmalogo i selskapsvelgeren?»
 - «Kan jeg endre hvordan logoen og firmanavnet vises på faktura-PDF?»
+- «Hvordan får jeg firmalogo og eget utseende på faktura-e-poster?»
 - «Kan jeg endre eller fjerne logoen på faktura-PDF?»
 - «Hvordan lager jeg en faktura på engelsk?»
 - "How do I upload a company logo or change the logo layout on invoices in Myntos?"
@@ -56,19 +61,32 @@ normalised automatically and appears in two places:
      the legal company name in the page footer (ideal when the logo already
      contains the company name).
    - **«Ingen logo»**: no logo on PDFs, only the company name.
-6. To replace the logo later, press «Bytt logo» or drop a new image onto the
+6. To customize outgoing invoice, quote, and reminder emails separately, expand
+   «Utseende på e-post» (`/organisasjon/#epost-utseende`) under «Fakturering og
+   betaling», choose one of the 5 email styles («Standard», «Moderne»,
+   «Klassisk», «Minimalistisk», «Kontrast») and one of the 5 logo placements
+   under «Firmalogo i e-post» («Ved siden av navn», «Over navn», «Kun logo
+   øverst», «Logo øverst til høyre», or «Ingen logo»), and click «Vis eksempel»
+   to preview a rendered sample email with your company's logo and details.
+7. To replace the logo later, press «Bytt logo» or drop a new image onto the
    preview bar. To remove it, press «Fjern logo».
 
 ## Steps: upload or remove the company logo from Faktura
 
 1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
-2. Click the tab «Innstillinger» at the top of the page, then scroll to «Firmalogo på faktura-PDF og i selskapsvelgeren».
+2. Click the tab «Innstillinger» at the top of the page, then expand «Firmalogo» under «Vanlige fakturaer» (`/faktura/#firmalogo`).
 3. Press «Last opp firmalogo» (or click or drag a PNG, JPEG or WebP file onto
    the upload bar). The logo uploads immediately.
-4. Optionally expand «Utforming på PDF-toppen» and choose the preferred header
-   arrangement («Ved siden av navn», «Over navn», «Kun logo øverst» or «Ingen
-   logo»). The choice saves immediately.
-5. To replace the logo later, press «Bytt logo» or drop a new image onto the
+4. To change how the logo and company name appear on new PDFs, expand
+   «Utseende på faktura-PDF» under «Vanlige fakturaer» (`/faktura/#utseende`)
+   and choose the preferred header arrangement under «Firmalogo på PDF-toppen»
+   («Ved siden av navn», «Over navn», «Kun logo øverst» or «Ingen logo»). The
+   choice saves immediately.
+5. To choose the email theme and header logo placement for outgoing customer
+   emails, expand «Utseende på e-post» under «Faste fakturaer»
+   (`/faktura/#epost-utseende`) and preview the rendered HTML email with
+   «Vis eksempel».
+6. To replace the logo later, press «Bytt logo» or drop a new image onto the
    preview bar. To remove it, press «Fjern logo».
 
 You can also expand «Avansert» on the «Ny faktura» tab and open «Firmalogo på

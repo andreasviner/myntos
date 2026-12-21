@@ -1,0 +1,133 @@
+---
+import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integrationkeys';
+---
+
+{/* --- Integrasjoner ---------------------------------------------------
+
+    En nøkkel for en server, ikke for en KI: en eier lager den, den
+    virker bare fra IP-adressene eieren skriver inn, den kan bare lage,
+    utstede og sende fakturaer, og den sender dem uten å spørre noen.
+    Eierens beslutning av 2026-11-26, regel 15 i docs/agents-and-api.md.
+
+    En egen seksjon ved siden av Tilgang, og ikke en rad i nøkkellisten
+    der, fordi den er unntaket fra det den listen lover: der venter alt
+    som skal ut av Myntos på personen, her gjør det ikke det. Bryteren for
+    nøkler styrer den heller ikke. Bare eiere ser den
+    (`integration:manage`), og hemmeligheten vises bare en gang, med
+    advarselen om aldri å lime den inn i en KI-assistent rett under. */}
+<section id="integrasjoner" hidden>
+  <h2>Integrasjoner</h2>
+
+  <div class="card">
+    <div class="org-kort-head">
+      <h3>Integrasjonsnøkler</h3>
+      <div class="org-knapperad">
+        <button type="button" class="btn btn-ghost btn-small" id="integrasjon-vis">
+          Lag integrasjonsnøkkel
+        </button>
+      </div>
+    </div>
+    <p class="card-hint">
+      En integrasjonsnøkkel lar en server selskapet bruker, for eksempel en nettbutikk eller et
+      abonnementssystem, lage, utstede og sende fakturaer i Myntos på egen hånd. Den sender
+      fakturaene som EHF uten å spørre deg, og virker bare fra IP-adressene du skriver inn. Den
+      kan ikke lage kreditnotaer, føre andre bilag, flytte penger eller bestemme hvem som har
+      tilgang. Bare eiere kan lage og se integrasjonsnøkler.
+    </p>
+    {/* Serveren trenger selskapets nummer i hver adresse den kaller
+        (/api/v1/companies/{id}/…), og den kan ikke spørre Myntos om det:
+        en integrasjonsnøkkel når bare fakturarutene. Derfor står det
+        her, der eieren som setter opp serveren ser det. */}
+    <p class="card-hint">
+      Selskapets ID i Myntos, som serveren også trenger:
+      <strong id="integrasjon-selskap-id"></strong>
+    </p>
+    <p class="status" id="integrasjon-status" hidden></p>
+    <p class="card-hint" id="integrasjon-tom" hidden>
+      Ingen integrasjonsnøkler ennå. Trykk «Lag integrasjonsnøkkel» for å lage en.
+    </p>
+    <div class="table-scroll" id="integrasjon-tabell" hidden>
+      <table class="data org-integrasjoner">
+        <thead>
+          <tr>
+            <th>Navn</th>
+            <th>IP-adresser</th>
+            <th>Laget</th>
+            <th>Sist brukt</th>
+            <th>Status</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="integrasjon-nokler"></tbody>
+      </table>
+    </div>
+  </div>
+
+  {/* To tilstander, en synlig om gangen: skjemaet, og hemmeligheten som
+      vises bare denne ene gangen. Formålet er fast tekst og ikke et valg,
+      fordi fakturering er det eneste formålet som finnes. Teksten kommer
+      fra lib/integrationkeys.ts, så ordene på skjermen og ordene som
+      testes er de samme. */}
+  <dialog
+    class="org-dialog"
+    id="integrasjon-dialog"
+    aria-labelledby="integrasjon-dialog-tittel"
+  >
+    <div class="org-dialog-head">
+      <h3 id="integrasjon-dialog-tittel">Lag integrasjonsnøkkel</h3>
+      <button type="button" class="org-dialog-lukk" id="integrasjon-lukk" aria-label="Lukk">
+        ×
+      </button>
+    </div>
+    <p class="status" id="integrasjon-dialog-status" hidden></p>
+
+    <form id="integrasjon-form" class="org-agent-skjema" novalidate>
+      <label class="field">
+        <span>Navn</span>
+        <input type="text" name="name" maxlength="64" autocomplete="off" />
+        <span class="field-hint">
+          Det du kjenner serveren igjen på, for eksempel «Nettbutikken». Navnet står ved hvert
+          bilag den fører.
+        </span>
+      </label>
+      <label class="field">
+        <span>IP-adresser</span>
+        <textarea name="allowed_ips" rows="3" autocomplete="off" spellcheck="false"></textarea>
+        <span class="field-hint">
+          Adressene serveren kaller Myntos fra, en per linje, høyst {MAX_ADDRESSES}. Et
+          område skrives som 203.0.113.0/24. Nøkkelen virker ikke fra noen annen adresse.
+        </span>
+      </label>
+      <div class="field">
+        <span>Formål</span>
+        <span class="org-agent-fast">{PURPOSE_LABEL}</span>
+      </div>
+      <p class="card-hint">
+        Fakturaene den lager, sendes som EHF uten at noen godkjenner dem først. Det er
+        forskjellen fra en nøkkel for en KI, der alt som skal ut av Myntos venter på deg.
+      </p>
+      <div class="org-knapperad org-form-knapper">
+        <button class="btn btn-primary" type="submit" id="integrasjon-lag">
+          Lag nøkkelen
+        </button>
+        <button class="btn btn-ghost" type="button" data-integrasjon-lukk>Avbryt</button>
+      </div>
+    </form>
+
+    <div id="integrasjon-ny" hidden>
+      <p class="card-hint">
+        <strong>{SECRET_WARNING}</strong> Nøkkelen vises bare nå. Vi lagrer den ikke, så den
+        kan ikke vises igjen.
+      </p>
+      <p class="card-hint">
+        Gi serveren også selskapets ID i Myntos:
+        <strong id="integrasjon-ny-selskap-id"></strong>
+      </p>
+      <div class="org-kopirad">
+        <textarea id="integrasjon-hemmelighet" rows="2" readonly></textarea>
+        <button class="btn btn-ghost" type="button" id="integrasjon-kopier">Kopier</button>
+      </div>
+      <button class="btn btn-primary" type="button" data-integrasjon-lukk>Ferdig</button>
+    </div>
+  </dialog>
+</section>

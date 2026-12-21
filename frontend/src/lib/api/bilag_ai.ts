@@ -7,9 +7,7 @@ import {
   ApiError,
   assertCompanyScope,
   companyInPath,
-  json,
   messageFrom,
-  request,
   withLanguageInit,
   WrongCompanyError,
 } from './core';
@@ -26,7 +24,27 @@ import type { KiLevel } from './ki';
  * published Norges Bank rate. Shown differently because the user can check it
  * against a rate table, which is true of no other proposal.
  */
-export type FieldSource = 'dokument' | 'ki' | 'beregnet';
+export type FieldSource = 'dokument' | 'ki' | 'beregnet' | 'bank';
+
+export type NoteSeverity = 'info' | 'warn' | 'danger' | 'ok';
+
+export interface SuggestionNote {
+  code: string;
+  severity: NoteSeverity;
+  title: string;
+  body: string;
+  link_href?: string | null;
+  link_label?: string | null;
+}
+
+export interface BankMatchInfo {
+  bank_line_id: number;
+  booking_date: string;
+  amount: string;
+  remittance?: string | null;
+  counterparty_name?: string | null;
+  matched_by?: string;
+}
 
 /**
  * What an uploaded document appears to say, as form values.
@@ -69,6 +87,12 @@ export interface InvoiceSuggestion {
   filled: string[];
   sources: Record<string, FieldSource>;
   warnings: string[];
+  /** Structured AI findings (severity, title, concise body, optional help link). */
+  notes?: SuggestionNote[];
+  /** Matched unreconciled NOK bank transaction from PSD2 / imported statements. */
+  bank_match?: BankMatchInfo | null;
+  /** True when synced bank lines were checked while resolving foreign currency. */
+  psd2_checked?: boolean;
   /** Whether a model was actually consulted. False when KI is off, unconfigured, or down. */
   ki_used: boolean;
   /**
@@ -78,12 +102,12 @@ export interface InvoiceSuggestion {
    */
   ki_level?: KiLevel | null;
   /**
-   * What the register still needs to know. Answered with `answerSuggestion`,
+   * What the register still needs to know. Answered with `answerSuggestionStreaming`,
    * which comes back with a better proposal.
    */
   questions: SuggestionQuestion[];
   /**
-   * Where the answers go: `answerSuggestion` continues from this reading
+   * Where the answers go: `answerSuggestionStreaming` continues from this reading
    * instead of reading the files again. Null when no model was asked, and then
    * the bilag is simply read again.
    */
@@ -175,73 +199,13 @@ export interface DocumentRead {
  * the model; it is the form's description field, so registering the payment is
  * what stores and posts it, as the bilagstekst.
  */
-/**
- * Read a bilag and propose the entry, in one JSON answer.
- *
- * The register's own page uses `interpretDocumentStreaming` below, because the
- * wait is worth showing. This is the same proposal without the frames, kept
- * because the route is: a caller that only wants the answer should not have to
- * parse a stream to get it.
- */
-export const interpretDocument = (
-  companyId: number,
-  files: File[],
-  forklaring?: string,
-  retning?: Direction,
-  niva: KiLevel = 'free',
-  bekreftetRetning = false,
-): Promise<InvoiceSuggestion> => {
-  const form = new FormData();
-  for (const file of files) form.append('files', file);
-  if (forklaring !== undefined && forklaring.trim() !== '') {
-    form.append('forklaring', forklaring.trim());
-  }
-  if (retning !== undefined) form.append('retning', retning);
-  if (bekreftetRetning) form.append('bekreftet_retning', 'true');
-  form.append('niva', niva);
-  return request<InvoiceSuggestion>(`/api/v1/companies/${companyId}/cashflow/forslag`, {
-    method: 'POST',
-    body: form,
-  });
-};
-
-/**
- * Answer the questions on a proposal, and get the proposal again.
- *
- * Nothing is uploaded: the reading `reading_id` names is kept on the server for
- * ten minutes after its last use, and the model is asked a follow-up to the
- * conversation it already had about the bilag. `answers` is every answer given
- * on this bilag so far, not only the newest, so a reading that is gone can be
- * replaced by reading the files again and sending the same list. That is what
- * an `ApiError` with code `reading_not_found` asks for.
- *
- * `forklaring` is the description as it stands, sent only when it is the
- * person's own sentence, as for `interpretDocument`.
- */
-export const answerSuggestion = (
-  companyId: number,
-  readingId: string,
-  answers: SuggestionAnswer[],
-  forklaring?: string,
-  niva?: KiLevel,
-  retning?: Direction,
-): Promise<InvoiceSuggestion> =>
-  json<InvoiceSuggestion>(
-    `/api/v1/companies/${companyId}/cashflow/forslag/${encodeURIComponent(readingId)}/svar`,
-    'POST',
-    {
-      answers,
-      forklaring: forklaring !== undefined && forklaring.trim() !== '' ? forklaring.trim() : null,
-      // Left out, the server answers at the level the bilag was first read at.
-      niva: niva ?? null,
-      ...(retning !== undefined ? { retning } : {}),
-    },
-  );
-
 /** Live step progress reported by the streaming bilag reader. */
 export interface InterpretStatus {
   fase: string;
   melding: string;
+  detalj?: string;
+  leser_regnskapet?: boolean;
+  ferdigheter?: string[];
   steg?: number;
   totalt?: number;
 }
@@ -252,9 +216,11 @@ export interface InterpretHandlers {
   onDocuments?: (documents: DocumentRead[]) => void;
   /**
    * Live step updates while reading, analysing images one by one (with optional
-   * `steg`/`totalt` counts), checking direction, and filling fields.
+   * `steg`/`totalt` counts), checking direction, bank lines, VAT rules, and filling fields.
    */
   onStatus?: (status: InterpretStatus) => void;
+  /** Live model reasoning chunks streamed by Smart / Ultra models. */
+  onThinking?: (piece: string) => void;
   /**
    * Something worth saying while the user waits: so far only that the bilag is
    * long and the model will take longer over it. At most once, before the
@@ -275,7 +241,7 @@ export interface InterpretHandlers {
 }
 
 /**
- * The same proposal as `interpretDocument`, reported as it is worked out.
+ * Read a bilag and stream progress updates as the proposal is worked out.
  *
  * Reading a bilag is not a uniform wait: a PDF's text layer is milliseconds,
  * and a photographed receipt is a vision model looking at a page. Nine
@@ -386,8 +352,22 @@ export const interpretDocumentStreaming = async (
       return;
     }
     if (name === 'dokumenter') handlers.onDocuments?.(payload as DocumentRead[]);
-    else if (name === 'status') handlers.onStatus?.(payload as InterpretStatus);
-    else if (name === 'advarsel') handlers.onNotice?.((payload as { melding: string }).melding);
+    else if (name === 'status' && typeof payload === 'object' && payload !== null) {
+      const rec = payload as Partial<InterpretStatus>;
+      handlers.onStatus?.({
+        ...rec,
+        fase: typeof rec.fase === 'string' ? rec.fase : 'tenker',
+        melding:
+          typeof rec.melding === 'string'
+            ? rec.melding
+            : typeof rec.detalj === 'string'
+              ? rec.detalj
+              : '',
+      });
+    } else if (name === 'thinking' && typeof payload === 'object' && payload !== null) {
+      const text = (payload as { tekst?: unknown }).tekst;
+      if (typeof text === 'string' && text !== '') handlers.onThinking?.(text);
+    } else if (name === 'advarsel') handlers.onNotice?.((payload as { melding: string }).melding);
     else if (name === 'beskrivelse') handlers.onDescription?.((payload as { tekst: string }).tekst);
     else if (name === 'forslag') suggestion = payload as InvoiceSuggestion;
     else if (name === 'feil') failure = (payload as { melding: string }).melding;

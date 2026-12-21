@@ -668,6 +668,11 @@ async def post_uttak(
     created_by_user_id: int | None = None,
 ) -> FarmWithdrawal:
     """Store the list and post its voucher; with ``correct`` replace the standing one."""
+    await db.execute(
+        select(FinancialYear.id)
+        .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
+        .with_for_update()
+    )
     checked = await review(db, company=company, year=year, lines=lines, occurred_on=occurred_on)
     problems = blocking(checked.findings)
     if problems:

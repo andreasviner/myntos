@@ -6,8 +6,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from pypdf.errors import PyPdfError
-
 from myntos.saft.formats.common import identify_program
 
 ExportType = Literal[
@@ -99,7 +97,6 @@ _DOC_EXTS = (".pdf", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif")
 _YEAR_RE = re.compile(r"\b(20\d{2})\b")
 _PDF_TRIPLETEX_HEADER = re.compile(r"^\s*Bilag nummer (\d{1,12})-(\d{4})\b", re.MULTILINE)
 _PDF_ORGNR = re.compile(r"Org\.nr\.:\s*(\d{9})\b")
-_PDF_ERRORS = (PyPdfError, ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError)
 
 _PARTY_STRONG_HEADERS = frozenset(
     {

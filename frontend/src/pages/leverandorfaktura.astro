@@ -1,6 +1,7 @@
 ---
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
+import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -47,7 +48,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <span class="utility-sep" aria-hidden="true"></span>
     <div class="utility-group">
       <a class="utility-link" href="/attestering/">Attestering</a>
-      <a class="utility-link" href="/innkommende/">Mottatt</a>
+      <a class="utility-link" href="/innkommende/">Innboks</a>
       <a class="utility-link" href="/bank/">Bankavstemming</a>
       <a class="utility-link" href="/parter/">Leverandører</a>
     </div>
@@ -182,7 +183,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <label for="party-select">Leverandør</label>
             <div class="supplier-row">
               <select id="party-select" required></select>
-              <button type="button" class="btn btn-ghost btn-small" id="new-supplier-toggle">
+              <button
+                type="button"
+                class="btn btn-ghost btn-small"
+                id="new-supplier-toggle"
+                aria-expanded="false"
+                aria-controls="new-supplier-panel"
+              >
                 Ny leverandør
               </button>
             </div>
@@ -271,34 +278,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
 
         {/* Hurtigoppretting av leverandør uten å forlate registreringsskjemaet. */}
-        <div class="quick-supplier" id="new-supplier-panel" hidden>
-          <p class="quick-title">Opprett leverandør</p>
-          <div class="form-grid">
-            <label class="field" for="quick-supplier-name">
-              <span>Leverandørnavn</span>
-              <input type="text" id="quick-supplier-name" maxlength="255" />
-            </label>
-            <label class="field" for="quick-supplier-orgnr">
-              <span>Organisasjonsnummer (valgfritt)</span>
-              <input
-                type="text"
-                id="quick-supplier-orgnr"
-                maxlength="11"
-                inputmode="numeric"
-                placeholder="9 siffer"
-              />
-            </label>
-          </div>
-          <p class="status" id="quick-supplier-status" role="status" hidden></p>
-          <div class="form-actions">
-            <button type="button" class="btn btn-primary btn-small" id="quick-supplier-save">
-              Lagre leverandør
-            </button>
-            <button type="button" class="btn btn-ghost btn-small" id="quick-supplier-cancel">
-              Avbryt
-            </button>
-          </div>
-        </div>
+        <QuickSupplierPanel idPrefix="" />
 
         <label class="field" for="invoice-description">
           <span>Beskrivelse (valgfritt)</span>
@@ -685,17 +665,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     flex: 1 1 auto;
     min-width: 0;
   }
-  .quick-supplier {
-    margin: 0.75rem 0 1rem;
-    padding: 0.85rem 1rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--bg);
-  }
-  .quick-title {
-    margin: 0 0 0.6rem;
-    font-weight: 600;
-  }
   .lines-section {
     margin: 1rem 0;
     padding-top: 0.85rem;
@@ -733,6 +702,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border: 1px solid var(--accent-line);
     background: var(--accent-soft);
     color: var(--fg);
+  }
+  #invoice-lines :global(.line-dimensions) {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  #invoice-lines :global(.line-dim-field) {
+    flex: 0 1 16rem;
+    min-width: 11rem;
   }
   .supplier-field > label {
     display: block;
@@ -1197,11 +1176,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     ApiError,
     applySupplierPrepayment,
     attachSupplierInvoiceDocument,
-    createParty,
     createSupplierPrepayment,
-    documentUrl,
     getCompanyCatalogue,
     listAttesteringRequests,
+    listDimensions,
     listParties,
     listSupplierPrepayments,
     reverseSupplierInvoice,
@@ -1211,6 +1189,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type AttesteringRequest,
     type Company,
     type CompanyCatalogue,
+    type Dimension,
     type Party,
     type SupplierInvoiceFilter,
     type SupplierInvoiceLinePayload,
@@ -1220,10 +1199,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     createSupplierInvoiceFx,
     getSupplierExchangeRate,
     listSupplierInvoicesFx,
-    postFxRevaluation,
-    previewFxRevaluation,
     registerSupplierPaymentFx,
-    type FxRevaluationPreview,
     type SupplierInvoiceFx,
   } from '../lib/api_valuta_oppgjor';
   import {
@@ -1235,8 +1211,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/attestering';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, fileSize, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
   import { LANG_EVENT, t, translateText } from '../lib/i18n';
+  import {
+    appendSupplierInvoiceAttachments,
+    createSupplierAttachControl,
+  } from '../lib/leverandor_page/attachments';
+  import {
+    appendLineDimensionSelects,
+    dimensionValueLookup,
+    formatLineDimensionTags,
+    readLineDimensionIds,
+  } from '../lib/leverandor_page/dimensions';
+  import { initRevaluationSection } from '../lib/leverandor_page/revaluation';
   import {
     canApplyPrepayment,
     canPaySupplierInvoice,
@@ -1250,10 +1237,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     prepaymentStatusLabel,
     prepaymentStatusTone,
     purchaseCategories,
-    revaluationKindLabel,
     supplierStateLabel,
     supplierStateTone,
   } from '../lib/leverandorfaktura';
+  import {
+    mountMottakQuickSupplier,
+    queryQuickSupplierRefs,
+    type MottakQuickSupplierController,
+  } from '../lib/mottak_quick_supplier';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import { sumDecimalStrings } from '../lib/meldinger';
   import {
@@ -1271,7 +1262,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const listStatus = el<HTMLParagraphElement>('#list-status');
   const prepFormStatus = el<HTMLParagraphElement>('#prep-form-status');
   const prepListStatus = el<HTMLParagraphElement>('#prep-list-status');
-  const revalStatus = el<HTMLParagraphElement>('#reval-status');
   const partySelect = el<HTMLSelectElement>('#party-select');
   const prepPartySelect = el<HTMLSelectElement>('#prep-party');
   const supplierFilter = el<HTMLSelectElement>('#supplier-filter');
@@ -1290,14 +1280,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   let selskap: Company;
   let catalogue: CompanyCatalogue | null = null;
+  let dimensions: Dimension[] = [];
+  let dimLookup = new Map<number, string>();
   let suppliers: Party[] = [];
+  let quickSupplier: MottakQuickSupplierController | null = null;
   let openInvoicesCache: SupplierInvoiceFx[] = [];
   let visibleInvoicesCache: SupplierInvoiceFx[] = [];
   let activeFilter: SupplierInvoiceFilter = 'ubetalt';
   let listRequestSeq = 0;
   let searchTimer: number | null = null;
   let approvalsByInvoice = new Map<number, AttesteringRequest>();
-  let lastRevaluationPreview: FxRevaluationPreview | null = null;
   let psd2Readiness: Psd2PaymentReadiness = {
     ready: false,
     accounts: [],
@@ -1521,7 +1513,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       refreshRemoveButtons();
     });
 
-    row.append(typeField, taxField, amountField, descField, removeBtn, reverseHint);
+    row.append(typeField, taxField, amountField, descField, removeBtn);
+    appendLineDimensionSelects(row, dimensions);
+    row.append(reverseHint);
     linesContainer.append(row);
     syncLineTax(typeSelect, taxSelect);
     refreshRemoveButtons();
@@ -1565,6 +1559,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     linesContainer.replaceChildren();
     addLineRow();
     syncCurrencyMode();
+    quickSupplier?.reset();
   }
 
   function updateCreditNoteMode(): void {
@@ -1733,10 +1728,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const vatPart = line.tax_code
           ? t(` (mva-kode ${line.tax_code})`, ` (VAT code ${line.tax_code})`)
           : '';
+        const dimTags = formatLineDimensionTags(line.dimension_value_ids, dimLookup);
+        const dimPart = dimTags.length > 0 ? ` · ${dimTags.join(' · ')}` : '';
         linesList.append(
           node(
             'li',
-            `${label} ${line.account_number}: ${kroner(line.gross_amount)}${vatPart}`,
+            `${label} ${line.account_number}: ${kroner(line.gross_amount)}${vatPart}${dimPart}`,
             'muted',
           ),
         );
@@ -1782,19 +1779,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       details.append(payList);
     }
 
-    if (invoice.attachments.length > 0) {
-      const filesList = node('ul', undefined, 'inv-files-list');
-      for (const att of invoice.attachments) {
-        const li = node('li');
-        const link = node('a', `${att.filename} (${fileSize(att.byte_size)})`);
-        link.href = documentUrl(selskap.id, att.id);
-        link.target = '_blank';
-        link.rel = 'noopener';
-        li.append(link);
-        filesList.append(li);
-      }
-      details.append(filesList);
-    }
+    appendSupplierInvoiceAttachments(details, {
+      companyId: selskap.id,
+      invoice,
+      mayWrite: mayWrite(),
+      listStatus,
+      refreshList,
+    });
     card.append(details);
 
     if (mayWrite()) {
@@ -1972,38 +1963,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
       }
 
-      const attachLabel = node('label', undefined, 'btn btn-ghost btn-small attach-label');
-      attachLabel.append(t('Legg ved bilag', 'Attach document'));
-      const attachInput = node('input', undefined, 'attach-input');
-      attachInput.type = 'file';
-      attachInput.accept = '.pdf,image/*';
-      attachInput.addEventListener('change', () => {
-        const file = attachInput.files?.[0];
-        if (!file) return;
-        clearStatus(listStatus);
-        void attachSupplierInvoiceDocument(selskap.id, invoice.id, file)
-          .then(async () => {
-            setStatus(
-              listStatus,
-              t(
-                `La ved ${file.name} på leverandørfaktura ${invoice.invoice_number}.`,
-                `Attached ${file.name} to supplier invoice ${invoice.invoice_number}.`,
-              ),
-              'ok',
-            );
-            await refreshList();
-          })
-          .catch((error: unknown) => {
-            setStatus(
-              listStatus,
-              error instanceof ApiError
-                ? error.message
-                : t('Vi fikk ikke lagt ved filen.', 'Could not attach the file.'),
-            );
-          });
-      });
-      attachLabel.append(attachInput);
-      actions.append(attachLabel);
+      actions.append(
+        createSupplierAttachControl({
+          companyId: selskap.id,
+          invoice,
+          listStatus,
+          refreshList,
+        }),
+      );
 
       if (canPaySupplierInvoice(invoice) && canSubmitDocumentForApproval(approvalReq)) {
         const submitAppBtn = node(
@@ -2442,121 +2409,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  function renderRevaluationPreview(preview: FxRevaluationPreview): void {
-    lastRevaluationPreview = preview;
-    show(el('#reval-preview'), true);
-
-    const ratesLine = el('#reval-rates');
-    if (preview.closing_rates.length > 0) {
-      const rateParts = preview.closing_rates.map((r) => {
-        const src = r.source === 'manuell' ? t('manuell', 'manual') : `Norges Bank ${isoDate(r.quoted_on)}`;
-        return `1 ${r.currency} = ${formatExchangeRate(r.closing_rate)} NOK (${src})`;
-      });
-      ratesLine.textContent = t(
-        `Sluttkurser per ${isoDate(preview.as_of_date)}: ${rateParts.join(' · ')}`,
-        `Closing rates as of ${isoDate(preview.as_of_date)}: ${rateParts.join(' · ')}`,
-      );
-    } else {
-      ratesLine.textContent = t(
-        `Ingen utenlandske valutaer med åpne poster per ${isoDate(preview.as_of_date)}.`,
-        `No foreign currencies with open items as of ${isoDate(preview.as_of_date)}.`,
-      );
-    }
-
-    el('#reval-gain').textContent = kroner(preview.total_unrealized_gain);
-    el('#reval-loss').textContent = kroner(preview.total_unrealized_loss);
-    const netNum = Number(preview.net_fx_effect);
-    el('#reval-net').textContent = `${netNum > 0 ? '+' : ''}${kroner(preview.net_fx_effect)}`;
-
-    const warningsBox = el('#reval-warnings');
-    if (preview.warnings.length > 0) {
-      const ul = node('ul');
-      for (const warning of preview.warnings) {
-        ul.append(node('li', warning));
-      }
-      warningsBox.replaceChildren(
-        node('strong', t('Merknader før bokføring', 'Notes before posting')),
-        ul,
-      );
-      show(warningsBox, true);
-    } else {
-      warningsBox.replaceChildren();
-      show(warningsBox, false);
-    }
-
-    if (preview.items.length === 0) {
-      show(el('#reval-empty'), true);
-      show(el('#reval-tables'), false);
-      show(el('#reval-post-wrap'), false);
-      return;
-    }
-
-    show(el('#reval-empty'), false);
-    show(el('#reval-tables'), true);
-
-    const itemsBody = el('#reval-items-body');
-    const itemRows: HTMLElement[] = [];
-    for (const item of preview.items) {
-      const tr = node('tr');
-      const gainNum = Number(item.unrealized_gain);
-      const lossNum = Number(item.unrealized_loss);
-      const diffCell = node('td', kroner('0.00'), 'num');
-      if (gainNum > 0) {
-        diffCell.textContent = `+${kroner(item.unrealized_gain)} (8060)`;
-        diffCell.classList.add('fx-gain-text');
-      } else if (lossNum > 0) {
-        diffCell.textContent = `-${kroner(item.unrealized_loss)} (8160)`;
-        diffCell.classList.add('fx-loss-text');
-      }
-      tr.append(
-        node('td', translateText(revaluationKindLabel(item.kind))),
-        node('td', `${item.document_number} (${isoDate(item.document_date)})`),
-        node('td', item.party_name),
-        node('td', formatCurrencyAmount(item.open_foreign_amount, item.currency), 'num'),
-        node('td', kroner(item.carrying_nok), 'num'),
-        node('td', formatExchangeRate(item.closing_rate), 'num'),
-        node('td', kroner(item.closing_nok), 'num'),
-        diffCell,
-      );
-      itemRows.push(tr);
-    }
-    itemsBody.replaceChildren(...itemRows);
-
-    const linesBody = el('#reval-lines-body');
-    const lineRows: HTMLElement[] = [];
-    if (preview.lines.length === 0) {
-      const tr = node('tr');
-      const td = node(
-        'td',
-        t(
-          'Ingen urealisert kursdifferanse å bokføre per valgt dato.',
-          'No unrealised currency difference to post as of the selected date.',
-        ),
-        'muted',
-      );
-      td.colSpan = 5;
-      tr.append(td);
-      lineRows.push(tr);
-    } else {
-      for (const line of preview.lines) {
-        const tr = node('tr');
-        tr.append(
-          node('td', `${line.account_number} ${line.account_description}`),
-          node('td', line.party_name ?? '–'),
-          node('td', line.description),
-          node('td', line.debit !== '0.00' ? kroner(line.debit) : '', 'num'),
-          node('td', line.credit !== '0.00' ? kroner(line.credit) : '', 'num'),
-        );
-        lineRows.push(tr);
-      }
-    }
-    linesBody.replaceChildren(...lineRows);
-
-    el('#reval-sum-debit').textContent = kroner(preview.total_debit);
-    el('#reval-sum-credit').textContent = kroner(preview.total_credit);
-    show(el('#reval-post-wrap'), mayWrite() && preview.lines.length > 0);
-  }
-
   function hasActiveListFilters(): boolean {
     return Boolean(
       invoiceSearchInput.value.trim() || invoiceFromInput.value || invoiceToInput.value,
@@ -2702,52 +2554,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       void fetchExchangeRateForForm();
     });
 
-    const quickPanel = el('#new-supplier-panel');
-    const quickStatus = el<HTMLParagraphElement>('#quick-supplier-status');
-    el<HTMLButtonElement>('#new-supplier-toggle').addEventListener('click', () => {
-      show(quickPanel, quickPanel.hidden);
-      clearStatus(quickStatus);
-    });
-    el<HTMLButtonElement>('#quick-supplier-cancel').addEventListener('click', () => {
-      show(quickPanel, false);
-      clearStatus(quickStatus);
-    });
-    el<HTMLButtonElement>('#quick-supplier-save').addEventListener('click', () => {
-      const name = el<HTMLInputElement>('#quick-supplier-name').value.trim();
-      const orgnrRaw = el<HTMLInputElement>('#quick-supplier-orgnr').value.replace(/\s+/g, '');
-      if (!name) {
+    quickSupplier = mountMottakQuickSupplier({
+      ...queryQuickSupplierRefs(''),
+      getCompanyId: () => selskap.id,
+      getSuppliers: () => suppliers,
+      onCreatedOrMatched: (party, mode) => {
+        if (mode === 'created') {
+          suppliers = [...suppliers, party].sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+        }
+        populateSupplierSelects(party.id);
         setStatus(
-          quickStatus,
-          t('Skriv inn navnet på leverandøren.', 'Enter the name of the supplier.'),
+          formStatus,
+          mode === 'created'
+            ? t(
+                `Opprettet og valgt leverandør «${party.name}».`,
+                `Created and selected supplier "${party.name}".`,
+              )
+            : t(
+                `Leverandøren «${party.name}» finnes allerede og er nå valgt.`,
+                `Supplier "${party.name}" already exists and is now selected.`,
+              ),
+          'ok',
         );
-        return;
-      }
-      const saveBtn = el<HTMLButtonElement>('#quick-supplier-save');
-      saveBtn.disabled = true;
-      clearStatus(quickStatus);
-      void createParty(selskap.id, {
-        party_type: 'leverandor',
-        name,
-        orgnr: orgnrRaw || null,
-      })
-        .then((created) => {
-          suppliers = [...suppliers, created].sort((a, b) => a.name.localeCompare(b.name, 'nb'));
-          populateSupplierSelects(created.id);
-          el<HTMLInputElement>('#quick-supplier-name').value = '';
-          el<HTMLInputElement>('#quick-supplier-orgnr').value = '';
-          show(quickPanel, false);
-        })
-        .catch((error: unknown) => {
-          setStatus(
-            quickStatus,
-            error instanceof ApiError
-              ? error.message
-              : t('Vi fikk ikke opprettet leverandøren.', 'Could not create the supplier.'),
-          );
-        })
-        .finally(() => {
-          saveBtn.disabled = false;
-        });
+      },
     });
 
     const form = el<HTMLFormElement>('#supplier-invoice-form');
@@ -2798,11 +2627,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           );
           return;
         }
+        const dimIds = readLineDimensionIds(row);
         linePayloads.push({
           type_code: typeCode,
           gross_amount: rawAmount,
           tax_code: taxCode,
           description: lineDesc,
+          ...(dimIds.length > 0 ? { dimension_value_ids: dimIds } : {}),
         });
       }
       if (linePayloads.length === 0) {
@@ -2993,98 +2824,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
     });
 
-    const revalPreviewBtn = el<HTMLButtonElement>('#reval-preview-btn');
-    const revalPostBtn = el<HTMLButtonElement>('#reval-post-btn');
-
-    revalPreviewBtn.addEventListener('click', () => {
-      const asOf = el<HTMLInputElement>('#reval-date').value;
-      if (!asOf) {
-        setStatus(
-          revalStatus,
-          t(
-            'Velg en balansedato før du forhåndsviser valutavurderingen.',
-            'Select a balance sheet date before previewing the currency revaluation.',
-          ),
-        );
-        return;
-      }
-      clearStatus(revalStatus);
-      show(el('#reval-receipt'), false);
-      revalPreviewBtn.disabled = true;
-      void previewFxRevaluation(selskap.id, asOf)
-        .then((preview) => {
-          renderRevaluationPreview(preview);
-        })
-        .catch((error: unknown) => {
-          setStatus(
-            revalStatus,
-            error instanceof ApiError
-              ? error.message
-              : t('Vi fikk ikke beregnet valutavurderingen.', 'Could not calculate the currency revaluation.'),
-          );
-        })
-        .finally(() => {
-          revalPreviewBtn.disabled = false;
-        });
-    });
-
-    revalPostBtn.addEventListener('click', () => {
-      if (lastRevaluationPreview === null || lastRevaluationPreview.lines.length === 0) return;
-      const preview = lastRevaluationPreview;
-      const ok = window.confirm(
-        t(
-          `Bokføre urealisert valutavurdering per ${isoDate(preview.as_of_date)}?\n\n` +
-            `Urealisert valutagevinst (8060): ${kroner(preview.total_unrealized_gain)}\n` +
-            `Urealisert valutatap (8160): ${kroner(preview.total_unrealized_loss)}\n` +
-            `Sum bilag (debet = kredit): ${kroner(preview.total_debit)}\n\n` +
-            'Bilaget bokføres uten mva i journal BILAG og kan reverseres som vanlig bilag ved behov.',
-          `Post unrealised FX revaluation as of ${isoDate(preview.as_of_date)}?\n\n` +
-            `Unrealised FX gain (8060): ${kroner(preview.total_unrealized_gain)}\n` +
-            `Unrealised FX loss (8160): ${kroner(preview.total_unrealized_loss)}\n` +
-            `Voucher total (debit = credit): ${kroner(preview.total_debit)}\n\n` +
-            'The voucher is posted without VAT in the BILAG journal and can be reversed like a regular voucher if needed.',
-        ),
-      );
-      if (!ok) return;
-      revalPostBtn.disabled = true;
-      clearStatus(revalStatus);
-      const rates: Record<string, string> = {};
-      for (const r of preview.closing_rates) {
-        rates[r.currency] = r.closing_rate;
-      }
-      const desc = el<HTMLInputElement>('#reval-desc').value.trim() || null;
-      void postFxRevaluation(selskap.id, {
-        as_of_date: preview.as_of_date,
-        rates: Object.keys(rates).length > 0 ? rates : null,
-        description: desc,
-      })
-        .then((booked) => {
-          el('#reval-receipt-title').textContent = t(
-            `Valutavurdering bokført som bilag ${booked.voucher_no} (${isoDate(booked.as_of_date)})`,
-            `Currency revaluation posted as voucher ${booked.voucher_no} (${isoDate(booked.as_of_date)})`,
-          );
-          el('#reval-receipt-meta').textContent = t(
-            `Gevinst 8060: ${kroner(booked.total_unrealized_gain)} · Tap 8160: ${kroner(booked.total_unrealized_loss)} · Sum bilag: ${kroner(booked.total_debit)}`,
-            `Gain 8060: ${kroner(booked.total_unrealized_gain)} · Loss 8160: ${kroner(booked.total_unrealized_loss)} · Voucher total: ${kroner(booked.total_debit)}`,
-          );
-          const link = el<HTMLAnchorElement>('#reval-receipt-link');
-          link.href = `/bilag/?q=${encodeURIComponent(booked.voucher_no)}`;
-          show(el('#reval-receipt'), true);
-          show(el('#reval-post-wrap'), false);
-          el<HTMLInputElement>('#reval-desc').value = '';
-          lastRevaluationPreview = null;
-        })
-        .catch((error: unknown) => {
-          setStatus(
-            revalStatus,
-            error instanceof ApiError
-              ? error.message
-              : t('Vi fikk ikke bokført valutavurderingen.', 'Could not post the currency revaluation.'),
-          );
-        })
-        .finally(() => {
-          revalPostBtn.disabled = false;
-        });
+    initRevaluationSection({
+      getCompanyId: () => selskap.id,
+      mayWrite,
     });
   }
 
@@ -3105,9 +2847,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       selskap = current;
       el('#orgnr').textContent = `${selskap.name} · ${companyOrgnrLabel(selskap.orgnr)}`;
 
-      const [cat, allParties, readiness] = await Promise.all([
+      const [cat, allParties, allDims, readiness] = await Promise.all([
         getCompanyCatalogue(selskap.id),
         listParties(selskap.id),
+        listDimensions(selskap.id).catch((): Dimension[] => []),
         mayManage()
           ? loadPsd2PaymentReadiness(selskap.id)
           : Promise.resolve<Psd2PaymentReadiness>({
@@ -3117,6 +2860,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             }),
       ]);
       catalogue = cat;
+      dimensions = allDims;
+      dimLookup = dimensionValueLookup(allDims);
       psd2Readiness = readiness;
       suppliers = allParties
         .filter((p) => p.party_type === 'leverandor')

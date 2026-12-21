@@ -1,0 +1,61 @@
+---
+/**
+ * Company setup checklist («Oppsett») for /organisasjon/#oppsett:
+ *   1. Grunnleggende oppsett (bank account, address, logo, Altinn, EHF, PSD2 bank)
+ *   2. Avansert oppsett (optional features such as recurring invoices and future KID setup)
+ */
+import Mascot from './Mascot.astro';
+---
+
+<section id="oppsett" role="tabpanel" aria-labelledby="tab-oppsett" hidden>
+  <div class="org-section-head">
+    <h2>Oppsett for selskapet</h2>
+    <div class="org-section-tools">
+      <span class="org-setup-progress" id="oppsett-fremdrift" hidden></span>
+    </div>
+  </div>
+
+  <div class="card org-setup-card">
+    <p class="status" id="oppsett-status" role="status" hidden></p>
+
+    <div class="org-setup-bar-wrap" id="oppsett-bar-wrap" hidden>
+      <meter
+        id="oppsett-meter"
+        class="org-setup-meter"
+        min="0"
+        max="1"
+        value="0"
+        aria-label="Fremdrift i oppsett for selskapet"
+      ></meter>
+    </div>
+
+    <p class="card-hint" id="oppsett-les" hidden>
+      Bare eiere og administratorer kan fullføre oppsettet for selskapet. Listen under viser hva som
+      er på plass og hva som gjenstår.
+    </p>
+
+    <div class="empty-box empty-box-compact" id="oppsett-ferdig" hidden>
+      <Mascot pose="levert" width={88} />
+      <p id="oppsett-ferdig-tekst">Alt grunnleggende oppsett er på plass for dette selskapet.</p>
+    </div>
+
+    <ol class="org-setup-list" id="oppsett-liste" hidden></ol>
+  </div>
+
+  <div class="org-setup-advanced" id="oppsett-avansert" hidden>
+    <div class="org-section-head">
+      <h2>Avansert oppsett</h2>
+      <div class="org-section-tools">
+        <span class="org-setup-progress" id="oppsett-avansert-fremdrift" hidden></span>
+      </div>
+    </div>
+
+    <div class="card org-setup-card">
+      <p class="card-hint org-setup-advanced-hint">
+        Valgfrie funksjoner du kan fullføre før du tar dem i bruk, som faste fakturaer og senere
+        KID-oppsett.
+      </p>
+      <ol class="org-setup-list" id="oppsett-avansert-liste"></ol>
+    </div>
+  </div>
+</section>

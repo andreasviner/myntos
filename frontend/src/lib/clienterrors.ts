@@ -22,7 +22,8 @@ export type ClientErrorKind =
   | 'api_unexpected_5xx'
   | 'sse_corrupt_frame'
   | 'wrong_company'
-  | 'caught_error';
+  | 'caught_error'
+  | 'untranslated_en_ui';
 
 export interface ClientErrorFrame {
   file: string;
@@ -61,7 +62,7 @@ const MAX_FRAMES = 25;
 interface PendingReport {
   kind: ClientErrorKind;
   error?: unknown;
-  opts?: { filename?: string; lineno?: number; page?: string };
+  opts?: { filename?: string; lineno?: number; page?: string; frames?: ClientErrorFrame[] };
 }
 
 const EXCEPTION_RE = /^[A-Za-z_][A-Za-z0-9_$.]{0,119}$/;
@@ -262,31 +263,11 @@ function parseRawStackLine(line: string): {
   return null;
 }
 
-function isGoogleTagHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return host === 'googletagmanager.com' || host.endsWith('.googletagmanager.com');
-}
-
-function isGoogleTagUrl(rawUrl: string): boolean {
-  const normalized = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
-  try {
-    return isGoogleTagHostname(new URL(normalized).hostname);
-  } catch {
-    return false;
-  }
-}
-
-function lineHasGoogleTagUrl(line: string): boolean {
-  const candidates = line.match(/https?:\/\/[^\s)'"<>]+/gi);
-  return candidates !== null && candidates.some((candidate) => isGoogleTagUrl(candidate));
-}
-
 function isForeignScriptUrl(rawUrl: string, origin: string): boolean {
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
   const lower = trimmed.toLowerCase();
   if (IGNORED_URL_SCHEMES.some((scheme) => lower.startsWith(scheme))) return true;
-  if (isGoogleTagUrl(trimmed) || lower.includes('siteprefs')) return true;
   if (origin && (lower.startsWith('http://') || lower.startsWith('https://'))) {
     try {
       return new URL(trimmed).origin !== origin;
@@ -307,10 +288,7 @@ function hasForeignStackOrigin(stack: string | undefined, origin: string): boole
       return true;
     }
     const lower = line.toLowerCase();
-    if (
-      IGNORED_URL_SCHEMES.some((scheme) => scheme !== 'eval' && lower.includes(scheme)) ||
-      lineHasGoogleTagUrl(line)
-    ) {
+    if (IGNORED_URL_SCHEMES.some((scheme) => scheme !== 'eval' && lower.includes(scheme))) {
       return true;
     }
   }
@@ -447,7 +425,7 @@ export function shouldIgnoreEvent(info: {
 function buildPayload(
   kind: ClientErrorKind,
   error: unknown,
-  opts?: { filename?: string; lineno?: number; page?: string },
+  opts?: { filename?: string; lineno?: number; page?: string; frames?: ClientErrorFrame[] },
 ): ClientErrorPayload {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const page = sanitizePagePath(
@@ -459,7 +437,10 @@ function buildPayload(
         ? (error as { stack: string }).stack
         : undefined
       : undefined;
-  const frames = parseStackFrames(stack, origin, page);
+  const frames =
+    opts?.frames && opts.frames.length > 0
+      ? opts.frames.slice(0, MAX_FRAMES)
+      : parseStackFrames(stack, origin, page);
   if (frames.length === 0 && opts?.filename) {
     const file = normalizeScriptFile(opts.filename, origin, page);
     if (file !== null) {
@@ -483,7 +464,7 @@ function buildPayload(
 export function reportClientError(
   kind: ClientErrorKind,
   error?: unknown,
-  opts?: { filename?: string; lineno?: number; page?: string },
+  opts?: { filename?: string; lineno?: number; page?: string; frames?: ClientErrorFrame[] },
 ): void {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return;
   if (isAwaitingCompanyPreference()) {
@@ -550,6 +531,24 @@ export function reportUnexpectedError(error: unknown): void {
     }
   }
   reportClientError('caught_error', error);
+}
+
+const ALLOWED_I18N_SLOTS = new Set(['findings', 'violations', 'status', 'alert', 'errors']);
+
+/**
+ * Report that untranslated or mixed Norwegian prose remained visible inside a
+ * system error, finding, or status container while English UI is active.
+ * Strictly zero-PII: only the page path and allowlisted slot name are sent.
+ */
+export function reportUntranslatedUi(slot: string): void {
+  const safeSlot = ALLOWED_I18N_SLOTS.has(slot) ? slot : 'status';
+  reportClientError(
+    'untranslated_en_ui',
+    { name: 'I18nLeakError' },
+    {
+      frames: [{ file: 'frontend/src/lib/i18n.ts', line: 0, function: `i18n.${safeSlot}` }],
+    },
+  );
 }
 
 /** Install global browser error handlers and drain any early-boot errors. */

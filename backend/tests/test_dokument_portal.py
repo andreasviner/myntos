@@ -1271,7 +1271,7 @@ def test_english_invoice_portal_view_email_localization_and_pdf_attachments(
     assert "View and download the document here:" in plain_text
     assert "Best regards," in plain_text
     assert "Med vennlig hilsen" not in plain_text
-    assert "<html lang='en'>" in html_text
+    assert '<html lang="en">' in html_text
     assert "Open document" in html_text
 
     # Attached invoice PDF inside the email also lists Attachments: timesheet.pdf.

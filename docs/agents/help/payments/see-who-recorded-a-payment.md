@@ -1,6 +1,6 @@
 ---
 title: See who recorded a payment
-description: How a person sees who registered each payment in the register on the Betaling page in Myntos: «Ført av» under «Vis info», the mark under the description when more than one person or an AI agent books in the company, «via «…»» for an AI's key, and «Ukjent». Use when someone asks who booked a payment, why some lines say «Ført av», or how to tell what their AI registered.
+description: How a person sees who registered each payment in the register on the Bokfør page in Myntos: «Ført av» under «Vis info», the mark under the description when more than one person or an AI agent books in the company, «via «…»» for an AI's key, and «Ukjent». Use when someone asks who booked a payment, why some lines say «Ført av», or how to tell what their AI registered.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -8,7 +8,7 @@ skill: myntos-kontantstrom
 # See who recorded a payment
 
 Myntos records who registered every payment, and shows it in the register on
-the «Betaling» page. On books one person keeps alone, that would be the same
+the «Bokfør» page. On books one person keeps alone, that would be the same
 name on every line, so it is shown under the description only when more than
 one hand has booked in the register. A payment an AI agent registered with a
 key shows the person who made the key, followed by the key's name.
@@ -26,7 +26,7 @@ Anyone with access to the company can see it, whatever their role.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`).
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
 2. In the register, click «Vis info» on the payment. «Ført av» names who
    registered it. This is always shown there.
 3. When more than one person, or a person and an AI agent, have registered

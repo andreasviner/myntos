@@ -19,6 +19,7 @@ from myntos.api.deps import (
 from myntos.api.files import file_response
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
+from myntos.domain.ledger.test_company import require_non_test_company
 
 from .helpers import (
     _call_fetch_brreg_regnskap,
@@ -124,6 +125,9 @@ async def fetch_aarsregnskap_from_brreg(
     Does not touch the general ledger or Altinn. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(
+        context.company, feature="Henting av årsregnskap fra Brønnøysundregistrene"
+    )
     orgnr = require_company_orgnr(context.company, feature="Årsregnskap (RR-0002)")
     records = await _call_fetch_brreg_regnskap(orgnr)
     before = await aarsregnskap_service.build_computed(

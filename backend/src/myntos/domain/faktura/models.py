@@ -665,12 +665,56 @@ class RecurringInterval(enum.StrEnum):
     AARLIG = "aarlig"
 
 
-class RecurringInvoice(Base):
-    """A template that generates draft sales invoices on a recurring schedule.
+class RecurringAutomationMode(enum.StrEnum):
+    """How a recurring invoice template executes when its ``next_issue_date`` arrives.
 
-    Generating from a template always creates a normal ``utkast`` SalesDocument
-    and advances ``next_issue_date``; it never auto-issues or sends over Peppol
-    without explicit human review.
+    - ``manuell``: user clicks to generate an editable draft (legacy default).
+    - ``auto_utkast``: background sweep creates an editable draft on schedule.
+    - ``auto_send``: background sweep issues the § 5-1 invoice, posts it to the
+      ledger, archives the PDF, and delivers it via ``delivery_channel``.
+    """
+
+    MANUELL = "manuell"
+    AUTO_UTKAST = "auto_utkast"
+    AUTO_SEND = "auto_send"
+
+
+class RecurringDeliveryChannel(enum.StrEnum):
+    """Delivery channel used when ``automation_mode == 'auto_send'``."""
+
+    AUTO = "auto"
+    EHF = "ehf"
+    EPOST = "epost"
+    EHF_OG_EPOST = "ehf_og_epost"
+    INGEN = "ingen"
+
+
+class RecurringRunStatus(enum.StrEnum):
+    """Outcome recorded on :class:`RecurringInvoiceRun` and ``last_run_status``."""
+
+    UTKAST = "utkast"
+    UTSTEDT = "utstedt"
+    SENDT = "sendt"
+    DELVIS_SENDT = "delvis_sendt"
+    FEILET = "feilet"
+
+
+class RecurringRunTrigger(enum.StrEnum):
+    """Whether a recurring invoice run was triggered manually or by the scheduler."""
+
+    MANUELL = "manuell"
+    AUTOMATISK = "automatisk"
+
+
+class RecurringInvoice(Base):
+    """A template that generates or automatically issues and sends recurring invoices.
+
+    Defaults to ``automation_mode = 'manuell'`` (draft-only on explicit click) so
+    no existing template ever starts issuing or sending silently. Opting into
+    ``auto_utkast`` or ``auto_send`` enables unattended daily execution on
+    ``next_issue_date``, with full custom-invoice options (PDF style, currency,
+    bank account, KID, discounts, dynamic period placeholders, and EHF / EEA
+    email delivery).
     """
 
     __tablename__ = "recurring_invoice"
@@ -688,7 +732,22 @@ class RecurringInvoice(Base):
             name="document_discount_amount_non_negative",
         ),
         CheckConstraint("language IN ('nb', 'en')", name="language_is_valid"),
+        CheckConstraint(
+            "automation_mode IN ('manuell', 'auto_utkast', 'auto_send')",
+            name="automation_mode",
+        ),
+        CheckConstraint(
+            "delivery_channel IN ('auto', 'ehf', 'epost', 'ehf_og_epost', 'ingen')",
+            name="delivery_channel",
+        ),
+        CheckConstraint("failure_count >= 0", name="failure_count_non_neg"),
         Index("ix_recurring_invoice_company_due", "company_id", "active", "next_issue_date"),
+        Index(
+            "ix_recurring_invoice_auto_due",
+            "active",
+            "automation_mode",
+            "next_issue_date",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -706,16 +765,44 @@ class RecurringInvoice(Base):
     end_date: Mapped[date | None] = mapped_column(Date)
     payment_terms_days: Mapped[int] = mapped_column(Integer, default=DEFAULT_PAYMENT_TERM_DAYS)
     language: Mapped[str] = mapped_column(String(8), default=DEFAULT_LANGUAGE)
+    pdf_style: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    currency_code: Mapped[str] = mapped_column(String(3), default="NOK")
+    bank_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("company_bank_account.id", ondelete="SET NULL"), nullable=True
+    )
+    payment_reference_auto: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    buyer_is_business: Mapped[bool] = mapped_column(Boolean, default=True)
+    reverse_charge: Mapped[bool] = mapped_column(Boolean, default=False)
     delivery_place: Mapped[str | None] = mapped_column(String(255))
     buyer_reference: Mapped[str | None] = mapped_column(String(128))
     order_reference: Mapped[str | None] = mapped_column(String(128))
+    project_reference: Mapped[str | None] = mapped_column(String(128), nullable=True)
     note: Mapped[str | None] = mapped_column(Text)
     document_discount_rate: Mapped[Decimal] = mapped_column(RATE, default=Decimal("0.000000"))
     document_discount_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
     # JSON array of validated Decimal-string line definitions.
     lines_json: Mapped[str] = mapped_column(Text)
+    automation_mode: Mapped[str] = mapped_column(
+        String(24), default=RecurringAutomationMode.MANUELL.value
+    )
+    delivery_channel: Mapped[str] = mapped_column(
+        String(24), default=RecurringDeliveryChannel.AUTO.value
+    )
+    recipient_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    bcc_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    email_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    email_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    include_share_link: Mapped[bool] = mapped_column(Boolean, default=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    last_run_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    last_document_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sales_document.id", ondelete="SET NULL"), nullable=True
+    )
+    last_attempt_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    failure_count: Mapped[int] = mapped_column(Integer, default=0)
     created_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL")
     )
@@ -726,3 +813,52 @@ class RecurringInvoice(Base):
 
     company: Mapped[Company] = relationship()
     party: Mapped[Party] = relationship()
+
+
+class RecurringInvoiceRun(Base):
+    """Audit log of every manual or automated execution of a :class:`RecurringInvoice`."""
+
+    __tablename__ = "recurring_invoice_run"
+    __table_args__ = (
+        CheckConstraint(
+            "trigger IN ('manuell', 'automatisk')",
+            name="trigger",
+        ),
+        CheckConstraint(
+            "status IN ('utkast', 'utstedt', 'sendt', 'delvis_sendt', 'feilet')",
+            name="status",
+        ),
+        Index(
+            "ix_rec_inv_run_company_tpl",
+            "company_id",
+            "recurring_invoice_id",
+            "executed_at",
+        ),
+        Index("ix_rec_inv_run_doc", "sales_document_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE"), nullable=False
+    )
+    recurring_invoice_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "recurring_invoice.id",
+            ondelete="CASCADE",
+            name="fk_rec_inv_run_template",
+        ),
+        nullable=False,
+    )
+    sales_document_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sales_document.id", ondelete="SET NULL"), nullable=True
+    )
+    scheduled_for: Mapped[date] = mapped_column(Date, nullable=False)
+    trigger: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    delivery_summary: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    executed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    sales_document: Mapped[SalesDocument | None] = relationship()

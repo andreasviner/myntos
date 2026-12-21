@@ -1,0 +1,493 @@
+---
+/**
+ * Forhåndsvisningsdialog for prosjektfakturering på `/timer/` (sak #54).
+ *
+ * Lar brukeren filtrere ufakturerte timer på periode (forrige måned, denne
+ * måneden, alle eller egendefinert datointervall) og huke av eller på
+ * enkelttimer og utlegg før fakturautkastet opprettes.
+ *
+ * Ingen eyebrow/kicker over overskriften; stilregler for skriptbygde rader er
+ * forankret på `#billing-dialog` med `:global(...)` (frontend-conventions.md).
+ */
+---
+
+<dialog
+  id="billing-dialog"
+  class="modal-dialog billing-dialog"
+  aria-labelledby="billing-dialog-title"
+  aria-describedby="billing-dialog-subtitle"
+>
+  <form id="billing-form" class="billing-form" novalidate>
+    <div class="billing-head">
+      <div>
+        <h2 class="card-title" id="billing-dialog-title">Opprett fakturautkast</h2>
+        <p class="card-hint" id="billing-dialog-subtitle"></p>
+      </div>
+      <button
+        class="btn btn-ghost btn-small billing-close-btn"
+        type="button"
+        id="billing-close-x"
+        aria-label="Lukk vindu"
+      >
+        Lukk
+      </button>
+    </div>
+
+    <p class="status" id="billing-status" hidden></p>
+
+    <div class="loading-box" id="billing-loading" hidden></div>
+
+    <div id="billing-body" class="billing-body" hidden>
+      <div id="billing-period-controls" class="billing-period-box">
+        <div class="billing-presets" role="group" aria-label="Velg periode">
+          <button
+            class="btn btn-ghost btn-small billing-preset-btn"
+            type="button"
+            data-billing-preset="prev_month"
+            aria-pressed="false"
+          >
+            Forrige måned
+          </button>
+          <button
+            class="btn btn-ghost btn-small billing-preset-btn"
+            type="button"
+            data-billing-preset="this_month"
+            aria-pressed="false"
+          >
+            Denne måneden
+          </button>
+          <button
+            class="btn btn-ghost btn-small billing-preset-btn is-active"
+            type="button"
+            data-billing-preset="all"
+            aria-pressed="true"
+          >
+            Alle ufakturerte
+          </button>
+        </div>
+
+        <div class="billing-dates">
+          <label class="field">
+            <span>Fra-dato</span>
+            <input type="date" id="billing-date-from" name="date_from" />
+          </label>
+          <label class="field">
+            <span>Til-dato</span>
+            <input type="date" id="billing-date-to" name="date_to" />
+          </label>
+        </div>
+        <p class="billing-range-error" id="billing-range-error" role="alert" hidden></p>
+      </div>
+
+      <section id="billing-entries-section" class="billing-section">
+        <div class="billing-section-head">
+          <div class="billing-section-title">
+            <h3>Timeregistreringer</h3>
+            <span class="billing-count" id="billing-entries-count"></span>
+          </div>
+          <button
+            class="btn-link billing-toggle-btn"
+            type="button"
+            id="billing-entries-toggle"
+          >
+            Fjern alle
+          </button>
+        </div>
+        <div class="billing-list" id="billing-entries-list"></div>
+        <p class="billing-empty-note" id="billing-entries-empty" hidden></p>
+
+        <details class="billing-outside" id="billing-outside-wrap" hidden>
+          <summary id="billing-outside-summary"></summary>
+          <div class="billing-list billing-outside-list" id="billing-outside-list"></div>
+        </details>
+      </section>
+
+      <section id="billing-expenses-section" class="billing-section" hidden>
+        <div class="billing-section-head">
+          <div class="billing-section-title">
+            <h3>Utlegg til viderefakturering</h3>
+            <span class="billing-count" id="billing-expenses-count"></span>
+          </div>
+          <button
+            class="btn-link billing-toggle-btn"
+            type="button"
+            id="billing-expenses-toggle"
+          >
+            Fjern alle
+          </button>
+        </div>
+        <div class="billing-list" id="billing-expenses-list"></div>
+      </section>
+
+      <div class="billing-options">
+        <label class="field">
+          <span>Gruppering</span>
+          <select id="billing-group-by" name="group_by">
+            <option value="aktivitet">Grupper per aktivitet</option>
+            <option value="linje">En linje per registrering</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Valuta</span>
+          <select id="billing-currency" name="currency_code"></select>
+        </label>
+      </div>
+
+      <div class="billing-summary" aria-live="polite">
+        <div class="billing-summary-breakdown">
+          <div id="billing-summary-hours" class="billing-summary-line"></div>
+          <div id="billing-summary-expenses" class="billing-summary-line" hidden></div>
+        </div>
+        <div class="billing-summary-total">
+          <span class="billing-total-label">Totalt eks. mva</span>
+          <strong class="billing-total-val" id="billing-total-net">kr 0,00</strong>
+        </div>
+      </div>
+
+      <p class="billing-fx-note" id="billing-fx-note" hidden></p>
+      <p class="billing-reassurance">
+        Poster du ikke velger, blir stående som ufakturerte.
+      </p>
+    </div>
+
+    <div class="billing-footer">
+      <button class="btn btn-ghost" type="button" id="billing-cancel">Avbryt</button>
+      <button class="btn btn-primary" type="submit" id="billing-submit" disabled>
+        Opprett fakturautkast
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<style>
+  .billing-dialog {
+    max-width: 44rem;
+    width: calc(100% - 2rem);
+    max-height: min(90dvh, 54rem);
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow-lifted);
+  }
+  .billing-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  .billing-dialog::backdrop {
+    background: rgb(6 19 16 / 45%);
+  }
+  .billing-form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    max-height: inherit;
+  }
+  .billing-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.35rem 1.5rem 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .billing-head .card-title {
+    margin: 0;
+    font-size: 1.2rem;
+    color: var(--fg-strong);
+  }
+  .billing-head .card-hint {
+    margin: 0.25rem 0 0;
+  }
+  .billing-close-btn {
+    flex-shrink: 0;
+    min-height: 2.25rem;
+  }
+  .billing-form > .status {
+    margin: 0.85rem 1.5rem 0;
+  }
+  .billing-form > .loading-box {
+    padding: 2rem 1.5rem;
+  }
+  .billing-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 1.15rem 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.15rem;
+  }
+  .billing-period-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.9rem 1rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .billing-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  .billing-preset-btn {
+    border-radius: var(--radius-pill);
+    min-height: 2.2rem;
+  }
+  .billing-preset-btn.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+    font-weight: 650;
+  }
+  .billing-dates {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  .billing-dates .field {
+    margin: 0;
+  }
+  .billing-range-error {
+    margin: 0;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--danger);
+  }
+  .billing-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .billing-section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .billing-section-title {
+    display: flex;
+    align-items: baseline;
+    gap: 0.55rem;
+  }
+  .billing-section-title h3 {
+    margin: 0;
+    font-size: 0.96rem;
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+  .billing-count {
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .billing-toggle-btn {
+    font-size: 0.84rem;
+  }
+  .billing-list {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    max-height: 15.5rem;
+    overflow-y: auto;
+  }
+  .billing-empty-note {
+    margin: 0;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    border: 1px dashed var(--border-strong);
+    font-size: 0.88rem;
+    color: var(--muted);
+    text-align: center;
+  }
+  .billing-outside {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    padding: 0.55rem 0.8rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .billing-outside summary {
+    cursor: pointer;
+    font-weight: 500;
+    color: var(--fg);
+  }
+  .billing-outside-list {
+    margin-top: 0.6rem;
+    max-height: 10rem;
+  }
+
+  /* Skriptbygde rader inne i dialogen forankres på #billing-dialog med :global(). */
+  #billing-dialog :global(.billing-row) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.65rem 0.85rem;
+    padding: 0.68rem 0.85rem;
+    min-height: 2.75rem;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+  #billing-dialog :global(.billing-row:last-child) {
+    border-bottom: 0;
+  }
+  #billing-dialog :global(.billing-row:hover) {
+    background: var(--surface-2);
+  }
+  #billing-dialog :global(.billing-row.is-unchecked) {
+    opacity: 0.68;
+  }
+  #billing-dialog :global(.billing-row input[type='checkbox']) {
+    width: 1.05rem;
+    height: 1.05rem;
+    margin-top: 0.18rem;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  #billing-dialog :global(.billing-row-main) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+  }
+  #billing-dialog :global(.billing-row-top) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.55rem;
+  }
+  #billing-dialog :global(.billing-row-date) {
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  #billing-dialog :global(.billing-row-title) {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+    word-break: break-word;
+  }
+  #billing-dialog :global(.billing-row-sub) {
+    font-size: 0.82rem;
+    color: var(--muted);
+    word-break: break-word;
+  }
+  #billing-dialog :global(.billing-row-nums) {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.12rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  #billing-dialog :global(.billing-row-amount) {
+    font-size: 0.92rem;
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+  #billing-dialog :global(.billing-row-meta) {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  .billing-options {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(7rem, 10rem);
+    gap: 0.75rem;
+  }
+  .billing-options .field {
+    margin: 0;
+  }
+  .billing-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    padding: 0.95rem 1.05rem;
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+  }
+  .billing-summary-breakdown {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .billing-summary-line {
+    font-size: 0.88rem;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+  }
+  .billing-summary-total {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .billing-total-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .billing-total-val {
+    font-size: 1.25rem;
+    font-weight: 750;
+    color: var(--fg-strong);
+    line-height: 1.2;
+  }
+  .billing-fx-note {
+    margin: -0.45rem 0 0;
+    font-size: 0.83rem;
+    color: var(--muted);
+  }
+  .billing-reassurance {
+    margin: -0.35rem 0 0;
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+  .billing-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.65rem;
+    padding: 1rem 1.5rem 1.25rem;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  @media (max-width: 36rem) {
+    .billing-dialog {
+      width: calc(100% - 1rem);
+      max-height: 94dvh;
+    }
+    .billing-head,
+    .billing-body,
+    .billing-footer {
+      padding-inline: 1rem;
+    }
+    .billing-dates,
+    .billing-options {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .billing-summary-total {
+      align-items: flex-start;
+      text-align: left;
+    }
+    .billing-footer {
+      flex-direction: column-reverse;
+      align-items: stretch;
+    }
+  }
+</style>

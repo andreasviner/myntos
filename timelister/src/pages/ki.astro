@@ -83,6 +83,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   import { reportUnexpectedError } from '../lib/clienterrors';
   import { escapeHtml, renderMarkdownSimple } from '../lib/format';
   import { LANG_EVENT, isEnglish, t, translateText } from '../lib/i18n';
+  import { createEmployeeThinkingBlock } from '../lib/ki_thinking';
   import { isKiAvailable, requirePortalContext, safeNext } from '../lib/session';
 
   let company: Company | null = null;
@@ -245,8 +246,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     wrap.innerHTML = `
       <div class="msg-body" data-no-translate>${msg.role === 'assistant' ? renderMarkdownSimple(msg.content) : escapeHtml(msg.content)}</div>
       ${
-        msg.notices.length > 0
-          ? `<div class="msg-notices">${msg.notices.map((n) => `<span>ℹ ${escapeHtml(n)}</span>`).join('')}</div>`
+        (msg.notices ?? []).length > 0
+          ? `<div class="msg-notices">${(msg.notices ?? []).map((n) => `<span>ℹ ${escapeHtml(n)}</span>`).join('')}</div>`
           : ''
       }
     `;
@@ -316,15 +317,24 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
       const assistDiv = document.createElement('div');
       assistDiv.className = 'msg msg-assistant';
+      const thinking = createEmployeeThinkingBlock();
       const assistBody = document.createElement('div');
       assistBody.className = 'msg-body';
-      assistBody.textContent = t('Tenker …', 'Thinking …');
-      assistDiv.appendChild(assistBody);
+      assistBody.hidden = true;
+      assistDiv.append(thinking.element, assistBody);
       box.appendChild(assistDiv);
       box.scrollTop = box.scrollHeight;
 
       let streamed = '';
       let userPersisted = false;
+      let thinkingSettled = false;
+      const settleThinking = () => {
+        if (thinkingSettled) return;
+        thinkingSettled = true;
+        const done = thinking.finish();
+        if (!done.hasContent) thinking.element.remove();
+        assistBody.hidden = false;
+      };
       const controller = new AbortController();
       activeStreamController = controller;
       try {
@@ -336,8 +346,17 @@ import PortalLayout from '../layouts/PortalLayout.astro';
             onStart: () => {
               userPersisted = true;
             },
+            onStatus: (st) => {
+              if (controller.signal.aborted) return;
+              thinking.pushStatus(st.detalj);
+            },
+            onThinking: (piece) => {
+              if (controller.signal.aborted) return;
+              thinking.appendThinking(piece);
+            },
             onDelta: (piece) => {
               if (controller.signal.aborted) return;
+              settleThinking();
               streamed += piece;
               assistBody.setAttribute('data-no-translate', '');
               assistBody.innerHTML = renderMarkdownSimple(streamed);
@@ -345,15 +364,17 @@ import PortalLayout from '../layouts/PortalLayout.astro';
             },
             onDone: (turn) => {
               if (controller.signal.aborted) return;
+              settleThinking();
               assistBody.setAttribute('data-no-translate', '');
               assistBody.innerHTML = renderMarkdownSimple(turn.assistant_message.content);
-              for (const act of turn.assistant_message.proposed_actions) {
+              for (const act of turn.assistant_message.proposed_actions ?? []) {
                 assistDiv.appendChild(buildActionCard(act, tid));
               }
-              if (turn.notices.length > 0) {
+              const turnNotices = turn.notices ?? [];
+              if (turnNotices.length > 0) {
                 const nDiv = document.createElement('div');
                 nDiv.className = 'msg-notices';
-                nDiv.innerHTML = turn.notices.map((n) => `<span>ℹ ${escapeHtml(n)}</span>`).join('');
+                nDiv.innerHTML = turnNotices.map((n) => `<span>ℹ ${escapeHtml(n)}</span>`).join('');
                 assistDiv.appendChild(nDiv);
               }
               const titleEl = $('active-thread-title');
@@ -362,6 +383,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
               box.scrollTop = box.scrollHeight;
             },
             onError: (msg) => {
+              thinking.stop();
               if (streamed === '') assistDiv.remove();
               showErr(msg);
             },
@@ -369,10 +391,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
           controller.signal,
         );
       } catch (streamErr) {
+        thinking.stop();
         if (!userPersisted) userDiv.remove();
         if (streamed === '') assistDiv.remove();
         throw streamErr;
       } finally {
+        thinking.stop();
         if (activeStreamController === controller) activeStreamController = null;
       }
       if (controller.signal.aborted) return;
@@ -640,6 +664,103 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   }
   .messages-box :global(.msg-body p:last-child) {
     margin-bottom: 0;
+  }
+  .messages-box :global(.emp-ki-think) {
+    margin-bottom: 0.45rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    font-size: 0.82rem;
+  }
+  .messages-box :global(.emp-ki-think[data-active='true']) {
+    border-color: var(--accent-line);
+  }
+  .messages-box :global(.emp-ki-think-summary) {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.35rem 0.6rem;
+    cursor: pointer;
+    list-style: none;
+    color: var(--fg-strong);
+    font-weight: 600;
+  }
+  .messages-box :global(.emp-ki-think-summary::-webkit-details-marker) {
+    display: none;
+  }
+  .messages-box :global(.emp-ki-think[data-active='false'] .emp-ki-think-summary) {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .messages-box :global(.emp-ki-think-dot) {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+    animation: emp-ki-pulse 1.3s ease-in-out infinite;
+  }
+  .messages-box :global(.emp-ki-think[data-active='false'] > summary .emp-ki-think-dot) {
+    animation: none;
+    opacity: 0.55;
+  }
+  .messages-box :global(.emp-ki-think-label) {
+    flex: 1;
+    min-width: 0;
+  }
+  .messages-box :global(.emp-ki-think-chev) {
+    color: var(--muted);
+    transition: transform 150ms ease;
+  }
+  .messages-box :global(.emp-ki-think[open] .emp-ki-think-chev) {
+    transform: rotate(180deg);
+  }
+  .messages-box :global(.emp-ki-think-panel) {
+    padding: 0.35rem 0.65rem 0.55rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .messages-box :global(.emp-ki-think-steps) {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+  }
+  .messages-box :global(.emp-ki-think-step) {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: var(--muted);
+  }
+  .messages-box :global(.emp-ki-think-step svg) {
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+  .messages-box :global(.emp-ki-think-trace) {
+    padding-left: 0.65rem;
+    border-left: 2px solid var(--accent-line);
+    color: var(--muted);
+    white-space: pre-wrap;
+    max-height: 12rem;
+    overflow-y: auto;
+  }
+  @keyframes emp-ki-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .messages-box :global(.emp-ki-think-dot) {
+      animation: none;
+    }
   }
   .messages-box :global(.msg-notices) {
     margin-top: 0.45rem;

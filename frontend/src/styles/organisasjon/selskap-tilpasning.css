@@ -1,0 +1,842 @@
+/* Globale stiler for /organisasjon/ (alt henger under .org).
+   Importeres fra organisasjon.astro fordi dynamiske rader laget med
+   document.createElement ikke får Astro sitt scope-attributt. */
+
+/* --- Kontonumrene -------------------------------------------------------
+   En liste og ikke en tabell: hver rad er ett tall, eventuelt et navn, og to
+   ting man kan gjøre med det. Hovedkontoen står øverst og er merket, fordi
+   det er den fakturaen betales til når den ikke sier noe annet. */
+
+.org-kontoer {
+  margin-top: 1.6rem;
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--border);
+}
+.org-logo-handlinger {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.org-logo-tekst {
+  margin: 0 0 0.7rem;
+  font-size: 0.87rem;
+  color: var(--muted);
+}
+.org #selskap-logo .status {
+  margin: 0 0 0.65rem;
+}
+
+/* --- Tilpasning (grupperte, sammenfoldede rader med statusverdi) --------- */
+
+.org-tilpasning {
+  display: flex;
+  flex-direction: column;
+  gap: 1.4rem;
+}
+.org-tilpasning-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.org-tilpasning-group-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.04rem;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  color: var(--fg-strong);
+}
+.org-acc-card {
+  padding: 0;
+  overflow: hidden;
+}
+.org-acc {
+  scroll-margin-top: 5.5rem;
+}
+.org-acc:not([hidden]) ~ .org-acc:not([hidden]) {
+  border-top: 1px solid var(--border);
+}
+.org-acc-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.15rem;
+  min-height: 3.45rem;
+  padding: 0.78rem 1.2rem;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 140ms ease;
+}
+.org-acc-summary::-webkit-details-marker {
+  display: none;
+}
+.org-acc-summary:hover {
+  background: var(--surface-2);
+}
+.org-acc-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.org-acc[open] > .org-acc-summary {
+  background: var(--surface-2);
+}
+.org-acc-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+.org-acc-title {
+  font-size: 0.95rem;
+  font-weight: 640;
+  line-height: 1.3;
+  color: var(--fg-strong);
+}
+.org-acc-desc {
+  font-size: 0.81rem;
+  line-height: 1.38;
+  color: var(--muted);
+}
+.org-acc-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex: 0 0 auto;
+  max-width: 48%;
+}
+.org-acc-value {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.62rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 620;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.org-acc-value[data-tone='active'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.org-acc-value-mono {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+.org-acc-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex: 0 0 auto;
+  transition: transform 160ms ease-out;
+}
+.org-acc[open] > .org-acc-summary .org-acc-chevron {
+  transform: rotate(180deg);
+}
+.org-acc-body {
+  padding: 0.95rem 1.2rem 1.15rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.org-acc-body-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.org-acc-body-stack > .card-hint,
+.org-acc-body-stack > .status,
+.org-acc-body-stack > .org-agent-check {
+  margin: 0;
+}
+.org-acc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.85rem;
+  margin-bottom: 0.7rem;
+}
+.org-acc-toolbar .org-logo-tekst {
+  margin: 0;
+}
+.org-acc-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding-top: 0.25rem;
+}
+.org-acc-footer .org-knapperad {
+  margin: 0;
+}
+@media (max-width: 44rem) {
+  .org-acc-summary {
+    flex-wrap: wrap;
+    padding: 0.72rem 0.95rem;
+  }
+  .org-acc-end {
+    max-width: 100%;
+    margin-left: auto;
+  }
+  .org-acc-body {
+    padding: 0.85rem 0.95rem 1rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .org-acc-summary,
+  .org-acc-chevron {
+    transition: none;
+  }
+}
+.org-tilpasning-hint {
+  margin: 0 0 0.75rem;
+  max-width: 65ch;
+}
+.org-series-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem 2rem;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.org-series-preview-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.org-series-preview-label {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.org-series-mono {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.98rem;
+}
+.org-series-fieldset {
+  border: 0;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+.org-series-legend {
+  font-size: 0.88rem;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+  padding: 0;
+}
+.org-series-format-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+@media (max-width: 44rem) {
+  .org-series-format-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.org-series-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  min-height: 2.75rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+.org-series-option:hover {
+  border-color: var(--border-strong);
+}
+.org-series-option:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.org-series-option:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.org-series-option:has(input:disabled) {
+  cursor: default;
+  opacity: 0.85;
+}
+.org-series-option input[type='radio'] {
+  margin-top: 0.2rem;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.org-series-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1;
+}
+.org-series-option-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.65rem;
+}
+.org-series-example {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.84rem;
+  color: var(--muted);
+  background: transparent;
+  padding: 0;
+}
+.org-series-option-hint {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.org-series-options-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 18rem));
+  gap: 0.75rem 1.25rem;
+  margin-bottom: 0.9rem;
+}
+.org-series-option-field {
+  margin: 0;
+}
+.org-series-option-field select {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+.org-series-next-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.org-series-next-field {
+  max-width: 15rem;
+  margin: 0;
+}
+.org-series-next-field input {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+.org-series-next-hint {
+  margin: 0;
+  padding-bottom: 0.45rem;
+}
+.org-purreplan-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+.org-purreplan-form > .org-agent-check {
+  margin: 0;
+}
+.org-purreplan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.75rem 1.1rem;
+}
+.org-purreplan-grid .field {
+  margin: 0;
+}
+.org-purreplan-grid input {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+.org-purreplan-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.org-purreplan-checks .org-agent-check {
+  margin: 0;
+}
+.org-logo-stripe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.05rem;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+.org-logo-sone[data-dragover='true'] .org-logo-stripe {
+  border-style: dashed;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.org-logo-ramme {
+  height: 3.25rem;
+  min-width: 3.75rem;
+  max-width: 9.5rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  /* Faktura-PDF-en har hvitt papir, så forhåndsvisningen viser logoen mot hvitt også i mørkt tema. */
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.org-logo-ramme img {
+  max-width: 8.3rem;
+  max-height: 2.6rem;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+}
+.org-logo-skille {
+  width: 1px;
+  align-self: stretch;
+  margin: 0.25rem 0;
+  background: var(--border);
+  flex: 0 0 auto;
+}
+.org-logo-velger {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  min-width: 0;
+}
+.org-logo-velger-etikett {
+  font-size: 0.72rem;
+  line-height: 1.1;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+  font-weight: 700;
+}
+.org-logo-velger-rad {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.26rem 0.6rem 0.26rem 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.org-logo-velger-tekst {
+  display: flex;
+  flex-direction: column;
+  gap: 0.02rem;
+  min-width: 0;
+  line-height: 1.2;
+}
+.org-logo-velger-tekst strong {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.org-logo-velger-tekst span {
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.org-logo-slipp-hint {
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.1rem;
+  text-align: right;
+  font-size: 0.76rem;
+  line-height: 1.3;
+  color: var(--faint);
+}
+.org-logo-slipp-hint span:first-child {
+  color: var(--muted);
+  font-weight: 500;
+}
+.org-logo-tom-slipp {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.7rem;
+  padding: 0.65rem 0.9rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+.org-logo-tom-slipp:hover:not(:disabled),
+.org-logo-tom-slipp:focus-visible,
+.org-logo-sone[data-dragover='true'] .org-logo-tom-slipp {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.org-logo-tom-slipp:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.org-logo-slipp-ikon {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.org-logo-slipp-tittel {
+  font-size: 0.87rem;
+  font-weight: 500;
+  color: var(--fg-strong);
+}
+.org-logo-slipp-format {
+  margin-left: auto;
+  font-size: 0.76rem;
+  color: var(--faint);
+}
+.org-logo-tom-tekst {
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .org-logo-skille {
+    display: none;
+  }
+  .org-logo-slipp-hint {
+    margin-left: 0;
+    align-items: flex-start;
+    text-align: left;
+    flex-basis: 100%;
+  }
+  .org-logo-slipp-format {
+    margin-left: 0;
+  }
+}
+.org-kontoliste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.org-kontoliste li {
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--border);
+}
+.org-kontoliste li:first-child {
+  border-top: none;
+}
+.org-konto-rad {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+}
+.org-konto-nummer {
+  font-family: var(--font-numeric);
+}
+.org-konto-navn {
+  color: var(--muted);
+  font-size: 0.9rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.org-konto-intl {
+  flex: 1 0 100%;
+  font-family: var(--font-numeric);
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.org-konto-psd2 {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.65rem;
+  margin-top: 0.15rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.org-konto-psd2-merke {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  white-space: nowrap;
+}
+.org-konto-psd2-merke[data-tone='varsel'] {
+  background: var(--gold-soft);
+  border-color: var(--gold-line, color-mix(in srgb, var(--gold) 35%, var(--border)));
+  color: var(--gold);
+}
+.org-konto-psd2-merke[data-tone='fare'] {
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+.org-konto-psd2-saldo {
+  font-family: var(--font-numeric);
+  color: var(--fg);
+}
+.org-konto-psd2-lenke {
+  color: var(--accent);
+  font-weight: 550;
+  text-decoration: none;
+}
+.org-konto-psd2-lenke:hover,
+.org-konto-psd2-lenke:focus-visible {
+  text-decoration: underline;
+}
+.org-endre.org-konto-skjema {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0.85rem;
+  padding: 0.65rem 0 0.35rem;
+}
+.org-konto-felter {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem 0.85rem;
+  width: 100%;
+}
+.org-konto-felt {
+  display: grid;
+  gap: 0.3rem;
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+}
+.org-konto-felt > span {
+  font-size: 0.82rem;
+  font-weight: 550;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.org .org-konto-felt input[type='text'],
+.org .org-konto-felt select {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.5rem;
+  padding: 0.48rem 0.72rem;
+  font-size: 0.93rem;
+  line-height: 1.35;
+}
+.org .org-konto-felt input.org-konto-kode {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
+}
+.org .org-konto-felt input::placeholder {
+  color: var(--faint);
+  font-family: var(--font);
+}
+.org-konto-ocr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.9rem;
+  margin: 0;
+}
+.org-konto-ocr {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+  color: var(--fg);
+  cursor: pointer;
+  margin: 0;
+}
+.org-konto-ocr-help {
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--accent);
+  text-decoration: none;
+}
+.org-konto-ocr-help:hover,
+.org-konto-ocr-help:focus-visible {
+  text-decoration: underline;
+}
+.org-konto-ocr input[type='checkbox'] {
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.org-konto-ocr-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.8rem 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.org-konto-ocr-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem 0.85rem;
+}
+.org-konto-ocr-preview {
+  margin: 0;
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.84rem;
+  color: var(--fg-strong);
+}
+.org-konto-ocr-guide {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.org-konto-ocr-warn {
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+.org-konto-knapper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.org-konto-skjema .org-endre-hjelp {
+  margin: 0;
+  max-width: 68ch;
+  line-height: 1.5;
+}
+@media (max-width: 62rem) {
+  .org-konto-felter {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 48rem) {
+  .org-konto-ocr-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .org .org-konto-felt input[type='text'],
+  .org .org-konto-felt select {
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+  .org-konto-ocr {
+    min-height: 2.75rem;
+  }
+}
+@media (max-width: 32rem) {
+  .org-konto-felter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Skyver knappene til høyre uten å gi raden en egen kolonne å holde tom. */
+.org-konto-handlinger {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+.org-konto-tom {
+  margin: 0;
+  padding: 0.55rem 0;
+  color: var(--gold);
+}
+
+/* Den ene linjen som står åpen. Direkte barn (>) hindrer at flex-basis: 10rem
+   strekker tekst- og nedtrekksfelt inne i vertikal layout (.org-konto-skjema)
+   i høyden. */
+.org-endre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.15rem 0;
+}
+.org .org-endre > input,
+.org .org-endre > select {
+  flex: 1 1 10rem;
+  min-width: 0;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.95rem;
+}
+.org-endre-hjelp {
+  flex: 1 0 100%;
+  margin: 0.1rem 0 0.3rem;
+}
+
+@media (max-width: 40rem) {
+  .org-felt {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .org-felt dt {
+    padding-bottom: 0;
+  }
+  .org-felt dt + dd {
+    border-top: none;
+    padding-top: 0.1rem;
+  }
+}
+
+.org-eierskap {
+  display: grid;
+  justify-items: start;
+  gap: 0.6rem;
+  margin-top: 1.4rem;
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--border);
+}
+.org-eierskap-tekst {
+  margin: 0;
+  max-width: 46rem;
+  color: var(--muted);
+  font-size: 0.93rem;
+}
+.org-eierskap-tekst[data-tone='ok'] {
+  color: var(--faint);
+}
+.org-eierskap .status {
+  margin: 0;
+}
+
+.org-knapperad {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

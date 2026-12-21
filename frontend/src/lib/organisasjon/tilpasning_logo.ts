@@ -6,12 +6,20 @@ import { ApiError, type Company, deleteFakturaLogo, fetchFakturaLogo, type Invoi
 import { syncUploadedCompanyLogo } from '../company';
 import { blobToLogoDataUrl, MAX_LOGO_UPLOAD_BYTES, readCachedCompanyLogo, renderCompanyAvatar } from '../companylogo';
 import { el, setStatus, show } from '../dom';
+import { mountCompanyEmailLogoPicker, mountCompanyEmailStylePicker } from '../emailstyle';
 import { orgnummer } from '../format';
 import { t } from '../i18n';
-import { effectiveKidLength, normalizeKidFormat, normalizeKidModulus } from '../kid';
-import { logoLayoutLabel, mountLogoLayoutPicker, normalizeLogoLayout } from '../logolayout';
+import {
+  applySettingsSummaryBadge,
+  invoiceEmailStyleSummaryBadge,
+  invoiceKidSummaryBadge,
+  invoiceLogoSummaryBadge,
+  invoiceSeriesSummaryBadge,
+  invoiceStyleSummaryBadge,
+} from '../invoice-settings-summary';
+import { mountLogoLayoutPicker } from '../logolayout';
 import { mountKidSettingsEditor } from '../ocr_kid_settings';
-import { mountCompanyPdfStylePicker, normalizePdfStyle, pdfStyleLabel } from '../pdfstyle';
+import { mountCompanyPdfStylePicker, normalizePdfStyle } from '../pdfstyle';
 import { setActiveCompany } from '../session';
 import { type OrgContext } from './state';
 
@@ -40,85 +48,76 @@ export function createTilpasningLogo(ctx: OrgContext) {
       ctx.state.companies = ctx.state.companies.map((item) =>
         item.id === ctx.state.selskap!.id ? { ...item, logo_layout: nextLayout } : item,
       );
+      setActiveCompany(ctx.state.selskap);
+      if (ctx.state.selskap.email_logo_layout == null) {
+        orgEmailLogoLayoutPicker.sync({
+          companyId: ctx.state.selskap.id,
+          companyName: ctx.state.selskap.name,
+          orgnrText: ctx.state.selskap.orgnr
+            ? `Org.nr. ${orgnummer(ctx.state.selskap.orgnr)}`
+            : 'Privatperson',
+          dataUrl: orgLogoRamme.querySelector('img')?.src ?? null,
+          layout: nextLayout,
+          writable: ctx.mayWrite(),
+        });
+        orgEmailStylePicker.sync({
+          companyId: ctx.state.selskap.id,
+          style: ctx.state.selskap.invoice_email_style ?? ctx.state.selskap.invoice_pdf_style,
+          logoLayout: nextLayout,
+          writable: ctx.mayWrite(),
+        });
+      }
       paintTilpasningSummaryStyle(ctx.state.selskap);
     },
     { getPreviewStyle: () => normalizePdfStyle(ctx.state.selskap?.invoice_pdf_style) },
   );
+  const orgEmailLogoLayoutPicker = mountCompanyEmailLogoPicker(
+    el<HTMLElement>('#org-email-logo-layout-picker'),
+    (nextLayout) => {
+      if (ctx.state.selskap === null) return;
+      ctx.state.selskap.email_logo_layout = nextLayout;
+      ctx.state.companies = ctx.state.companies.map((item) =>
+        item.id === ctx.state.selskap!.id ? { ...item, email_logo_layout: nextLayout } : item,
+      );
+      setActiveCompany(ctx.state.selskap);
+      orgEmailStylePicker.sync({
+        companyId: ctx.state.selskap.id,
+        style: ctx.state.selskap.invoice_email_style ?? ctx.state.selskap.invoice_pdf_style,
+        logoLayout: nextLayout,
+        writable: ctx.mayWrite(),
+      });
+      paintTilpasningSummaryStyle(ctx.state.selskap);
+    },
+    {
+      getPreviewStyle: () =>
+        normalizePdfStyle(
+          ctx.state.selskap?.invoice_email_style ?? ctx.state.selskap?.invoice_pdf_style,
+        ),
+    },
+  );
 
   function setTilpasningSummary(id: string, text: string, active: boolean): void {
-    const badge = document.getElementById(id);
-    if (badge === null) return;
-    badge.textContent = text;
-    if (active) badge.dataset.tone = 'active';
-    else delete badge.dataset.tone;
+    applySettingsSummaryBadge(id, { text, active });
   }
 
   function paintTilpasningSummaryLogo(company: Company): void {
-    if (!company.has_logo) {
-      setTilpasningSummary('tilpasning-summary-logo', t('Ingen logo', 'No logo'), false);
-      return;
-    }
-    setTilpasningSummary('tilpasning-summary-logo', t('Lastet opp', 'Uploaded'), true);
+    applySettingsSummaryBadge('tilpasning-summary-logo', invoiceLogoSummaryBadge(company));
   }
 
   function paintTilpasningSummaryStyle(company: Company): void {
-    const style = normalizePdfStyle(company.invoice_pdf_style);
-    const styleText = pdfStyleLabel(style);
-    if (!company.has_logo) {
-      setTilpasningSummary('tilpasning-summary-utseende', styleText, style !== 'standard');
-      return;
-    }
-    const layout = normalizeLogoLayout(company.logo_layout);
-    const layoutText = logoLayoutLabel(layout);
-    setTilpasningSummary(
-      'tilpasning-summary-utseende',
-      `${styleText} · ${layoutText}`,
-      style !== 'standard' || layout !== 'side_by_side',
+    applySettingsSummaryBadge('tilpasning-summary-utseende', invoiceStyleSummaryBadge(company));
+    applySettingsSummaryBadge(
+      'tilpasning-summary-epost-utseende',
+      invoiceEmailStyleSummaryBadge(company),
     );
   }
 
   function paintTilpasningSummaryKid(company: Company): void {
-    const accounts = company.bank_accounts;
-    if (accounts.length === 0) {
-      setTilpasningSummary('tilpasning-summary-kid', t('Ingen bankkonto', 'No bank account'), false);
-      return;
-    }
-    const primary = accounts.find((konto) => konto.is_primary) ?? accounts[0]!;
-    if (primary.ocr_enabled) {
-      const fmt = normalizeKidFormat(primary.ocr_kid_format);
-      const effLen = effectiveKidLength(fmt, primary.ocr_kid_length);
-      const modLabel = normalizeKidModulus(primary.ocr_kid_modulus) === 'mod11' ? 'MOD11' : 'MOD10';
-      const label =
-        effLen !== null
-          ? t(`OCR aktiv · ${effLen} siffer · ${modLabel}`, `OCR active · ${effLen} digits · ${modLabel}`)
-          : t(`OCR aktiv · ${modLabel}`, `OCR active · ${modLabel}`);
-      setTilpasningSummary('tilpasning-summary-kid', label, true);
-      return;
-    }
-    const activeCount = accounts.filter((konto) => konto.ocr_enabled).length;
-    if (activeCount > 0) {
-      setTilpasningSummary(
-        'tilpasning-summary-kid',
-        activeCount === 1
-          ? t('OCR aktiv på 1 konto', 'OCR active on 1 account')
-          : t(`OCR aktiv på ${activeCount} kontoer`, `OCR active on ${activeCount} accounts`),
-        true,
-      );
-      return;
-    }
-    setTilpasningSummary('tilpasning-summary-kid', t('OCR av', 'OCR off'), false);
+    applySettingsSummaryBadge('tilpasning-summary-kid', invoiceKidSummaryBadge(company));
   }
 
   function paintTilpasningSummarySeries(series: InvoiceNumberSeries | null): void {
-    if (series === null) {
-      setTilpasningSummary('tilpasning-summary-nummerserie', '–', false);
-      return;
-    }
-    setTilpasningSummary(
-      'tilpasning-summary-nummerserie',
-      t(`Neste: ${series.next_document_number}`, `Next: ${series.next_document_number}`),
-      false,
-    );
+    applySettingsSummaryBadge('tilpasning-summary-nummerserie', invoiceSeriesSummaryBadge(series));
   }
 
   function paintTilpasningSummaryPurreplan(plan: {
@@ -159,6 +158,14 @@ export function createTilpasningLogo(ctx: OrgContext) {
       orgnrText,
       dataUrl,
       layout: company.logo_layout,
+      writable: canEdit,
+    });
+    orgEmailLogoLayoutPicker.sync({
+      companyId: company.id,
+      companyName: company.name,
+      orgnrText,
+      dataUrl,
+      layout: company.email_logo_layout ?? company.logo_layout,
       writable: canEdit,
     });
     if (dataUrl === null) {
@@ -362,6 +369,26 @@ export function createTilpasningLogo(ctx: OrgContext) {
         item.id === ctx.state.selskap!.id ? { ...item, invoice_pdf_style: nextStyle } : item,
       );
       setActiveCompany(ctx.state.selskap);
+      if (ctx.state.selskap.invoice_email_style == null) {
+        orgEmailStylePicker.sync({
+          companyId: ctx.state.selskap.id,
+          style: nextStyle,
+          logoLayout: ctx.state.selskap.email_logo_layout ?? ctx.state.selskap.logo_layout,
+          writable: ctx.mayWrite(),
+        });
+      }
+      paintTilpasningSummaryStyle(ctx.state.selskap);
+    },
+  );
+  const orgEmailStylePicker = mountCompanyEmailStylePicker(
+    el<HTMLElement>('#org-email-style-picker'),
+    (nextStyle) => {
+      if (ctx.state.selskap === null) return;
+      ctx.state.selskap.invoice_email_style = nextStyle;
+      ctx.state.companies = ctx.state.companies.map((item) =>
+        item.id === ctx.state.selskap!.id ? { ...item, invoice_email_style: nextStyle } : item,
+      );
+      setActiveCompany(ctx.state.selskap);
       paintTilpasningSummaryStyle(ctx.state.selskap);
     },
   );
@@ -374,6 +401,12 @@ export function createTilpasningLogo(ctx: OrgContext) {
     orgPdfStylePicker.sync({
       companyId: company.id,
       style: company.invoice_pdf_style,
+      writable: ctx.mayWrite(),
+    });
+    orgEmailStylePicker.sync({
+      companyId: company.id,
+      style: company.invoice_email_style ?? company.invoice_pdf_style,
+      logoLayout: company.email_logo_layout ?? company.logo_layout,
       writable: ctx.mayWrite(),
     });
     const kidHost = el<HTMLElement>('#org-kid-editor');

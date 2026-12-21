@@ -1,6 +1,6 @@
 ---
 title: Undo a voucher posted from a bank line
-description: How a person corrects a voucher they posted from a bank line with Før som nytt bilag in Myntos, when the category, VAT or text was wrong - by correcting it under Betaling and moving the bank match - since a posted voucher cannot be deleted. Use when someone says they booked a bank transaction wrong from the Bankavstemming page.
+description: How a person corrects a voucher they posted from a bank line with Før som nytt bilag in Myntos, when the category, VAT or text was wrong - by correcting it under Bokfør and moving the bank match - since a posted voucher cannot be deleted. Use when someone says they booked a bank transaction wrong from the Bankavstemming page.
 pages: /bank/
 skill: myntos-bank
 ---
@@ -27,7 +27,7 @@ avstemmingen» on the bank page does not undo it; that only removes the link.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`) and
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`) and
    find the voucher number in the list.
 2. If the money really moved and only the details were wrong (category, VAT
    code, text), press «Rediger» on that row, correct the form, and press
@@ -55,7 +55,7 @@ avstemmingen» on the bank page does not undo it; that only removes the link.
 ## Good to know
 
 - All three vouchers (the original, its reversal and the corrected one) stay
-  in the books. «Betaling» shows them as one line, the one that applies now.
+  in the books. «Bokfør» shows them as one line, the one that applies now.
 - If the line was posted against the wrong bank line rather than with wrong
   details, remove that match first, then reconcile both lines properly.
 

@@ -8,7 +8,7 @@ import {
   type ApprovePsd2PaymentsResponse,
   type Psd2PaymentInstruction,
 } from '../api_bank_payments';
-import { isoDate } from '../format';
+import { formatExchangeRateValue, isoDate } from '../format';
 import { isSafeExternalUrl } from '../meldinger';
 import {
   createEl,
@@ -81,7 +81,7 @@ export function renderScaStepContent(params: RenderScaStepParams): void {
       detailParts.push(`Melding: ${instr.message}`);
     }
     if (instr.kind === 'cross_border' && instr.exchange_rate) {
-      detailParts.push(`Kurs ${instr.exchange_rate}`);
+      detailParts.push(`Kurs ${formatExchangeRateValue(instr.exchange_rate)}`);
       if (instr.cost_amount) {
         detailParts.push(
           `Belastes ${formatMoneyWithCurrency(instr.cost_amount, instr.cost_currency || 'NOK')}`,

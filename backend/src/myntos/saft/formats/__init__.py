@@ -22,6 +22,7 @@ from myntos.saft.formats.common import (
 from myntos.saft.formats.gbat10 import is_gbat10, parse_gbat10, sniff_gbat10_years
 from myntos.saft.formats.journal_tabular import (
     detect_journal_columns,
+    has_parseable_journal_rows,
     parse_tabular_journal,
     pick_journal_sheet,
 )
@@ -31,6 +32,8 @@ from myntos.saft.formats.regnskap_dump import (
     inspect_regnskap_dump_zip,
     is_regnskap_dump_zip,
     parse_regnskap_dump_zip,
+)
+from myntos.saft.formats.regnskap_dump_restore import (
     restore_dump_artifacts,
     review_dump_archive,
 )
@@ -38,6 +41,7 @@ from myntos.saft.formats.sie4 import is_sie4, parse_sie4, sniff_sie4_metadata
 from myntos.saft.formats.tripletex_csv import (
     is_tripletex_dump_zip,
     is_tripletex_ledger_csv,
+    is_tripletex_subledger_filename,
     parse_tripletex_dump,
     parse_tripletex_zip,
 )
@@ -183,13 +187,21 @@ def can_parse_as_ledger(raw: bytes) -> str | None:
         return "gbat10"
     if is_tripletex_ledger_csv(raw):
         return "tripletex_csv"
-    # Check generic journal CSV (requires date + account + amount/debit+credit and >= 1 row)
+    # Check generic journal CSV (requires date + account + amount/debit+credit and >= 1 valid row)
     from myntos.saft.formats.common import parse_csv_matrix
 
-    rows = parse_csv_matrix(raw[:65536])
+    sample = raw[:65536]
+    if len(raw) > 65536:
+        last_nl = sample.rfind(b"\n")
+        if last_nl > 0:
+            sample = sample[:last_nl]
+    try:
+        rows = parse_csv_matrix(sample)
+    except InvalidSaftFileError:
+        return None
     if len(rows) >= 2:
         col_map = detect_journal_columns(rows)
-        if col_map is not None and len(rows) > col_map.header_row_index + 1:
+        if col_map is not None and has_parseable_journal_rows(rows, col_map):
             return "journal_csv"
     return None
 
@@ -203,6 +215,7 @@ __all__ = [
     "can_parse_as_ledger",
     "detect_journal_columns",
     "extract_ledger_bundle",
+    "has_parseable_journal_rows",
     "identify_program",
     "inspect_regnskap_dump_zip",
     "is_gbat10",
@@ -210,6 +223,7 @@ __all__ = [
     "is_sie4",
     "is_tripletex_dump_zip",
     "is_tripletex_ledger_csv",
+    "is_tripletex_subledger_filename",
     "parse_gbat10",
     "parse_non_saft_ledger",
     "parse_regnskap_dump_zip",

@@ -21,13 +21,16 @@ from myntos.domain.ledger.chart import (
     CASH_JOURNAL_TYPE,
     CREDIT_CARD_ACCOUNT,
     DIVIDEND_PAYABLE_ACCOUNT,
+    EXEMPT_SALES_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     LANDBRUK_ACCOUNTS_BY_NUMBER,
     NO_VAT_CODE,
     OUTPUT_VAT_ACCOUNT,
+    PAYABLES_ACCOUNT,
     PURCHASE_JOURNAL_DESCRIPTION,
     PURCHASE_JOURNAL_ID,
     PURCHASE_JOURNAL_TYPE,
+    RECEIVABLES_ACCOUNT,
     SALARY_PAYABLE_ACCOUNT,
     TAX_CODES_BY_CODE,
     TAX_PAYABLE_ACCOUNT,
@@ -322,6 +325,7 @@ async def _accounts_for(
             db, company=company, number=CREDIT_CARD_ACCOUNT
         )
     for on_demand_account in (
+        EXEMPT_SALES_ACCOUNT,
         TAX_PAYABLE_ACCOUNT,
         ADVANCE_TAX_ACCOUNT,
         AGA_PAYABLE_ACCOUNT,
@@ -406,7 +410,32 @@ async def _trade(
             "" if code == vatstatus.OUTSIDE_VAT_ACT_CODE else ". Bruk kode 0, så føres hele beløpet"
         )
         raise TaxCodeNotAllowedError(f"{reason}{suffix}")
+    if cashflow.is_subledger_settlement(entry_type):
+        cleaned_chosen = (account_number or "").strip() or None
+        if cleaned_chosen is not None and cleaned_chosen != entry_type.account_number:
+            raise InvalidAccountNumberError(
+                f"«{entry_type.label}» føres alltid på konto {entry_type.account_number}"
+            )
+        if code != NO_VAT_CODE:
+            raise TaxCodeNotAllowedError(
+                "oppgjør mot kundefordringer (1500) eller leverandørgjeld (2400) føres alltid "
+                "uten mva (kode 0), fordi mva allerede er ført på fakturaen"
+            )
     basis_account = _basis_account(accounts, entry_type.account_number, account_number)
+    if (
+        cashflow.is_subledger_settlement(entry_type)
+        and party is not None
+        and party.balance_account_id != basis_account.id
+    ):
+        if basis_account.account_number == RECEIVABLES_ACCOUNT:
+            raise InvalidAccountNumberError(
+                f"{party.name} er ikke en kunde på konto {RECEIVABLES_ACCOUNT}. "
+                "Velg en kunde for å gjøre opp en kundefordring"
+            )
+        raise InvalidAccountNumberError(
+            f"{party.name} er ikke en leverandør på konto {PAYABLES_ACCOUNT}. "
+            "Velg en leverandør for å gjøre opp leverandørgjeld"
+        )
     tax = await _resolve_tax_code(db, company, code)
     rate = posting.rate_on(tax, occurred_on)
     seed = TAX_CODES_BY_CODE.get(code)

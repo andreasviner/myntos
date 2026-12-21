@@ -64,14 +64,6 @@ export function createAmlCheck(
   return json<AmlCheck>(`/api/v1/companies/${companyId}/byraa/aml`, 'POST', payload);
 }
 
-export function updateAmlCheck(
-  companyId: number,
-  checkId: number,
-  payload: Partial<CreateAmlCheckPayload>,
-): Promise<AmlCheck> {
-  return json<AmlCheck>(`/api/v1/companies/${companyId}/byraa/aml/${checkId}`, 'PATCH', payload);
-}
-
 export function deleteAmlCheck(companyId: number, checkId: number): Promise<void> {
   return request<void>(`/api/v1/companies/${companyId}/byraa/aml/${checkId}`, {
     method: 'DELETE',
@@ -428,6 +420,7 @@ export interface OAuthMetadata {
   code_challenge_methods_supported: string[];
   token_endpoint_auth_methods_supported: string[];
   scopes_supported: string[];
+  authorization_response_iss_parameter_supported?: boolean;
 }
 
 export interface OAuthClient {
@@ -446,18 +439,21 @@ export interface OAuthAuthorizePayload {
   code_challenge: string;
   code_challenge_method: 'S256';
   state: string | null;
+  resource?: string | null;
 }
 
 export interface OAuthAuthorizeClientInfo {
   client_id: string;
   client_name: string;
   redirect_uri: string;
+  issuer: string;
 }
 
 export interface OAuthAuthorizeResponse {
   code: string;
   redirect_uri: string;
   state: string | null;
+  issuer: string;
   company_id: number;
   scopes: string[];
   approval_scopes: string[];

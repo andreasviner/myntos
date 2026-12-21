@@ -9,6 +9,7 @@ import {
 } from '../api';
 import { el, setStatus, show } from '../dom';
 import { isoDate, kroner, todayIso } from '../format';
+import { t } from '../i18n';
 import {
   BENEFIT_KIND_OPTIONS,
   DEDUCTION_KIND_OPTIONS,
@@ -27,10 +28,12 @@ import {
   otpDecimalToPercent,
   parseOtpPercentInput,
 } from '../lonn';
+import { isIsoDateString, parseIntInRange, parseYearInput } from './form_validation';
 import {
   cell,
   mayWrite,
   normalizeDecimal,
+  refreshSafely,
   signedKroner,
   syncFeriepengerHints,
   type LonnPageContext,
@@ -246,7 +249,13 @@ export function createSettingsAndFeriepengerController(
     show(el('#toggle-deduction-form'), writable);
     show(el('#toggle-paycode-form'), writable);
     show(el('#pii-warning'), !s.pii_configured);
-    show(el('#fetch-skattekort-btn'), writable && s.systembruker_skattekort_klar);
+    const canFetchSkattekort = writable && s.systembruker_skattekort_klar;
+    show(el('#fetch-skattekort-btn'), canFetchSkattekort);
+    show(el('#skattekort-year-wrap'), canFetchSkattekort);
+    show(
+      el('#skattekort-sysuser-hint'),
+      writable && s.skattekort_available && !s.systembruker_skattekort_klar,
+    );
     for (const input of ctx.settingsForm.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
       'input, select',
     )) {
@@ -458,6 +467,17 @@ export function createSettingsAndFeriepengerController(
       }
       otpRateDecimal = parsedOtp.decimal;
     }
+    const paydayDay = parseIntInRange(el<HTMLInputElement>('#set-payday-day').value, 1, 31);
+    if (paydayDay === null) {
+      setStatus(
+        ctx.settingsStatus,
+        t(
+          'Standard utbetalingsdag må være et helt tall mellom 1 og 31.',
+          'Default payday must be a whole number between 1 and 31.',
+        ),
+      );
+      return;
+    }
     const prevDefaultFpRate = ctx.currentSettings?.default_feriepenger_rate ?? null;
     const btn = el<HTMLButtonElement>('#settings-save');
     btn.disabled = true;
@@ -473,7 +493,7 @@ export function createSettingsAndFeriepengerController(
       otp_provider_orgnr: otpEnabled
         ? el<HTMLInputElement>('#set-otp-orgnr').value.trim() || null
         : null,
-      default_payday_day: Number(el<HTMLInputElement>('#set-payday-day').value),
+      default_payday_day: paydayDay,
       show_manual_tax_withholding: el<HTMLInputElement>('#set-manual-tax-col').checked,
     })
       .then((saved) => {
@@ -535,9 +555,33 @@ export function createSettingsAndFeriepengerController(
   ctx.fpAdjForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     if (!ctx.company || !mayWrite(ctx)) return;
-    const year = Number(el<HTMLInputElement>('#fp-adj-year').value);
+    if (!ctx.lastFpAdjPreview?.can_post || ctx.lastFpAdjPreviewKey !== fpAdjFormKey()) {
+      void loadFeriepengerAdjustmentPreview();
+      return;
+    }
+    const year = parseYearInput(el<HTMLInputElement>('#fp-adj-year').value);
+    if (year === null) {
+      setStatus(
+        ctx.fpAdjStatus,
+        t(
+          'Oppgi et gyldig inntektsår mellom 2020 og 2100.',
+          'Enter a valid income year between 2020 and 2100.',
+        ),
+      );
+      return;
+    }
     const rateRaw = el<HTMLSelectElement>('#fp-adj-rate').value;
     const entryDate = el<HTMLInputElement>('#fp-adj-date').value.trim() || null;
+    if (entryDate !== null && !isIsoDateString(entryDate)) {
+      setStatus(
+        ctx.fpAdjStatus,
+        t(
+          'Oppgi en gyldig bokføringsdato (ÅÅÅÅ-MM-DD).',
+          'Enter a valid posting date (YYYY-MM-DD).',
+        ),
+      );
+      return;
+    }
     const note = el<HTMLInputElement>('#fp-adj-note').value.trim() || null;
     const applySettings = rateRaw !== '' && el<HTMLInputElement>('#fp-adj-apply-settings').checked;
     const btn = el<HTMLButtonElement>('#fp-adj-post-btn');
@@ -558,9 +602,9 @@ export function createSettingsAndFeriepengerController(
           'ok',
         );
         if (res.settings_updated) {
-          await ctx.actions.refreshAll();
+          await refreshSafely(ctx);
         }
-        await loadFeriepengerAdjustmentPreview(true);
+        await loadFeriepengerAdjustmentPreview(true).catch(() => undefined);
       })
       .catch((err: unknown) => {
         setStatus(
@@ -598,7 +642,7 @@ export function createSettingsAndFeriepengerController(
           `Feriepengejusteringen er reversert med bilag ${res.reversal_voucher_number}.`,
           'ok',
         );
-        await loadFeriepengerAdjustmentPreview(true);
+        await loadFeriepengerAdjustmentPreview(true).catch(() => undefined);
       })
       .catch((err: unknown) => {
         setStatus(

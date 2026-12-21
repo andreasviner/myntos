@@ -46,10 +46,7 @@ dist/
 *.sqlite3-wal
 *.sqlite3-shm
 
-# --- Local deploy helpers (personal shortcuts, not project infra) ---
-/upload.bat
-# update.sh embeds this machine's sudo password so a restart does not stop to
-# ask for it, so it must never be committed.
+# --- Local deploy helpers (private host settings, never commit) ---
 /update.sh
 
 # --- OS / editors ---

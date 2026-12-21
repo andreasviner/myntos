@@ -1,0 +1,597 @@
+/* Styles for /ki/about/ (scoped under .ki-about-page to keep Astro global bundles isolated). */
+
+/* --- Hero --------------------------------------------------------------- */
+.ki-about-page .ki-hero {
+  padding: 1.5rem 0 0.5rem;
+  margin-bottom: 1.5rem;
+  scroll-margin-top: 5.5rem;
+}
+
+.ki-about-page .ki-hero h1 {
+  margin-top: 0;
+}
+
+.ki-about-page .ki-hero .lead {
+  max-width: 50ch;
+  margin-bottom: 0;
+}
+
+.ki-about-page .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin: 1.35rem 0 0;
+}
+
+.ki-about-page .trust-strip {
+  list-style: none;
+  padding: 0;
+  margin: 1.15rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1.25rem;
+  color: var(--muted);
+  font-size: 0.87rem;
+  font-weight: 560;
+}
+
+.ki-about-page .trust-strip li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.ki-about-page .trust-strip li::before {
+  content: '';
+  width: 0.36rem;
+  height: 0.36rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  opacity: 0.75;
+}
+
+/* --- Klebrig navigasjon ------------------------------------------------- */
+.ki-about-page .jump-bar {
+  position: sticky;
+  top: 3.55rem;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 0 0 2.25rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow);
+}
+
+.ki-about-page .jump-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.ki-about-page .jump-bar a {
+  flex: none;
+  display: inline-block;
+  padding: 0.36rem 0.76rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 560;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease,
+    background-color 120ms ease;
+}
+
+.ki-about-page .jump-bar a:hover,
+.ki-about-page .jump-bar a:focus-visible,
+.ki-about-page .jump-bar a[aria-current='location'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ki-about-page .ki-section,
+.ki-about-page .card[id],
+.ki-about-page .ki-faq-section {
+  scroll-margin-top: 8.25rem;
+}
+
+.ki-about-page .ki-section {
+  margin-bottom: 2.5rem;
+}
+
+.ki-about-page .section-head {
+  max-width: 46rem;
+  margin-bottom: 1.25rem;
+}
+
+.ki-about-page .section-head-tight {
+  margin-bottom: 1rem;
+}
+
+.ki-about-page .section-head h2 {
+  margin-top: 0.2rem;
+  margin-bottom: 0.4rem;
+}
+
+.ki-about-page .section-lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.96rem;
+}
+
+/* --- Felles rolig ikonbrikke (samme uttrykk som forsiden) --------------- */
+.ki-about-page .tile-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex: none;
+}
+
+.ki-about-page .tile-icon svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+/* --- Fire løfter -------------------------------------------------------- */
+.ki-about-page .pillars-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.ki-about-page .pillars-grid > .card {
+  margin-top: 0;
+}
+
+.ki-about-page .pillar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1.25rem;
+}
+
+.ki-about-page .pillar-card h3 {
+  margin: 0.2rem 0 0;
+  font-size: 1rem;
+}
+
+.ki-about-page .pillar-card p {
+  margin: 0;
+  font-size: 0.89rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* --- Dataflyt ----------------------------------------------------------- */
+.ki-about-page .pipeline-card {
+  margin-bottom: 2.5rem;
+}
+
+.ki-about-page .pipeline-steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.ki-about-page .pipeline-step {
+  padding: 1rem 1.05rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.ki-about-page .pipeline-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 740;
+  margin-bottom: 0.1rem;
+}
+
+.ki-about-page .pipeline-step h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.ki-about-page .pipeline-step p {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.48;
+  color: var(--muted);
+}
+
+/* --- Bruksområder ------------------------------------------------------- */
+.ki-about-page .surfaces-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.ki-about-page .surfaces-grid > .card {
+  margin-top: 0;
+}
+
+.ki-about-page .surface-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 1.25rem;
+  text-decoration: none;
+  color: inherit;
+  transition:
+    border-color 140ms ease,
+    transform 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.ki-about-page .surface-card:hover {
+  border-color: var(--accent-line);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-lifted);
+}
+
+.ki-about-page .surface-card h3 {
+  margin: 0.2rem 0 0;
+  font-size: 1rem;
+  color: var(--fg-strong);
+}
+
+.ki-about-page .surface-card p {
+  margin: 0;
+  font-size: 0.89rem;
+  line-height: 1.5;
+  color: var(--muted);
+  flex: 1;
+}
+
+.ki-about-page .surface-link {
+  margin-top: 0.35rem;
+  font-size: 0.86rem;
+  font-weight: 640;
+  color: var(--accent);
+}
+
+/* --- Fire KI-nivåer (rolige kort; kun Ultra har blått merke) ------------ */
+.ki-about-page .levels-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.35rem;
+}
+
+.ki-about-page .levels-grid > .card {
+  margin-top: 0;
+}
+
+.ki-about-page .level-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 1.25rem;
+  overflow: hidden;
+}
+
+.ki-about-page .level-card[data-ultra='true'] {
+  border-color: var(--ultra-line);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ultra) 18%, transparent),
+    var(--shadow);
+  background: linear-gradient(
+    175deg,
+    color-mix(in srgb, var(--ultra-soft) 55%, var(--surface)) 0%,
+    var(--surface) 45%
+  );
+}
+
+.ki-about-page .level-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.ki-about-page .level-head h3 {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 740;
+}
+
+.ki-about-page .level-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.58rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 660;
+  white-space: nowrap;
+}
+
+.ki-about-page .level-meta {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 620;
+  color: var(--accent);
+}
+
+.ki-about-page .level-card[data-ultra='true'] .level-meta {
+  color: var(--ultra-ink);
+}
+
+.ki-about-page .level-desc {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--muted);
+  flex: 1;
+}
+
+.ki-about-page .level-req {
+  margin: 0.35rem 0 0;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+/* --- Brokort til /planer/ ----------------------------------------------- */
+.ki-about-page .plans-bridge {
+  border-color: var(--accent-line);
+  background: linear-gradient(155deg, var(--accent-soft), var(--surface) 60%);
+  scroll-margin-top: 8.25rem;
+}
+
+.ki-about-page .plans-bridge h3 {
+  font-size: 1.18rem;
+  margin: 0 0 0.3rem;
+}
+
+.ki-about-page .bridge-price-note {
+  margin: 0.5rem 0 0;
+  font-size: 0.84rem;
+  font-weight: 620;
+  color: var(--muted);
+}
+
+.ki-about-page .bridge-actions {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+/* --- Sammenligningstabell ----------------------------------------------- */
+.ki-about-page .ki-compare-wrap {
+  margin-top: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg);
+}
+
+.ki-about-page .ki-compare {
+  min-width: 40rem;
+}
+
+.ki-about-page .table-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.58rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 0.76rem;
+  font-weight: 680;
+  white-space: nowrap;
+}
+
+.ki-about-page .table-tag-accent {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* --- Teknisk oversikt (trekkspill) -------------------------------------- */
+.ki-about-page .ki-details-list {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.ki-about-page .ki-details-list details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg);
+  scroll-margin-top: 8.25rem;
+  transition: border-color 140ms ease;
+}
+
+.ki-about-page .ki-details-list details:hover,
+.ki-about-page .ki-details-list details[open] {
+  border-color: var(--border-strong);
+}
+
+.ki-about-page .ki-details-list summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1.1rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ki-about-page .ki-details-list summary::-webkit-details-marker {
+  display: none;
+}
+
+.ki-about-page .ki-details-list summary::after {
+  content: '+';
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.ki-about-page .ki-details-list details[open] summary::after {
+  content: '−';
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ki-about-page .ki-detail-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.ki-about-page .ki-detail-title {
+  font-weight: 660;
+  color: var(--fg-strong);
+  font-size: 0.95rem;
+}
+
+.ki-about-page .ki-detail-hint {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.ki-about-page .ki-detail-body {
+  padding: 0 1.1rem 1.1rem;
+  border-top: 1px solid var(--border);
+}
+
+.ki-about-page .ki-detail-body > p,
+.ki-about-page .ki-detail-body > .ticks {
+  max-width: 65ch;
+}
+
+.ki-about-page .ki-detail-body > p:first-child,
+.ki-about-page .ki-detail-body > .ticks:first-child {
+  margin-top: 0.9rem;
+}
+
+.ki-about-page .ticks {
+  list-style: none;
+  padding: 0;
+  margin: 0.85rem 0 0;
+  display: grid;
+  gap: 0.55rem;
+  font-size: 0.93rem;
+  line-height: 1.52;
+}
+
+.ki-about-page .ticks li {
+  padding-left: 1.45rem;
+  position: relative;
+}
+
+.ki-about-page .ticks li::before {
+  content: '✓';
+  position: absolute;
+  left: 0;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* --- FAQ & bunnkort ----------------------------------------------------- */
+.ki-about-page .ki-faq-section {
+  margin-top: 2.5rem;
+}
+
+.ki-about-page .control-card {
+  margin-top: 2rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  border-color: var(--accent-line);
+  background: linear-gradient(155deg, var(--accent-soft), var(--surface) 60%);
+}
+
+.ki-about-page .control-card h2 {
+  margin-top: 0;
+  margin-bottom: 0.25rem;
+  font-size: 1.15rem;
+}
+
+.ki-about-page .control-card p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.ki-about-page .control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.ki-about-page .signed-out {
+  margin-top: 2rem;
+  text-align: center;
+}
+
+.ki-about-page .signed-out p {
+  margin: 0;
+}
+
+/* --- Responsivt rutenett ------------------------------------------------ */
+@media (max-width: 64rem) {
+  .ki-about-page .pillars-grid,
+  .ki-about-page .pipeline-steps,
+  .ki-about-page .levels-grid,
+  .ki-about-page .surfaces-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 36rem) {
+  .ki-about-page .pillars-grid,
+  .ki-about-page .pipeline-steps,
+  .ki-about-page .levels-grid,
+  .ki-about-page .surfaces-grid {
+    grid-template-columns: 1fr;
+  }
+}

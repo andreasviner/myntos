@@ -1,0 +1,791 @@
+/* --------------------------------------------------------------------------
+   Offentlig forside (myntos.no/)
+   Alt her er avgrenset til:
+   - `html[data-auth='ut'][data-home-transparent-header='true']` (topplinje og
+     åpningsbakgrunn kun for utloggede besøkende på `/`)
+   - `[data-home-section='public']` (forsideseksjonene)
+
+   Ingenting påvirker innloggede arbeidssider eller oversikten (`#dashboard`).
+   ----------------------------------------------------------------------- */
+
+/* --- Sømløs utlogget topplinje på `/` ----------------------------------- */
+html[data-auth='ut'][data-home-transparent-header='true'] body {
+  background:
+    radial-gradient(
+      ellipse 64% 48rem at 74% 24rem,
+      color-mix(in srgb, var(--accent-soft) 72%, transparent) 0%,
+      transparent 66%
+    ),
+    radial-gradient(
+      ellipse 50% 34rem at 16% 8rem,
+      color-mix(in srgb, var(--surface) 90%, transparent) 0%,
+      transparent 65%
+    ),
+    var(--bg);
+}
+
+html[data-auth='ut'][data-home-transparent-header='true'][data-theme='dark'] body {
+  background:
+    radial-gradient(
+      ellipse 60% 42rem at 74% 22rem,
+      rgb(56 183 145 / 7%) 0%,
+      transparent 65%
+    ),
+    var(--bg);
+}
+
+html[data-auth='ut'][data-home-transparent-header='true'] main.page {
+  padding-top: 0;
+}
+
+html[data-auth='ut'][data-home-transparent-header='true'] .site-header {
+  background: transparent;
+  border-bottom-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    backdrop-filter 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-auth='ut'][data-home-transparent-header='true'] .site-header.is-scrolled,
+html[data-auth='ut'][data-home-transparent-header='true'] .site-header:has(.site-nav[data-open='true']) {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom-color: var(--border);
+  box-shadow: 0 12px 28px -22px rgb(6 19 16 / 0.22);
+}
+
+html[data-auth='ut'][data-home-transparent-header='true'][data-theme='dark'] .site-header.is-scrolled,
+html[data-auth='ut'][data-home-transparent-header='true'][data-theme='dark']
+  .site-header:has(.site-nav[data-open='true']) {
+  box-shadow: 0 12px 28px -20px rgb(0 0 0 / 0.55);
+}
+
+html[data-auth='ut'][data-home-transparent-header='true'] .site-header:not(.is-scrolled) .nav-toggle {
+  background: transparent;
+  border-color: transparent;
+}
+
+html[data-auth='ut'][data-home-transparent-header='true'] .nav-auth-ut .btn {
+  border-radius: var(--radius-pill);
+}
+
+html[data-auth='ut'][data-home-transparent-header='true'] .nav-auth-ut .btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg);
+  padding-inline: 0.65rem;
+}
+
+html[data-auth='ut'][data-home-transparent-header='true'] .nav-auth-ut .btn-ghost:hover {
+  background: var(--surface-2);
+  color: var(--fg-strong);
+}
+
+/* --- Felles knappestil og lenker i offentlig forside -------------------- */
+[data-home-section='public'] .btn {
+  border-radius: var(--radius-pill);
+}
+
+[data-home-section='public'] h2 {
+  font-size: clamp(1.5rem, 1.15rem + 1.1vw, 2.05rem);
+  font-weight: 760;
+  line-height: 1.14;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+
+/* --- Hero (første skjermbilde) ------------------------------------------ */
+[data-home-section='public'] .hero-wrap {
+  min-height: min(calc(92svh - 4.5rem), 46rem);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+html[data-auth='inn'][data-home-view='public'] [data-home-section='public'] .hero-wrap {
+  min-height: auto;
+}
+
+[data-home-section='public'] .hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(19rem, 0.85fr);
+  align-items: center;
+  gap: 2.5rem clamp(2.5rem, 5vw, 5rem);
+  padding-block: clamp(1.75rem, 4vh, 3rem) clamp(2.25rem, 5vh, 3.5rem);
+}
+
+[data-home-section='public'] .hero-copy {
+  max-width: 44rem;
+}
+
+[data-home-section='public'] .hero-ai-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.62rem;
+  margin-bottom: 1.4rem;
+  padding: 0.3rem 0.95rem 0.3rem 0.34rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow:
+    0 1px 2px rgb(6 19 16 / 0.05),
+    0 8px 20px -14px rgb(6 19 16 / 0.22);
+  color: var(--fg-strong);
+  font-size: 0.88rem;
+  font-weight: 560;
+  line-height: 1.25;
+  text-decoration: none;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-home-section='public'] .hero-ai-pill:hover {
+  border-color: var(--accent-line);
+  color: var(--fg-strong);
+  box-shadow:
+    0 2px 6px rgb(6 19 16 / 0.06),
+    0 12px 24px -14px rgb(6 19 16 / 0.26);
+  transform: translateY(-1px);
+}
+
+[data-home-section='public'] .hero-ai-icons {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+[data-home-section='public'] .hero-ai-circle {
+  position: relative;
+  width: 1.78rem;
+  height: 1.78rem;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 3px rgb(6 19 16 / 0.09);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-theme='dark'] [data-home-section='public'] .hero-ai-circle {
+  background: var(--surface-2);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+}
+
+[data-home-section='public'] .hero-ai-circle + .hero-ai-circle {
+  margin-left: -0.4rem;
+}
+
+[data-home-section='public'] .hero-ai-circle--claude {
+  color: #d97757;
+  z-index: 3;
+}
+
+[data-home-section='public'] .hero-ai-circle--chatgpt {
+  color: var(--fg-strong);
+  z-index: 2;
+}
+
+[data-home-section='public'] .hero-ai-circle--gemini {
+  color: #2563eb;
+  z-index: 1;
+}
+
+:root[data-theme='dark'] [data-home-section='public'] .hero-ai-circle--gemini {
+  color: #8ab4f8;
+}
+
+[data-home-section='public'] .hero-title {
+  margin: 0;
+  font-size: clamp(2.75rem, 1.8rem + 2.95vw, 4.6rem);
+  font-weight: 800;
+  line-height: 1.03;
+  letter-spacing: -0.034em;
+  color: var(--fg-strong);
+}
+
+[data-home-section='public'] .hero-accent {
+  color: var(--accent);
+}
+
+[data-home-section='public'] .hero-lead {
+  margin: 1.45rem 0 0;
+  max-width: 46ch;
+  font-size: clamp(1.08rem, 0.98rem + 0.34vw, 1.26rem);
+  line-height: 1.56;
+  color: var(--muted);
+}
+
+[data-home-section='public'] .hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem;
+  margin-top: 2.15rem;
+}
+
+[data-home-section='public'] .hero-art-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  isolation: isolate;
+}
+
+[data-home-section='public'] .hero-art-stage::before {
+  content: '';
+  position: absolute;
+  inset: 0 2%;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 50% 52%,
+    color-mix(in srgb, var(--accent-soft) 96%, transparent) 0%,
+    color-mix(in srgb, var(--gold-soft) 34%, transparent) 46%,
+    transparent 72%
+  );
+}
+
+[data-home-section='public'] .hero-art-ring {
+  position: absolute;
+  width: clamp(17rem, 26.5vw, 25.5rem);
+  aspect-ratio: 1;
+  z-index: -1;
+  border-radius: 50%;
+  border: 1px dashed color-mix(in srgb, var(--accent-line) 82%, transparent);
+  transform: translateY(4%);
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+[data-home-section='public'] .hero-art-stage .myntos-mascot {
+  width: clamp(18.5rem, 30vw, 28rem);
+  height: auto;
+  animation: home-hero-mascot-float 4.4s ease-in-out infinite;
+}
+
+@keyframes home-hero-mascot-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+/* --- Seksjonsrytme, funksjoner og Hvorfor Myntos ------------------------ */
+[data-home-section='public'] .home-section {
+  margin-top: clamp(3.75rem, 6.2vw, 5.5rem);
+  scroll-margin-top: 5.5rem;
+}
+
+[data-home-section='public'] .section-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 1.4rem;
+}
+
+[data-home-section='public'] .section-more {
+  font-size: 0.92rem;
+  font-weight: 580;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  text-decoration-thickness: 1.5px;
+}
+
+[data-home-section='public'] .section-more:hover {
+  text-decoration-color: var(--accent);
+}
+
+[data-home-section='public'] .features-six {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.1rem;
+}
+
+[data-home-section='public'] .features-six > .card {
+  margin-top: 0;
+}
+
+[data-home-section='public'] .feature {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color 150ms ease,
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms ease;
+}
+
+[data-home-section='public'] .feature:hover {
+  border-color: var(--accent-line);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-lifted);
+}
+
+[data-home-section='public'] .feature:hover .card-title {
+  color: var(--accent);
+}
+
+[data-home-section='public'] .feature-head {
+  display: flex;
+  align-items: center;
+  gap: 0.62rem;
+}
+
+[data-home-section='public'] .feature-head .card-title {
+  margin: 0;
+}
+
+[data-home-section='public'] .feature-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+[data-home-section='public'] .feature-icon svg {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+[data-home-section='public'] .reasons-band {
+  padding: clamp(1.75rem, 2.8vw, 2.35rem);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 4px);
+  background: var(--bg-tint);
+}
+
+[data-home-section='public'] .reasons-grid {
+  display: grid;
+  gap: 1.4rem 2.15rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 1.4rem;
+}
+
+[data-home-section='public'] .reason-item {
+  display: block;
+  padding-top: 0.95rem;
+  border-top: 2px solid var(--accent-line);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 150ms ease;
+}
+
+[data-home-section='public'] .reason-item .card-title {
+  margin: 0 0 0.35rem;
+}
+
+[data-home-section='public'] .reason-item:hover {
+  border-top-color: var(--accent);
+}
+
+[data-home-section='public'] .reason-item:hover .card-title {
+  color: var(--accent);
+}
+
+/* --- Tospalters seksjoner & tekstlenker --------------------------------- */
+[data-home-section='public'] .ai-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: clamp(2rem, 4vw, 4rem);
+  align-items: center;
+}
+
+[data-home-section='public'] .ai-split-grid--flipped {
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+}
+
+[data-home-section='public'] .ai-copy h2 {
+  font-size: clamp(1.7rem, 1.25rem + 1.45vw, 2.35rem);
+  line-height: 1.1;
+  letter-spacing: -0.028em;
+}
+
+[data-home-section='public'] .ai-lead {
+  margin: 0.9rem 0 0;
+  font-size: 1.02rem;
+  line-height: 1.58;
+  color: var(--muted);
+  max-width: 50ch;
+}
+
+[data-home-section='public'] .ai-points {
+  margin: 1.1rem 0 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  color: var(--fg);
+  font-size: 0.94rem;
+}
+
+[data-home-section='public'] .ai-points li {
+  text-wrap: pretty;
+}
+
+[data-home-section='public'] .ai-link-row {
+  margin: 1.1rem 0 0;
+}
+
+[data-home-section='public'] .text-action-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  font-size: 0.94rem;
+  font-weight: 580;
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.24em;
+  transition:
+    color 140ms ease,
+    text-decoration-color 140ms ease;
+}
+
+[data-home-section='public'] .text-action-link:hover {
+  color: var(--accent-hover);
+  text-decoration-color: var(--accent-hover);
+}
+
+/* --- FAQ (sammenleggbar gruppe + blå direktelenke) ---------------------- */
+[data-home-section='public'] .faq-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.5rem;
+  margin-bottom: 0.85rem;
+}
+
+[data-home-section='public'] .faq-head .faq-mascot {
+  margin-bottom: -0.35rem;
+}
+
+[data-home-section='public'] .faq-accordion details {
+  scroll-margin-top: 5.5rem;
+}
+
+[data-home-section='public'] .faq-accordion .faq-answer p {
+  max-width: 60ch;
+}
+
+[data-home-section='public'] .faq-accordion .faq-answer p + p {
+  margin-top: 0.65rem;
+}
+
+[data-home-section='public'] .faq-accordion .faq-answer ul {
+  margin: 0.55rem 0 0.65rem;
+  padding-left: 1.15rem;
+  max-width: 60ch;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+[data-home-section='public'] .faq-accordion .faq-answer li {
+  text-wrap: pretty;
+}
+
+[data-home-section='public'] .faq-accordion .faq-answer strong {
+  color: var(--fg-strong);
+  font-weight: 640;
+}
+
+[data-home-section='public'] .faq-accordion .faq-link a {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  text-decoration-thickness: 1.5px;
+}
+
+[data-home-section='public'] .faq-accordion .faq-link a:hover {
+  text-decoration-color: var(--accent);
+}
+
+[data-home-section='public'] .faq-jump-link {
+  color: var(--ultra);
+  font-weight: 560;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+}
+
+[data-home-section='public'] .faq-jump-link:hover {
+  color: var(--ultra-ink);
+}
+
+[data-home-section='public'] .faq-accordion details.faq-more-group {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+}
+
+[data-home-section='public'] .faq-accordion details.faq-more-group > summary.faq-more-summary {
+  order: 2;
+  justify-content: center;
+  padding: 0.45rem 0 0;
+  font-family: var(--font);
+}
+
+[data-home-section='public']
+  .faq-accordion
+  details.faq-more-group
+  > summary.faq-more-summary::after {
+  display: none;
+}
+
+[data-home-section='public'] .faq-accordion details.faq-more-group > .faq-more-list {
+  order: 1;
+  display: grid;
+  gap: 0.7rem;
+  margin-bottom: 0.55rem;
+}
+
+[data-home-section='public'] .faq-more-btn {
+  font-size: 0.89rem;
+  padding: 0.54rem 1.1rem;
+}
+
+[data-home-section='public'] .faq-more-chevron {
+  width: 0.65rem;
+  height: 0.45rem;
+  opacity: 0.7;
+  transition: transform 160ms ease;
+}
+
+[data-home-section='public'] .faq-more-opened {
+  display: none;
+}
+
+[data-home-section='public'] .faq-more-group[open] .faq-more-closed {
+  display: none;
+}
+
+[data-home-section='public'] .faq-more-group[open] .faq-more-opened {
+  display: inline;
+}
+
+[data-home-section='public'] .faq-more-group[open] .faq-more-chevron {
+  transform: rotate(180deg);
+}
+
+/* --- Avsluttende CTA ---------------------------------------------------- */
+[data-home-section='public'] .cta {
+  background: linear-gradient(140deg, var(--accent-soft), var(--surface) 60%);
+  border-color: var(--accent-line);
+}
+
+[data-home-section='public'] .cta-title {
+  margin: 0 0 0.25rem;
+  font-size: 1.4rem;
+}
+
+/* --- Responsiv tilpasning ----------------------------------------------- */
+@media (max-width: 60rem) {
+  [data-home-section='public'] .features-six {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  [data-home-section='public'] .reasons-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  [data-home-section='public'] .ai-split-grid,
+  [data-home-section='public'] .ai-split-grid--flipped {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+  }
+
+  [data-home-section='public'] .ai-split-grid .ai-copy {
+    order: -1;
+  }
+}
+
+@media (max-width: 52rem) {
+  [data-home-section='public'] .hero-wrap {
+    min-height: auto;
+  }
+
+  [data-home-section='public'] .hero {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+    gap: 1.1rem;
+    padding-block: 0.5rem 2.25rem;
+  }
+
+  [data-home-section='public'] .hero-art-stage {
+    order: -1;
+    padding: 0.15rem 1rem 0;
+  }
+
+  [data-home-section='public'] .hero-art-stage .myntos-mascot {
+    width: clamp(11.5rem, 48vw, 15.5rem);
+  }
+
+  [data-home-section='public'] .hero-art-ring {
+    width: clamp(10.5rem, 42vw, 14rem);
+  }
+
+  [data-home-section='public'] .hero-lead {
+    margin-inline: auto;
+    font-size: 1rem;
+    line-height: 1.54;
+  }
+
+  [data-home-section='public'] .hero-actions {
+    justify-content: center;
+    margin-top: 1.65rem;
+  }
+
+  [data-home-section='public'] .hero-ai-pill {
+    margin-bottom: 1.05rem;
+    font-size: 0.82rem;
+    padding: 0.26rem 0.78rem 0.26rem 0.28rem;
+  }
+}
+
+@media (max-width: 38rem) {
+  [data-home-section='public'] .hero-ai-pill {
+    max-width: 100%;
+    font-size: 0.74rem;
+    gap: 0.38rem;
+    padding: 0.22rem 0.64rem 0.22rem 0.22rem;
+  }
+
+  [data-home-section='public'] .hero-ai-circle {
+    width: 1.42rem;
+    height: 1.42rem;
+  }
+
+  [data-home-section='public'] .hero-ai-circle svg {
+    width: 11px;
+    height: 11px;
+  }
+
+  [data-home-section='public'] .hero-ai-circle + .hero-ai-circle {
+    margin-left: -0.32rem;
+  }
+
+  [data-home-section='public'] .hero-title {
+    font-size: clamp(2.1rem, 9.2vw, 2.7rem);
+  }
+
+  [data-home-section='public'] .hero-actions {
+    flex-direction: column;
+    width: 100%;
+    max-width: 21rem;
+    margin-inline: auto;
+    gap: 0.65rem;
+  }
+
+  [data-home-section='public'] .hero-actions .btn {
+    width: 100%;
+    min-height: 2.95rem;
+  }
+
+  [data-home-section='public'] .home-section {
+    margin-top: 2.85rem;
+  }
+
+  [data-home-section='public'] .section-head-row {
+    margin-bottom: 1rem;
+    gap: 0.45rem 1rem;
+  }
+
+  [data-home-section='public'] .features-six {
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+  }
+
+  [data-home-section='public'] .reasons-band {
+    padding: 1.35rem 1.15rem;
+  }
+
+  [data-home-section='public'] .reasons-grid {
+    grid-template-columns: 1fr;
+    gap: 1.1rem;
+    margin-top: 1rem;
+  }
+
+  [data-home-section='public'] .ai-link-row {
+    margin-top: 0.85rem;
+  }
+
+  [data-home-section='public'] .faq-head {
+    margin-bottom: 0.75rem;
+  }
+
+  [data-home-section='public'] .faq-head .faq-mascot {
+    width: 4.4rem;
+    height: auto;
+  }
+
+  [data-home-section='public'] .faq-accordion summary {
+    padding: 0.95rem 1.05rem;
+    font-size: 0.95rem;
+  }
+
+  [data-home-section='public'] .faq-accordion .faq-answer {
+    padding: 0 1.05rem 1rem;
+    font-size: 0.9rem;
+  }
+
+  [data-home-section='public'] .cta-banner {
+    margin-top: 2.85rem;
+    padding: 1.45rem 1.2rem;
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+    gap: 1.1rem;
+  }
+
+  [data-home-section='public'] .cta-banner-lead {
+    flex: 0 0 auto;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  [data-home-section='public'] .cta-banner .btn {
+    width: 100%;
+    min-height: 2.95rem;
+  }
+}
+
+@media (max-width: 24rem) {
+  [data-home-section='public'] .hero-ai-pill {
+    font-size: 0.69rem;
+    gap: 0.32rem;
+    padding: 0.2rem 0.52rem 0.2rem 0.2rem;
+  }
+
+  [data-home-section='public'] .hero-ai-circle {
+    width: 1.3rem;
+    height: 1.3rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-home-section='public'] .hero-art-stage .myntos-mascot {
+    animation: none;
+  }
+}

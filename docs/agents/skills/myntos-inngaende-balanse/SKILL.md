@@ -112,10 +112,15 @@ never floats, in requests and in answers.
    (kundefordringer) and 2400 (leverandørgjeld) may be split into one line per
    unpaid invoice, each with the customer's or supplier's `party_id` (from
    [myntos-parter](https://myntos.no/llms/skills/myntos-parter.md)). Then the
-   customer ledger starts right and later payments can be matched to those
-   invoices. It is all or nothing per account: every line on 1500 carries a
-   party, or none does. The saldobalanse reader never fills `party_id`; split
-   the line yourself if the person gives you the open items.
+   customer ledger starts right and later payments can be settled directly from
+   a bank line (`POST .../bank/linjer/{line_id}/bilag`) or under Kontantstrøm
+   (`POST .../cashflow`) using `kundefordring_oppgjor` (1500 + customer
+   `party_id`, `tax_code: "0"`) or `leverandorgjeld_oppgjor` (2400 + supplier
+   `party_id`, `tax_code: "0"`), which automatically zeroes the open items in
+   `kundereskontro` / `leverandørreskontro`. It is all or nothing per account:
+   every line on 1500 carries a party, or none does. The saldobalanse reader
+   never fills `party_id`; split the line yourself if the person gives you the
+   open items.
 
 3. `POST /api/v1/companies/{company_id}/inngaende-balanse/kontroll` with
    `{"lines": [...]}`: the review. Nothing is stored. **Show it to the person**:

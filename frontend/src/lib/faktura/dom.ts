@@ -40,6 +40,7 @@ export interface FakturaDom {
   buyerChangeBtn: HTMLButtonElement;
   buyerManualOpenBtn: HTMLButtonElement;
   buyerDoneBtn: HTMLButtonElement;
+  manualBuyerFields: HTMLFieldSetElement;
   buyerSaveWrap: HTMLDivElement;
   buyerManualNote: HTMLSpanElement;
   buyerRefOptional: HTMLSpanElement;
@@ -64,11 +65,22 @@ export interface FakturaDom {
   invoiceVedleggInput: HTMLInputElement;
   detailCard: HTMLDivElement;
   detailStatus: HTMLParagraphElement;
-  reviewDetailsPanel: HTMLElement;
-  reviewDetailsToggle: HTMLButtonElement;
-  reviewDetailsToggleLabel: HTMLSpanElement;
-  reviewDetailsBadge: HTMLSpanElement;
-  reviewDetailsClose: HTMLButtonElement;
+  reviewKiRow: HTMLDivElement;
+  reviewCompactAvatar: HTMLSpanElement;
+  reviewCompactBuyer: HTMLHeadingElement;
+  reviewCompactSub: HTMLParagraphElement;
+  reviewCompactTotal: HTMLDivElement;
+  reviewCompactLines: HTMLUListElement;
+  reviewCompactRows: HTMLDListElement;
+  reviewCompactCallout: HTMLDivElement;
+  reviewCompactCalloutText: HTMLSpanElement;
+  reviewMoreDetails: HTMLDetailsElement;
+  reviewPreviewOpen: HTMLButtonElement;
+  reviewPdfDialog: HTMLDialogElement;
+  reviewDialogPdf: HTMLAnchorElement;
+  reviewDialogEdit: HTMLButtonElement;
+  reviewDialogClose: HTMLButtonElement;
+  reviewPreviewFallback: HTMLParagraphElement;
   listTableWrap: HTMLDivElement;
   listSortStatus: HTMLParagraphElement;
   listSearchInput: HTMLInputElement;
@@ -236,6 +248,7 @@ export function queryFakturaDom(): FakturaDom {
     buyerChangeBtn: el<HTMLButtonElement>('#buyer-change-btn'),
     buyerManualOpenBtn: el<HTMLButtonElement>('#buyer-manual-open'),
     buyerDoneBtn: el<HTMLButtonElement>('#buyer-done-btn'),
+    manualBuyerFields: el<HTMLFieldSetElement>('#manual-buyer-fields'),
     buyerSaveWrap: el<HTMLDivElement>('#buyer-save-wrap'),
     buyerManualNote: el<HTMLSpanElement>('#buyer-manual-note'),
     buyerRefOptional: el<HTMLSpanElement>('#buyer-ref-optional'),
@@ -260,11 +273,22 @@ export function queryFakturaDom(): FakturaDom {
     invoiceVedleggInput: el<HTMLInputElement>('#invoice-vedlegg-input'),
     detailCard: el<HTMLDivElement>('#detail-card'),
     detailStatus: el<HTMLParagraphElement>('#detail-status'),
-    reviewDetailsPanel: el<HTMLElement>('#review-details-panel'),
-    reviewDetailsToggle: el<HTMLButtonElement>('#review-details-toggle'),
-    reviewDetailsToggleLabel: el<HTMLSpanElement>('#review-details-toggle-label'),
-    reviewDetailsBadge: el<HTMLSpanElement>('#review-details-badge'),
-    reviewDetailsClose: el<HTMLButtonElement>('#review-details-close'),
+    reviewKiRow: el<HTMLDivElement>('#review-ki-row'),
+    reviewCompactAvatar: el<HTMLSpanElement>('#review-compact-avatar'),
+    reviewCompactBuyer: el<HTMLHeadingElement>('#review-compact-buyer'),
+    reviewCompactSub: el<HTMLParagraphElement>('#review-compact-sub'),
+    reviewCompactTotal: el<HTMLDivElement>('#review-compact-total'),
+    reviewCompactLines: el<HTMLUListElement>('#review-compact-lines'),
+    reviewCompactRows: el<HTMLDListElement>('#review-compact-rows'),
+    reviewCompactCallout: el<HTMLDivElement>('#review-compact-callout'),
+    reviewCompactCalloutText: el<HTMLSpanElement>('#review-compact-callout-text'),
+    reviewMoreDetails: el<HTMLDetailsElement>('#review-more-details'),
+    reviewPreviewOpen: el<HTMLButtonElement>('#review-preview-open'),
+    reviewPdfDialog: el<HTMLDialogElement>('#review-pdf-dialog'),
+    reviewDialogPdf: el<HTMLAnchorElement>('#review-dialog-pdf'),
+    reviewDialogEdit: el<HTMLButtonElement>('#review-dialog-edit'),
+    reviewDialogClose: el<HTMLButtonElement>('#review-dialog-close'),
+    reviewPreviewFallback: el<HTMLParagraphElement>('#review-preview-fallback'),
     listTableWrap: el<HTMLDivElement>('#list-table-wrap'),
     listSortStatus: el<HTMLParagraphElement>('#list-sort-status'),
     listSearchInput: el<HTMLInputElement>('#list-search'),

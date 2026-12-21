@@ -28,9 +28,12 @@ from myntos.domain.ledger.errors import (
     CompanyOrgnrRequiredError,
     DuplicateCompanyError,
     InvalidOrgnrError,
+    InvalidRecurringSetupError,
     InvalidVatPeriodError,
     NotAuthorizedForPartyError,
     PrivateAddressRequiredError,
+    TestCompanyForbiddenError,
+    TestCompanyLimitError,
 )
 from myntos.domain.ledger.models import (
     PRIVATE_ORG_FORM,
@@ -43,6 +46,16 @@ from myntos.domain.ledger.models import (
     TaxRate,
 )
 from myntos.domain.ledger.orgnr import require_company_orgnr, validate_orgnr
+from myntos.domain.ledger.test_company import (
+    MAX_TEST_COMPANIES_PER_USER,
+    TEST_ADDRESS_LINE,
+    TEST_BANK_ACCOUNT,
+    TEST_CITY,
+    TEST_POSTAL_CODE,
+    generate_test_company_name,
+    next_synthetic_orgnr,
+    require_non_test_company,
+)
 from myntos.domain.mottak.allocation import ensure_inbox_address
 from myntos.integrations.brreg import RegisteredUnit
 
@@ -58,7 +71,7 @@ async def create_company(
     organization: Organization,
     created_by_user_id: int,
     orgnr: str | None = None,
-    name: str,
+    name: str | None = None,
     first_financial_year: int,
     address_line: str | None = None,
     postal_code: str | None = None,
@@ -68,8 +81,10 @@ async def create_company(
     organisation_form: str | None = None,
     bank_account: str | None = None,
     is_private: bool = False,
+    is_test: bool = False,
+    allow_over_test_cap: bool = False,
 ) -> Company:
-    """Create a company or private-person profile under ``organization``.
+    """Create a company, private-person profile, or practice test company (*testforetak*).
 
     Seeding the kontoplan, the VAT codes and the first financial year here
     rather than on first use is what lets a new user record a payment or issue
@@ -77,6 +92,13 @@ async def create_company(
     a dead end: the register needs an account to post to, and asking someone to
     build a chart of accounts before their first receipt is how bookkeeping
     software loses them.
+
+    **Test companies (``is_test=True``):** creates blank practice books with an
+    auto-generated fictional Norwegian example name (when omitted), a unique
+    MOD-11-valid synthetic ``999xxxxxx`` organisation number, a synthetic bank
+    account so invoicing works right away, and no ``@myntos.no`` inbound email
+    address. Every external transmission, filing, live bank integration, and
+    billing path is blocked by :func:`require_non_test_company`.
 
     **Private individuals without an organisasjonsnummer:** pass ``orgnr=None``
     (or ``is_private=True`` / ``organisation_form="PRIVAT"``) together with a
@@ -93,52 +115,155 @@ async def create_company(
     """
     cleaned_orgnr = orgnr.strip() if isinstance(orgnr, str) else None
     form_upper = (organisation_form or "").strip().upper()
-    wants_private = is_private or form_upper == PRIVATE_ORG_FORM or orgnr is None
+    cleaned_name = (name or "").strip()
 
     normalised: str | None
     resolved_form: str | None
-    if wants_private:
-        if cleaned_orgnr:
-            raise InvalidOrgnrError(
-                "privatperson uten organisasjonsnummer skal ikke ha organisasjonsnummer. "
-                "La feltet være tomt, eller opprett et vanlig foretak"
+    resolved_address = address_line.strip() if address_line else None
+    resolved_postal_code = postal_code.strip() if postal_code else None
+    resolved_city = city.strip() if city else None
+    resolved_bank_account = bank_account
+
+    if is_test:
+        if not allow_over_test_cap:
+            from myntos.auth.oauth_models import SandboxCompany
+
+            sandbox_ids = select(SandboxCompany.company_id).scalar_subquery()
+            active_test_count = len(
+                (
+                    await db.scalars(
+                        select(Company.id)
+                        .join(CompanyMembership, CompanyMembership.company_id == Company.id)
+                        .where(
+                            CompanyMembership.user_id == created_by_user_id,
+                            Company.is_test.is_(True),
+                            Company.closed_at.is_(None),
+                            Company.id.not_in(sandbox_ids),
+                        )
+                    )
+                ).all()
             )
-        if not (address_line and address_line.strip()):
-            raise PrivateAddressRequiredError(
-                "privatperson uten organisasjonsnummer må oppgi gateadresse"
+            if active_test_count >= MAX_TEST_COMPANIES_PER_USER:
+                raise TestCompanyLimitError(
+                    f"du kan ha maks {MAX_TEST_COMPANIES_PER_USER} aktive testforetak samtidig. "
+                    "Slett et eksisterende testforetak før du oppretter et nytt."
+                )
+
+        wants_private = is_private or form_upper == PRIVATE_ORG_FORM
+        if wants_private:
+            if cleaned_orgnr:
+                raise InvalidOrgnrError(
+                    "privatperson uten organisasjonsnummer skal ikke ha organisasjonsnummer. "
+                    "La feltet være tomt, eller opprett et vanlig testforetak"
+                )
+            if vat_registered:
+                raise CompanyOrgnrRequiredError(
+                    "privatperson uten organisasjonsnummer kan ikke være registrert i "
+                    "Merverdiavgiftsregisteret (mva)"
+                )
+            if in_foretaksregisteret:
+                raise CompanyOrgnrRequiredError(
+                    "privatperson uten organisasjonsnummer kan ikke være registrert "
+                    "i Foretaksregisteret"
+                )
+            normalised = None
+            resolved_form = PRIVATE_ORG_FORM
+        else:
+            resolved_form = (
+                form_upper if form_upper in {"AS", "ENK"} else (organisation_form or "AS")
             )
-        if vat_registered:
-            raise CompanyOrgnrRequiredError(
-                "privatperson uten organisasjonsnummer kan ikke være registrert i "
-                "Merverdiavgiftsregisteret (mva)"
+            if cleaned_orgnr:
+                validated = validate_orgnr(cleaned_orgnr)
+                if not validated.startswith("999"):
+                    raise TestCompanyForbiddenError(
+                        "testforetak kan ikke bruke et ekte organisasjonsnummer; "
+                        "la feltet stå tomt så tildeles et syntetisk testnummer automatisk"
+                    )
+                normalised = validated
+            else:
+                taken_orgnrs = {
+                    val
+                    for val in (
+                        await db.scalars(
+                            select(Company.orgnr).where(
+                                Company.organization_id == organization.id,
+                                Company.orgnr.is_not(None),
+                            )
+                        )
+                    ).all()
+                    if val is not None
+                }
+                normalised = next_synthetic_orgnr(taken_orgnrs)
+
+        if not cleaned_name:
+            existing_names = list(
+                (
+                    await db.scalars(
+                        select(Company.name).where(
+                            Company.organization_id == organization.id,
+                            Company.closed_at.is_(None),
+                        )
+                    )
+                ).all()
             )
-        if in_foretaksregisteret:
-            raise CompanyOrgnrRequiredError(
-                "privatperson uten organisasjonsnummer kan ikke være registrert "
-                "i Foretaksregisteret"
+            cleaned_name = generate_test_company_name(
+                existing_names, organisation_form=resolved_form
             )
-        normalised = None
-        resolved_form = PRIVATE_ORG_FORM
+        if not resolved_address:
+            resolved_address = TEST_ADDRESS_LINE
+        if not resolved_postal_code:
+            resolved_postal_code = TEST_POSTAL_CODE
+        if not resolved_city:
+            resolved_city = TEST_CITY
+        if not resolved_bank_account:
+            resolved_bank_account = TEST_BANK_ACCOUNT
+        if resolved_form == "AS" and not in_foretaksregisteret:
+            in_foretaksregisteret = True
     else:
-        normalised = validate_orgnr(cleaned_orgnr or "")
-        resolved_form = organisation_form
+        wants_private = is_private or form_upper == PRIVATE_ORG_FORM or orgnr is None
+        if wants_private:
+            if cleaned_orgnr:
+                raise InvalidOrgnrError(
+                    "privatperson uten organisasjonsnummer skal ikke ha organisasjonsnummer. "
+                    "La feltet være tomt, eller opprett et vanlig foretak"
+                )
+            if not resolved_address:
+                raise PrivateAddressRequiredError(
+                    "privatperson uten organisasjonsnummer må oppgi gateadresse"
+                )
+            if vat_registered:
+                raise CompanyOrgnrRequiredError(
+                    "privatperson uten organisasjonsnummer kan ikke være registrert i "
+                    "Merverdiavgiftsregisteret (mva)"
+                )
+            if in_foretaksregisteret:
+                raise CompanyOrgnrRequiredError(
+                    "privatperson uten organisasjonsnummer kan ikke være registrert "
+                    "i Foretaksregisteret"
+                )
+            normalised = None
+            resolved_form = PRIVATE_ORG_FORM
+        else:
+            normalised = validate_orgnr(cleaned_orgnr or "")
+            resolved_form = organisation_form
 
     # Checked here rather than after the insert, so a transposed pair is a 422
     # about the account number and not a company that half exists. The signup
     # form asks for one account; the rest are added afterwards through
     # :func:`add_bank_account`, and this one is the primary because it is the
     # only one.
-    account_number = validate_bank_account(bank_account) if bank_account else None
+    account_number = validate_bank_account(resolved_bank_account) if resolved_bank_account else None
     company = Company(
         organization_id=organization.id,
         orgnr=normalised,
-        name=name.strip(),
-        address_line=address_line.strip() if address_line else None,
-        postal_code=postal_code.strip() if postal_code else None,
-        city=city.strip() if city else None,
+        name=cleaned_name,
+        address_line=resolved_address,
+        postal_code=resolved_postal_code,
+        city=resolved_city,
         vat_registered=vat_registered,
         in_foretaksregisteret=in_foretaksregisteret,
         organisation_form=resolved_form,
+        is_test=is_test,
         # Through the relationship and before the flush, unlike the kontoplan
         # below, which is added row by row. Setting a collection on an object
         # that is still transient is what marks it *loaded*: the caller reads
@@ -177,7 +302,8 @@ async def create_company(
             role=OrganizationRole.OWNER,
         )
     )
-    await ensure_inbox_address(db, company=company)
+    if not is_test:
+        await ensure_inbox_address(db, company=company)
     await db.flush()
     return company
 
@@ -235,6 +361,12 @@ async def update_company_profile(
     address_line: str | None = None,
     postal_code: str | None = None,
     city: str | None = None,
+    email: str | None = None,
+    clear_email: bool = False,
+    invoice_bcc_email: str | None = None,
+    clear_invoice_bcc_email: bool = False,
+    recurring_default_channel: str | None = None,
+    complete_recurring_setup: bool | None = None,
     vat_registered: bool | None = None,
     in_foretaksregisteret: bool | None = None,
     organisation_form: str | None = None,
@@ -279,6 +411,7 @@ async def update_company_profile(
         # a form that submits every field it shows does, and that must go on
         # working against a confirmed company.
         if number != company.orgnr:
+            require_non_test_company(company, feature="Endring av organisasjonsnummer")
             if company.is_verified:
                 raise CompanyOrgnrLockedError(
                     "organisasjonsnummeret kan ikke endres etter at eierskapet er bekreftet "
@@ -299,6 +432,32 @@ async def update_company_profile(
         company.postal_code = postal_code.strip() or None
     if city is not None:
         company.city = city.strip() or None
+    if clear_email:
+        company.email = None
+    elif email is not None:
+        company.email = email.strip() or None
+    if clear_invoice_bcc_email:
+        company.invoice_bcc_email = None
+    elif invoice_bcc_email is not None:
+        company.invoice_bcc_email = invoice_bcc_email.strip() or None
+    if recurring_default_channel is not None:
+        allowed_channels = {"auto", "ehf", "epost", "ehf_og_epost", "ingen"}
+        cleaned_channel = recurring_default_channel.strip()
+        if cleaned_channel not in allowed_channels:
+            raise InvalidRecurringSetupError("ugyldig standard leveringsmåte for faste fakturaer")
+        company.recurring_default_channel = cleaned_channel
+    if complete_recurring_setup is True:
+        if not (company.email or "").strip():
+            raise InvalidRecurringSetupError(
+                "legg inn selskapets svaradresse (e-post) før du aktiverer faste fakturaer"
+            )
+        if len(company.bank_accounts) == 0:
+            raise InvalidRecurringSetupError(
+                "legg til minst en bankkonto for selskapet før du aktiverer faste fakturaer"
+            )
+        company.recurring_setup_completed_at = utc_now()
+    elif complete_recurring_setup is False:
+        company.recurring_setup_completed_at = None
     next_from = (
         None
         if clear_vat_registered_from
@@ -432,6 +591,10 @@ async def refresh_company_from_register(
         # as "delete the address" would lose data on a lookup.
         if fresh is None or fresh == getattr(company, field):
             continue
+        # Preserve any reply-to email the company explicitly saved in Myntos;
+        # only populate from Enhetsregisteret when company.email is still empty.
+        if field == "email" and company.email:
+            continue
         setattr(company, field, fresh)
         changed.append(field)
 
@@ -490,6 +653,7 @@ async def store_register_snapshot(
     stored are kept then, because an old board is a better answer than no board,
     and the ``fetched_at`` beside it says how old.
     """
+    require_non_test_company(company, feature="Oppslag mot Enhetsregisteret")
     orgnr = require_company_orgnr(company, feature="Oppslag mot Enhetsregisteret")
     snapshot = await db.scalar(
         select(CompanyRegisterSnapshot).where(CompanyRegisterSnapshot.company_id == company.id)
@@ -627,6 +791,7 @@ async def confirm_company_ownership(
     other. Altinn is asked either way: the yes covers the other books, never
     the rights.
     """
+    require_non_test_company(company, feature="Eierskapsbekreftelse i Altinn")
     orgnr = require_company_orgnr(company, feature="Eierskapsbekreftelse i Altinn")
     party_id = authorized_parties.get(orgnr)
     if party_id is None:
@@ -673,6 +838,7 @@ async def confirm_company_via_system_user(
     an orgnr edit between creating the request and polling approval can never
     verify a different company.
     """
+    require_non_test_company(company, feature="Altinn 3 systembruker")
     orgnr = require_company_orgnr(company, feature="Altinn 3 systembruker")
     if confirmed_orgnr.strip() != orgnr:
         raise SystemUserOrgnrMismatchError(

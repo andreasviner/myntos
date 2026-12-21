@@ -640,6 +640,7 @@ def test_invite_warning_preference_persists_independently_of_psd2_gate(
         "preferred_language": "nb",
         "hide_agent_invite_warning": True,
         "hide_psd2_payment_fee_confirm": False,
+        "mottak_direct_account": False,
     }
 
     # Updating preferred_language later preserves hide_agent_invite_warning=True.
@@ -654,6 +655,7 @@ def test_invite_warning_preference_persists_independently_of_psd2_gate(
         "preferred_language": "en",
         "hide_agent_invite_warning": True,
         "hide_psd2_payment_fee_confirm": False,
+        "mottak_direct_account": False,
     }
 
     me1 = client.get("/api/v1/auth/me")

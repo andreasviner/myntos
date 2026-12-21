@@ -35,7 +35,7 @@ Any signed-in company member, including someone invited with the zero-books **«
 
 ## Steps
 
-1. Open «Min lønn» (`https://myntos.no/min-lonn/`).
+1. Open «Min lønn» (`https://ansatt.myntos.no/lonn/`, or `https://myntos.no/min-lonn/` which redirects to the employee portal).
 2. Under «Min profil og skattekort», check your masked fødselsnummer,
    «Ansattnummer», «Kontonummer for lønn», «Skattekort», and «Registrerte
    arbeidsforhold».

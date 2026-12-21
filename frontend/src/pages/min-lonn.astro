@@ -2,7 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { ANSATT_BASE_URL } from '../lib/api';
 
-const ansattTarget = `${ANSATT_BASE_URL}/lonn/`;
+const ansattTarget = ANSATT_BASE_URL ? `${ANSATT_BASE_URL}/lonn/` : '';
 ---
 
 <BaseLayout
@@ -17,14 +17,23 @@ const ansattTarget = `${ANSATT_BASE_URL}/lonn/`;
       Lønnsslipper, skattekort, sammenstillingsoppgave, vakter, ferie og utlegg er nå samlet på
       <strong>ansatt.myntos.no</strong>, helt adskilt fra selskapets regnskap.
     </p>
-    <a class="btn btn-primary" id="go-ansatt" href={ansattTarget}>
+    <a class="btn btn-primary" id="go-ansatt" href={ansattTarget || '/konto/'}>
       Åpne ansatt.myntos.no →
     </a>
   </section>
 
   <script is:inline define:vars={{ ansattTarget }}>
     (function myntosInlineRedirect() {
-      var target = ansattTarget + window.location.search + window.location.hash;
+      if (!ansattTarget) return;
+      var search = window.location.search || '';
+      try {
+        if (window.localStorage.getItem('myntos.lang') === 'en' && !/[?&]lang=/.test(search)) {
+          search = search ? search + '&lang=en' : '?lang=en';
+        }
+      } catch (_err) {
+        /* ignore storage access errors */
+      }
+      var target = ansattTarget + search + window.location.hash;
       var link = document.getElementById('go-ansatt');
       if (link) link.setAttribute('href', target);
       window.location.replace(target);

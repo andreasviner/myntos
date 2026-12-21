@@ -48,6 +48,7 @@ from myntos.domain.ledger.models import (
     DimensionType,
     DimensionValue,
     Journal,
+    TaxCode,
     Transaction,
     TransactionLine,
 )
@@ -72,12 +73,6 @@ DEDUCTION_DEFAULT_ACCOUNTS: dict[str, str] = {
     "annet": "7790",
 }
 ALLOWED_DEDUCTION_TAX_CODES: frozenset[str] = frozenset({"0", "1", "11", "13"})
-DEDUCTION_TAX_RATES: dict[str, Decimal] = {
-    "0": Decimal("0.000000"),
-    "1": Decimal("0.250000"),
-    "11": Decimal("0.150000"),
-    "13": Decimal("0.120000"),
-}
 
 
 @dataclass(frozen=True)
@@ -126,11 +121,18 @@ def _validate_account(
     return account
 
 
-def _validate_deductions(
+async def _validate_deductions(
+    db: AsyncSession,
+    *,
+    company: Company,
+    settlement_date: date,
     deductions: list[FishingDeductionInput],
     accounts: dict[str, Account],
-) -> list[tuple[FishingDeductionInput, Account, Decimal, Decimal, Decimal]]:
-    resolved: list[tuple[FishingDeductionInput, Account, Decimal, Decimal, Decimal]] = []
+) -> list[tuple[FishingDeductionInput, Account, TaxCode | None, Decimal, Decimal, Decimal]]:
+    resolved: list[
+        tuple[FishingDeductionInput, Account, TaxCode | None, Decimal, Decimal, Decimal]
+    ] = []
+    tax_cache: dict[str, tuple[TaxCode, Decimal]] = {}
     for item in deductions:
         kind = item.kind.strip().lower()
         if kind not in DEDUCTION_KINDS:
@@ -142,14 +144,24 @@ def _validate_deductions(
             gross = check_money(item.amount, field_name=f"trekk ({item.label})", allow_zero=False)
         except ValueError as error:
             raise InvalidFishingSettlementError(str(error)) from error
-        tax_code = item.tax_code.strip() or "0"
-        if tax_code not in ALLOWED_DEDUCTION_TAX_CODES:
+        tax_code_str = item.tax_code.strip() or "0"
+        if tax_code_str not in ALLOWED_DEDUCTION_TAX_CODES:
             raise InvalidFishingSettlementError(
-                f"ugyldig mva-kode {tax_code!r} på trekk; bruk 0, 1, 11 eller 13"
+                f"ugyldig mva-kode {tax_code_str!r} på trekk; bruk 0, 1, 11 eller 13"
             )
         acct_no = (item.account_number or "").strip() or DEDUCTION_DEFAULT_ACCOUNTS[kind]
         acct = _validate_account(accounts, acct_no, f"konto for {kind}")
-        rate = DEDUCTION_TAX_RATES[tax_code]
+        if tax_code_str == "0":
+            tax_obj: TaxCode | None = None
+            rate = Decimal("0.000000")
+        else:
+            cached = tax_cache.get(tax_code_str)
+            if cached is None:
+                resolved_tax = await ledger_service._resolve_tax_code(db, company, tax_code_str)
+                resolved_rate = posting.rate_on(resolved_tax, settlement_date)
+                cached = (resolved_tax, resolved_rate)
+                tax_cache[tax_code_str] = cached
+            tax_obj, rate = cached
         if rate > ZERO:
             net, vat = posting.split_gross(gross, rate)
         else:
@@ -161,9 +173,10 @@ def _validate_deductions(
                     label=item.label.strip() or kind,
                     amount=gross,
                     account_number=acct.account_number,
-                    tax_code=tax_code,
+                    tax_code=tax_code_str,
                 ),
                 acct,
+                tax_obj,
                 net,
                 vat,
                 rate,
@@ -218,12 +231,19 @@ async def preview_fishing_settlement(
     if output_vat_acct is None or input_vat_acct is None:
         raise InvalidFishingSettlementError("kontoplanen mangler mva-kontoer 2700/2710")
 
-    rate = FISHING_VAT_RATE if checked_vat_code == FISHING_VAT_CODE else Decimal("0.000000")
+    sales_tax = await ledger_service._resolve_tax_code(db, company, checked_vat_code)
+    rate = posting.rate_on(sales_tax, settlement_date)
     vat_amount = posting.compute_tax(checked_catch, rate)
     gross_inc_vat = (checked_catch + vat_amount).quantize(Decimal("0.01"))
 
-    resolved_deductions = _validate_deductions(deductions or [], accounts)
-    total_deductions = sum((item.amount for item, _, _, _, _ in resolved_deductions), start=ZERO)
+    resolved_deductions = await _validate_deductions(
+        db,
+        company=company,
+        settlement_date=settlement_date,
+        deductions=deductions or [],
+        accounts=accounts,
+    )
+    total_deductions = sum((item.amount for item, _, _, _, _, _ in resolved_deductions), start=ZERO)
     net_payout = (gross_inc_vat - total_deductions).quantize(Decimal("0.01"))
     if net_payout < ZERO:
         raise InvalidFishingSettlementError(
@@ -253,7 +273,7 @@ async def preview_fishing_settlement(
                 credit=vat_amount,
             )
         )
-    for item, acct, d_net, d_vat, _d_rate in resolved_deductions:
+    for item, acct, _d_tax, d_net, d_vat, _d_rate in resolved_deductions:
         preview_lines.append(
             PreviewVoucherLine(
                 account_number=acct.account_number,
@@ -405,8 +425,14 @@ async def book_fishing_settlement(
         )
         rec_no += 1
 
-    resolved_deductions = _validate_deductions(deductions or [], accounts)
-    for item, acct, d_net, d_vat, _d_rate in resolved_deductions:
+    resolved_deductions = await _validate_deductions(
+        db,
+        company=company,
+        settlement_date=settlement_date,
+        deductions=deductions or [],
+        accounts=accounts,
+    )
+    for item, acct, d_tax, d_net, d_vat, d_rate in resolved_deductions:
         ded_line = TransactionLine(
             record_id=str(rec_no),
             account=acct,
@@ -414,14 +440,12 @@ async def book_fishing_settlement(
             debit=d_net,
             credit=ZERO,
         )
-        if item.tax_code != "0":
+        if item.tax_code != "0" and d_tax is not None:
             if not vatstatus.registered_on(company, settlement_date):
                 raise NotVatRegisteredError(
                     f"selskapet var ikke mva-registrert {settlement_date.isoformat()} for "
                     f"mva-kode {item.tax_code} på trekk"
                 )
-            d_tax = await ledger_service._resolve_tax_code(db, company, item.tax_code)
-            d_rate = posting.rate_on(d_tax, settlement_date)
             posting.set_tax_information(
                 ded_line, tax_code=d_tax, rate=d_rate, basis=d_net, amount=d_vat
             )

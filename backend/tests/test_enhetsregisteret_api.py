@@ -236,6 +236,7 @@ def test_the_whole_register_entry_comes_through(
     # The postal address is reported only when it differs from the business one.
     assert body["postal_address_line"] == "Postboks 8500"
     assert body["municipality"] == "STAVANGER"
+    assert body["country"] == "NO"
 
 
 def test_an_employee_count_nobody_registered_is_not_zero(
@@ -984,3 +985,63 @@ def test_search_endpoint_surfaces_unreachable_register_as_502(
 
     assert response.status_code == 502
     assert response.json()["code"] == "register_unavailable"
+
+
+def test_lookup_returns_iso_country_code_from_landkode_and_creates_party(
+    client: TestClient, brreg_answers: Callable[[Handler], list[str]]
+) -> None:
+    """Enhetsregisteret sends both ``land`` ("Norge") and ``landkode`` ("NO").
+
+    Returning ``land`` instead of ``landkode`` broke inline supplier creation
+    from Mottatt (``POST /parties`` rejected ``country="Norge"`` with 422
+    ``invalid_country_code``).
+    """
+    payload = FULL_UNIT | {
+        "forretningsadresse": {
+            **FULL_UNIT["forretningsadresse"],
+            "land": "Norge",
+            "landkode": "NO",
+        }
+    }
+    brreg_answers(lambda _request: httpx.Response(200, json=payload))
+
+    session = register(client)
+    company = _company(client, session)
+
+    unit = client.get(f"/api/v1/enhetsregisteret/{ORGNR}").json()
+    assert unit["country"] == "NO"
+
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/parties",
+        json={
+            "party_type": "leverandor",
+            "name": unit["name"],
+            "orgnr": unit["orgnr"],
+            "address_line": unit["address_line"],
+            "postal_code": unit["postal_code"],
+            "city": unit["city"],
+            "country": unit["country"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["country"] == "NO"
+
+
+def test_lookup_prefers_foreign_landkode_over_norwegian_land_label(
+    client: TestClient, brreg_answers: Callable[[Handler], list[str]]
+) -> None:
+    payload = FULL_UNIT | {
+        "forretningsadresse": {
+            "adresse": ["Kungsgatan 5"],
+            "postnummer": "11143",
+            "poststed": "STOCKHOLM",
+            "land": "Sverige",
+            "landkode": "SE",
+        }
+    }
+    brreg_answers(lambda _request: httpx.Response(200, json=payload))
+
+    unit = signed_in(client).get(f"/api/v1/enhetsregisteret/{ORGNR}").json()
+    assert unit["country"] == "SE"

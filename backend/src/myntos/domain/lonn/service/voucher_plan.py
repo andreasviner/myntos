@@ -211,6 +211,18 @@ def _validate_variable_lines(
 
         clean_hours: Decimal | None = None
         clean_rate: Decimal | None = None
+        max_hours = Decimal("9999999.99")
+        max_money = Decimal("999999999999.99")
+        if item.hours is not None and (not item.hours.is_finite() or abs(item.hours) > max_hours):
+            raise InvalidPayrollDataError(
+                "antall timer på variabel lønnslinje er utenfor gyldig område"
+            )
+        if item.rate is not None and (not item.rate.is_finite() or abs(item.rate) > max_money):
+            raise InvalidPayrollDataError("sats på variabel lønnslinje er utenfor gyldig område")
+        if item.amount is not None and (
+            not item.amount.is_finite() or abs(item.amount) > max_money
+        ):
+            raise InvalidPayrollDataError("beløp på variabel lønnslinje er utenfor gyldig område")
         if kind in (PayrollVariableKind.TIMELONN.value, PayrollVariableKind.OVERTID.value):
             if item.hours is None or item.hours <= ZERO or item.rate is None or item.rate <= ZERO:
                 raise InvalidPayrollDataError(
@@ -219,7 +231,12 @@ def _validate_variable_lines(
                 )
             clean_hours = item.hours.quantize(Decimal("0.01"))
             clean_rate = quantize_money(item.rate)
-            computed_amount = quantize_money(clean_hours * clean_rate)
+            raw_prod = clean_hours * clean_rate
+            if not raw_prod.is_finite() or abs(raw_prod) > max_money:
+                raise InvalidPayrollDataError(
+                    "beløp på variabel lønnslinje er utenfor gyldig område"
+                )
+            computed_amount = quantize_money(raw_prod)
             if item.amount is not None and quantize_money(item.amount) != computed_amount:
                 raise InvalidPayrollDataError(
                     f"beløp ({quantize_money(item.amount):.2f} kr) stemmer ikke med timer * "
@@ -232,7 +249,12 @@ def _validate_variable_lines(
                 )
             clean_hours = item.hours.quantize(Decimal("0.01"))
             clean_rate = quantize_money(item.rate)
-            computed_amount = quantize_money(clean_hours * clean_rate)
+            raw_prod = clean_hours * clean_rate
+            if not raw_prod.is_finite() or abs(raw_prod) > max_money:
+                raise InvalidPayrollDataError(
+                    "beløp på variabel lønnslinje er utenfor gyldig område"
+                )
+            computed_amount = quantize_money(raw_prod)
             if item.amount is not None and quantize_money(item.amount) != computed_amount:
                 raise InvalidPayrollDataError(
                     f"beløp ({quantize_money(item.amount):.2f} kr) stemmer ikke med timer * "
@@ -405,6 +427,8 @@ async def _build_travel_voucher_lines(
             continue
 
         for item in claim.items:
+            if item.gross_amount == ZERO:
+                continue
             item_tax_code = (item.tax_code or _NO_VAT_CODE).strip() or _NO_VAT_CODE
             if item.item_kind == ItemKind.UTLEGG.value and item_tax_code != _NO_VAT_CODE:
                 if not vat_registered:

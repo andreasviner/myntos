@@ -43,9 +43,9 @@ from myntos.saft.formats.common import (
     ZERO,
     decode_text_bytes,
     normalize_account_id,
-    normalize_vat_code,
     parse_amount,
     parse_date,
+    resolve_tabular_vat_code,
     vat_rate_for_code,
 )
 from myntos.saft.reader import (
@@ -246,7 +246,9 @@ def parse_gbat10(
                 )
                 party_id = cust_no or supp_no or None
 
-                mva_code = normalize_vat_code(_cell(row, 7))
+                mva_code = resolve_tabular_vat_code(
+                    _cell(row, 7), account_number=account, amount=amt
+                )
                 taxes: tuple[SourceTax, ...] = ()
                 if mva_code and mva_code != "0" and account[:3] not in _VAT_ACCOUNT_PREFIXES:
                     pct = vat_rate_for_code(mva_code)

@@ -1,0 +1,576 @@
+/* --------------------------------------------------------------------------
+   Interaktive produktsmakinger på offentlig forside:
+   - Faktura og EHF (#faktura-ehf)
+   - Lovpålagte innleveringer (#innleveringer)
+   - Lokal KI-samtale (#lokal-ki)
+   - Offentlig kildekode-stripe (#offentlig-kildekode)
+   Alt avgrenset til `[data-home-section='public']` med full støtte for mørkt tema.
+   ----------------------------------------------------------------------- */
+
+[data-home-section='public'] .local-ki-stage {
+  padding: clamp(0.6rem, 1.4vw, 1.1rem);
+  background: radial-gradient(
+    ellipse 82% 76% at 50% 50%,
+    color-mix(in srgb, var(--accent-soft) 90%, transparent) 0%,
+    transparent 74%
+  );
+}
+
+:root[data-theme='dark'] [data-home-section='public'] .local-ki-stage {
+  background: radial-gradient(
+    ellipse 82% 76% at 50% 50%,
+    rgb(56 183 145 / 7%) 0%,
+    transparent 74%
+  );
+}
+
+/* --- Faktura & EHF + Innleveringskort ----------------------------------- */
+[data-home-section='public'] .inv-window {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  padding: clamp(1.1rem, 1.7vw, 1.45rem);
+  box-shadow:
+    0 2px 6px rgb(6 19 16 / 0.04),
+    0 18px 40px -22px rgb(6 19 16 / 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+}
+
+:root[data-theme='dark'] [data-home-section='public'] .inv-window,
+:root[data-theme='dark'] [data-home-section='public'] .ki-convo-window {
+  box-shadow: var(--shadow-lifted);
+}
+
+[data-home-section='public'] .inv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid var(--border);
+}
+
+[data-home-section='public'] .inv-head-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+[data-home-section='public'] .inv-head-logo {
+  width: 1.55rem;
+  height: 1.55rem;
+  flex-shrink: 0;
+  display: block;
+}
+
+[data-home-section='public'] .inv-head-id strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-weight: 720;
+  color: var(--fg-strong);
+  line-height: 1.15;
+}
+
+[data-home-section='public'] .inv-head-id small {
+  display: block;
+  font-size: 0.77rem;
+  color: var(--muted);
+}
+
+[data-home-section='public'] .inv-ehf-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.68rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-size: 0.76rem;
+  font-weight: 660;
+  white-space: nowrap;
+}
+
+[data-home-section='public'] .inv-meta {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem 1.5rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid var(--border);
+}
+
+[data-home-section='public'] .inv-meta-right {
+  text-align: right;
+}
+
+[data-home-section='public'] .inv-meta-label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 640;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+[data-home-section='public'] .inv-meta-value {
+  display: block;
+  margin-top: 0.14rem;
+  font-size: 0.92rem;
+  font-weight: 660;
+  color: var(--fg-strong);
+}
+
+[data-home-section='public'] .inv-meta-sub {
+  display: block;
+  margin-top: 0.08rem;
+  font-size: 0.79rem;
+  color: var(--muted);
+}
+
+[data-home-section='public'] .inv-lines {
+  display: flex;
+  flex-direction: column;
+}
+
+[data-home-section='public'] .inv-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.45rem 0;
+  font-size: 0.89rem;
+  color: var(--fg);
+}
+
+[data-home-section='public'] .inv-line-title {
+  display: block;
+  font-weight: 560;
+  color: var(--fg-strong);
+}
+
+[data-home-section='public'] .inv-line-sub {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+[data-home-section='public'] .inv-line--muted {
+  color: var(--muted);
+  font-size: 0.84rem;
+  padding-top: 0.2rem;
+}
+
+[data-home-section='public'] .inv-line--total {
+  margin-top: 0.35rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-strong);
+  font-size: 0.95rem;
+  color: var(--fg-strong);
+}
+
+[data-home-section='public'] .inv-num {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+[data-home-section='public'] .inv-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding: 0.75rem 0.95rem;
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+[data-home-section='public'] .inv-check-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  font-size: 0.8rem;
+  font-weight: 540;
+  color: var(--fg);
+}
+
+[data-home-section='public'] .inv-check-note svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+/* --- Lovpålagte innleveringer (#innleveringer) -------------------------- */
+[data-home-section='public'] .filing-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+[data-home-section='public'] .filing-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.56rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+[data-home-section='public'] .filing-row:last-child {
+  border-bottom: 0;
+}
+
+[data-home-section='public'] .filing-name {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+[data-home-section='public'] .filing-name svg {
+  color: var(--accent);
+  flex-shrink: 0;
+  margin-top: 0.15rem;
+}
+
+[data-home-section='public'] .filing-name strong {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 620;
+  color: var(--fg-strong);
+  line-height: 1.25;
+}
+
+[data-home-section='public'] .filing-name small {
+  display: block;
+  font-size: 0.77rem;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+[data-home-section='public'] .filing-price,
+[data-home-section='public'] .filing-total {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+  font-weight: 680;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+/* --- Lokal KI-samtale (#lokal-ki) --------------------------------------- */
+[data-home-section='public'] .ki-convo-window {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  padding: clamp(1.1rem, 1.7vw, 1.45rem);
+  box-shadow:
+    0 2px 6px rgb(6 19 16 / 0.04),
+    0 18px 40px -22px rgb(6 19 16 / 0.16);
+}
+
+[data-home-section='public'] .ki-convo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.9rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+[data-home-section='public'] .ki-convo-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+[data-home-section='public'] .ki-convo-mascot {
+  display: inline-flex;
+  width: 3.35rem;
+  flex-shrink: 0;
+}
+
+[data-home-section='public'] .ki-convo-mascot .myntos-mascot {
+  width: 3.35rem;
+  height: auto;
+}
+
+[data-home-section='public'] .ki-convo-brand strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-weight: 720;
+  color: var(--fg-strong);
+  line-height: 1.15;
+}
+
+[data-home-section='public'] .ki-convo-brand small {
+  display: block;
+  font-size: 0.77rem;
+  color: var(--accent);
+  font-weight: 560;
+}
+
+[data-home-section='public'] .ki-convo-tag {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+[data-home-section='public'] .ki-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.72rem;
+}
+
+[data-home-section='public'] .ki-msg {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.48;
+  max-width: 88%;
+}
+
+[data-home-section='public'] .ki-msg--user {
+  align-self: flex-end;
+  background: var(--fg-strong);
+  color: var(--surface);
+  padding: 0.58rem 0.92rem;
+  border-radius: 16px 16px 4px 16px;
+}
+
+:root[data-theme='dark'] [data-home-section='public'] .ki-msg--user {
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+}
+
+[data-home-section='public'] .ki-msg--ai {
+  align-self: flex-start;
+  background: var(--surface-2);
+  color: var(--fg);
+  padding: 0.65rem 0.95rem;
+  border-radius: 16px 16px 16px 4px;
+}
+
+[data-home-section='public'] .ki-msg--ai strong {
+  color: var(--fg-strong);
+  font-weight: 660;
+}
+
+[data-home-section='public'] .ki-msg--action {
+  max-width: 100%;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  background: var(--accent-soft);
+  padding: 0.75rem 0.95rem;
+  border-radius: 14px;
+}
+
+[data-home-section='public'] .ki-proposal-line {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+[data-home-section='public'] .ki-proposal-line strong {
+  font-size: 0.9rem;
+  color: var(--fg-strong);
+}
+
+[data-home-section='public'] .ki-proposal-line span {
+  font-family: var(--font-numeric);
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-home-section='public'] .ki-confirm-btn {
+  padding: 0.48rem 0.95rem;
+  font-size: 0.83rem;
+}
+
+[data-home-section='public'] .ki-confirmed-pill {
+  padding: 0.44rem 0.88rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent-line);
+  background: var(--surface);
+  color: var(--accent);
+  font-family: var(--font);
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+/* --- Offentlig kildekode-stripe (#offentlig-kildekode) ------------------ */
+[data-home-section='public'] .open-code-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem 2.5rem;
+  padding: clamp(1.75rem, 2.8vw, 2.35rem);
+  border-radius: calc(var(--radius) + 4px);
+  background: var(--bg-tint);
+  border: 1px solid var(--border);
+}
+
+[data-home-section='public'] .open-code-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.15rem;
+  max-width: 44rem;
+}
+
+[data-home-section='public'] .open-code-mark {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--fg-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: var(--shadow);
+}
+
+[data-home-section='public'] .open-code-copy h2 {
+  font-size: clamp(1.35rem, 1.1rem + 0.9vw, 1.75rem);
+  line-height: 1.18;
+}
+
+[data-home-section='public'] .open-code-text {
+  margin: 0.45rem 0 0;
+  font-size: 0.97rem;
+  line-height: 1.56;
+  color: var(--muted);
+  max-width: 58ch;
+}
+
+[data-home-section='public'] .open-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+  max-width: 100%;
+}
+
+/* --- Mobil (<= 38rem) --------------------------------------------------- */
+@media (max-width: 38rem) {
+  [data-home-section='public'] .local-ki-stage {
+    padding: 0;
+    background: none;
+  }
+
+  [data-home-section='public'] .inv-window,
+  [data-home-section='public'] .ki-convo-window {
+    padding: 1rem;
+    border-radius: 16px;
+  }
+
+  [data-home-section='public'] .inv-window {
+    gap: 0.8rem;
+  }
+
+  [data-home-section='public'] .inv-head {
+    gap: 0.5rem;
+  }
+
+  [data-home-section='public'] .inv-head-id strong {
+    font-size: 0.9rem;
+  }
+
+  [data-home-section='public'] .inv-ehf-pill {
+    font-size: 0.71rem;
+    padding: 0.18rem 0.54rem;
+  }
+
+  [data-home-section='public'] .inv-meta {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 0.75rem;
+  }
+
+  [data-home-section='public'] .inv-meta-right {
+    text-align: right;
+  }
+
+  [data-home-section='public'] .inv-meta-value {
+    font-size: 0.86rem;
+  }
+
+  [data-home-section='public'] .inv-meta-sub {
+    font-size: 0.74rem;
+  }
+
+  [data-home-section='public'] .inv-action-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  [data-home-section='public'] .inv-action-bar--summary {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.65rem 0.8rem;
+  }
+
+  [data-home-section='public'] .inv-action-bar--summary .inv-check-note {
+    font-size: 0.74rem;
+  }
+
+  [data-home-section='public'] .inv-action-bar--summary .filing-total {
+    font-size: 0.8rem;
+  }
+
+  [data-home-section='public'] .ki-msg {
+    max-width: 94%;
+    font-size: 0.87rem;
+  }
+
+  [data-home-section='public'] .ki-msg--action {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  [data-home-section='public'] .ki-confirm-btn,
+  [data-home-section='public'] .ki-confirmed-pill {
+    width: 100%;
+    min-height: 2.65rem;
+    justify-content: center;
+    text-align: center;
+  }
+
+  [data-home-section='public'] .open-code-band {
+    padding: 1.35rem 1.15rem;
+    gap: 1.15rem;
+  }
+
+  [data-home-section='public'] .open-code-lead {
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  [data-home-section='public'] .open-code-actions {
+    width: 100%;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.55rem;
+  }
+
+  [data-home-section='public'] .open-code-actions .btn {
+    min-height: 2.65rem;
+  }
+}

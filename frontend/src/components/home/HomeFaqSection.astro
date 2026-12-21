@@ -1,0 +1,234 @@
+---
+import Mascot from '../Mascot.astro';
+
+/**
+ * Vanlige spørsmål (#faq) og avsluttende registreringskort (#start)
+ * på den offentlige forsiden.
+ *
+ * Alle 12 spørsmål ligger som ekte HTML (<details>) så søkemotorer og
+ * KI-indekserere leser alle svarene uten JavaScript, mens de 7 siste ligger
+ * sammenfoldet i en innebygd <details class="faq-more-group"> så siden holder
+ * seg luftig og rolig.
+ *
+ * Ingen FAQPage JSON-LD på forsiden: hvert spørsmål ville blitt et eget `name`
+ * i forsidegrafen, og alle `name`-felter på `/` skal være «Myntos» (OAuth).
+ */
+---
+
+<section class="home-section" id="faq">
+  <div class="faq-head">
+    <h2>Vanlige spørsmål</h2>
+    <Mascot pose="kaffe" width={88} class="faq-mascot" />
+  </div>
+  <div class="faq-accordion">
+    <details>
+      <summary>Er Myntos virkelig gratis?</summary>
+      <div class="faq-answer">
+        <p>
+          Ja, og det skal det alltid være. Grunnfilosofien vår er enkel: ting som er lovpålagt for å
+          drive bedrift i Norge, bør aldri koste penger.
+        </p>
+        <p>
+          Selv om vi kunne tatt en liten avgift, vil vi ha en tjeneste du kan bruke for selskaper i
+          alle størrelser uten noen gang å legge inn betalingsinformasjon eller kortopplysninger. Du
+          får fullt regnskap uten prøveperiode og uten bilagsgrense.
+        </p>
+        <p>
+          Bare ting som har direkte kostnader for oss videreføres til brukeren.{' '}
+          <a class="faq-jump-link" href="#faq-hva-koster" data-open-faq="faq-hva-koster"
+            >Les mer her</a>.
+        </p>
+      </div>
+    </details>
+
+    <details>
+      <summary>Hvordan tjener Myntos penger?</summary>
+      <div class="faq-answer">
+        <p>
+          Det gjør vi egentlig ikke. Målet vårt er å gå i null, ikke å maksimere profitt. Det er
+          også derfor kildekoden er offentlig: skulle vi noen gang bli grådige, kan hvem som helst
+          ta koden og drifte Myntos selv.
+        </p>
+        <p>
+          Vi har løpende utgifter til drift og strøm, og dekker kostnadene når brukere på
+          oppgraderte KI-planer ikke bruker opp hele ukekvoten sin. Vi selger og deler aldri
+          brukerdata.
+        </p>
+      </div>
+    </details>
+
+    <details id="faq-ki-personvern">
+      <summary>Hvordan kan dere garantere at dataene mine er trygge med KI?</summary>
+      <div class="faq-answer">
+        <p>
+          Innebygd KI på «Lite» og bakgrunnslesing i Analyse kjører på egne servere i Norge, og
+          større modeller kjører kun i EU. Ingenting forlater EØS, ingenting logges eller lagres på
+          disk hos KI-leverandørene (på «Ultra» kun flyktig i arbeidsminne), og tallene dine brukes
+          aldri til modelltrening.
+        </p>
+        <p>
+          Du kan selv ettergå nøyaktig hva som sendes i den offentlige kildekoden, eller slå av all
+          KI for hele selskapet i innstillingene.
+        </p>
+      </div>
+    </details>
+
+    <details>
+      <summary>Kan jeg flytte fra Fiken, Tripletex eller et annet program?</summary>
+      <div class="faq-answer">
+        <p>
+          Ja. Last ned SAF-T-filen for hvert regnskapsår fra det gamle programmet og last filene opp
+          i Myntos. Kontoer, kunder, leverandører, inngående balanse og bilag kommer med, også for
+          tidligere år. Vedleggene bak bilagene følger ikke med i SAF-T-standarden, så ta vare på
+          dem før du sier opp.
+        </p>
+      </div>
+    </details>
+
+    <details>
+      <summary>Kan jeg levere skattemelding og årsregnskap gratis i Myntos?</summary>
+      <div class="faq-answer">
+        <p>
+          Ja, for både AS og ENK. Myntos bygger skattemeldingen og næringsspesifikasjonen fra et
+          avsluttet regnskapsår, Skatteetaten kontrollerer dem, og du sender dem gjennom Altinn etter
+          å ha logget inn med ID-porten. For AS sendes også RF-1086 og årsregnskapet (RR-0002)
+          direkte fra Myntos, helt uten gebyr.
+        </p>
+      </div>
+    </details>
+
+    <details class="faq-more-group" id="faq-more-group">
+      <summary class="faq-more-summary">
+        <span class="btn btn-ghost faq-more-btn">
+          <span class="faq-more-closed">Vis 7 spørsmål til</span>
+          <span class="faq-more-opened">Vis færre spørsmål</span>
+          <svg class="faq-more-chevron" viewBox="0 0 12 8" aria-hidden="true">
+            <path
+              d="M1 1.5 6 6.5l5-5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            ></path>
+          </svg>
+        </span>
+      </summary>
+
+      <div class="faq-more-list">
+        <details id="faq-hva-koster">
+          <summary>Hva koster penger i Myntos?</summary>
+          <div class="faq-answer">
+            <p>
+              Bare ting som har direkte kostnader for oss. Alt under er kun for å gjøre hverdagen
+              enda enklere, og du kan alltid gjøre nøyaktig det samme gratis, for eksempel ved å
+              laste opp transaksjoner fra banken selv:
+            </p>
+            <ul>
+              <li>
+                <strong>Automatisk bankintegrasjon:</strong> Koster oss 36 kr i måneden per selskap
+                som bruker det, og er inkludert i alle betalte KI-planer fra 49 kr/mnd eks. mva.
+              </li>
+              <li>
+                <strong>Sende betalinger direkte fra Myntos:</strong> 2,50 kr per betaling og 5 kr
+                per lønnsutbetaling.
+              </li>
+            </ul>
+            <p class="faq-link">
+              <a href="/funksjoner/#bank">Slik laster du opp banktransaksjoner gratis</a>
+            </p>
+          </div>
+        </details>
+
+        <details>
+          <summary>Passer Myntos for både ENK og AS?</summary>
+          <div class="faq-answer">
+            <p>
+              Ja, Myntos passer for både små og store bedrifter, fra enkeltpersonforetak
+              (enkeltmannsforetak) til aksjeselskaper, foreninger og konsern. Du fører bilag, sender
+              og mottar EHF, kjører lønn med skattekort og a-melding, fører timelister og leverer
+              mva-melding og skattemelding gratis. For AS fører du også aksjeeierbok og leverer
+              aksjonærregisteroppgave (RF-1086) og årsregnskap til Regnskapsregisteret.
+            </p>
+            <p class="faq-link"><a href="/funksjoner/">Se alle funksjonene</a></p>
+          </div>
+        </details>
+
+        <details>
+          <summary>Kan en regnskapsfører bruke Myntos for kundene sine?</summary>
+          <div class="faq-answer">
+            <p>
+              Ja. Du kan ha så mange selskaper du vil på samme konto, og bytte mellom dem fra hvilken
+              som helst side. Hver kunde er et eget regnskap: inviterer du en kunde eller kollega
+              inn, får de bare tilgang til det bestemte selskapet med valgt rolle, og ser ingenting
+              av de andre.
+            </p>
+          </div>
+        </details>
+
+        <details>
+          <summary>Hvor lagres regnskapet?</summary>
+          <div class="faq-answer">
+            <p>
+              Alt lagres i EØS: databasen ligger i Frankfurt og bilagsarkivet i et dokumentlager
+              under EU-jurisdiksjon. Vi selger aldri dataene dine, og du kan når som helst hente ut
+              hele regnskapet som SAF-T.
+            </p>
+          </div>
+        </details>
+
+        <details>
+          <summary>Bruker Myntos KI på regnskapet mitt?</summary>
+          <div class="faq-answer">
+            <p>
+              Bare når selskapet selv har KI slått på, for eksempel når du laster opp et bilag eller
+              spør i KI-chat. All innebygd KI kjører i Norge og EU uten lagring hos leverandørene og
+              uten modelltrening. Myntos regner ut beløpene selv, ingenting bokføres før du
+              bekrefter det, og KI kan slås helt av for selskapet.
+            </p>
+          </div>
+        </details>
+
+        <details>
+          <summary>Kan jeg drifte Myntos selv?</summary>
+          <div class="faq-answer">
+            <p>
+              Ja. Kildekoden er offentlig under Elastic License 2.0, så du kan lese hele programmet
+              og kjøre Myntos på din egen server, men ikke tilby det som en driftet tjeneste til
+              andre. Da har du selv ansvaret for drift, sikkerhetskopier og oppbevaring etter
+              bokføringsloven.
+            </p>
+            <p class="faq-link"><a href="/funksjoner/#apen-kildekode">Om offentlig kildekode</a></p>
+          </div>
+        </details>
+
+        <details>
+          <summary>Hva er forskjellen på Myntos og Kronel?</summary>
+          <div class="faq-answer">
+            <p>
+              Begge er 100 % gratis norske regnskapsprogrammer fra de samme utviklerne. Myntos har
+              innebygd KI og åpent API for egne integrasjoner og agenter. Kronel er søsterprogrammet
+              for deg som vil føre manuelt, helt uten KI. Du kan flytte regnskapet fritt mellom dem
+              med en regnskapsdump (ZIP) inkludert alle PDF-er og bilder.
+            </p>
+            <p class="faq-link"><a href="#kronel">Sammenlign Myntos og Kronel</a></p>
+          </div>
+        </details>
+      </div>
+    </details>
+  </div>
+</section>
+
+<div class="cta card cta-banner" id="start" data-home-signup-cta>
+  <div class="cta-banner-lead">
+    <Mascot pose="levert" width={94} />
+    <div class="cta-banner-copy">
+      <h2 class="cta-title">Klar til å prøve?</h2>
+      <p class="card-hint">
+        Det tar et minutt å komme i gang, og du kan ta med deg hele regnskapet ut igjen når som
+        helst.
+      </p>
+    </div>
+  </div>
+  <a class="btn btn-primary btn-large" href="/registrer/">Opprett konto</a>
+</div>

@@ -1,0 +1,106 @@
+---
+/**
+ * Kompakt «Bekreft og bokfør»-kort for mottatte e-fakturaer (EHF) og
+ * e-post-/opplastede bilag på /innkommende/.
+ *
+ * Gir fullt overblikk over leverandør, beløp, konto, MVA, bilag og
+ * bokføringsmåte uten å åpne hele skjemaet først, samtidig som sikkerhets- og
+ * duplikatvarsler alltid vises tydelig og «Rediger» åpner hele skjemaet på
+ * ett trykk.
+ */
+interface Props {
+  prefix: 'ehf' | 'mail';
+}
+
+const { prefix } = Astro.props;
+---
+
+<section
+  class="compact-stage compact-stage--flush mottak-compact-wrap"
+  id={`${prefix}-compact-card`}
+  aria-label="Bekreft bokføring"
+  hidden
+>
+  <article class="compact-card">
+    <p class="status compact-card__status" id={`${prefix}-compact-status`} role="status" hidden></p>
+
+    <div class="compact-card__badge-row" id={`${prefix}-compact-badge-row`} hidden>
+      <span class="compact-badge" id={`${prefix}-compact-badge`}>
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+          <path
+            d="M8 1.75L9.45 5.8L13.5 7.25L9.45 8.7L8 12.75L6.55 8.7L2.5 7.25L6.55 5.8L8 1.75Z"
+            stroke="currentColor"
+            stroke-width="1.45"
+            stroke-linejoin="round"
+          ></path>
+        </svg>
+        <span id={`${prefix}-compact-badge-text`}></span>
+      </span>
+    </div>
+
+    <header class="compact-card__head">
+      <div class="compact-card__identity">
+        <span class="compact-avatar" id={`${prefix}-compact-avatar`} aria-hidden="true">B</span>
+        <div class="compact-card__titles">
+          <h2 class="compact-card__title" id={`${prefix}-compact-title`}>–</h2>
+          <p class="compact-card__sub" id={`${prefix}-compact-sub`}></p>
+        </div>
+      </div>
+      <div class="compact-card__amount" id={`${prefix}-compact-amount`}>–</div>
+    </header>
+
+    <div class="compact-card__body">
+      <dl class="compact-rows" id={`${prefix}-compact-rows`}></dl>
+
+      <div class="compact-callout compact-callout--warn" id={`${prefix}-compact-warn`} hidden>
+        <svg class="compact-callout__icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path
+            d="M10 3.2 2.6 16a1 1 0 0 0 .87 1.5h13.06a1 1 0 0 0 .87-1.5L10 3.2Zm0 4.6v4M10 14.3h.01"
+            stroke="currentColor"
+            stroke-width="1.65"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+        </svg>
+        <span id={`${prefix}-compact-warn-text`}></span>
+      </div>
+
+      <ul class="compact-notes" id={`${prefix}-compact-notes`} hidden></ul>
+
+      <div class="compact-callout" id={`${prefix}-compact-callout`} hidden>
+        <svg class="compact-callout__icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.65"></circle>
+          <path
+            d="M10 9.2v4.2M10 6.5h.01"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linecap="round"
+          ></path>
+        </svg>
+        <span id={`${prefix}-compact-callout-text`}></span>
+      </div>
+    </div>
+
+    <footer class="compact-card__footer">
+      <div class="compact-card__footer-left">
+        <button type="button" class="compact-edit-btn" id={`${prefix}-compact-dismiss`}>
+          Avvis
+        </button>
+      </div>
+      <div class="compact-card__footer-right">
+        <button type="button" class="btn btn-ghost" id={`${prefix}-compact-edit`}>
+          Rediger
+        </button>
+        <button type="button" class="btn btn-primary" id={`${prefix}-compact-submit`}>
+          Bekreft og bokfør
+        </button>
+      </div>
+    </footer>
+
+    <div class="compact-card__secondary-row" id={`${prefix}-compact-psd2-row`} hidden>
+      <button type="button" class="btn-link" id={`${prefix}-compact-pay-now`}>
+        Godkjenn og betal nå
+      </button>
+    </div>
+  </article>
+</section>

@@ -153,6 +153,12 @@ const INCOME_DESC_EN: Record<string, string> = {
   'Diett med overnatting': 'Per diem with overnight stay',
   'Diett uten overnatting': 'Per diem without overnight stay',
   'Ulegitimert nattillegg': 'Unreceipted overnight allowance',
+  'Elektronisk kommunikasjon (EKOM)': 'Electronic communications (EKOM)',
+  Firmabil: 'Company car',
+  'Skattepliktig del av forsikring': 'Taxable insurance benefit',
+  'Fri bolig': 'Free housing benefit',
+  'Styrehonorar / godtgjørelse i verv': 'Board fee / office remuneration',
+  'Honorar / frilanser / provisjon': 'Fee / freelancer / commission',
 };
 
 const MEAL_EN: Record<string, string> = {
@@ -948,7 +954,15 @@ const EXACT: Record<string, string> = {
     'E.g. Mobile phone and internet (EKOM)',
   'Listepris som ny (kr)': 'List price as new (NOK)',
   'Førstegangsregistrert (år)': 'First registered (year)',
+  'Drivlinje (fra 2027)': 'Drivetrain (from 2027)',
+  'Velg drivlinje...': 'Select drivetrain...',
+  'Elbil / hydrogen': 'Electric / hydrogen',
+  'Ladbar hybrid (PHEV)': 'Plug-in hybrid (PHEV)',
+  Diesel: 'Diesel',
+  Bensin: 'Petrol',
   'Skattepliktig verdi per måned (kr)': 'Taxable value per month (NOK)',
+  'EKOM: 366,00 kr/mnd (4 392 kr/år). Firmabil beregnes automatisk fra listepris og drivlinje (fra 2027).':
+    'EKOM: NOK 366.00/month (NOK 4,392/year). Company car is calculated automatically from list price and drivetrain (from 2027).',
   'EKOM 2026: 366,00 kr/mnd (4 392 kr/år). Firmabil beregnes automatisk fra listepris.':
     'EKOM 2026: NOK 366.00/month (NOK 4,392/year). Company car is calculated automatically from list price.',
   'Sluttdato (valgfritt)': 'End date (optional)',
@@ -1078,6 +1092,7 @@ const EXACT: Record<string, string> = {
   'Bruk selskapets standard': 'Use company default',
   'EKOM (telefon / bredbånd, 366 kr/mnd)':
     'EKOM (phone / broadband, NOK 366/month)',
+  'Firmabil (standardregel)': 'Company car (standard rule)',
   'Firmabil (standardregel 30 % / 20 %)':
     'Company car (standard rule 30% / 20%)',
   'Skattepliktig forsikring': 'Taxable insurance',
@@ -1120,6 +1135,16 @@ const EXACT: Record<string, string> = {
   'Timesats (kr)': 'Hourly rate (NOK)',
   'Oppgi listepris som ny for automatisk 2026 firmabilberegning.':
     'Enter list price as new for automatic 2026 company car calculation.',
+  'Oppgi listepris som ny for automatisk firmabilberegning.':
+    'Enter list price as new for automatic company car calculation.',
+  'Oppgi listepris som ny og velg drivlinje for automatisk firmabilberegning fra 2027.':
+    'Enter list price as new and select drivetrain for automatic company car calculation from 2027.',
+  'Velg drivlinje for automatisk 2027-beregning (20 % av listepris + fast kostnadstillegg), eller oppgi månedlig verdi manuelt.':
+    'Select a drivetrain for automatic 2027 calculation (20% of list price + fixed cost surcharge), or enter a monthly value manually.',
+  'Velg en gyldig drivlinje for firmabil.':
+    'Select a valid drivetrain for the company car.',
+  'Velg drivlinje for firmabil fra 2027, eller oppgi skattepliktig verdi per måned manuelt.':
+    'Select a drivetrain for a company car from 2027, or enter the taxable value per month manually.',
   'Naturalytelsen er registrert.': 'Benefit in kind has been registered.',
   'Det faste trekket er registrert.': 'Fixed deduction has been registered.',
   'NAV-refusjonskravet er reversert.': 'The NAV refund claim has been reversed.',
@@ -1129,6 +1154,8 @@ const EXACT: Record<string, string> = {
     'The reason must be at least 5 characters.',
   'Beløp (kr)': 'Amount (NOK)',
   'Bokfør lønnskjøring': 'Post payroll run',
+  'EKOM: maks 4 392 kr/år (366,00 kr/mnd). La feltet stå tomt for standardsats.':
+    'EKOM: max NOK 4,392/year (NOK 366.00/month). Leave blank for the standard rate.',
   'EKOM 2026: maks 4 392 kr/år (366,00 kr/mnd). La feltet stå tomt for standardsats.':
     'EKOM 2026: max NOK 4,392/year (NOK 366.00/month). Leave blank for the standard rate.',
   Feriepengeoppgjør: 'Holiday pay settlement',
@@ -1181,6 +1208,36 @@ const EXACT: Record<string, string> = {
   'Oppgi en gyldig fast månedslønn i kroner, for eksempel 55 000 eller 55000,00.':
     'Enter a valid fixed monthly salary in NOK, for example 55 000 or 55000.00.',
   'Oppgi en gyldig startdato.': 'Enter a valid start date.',
+  'Oppgi en gyldig sluttdato.': 'Enter a valid end date.',
+  'Sluttdato kan ikke være før startdato.': 'End date cannot be earlier than start date.',
+  'Velg ansatt.': 'Select an employee.',
+  'Oppgi en beskrivelse for naturalytelsen.':
+    'Enter a description for the benefit in kind.',
+  'Oppgi en gyldig skattepliktig verdi per måned (kr).':
+    'Enter a valid taxable value per month (NOK).',
+  'Oppgi en gyldig listepris som ny (større enn 0 kr).':
+    'Enter a valid list price as new (greater than 0 NOK).',
+  'Førstegangsregistrert (år) må være et årstall mellom 1950 og 2100.':
+    'First registration year must be a year between 1950 and 2100.',
+  'Oppgi enten listepris som ny eller skattepliktig verdi per måned for firmabil.':
+    'Enter either list price as new or taxable value per month for a company car.',
+  'Oppgi kreditor eller mottaker for det faste trekket.':
+    'Enter the creditor or recipient for the fixed deduction.',
+  'Oppgi et gyldig fast månedsbeløp større enn 0 kr.':
+    'Enter a valid fixed monthly amount greater than 0 NOK.',
+  'Trekkprosent må være et tall mellom 0 og 100.':
+    'Deduction percentage must be a number between 0 and 100.',
+  'Oppgi enten fast månedsbeløp eller prosentsats av bruttolønn, ikke begge.':
+    'Enter either a fixed monthly amount or a percentage of gross pay, not both.',
+  'Oppgi enten fast månedsbeløp eller prosentsats av bruttolønn.':
+    'Enter either a fixed monthly amount or a percentage of gross pay.',
+  'Samlet gjeldsbeløp må være større enn 0 kr.':
+    'Total debt amount must be greater than 0 NOK.',
+  'Oppgi en gyldig kode for lønnsarten (bokstaver, tall, bindestrek eller understrek).':
+    'Enter a valid pay code (letters, digits, hyphen, or underscore).',
+  'Oppgi et navn for lønnsarten.': 'Enter a name for the pay code.',
+  'Regnskapskonto må være en 4-sifret NS 4102-konto (1000–8999).':
+    'Ledger account must be a 4-digit NS 4102 account (1000–8999).',
   'Oppgi fast månedslønn i kroner (skriv 0 ved ren timelønn).':
     'Enter fixed monthly salary in NOK (enter 0 for hourly-only employees).',
   'Oppgi skattepliktig verdi per måned (kr).':
@@ -1475,8 +1532,21 @@ const EXACT: Record<string, string> = {
   // =========================================================================
   'Timelister og stempling ↗': 'Timesheets & time clock ↗',
   'Eksporter lønnsomhet (CSV)': 'Export profitability (CSV)',
-  'Registrer timer og utlegg per prosjekt, følg fremdriften mot timebudsjettet og overfør ufakturerte timer til et fakturautkast med ett klikk.':
-    'Log hours and expenses per project, track progress against the hour budget, and transfer unbilled hours to an invoice draft in one click.',
+  'Registrer timer og utlegg per prosjekt, følg fremdriften mot timebudsjettet og velg periode og poster som skal med i fakturautkastet.':
+    'Log hours and expenses per project, track progress against the hour budget, and select the period and items to include in the invoice draft.',
+  '0 t 00 min': '0 h 00 min',
+  '7,5 eller 1:20': '7.5 or 1:20',
+  'Opprett fakturautkast': 'Create invoice draft',
+  'Velg periode': 'Select period',
+  'Forrige måned': 'Previous month',
+  'Denne måneden': 'This month',
+  'Alle ufakturerte': 'All unbilled',
+  'Fra-dato': 'From date',
+  'Til-dato': 'To date',
+  Gruppering: 'Grouping',
+  'Totalt eks. mva': 'Total excl. VAT',
+  'Poster du ikke velger, blir stående som ufakturerte.':
+    'Items you do not select remain unbilled.',
   'Fakturautkast opprettet': 'Invoice draft created',
   'Åpne fakturautkast →': 'Open invoice draft →',
   'Henter timer og prosjekter …': 'Loading time entries and projects …',
@@ -1777,6 +1847,10 @@ const EXACT: Record<string, string> = {
   'Arbeidsgiveravgift (kr)': "Employer's NIC (NOK)",
   'Filtrer lønnskjøringer på år': 'Filter payroll runs by year',
   'Vis inaktive': 'Show inactive',
+  'Inntektsår for skattekort': 'Income year for tax cards',
+  'Vil du hente skattekort automatisk fra Skatteetaten? Sett opp en Altinn-systembruker med tilgang til «Skattekort til arbeidsgiver» under':
+    'Want to fetch tax cards automatically from Skatteetaten? Set up an Altinn system user with access to "Skattekort til arbeidsgiver" under',
+  'Innstillinger → Altinn-tilkobling': 'Settings → Altinn connection',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -1804,10 +1878,10 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^(?:Fastlønn|Timelønn|Overtidsgodtgjørelse|Bonus|Provisjon|Annen trekkpliktig lønn|Trekk i lønn for ferie|Feriepenger|Kilometergodtgjørelse bil|Diett med overnatting|Diett uten overnatting|Ulegitimert nattillegg)(?: \([\d.,]+ (?:km|t)\))?(?: \[trekkfri\])?: .+$/,
+      /^(?:Fastlønn|Timelønn|Overtidsgodtgjørelse|Bonus|Provisjon|Annen trekkpliktig lønn|Trekk i lønn for ferie|Feriepenger|Kilometergodtgjørelse bil|Diett med overnatting|Diett uten overnatting|Ulegitimert nattillegg|Elektronisk kommunikasjon \(EKOM\)|Firmabil|Skattepliktig del av forsikring|Fri bolig|Styrehonorar \/ godtgjørelse i verv|Honorar \/ frilanser \/ provisjon)(?: \([\d.,]+ (?:km|t)\))?(?: \[trekkfri\])?: .+$/,
     replace: (full) =>
       full.replace(
-        /(Fastlønn|Timelønn|Overtidsgodtgjørelse|Bonus|Provisjon|Annen trekkpliktig lønn|Trekk i lønn for ferie|Feriepenger|Kilometergodtgjørelse bil|Diett med overnatting|Diett uten overnatting|Ulegitimert nattillegg)(?: \(([\d.,]+) (km|t)\))?( \[trekkfri\])?:/g,
+        /(Fastlønn|Timelønn|Overtidsgodtgjørelse|Bonus|Provisjon|Annen trekkpliktig lønn|Trekk i lønn for ferie|Feriepenger|Kilometergodtgjørelse bil|Diett med overnatting|Diett uten overnatting|Ulegitimert nattillegg|Elektronisk kommunikasjon \(EKOM\)|Firmabil|Skattepliktig del av forsikring|Fri bolig|Styrehonorar \/ godtgjørelse i verv|Honorar \/ frilanser \/ provisjon)(?: \(([\d.,]+) (km|t)\))?( \[trekkfri\])?:/g,
         (_m, label, qty, unit, taxFree) => {
           const enLabel = INCOME_DESC_EN[label] ?? label;
           const enQty = qty ? ` (${decDot(qty)} ${unit === 't' ? 'h' : unit})` : '';
@@ -1991,9 +2065,29 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^Beregnet 2026 firmabilfordel: (.+?)\/mnd \(30 % inntil 370 300 kr \+ 20 % over\)\. La feltet stå tomt for automatisk beregning per lønnsår\.$/,
+      /^Beregnet (\d{4}) firmabilfordel: (.+?)\/mnd \(30 % inntil ([\d ]+ kr) \+ 20 % over\)\. La feltet stå tomt for automatisk beregning per lønnsår\.$/,
+    replace: (_m, yr, amt, bracket) =>
+      `Estimated ${yr} company car benefit: ${amt}/month (30% up to NOK ${bracket.replace(/\s*kr$/, '').replace(/\s+/g, ',')} + 20% above). Leave blank for automatic calculation per payroll year.`,
+  },
+  {
+    pattern:
+      /^Beregnet (\d{4}) firmabilfordel: (.+?)\/mnd \(20 % av listepris \+ ([\d ]+ kr)\/år for (.+?)\)\. La feltet stå tomt for automatisk beregning per lønnsår\.$/,
+    replace: (_m, yr, amt, surcharge, fuel) => {
+      const fuelEn: Record<string, string> = {
+        'Elbil / hydrogen': 'Electric / hydrogen',
+        'Ladbar hybrid (PHEV)': 'Plug-in hybrid (PHEV)',
+        Diesel: 'Diesel',
+        Bensin: 'Petrol',
+      };
+      const nok = surcharge.replace(/\s*kr$/, '').replace(/\s+/g, ',');
+      return `Estimated ${yr} company car benefit: ${amt}/month (20% of list price + NOK ${nok}/year for ${fuelEn[fuel] ?? fuel}). Leave blank for automatic calculation per payroll year.`;
+    },
+  },
+  {
+    pattern:
+      /^(.+?) har firmabil \(«(.+?)»\) uten registrert drivlinje: tidligere lagret månedlig verdi \(([^ ]+) kr\) er beholdt for (\d{4})\. Velg drivlinje \(elbil, ladbar hybrid, diesel eller bensin\) under Naturalytelser for riktig (\d{4})-beregning\.$/,
     replace:
-      'Estimated 2026 company car benefit: $1/month (30% up to NOK 370,300 + 20% above). Leave blank for automatic calculation per payroll year.',
+      '$1 has a company car ("$2") without a registered drivetrain: the previously stored monthly value ($3 NOK) was kept for $4. Select a drivetrain (electric, plug-in hybrid, diesel, or petrol) under Benefits in kind for accurate $5 calculation.',
   },
   {
     pattern:
@@ -3044,6 +3138,10 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Publiserte (\d+) vakter for uken\.$/,
     replace: 'Published $1 shifts for the week.',
+  },
+  {
+    pattern: /^(\d+) t (\d{2}) min$/,
+    replace: '$1 h $2 min',
   },
   {
     pattern: /^([^:]+): (\d+(?:,\d+)?) t$/,

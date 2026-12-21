@@ -341,8 +341,9 @@ async def download_regnskap_dump(
       emailed bilag, payslip PDFs (with masked national IDs only), statutory
       filing XMLs and receipts, company logo, and previously imported files.
     - ``data/``: exact-Decimal JSON tables for lossless import back into Myntos
-      («Importer Myntos-dump») or directly into Kronel («Flytt fra Myntos»),
-      binding every bilag PDF and image to its voucher.
+      (auto-detected under «Hent regnskapet fra et annet program») or directly
+      into Kronel («Flytt fra Myntos»), binding every bilag PDF and image to
+      its voucher.
 
     Pass optional ``aar`` (2000 to 2100) to limit vouchers, invoices, and reports
     to one financial year; omit it to export the entire company archive.

@@ -1,6 +1,6 @@
 ---
 title: Delete a payment
-description: Why a registered payment, or a receipt attached to it, cannot be deleted in Myntos (bokføringsloven), and what a person does instead on the Betaling page: «Rediger» for a wrong detail, «Reverser» for a payment that should not be there. Use when someone asks how to delete, remove or erase a payment, a bilag or a wrong receipt in Myntos.
+description: Why a registered payment, or a receipt attached to it, cannot be deleted in Myntos (bokføringsloven), and what a person does instead on the Bokfør page: «Rediger» for a wrong detail, «Reverser» for a payment that should not be there. Use when someone asks how to delete, remove or erase a payment, a bilag or a wrong receipt in Myntos.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -30,7 +30,7 @@ anything.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`) and
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`) and
    find the payment in the register.
 2. Decide which of the two it is:
    - **The payment happened, but something about it is wrong** (amount, date,
@@ -45,11 +45,12 @@ anything.
 
 ## Good to know
 
-- A wrong file attached to a payment cannot be removed, and the page offers
-  «Legg ved bilag» only on payments with no file. To get the right file in,
-  correct the payment with «Rediger» and choose the right file in the form
-  before «Lagre endringer»: it is attached to the corrected entry, while the
-  wrong one stays on the original, folded underneath.
+- If the wrong file was attached to a payment, open «Vis info» on the payment
+  (or open the voucher under «Bilag») and press **«Fjern»** next to the file.
+  The file is hidden from active views, duplicate warnings and KI reading while
+  remaining preserved in the five-year audit trail under «Vis 1 fjernet vedlegg»
+  (bokføringsloven § 13). You can then attach the right file with «Legg ved
+  bilag».
 - Files chosen in the form are not stored until «Registrer betaling» is
   pressed. Before that, «Fjern» or «Fjern alle» takes them out and leaves
   nothing behind.

@@ -4,16 +4,22 @@ import type { IncomingEhfSummary, IncomingMailSummary } from './api';
 import {
   authResultBadge,
   countOtherUnreadItems,
+  duplicateReasonLabel,
   extractSenderDomainRule,
   findNextUnreadItem,
   formatByteSize,
   formatSenderDisplay,
   incomingBadge,
   incomingBadgeTitle,
+  isBulkImportActive,
+  isSenderApproved,
   mergeInboxItems,
   parseDetailTarget,
+  parseInboxFilter,
   parseSourceFilter,
   senderPolicyLabel,
+  spamDaysRemaining,
+  spamExpiryShortLabel,
   trustBadge,
 } from './mottak';
 
@@ -129,7 +135,7 @@ describe('mottak helpers', () => {
     expect(parseSourceFilter('noe-annet')).toBe('alle');
   });
 
-  it('formats the Mottatt header badge and accessible label', () => {
+  it('formats the Innboks header badge and accessible label', () => {
     expect(incomingBadge(0)).toBe('');
     expect(incomingBadge(-2)).toBe('');
     expect(incomingBadge(Number.NaN)).toBe('');
@@ -139,8 +145,8 @@ describe('mottak helpers', () => {
     expect(incomingBadge(100)).toBe('99+');
 
     expect(incomingBadgeTitle(0)).toBe('');
-    expect(incomingBadgeTitle(1)).toBe('1 ubehandlet faktura i Mottatt');
-    expect(incomingBadgeTitle(4)).toBe('4 ubehandlede fakturaer i Mottatt');
+    expect(incomingBadgeTitle(1)).toBe('1 ubehandlet faktura i Innboks');
+    expect(incomingBadgeTitle(4)).toBe('4 ubehandlede fakturaer i Innboks');
   });
 
   it('picks the next unread item cleanly across skipping, wrapping, and post-booking states', () => {
@@ -186,5 +192,38 @@ describe('mottak helpers', () => {
     expect(parseDetailTarget(new URLSearchParams('ehf=-3'))).toBeNull();
     expect(parseDetailTarget(new URLSearchParams('ehf=abc'))).toBeNull();
     expect(parseDetailTarget(new URLSearchParams(''))).toBeNull();
+  });
+
+  it('checks exact/domain sender approval and computes 30-day spam retention labels', () => {
+    const settings = {
+      member_emails: ['eier@firma.no'],
+      allowed_senders: ['faktura@leverandor.no', '@stripe.com'],
+    };
+    expect(isSenderApproved('EIER@firma.no', settings)).toBe(true);
+    expect(isSenderApproved('faktura@leverandor.no', settings)).toBe(true);
+    expect(isSenderApproved('receipts@stripe.com', settings)).toBe(true);
+    expect(isSenderApproved('unknown@other.no', settings)).toBe(false);
+    expect(isSenderApproved('unknown@other.no', null)).toBe(false);
+
+    expect(parseInboxFilter('spam')).toBe('spam');
+    expect(parseInboxFilter('unknown')).toBe('ny');
+
+    const now = new Date('2026-12-16T12:00:00Z');
+    expect(spamDaysRemaining('2027-01-15T12:00:00Z', now)).toBe(30);
+    expect(spamExpiryShortLabel('2027-01-15T12:00:00Z', now)).toBe('Slettes om 30 dager');
+    expect(spamExpiryShortLabel('2026-12-16T18:00:00Z', now)).toBe('Slettes innen 1 dag');
+    expect(spamExpiryShortLabel(null, now)).toBe('Slettes automatisk etter 30 dager');
+  });
+
+  it('explains duplicate reasons and checks temporary bulk-import windows', () => {
+    expect(duplicateReasonLabel('same_file')).toContain('Identisk fil');
+    expect(duplicateReasonLabel('same_email_body')).toContain('Samme e-postinnhold');
+    expect(duplicateReasonLabel('same_invoice_number')).toContain('fakturanummer');
+    expect(duplicateReasonLabel('same_amount_and_date')).toContain('beløp og dato');
+
+    const now = new Date('2026-12-16T12:00:00Z');
+    expect(isBulkImportActive('2026-12-17T12:00:00Z', now)).toBe(true);
+    expect(isBulkImportActive('2026-12-16T11:59:00Z', now)).toBe(false);
+    expect(isBulkImportActive(null, now)).toBe(false);
   });
 });

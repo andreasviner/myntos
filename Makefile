@@ -1,10 +1,10 @@
 # Convenience targets. On Windows without make, run the underlying commands
 # directly; they are listed in README.md.
 
-.PHONY: help backend frontend timelister ansatt test lint format deploy
+.PHONY: help backend frontend timelister ansatt test lint format
 
 help:
-	@echo "Targets: backend frontend timelister ansatt test lint format deploy"
+	@echo "Targets: backend frontend timelister ansatt test lint format"
 
 backend:
 	cd backend && uv run uvicorn myntos.main:app --reload --port 8000
@@ -32,7 +32,3 @@ lint:
 
 format:
 	cd backend && uv run ruff check --fix . && uv run ruff format .
-
-# Restarts the live backend and deploys the frontend. Asks before it does.
-deploy:
-	./update.sh

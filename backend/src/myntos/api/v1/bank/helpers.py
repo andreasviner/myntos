@@ -12,11 +12,15 @@ from myntos.api.v1.bank.schemas import (
     CsvColumnMappingPayload,
     IncomingEhfSuggestionResponse,
     IncomingMailSuggestionResponse,
+    InternalTransferSuggestionResponse,
     InvoiceHintResponse,
     LinePsd2PaymentResponse,
     LineResponse,
     MatchedVoucherResponse,
+    ReconciledTransferResponse,
+    RefundHintResponse,
     RuleSuggestionResponse,
+    SmartSuggestionResponse,
     StatementResponse,
     SuggestionResponse,
     SupplierInvoiceSuggestionResponse,
@@ -27,8 +31,11 @@ from myntos.domain.bank.errors import InvalidBankStatementError
 from myntos.domain.bank.models import BankRule, BankStatement, BankStatementLine
 from myntos.domain.bank.payment_models import BankConnectedAccount, BankPaymentInstruction
 from myntos.domain.bank.rules import RuleDirection, RuleSuggestion
+from myntos.domain.bank.smart_suggestions import RefundPairHint, SmartSuggestion
+from myntos.domain.bank.transfers import InternalTransferSuggestion, ReconciledTransferInfo
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES
 from myntos.domain.ledger.dimensions import InvalidDimensionError
+from myntos.domain.ledger.models import Transaction
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor.service import SupplierPaymentState
 from myntos.domain.mottak.service import SenderTrust
@@ -140,9 +147,71 @@ def _mail_suggestion_response(
         hint_vendor=c.hint_vendor,
         hint_invoice_number=c.hint_invoice_number,
         hint_kid=c.hint_kid,
+        hint_currency=c.hint_currency,
+        hint_foreign_amount=c.hint_foreign_amount,
+        suggested_type_code=c.hint_type_code,
+        suggested_tax_code=c.hint_tax_code,
+        suggested_description=c.hint_description,
         score=suggestion.score,
         confidence="sterk" if suggestion.strong else "mulig",
         reasons=list(suggestion.reasons),
+    )
+
+
+def _internal_transfer_suggestion_response(
+    suggestion: InternalTransferSuggestion,
+) -> InternalTransferSuggestionResponse:
+    return InternalTransferSuggestionResponse(
+        from_line_id=suggestion.from_line_id,
+        to_line_id=suggestion.to_line_id,
+        paired_line_id=suggestion.paired_line_id,
+        from_bank_account_id=suggestion.from_bank_account_id,
+        from_account=suggestion.from_account,
+        from_account_label=suggestion.from_account_label,
+        from_ledger_account=suggestion.from_ledger_account,
+        to_bank_account_id=suggestion.to_bank_account_id,
+        to_account=suggestion.to_account,
+        to_account_label=suggestion.to_account_label,
+        to_ledger_account=suggestion.to_ledger_account,
+        same_ledger_account=suggestion.same_ledger_account,
+        booking_date=suggestion.booking_date,
+        paired_booking_date=suggestion.paired_booking_date,
+        amount=suggestion.amount,
+        score=suggestion.score,
+        confidence="sterk" if suggestion.strong else "mulig",
+        reasons=list(suggestion.reasons),
+    )
+
+
+def _reconciled_transfer_response(info: ReconciledTransferInfo) -> ReconciledTransferResponse:
+    return ReconciledTransferResponse(
+        paired_line_id=info.paired_line_id,
+        other_bank_account_id=info.other_bank_account_id,
+        other_account=info.other_account,
+        other_account_label=info.other_account_label,
+        other_ledger_account=info.other_ledger_account,
+        same_ledger_account=info.same_ledger_account,
+    )
+
+
+def _smart_suggestion_response(suggestion: SmartSuggestion) -> SmartSuggestionResponse:
+    return SmartSuggestionResponse(
+        kind=suggestion.kind,
+        type_code=suggestion.type_code,
+        type_label=suggestion.type_label,
+        tax_code=suggestion.tax_code,
+        description=suggestion.description,
+        reason=suggestion.reason,
+        no_receipt_required=suggestion.no_receipt_required,
+    )
+
+
+def _refund_hint_response(hint: RefundPairHint) -> RefundHintResponse:
+    return RefundHintResponse(
+        paired_line_id=hint.paired_line_id,
+        paired_booking_date=hint.paired_booking_date,
+        paired_description=hint.paired_description,
+        role=hint.role,
     )
 
 
@@ -218,12 +287,23 @@ def _line_response(
     ehf_suggestions: list[matching.IncomingEhfSuggestion] | None = None,
     mail_suggestions: list[matching.IncomingMailSuggestion] | None = None,
     rule_suggestion: RuleSuggestion | None = None,
+    internal_transfer_suggestion: InternalTransferSuggestion | None = None,
+    transfer_pair: ReconciledTransferInfo | None = None,
+    smart_suggestion: SmartSuggestion | None = None,
+    refund_hint: RefundPairHint | None = None,
+    split_voucher: tuple[Transaction, int] | None = None,
     psd2_instructions: dict[str, BankPaymentInstruction] | None = None,
     connected_accounts: dict[int, BankConnectedAccount] | None = None,
 ) -> LineResponse:
     hint = (invoices or {}).get(line.kid) if line.kid else None
     rev_set = reversed_vouchers or set()
     matched_vouchers: list[MatchedVoucherResponse] = []
+    resolved_voucher_id: int | None = line.transaction_pk
+    resolved_voucher_no: str | None = (
+        line.transaction.transaction_id if line.transaction is not None else None
+    )
+    split_line_count: int | None = None
+
     if line.transaction is not None:
         matched_vouchers.append(
             MatchedVoucherResponse(
@@ -252,7 +332,39 @@ def _line_response(
                     reversed=tx.id in rev_set,
                 )
             )
-    any_reversed = (line.transaction_pk is not None and line.transaction_pk in rev_set) or any(
+    elif split_voucher is not None:
+        split_tx, sibling_count = split_voucher
+        resolved_voucher_id = split_tx.id
+        resolved_voucher_no = split_tx.transaction_id
+        split_line_count = sibling_count
+        matched_vouchers.append(
+            MatchedVoucherResponse(
+                voucher_id=split_tx.id,
+                voucher_no=split_tx.transaction_id,
+                occurred_on=split_tx.transaction_date,
+                description=split_tx.description,
+                amount=line.amount,
+                direction=line.direction,
+                reversed=split_tx.id in rev_set,
+            )
+        )
+    elif transfer_pair is not None and transfer_pair.voucher is not None:
+        tx = transfer_pair.voucher
+        resolved_voucher_id = tx.id
+        resolved_voucher_no = tx.transaction_id
+        matched_vouchers.append(
+            MatchedVoucherResponse(
+                voucher_id=tx.id,
+                voucher_no=tx.transaction_id,
+                occurred_on=tx.transaction_date,
+                description=tx.description,
+                amount=line.amount,
+                direction=line.direction,
+                reversed=tx.id in rev_set,
+            )
+        )
+
+    any_reversed = (resolved_voucher_id is not None and resolved_voucher_id in rev_set) or any(
         link.transaction_pk in rev_set for link in line.voucher_matches
     )
     e2e = bank_service.normalize_end_to_end_id(line.end_to_end_id)
@@ -278,8 +390,8 @@ def _line_response(
         kid=line.kid,
         bank_reference=line.bank_reference,
         additional_info=line.additional_info,
-        voucher_id=line.transaction_pk,
-        voucher_no=line.transaction.transaction_id if line.transaction is not None else None,
+        voucher_id=resolved_voucher_id,
+        voucher_no=resolved_voucher_no,
         match_kind=line.match_kind,
         matched_at=line.matched_at,
         voucher_reversed=any_reversed,
@@ -304,6 +416,19 @@ def _line_response(
         rule_suggestion=(
             _rule_suggestion_response(rule_suggestion) if rule_suggestion is not None else None
         ),
+        internal_transfer_suggestion=(
+            _internal_transfer_suggestion_response(internal_transfer_suggestion)
+            if internal_transfer_suggestion is not None
+            else None
+        ),
+        transfer_pair=(
+            _reconciled_transfer_response(transfer_pair) if transfer_pair is not None else None
+        ),
+        smart_suggestion=(
+            _smart_suggestion_response(smart_suggestion) if smart_suggestion is not None else None
+        ),
+        refund_hint=_refund_hint_response(refund_hint) if refund_hint is not None else None,
+        split_line_count=split_line_count,
         psd2_payment=_psd2_payment_response(psd2_instr) if psd2_instr is not None else None,
         connected_account_id=conn_acct.id if conn_acct is not None else None,
     )

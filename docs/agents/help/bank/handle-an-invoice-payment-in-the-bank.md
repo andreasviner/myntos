@@ -52,7 +52,7 @@ payment as a sale, which would count the same income twice.
    the customer paid part.
 
 Do not press «Før som nytt bilag» on that line, and do not register the
-payment as «Salg med 25 % mva» or another sale under «Betaling».
+payment as «Salg med 25 % mva» or another sale under «Bokfør».
 
 ## If something stops them
 
@@ -68,7 +68,7 @@ payment as «Salg med 25 % mva» or another sale under «Betaling».
 ## Good to know
 
 - To undo it, press «Reverser» beside the payment under «Innbetalinger» on
-  the invoice, or on the voucher under «Betaling», then «Fjern avstemmingen»
+  the invoice, or on the voucher under «Bokfør», then «Fjern avstemmingen»
   on the line:
   [Undo a voucher posted from a bank line](https://myntos.no/llms/help/bank/undo-a-voucher-posted-from-a-bank-line.md).
   The invoice is then owed that amount again.

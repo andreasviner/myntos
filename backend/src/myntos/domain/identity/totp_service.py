@@ -121,11 +121,6 @@ async def has_confirmed_totp(db: AsyncSession, user_id: int) -> bool:
     return found is not None
 
 
-async def clear_challenges_for_user(db: AsyncSession, user_id: int) -> None:
-    """Remove all pending login challenges for ``user_id``."""
-    await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user_id))
-
-
 async def clear_totp_for_user(db: AsyncSession, user_id: int) -> None:
     """Delete TOTP enrollment, recovery codes, and login challenges for ``user_id``."""
     await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user_id))

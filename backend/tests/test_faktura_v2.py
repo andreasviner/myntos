@@ -742,6 +742,13 @@ def test_recurring_calendar_date_advancement() -> None:
 def test_recurring_invoice_crud_draft_generation_end_date_and_due_batch(client: TestClient) -> None:
     company = signed_in_company(client)
     cid = company["id"]
+    setup = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{cid}/faste-fakturaer/oppsett",
+        json={"email": "faktura@firma.no", "recurring_default_channel": "auto"},
+    )
+    assert setup.status_code == 200, setup.text
     customer = _create_customer(client, cid, name="Abonnent AS")
     today = date.today()
 

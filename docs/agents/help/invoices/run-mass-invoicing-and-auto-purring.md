@@ -98,7 +98,7 @@ high-volume invoicing workflows in one workspace:
   most two fee-bearing notices per invoice and at least 14 days between them. See
   [Send a payment reminder or inkassovarsel](https://myntos.no/llms/help/invoices/send-a-payment-reminder.md).
 - If a fee or interest voucher from a reminder run was posted by mistake, reverse its voucher
-  under «Bilag» or «Betaling». If a claim becomes permanently uncollectible, write it off
+  under «Bilag» or «Bokfør». If a claim becomes permanently uncollectible, write it off
   under «Faktura»:
   [Write off an unpaid invoice (tap på fordring)](https://myntos.no/llms/help/invoices/write-off-an-unpaid-invoice.md).
 

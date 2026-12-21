@@ -59,8 +59,8 @@ const EXACT: Record<string, string> = {
   ', gebyrer, renter eller andre sanksjoner fra myndighetene.':
     ', fees, interest, or other sanctions imposed by the authorities.',
   '5. Tredjepartstjenester': '5. Third-party services',
-  'Programvaren integrerer mot tjenester som driftes av andre (Skatteetaten, Altinn, Digdir/Maskinporten, skyleverandører). Prosjektet har verken kontroll over eller ansvar for disse tjenestene, deres tilgjengelighet eller endringer i deres API-er og vilkår.':
-    'The software integrates with services operated by third parties (Skatteetaten, Altinn, Digdir/Maskinporten, cloud providers). The project has neither control over nor responsibility for these services, their availability, or changes to their APIs and terms.',
+  'Programvaren integrerer mot tjenester som driftes av andre (Skatteetaten, Altinn, Digdir/Maskinporten, skyleverandører samt valgte nettbutikk-, betalings- og kassasystemer). Prosjektet har verken kontroll over eller ansvar for disse tjenestene, deres tilgjengelighet, mva-oppsett, kassasystemgodkjenning eller endringer i deres API-er og vilkår.':
+    'The software integrates with services operated by third parties (Skatteetaten, Altinn, Digdir/Maskinporten, cloud providers, and merchant-selected webshop, payment, and POS systems). The project has neither control over nor responsibility for these services, their availability, VAT setup, cash-register certification, or changes to their APIs and terms.',
   '6. Lisens': '6. License',
   'Kildekoden er offentlig og lisensiert under': 'The source code is publicly available and licensed under',
   ': du kan lese, kjøre, endre og drifte den selv, men ikke tilby Myntos til andre som en driftet tjeneste. Lisensen har sin egen ansvarsfraskrivelse og ansvarsbegrensning (avsnittet «No Liability»). Ved motstrid om selve koden går lisensteksten foran.':
@@ -69,261 +69,547 @@ const EXACT: Record<string, string> = {
   // ===========================================================================
   // /bankpriser/: Business bank pricing
   // ===========================================================================
-  'Bankpriser for bedrift: nettbank og regnskapsintegrasjon | Myntos':
-    'Business bank pricing: online banking and accounting integration | Myntos',
+  'Pris på bedriftskonto: bankpriser, integrasjon og KID/OCR | Myntos':
+    'Business bank account prices: online banking, integration and KID/OCR | Myntos',
   Bankpriser: 'Bank pricing',
-  'Hva koster det å drive bedriftskonto i Norge, og hva koster det å koble kontoen til et regnskapsprogram? Tallene under er hentet fra bankenes egne prislister, med kilde og dato på hver rad.':
-    'What does it cost to run a business bank account in Norway, and what does it cost to connect it to an accounting program? The figures below are taken from each bank\'s own price list, with source and date on every row.',
+  'Hva koster det å drive bedriftskonto i Norge, koble kontoen til et regnskapsprogram og ta imot betalinger med KID og OCR? Tallene under er lest direkte fra bankenes egne prislister, med kilde og kontrolldato på hver rad.':
+    'What does it cost to run a business bank account in Norway, connect it to an accounting program, and receive payments with KID and OCR? The figures below are read directly from each bank\'s own price list, with source and verification date on every row.',
   'Om prisdataene': 'About the pricing data',
   'Kontroller prisen hos banken før du bestemmer deg.': 'Verify the price with the bank before deciding.',
-  'Prislister endres uten forvarsel, priser forhandles individuelt, og tall kan være feil lest. Myntos har ingen avtale med noen av bankene. Alle beløp er sist kontrollert 1. august 2026. Følg lenken i':
-    'Price lists change without notice, prices are negotiated individually, and figures may be misread. Myntos has no agreement with any of the banks. All amounts were last verified on 1 August 2026. Follow the link in the',
-  Prisside: 'Price list',
-  '-kolonnen og etterprøv selv.': ' column and verify for yourself.',
-  'Sortert etter månedspris med regnskapsintegrasjon. Månedsprisene gjelder':
-    'Sorted by monthly price with accounting integration. Monthly prices apply to',
+  'Prislister endres uten forvarsel, vilkår forhandles individuelt, og satser kan være misforstått. Myntos har ingen avtale med noen av bankene. Alle tall er sist kontrollert 20. desember 2026. Følg lenken under hvert banknavn eller i detaljvinduet for å etterprøve selv.':
+    'Price lists change without notice, terms are negotiated individually, and figures may be misread. Myntos has no agreement with any of the banks. All amounts were last verified on 20 December 2026. Follow the link below each bank name or inside the details dialog to verify for yourself.',
+  'Sist kontrollert 20. desember 2026': 'Last verified 20 December 2026',
+  'Månedsprisene gjelder': 'Monthly prices apply to',
   'en bruker': 'one user',
-  ', og kolonnen «Nettbank + API» er totalprisen for nettbank':
-    ', and the "Online banking + API" column is the total price for online banking',
-  'integrasjon, ikke et påslag. Priser er eks. mva. der banken oppgir det.':
-    'integration, not an add-on fee. Prices are excl. VAT where stated by the bank.',
-  'Nettbank only': 'Online banking only',
+  '. «Nettbank + API» viser bankens totalpris med regnskapsintegrasjon, men Myntos støtter ikke bankenes egne API-pakker og du trenger dem ikke: klikk':
+    '. "Online banking + API" shows the bank\'s total price with accounting integration, but Myntos does not support banks\' own API packages and you do not need them: click',
+  'Ikke nødvendig': 'Not needed',
+  'Ikke nødvendig i Myntos': 'Not needed in Myntos',
+  'på en pris for å se hvorfor. «KID og OCR» viser månedspris, pris per KID-innbetaling og etablering. Åpne':
+    'on any price to see why. "KID and OCR" shows the monthly fee, per-KID payment fee, and setup fee. Open',
+  'på en rad for alle gebyrer utenfor månedsprisen. Priser er eks. mva. der banken oppgir det.':
+    'on any row for all fees outside the monthly price. Prices are excl. VAT where stated by the bank.',
+  'Filtrer banker': 'Filter banks',
+  'Alle banker': 'All banks',
+  'Med KID/OCR': 'With KID/OCR',
+  '0 kr oppstart': 'NOK 0 setup',
+  'Viser 14 av 14 banker': 'Showing 14 of 14 banks',
+  'Sorter etter': 'Sort by',
+  'Sorter banker etter': 'Sort banks by',
+  'Kun nettbank': 'Online banking only',
   'Nettbank + API': 'Online banking + API',
   Oppstart: 'Setup',
+  'KID og OCR': 'KID and OCR',
   'Skjulte gebyrer': 'Hidden fees',
+  Banknavn: 'Bank name',
   '/mnd': '/mo',
-  'pakken Enkel, 0 kr for lag/foreninger': 'Enkel package; NOK 0 for clubs/associations',
-  'pakken Standard, integrasjon inkludert': 'Standard package, integration included',
   engangs: 'one-time',
-  'etablering av nettbank': 'online banking setup',
+  '/KID': '/KID',
+  'oppst.': 'setup',
+  'per KID': 'per KID',
+  etablering: 'setup',
+  'Ikke oppgitt': 'Not disclosed',
+  'Ikke norsk bank': 'Not a Norwegian bank',
+  'Ikke støttet': 'Not supported',
+  Lav: 'Low',
   Middels: 'Medium',
-  'Hva ligger utenfor': 'What is excluded',
-  'Lav pakkepris, men hver betaling koster 3 kr i Enkel og Standard. Halv transaksjonspris krever pakken Komplett til 249 kr/mnd. Manuelle tjenester ligger på 500–5 000 kr.':
-    'Low package price, but each payment costs NOK 3 on Enkel and Standard. Halving the transaction fee requires the Komplett package at NOK 249/mo. Manual services cost NOK 500–5,000.',
-  'Betaling (med/uten melding, KID, lønn): 3 kr, og 1,50 kr i Komplett':
-    'Payment (with/without message, KID, payroll): NOK 3, or NOK 1.50 on Komplett',
+  Høy: 'High',
+  'Gebyrer og OCR-detaljer for banken': 'Fees and OCR details for the bank',
+  'KID og OCR-avtale': 'KID and OCR agreement',
+  'Med KID': 'With KID',
+  'Uten KID (eGiro/Total)': 'Without KID (eGiro/Total)',
+  'Filforsendelse (MPS)': 'File transfer (MPS)',
+  'Hva ligger utenfor månedsprisen': 'What is outside the monthly fee',
+  'Åpne hovedprisliste': 'Open main price list',
+  'Åpne prisliste for innbetalinger og OCR': 'Open incoming payments and OCR price list',
+  'Forrige bank': 'Previous bank',
+  'Neste bank': 'Next bank',
+  'Hvorfor bankens API-pakke ikke er nødvendig': 'Why the bank\'s API package is not needed',
+  'Myntos støtter ikke bankenes egne månedlige API-pakker i dag.':
+    'Myntos does not support banks\' own monthly API packages today.',
+  'Hva du egentlig betaler 89–550 kr/mnd for hos banken:':
+    'What you actually pay NOK 89–550/mo for at the bank:',
+  'I praksis gir bankens månedlige «API-integrasjon» bare en permanent kobling som står på hele tiden, i stedet for at du fornyer et vanlig PSD2-samtykke med BankID hver':
+    'In practice, a bank\'s monthly "API integration" just gives you a permanent connection that stays on continuously, instead of renewing a standard PSD2 consent with BankID every',
+  '180. dag': '180 days',
+  '(to ganger i året).': '(twice a year).',
+  'Slik fungerer bankkobling i Myntos i stedet': 'How bank connections work in Myntos instead',
+  'Direkte PSD2-bankkobling (90 norske banker):': 'Direct PSD2 bank connection (90 Norwegian banks):',
+  'Koble kontoen gjennom ZTL Payment (inngår i valgfrie betalte planer, ikke prøveperiode). Du får automatisk kontoutskrift, sanntidssaldo og BankID-betalinger (2,50 kr innenlands, 5,00 kr lønn, 0 kr utland eks. mva), og bekrefter bare samtykket på nytt hver 180. dag. Enkelte banker krever likevel en ordinær bedriftsnettbank før PSD2-samtykke kan aktiveres.':
+    'Connect your account through ZTL Payment (included in optional paid plans, not free trials). You get automatic statements, live balances, and BankID payments (NOK 2.50 domestic, NOK 5.00 payroll, NOK 0 international excl. VAT), and simply reconfirm consent every 180 days. Some banks still require a regular business online banking agreement before PSD2 consent can be enabled.',
+  'Filbasert bankavstemming (0 kr for alltid):': 'File-based bank reconciliation (NOK 0 forever):',
+  'Last ned kontoutskrift (': 'Download bank statements (',
+  ') og last opp betalingsfil (': ') and upload payment files (',
+  ') i nettbanken din helt gratis, uten verken bankens API-pakke eller betalt plan i Myntos.':
+    ') in your online bank completely free, without either a bank API package or a paid Myntos plan.',
+  'Hvorfor prisene likevel står i tabellen': 'Why these prices are still in the table',
+  'Mange sammenligner totalkostnaden på tvers av regnskapsprogrammer eller kommer fra et system som krever bankens egen ERP-pakke (som Fiken, Tripletex, PowerOffice Go eller Visma). Tallene viser hva du sparer hver måned ved å slippe bankens API-påslag.':
+    'Many businesses compare total costs across accounting programs or are switching from a system that requires the bank\'s own ERP package (such as Fiken, Tripletex, PowerOffice Go, or Visma). The figures show what you save each month by skipping the bank\'s API add-on.',
+  'Les mer om PSD2 i Myntos': 'Read more about PSD2 in Myntos',
+
+  // BN Bank
+  'Enkel (0 kr lag/forening)': 'Enkel (NOK 0 clubs)',
+  'pakken Enkel; 0 kr for lag og foreninger': 'Enkel package; NOK 0 for clubs and associations',
+  'Standard, inkl. integrasjon': 'Standard, incl. integration',
+  'pakken Standard, integrasjon og ubegrenset antall brukere inkludert':
+    'Standard package, integration and unlimited users included',
+  'etablering av nettbank': 'online banking setup',
+  'etablering av nettbank bedrift': 'business online banking setup',
+  'OCR-avtale og Innbetaling Total har samme grunnsats: 500 kr etablering, 85 kr/mnd og 2,00 kr per transaksjon':
+    'OCR agreement and Innbetaling Total share the same base rates: NOK 500 setup, NOK 85/mo, and NOK 2.00 per transaction',
+  'Returfil: 5 kr per fil': 'Return file: NOK 5 per file',
+  'Endring av avtale: 200 kr. KID-bytte: 1 500 kr': 'Agreement change: NOK 200. KID change: NOK 1,500',
+  'Liste 701 A+B: 75 kr + porto': 'List 701 A+B: NOK 75 + postage',
+  'Lav pakkepris med ubegrenset antall brukere, men hver vanlig betaling koster 3 kr i Enkel og Standard. Halv transaksjonspris krever pakken Komplett til 249 kr/mnd. Manuelle tjenester ligger på 500–5 000 kr.':
+    'Low package price with unlimited users, but every standard payment costs NOK 3 on Enkel and Standard. Halving the transaction fee requires the Komplett package at NOK 249/mo. Manual services cost NOK 500–5,000.',
+  'Betaling (med/uten melding, KID, lønn): 3 kr i Enkel/Standard, 1,50 kr i Komplett':
+    'Payment (with/without message, KID, payroll): NOK 3 on Enkel/Standard, NOK 1.50 on Komplett',
   'Pakken Komplett: 249 kr/mnd': 'Komplett package: NOK 249/mo',
   'Betaling til utlandet: 50 kr': 'International payment: NOK 50',
   'Bedriftskort: 300 kr i årsgebyr + 2,50 kr per transaksjon':
     'Business card: NOK 300 annual fee + NOK 2.50 per transaction',
   'Kontobekreftelse: 500 kr. Manuelle tjenester: 500–5 000 kr':
     'Account confirmation: NOK 500. Manual services: NOK 500–5,000',
-  'Støtter KID/OCR-innbetaling': 'Supports KID/OCR incoming payments',
-  'selve abonnementet, første bruker, men se pakkeprisene under: 69 kr/mnd er det reelle gulvet i drift':
-    'base subscription for first user, but see the package prices below: NOK 69/mo is the real operating floor',
+
+  // DNB
+  '69 kr/mnd med Banktjenester': 'NOK 69/mo with Banktjenester',
+  'selve abonnementet for første bruker er 0 kr, men uten pakken Banktjenester (69 kr/mnd) betaler du stykkpris per betaling og årsavgift på kort':
+    'the base subscription for the first user is NOK 0, but without the Banktjenester package (NOK 69/mo) you pay per payment plus an annual card fee',
   'integrert med økonomisystem': 'integrated with accounting system',
+  'bedriftsnettbank integrert med økonomisystem, første bruker':
+    'business online banking integrated with accounting system, first user',
   'med BankID': 'with BankID',
-  'Abonnementet er 0 kr, men det er ikke det samme som gratis bank: uten pakken Banktjenester til 69 kr/mnd betaler du stykkpris per betaling og årsavgift på bedriftskortet. Resten av kostnaden ligger også i stykkpris: per bruker, per varsling, per utenlandskonto og per fullmaktsavtale.':
-    'The base subscription is NOK 0, which is not the same as free banking: without the Banktjenester package at NOK 69/mo you pay per payment and an annual fee on the business card. The rest of the cost is also itemised: per user, per notification, per foreign account, and per power-of-attorney agreement.',
-  'Banktjenester (pakke for nye ENK og AS): 69 kr/mnd, dekker tre nettbankbrukere, 30 KID-utbetalinger og 30 lønnsutbetalinger per mnd, samt årsavgift på bedriftskort Visa Business':
-    'Banktjenester (package for new ENK and AS): NOK 69/mo, covering three online banking users, 30 KID payments and 30 payroll disbursements per month, plus the annual fee on a Visa Business card',
-  'Bank og regnskap i ett: 149 kr/mnd, altså 69 kr Banktjenester + 80 kr DNB Regnskap Mini (valgfritt), der Regnskap Mini inkluderer integrasjon med nettbank':
-    'Bank and accounting in one: NOK 149/mo (NOK 69 Banktjenester + NOK 80 optional DNB Regnskap Mini, where Regnskap Mini includes online banking integration)',
-  'Ekstra bruker: 40–45 kr/mnd': 'Additional user: NOK 40–45/mo',
+  '0 kr med norsk personlig BankID (kodebrikke uten BankID: 200 kr)':
+    'NOK 0 with Norwegian personal BankID (security token without BankID: NOK 200)',
+  'uten KID: 2,50 kr på DIP': 'without KID: NOK 2.50 on DIP',
+  'Faktura med KID og DNB Innbetalingsavtale (DIP) har begge 300 kr etablering, 90 kr/mnd og 2,25 kr per innbetaling med KID':
+    'Faktura med KID and DNB Innbetalingsavtale (DIP) both charge NOK 300 setup, NOK 90/mo, and NOK 2.25 per incoming KID payment',
+  'Pass på gebyrfellen på Innbetalingsavtale/DIP: innbetalinger uten KID koster 2,50 kr per stykk':
+    'Watch out for the Innbetalingsavtale/DIP fee catch: incoming payments without KID cost NOK 2.50 each',
+  'Tillegg for OCR-fil levert i bedriftsnettbanken: 0 kr':
+    'Add-on for OCR file delivered in business online banking: NOK 0',
+  'Endring av avtale: 30 kr. Bestilling av OCR-transaksjonsliste: 100 kr':
+    'Agreement change: NOK 30. Ordering an OCR transaction list: NOK 100',
+  'Abonnementet er 0 kr, men det er ikke det samme som gratis bank: uten pakken Banktjenester til 69 kr/mnd betaler du stykkpris per betaling og årsavgift på bedriftskortet. På Innbetalingsavtale (DIP) koster også innbetalinger uten KID 2,50 kr per stykk.':
+    'The base subscription is NOK 0, which is not the same as free banking: without the Banktjenester package at NOK 69/mo you pay per payment and an annual fee on the business card. On Innbetalingsavtale (DIP), incoming payments without KID also cost NOK 2.50 each.',
+  'Banktjenester (pakke for nye ENK og AS): 69 kr/mnd, dekker tre brukere, 30 utbetalinger og 30 lønnsutbetalinger per mnd, samt årsavgift på Visa Business':
+    'Banktjenester (package for new ENK and AS): NOK 69/mo, covering three users, 30 payments and 30 payroll disbursements per month, plus the annual Visa Business card fee',
+  'Bank og regnskap i ett: 149 kr/mnd (69 kr Banktjenester + 80 kr DNB Regnskap Mini, valgfritt)':
+    'Bank and accounting in one: NOK 149/mo (NOK 69 Banktjenester + NOK 80 optional DNB Regnskap Mini)',
+  'Ekstra bruker utover første bruker: 45 kr/mnd': 'Additional user beyond the first user: NOK 45/mo',
   'Kodebrikke uten BankID: 200 kr per bruker': 'Security token without BankID: NOK 200 per user',
   'Kontoinformasjon fra utenlandsk bank: 50 kr/konto/mnd':
     'Account information from a foreign bank: NOK 50/account/mo',
-  'Fullmaktsavtale: 100 kr per selskap/mnd': 'Power-of-attorney agreement: NOK 100 per company/mo',
-  'Saldovarsling: 2 kr (SMS) / 4 kr (e-post)': 'Balance alerts: NOK 2 (SMS) / NOK 4 (email)',
-  basis: 'basic tier',
+  'Fullmaktsavtale eller ekstra juridisk enhet: 100 kr per selskap/mnd':
+    'Power-of-attorney agreement or additional legal entity: NOK 100 per company/mo',
+  'Elektronisk utbetaling: 1,75 kr med KID, 3 kr med strukturert melding, 6 kr med vanlig melding':
+    'Electronic payment: NOK 1.75 with KID, NOK 3 with structured message, NOK 6 with plain message',
+
+  // Folio
+  'norsk kontonummer via Sparebanken Norge': 'Norwegian account number via Sparebanken Norge',
+  'Standard (Mini 89 kr ENK/holding)': 'Standard (Mini NOK 89 ENK/holding)',
+  'Standard for alle ENK og AS (159 kr/mnd); Mini koster 89 kr/mnd for ENK og holdingselskaper, men støtter ikke KID/OCR':
+    'Standard for all ENK and AS (NOK 159/mo); Mini costs NOK 89/mo for ENK and holding companies, but does not support KID/OCR',
+  'direkteintegrasjon inkludert': 'direct integration included',
+  'Standard (159 kr/mnd) inkluderer direkteintegrasjon mot Fiken og Tripletex; Avansert (359 kr/mnd) kreves for filintegrasjoner':
+    'Standard (NOK 159/mo) includes direct integration with Fiken and Tripletex; Avansert (NOK 359/mo) is required for file integrations',
+  'åpne konto og integrasjon': 'account opening and integration',
+  '0 kr for å åpne konto, bestille kort og slå på regnskapsintegrasjon':
+    'NOK 0 to open an account, order a card, and enable accounting integration',
+  'krever Standard/Avansert': 'requires Standard/Avansert',
+  '0 kr i etablering og 0 kr ekstra i månedspris for KID/OCR-avtale':
+    'NOK 0 setup and NOK 0 extra monthly fee for a KID/OCR agreement',
+  '2,25 kr per mottatt innbetaling med KID': 'NOK 2.25 per received payment with KID',
+  'Kun tilgjengelig i pakkene Standard (159 kr/mnd) og Avansert (359 kr/mnd), ikke i Mini (89 kr/mnd)':
+    'Only available on the Standard (NOK 159/mo) and Avansert (NOK 359/mo) tiers, not on Mini (NOK 89/mo)',
+  'Støtter kun utvalgte faktura- og regnskapssystemer som Folio har integrasjon mot':
+    'Supports only selected invoicing and accounting systems that Folio integrates with',
+  'Tydelig fast månedspris uten oppstartsgebyr eller fast OCR-avgift, og inntil 1 000 gebyrfrie utbetalinger i året. Ekstrakostnader gjelder kollegakort ved bruk (89 kr/mnd), KID-innbetalinger (2,25 kr/stk) og oppgradering til Avansert (359 kr/mnd) for filintegrasjoner.':
+    'Clear flat monthly price with no setup fee or fixed OCR fee, and up to 1,000 fee-free outgoing payments per year. Extras apply for colleague cards when used (NOK 89/mo), KID incoming payments (NOK 2.25 each), and upgrading to Avansert (NOK 359/mo) for file integrations.',
+  'Mini-pakke for kun ENK og holdingselskaper: 89 kr/mnd (uten KID/OCR og uten kollegakort)':
+    'Mini tier for ENK and holding companies only: NOK 89/mo (without KID/OCR or colleague cards)',
+  'Avansert-pakke: 359 kr/mnd, kreves for filintegrasjoner (f.eks. RGB, 2 kr per utbetaling)':
+    'Avansert tier: NOK 359/mo, required for file integrations (e.g. RGB, NOK 2 per payment)',
+  'Ett Visa Business-kort inkludert; ekstra kollegakort koster 89 kr/mnd kun i måneder kortet brukes':
+    'One Visa Business card included; additional colleague cards cost NOK 89/mo only in months the card is used',
+  'Inntil 1 000 gebyrfrie utbetalinger fra nettbanken per år, deretter 2 kr per overføring':
+    'Up to 1,000 fee-free outgoing payments from online banking per year, then NOK 2 per transfer',
+  'Utland: 5,50 kr i EUR/SEK, 75 kr i øvrige valutaer, 2 % valutapåslag på kort':
+    'International: NOK 5.50 in EUR/SEK, NOK 75 in other currencies, 2% FX markup on cards',
+
+  // SpareBank 1 Nord-Norge
+  'basis (nytt AS gratis 12 mnd)': 'basic (new AS free 12 mo)',
+  'basis månedsavgift; nystartet AS får gratis nettbank i 12 måneder':
+    'basic monthly fee; newly founded AS gets free online banking for 12 months',
   'med regnskapsintegrasjon': 'with accounting integration',
-  'bestilling/endring av nettbank m/integrasjon': 'ordering/modifying online banking with integration',
-  Lav: 'Low',
-  'Blant de laveste publiserte månedsprisene for integrasjon (og lavest blant SpareBank 1-bankene), uten kompliserte pakkestrukturer. API-tilgang ligger inne i brukerprisen, og nystartede selskaper får nettbank gratis i 12 måneder, men oppstart koster 750 kr.':
-    'Among the lowest published monthly prices for integration (and lowest among the SpareBank 1 banks), without complicated package tiers. API access is included in the user fee, and newly started companies get online banking free for 12 months, though setup costs NOK 750.',
-  'Ekstra bruker: 40 kr/mnd (integrasjonsbruker/API-tilgang inkludert)':
-    'Additional user: NOK 40/mo (integration user/API access included)',
+  'månedsavgift med regnskapsintegrasjon': 'monthly fee with accounting integration',
+  'bestilling/endring m/integrasjon': 'setup/change with integration',
+  'bestilling/endring av nettbank med regnskapsintegrasjon':
+    'ordering/modifying online banking with accounting integration',
+  'Faktura med KID (OCR): 500 kr etablering, 95 kr/mnd og 2,25 kr per girotransaksjon':
+    'Invoice with KID (OCR): NOK 500 setup, NOK 95/mo, and NOK 2.25 per giro transaction',
+  'Cremul og Innbetaling Total: 95 kr/mnd, 2,25 kr med KID og 2,50 kr uten KID':
+    'Cremul and Innbetaling Total: NOK 95/mo, NOK 2.25 with KID, and NOK 2.50 without KID',
+  'Filforsendelse til/fra MPS: 5 kr per fil': 'File transfer to/from MPS: NOK 5 per file',
+  'Endring av avtale: 150 kr. Giro-liste: 100 kr. Bytte av KID: 1 600 kr':
+    'Agreement change: NOK 150. Giro list: NOK 100. KID change: NOK 1,600',
+  'Blant de laveste publiserte månedsprisene for integrasjon (og lavest blant SpareBank 1-bankene), uten kompliserte pakkestrukturer. Nystartede AS får nettbank gratis i 12 måneder, men etablering med integrasjon koster 750 kr.':
+    'Among the lowest published monthly prices for integration (and lowest among the SpareBank 1 banks), without complicated package tiers. Newly started AS companies get online banking free for 12 months, though setup with integration costs NOK 750.',
+  'Ekstra bruker utover 1 stk: 40 kr/mnd': 'Additional user beyond 1: NOK 40/mo',
   'Ekstra selskap i konsernnettbank: 90 kr/mnd': 'Additional company in group online banking: NOK 90/mo',
   'Avtale tilknyttet regnskapskontor: 130 kr/mnd': 'Agreement linked to accounting firm: NOK 130/mo',
-  'Nystartet AS: nettbank gratis i 12 mnd': 'Newly started AS: online banking free for 12 months',
-  '99 kr per selskap + 40 kr bruker + 25 kr konto': 'NOK 99 per company + NOK 40 user + NOK 25 account',
-  '+ 100 kr Corporate Access Lite (inntil 3 konti)': '+ NOK 100 Corporate Access Lite (up to 3 accounts)',
+  'Lag og foreninger: 15 kr/mnd (ekstra bruker 0 kr)':
+    'Clubs and associations: NOK 15/mo (additional user NOK 0)',
+  'Utbetaling: 1,50 kr med KID, 5,50 kr med melding, 1,75 kr lønn. SFTP direkteavtale: 5 000 kr etablering':
+    'Outgoing payment: NOK 1.50 with KID, NOK 5.50 with message, NOK 1.75 payroll. Direct SFTP agreement: NOK 5,000 setup',
+
+  // Nordea
+  '99 selskap + 40 bruker + 25 konto': 'NOK 99 company + 40 user + 25 acct',
+  'Corporate Netbank: 99 kr per selskap + 40 kr per bruker + 25 kr per konto (Nordea Basis pakke: 159 kr/mnd)':
+    'Corporate Netbank: NOK 99 per company + NOK 40 per user + NOK 25 per account (Nordea Basis package: NOK 159/mo)',
+  '+ 100 kr Corporate Access Lite': '+ NOK 100 Corporate Access Lite',
+  'Corporate Netbank + 100 kr Corporate Access Lite (inntil 3 konti); Nordea Business filtjenester: 300 kr/mnd + 1 200 kr etablering':
+    'Corporate Netbank + NOK 100 Corporate Access Lite (up to 3 accounts); Nordea Business file services: NOK 300/mo + NOK 1,200 setup',
   'etablering per bedrift': 'setup per business',
-  Høy: 'High',
-  'Ingen enkelt månedspris finnes. Prisen stables av abonnement per selskap, per bruker og per konto. Hver ny konto og hver ny ansatt øker den faste kostnaden. Corporate Access Account Reporting koster 2 500 kr å etablere.':
-    'There is no single monthly price. Charges stack per company, per user, and per account. Every new account and every new employee increases the fixed cost. Corporate Access Account Reporting costs NOK 2,500 to set up.',
-  'Abonnement per selskap: 99 kr/mnd': 'Subscription per company: NOK 99/mo',
-  'Abonnement per bruker: 40 kr/mnd': 'Subscription per user: NOK 40/mo',
-  'Abonnement per konto: 25 kr/mnd': 'Subscription per account: NOK 25/mo',
+  'etablering av Corporate Netbank per bedrift (Nordea Business filtjenester: 1 200 kr)':
+    'Corporate Netbank setup per business (Nordea Business file services: NOK 1,200)',
+  'OCR: 600 kr etablering per bedrift, 90 kr/mnd i abonnement og 2,50 kr per KID (returinformasjon)':
+    'OCR: NOK 600 setup per business, NOK 90/mo subscription, and NOK 2.50 per KID (return data)',
+  'CREMUL: 600 kr etablering, 80 kr/mnd, 2,50 kr med KID og 2,75 kr uten KID':
+    'CREMUL: NOK 600 setup, NOK 80/mo, NOK 2.50 with KID, and NOK 2.75 without KID',
+  'Transaksjonsliste 701 A+B: 100 kr + porto per stk': 'Transaction list 701 A+B: NOK 100 + postage each',
+  'Manuelt registrert KID: 100 kr per stk': 'Manually registered KID: NOK 100 each',
+  'Ingen enkelt månedspris finnes i Corporate Netbank: prisen stables av abonnement per selskap, per bruker og per konto. Hver ny konto og ansatt øker den faste kostnaden, og Corporate Access Account Reporting koster 2 500 kr å etablere.':
+    'There is no single monthly price in Corporate Netbank: charges stack per company, per user, and per account. Every new account and employee increases the fixed cost, and Corporate Access Account Reporting costs NOK 2,500 to set up.',
+  'Corporate Netbank: 99 kr/selskap + 40 kr/bruker + 25 kr/konto per mnd':
+    'Corporate Netbank: NOK 99/company + NOK 40/user + NOK 25/account per month',
+  'Nordea Business: 99 kr/selskap + 40 kr/bruker (inntil 3 konti inkl., deretter 15 kr/konto); filtjenester +300 kr/mnd og 1 200 kr etablering':
+    'Nordea Business: NOK 99/company + NOK 40/user (up to 3 accounts incl., then NOK 15/account); file services +NOK 300/mo and NOK 1,200 setup',
+  'Nordea Basis (liten bedrift): 159 kr/mnd inkl. Nordea Business, 1 bruker, 3 konti og Bankkort Bedrift':
+    'Nordea Basis (small business): NOK 159/mo incl. Nordea Business, 1 user, 3 accounts, and Bankkort Bedrift',
   'Corporate Access Lite (inntil 3 konti): 100 kr/mnd': 'Corporate Access Lite (up to 3 accounts): NOK 100/mo',
   'Corporate Access Account Reporting: 2 500 kr etablering + 75 kr/konto/mnd':
     'Corporate Access Account Reporting: NOK 2,500 setup + NOK 75/account/mo',
-  'AS m.fl.; 25 kr for FLI / næringskode 94': 'AS etc.; NOK 25 for associations / NACE code 94',
+
+  // Cultura Bank
+  'AS m.fl. (25 kr forening)': 'AS etc. (NOK 25 clubs)',
+  '75 kr for AS, ANS/DA og stiftelser; 25 kr for FLI eller næringskode som starter med 94':
+    'NOK 75 for AS, ANS/DA, and foundations; NOK 25 for associations (FLI) or NACE codes starting with 94',
+  '75 kr + 200 kr bankintegrasjon': 'NOK 75 + NOK 200 integration',
   '75 kr nettbank + 200 kr direkte bankintegrasjon':
     'NOK 75 online banking + NOK 200 direct bank integration',
-  'etablering av bankintegrasjon (nettbank 0 kr)': 'bank integration setup (online banking NOK 0)',
-  'Kort og fullstendig publisert prisliste med to brukere inkludert og ingen etableringsgebyr på nettbank. Hovedkostnaden utenfor månedsprisen er engangsgebyret på integrasjonen.':
-    'Short, complete published price list with two users included and no setup fee for online banking. The main cost outside the monthly fee is the one-time integration setup fee.',
+  'bankintegrasjon (nettbank 0 kr)': 'integration (banking NOK 0)',
+  'etablering av direkte bankintegrasjon (etablering av nettbank er 0 kr)':
+    'direct bank integration setup (online banking setup is NOK 0)',
+  'laveste pris per KID': 'lowest fee per KID',
+  'OCR-giro, Egiro og Innbetaling total: 500 kr etablering og 80 kr/mnd per avtale':
+    'OCR-giro, Egiro, and Innbetaling total: NOK 500 setup and NOK 80/mo per agreement',
+  'Transaksjonspris med KID: 1,00 kr (lavest i oversikten)':
+    'Transaction fee with KID: NOK 1.00 (lowest in this comparison)',
+  'Transaksjonspris uten KID / med melding: 2,00 kr':
+    'Transaction fee without KID / with message: NOK 2.00',
+  'Filforsendelse til/fra MPS: 2 kr per fil. Endring av avtale: 150 kr. OCR-giro liste: 80 kr':
+    'File transfer to/from MPS: NOK 2 per file. Agreement change: NOK 150. OCR-giro list: NOK 80',
+  'Kort og oversiktlig prisliste med to brukere inkludert, ingen etableringsgebyr på nettbank og laveste OCR-pris per KID-innbetaling (1,00 kr). Hovedkostnaden utenfor månedsprisen er engangsgebyret på 1 500 kr for direkte bankintegrasjon.':
+    'Short, clear price list with two users included, no online banking setup fee, and the lowest OCR fee per incoming KID payment (NOK 1.00). The main cost outside the monthly fee is the NOK 1,500 one-time setup fee for direct bank integration.',
   'Etablering nettbank: 0 kr (to brukere inkludert)': 'Online banking setup: NOK 0 (two users included)',
   'Ekstra bruker: 50 kr i opprettelse, 0 kr/mnd': 'Additional user: NOK 50 setup, NOK 0/mo',
-  'Betaling med KID: 2 kr. Uten KID: 3 kr (4 kr via integrasjon)':
-    'Payment with KID: NOK 2. Without KID: NOK 3 (NOK 4 via integration)',
-  'OCR-giro: 500 kr etablering + 80 kr/mnd per avtale':
-    'OCR-giro: NOK 500 setup + NOK 80/mo per agreement',
+  'Utbetaling med KID: 2 kr. Uten KID: 3 kr (4 kr via direkte bankintegrasjon). Lønn: 2 kr':
+    'Outgoing payment with KID: NOK 2. Without KID: NOK 3 (NOK 4 via direct bank integration). Payroll: NOK 2',
   'Mobilbank: 50 kr etablering, 0 kr/mnd': 'Mobile banking: NOK 50 setup, NOK 0/mo',
+  'SEPA-betaling til utlandet: 2 kr (øvrige utenlandsbetalinger: 60 kr)':
+    'SEPA international payment: NOK 2 (other international payments: NOK 60)',
+
+  // SpareBank 1 SMN
   'en bruker inkludert': 'one user included',
+  'nettbank bedrift uten integrasjon, en bruker inkludert':
+    'business online banking without integration, one user included',
   'integrasjon mot økonomisystem': 'accounting system integration',
-  'både nettbank og integrasjon': 'both online banking and integration',
-  'Gratis nettbank og gratis etablering. Integrasjonsprisen er ett enkelt tall, og de eneste påslagene er ekstra brukere og transaksjonsgebyr.':
-    'Free online banking and free setup. The integration fee is a single flat figure, and the only extras are additional users and transaction fees.',
-  'Ekstra bruker: 50 kr/mnd': 'Additional user: NOK 50/mo',
-  'Tilknytning annen nettbank: 90 kr per bedrift': 'Linking another online bank: NOK 90 per business',
-  'Etablering av integrasjon: 0 kr': 'Integration setup: NOK 0',
-  'Kontoholdsgebyr: 500 kr/år, men bare for konti uten transaksjoner foregående kalenderår og innskudd under 10 000 kr, altså ikke for en bedrift i drift':
-    'Account maintenance fee: NOK 500/yr, but only for accounts with zero transactions in the prior calendar year and a balance under NOK 10,000, so not applicable to an active business',
+  'integrasjon mot bedriftens økonomisystem': 'integration with the company\'s accounting system',
+  'nettbank og integrasjon': 'online banking and integration',
+  '0 kr for både etablering av nettbank og integrasjon mot økonomisystem':
+    'NOK 0 for both online banking setup and accounting system integration',
+  'Ny OCR-avtale: 500 kr etablering, 95 kr/mnd per avtale og 2,00 kr per OCR-transaksjon (også feil KID og underspesifikasjon)':
+    'New OCR agreement: NOK 500 setup, NOK 95/mo per agreement, and NOK 2.00 per OCR transaction (including invalid KID and sub-specifications)',
+  'Innhenting av returdata / filforsendelse til eller fra Nets: 5 kr':
+    'Retrieval of return data / file transfer to or from Nets: NOK 5',
+  'Manuelt registrert KID: 5,40 kr. Endring på OCR-avtale: 500 kr':
+    'Manually registered KID: NOK 5.40. Change to OCR agreement: NOK 500',
+  'OCR giro liste 701 A+B sammendrag: 70 kr + porto':
+    'OCR giro list 701 A+B summary: NOK 70 + postage',
+  'Gratis nettbank, gratis bankavstemmingsfil og 0 kr i etablering for både nettbank og integrasjon. Integrasjonsprisen er ett enkelt tall, og påslagene er primært ekstra brukere og ordinære transaksjonsgebyrer.':
+    'Free online banking, free reconciliation files, and NOK 0 setup for both online banking and integration. The integration price is a single flat figure, and add-ons are mainly extra users and ordinary transaction fees.',
+  'Ekstra bruker i nettbank bedrift: 50 kr/mnd': 'Additional user in business online banking: NOK 50/mo',
+  'Tilknytning annen nettbank: 90 kr/mnd per bedrift (0 kr etablering)':
+    'Linking another online bank: NOK 90/mo per business (NOK 0 setup)',
+  'Bankavstemmingsfil: 0 kr. Betaling med KID: 1,50 kr. Lønn: 1,75 kr. Med melding: 4,50 kr':
+    'Bank reconciliation file: NOK 0. Payment with KID: NOK 1.50. Payroll: NOK 1.75. With message: NOK 4.50',
+  'Lag og foreninger: 0 kr Basis, 170 kr/mnd Integrert (ekstra bruker 0 kr)':
+    'Clubs and associations: NOK 0 Basis, NOK 170/mo Integrert (additional user NOK 0)',
+  'Kontoholdsgebyr 500 kr/år gjelder kun inaktive konti uten transaksjoner siste år og saldo under 10 000 kr':
+    'Account maintenance fee of NOK 500/yr applies only to inactive accounts with zero transactions in the prior year and a balance under NOK 10,000',
+
+  // SpareBank 1 Østlandet
   'uten filoverføring': 'without file transfer',
+  'nettbank bedrift uten filoverføring (0 kr for lag og foreninger)':
+    'business online banking without file transfer (NOK 0 for clubs and associations)',
   'med filoverføring': 'with file transfer',
+  'hovedavtale med filoverføring mot økonomisystem (0 kr for lag og foreninger)':
+    'main agreement with file transfer to accounting system (NOK 0 for clubs and associations)',
   'tilkobling av økonomisystem': 'connecting accounting system',
-  'Integrasjon koster 2,5 × nettbankprisen, og krever oppsettet «med filoverføring». Tilleggsavtaler er gratis, men ekstra brukere og regnskapsbrukere prises hver for seg.':
-    'Integration costs 2.5× the online banking price and requires the "with file transfer" setup. Additional agreements are free, but extra users and accounting users are priced separately.',
+  'etableringspris for tilkobling av økonomisystem': 'setup fee for connecting accounting system',
+  'OCR: 500 kr registrering/endring, 95 kr/mnd per konto og 2,00 kr per OCR-transaksjon':
+    'OCR: NOK 500 registration/change, NOK 95/mo per account, and NOK 2.00 per OCR transaction',
+  'eGiro Innbetaling pluss: 500 kr etablering, 95 kr/mnd, 2,00 kr med KID og 3,00 kr uten KID':
+    'eGiro Innbetaling pluss: NOK 500 setup, NOK 95/mo, NOK 2.00 with KID, and NOK 3.00 without KID',
+  'Filforsendelse til og fra Nets: 5 kr per fil': 'File transfer to and from Nets: NOK 5 per file',
+  'Integrasjon koster 2,5× nettbankprisen og krever oppsettet «med filoverføring» samt 500 kr i tilkoblingsgebyr. Tilleggsavtaler (85 kr/mnd) og ekstra brukere (40 kr/mnd) prises hver for seg.':
+    'Integration costs 2.5× the online banking price and requires the "with file transfer" setup plus a NOK 500 connection fee. Additional agreements (NOK 85/mo) and extra users (NOK 40/mo) are billed separately.',
   'Ekstra bruker utover en administrator: 40 kr/mnd':
     'Additional user beyond one administrator: NOK 40/mo',
-  'Tilknytning av tilleggsavtaler: 0 kr etablering': 'Linking additional agreements: NOK 0 setup',
-  'SpareBank 1 Regnskap, ekstra bruker: 99 kr/mnd': 'SpareBank 1 Regnskap, additional user: NOK 99/mo',
-  'Lag/foreninger: 0 kr for hovedavtale med filoverføring':
-    'Clubs/associations: NOK 0 for main agreement with file transfer',
+  'Tilleggsavtale: 85 kr/mnd (0 kr etablering)': 'Additional agreement: NOK 85/mo (NOK 0 setup)',
+  'Utbetaling: 1,75 kr med KID, 3 kr med strukturert melding, 5,50 kr med melding, 2 kr lønn':
+    'Outgoing payment: NOK 1.75 with KID, NOK 3 with structured message, NOK 5.50 with message, NOK 2 payroll',
+  'Lag og foreninger: 0 kr for nettbank og hovedavtale med filoverføring':
+    'Clubs and associations: NOK 0 for online banking and main agreement with file transfer',
+  'Oppsett av ny økonomisystemleverandør med SFTP: 5 000 kr':
+    'Setup of a new accounting system provider with SFTP: NOK 5,000',
+
+  // SpareBank 1 Sør-Norge
   'tidl. SpareBank 1 SR-Bank': 'formerly SpareBank 1 SR-Bank',
-  'Basis; 0 kr for enkeltpersonforetak': 'Basis; NOK 0 for sole proprietorships (ENK)',
+  'Basis (0 kr for ENK)': 'Basis (NOK 0 for ENK)',
+  'Basis månedsavgift; 0 kr for enkeltpersonforetak': 'Basis monthly fee; NOK 0 for sole proprietorships (ENK)',
   Integrert: 'Integrert tier',
-  'etablering Integrert (Basis 0 kr)': 'Integrert setup (Basis NOK 0)',
-  'Tydelige trinn, men integrasjon koster tre ganger Basis, brukerprisen er 50 kr og transaksjonene prises fra 2 til 16 kr avhengig av tjeneste. Filmottak via SFTP koster 5 000 kr å etablere.':
-    'Clear tiers, but integration costs three times Basis, additional users cost NOK 50, and transactions are priced from NOK 2 to NOK 16 depending on the service. SFTP file reception costs NOK 5,000 to set up.',
-  'Klient-/datteravtale: 60 kr/mnd': 'Client/subsidiary agreement: NOK 60/mo',
-  'SFTP-mottak: 5 000 kr etablering': 'SFTP reception: NOK 5,000 setup',
-  'Transaksjoner: 2–16 kr avhengig av tjeneste': 'Transactions: NOK 2–16 depending on service',
-  'SpareBank 1 Regnskap: 145 / 299 / 499 kr/mnd': 'SpareBank 1 Regnskap: NOK 145 / 299 / 499/mo',
-  'en bruker; 100 kr for lag/foreninger og landbrukskunder':
-    'one user; NOK 100 for clubs/associations and agricultural customers',
+  'Nettbank Bedrift Integrert': 'Nettbank Bedrift Integrert',
+  'Integrert (Basis 0 kr)': 'Integrert (Basis NOK 0)',
+  'etablering av Integrert (Basis koster 0 kr i etablering)': 'Integrert setup (Basis setup is NOK 0)',
+  'Innbetalingstjenester (OCR, Cremul og Innbetaling Total): 500 kr etablering/endring og 95 kr/mnd per tjeneste':
+    'Incoming payment services (OCR, Cremul, and Innbetaling Total): NOK 500 setup/change and NOK 95/mo per service',
+  'Innbetaling med KID: 2,25 kr. Innbetaling uten KID: 2,50 kr':
+    'Incoming payment with KID: NOK 2.25. Incoming payment without KID: NOK 2.50',
+  'Filforsendelse per fil: 5 kr. OCR kvitteringsliste: 100 kr':
+    'File transfer per file: NOK 5. OCR receipt list: NOK 100',
+  'Bytte av KID-referanse eller test mot MPS: 2 000 kr':
+    'Changing KID reference or testing against MPS: NOK 2,000',
+  'Tydelige trinn, men Integrert koster over tre ganger Basis, hver ekstra bruker koster 50 kr/mnd, bankavstemming koster 2,50 kr per fil og SFTP-mottak koster 5 000 kr å etablere.':
+    'Clear tiers, but Integrert costs over three times Basis, each additional user costs NOK 50/mo, bank reconciliation costs NOK 2.50 per file, and SFTP reception costs NOK 5,000 to set up.',
+  'Ekstra bruker: 50 kr/mnd': 'Additional user: NOK 50/mo',
+  'Klient-/datteravtale knyttet til regnskapskontor: 60 kr/mnd':
+    'Client/subsidiary agreement linked to accounting firm: NOK 60/mo',
+  'Bankavstemming per fil: 2,50 kr. SFTP-mottak: 5 000 kr etablering':
+    'Bank reconciliation per file: NOK 2.50. SFTP reception: NOK 5,000 setup',
+  'Utbetaling: 1,75 kr med KID, 1,95 kr lønn, 5,50 kr med melding/strukturert info':
+    'Outgoing payment: NOK 1.75 with KID, NOK 1.95 payroll, NOK 5.50 with message/structured info',
+
+  // Landkreditt Bank
+  '100 kr landbruk/forening': 'NOK 100 farm/clubs',
+  'en bruker inkludert; 100 kr for lag/foreninger og landbrukskunder':
+    'one user included; NOK 100 for clubs/associations and agricultural customers',
   'med filutveksling': 'with file exchange',
-  'nettbank med filutveksling (uten: 0 kr)': 'online banking with file exchange (without: NOK 0)',
-  'Høyeste nettbankpris blant de rene norske sparebankene, og filutveksling koster 1 500 kr å etablere pluss 5 kr per transaksjon. CREMUL-varianten koster 2 000 kr og 350 kr/mnd.':
-    'Highest online banking price among standalone Norwegian savings banks, and file exchange costs NOK 1,500 to set up plus NOK 5 per transaction. The CREMUL option costs NOK 2,000 setup and NOK 350/mo.',
-  'Ekstra bruker: 40 kr/mnd + 50 kr i opprettelse': 'Additional user: NOK 40/mo + NOK 50 setup',
-  'Filinnsending/-uthenting: 5 kr per transaksjon': 'File submission/retrieval: NOK 5 per transaction',
+  'nettbank med filutveksling (200 kr for lag/foreninger og landbrukskunder)':
+    'online banking with file exchange (NOK 200 for clubs/associations and agricultural customers)',
+  'med filutveksling (uten: 0 kr)': 'file exchange (without: NOK 0)',
+  'etablering eller overgang til nettbank med filutveksling (uten filutveksling: 0 kr)':
+    'setup or upgrade to online banking with file exchange (without file exchange: NOK 0)',
+  '150 kr via ERP; test 1 000–1 600 kr': 'NOK 150 via ERP; test NOK 1,000–1,600',
+  'OCR-avtale (via Nets): 90 kr/mnd og 2,25 kr per transaksjon med KID':
+    'OCR agreement (via Nets): NOK 90/mo and NOK 2.25 per transaction with KID',
+  'Registrering/endring av avtale: 500 kr (150 kr når avtalen registreres av ERP-leverandør)':
+    'Agreement registration/change: NOK 500 (NOK 150 when registered by an ERP provider)',
+  'Testgebyr ved etablering: 1 000 kr (test uten giro) eller 1 600 kr ved etablering/endring':
+    'Testing fee on setup: NOK 1,000 (test without giro) or NOK 1,600 on setup/change',
+  'Innbetaling Total / Egiro: 90 kr/mnd, 2,25 kr med KID og 2,50 kr uten KID/med melding':
+    'Innbetaling Total / Egiro: NOK 90/mo, NOK 2.25 with KID, and NOK 2.50 without KID/with message',
+  'Filforsendelse fra MPS: 5 kr. Transaksjonsliste per konto: 100 kr':
+    'File transfer from MPS: NOK 5. Transaction list per account: NOK 100',
+  'Høyeste nettbankpris blant de rene sparebankene, og filutveksling koster 1 500 kr å etablere pluss 5 kr per fil. CREMUL via Evry koster 2 000 kr i etablering og 350 kr/mnd, og OCR-testing kan gi betydelige engangsgebyrer.':
+    'Highest online banking price among standalone savings banks, and file exchange costs NOK 1,500 to set up plus NOK 5 per file. CREMUL via Evry costs NOK 2,000 setup and NOK 350/mo, and OCR testing can add substantial one-time fees.',
+  'Ekstra bruker: 40 kr/mnd + 50 kr i innmeldingsavgift':
+    'Additional user: NOK 40/mo + NOK 50 registration fee',
+  'Fil inn og ut av Nettbank Bedrift (OCR, Egiro, remittering m.m.): 5 kr per fil':
+    'File in and out of Nettbank Bedrift (OCR, Egiro, remittance, etc.): NOK 5 per file',
   'CREMUL via Evry: 2 000 kr etablering + 350 kr/mnd': 'CREMUL via Evry: NOK 2,000 setup + NOK 350/mo',
   'Overgang fra uten til med filutveksling: 1 500 kr':
     'Upgrading from without to with file exchange: NOK 1,500',
-  'Betaling med KID: 2,25 kr': 'Payment with KID: NOK 2.25',
-  'Sparebanken Norge (Sør)': 'Sparebanken Norge (South)',
-  'tidl. Sparebanken Sør, fusjonert med Sparebanken Vest 2025':
-    'formerly Sparebanken Sør, merged with Sparebanken Vest in 2025',
-  'basis kundeforhold; Nettbedrift i seg selv 0 kr':
-    'basic customer relationship; Nettbedrift itself is NOK 0',
-  '95 kr basis + 350 kr regnskapsintegrasjon/filtjenester':
-    'NOK 95 base + NOK 350 accounting integration/file services',
-  'SFTP-oppsett hos TietoEVRY: 10 000 kr': 'SFTP setup with TietoEVRY: NOK 10,000',
-  'Nettbedrift er annonsert til 0 kr, men forutsetter «basis kundeforhold» til 95 kr/mnd, en obligatorisk kostnad som ikke framgår av nettbankprisen. Betaling med melding koster 5,50 kr.':
-    'Nettbedrift is advertised at NOK 0, but requires a "basic customer relationship" at NOK 95/mo, a mandatory fee not shown in the online banking price. Payment with a message costs NOK 5.50.',
-  'Basis kundeforhold (obligatorisk): 95 kr/mnd': 'Basic customer relationship (mandatory): NOK 95/mo',
-  'Ekstra bruker: 50 kr': 'Additional user: NOK 50',
-  'Underavtale: 100 kr/mnd uten integrasjon, 150 kr/mnd med':
-    'Sub-agreement: NOK 100/mo without integration, NOK 150/mo with',
-  'SFTP-kommunikasjon: 10 000 kr etablering': 'SFTP communication: NOK 10,000 setup',
-  'Betaling med KID: 1,75 kr. Med melding: 5,50 kr. Lønn: 2 kr':
-    'Payment with KID: NOK 1.75. With message: NOK 5.50. Payroll: NOK 2',
-  'Nettbedrift, en bruker inkludert': 'Nettbedrift, one user included',
-  'Nettbedrift + filtjenester, faktureres samlet': 'Nettbedrift + file services, billed together',
-  'etablering av filtjenester (Nettbedrift 0 kr)': 'file services setup (Nettbedrift NOK 0)',
-  'Filtjenester dobler månedsprisen til 500 kr. sFTP og filkommunikasjon har ingen publisert pris i det hele tatt, så du må kontakte Cash Management for tilbud.':
-    'File services double the monthly fee to NOK 500. sFTP and file communication have no published price at all, so you have to contact Cash Management for a quote.',
-  'Ekstra bruker: 40 kr/mnd': 'Additional user: NOK 40/mo',
+  'Utbetaling med KID: 2,25 kr': 'Outgoing payment with KID: NOK 2.25',
+
+  // Sparebanken Norge
+  'tidl. Sparebanken Vest og Sparebanken Sør': 'formerly Sparebanken Vest and Sparebanken Sør',
+  'basis kundeforhold (nettbank 0 kr)': 'base fee (online banking NOK 0)',
+  'basis kundeforhold 95 kr/mnd; selve standard nettbank bedrift med en bruker er 0 kr':
+    'basic customer relationship NOK 95/mo; standard business online banking with one user is NOK 0',
+  'inkl. basis kundeforhold': 'incl. base relationship fee',
+  'tillegg for regnskapsintegrasjon/filtjenester 350 kr/mnd (inkluderer eventuell pris for basis kundeforhold)':
+    'add-on for accounting integration/file services NOK 350/mo (includes any basic customer relationship fee)',
+  'SFTP ISO20022: 10 000 kr': 'SFTP ISO20022: NOK 10,000',
+  '0 kr for standard nettbank/integrasjon; egen SFTP-tilgang for ISO20022-filer koster 10 000 kr':
+    'NOK 0 for standard online banking/integration; dedicated SFTP access for ISO20022 files costs NOK 10,000',
+  'OCR: 550 kr etablering, 95 kr/mnd og 2,25 kr per innbetaling med KID':
+    'OCR: NOK 550 setup, NOK 95/mo, and NOK 2.25 per incoming KID payment',
+  'eGiro innbetaling og Innbetaling total: 550 kr etablering, 95 kr/mnd, 2,25 kr med KID og 2,50 kr uten KID':
+    'eGiro incoming and Innbetaling total: NOK 550 setup, NOK 95/mo, NOK 2.25 with KID, and NOK 2.50 without KID',
+  'Filforsendelse til og fra MPS: 5 kr per konto og fil':
+    'File transfer to and from MPS: NOK 5 per account and file',
+  'Endring av avtale: 300 kr. Transaksjonslister fra MPS eller banken: 100 kr per liste':
+    'Agreement change: NOK 300. Transaction lists from MPS or the bank: NOK 100 per list',
+  'Standard nettbank står til 0 kr, men forutsetter obligatorisk «basis kundeforhold» til 95 kr/mnd. Utbetaling med melding koster 5,50 kr, og både datteravtaler, ekstra brukere og OCR-filforsendelser kommer i tillegg.':
+    'Standard online banking is listed at NOK 0, but requires a mandatory "basic customer relationship" at NOK 95/mo. Outgoing payment with a message costs NOK 5.50, and subsidiary agreements, extra users, and OCR file transfers cost extra.',
+  'Basis kundeforhold (obligatorisk for vanlige bedrifter): 95 kr/mnd (inkludert i 350 kr-prisen for regnskapsintegrasjon)':
+    'Basic customer relationship (mandatory for regular businesses): NOK 95/mo (included in the NOK 350 accounting integration price)',
+  'Ekstra bruker i standard nettbank: 50 kr/mnd': 'Additional user in standard online banking: NOK 50/mo',
+  'Datteravtale: 100 kr/mnd uten integrasjon, 150 kr/mnd med regnskapsintegrasjon':
+    'Subsidiary agreement: NOK 100/mo without integration, NOK 150/mo with accounting integration',
+  'Utbetaling: 1,75 kr med KID, 2 kr lønn, 5,50 kr med melding eller strukturert info':
+    'Outgoing payment: NOK 1.75 with KID, NOK 2 payroll, NOK 5.50 with message or structured info',
+  'Egen SFTP-tilgang for ISO20022-betalingsfiler: 10 000 kr etablering. Bedriftskort: 300 kr/år + 2,50 kr per varekjøp':
+    'Dedicated SFTP access for ISO20022 payment files: NOK 10,000 setup. Business card: NOK 300/yr + NOK 2.50 per purchase',
+
+  // Handelsbanken
+  'Nettbedrift, en bruker inkl.': 'Nettbedrift, one user incl.',
+  'Nettbedrift (inkl. Insight), en bruker inkludert': 'Nettbedrift (incl. Insight), one user included',
+  'Nettbedrift + filtjenester': 'Nettbedrift + file services',
+  'Nettbedrift (250 kr) + filtjenester (250 kr), faktureres samlet':
+    'Nettbedrift (NOK 250) + file services (NOK 250), billed together',
+  'filtjenester (Nettbedrift 0 kr)': 'file services (Nettbedrift NOK 0)',
+  'etableringspris for filtjenester (Nettbedrift uten filtjenester: 0 kr)':
+    'file services setup fee (Nettbedrift without file services: NOK 0)',
+  '120 kr/mnd og 850 kr fra 2027': 'NOK 120/mo and NOK 850 from 2027',
+  'OCR Giro: 800 kr etablering (850 kr fra 1. jan. 2027), 110 kr/mnd (120 kr fra 2027) og 2,25 kr per innbetaling med KID':
+    'OCR Giro: NOK 800 setup (NOK 850 from 1 Jan 2027), NOK 110/mo (NOK 120 from 2027), and NOK 2.25 per incoming KID payment',
+  'Egiro / Innbetaling total: 800 kr etablering (850 kr fra 2027), 120 kr/mnd (130 kr fra 2027), 2,25 kr med KID og 2,75 kr uten KID':
+    'Egiro / Innbetaling total: NOK 800 setup (NOK 850 from 2027), NOK 120/mo (NOK 130 from 2027), NOK 2.25 with KID, and NOK 2.75 without KID',
+  'Filforsendelser per oppdrag: 6 kr. Endring eller sletting av avtale: 550 kr (600 kr fra 2027)':
+    'File transfers per batch: NOK 6. Agreement change or cancellation: NOK 550 (NOK 600 from 2027)',
+  'Manuelt registrert KID og transaksjonsliste A+B: 120 kr (130 kr fra 2027)':
+    'Manually registered KID and transaction list A+B: NOK 120 (NOK 130 from 2027)',
+  'Test av ny avtale/endring: 2 200 kr per påbegynt time (2 300 kr fra 2027)':
+    'Testing a new agreement/change: NOK 2,200 per commenced hour (NOK 2,300 from 2027)',
+  'Filtjenester dobler månedsprisen til 500 kr og koster 1 500 kr i etablering. OCR-prisene er også blant de høyeste, med varslet prisøkning fra 1. januar 2027 og høye gebyrer for endring og testing.':
+    'File services double the monthly fee to NOK 500 and cost NOK 1,500 to set up. OCR prices are also among the highest, with an announced price increase from 1 January 2027 and high fees for changes and testing.',
+  'Ekstra bruker utover 1: 40 kr/mnd': 'Additional user beyond 1: NOK 40/mo',
   'Tilleggsavtale: 100 kr/mnd': 'Additional agreement: NOK 100/mo',
   'Kontoinformasjon fra utenlandsk bank: 150 kr/konto/mnd':
     'Account information from a foreign bank: NOK 150/account/mo',
-  'sFTP og filkommunikasjon: pris på forespørsel': 'sFTP and file communication: price on request',
+  'Host-to-host filkommunikasjon (SFTP): 5 000 kr/år (endres til 400 kr/mnd fra 1. jan. 2027)':
+    'Host-to-host file communication (SFTP): NOK 5,000/yr (changing to NOK 400/mo from 1 Jan 2027)',
+
+  // Danske Bank
+  'District, per landmodul': 'District, per country module',
   'District: kontoopplysninger og onlinetjenester, per landmodul':
     'District: account information and online services, per country module',
+  'District med filoverføring': 'District with file transfer',
   'District med filoverføring, per landmodul': 'District with file transfer, per country module',
-  '1 000 kr District + 4 000 kr API-integrasjon': 'NOK 1,000 District + NOK 4,000 API integration',
-  'Dyreste oppstart i oversikten: 4 000 kr bare i engangsgebyr for API-integrasjon, og 3 000 kr hvis filoverføring etableres i stedet. Abonnementet prises per landmodul, og rapportmoduler kommer i tillegg.':
-    'Most expensive setup in the comparison: NOK 4,000 in one-time setup fee for API integration alone, or NOK 3,000 if file transfer is set up instead. The subscription is priced per country module, and reporting modules cost extra.',
-  'API-integrasjon, engangsgebyr for etablering: 4 000 kr':
-    'API integration, one-time setup fee: NOK 4,000',
+  '1 000 District + 4 000 API': 'NOK 1,000 District + 4,000 API',
+  '1 000 kr District + 4 000 kr API-integrasjon (eller 3 000 kr totalt for District med filoverføring)':
+    'NOK 1,000 District + NOK 4,000 API integration (or NOK 3,000 total for District with file transfer)',
+  'dyrest på OCR i oversikten': 'highest OCR fees in comparison',
+  'OCR (prisliste 29. sep. 2026): 1 645 kr etablering/endring, 130 kr/mnd og 2,75 kr per KID (returinformasjon)':
+    'OCR (price list 29 Sep 2026): NOK 1,645 setup/change, NOK 130/mo, and NOK 2.75 per KID (return data)',
+  'eGiro (Cremul) / Innbetaling total: 1 645 kr etablering, 130 kr/mnd (hvis OCR ikke brukes), 2,75 kr med KID og 3,00 kr uten KID':
+    'eGiro (Cremul) / Innbetaling total: NOK 1,645 setup, NOK 130/mo (if OCR is not used), NOK 2.75 with KID, and NOK 3.00 without KID',
+  'Filforsendelse: 6 kr per oppdrag. Sletting av avtale: 440 kr':
+    'File transfer: NOK 6 per batch. Agreement cancellation: NOK 440',
+  'Test OCR: 1 860 kr. Transaksjonsliste: 130 kr per liste. Manuelt registrert KID: 105 kr':
+    'OCR test: NOK 1,860. Transaction list: NOK 130 per list. Manually registered KID: NOK 105',
+  'Dyreste oppstart og dyreste OCR-avtale i oversikten: 4 000 kr i engangsgebyr for API-integrasjon, 1 645 kr bare for å etablere OCR og 2,75 kr per KID-innbetaling. District prises per landmodul, og rapportmoduler kommer i tillegg.':
+    'Highest setup fee and highest OCR agreement cost in this comparison: NOK 4,000 one-time fee for API integration, NOK 1,645 just to set up OCR, and NOK 2.75 per incoming KID payment. District is billed per country module, and reporting modules cost extra.',
+  'API-integrasjon, engangsgebyr for etablering: 4 000 kr (eks. mva)':
+    'API integration, one-time setup fee: NOK 4,000 (excl. VAT)',
   'Etablering District med filoverføring: 3 000 kr': 'District setup with file transfer: NOK 3,000',
-  'Ekstra foretak: 1 000 kr etablering + 100 kr/mnd': 'Additional entity: NOK 1,000 setup + NOK 100/mo',
+  'Ekstra foretak på samme avtale: 1 000 kr etablering + 100 kr/mnd':
+    'Additional entity on the same agreement: NOK 1,000 setup + NOK 100/mo',
   'Statistikk og rapporter: 110 kr/mnd (bedrift) / 330 kr/mnd (konsern)':
     'Statistics and reports: NOK 110/mo (company) / NOK 330/mo (group)',
-  'Cash Flow Forecast: 790 kr/mnd + 250 kr per ekstra bruker':
-    'Cash Flow Forecast: NOK 790/mo + NOK 250 per additional user',
+  'Cash Flow Forecast: 790 kr/mnd (inkl. 2 brukere) + 250 kr per ekstra bruker (eks. mva)':
+    'Cash Flow Forecast: NOK 790/mo (incl. 2 users) + NOK 250 per extra user (excl. VAT)',
+
+  // Lunar Business
   'dansk e-pengeforetak, ikke norsk bank': 'Danish e-money institution, not a Norwegian bank',
-  'Ikke norsk bank': 'Not a Norwegian bank',
   'Solo, for enkeltpersonforetak': 'Solo, for sole proprietorships (ENK)',
-  'Ikke oppgitt': 'Not disclosed',
-  'ingen bankintegrasjon, bare CSV-eksport': 'no bank integration, CSV export only',
-  'Selve prisen er lav og flat, men det finnes ingen integrasjon å kjøpe. Den reelle kostnaden er manuelt arbeid: uten KID/OCR må hver innbetaling matches for hånd.':
-    'The headline price is low and flat, but there is no integration available to buy. The real cost is manual work: without KID/OCR, every incoming payment must be matched by hand.',
-  'Ingen KID/OCR-innbetaling og ingen OCR-avtale': 'No KID/OCR incoming payments and no OCR agreement',
-  'Ingen bankintegrasjon mot regnskapssystem. Kontoutskrift eksporteres som CSV':
-    'No bank integration with accounting systems. Statements are exported as CSV',
-  'Inkluderer Visa-kort, 3 % innskuddsrente inntil 1 mill. kr':
+  'Solo-pakke for enkeltpersonforetak (ENK)': 'Solo plan for sole proprietorships (ENK)',
+  'ingen integrasjon, kun CSV': 'no integration, CSV only',
+  'ingen bankintegrasjon mot norske regnskapssystemer, bare manuell CSV-eksport':
+    'no bank integration with Norwegian accounting systems, manual CSV export only',
+  'gratis registrering': 'free registration',
+  '0 kr i registrering og etablering': 'NOK 0 registration and setup',
+  'ingen norsk OCR-avtale': 'no Norwegian OCR agreement',
+  'Ingen norsk OCR-avtale': 'No Norwegian OCR agreement',
+  'Lunar er en dansk utfordrerbank og er ikke tilkoblet norsk Nets/MPS OCR-avtale':
+    'Lunar is a Danish challenger bank and is not connected to the Norwegian Nets/MPS OCR scheme',
+  'Du kan ikke sende ut fakturaer med norsk KID som avstemmes automatisk i banken':
+    'You cannot issue invoices with Norwegian KID that reconcile automatically in the bank',
+  'Kunder må betale med fakturanummer i meldingsfeltet, og hver innbetaling må avstemmes manuelt':
+    'Customers must pay using the invoice number in the message field, and each payment must be reconciled manually',
+  'Selve prisen er lav og flat uten oppstartsgebyr, men det finnes verken regnskapsintegrasjon eller OCR/KID-avtale å kjøpe. Den reelle kostnaden er manuelt arbeid med avstemming og CSV-eksport.':
+    'The headline price is low and flat with no setup fee, but neither accounting integration nor an OCR/KID agreement is available. The real cost is manual reconciliation and CSV export.',
+  'Ingen KID/OCR-innbetaling og ingen norsk OCR-avtale':
+    'No KID/OCR incoming payments and no Norwegian OCR agreement',
+  'Ingen bankintegrasjon mot norske regnskapssystemer; kontoutskrift eksporteres som CSV':
+    'No bank integration with Norwegian accounting systems; statements are exported as CSV',
+  'Inkluderer Visa-kort og 3 % innskuddsrente inntil 1 mill. kr':
     'Includes a Visa card and 3% deposit interest up to NOK 1 million',
-  'Ingen KID/OCR, innbetalinger må matches manuelt':
-    'No KID/OCR; incoming payments must be matched manually',
-  'Sparebanken Norge (Vest)': 'Sparebanken Norge (West)',
-  'tidl. Sparebanken Vest, fusjonert med Sparebanken Sør 2025':
-    'formerly Sparebanken Vest, merged with Sparebanken Sør in 2025',
-  'Nivået er antatt likt Sør-delen av samme bank, som har identisk kategoristruktur i prislisten. Ikke etterprøvd, så behandle det som ubekreftet.':
-    'The level is assumed to match the South division of the same bank, which has an identical category structure in its price list. Not verified, so treat this as unconfirmed.',
-  'Prislisten har egne kategorier for Nettbank bedrift og Basis kundeforhold, men beløpene lastes inn i nettleseren og finnes ikke i sidekilden.':
-    'The price list has dedicated categories for Nettbank bedrift and Basis kundeforhold, but the amounts are loaded client-side in the browser and do not appear in the page source.',
-  'Sør-delen av samme bank: 95 kr/mnd basis + 350 kr/mnd regnskapsintegrasjon.':
-    'The South division of the same bank: NOK 95/mo base + NOK 350/mo accounting integration.',
-  'Prislisten på spv.no rendres i nettleseren, og beløpene lot seg ikke lese ut av sidekilden. Ring 915 05555 (valg 3-1) eller åpne prislisten i nettleser for gjeldende priser.':
-    'The price list on spv.no is rendered in the browser, so the figures could not be extracted from the page source. Call 915 05555 (option 3-1) or open the price list in a browser for current prices.',
-  'KID og OCR': 'KID and OCR',
-  'Hvorfor KID-kolonnen er avgjørende': 'Why the KID column matters',
-  'KID knytter en innbetaling automatisk til riktig faktura. Uten KID og OCR-avtale må hver innbetaling matches manuelt.':
-    'KID automatically matches an incoming payment to the right invoice. Without KID and an OCR agreement, every incoming payment must be reconciled manually.',
-  'Utenlandske banker og e-pengeforetak mangler ofte norsk kontonummer, OCR-avtale og bankintegrasjon mot norske regnskapssystemer. Da flyttes kostnaden bare over i manuelt arbeid.':
-    'Foreign banks and e-money institutions often lack a Norwegian account number, OCR agreement, and bank integration with Norwegian accounting systems. The cost simply shifts into manual labour.',
+
+  // Findings, guides, rating scale & methodology
+  'Hva tallene viser': 'What the numbers show',
+  'Bankenes API-pakker spenner 89–550 kr/mnd': 'Bank API packages range from NOK 89 to 550/mo',
+  '(6,2× forskjell), men støttes ikke og trengs ikke i Myntos: du betaler i praksis bare for å slippe å fornye PSD2-samtykket med BankID hver 180. dag.':
+    '(a 6.2× difference), but are not supported or needed in Myntos: in practice you are only paying to avoid renewing PSD2 consent with BankID every 180 days.',
+  'KID og OCR varierer mer enn mange tror:': 'KID and OCR vary more than most expect:',
+  'Månedsavgift fra 0 kr (Folio Standard+) og 80 kr (Cultura Bank) til 130 kr (Danske Bank). Pris per KID-innbetaling går fra 1,00 kr til 2,75 kr.':
+    'Monthly fees run from NOK 0 (Folio Standard+) and NOK 80 (Cultura Bank) up to NOK 130 (Danske Bank). Per-KID payment fees range from NOK 1.00 to NOK 2.75.',
+  'Etablering av OCR koster 0–1 645 kr:': 'OCR setup costs NOK 0–1,645:',
+  'Folio tar 0 kr og DNB 300 kr, mens de fleste sparebankene ligger på 500–550 kr og Danske Bank tar 1 645 kr.':
+    'Folio charges NOK 0 and DNB NOK 300, while most savings banks charge NOK 500–550 and Danske Bank charges NOK 1,645.',
+  'Pass på gebyret for innbetalinger uten KID:': 'Watch out for the fee on incoming payments without KID:',
+  'På avtaler med totalinnbetaling (som DNB Innbetalingsavtale, eGiro og Cremul) tar bankene ofte 2,00–3,00 kr også for vanlige overføringer, refusjoner og Vipps- eller Stripe-utbetalinger.':
+    'On full incoming-payment agreements (such as DNB Innbetalingsavtale, eGiro, and Cremul), banks often charge NOK 2.00–3.00 even on regular transfers, refunds, and Vipps or Stripe payouts.',
+  '«0 kr» betyr sjelden gratis bank:': '"NOK 0" rarely means free banking:',
+  'Hos DNB krever vanlig drift pakken Banktjenester (69 kr/mnd), og Sparebanken Norge krever basis kundeforhold (95 kr/mnd). SpareBank 1 SMN har reelt 0-gulv uten obligatorisk pakke.':
+    'At DNB, day-to-day operations require the Banktjenester package (NOK 69/mo), and Sparebanken Norge requires a basic customer relationship (NOK 95/mo). SpareBank 1 SMN has a true NOK 0 floor without a mandatory bundle.',
+  'Oppdaterte sammenslåinger og prislister:': 'Updated mergers and price lists:',
+  'Sparebanken Vest og Sparebanken Sør har nå samlet prislisten under':
+    'Sparebanken Vest and Sparebanken Sør have now unified their price list under',
+  ', og Handelsbanken har varslet nye OCR-priser fra 1. januar 2027.':
+    ', and Handelsbanken has announced new OCR prices taking effect on 1 January 2027.',
+  'Hvorfor KID og OCR er avgjørende': 'Why KID and OCR matter',
+  'KID knytter en innbetaling automatisk til riktig faktura. For å bruke KID må bedriften ha en aktiv OCR-avtale i banken (driftet av Mastercard Payment Services). Kostnaden består nesten alltid av tre deler: et engangsgebyr for etablering, en fast månedsavgift per avtale og stykkpris per innkommende betaling.':
+    'KID automatically matches an incoming payment to the right invoice. To use KID, your company needs an active OCR agreement with its bank (operated by Mastercard Payment Services). The cost almost always has three parts: a one-time setup fee, a fixed monthly fee per agreement, and a per-payment transaction fee.',
+  'Sender du bare noen få fakturaer i måneden, trenger du ikke OCR-avtale i det hele tatt: kunden betaler vanlig til kontonummeret med fakturanummeret i meldingsfeltet. Utenlandske e-pengeforetak mangler ofte både norsk OCR-avtale og bankintegrasjon, slik at du heller ikke får muligheten når volumet vokser.':
+    'If you only send a handful of invoices a month, you do not need an OCR agreement at all: the customer pays to your account number with the invoice number in the message field. Foreign e-money providers often lack both Norwegian OCR agreements and bank integration, so you will not have that option when volume grows.',
   'Uten KID/OCR her:': 'Without KID/OCR here:',
-  Bankintegrasjon: 'Bank integration',
-  '«API» betyr bankintegrasjon, ikke et åpent API':
-    '"API" means bank integration, not an open API',
-  'Ingen av bankene selger et åpent utvikler-API til denne prisen. Du betaler for at banken kobler kontoen til regnskapssystemer den allerede har godkjent (som Fiken, Tripletex, PowerOffice Go eller Visma).':
-    'None of the banks sell an open developer API at this price. You are paying the bank to connect your account to accounting systems it has already approved (such as Fiken, Tripletex, PowerOffice Go, or Visma).',
-  'I Myntos kan du enten avstemme gratis med kontoutskrift (camt.053) og betalingsfil (pain.001) uten å betale bankens API-pakke, eller aktivere direkte PSD2-bankkobling via ZTL Payment (inkludert i valgfrie betalte planer, støtter 90 norske banker). Flere banker krever likevel egen bedriftspakke i nettbanken før PSD2-samtykke kan aktiveres, så kontroller vilkårene hos banken din.':
-    'In Myntos you can either reconcile for free with bank statements (camt.053) and payment files (pain.001) without paying for your bank’s API package, or activate live PSD2 bank integration via ZTL Payment (included on optional paid plans, supporting 90 Norwegian banks). Several banks still require a business online-banking package before PSD2 consent can be activated, so check your bank’s terms.',
-  Vurderingsskala: 'Rating scale',
+  'Hvorfor Myntos ikke bruker bankenes API-pakker':
+    'Why Myntos does not use bank API packages',
+  'Ingen av bankene selger et åpent utvikler-API til denne prisen, og Myntos støtter ikke bankenes egne månedlige API-pakker i dag. Det du egentlig får for 89–550 kr/mnd hos banken er i hovedsak en permanent kobling mot utvalgte regnskapssystemer (som Fiken, Tripletex, PowerOffice Go eller Visma), i stedet for å fornye et vanlig PSD2-samtykke med BankID hver 180. dag.':
+    'None of the banks sell an open developer API at this price, and Myntos does not support banks\' own monthly API packages today. What you actually get for NOK 89–550/mo from the bank is essentially a permanent connection to selected accounting systems (such as Fiken, Tripletex, PowerOffice Go, or Visma), instead of renewing a standard PSD2 consent with BankID every 180 days.',
+  'I Myntos kan du alltid avstemme gratis med kontoutskrift (camt.053), OCR-fil og betalingsfil (pain.001) uten å betale bankens API-pakke. Vil du ha automatisk kontosynk og direkte utbetalinger, kan du aktivere PSD2-bankkobling via ZTL Payment (krever aktivt betalt abonnement, ikke prøveperiode; støtter 90 norske banker) og bare fornye samtykket med BankID to ganger i året.':
+    'In Myntos you can always reconcile for free with bank statements (camt.053), OCR files, and payment files (pain.001) without paying for your bank\'s API package. If you want automatic account sync and direct payouts, you can enable PSD2 bank integration via ZTL Payment (requires an active paid subscription, not a free trial; supports 90 Norwegian banks) and simply renew consent with BankID twice a year.',
+  'Gjennomførte utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utland (eks. mva, fakturert månedlig når samlet beløp når 100 kr). Flere banker krever likevel en ordinær bedriftspakke i nettbanken før PSD2-samtykke kan aktiveres, så kontroller vilkårene hos banken din.':
+    'Completed outgoing PSD2 payments cost NOK 2.50 domestically, NOK 5.00 per domestic salary transaction, and NOK 0 internationally (excl. VAT, invoiced monthly once total unbilled fees reach NOK 100). Several banks still require a regular business online-banking package before PSD2 consent can be activated, so check your bank\'s terms.',
   'Hvordan «skjulte gebyrer» er vurdert': 'How "hidden fees" are rated',
-  'Nivået viser hvor stor del av den reelle månedskostnaden som ligger':
-    'The rating shows how much of the true monthly cost sits',
+  'Nivået viser hvor stor del av den reelle kostnaden som ligger':
+    'The rating shows how much of the true cost sits',
   utenfor: 'outside',
-  'månedsprisen (ekstra brukere, kontoer, stykkpris per betaling og oppstartsgebyr). Begrunnelsen står under «Hva ligger utenfor» på hver rad.':
-    'the monthly fee (additional users, accounts, per-payment charges, and setup fees). The rationale is listed under "What is excluded" on each row.',
+  'månedsprisen (ekstra brukere, kontoer, stykkpris per betaling, OCR-tillegg og etableringsgebyr). Klikk':
+    'the monthly fee (additional users, accounts, per-payment charges, OCR add-ons, and setup fees). Click',
+  'på en bank for full begrunnelse.': 'on any bank for the full rationale.',
   'Månedsprisen dekker nettbank og integrasjon. Ingen stykkpris på vanlige betalinger.':
     'The monthly fee covers online banking and integration. No per-item charge on regular payments.',
-  'Ett eller to små påslag, typisk per ekstra bruker. Ingen etableringsgebyr av betydning.':
-    'One or two small add-ons, typically per extra user. No significant setup fee.',
-  'Flere påslag, stykkpris på ordinære betalinger, eller etableringsgebyr som må med.':
-    'Multiple add-ons, per-item charges on standard payments, or a setup fee you have to factor in.',
-  'Prisen stables av flere abonnementsledd, eller oppstarten koster tusenvis av kroner.':
-    'The price stacks across multiple subscription layers, or setup costs thousands of kroner.',
-  Hovedfunn: 'Key findings',
-  'Hva tallene viser': 'What the numbers show',
-  'Spennet på bankintegrasjon er': 'The range for bank integration is',
-  '89–550 kr/mnd': 'NOK 89–550/mo',
-  '(6,2× forskjell mellom billigste og dyreste).': '(a 6.2× difference between cheapest and most expensive).',
-  '«0 kr» betyr sjelden gratis bank.': '"NOK 0" rarely means free banking.',
-  'Hos DNB krever drift pakken Banktjenester (69 kr/mnd), og Sparebanken Norge krever basis kundeforhold (95 kr/mnd). SpareBank 1 SMN er den eneste med reelt 0-gulv uten obligatorisk pakke.':
-    'At DNB, day-to-day operations require the Banktjenester package (NOK 69/mo), and Sparebanken Norge requires a basic customer relationship (NOK 95/mo). SpareBank 1 SMN is the only bank with a true NOK 0 floor without a mandatory bundle.',
-  'Oppstart varierer mest:': 'Setup fees vary the most:',
-  'fra 0 kr (DNB, SpareBank 1 SMN) til 5 000 kr hos Danske Bank (4 000 kr alene for API-oppsett).':
-    'from NOK 0 (DNB, SpareBank 1 SMN) to NOK 5,000 at Danske Bank (NOK 4,000 for API setup alone).',
-  'Storbankene er dyrest:': 'The major banks are the most expensive:',
-  'Nordea og Danske Bank er de eneste med «Høy». Hos Nordea stables prisen per selskap, bruker og konto.':
-    'Nordea and Danske Bank are the only ones rated "High". At Nordea, charges stack per company, per user, and per account.',
-  'Navnebytter i 2025:': 'Name changes in 2025:',
-  'Sparebanken Vest + Sør er nå': 'Sparebanken Vest + Sør is now',
-  ', og SR-Bank er': ', and SR-Bank is',
-  ', men prislistene er fortsatt separate.': ', though their price lists remain separate.',
-  'Hvert tall er lest ut av bankens egen publiserte prisliste på datoen i rad-kilden, ikke fra tredjeparts sammenligningssider. Der banken oppgir flere pakker, er den billigste pakken som faktisk inneholder regnskapsintegrasjon brukt i «Nettbank + API». Der en pris ikke er publisert, står det':
-    'Every figure is read directly from the bank\'s own published price list on the date shown in the row source, not from third-party comparison sites. Where a bank lists multiple packages, the cheapest package that actually includes accounting integration is used under "Online banking + API". Where a price is not published, it is marked',
-  ', og den er ikke estimert. Datagrunnlaget ligger i':
-    ', and is not estimated. The underlying dataset lives in',
-  'og tar imot rettelser.': 'and accepts corrections.',
-  'Mangler banken din, eller er en pris feil? Prisdata blir utdatert fort, så send inn en rettelse med lenke til prislisten, så blir raden oppdatert med ny dato.':
-    'Is your bank missing, or is a price wrong? Pricing data goes stale quickly, so submit a correction with a link to the price list and the row will be updated with a new date.',
+  'Ett eller to tydelige påslag, typisk per ekstra bruker eller OCR-transaksjon. Lite eller ingen etableringsgebyr.':
+    'One or two clear add-ons, typically per extra user or OCR transaction. Little or no setup fee.',
+  'Flere påslag, stykkpris på ordinære betalinger, eller etableringsgebyr som må regnes inn.':
+    'Multiple add-ons, per-item charges on standard payments, or a setup fee you need to factor in.',
+  'Prisen stables av flere abonnementsledd, eller oppstart og OCR-etablering koster tusenvis av kroner.':
+    'The price stacks across multiple subscription layers, or setup and OCR establishment cost thousands of kroner.',
+  'Metode og rettelser': 'Methodology and corrections',
+  'Hvert tall er lest direkte fra bankens egen publiserte prisliste på kontrolldatoen, ikke fra tredjeparts sammenligningssider. Der banken har flere pakker, brukes den rimeligste pakken med regnskapsintegrasjon i «Nettbank + API». Priser som ikke er publisert, merkes':
+    'Every figure is read directly from the bank\'s own published price list on the verification date, not from third-party comparison sites. Where a bank offers multiple packages, the cheapest package that includes accounting integration is used under "Online banking + API". Unpublished prices are marked',
+  'og estimeres aldri. Datagrunnlaget ligger åpent i':
+    'and are never estimated. The underlying dataset is publicly available in',
+  'Mangler banken din, eller har en pris endret seg?':
+    'Is your bank missing, or has a price changed?',
+  'Send inn en rettelse med lenke til prislisten':
+    'Submit a correction with a link to the price list',
+  ', så blir raden oppdatert med ny dato.': ', and the row will be updated with a new date.',
 
   // ===========================================================================
   // /kom-i-gang/ & /kom-i-gang/*: Migration guides
@@ -370,8 +656,8 @@ const EXACT: Record<string, string> = {
     'SAF-T is under reports, next to the Skatteetaten section.',
   'DNB Regnskap, SpareBank 1, Visma, Luca og resten.':
     'DNB Regnskap, SpareBank 1, Visma, Luca, and the rest.',
-  'Fiken og Tripletex side ved side med Myntos: pris, funksjoner og hva Myntos ikke gjør ennå.':
-    'Fiken and Tripletex side by side with Myntos: pricing, features, and what Myntos does not do yet.',
+  'Fiken, Tripletex, Conta, PowerOffice Go m.fl. side ved side med Myntos: priser, funksjoner og forskjeller.':
+    'Fiken, Tripletex, Conta, PowerOffice Go, and more side by side with Myntos: pricing, features, and differences.',
   'Se sammenligningen': 'See the comparison',
   'Før du flytter': 'Before you switch',
   'Rekkefølgen betyr mer enn tempoet. Det som gjør en flytting vond, er nesten alltid at ett av punktene under ble gjort etter det neste.':
@@ -393,8 +679,6 @@ const EXACT: Record<string, string> = {
     'The files from your previous program are your statutory documentation until those five years have passed. A cloud folder protected with two-factor authentication is enough; a laptop\'s Downloads folder is not.',
   'Ingen av stegene krever at du fører historikken på nytt. Den ligger i filene du nettopp lastet ned.':
     'None of the steps require you to re-enter your history. It is all in the files you just downloaded.',
-  'Menyveiene i guidene er kontrollert mot leverandørenes egne hjelpesider 13. august 2026. Menyer flyttes uten forvarsel, så hver guide har kildene sine nederst. De er alltid ferskere enn oss.':
-    'Menu paths in these guides were verified against each vendor\'s own help pages on 13 August 2026. Menus move without notice, so every guide links its sources at the bottom. They are always more up to date than we are.',
   'Klar til å begynne?': 'Ready to begin?',
   'Opprett kontoen først, så har du et sted å legge tallene når eksporten er ferdig.':
     'Create your account first so you have somewhere to put your numbers once the export finishes.',
@@ -471,6 +755,8 @@ const EXACT: Record<string, string> = {
   'Last ned bilag og vedlegg': 'Download vouchers and attachments',
   'Bilagene du har lastet opp i Conta må lastes ned separat. Oppbevaringsplikten gjelder dokumentasjonen, ikke bare tallene.':
     'Vouchers you uploaded to Conta must be downloaded separately. The statutory retention obligation covers the underlying documentation, not just the numbers.',
+  'Myntos støtter både SAF-T v1.30 og v1.40 (ZIP eller XML).':
+    'Myntos supports both SAF-T v1.30 and v1.40 (ZIP or XML).',
   'Bruker du Safari, pakkes ZIP-en ut automatisk ved nedlasting. Skru av «Åpne sikre filer etter nedlasting» under Innstillinger → Generelt, ellers mister du filen slik den ble levert.':
     'If you use Safari, it automatically unpacks ZIP archives on download. Turn off "Open \'safe\' files after downloading" under Settings → General, or you will lose the original archive as delivered.',
   'Har du startet lønnsåret i Conta, fullfør og send a-meldingen derfra før du flytter.':
@@ -519,7 +805,7 @@ const EXACT: Record<string, string> = {
   'Fiken: Inngående balanse med SAF-T-fil': 'Fiken: Opening balance with a SAF-T file',
   'Usikker på om Myntos passer? Se': 'Unsure if Myntos is right for you? See',
   'Myntos og Fiken sammenlignet': 'Myntos and Fiken compared',
-  ', med pris og det Myntos ikke gjør ennå.': ', with pricing and what Myntos does not do yet.',
+  ', med priser, funksjoner og forskjeller.': ', with pricing, features, and differences.',
   'Hent regnskapet fra Fiken': 'Import your books from Fiken',
 
   // /kom-i-gang/poweroffice-go/
@@ -616,14 +902,15 @@ const EXACT: Record<string, string> = {
   'Myntos er et regnskapsprogram. Tallene dine er ikke en inntektskilde for oss. Her står nøyaktig hva vi lagrer, hvorfor, hvor lenge og hvem som har tilgang.':
     'Myntos is an accounting program. Your numbers are not a revenue stream for us. Here is exactly what we store, why, for how long, and who has access.',
   Hovedpunkter: 'Highlights',
-  'Ingen sporing i regnskapet': 'No tracking inside the books',
+  'Ingen sporing': 'No tracking',
   'Full eksport': 'Full export',
   'Sist oppdatert 30. november 2026.': 'Last updated 30 November 2026.',
   'Sist oppdatert 2. desember 2026.': 'Last updated 2 December 2026.',
   'Sist oppdatert 6. desember 2026.': 'Last updated 6 December 2026.',
+  'Sist oppdatert 21. desember 2026.': 'Last updated 21 December 2026.',
   Innholdsfortegnelse: 'Table of contents',
   '1. Behandlingsansvarlig': '1. Data controller',
-  '2. Sporing og annonsemåling': '2. Tracking and ad measurement',
+  '2. Ingen sporing': '2. No tracking',
   '3. Hva vi lagrer om deg': '3. What we store about you',
   '4. Behandlingsgrunnlag': '4. Legal basis for processing',
   '5. Informasjonskapsler': '5. Cookies',
@@ -637,14 +924,14 @@ const EXACT: Record<string, string> = {
   'Kort oppsummert': 'In short',
   'Vi selger, leier ut eller deler aldri dataene dine, heller ikke anonymisert eller aggregert.':
     'We never sell, rent, or share your data, not even in anonymised or aggregated form.',
-  'Ingen annonser i Myntos, og ingen sporing på innloggede regnskapssider. På offentlige sider bruker vi Google Consent Mode v2 (Advanced-modus): ingen annonsekapsler settes uten ditt samtykke.':
-    'No ads in Myntos, and no tracking on signed-in accounting pages. On public pages we use Google Consent Mode v2 (Advanced mode): no advertising cookies are set without your consent.',
+  'Ingen annonser, ingen sporing og ingen analyseverktøy i Myntos.':
+    'No ads, no tracking, and no analytics tools in Myntos.',
   'Regnskapstallene dine trener ingen modeller, verken våre eller andres.':
     'Your accounting figures never train any models, neither ours nor anyone else\'s.',
   'Vi bruker ingenting fra regnskapet til å gjøre Myntos bedre, med mindre selskapet selv velger å dele det. Standard er ingenting.':
     'We use nothing from your books to improve Myntos unless the company explicitly chooses to share it. The default is nothing.',
-  'Uten samtykke bruker vi bare en nødvendig informasjonskapsel, som holder deg innlogget. Godtar du annonsemåling, setter Google førstepartskapsler for å måle annonseeffekt.':
-    'Without consent, we use only one essential cookie, which keeps you signed in. If you accept ad measurement, Google sets first-party cookies to measure ad effectiveness.',
+  'Vi bruker bare en nødvendig informasjonskapsel, som holder deg innlogget.':
+    'We use only one essential cookie, which keeps you signed in.',
   'Data lagres i EØS.': 'Data is stored in the EEA.',
   'Gir dere en egen KI-assistent en nøkkel, henter den regnskapet selv, og modellen dere valgte avgjør hvor det havner. Myntos sender det ikke noe sted.':
     'If you give your own AI assistant an API key, it fetches the books itself, and the model you chose determines where that data goes. Myntos does not send it anywhere.',
@@ -656,30 +943,11 @@ const EXACT: Record<string, string> = {
     ', which operates Myntos at myntos.no. Questions about privacy, access, or erasure may be sent to',
   'Kjører du Myntos på egen infrastruktur, gjelder ikke denne erklæringen. Da er det du som er behandlingsansvarlig, og vi har ingen tilgang til noe av det du lagrer.':
     'If you run Myntos on your own infrastructure, this policy does not apply. In that case you are the data controller, and we have no access to anything you store.',
-  'Inne i regnskapet er det ingen sporing.': 'There is no tracking inside the accounting workspace.',
-  'Innloggede regnskapssider (bilag, faktura, lønn, mva, skattemelding, analyse, KI og innstillinger), portalene for ansatte og timelister, og den anonyme':
-    'Signed-in accounting pages (vouchers, invoices, payroll, VAT, tax returns, analysis, AI, and settings), the employee and timesheet portals, and the anonymous',
+  'Verken de offentlige nettsidene på myntos.no, de innloggede regnskapssidene (bilag, faktura, lønn, mva, skattemelding, analyse, KI og innstillinger), portalene for ansatte og timelister eller den anonyme':
+    'Neither the public pages on myntos.no, the signed-in accounting pages (vouchers, invoices, payroll, VAT, tax returns, analysis, AI, and settings), the employee and timesheet portals, nor the anonymous',
   tilbakemeldingssiden: 'feedback page',
-  'laster aldri analyseverktøy, annonseskript eller andre tredjepartsskript. Vi bygger ingen profil av deg fra det du gjør i programmet, og regnskapsdata brukes aldri til annonsering.':
-    'never load analytics tools, advertising scripts, or other third-party scripts. We do not build any profile of you from what you do in the application, and accounting data is never used for advertising.',
-  'Annonsemåling på offentlige sider:': 'Ad measurement on public pages:',
-  'På de offentlige markedsføringssidene på myntos.no (for eksempel forsiden for utloggede, funksjoner, priser, sammenligninger og flytteguider) bruker vi Google-tagg (':
-    'On the public marketing pages on myntos.no (for example the signed-out home page, features, pricing, comparisons, and migration guides), we use the Google tag (',
-  ') i Google Consent Mode v2 (Advanced-modus). Formålet er utelukkende å måle om søkeannonser som leder til myntos.no fører til opprettet konto (':
-    ') in Google Consent Mode v2 (Advanced mode). The sole purpose is to measure whether search ads leading to myntos.no result in account creation (',
-  'Ingen annonsekapsler før du sier ja.': 'No advertising cookies before you say yes.',
-  'Frem til du aktivt trykker «Godta» i samtykkebanneret, står alle samtykkekategorier på':
-    'Until you actively click "Accept" in the consent banner, all consent categories remain set to',
-  med: 'with',
-  'slått på. Google setter da ingen informasjonskapsler og leser ikke lagrede annonseidentifikatorer på enheten din, men mottar kun anonyme, kapselløse signaler (blant annet sideadresse, tidspunkt, nettlesertype og IP-adresse ved oppslaget) for aggregert konverteringsmodellering. Trykker du «Avvis», forblir annonsekapsler avslått.':
-    'enabled. Google sets no cookies and reads no stored ad identifiers on your device, receiving only anonymous, cookieless signals (including page URL, timestamp, browser type, and IP address on the request) for aggregate conversion modelling. If you click "Reject", advertising cookies remain disabled.',
-  'Ingen person- eller regnskapsdata sendes.': 'No personal or accounting data is sent.',
-  'Hendelsene inneholder bare opprettelsesmetode (': 'The events contain only the sign-up method (',
-  ') ved ny konto, aldri navn, e-postadresse, organisasjonsnummer, selskapsnavn eller beløp. Automatisk innsamling av brukeropplysninger er slått av i Google-taggen, og skriptet lastes aldri på innloggede regnskapssider eller på lenker som inneholder invitasjons- eller innloggingstokener.':
-    ') for a new account, never your name, email address, organisation number, company name, or amounts. Automatic collection of user-provided data is disabled in the Google tag, and the script is never loaded on signed-in accounting pages or on links containing invitation or sign-in tokens.',
-  'Enkelt å trekke tilbake.': 'Easy to withdraw.',
-  'Du kan endre eller trekke tilbake samtykket til annonsekapsler når som helst i avsnitt 5 under, eller via «Informasjonskapsler» i bunnteksten. Kjører du Myntos på egen infrastruktur, er annonsemåling avslått som standard.':
-    'You can change or withdraw your consent to advertising cookies at any time in section 5 below, or via "Cookies" in the footer. If you run Myntos on your own infrastructure, ad measurement is turned off by default.',
+  'laster analyseverktøy, annonsenettverk, sosiale delingsknapper eller andre sporingsskript. Vi bygger ingen profil av deg fra det du gjør i programmet, og vi bruker aldri data fra Myntos til annonsering eller markedsføring.':
+    'load analytics tools, advertising networks, social share buttons, or other tracking scripts. We do not build any profile of you from what you do in the application, and we never use data from Myntos for advertising or marketing.',
   'Vis alle underpunkter': 'Expand all subsections',
   'Fold sammen underpunkter': 'Collapse all subsections',
   'Hvert område under er foldet sammen så det er lett å finne akkurat det du lurer på. Alt innhold er søkbart og åpnes automatisk ved direkte lenke.':
@@ -776,8 +1044,8 @@ const EXACT: Record<string, string> = {
     ', runs Google Gemini on Google Cloud Vertex AI in the EU (multi-region',
   '), uten modelltrening, uten nettsøk og med kun kortvarig minnebuffer i RAM (':
     '), without model training, without web search, and with only short-lived in-memory caching in RAM (',
-  ', aldri skrevet til disk; automatiske misbruksfiltre hos Google kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager). Bilder leses alltid på Løynds egne servere i Norge, uansett nivå: de større modellene (inkludert «Ultra») får bare teksten. Ingenting forlater EØS.':
-    ', never written to disk; automated abuse filters at Google may in exceptional cases retain a flagged request in the EU for up to 90 days). Images are always read on Løynd\'s own servers in Norway regardless of level: the larger models (including "Ultra") only ever receive the extracted text. Nothing leaves the EEA.',
+  ', aldri skrevet til disk; automatiske misbruksfiltre hos Google kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager). Digitale PDF-er leses lokalt i Myntos uten KI-kall. Bilder (med EXIF-stedsdata fjernet først) og skannede PDF-er leses direkte av KI-nivået du velger. Ingenting forlater EØS.':
+    ', never written to disk; automated abuse filters at Google may in exceptional cases retain a flagged request in the EU for up to 90 days). Digital PDFs are read locally in Myntos with zero AI calls. Images (with EXIF location data stripped first) and scanned PDFs are read natively by the AI level you choose. Nothing leaves the EEA.',
   'Egen KI-backend (valgfritt):': 'Custom AI backend (optional):',
   'Tilkoblet selskapse-post for KI (valgfritt):': 'Connected company email for AI (optional):',
   'Tilkoblet selskapse-post for KI (Microsoft 365 / Outlook og IMAP)':
@@ -791,15 +1059,14 @@ const EXACT: Record<string, string> = {
   'Krypterte påloggingsdata og rask frakobling:': 'Encrypted credentials and instant disconnect:',
   'En eier eller administrator kan velge å koble selskapet til en egen OpenAI-kompatibel KI-server (eller en egen Løynd-nøkkel) under':
     'An owner or administrator may choose to connect the company to a custom OpenAI-compatible AI server (or their own Løynd key) under',
-  '. Da sender Myntos tekstspørsmålene for de konfigurerte nivåene direkte til adressen selskapet selv har lagt inn, i stedet for Myntos sine KI-planer. Bilder (OCR) leses fortsatt på Løynds egne servere i Norge. Nøkler og ekstra headere lagres kryptert hos Myntos, og selskapet er selv behandlingsansvarlig for endepunktet det kobler til (inkludert eventuell behandling utenfor EØS).':
-    '. Myntos then sends text prompts for the configured levels directly to the URL entered by the company instead of using Myntos AI plans. Images (OCR) are still read on Løynd\'s own servers in Norway. Keys and extra headers are stored encrypted at Myntos, and the company itself acts as data controller for the endpoint it connects to (including any processing outside the EEA).',
+  '. Da sender Myntos forespørslene (inkludert bilder hvis modellen støtter vision) for de konfigurerte nivåene direkte til adressen selskapet selv har lagt inn, i stedet for Myntos sine KI-planer. Hvis den egne modellen bare støtter tekst, faller bildelesing automatisk tilbake til innebygd Løynd i Norge (med mindre «Lite» også er overstyrt). Nøkler og ekstra headere lagres kryptert hos Myntos, og selskapet er selv behandlingsansvarlig for endepunktet det kobler til (inkludert eventuell behandling utenfor EØS).':
+    '. Myntos then sends requests (including images if the model supports vision) for the configured levels directly to the URL entered by the company instead of using Myntos AI plans. If the custom model is text-only, image reading automatically falls back to built-in Løynd in Norway (unless "Lite" is also overridden). Keys and extra headers are stored encrypted at Myntos, and the company itself acts as data controller for the endpoint it connects to (including any processing outside the EEA).',
   'Når du laster opp et bilag:': 'When you upload a voucher:',
-  'selve filene': 'the files themselves',
-  ', til Løynds tekstuthenting. Det er en forespørsel for hver fil, og du kan laste opp så mange et bilag trenger. PDF-er åpnes og teksten gis tilbake.':
-    ', to Løynd\'s text extraction. One request is sent per file, and you can upload as many as a voucher requires. PDFs are opened and their text is returned.',
-  'Bilder leses av modellen selv': 'Images are read by the model itself',
-  ', som skriver av teksten den ser på bildet; det er den eneste måten et fotografert kvitteringsbilde kan bli til tekst, og bildet sendes ikke noe annet sted. Ingenting av det lagres hos Løynd.':
-    ', which transcribes the text visible in the image; this is the only way a photographed receipt can become text, and the image is not sent anywhere else. None of it is stored at Løynd.',
+  'digitale PDF-er leses lokalt i Myntos først.': 'digital PDFs are read locally in Myntos first.',
+  'Bilder (uten EXIF-stedsdata) og skannede PDF-er leses direkte av valgt KI-modell':
+    'Images (stripped of EXIF location data) and scanned PDFs are read directly by the chosen AI model',
+  'på nivået du har valgt («Lite» i Norge, «Medium»/«Smart» i Norge/EU eller «Ultra» i EU). Ingenting lagres på disk hos KI-leverandørene.':
+    'at the level you chose ("Lite" in Norway, "Medium"/"Smart" in Norway/EU, or "Ultra" in the EU). Nothing is written to disk by the AI providers.',
   'Deretter to spørsmål om teksten': 'Then two prompts about the text',
   ', om de første 2000 tegnene av hvert dokument og høyst 28 000 tegn i alt, sammen med filenes navn og titler: hvilken kategori i kontantstrømregisteret passer, og hva står det på bilaget der vår egen lesning kom tom tilbake? Kategorien svarer modellen med ett tall fra en fast liste. Det andre svaret er fem linjer: dato, valuta, selger, en kort setning om hva som ble kjøpt, og eventuelt ett spørsmål tilbake til deg om noe dokumentene ikke svarer på. Datoen og selgernavnet må være avskrevet ordrett fra selve dokumentet, ellers kastes de, og datoen leses uansett av oss. Beløp kommer aldri fra modellen.':
     ', covering the first 2,000 characters of each document and at most 28,000 characters in total, along with file names and titles: which category in the cash-flow register fits, and what appears on the document where our own parser returned empty? For the category, the model responds with a single number from a fixed list. The second reply has five lines: date, currency, seller, a short sentence describing what was purchased, and optionally one follow-up question for you about something the documents do not answer. The date and seller name must be copied verbatim from the document itself or they are discarded, and we parse the date ourselves regardless. Amounts never come from the model.',
@@ -818,8 +1085,8 @@ const EXACT: Record<string, string> = {
   ', når vi spør om noe bilaget ikke svarer på: spørsmålet og svaret, enten du trykket på et svar eller skrev det. Svaret sendes som en oppfølging av de to spørsmålene over, som sendes på nytt ordrett sammen med modellens svar på dem, slik at modellen ser hva den spurte om og bilaget ikke må leses en gang til. Svarene lagres ikke. For at det skal gå, holder Myntos teksten fra bilaget og det modellen ble spurt om i minnet på serveren mens du svarer, i høyst ti minutter etter at du sist svarte, aldri på disk og aldri for andre enn deg.':
     ', when we ask about something the voucher does not answer: the question and your answer, whether you clicked an option or typed it. Your answer is sent as a follow-up to the two prompts above, which are resent verbatim alongside the model\'s replies so the model sees what it asked and the voucher does not have to be read again. Answers are not stored. To make this work, Myntos holds the voucher text and the prompts in server memory while you answer, for at most ten minutes after your last reply, never on disk and never accessible to anyone else.',
   'Når du legger et bilde i en KI-boks': 'When you attach an image in an AI box',
-  '(«Legg ved bilde»): bildet eller PDF-en, til Løynds egne servere i Norge, som skriver av teksten og gir den tilbake i boksen. Ingenting av det lagres, verken hos Løynd eller hos oss, og teksten går ingen andre steder før du selv trykker på knappen i boksen.':
-    '("Attach image"): the image or PDF is sent to Løynd\'s own servers in Norway, which transcribe the text and return it to the box. None of it is stored, neither at Løynd nor with us, and the text goes nowhere else until you click the button in the box yourself.',
+  '(«Legg ved bilde»): digitale PDF-er leses lokalt i Myntos, mens bilder (uten EXIF-stedsdata) og skannede PDF-er leses av valgt KI-nivå, som gir teksten tilbake i boksen. Ingenting av det lagres hos KI-leverandøren eller hos oss, og teksten går ingen andre steder før du selv trykker på knappen i boksen.':
+    '("Attach image"): digital PDFs are read locally in Myntos, while EXIF-stripped images and scanned PDFs are read by the chosen AI level, which returns the text to the box. None of it is stored by the AI provider or by us, and the text goes nowhere else until you click the button in the box yourself.',
   'Når du ber om fakturalinjer:': 'When you request invoice lines:',
   'beskrivelsen du selv skrev i boksen, inntil 800 tegn. Modellen stiller den opp som linjer. Verken kjøperens navn, organisasjonsnummer eller adresse følger med, og modellen regner ikke ut noe: summene beregnes hos oss.':
     'the description you typed in the box, up to 800 characters. The model structures it into line items. Neither the buyer\'s name, organisation number, nor address is included, and the model performs no calculations: totals are calculated by us.',
@@ -838,8 +1105,8 @@ const EXACT: Record<string, string> = {
     'No other data is included: not the rest of the general ledger, not the full counterparty register, not your user account.',
   'Løynd lagrer ikke det som sendes inn; på «Ultra» brukes kun kortvarig minnebuffer i RAM (EPHEMERAL, aldri lagret på disk) hos Google Cloud Vertex AI i EU. Bilagene dine trener ingen modell, og ingenting av det blir til et søk på nettet.':
     'Løynd does not store anything submitted; on "Ultra", only short-lived in-memory caching in RAM (EPHEMERAL, never written to disk) is used at Google Cloud Vertex AI in the EU. Your vouchers never train any model, and none of it turns into a web search.',
-  'Laster du opp et bilde, er det modellen som leser det. Det er en avskrift og ikke en innskanning: den kan lese feil, og derfor står tallene i skjemaet til kontroll hos deg som alle andre forslag. Får vi ingen tekst ut av et bilde, sier vi hvilken fil det gjaldt og skjemaet fylles ut for hånd. En skannet PDF uten tekstlag kommer fortsatt tom tilbake, så last den heller opp som bilde.':
-    'When you upload an image, the model reads it. It is a transcription rather than a scan: it can misread, which is why the values appear in the form for your review just like any other suggestion. If we cannot extract text from an image, we tell you which file it was and you fill in the form manually. A scanned PDF without a text layer still returns empty, so upload it as an image instead.',
+  'Laster du opp et bilde eller en skannet PDF, er det valgt KI-modell som leser den. Det er en modellavlesning og ikke en fast tekstfil: modellen kan lese feil, og derfor står tallene i skjemaet til kontroll hos deg som alle andre forslag. Får vi ikke lest et vedlegg, sier vi hvilken fil det gjaldt og skjemaet fylles ut for hånd.':
+    'When you upload an image or a scanned PDF, the chosen AI model reads it. It is a model reading rather than a fixed text file: the model can misread, which is why the values appear in the form for your review just like any other suggestion. If we cannot read an attachment, we tell you which file it was and you fill in the form manually.',
   'Er bilaget i utenlandsk valuta, slår vi opp dagskursen hos Norges Bank for å foreslå beløpet i kroner. Det eneste som sendes dit, er valutakoden og datoen: ingenting om deg, selskapet eller bilaget.':
     'If the voucher is in a foreign currency, we look up the daily exchange rate from Norges Bank to suggest the amount in NOK. The only data sent there is the currency code and the date: nothing about you, the company, or the voucher.',
   'Du kan slå det helt av.': 'You can turn it off completely.',
@@ -905,15 +1172,15 @@ const EXACT: Record<string, string> = {
     'Anonymous by default; no account, IP, or browser stored',
   'Alle kan sende oss en feil, en forbedring eller et ønske fra tilbakemeldingsknappen på nettstedet og portalene, på':
     'Anyone can report a bug, suggest an improvement, or submit a request via the feedback button on the site and portals, on',
-  ', eller med en KI-agent gjennom API-et. Vi lagrer teksten, typen du valgte, siden du skrev inn, tidspunktet, om avsenderen sa at den var en person eller en KI-agent, og en e-postadresse bare hvis du selv velger å fylle den inn for å få svar direkte. Vi lagrer':
-    ', or with an AI agent via the API. We store the text, the category you selected, the page you entered, the timestamp, whether the sender indicated they were a person or an AI agent, and an email address only if you explicitly enter one to receive a direct reply. We do',
+  ', eller med en KI-agent gjennom API-et. Vi lagrer teksten, typen du valgte, siden du skrev inn, tidspunktet, om avsenderen sa at den var en person eller en KI-agent, og eventuelt e-postadresse og ett frivillig skjermbilde bare hvis du selv legger det ved. Vi lagrer':
+    ', or with an AI agent via the API. We store the text, the category you selected, the page you entered, the timestamp, whether the sender indicated they were a person or an AI agent, and optionally an email address and one voluntary screenshot only if you choose to include them. We do',
   'ikke automatisk hvem som sendte den': 'not automatically store who sent it',
   ': ikke kontoen, selv om du er logget inn, ikke selskapet, ikke IP-adressen og ikke nettleseren. Forespørselen skrives heller ikke i serverens logg.':
     ': not your account even if you are signed in, not the company, not your IP address, and not your browser. The request is not written to the server\'s access log either.',
-  'Uten e-postadresse kan vi ikke finne en tilbakemelding igjen for deg. Når du sender den, får du en lenke med en referanse, og med den kan du se svaret vårt og trekke tilbakemeldingen tilbake, som sletter den, inkludert eventuell e-postadresse du oppga. Referansen lagres bare som hash. Bare den som drifter Myntos leser teksten og eventuell e-postadresse, e-postadressen sendes ikke videre i varsler, og tilbakemeldinger vises aldri offentlig.':
-    'Without an email address, we cannot look up a feedback submission for you. When you submit it, you receive a link with a reference that lets you view our reply and withdraw the feedback, which deletes it, including any email address you provided. The reference is stored only as a hash. Only the operator of Myntos reads the message and any email address, the email address is never forwarded in notifications, and feedback is never displayed publicly.',
-  'Skriver du andre personopplysninger i teksten, for eksempel navnet ditt eller noe fra et regnskap, blir de lagret som en del av den. Det er derfor skjemaet ber deg la være.':
-    'If you write other personal data in the text, such as your name or anything from a set of books, it will be stored as part of the message. That is why the form asks you not to.',
+  'Skjermbilder rekomprimeres slik at EXIF- og GPS-metadata fjernes, lagres kryptert i EØS og sendes aldri videre på e-post. Uten e-postadresse kan vi ikke finne en tilbakemelding igjen for deg. Lenken du får har en referanse (lagret bare som hash) som lar deg se svaret vårt og trekke tilbakemeldingen tilbake, som sletter den sammen med eventuell e-postadresse og skjermbilde. Bare den som drifter Myntos leser innholdet, e-postadressen sendes ikke i varsler, og tilbakemeldinger vises aldri offentlig.':
+    'Screenshots are re-encoded so EXIF and GPS metadata are stripped, stored encrypted in the EEA, and never forwarded by email. Without an email address, we cannot look up a feedback submission for you. The link you receive contains a reference (stored only as a hash) that lets you view our reply and withdraw the feedback, deleting it along with any email address and screenshot. Only the operator of Myntos reads the contents, the email address is never sent in notifications, and feedback is never displayed publicly.',
+  'Skriver du andre personopplysninger i teksten, eller tar med regnskapsdata i et skjermbilde uten å sladde, lagres det som en del av tilbakemeldingen. Derfor ber skjemaet deg la være og lar deg sladde rett i bildet før du sender.':
+    'If you include other personal data in the text, or include accounting data in a screenshot without redacting it, it will be stored as part of the feedback. That is why the form asks you not to and lets you redact directly on the image before sending.',
   '3f. Innlevering til Skatteetaten (ID-porten & Altinn)':
     '3f. Filing to Skatteetaten (ID-porten & Altinn)',
   'Innsending på din egen ID-porten; sendt melding og svar arkiveres':
@@ -931,8 +1198,11 @@ const EXACT: Record<string, string> = {
   ', som frakter fakturaene over Peppol-nettverket. Vi sender ingen e-postadresse eller telefonnummer. Ved oppsett av nytt selskap og aktivering av e-faktura er både sending og mottak av leverandørfakturaer valgt som standard (dersom organisasjonsnummeret ikke allerede mottar e-faktura i et annet regnskapsprogram), og da publiseres selskapets organisasjonsnummer i Peppol-nettverket (ELMA/SMP). En administrator kan velge bort mottak ved oppsett eller slå det av og på når som helst under':
     ', which transports invoices over the Peppol network. We send no email address or phone number. When setting up a new company and activating e-invoicing, both sending and receiving supplier invoices are enabled by default (provided the organisation number does not already receive e-invoices in another accounting program), at which point the company\'s organisation number is published in the Peppol network (ELMA/SMP). An administrator can opt out of receiving during setup or toggle it on and off at any time under',
   'Innstillinger for selskapet → E-faktura': 'Company settings → E-invoicing',
-  'Før en faktura til en kunde med organisasjonsnummer utstedes, gjør Myntos et offentlig oppslag i Peppol-nettverket (SML/SMP) med bare kundens organisasjonsnummer for å se om kunden kan ta imot EHF. Når en faktura sendes, går EHF-filen til Ademico og derfra til tilgangspunktet kunden har valgt. Den inneholder det fakturaen inneholder: kundens navn, organisasjonsnummer og adresse, linjene og beløpene, og en referanse hvis du har skrevet inn en. Når mottak er slått på, henter Myntos innkommende leverandørfakturaer fra Ademico og lagrer den opprinnelige EHF-filen sammen med regnskapet i henhold til bokføringsloven § 13. Fakturaer sendes aldri på e-post.':
-    'Before issuing an invoice to a customer with an organisation number, Myntos performs a public lookup in the Peppol network (SML/SMP) using only the customer\'s organisation number to check whether they can receive EHF. When an invoice is sent, the EHF file goes to Ademico and onward to the access point chosen by the customer. It contains the contents of the invoice: the customer\'s name, organisation number and address, line items and amounts, and any reference you entered. When receiving is enabled, Myntos fetches incoming supplier invoices from Ademico and stores the original EHF file alongside the books in accordance with the Norwegian Bookkeeping Act (bokføringsloven) § 13. Invoices are never sent by email.',
+  'Før en faktura til en kunde med organisasjonsnummer utstedes, gjør Myntos et offentlig oppslag i Peppol-nettverket (SML/SMP) med bare kundens organisasjonsnummer for å se om kunden kan ta imot EHF. Når en faktura sendes, går EHF-filen til Ademico og derfra til tilgangspunktet kunden har valgt. Den inneholder det fakturaen inneholder: kundens navn, organisasjonsnummer og adresse, linjene og beløpene, og en referanse hvis du har skrevet inn en. Når mottak er slått på, henter Myntos innkommende leverandørfakturaer fra Ademico og lagrer den opprinnelige EHF-filen sammen med regnskapet i henhold til bokføringsloven § 13. Dersom et selskap selv velger å sende fakturaer, faste fakturaer, tilbud, purringer eller kreditnotaer på e-post til kunden, sendes e-posten med vedlagt PDF via vår EØS-postleverandør':
+    'Before issuing an invoice to a customer with an organisation number, Myntos performs a public lookup in the Peppol network (SML/SMP) using only the customer\'s organisation number to check whether they can receive EHF. When an invoice is sent, the EHF file goes to Ademico and onward to the access point chosen by the customer. It contains the contents of the invoice: the customer\'s name, organisation number and address, line items and amounts, and any reference you entered. When receiving is enabled, Myntos fetches incoming supplier invoices from Ademico and stores the original EHF file alongside the books in accordance with the Norwegian Bookkeeping Act (bokføringsloven) § 13. If a company chooses to email invoices, recurring invoices, quotes, payment reminders, or credit notes to the customer, the email and attached PDF are delivered through our EEA email provider',
+  'Scaleway SAS': 'Scaleway SAS',
+  '(Paris, Frankrike) med selskapets egen e-postadresse som svaradresse.':
+    '(Paris, France) with the company\'s own email address as Reply-To.',
   '3f3. Mottak av fakturaer og bilag på e-post (@myntos.no)':
     '3f3. Receiving invoices and vouchers by email (@myntos.no)',
   'Valgfri e-postinnboks lagret i EØS; kan slås av per selskap':
@@ -995,54 +1265,22 @@ const EXACT: Record<string, string> = {
     'Which company and plan, price, subscription start and end dates, billing email and invoice history, any Mollie reference for one-off purchases, weekly usage on paid levels, and who activated or cancelled it',
   'Avtalen om KI-planen, GDPR art. 6(1)(b). Se avsnitt 3d4':
     'AI plan agreement, GDPR Art. 6(1)(b). See section 3d4',
-  'Måle effekt av annonser som leder til myntos.no på offentlige sider':
-    'Measure the effectiveness of ads leading to myntos.no on public pages',
-  'Anonyme, kapselløse signaler på offentlige sider og ved opprettelse av konto (uten informasjonskapsler og med ads_data_redaction) før samtykke; førsteparts annonsekapsler og annonseklikk-identifikator (f.eks. gclid) kun når du aktivt trykker «Godta». Aldri regnskapsdata, navn, e-post eller organisasjonsnummer':
-    'Anonymous, cookieless signals on public pages and upon account creation (without cookies and with ads_data_redaction) before consent; first-party ad cookies and ad-click identifier (e.g. gclid) only when you actively click "Accept". Never accounting data, name, email, or organisation number',
-  'Samtykke for informasjonskapsler og annonsemåling etter ekomloven § 3-15 og GDPR art. 6(1)(a); berettiget interesse i aggregert, kapselløs annonsemåling (GDPR art. 6(1)(f)). Kan endres eller trekkes tilbake når som helst':
-    'Consent for cookies and ad measurement under ekomloven § 3-15 and GDPR Art. 6(1)(a); legitimate interest in aggregate, cookieless ad measurement (GDPR Art. 6(1)(f)). May be changed or withdrawn at any time',
   'Behandle regnskapsdataene du legger inn': 'Process the accounting data you enter',
   'Bilag, føringer, kunder og leverandører': 'Vouchers, entries, customers, and suppliers',
   'Vi er databehandler her, se avsnitt 3d': 'We act as data processor here; see section 3d',
-  '5. Informasjonskapsler og samtykke': '5. Cookies and consent',
-  'Nødvendig informasjonskapsel:': 'Essential cookie:',
-  'Myntos bruker bare en nødvendig informasjonskapsel:': 'Myntos uses only one essential cookie:',
-  ', som holder deg innlogget. Den er nødvendig for at tjenesten skal virke, settes bare når du logger inn, og er teknisk sikret (HttpOnly, Secure, SameSite). Den inneholder en tilfeldig verdi uten opplysninger om deg.':
-    ', which keeps you signed in. It is strictly necessary for the service to function, is set only when you sign in, and is technically secured (HttpOnly, Secure, SameSite). It contains a random value with no personal information about you.',
-  'Annonsemåling og valgfrie annonsekapsler:': 'Ad measurement and optional advertising cookies:',
-  'På offentlige markedsføringssider laster Myntos Google-taggen (':
-    'On public marketing pages, Myntos loads the Google tag (',
-  ') i Google Consent Mode v2 (Advanced-modus) med alle samtykker satt til':
-    ') in Google Consent Mode v2 (Advanced mode) with all consent categories set to',
-  'som standard. Trykker du «Avvis», eller ikke svarer, settes ingen annonsekapsler, og Google mottar bare anonyme, kapselløse signaler med':
-    'by default. If you click "Reject", or do not respond, no advertising cookies are set, and Google receives only anonymous, cookieless signals with',
-  'slått på. Dersom du aktivt trykker «Godta», oppdateres samtykket til':
-    'enabled. If you actively click "Accept", consent is updated to',
-  ', og Google setter førstepartskapsler (blant annet': ', and Google sets first-party cookies (including',
-  'og beslektede': 'and related',
-  '-kapsler) for å koble et annonseklikk til om det ble opprettet konto. Trekker du tilbake samtykket, slettes disse kapslene uten å berøre':
-    ' cookies) to link an ad click to whether an account was created. If you withdraw consent, these cookies are deleted without affecting',
-  'Ditt valg for annonsemåling': 'Your ad measurement choice',
-  'Du har ikke tatt stilling til annonsekapsler ennå. Ingen annonsekapsler settes før du eventuelt trykker «Godta»; inntil da sendes bare anonyme, kapselløse signaler på offentlige sider.':
-    'You have not made a choice about advertising cookies yet. No advertising cookies are set until you click "Accept"; until then, only anonymous cookieless signals are sent on public pages.',
-  'Du har godtatt informasjonskapsler for annonsemåling på offentlige sider og ved opprettelse av konto.':
-    'You have accepted advertising cookies for ad measurement on public pages and upon account creation.',
-  'Du har avvist annonsekapsler. Myntos setter ingen annonsekapsler, og på offentlige sider sendes bare anonyme, kapselløse signaler i Google Consent Mode v2 (Advanced-modus).':
-    'You have rejected advertising cookies. Myntos sets no advertising cookies, and on public pages only anonymous cookieless signals are sent under Google Consent Mode v2 (Advanced mode).',
+  'Myntos bruker': 'Myntos uses',
+  'bare en': 'only one',
+  'nødvendig informasjonskapsel:': 'essential cookie:',
+  ', som holder deg innlogget. Den er nødvendig for at tjenesten skal virke, settes bare når du logger inn, og er teknisk sikret (HttpOnly, Secure, SameSite). Den inneholder en tilfeldig verdi uten opplysninger om deg. Ingen informasjonskapsler brukes til markedsføring, annonsering eller måling. Derfor er det heller ingen samtykkebanner å klikke bort her.':
+    ', which keeps you signed in. It is strictly necessary for the service to function, is set only when you sign in, and is technically secured (HttpOnly, Secure, SameSite). It contains a random value with no personal information about you. No cookies are used for marketing, advertising, or measurement, so there is no cookie consent banner to dismiss here.',
   'I tillegg lagrer nettleseren din noen små verdier lokalt (':
     'In addition, your browser stores a few small values locally (',
-  '): valgt lys/mørk visning, ditt eventuelle valg for annonsemåling (':
-    '): your chosen light/dark theme, any ad measurement preference (',
-  '), et hint om at du er innlogget, navnet ditt og antall selskaper på kontoen, hvilket selskap du sist jobbet i, valgt KI-nivå (':
-    '), a hint that you are signed in, your name and number of companies on the account, which company you last worked in, your selected AI level (',
+  '): valgt lys/mørk visning, et hint om at du er innlogget, navnet ditt og antall selskaper på kontoen, hvilket selskap du sist jobbet i, valgt KI-nivå (':
+    '): your chosen light/dark theme, a hint that you are signed in, your name and number of companies on the account, which company you last worked in, your selected AI level (',
   '), og valgt periode og sammenligningsvalg på «Analyse» per selskap (':
     '), and your selected period and comparison choice on "Analysis" per company (',
-  '). Når du fullfører registrering med BankID på myntos.no, legges en kortvarig engangsmarkør (':
-    '). When you complete registration with BankID on myntos.no, a short-lived one-time marker (',
-  ') i': ') is placed in',
-  'til mellomlandingssiden': 'until the hand-off page',
-  'lastes, slik at Google-skriptet aldri lastes på en side som inneholder innloggingstoken eller regnskapsdata. Hintet, navnet og selskapsvalget er kopier av det som allerede sto på skjermen, og finnes bare for at riktig meny og riktig selskapsnavn skal vises før siden er ferdig lastet; de øvrige husker bare valgene dine i denne nettleseren. Verdiene i':
-    'loads, ensuring the Google script is never loaded on a page containing a sign-in token or accounting data. The hint, name, and company selection are copies of what was already on screen and exist solely so the right menu and company name display before the page finishes loading; the remaining values simply remember your preferences in this browser. Values in',
+  '). Hintet, navnet og selskapsvalget er kopier av det som allerede sto på skjermen, og finnes bare for at riktig meny og riktig selskapsnavn skal vises før siden er ferdig lastet; de øvrige husker bare valgene dine i denne nettleseren. Verdiene i':
+    '). The hint, name, and company selection are copies of what was already on screen and exist solely so the right menu and company name display before the page finishes loading; the remaining values simply remember your preferences in this browser. Values in',
   'sendes aldri til oss, og du kan tømme dem ved å slette nettleserdata.':
     'are never sent to us, and you can clear them by clearing your browser data.',
   Vi: 'We',
@@ -1058,12 +1296,12 @@ const EXACT: Record<string, string> = {
     'Outgoing email (invitations, verification, password reset links; never accounting data) and incoming email to each company\'s @myntos.no voucher intake address (forwarded directly to Myntos in Norway and stored in the EEA)',
   'Cloudflares globale nett i transit; ikke bundet til EØS. Lagrede vedlegg og metadata ligger utelukkende i EØS (Norge/EU)':
     'Cloudflare\'s global network in transit; not restricted to the EEA. Stored attachments and metadata reside exclusively in the EEA (Norway/EU)',
-  'KI-forslag, «Analyse», «KI-revisor» og KI-chat: bilag du laster opp (selve filene: PDF-er til tekstuthenting, bilder leses av modellen), offentlige opplysninger om selskapet fra Enhetsregisteret, en frivillig setning du selv skriver om bilaget, salgsbeskrivelsen du skriver i fakturaskjemaet, bilder du legger i en KI-boks, bilagsopplysninger fra perioden når noen åpner «Analyse» (dato, beløp, konto, beskrivelse, linjetekst og motpartsnavn, ikke selve bilagsfilene), et sammenstilt sammendrag av periodens tall, fordelinger, største motparter, faste kostnader og sammendrag av de største bilagene når noen starter «Dyp KI-analyse» eller «KI-revisor» (for «KI-revisor» også funn fra våre faste regnskapskontroller), og et sammendrag av regnskapet samt relevante bokførte bilag når noen stiller spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se avsnitt 3d2, 3d4 og /ki/about/':
-    'AI suggestions, "Analysis", "AI auditor", and AI chat: vouchers you upload (the files themselves: PDFs for text extraction, images read by the model), public company information from Enhetsregisteret, an optional sentence you write about the voucher, the sales description you write in the invoice form, images you attach in an AI box, voucher details for the period when someone opens "Analysis" (date, amount, account, description, line text, and counterparty name, not the files themselves), an aggregated summary of the period\'s figures, breakdowns, top counterparties, recurring expenses, and summaries of the largest vouchers when someone runs "Deep AI analysis" or "AI auditor" (plus deterministic check findings for "AI auditor"), and an accounting summary with relevant posted vouchers when asking questions in AI chat. Can be turned off completely per company under Settings. See sections 3d2, 3d4, and /ki/about/',
-  'EØS, uten lagring. Nivået «Lite», alle bilder og bakgrunnslesing av bilag for «Analyse» på Løynds egne servere i Norge; «Medium» og «Smart» (også for «Dyp KI-analyse», «KI-revisor» og KI-chat når det velges) der når de er ledige, og ellers hos OVHcloud (AI Endpoints) i Frankrike, som er Løynds underdatabehandler':
-    'EEA, with no storage. The "Lite" level, all images, and background voucher reading for "Analysis" run on Løynd\'s own servers in Norway; "Medium" and "Smart" (also for "Deep AI analysis", "AI auditor", and AI chat when chosen) run there when available and otherwise at OVHcloud (AI Endpoints) in France, Løynd\'s sub-processor',
-  'Kun når en bruker i et selskap med «KI Pro» eller «KI Ekspert» aktivt velger nivået «Ultra» i KI-chat, bilagsforslag, fakturaforslag, «Dyp KI-analyse» eller «KI-revisor». Mottar bare uthentet tekst (aldri bilder eller rå PDF-er) og ingen data for «Lite», «Medium», «Smart» eller bakgrunnslesing på «Analyse»':
-    'Only when a user in a company on "AI Pro" or "AI Expert" actively selects the "Ultra" level in AI chat, voucher suggestions, invoice suggestions, "Deep AI analysis", or "AI auditor". Receives extracted text only (never images or raw PDFs) and receives no data for "Lite", "Medium", "Smart", or background reading on "Analysis"',
+  'KI-forslag, «Analyse», «KI-revisor» og KI-chat på nivåene «Lite», «Medium» og «Smart»: bilag du laster opp (digitale PDF-er leses lokalt hos Myntos, mens bilder uten EXIF-stedsdata og skannede PDF-er leses direkte av valgt modell), offentlige opplysninger om selskapet fra Enhetsregisteret, en frivillig setning du selv skriver om bilaget, salgsbeskrivelsen du skriver i fakturaskjemaet, bilder du legger i en KI-boks eller KI-chat, bilagsopplysninger fra perioden når noen åpner «Analyse» (dato, beløp, konto, beskrivelse, linjetekst og motpartsnavn, ikke selve bilagsfilene), et sammenstilt sammendrag av periodens tall, fordelinger, største motparter, faste kostnader og sammendrag av de største bilagene når noen starter «Dyp KI-analyse» eller «KI-revisor» (for «KI-revisor» også funn fra våre faste regnskapskontroller), og et sammendrag av regnskapet samt relevante bokførte bilag når noen stiller spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se avsnitt 3d2, 3d4 og /ki/about/':
+    'AI suggestions, "Analysis", "AI auditor", and AI chat on "Lite", "Medium", and "Smart": uploaded vouchers (digital PDFs are extracted locally in Myntos, while EXIF-stripped images and scanned PDFs are read directly by the chosen model), public company information from Enhetsregisteret, an optional sentence you write about the voucher, the sales description you write in the invoice form, images you attach in an AI box or AI chat, voucher details for the period when someone opens "Analysis" (date, amount, account, description, line text, and counterparty name, not the files themselves), an aggregated summary of the period\'s figures, breakdowns, top counterparties, recurring expenses, and summaries of the largest vouchers when someone runs "Deep AI analysis" or "AI auditor" (plus deterministic check findings for "AI auditor"), and an accounting summary with relevant posted vouchers when asking questions in AI chat. Can be turned off completely per company under Settings. See sections 3d2, 3d4, and /ki/about/',
+  'EØS, uten lagring. Nivået «Lite» og bakgrunnslesing av bilag for «Analyse» kjører på Løynds egne servere i Norge; «Medium» og «Smart» (inkludert bilder og skannede PDF-er når disse nivåene velges) kjører der når de er ledige, og ellers hos OVHcloud (AI Endpoints) i Frankrike, som er Løynds underdatabehandler':
+    'EEA, with no storage. The "Lite" level and background voucher reading for "Analysis" run on Løynd\'s own servers in Norway; "Medium" and "Smart" (including images and scanned PDFs when those levels are chosen) run there when available and otherwise at OVHcloud (AI Endpoints) in France, Løynd\'s sub-processor',
+  'Kun når en bruker i et selskap med «KI Pro» eller «KI Ekspert» aktivt velger nivået «Ultra» i KI-chat, bilagsforslag, fakturaforslag, «Dyp KI-analyse» eller «KI-revisor». Mottar tekst, bilder (uten EXIF-stedsdata) og skannede PDF-er ved aktivt «Ultra»-valg (digitale PDF-er leses lokalt hos Myntos), og ingen data for «Lite», «Medium», «Smart» eller bakgrunnslesing på «Analyse»':
+    'Only when a user in a company on "AI Pro" or "AI Expert" actively selects the "Ultra" level in AI chat, voucher suggestions, invoice suggestions, "Deep AI analysis", or "AI auditor". Receives text, EXIF-stripped images, and scanned PDFs when "Ultra" is chosen (digital PDFs are extracted locally in Myntos), and receives no data for "Lite", "Medium", "Smart", or background reading on "Analysis"',
   'EU (Vertex AI EU-multiregion `eu`), uten modelltrening og med kun kortvarig minnebuffer i RAM (`EPHEMERAL`, aldri lagret på disk). Google lagrer ikke forespørslene dine til vanlig, men automatiske sikkerhetsfiltre kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager for misbrukskontroll':
     'EU (Vertex AI EU multi-region `eu`), without model training and with only short-lived in-memory caching in RAM (`EPHEMERAL`, never stored on disk). Google does not ordinarily retain your requests, though automated safety filters may in exceptional cases retain a flagged request in the EU for up to 90 days for abuse review',
   'Tar imot betalingen for en KI-plan, bare når en eier kjøper en. Får beløpet, planens navn og en tilfeldig referanse fra oss, ikke selskapets navn eller noe fra regnskapet. Kort- eller kontoopplysningene gir du til Mollie selv, og for dem er Mollie selv behandlingsansvarlig':
@@ -1075,12 +1313,6 @@ const EXACT: Record<string, string> = {
   'EØS-region': 'EEA region',
   'Kun hvis du velger å logge inn med dem': 'Only if you choose to sign in with them',
   'Se leverandørens egen personvernerklæring': 'See the provider\'s own privacy policy',
-  'Google Ireland Limited (Google Ads / Google-tagg)':
-    'Google Ireland Limited (Google Ads / Google tag)',
-  'Annonsemåling på offentlige sider og ved kontoopprettelse i Google Consent Mode v2 (Advanced-modus): uten samtykke sendes kun anonyme, kapselløse signaler uten informasjonskapsler; først etter «Godta» settes førsteparts annonsekapsler. Lastes aldri på innloggede regnskapssider eller /tilbakemelding/, og mottar aldri e-postadresse, navn, organisasjonsnummer eller regnskapsdata':
-    'Ad measurement on public pages and upon account creation under Google Consent Mode v2 (Advanced mode): without consent, only anonymous cookieless signals are sent with no cookies; first-party advertising cookies are set only after clicking "Accept". Never loaded on signed-in accounting pages or /tilbakemelding/, and never receives email address, name, organisation number, or accounting data',
-  'EØS (Irland), men Google kan overføre måledata til USA (Google LLC) etter EUs standardkontraktsvilkår og EU–US Data Privacy Framework. Gjelder aldri innloggede regnskapssider':
-    'EEA (Ireland), though Google may transfer measurement data to the United States (Google LLC) under EU Standard Contractual Clauses and the EU–US Data Privacy Framework. Never applies to signed-in accounting pages',
   'Idura (Idura ApS, del av Stø AS, som driver BankID)':
     'Idura (Idura ApS, part of Stø AS, which operates BankID)',
   'Innlogging med BankID, kun hvis du velger det. Ser at du logger inn hos Myntos med BankID, og gir oss en fast brukeridentifikator og navnet ditt. Vi ber ikke om fødselsnummeret ditt':
@@ -1098,8 +1330,8 @@ const EXACT: Record<string, string> = {
     'Norway, and they are independent data controllers for what you submit',
   'Utover dette utleverer vi opplysninger bare når vi er rettslig forpliktet til det, for eksempel ved pålegg fra domstol eller politi.':
     'Beyond this, we disclose information only when legally required to do so, such as under a court order or police demand.',
-  'Databasen ligger i en EØS-region, og bilagsarkivet ligger i en R2-bøtte opprettet med jurisdiksjon «eu», som teknisk holder objektene innenfor EØS. API-et, programmet som tar imot og behandler det du gjør i Myntos, kjører på vår egen server i Norge. Dette er valgt fordi norske bokføringsregler stiller krav til hvor regnskapsmateriale kan oppbevares, ikke som en preferanse. Regnskaps- og kontodata overføres ikke ut av EØS for egne formål. Det eneste unntaket for trafikk utenfor EØS er annonsemåling på offentlige sider via Google Consent Mode v2 (se avsnitt 2 og 6).':
-    'The database is hosted in an EEA region, and the voucher archive lives in an R2 bucket created with "eu" jurisdiction, technically confining objects to the EEA. The API, the program that receives and processes what you do in Myntos, runs on our own server in Norway. This is chosen because Norwegian bookkeeping rules restrict where accounting material may be stored, not merely as a preference. Accounting and account data are never transferred outside the EEA for our own purposes. The sole exception for traffic outside the EEA is ad measurement on public pages via Google Consent Mode v2 (see sections 2 and 6).',
+  'Databasen ligger i en EØS-region, og bilagsarkivet ligger i en R2-bøtte opprettet med jurisdiksjon «eu», som teknisk holder objektene innenfor EØS. API-et, programmet som tar imot og behandler det du gjør i Myntos, kjører på vår egen server i Norge. Dette er valgt fordi norske bokføringsregler stiller krav til hvor regnskapsmateriale kan oppbevares, ikke som en preferanse. Regnskaps- og kontodata overføres ikke ut av EØS for egne formål.':
+    'The database is hosted in an EEA region, and the voucher archive lives in an R2 bucket created with "eu" jurisdiction, technically confining objects to the EEA. The API, the program that receives and processes what you do in Myntos, runs on our own server in Norway. This is chosen because Norwegian bookkeeping rules restrict where accounting material may be stored, not merely as a preference. Accounting and account data are never transferred outside the EEA for our own purposes.',
   'En faktura du sender som EHF, går gjennom tilgangspunktet vårt i EØS til kundens tilgangspunkt. Det har kunden valgt selv, slik kunden også velger hvor e-posten sin ligger.':
     'An invoice you send as EHF passes through our EEA access point to your customer\'s access point. Your customer chose that access point themselves, just as they choose where their email is hosted.',
   'Kontoopplysninger:': 'Account details:',
@@ -1198,19 +1430,19 @@ const EXACT: Record<string, string> = {
     'The AI that reads your vouchers is included at no extra cost, runs in the EEA, stores nothing, and can be switched off for the entire company',
   'Hele API-et uten tillegg i prisen, også for ChatGPT, Claude eller en modell du kjører selv':
     'The full API at no extra cost, including for ChatGPT, Claude, or a model you self-host',
+  'Direkte nettbutikk-, betalings- og kassasystemkoblinger (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og signert webhook) er inkludert til 0 kr':
+    'Live webshop, payment, and POS connectors (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, and signed webhook) are included at NOK 0',
   'Myntos eller Tripletex?': 'Myntos or Tripletex?',
   'Sammenlign Myntos med Fiken og Tripletex | Myntos':
     'Compare Myntos with Fiken and Tripletex | Myntos',
   'Myntos ved siden av de andre': 'Myntos side by side with the rest',
-  'Leter du etter et alternativ til regnskapsprogrammet du har? Her er Myntos sammenlignet med Fiken og Tripletex, med prisene fra deres egne sider og det Myntos ikke gjør ennå.':
-    'Looking for an alternative to your current accounting software? Here is Myntos compared with Fiken and Tripletex, using prices from their own websites and clearly stating what Myntos does not do yet.',
   'Ett abonnement til 219 kr i måneden, med tillegg for bank, lønn og årsoppgjør.':
     'One subscription at NOK 219 per month, with add-ons for bank sync, payroll, and year-end closing.',
   'Pakker fra 199 til 649 kr i måneden, 500 bilag i året, og pris per transaksjon.':
     'Tiers from NOK 199 to 649 per month, 500 vouchers per year, plus per-transaction fees.',
   'Det som er likt i alle sammenligningene': 'What stays the same across every comparison',
-  'Det Myntos ikke gjør ennå, står samlet nederst på':
-    'Everything Myntos does not do yet is listed together at the bottom of',
+  'Full oversikt over hva Myntos dekker i dag, står på':
+    'A full overview of what Myntos covers today is on',
   '. Prisene er kontrollert 22. oktober 2026.': '. Prices were verified on 22 October 2026.',
   'Ta med deg regnskapet': 'Bring your books with you',
   'Alle norske regnskapsprogrammer gir deg regnskapet som SAF-T. Guidene viser hvor knappen er i hvert av dem.':
@@ -1219,8 +1451,8 @@ const EXACT: Record<string, string> = {
   // /sammenlign/fiken/
   'Myntos eller Fiken? Pris og funksjoner sammenlignet | Myntos':
     'Myntos or Fiken? Pricing and features compared | Myntos',
-  'Fiken og Myntos er laget for de samme selskapene: små bedrifter som fører regnskapet selv. Her er forskjellene, med prisene fra Fikens egen prisside og det Myntos ikke gjør ennå, så du kan velge med åpne øyne.':
-    'Fiken and Myntos are built for the same companies: small businesses that keep their own books. Here are the differences, with prices from Fiken\'s own pricing page and what Myntos does not do yet, so you can choose with open eyes.',
+  'Fiken og Myntos er laget for de samme selskapene: små bedrifter som fører regnskapet selv. Her er forskjellene, med prisene fra Fikens egen prisside og en åpen oversikt over begrensninger, så du kan velge med åpne øyne.':
+    "Fiken and Myntos are built for the same companies: small businesses that keep their own books. Here are the differences, with prices from Fiken's own pricing page and an open overview of limitations, so you can choose with open eyes.",
   'Hva det koster': 'What it costs',
   'Priser i Myntos og Fiken': 'Pricing in Myntos and Fiken',
   'Fiken, eks. mva': 'Fiken, excl. VAT',
@@ -1241,8 +1473,8 @@ const EXACT: Record<string, string> = {
   '1 290 kr/år': 'NOK 1,290/yr',
   'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd':
     'camt.053/pain.001 (NOK 0) or live PSD2 from NOK 49/mo',
-  'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (0 kr per betaling)':
-    'camt.053/pain.001 (NOK 0) or live PSD2 from NOK 49/mo (NOK 0 per payment)',
+  'camt.053/OCR/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (utgående betaling 2,50 kr, lønn 5,00 kr, utland 0 kr)':
+    'camt.053/OCR/pain.001 (NOK 0) or live PSD2 from NOK 49/mo (outgoing payment NOK 2.50, payroll NOK 5.00, international NOK 0)',
   'Bankkobling, 69 kr/mnd': 'Bank connection, NOK 69/mo',
   'KID på fakturaen': 'KID on invoices',
   '69 kr/mnd': 'NOK 69/mo',
@@ -1252,19 +1484,19 @@ const EXACT: Record<string, string> = {
   'Inkludert, 0 kr (uansett antall ansatte)': 'Included, NOK 0 (any number of employees)',
   '69 kr per bruker/mnd': 'NOK 69 per user/mo',
   'API og egne integrasjoner': 'API and custom integrations',
-  '0 kr, også for KI-assistenter': 'NOK 0, including for AI assistants',
+  '0 kr: REST-API, KI-assistenter og nettbutikk-/kassekoblinger (Shopify, WooCommerce, Stripe, Vipps, Klarna, Zettle, SumUp)':
+    'NOK 0: REST API, AI assistants, and webshop/POS connectors (Shopify, WooCommerce, Stripe, Vipps, Klarna, Zettle, SumUp)',
   '99 kr/mnd': 'NOK 99/mo',
   'Et aksjeselskap uten ansatte som leverer skattemeldingen fra Fiken, betaler 4 218 kr i året (219 kr × 12 + 1 590 kr), og 5 046 kr med bankkobling. Med en ansatt på lønn kommer 828 kr i året i tillegg. Alle Fikens priser er uten mva.':
     'A limited company (AS) with no employees filing its tax return from Fiken pays NOK 4,218 per year (NOK 219 × 12 + NOK 1,590), and NOK 5,046 with bank sync. With one employee on payroll, another NOK 828 per year is added. All Fiken prices are excl. VAT.',
-  'I Myntos koster kjerneregnskapet 0 kr (med camt.053/pain.001, lønn, a-melding, timelister, prosjekter, reiseregninger, HR, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling.':
-    'In Myntos, core accounting costs NOK 0 (with camt.053/pain.001, payroll, A-melding, timesheets, projects, travel expenses, HR, tax returns for AS and ENK, RF-1086, and annual accounts RR-0002), or NOK 588/yr excl. VAT (AI Start, NOK 49/mo) if you want live PSD2 bank integration.',
-  'Det Fiken har som Myntos ikke har ennå': 'What Fiken has that Myntos does not have yet',
-  'Direkte bankavtale per bank uten 180-dagers PSD2-samtykke, samt utsendelse av B2C eFaktura':
-    'Direct per-bank agreements without 180-day PSD2 consent renewal, plus B2C eFaktura delivery',
-  'Egen mobilapp for bilag og timeføring (Myntos er en nettapp som virker i mobilnettleseren)':
-    'Dedicated mobile app for receipts and time tracking (Myntos is a web app that works in mobile browsers)',
-  'Lengre fartstid i markedet og større utvalg ferdige tredjepartsintegrasjoner':
-    'Longer track record in the market and a wider selection of off-the-shelf third-party integrations',
+  'I Myntos koster kjerneregnskapet 0 kr (med camt.053/OCR/pain.001, nettbutikk- og kassekoblinger, lønn, a-melding, timelister, prosjekter, reiseregninger, HR, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling.':
+    'In Myntos, core accounting costs NOK 0 (with camt.053/OCR/pain.001, webshop and POS connectors, payroll, A-melding, timesheets, projects, travel expenses, HR, tax returns for AS and ENK, RF-1086, and annual accounts RR-0002), or NOK 588/yr excl. VAT (AI Start, NOK 49/mo) if you want live PSD2 bank integration.',
+  'Direkte bankavtale per bank uten 180-dagers PSD2-samtykke, samt B2C eFaktura og AvtaleGiro (begge planlagt tidlig i 2027 i Myntos)':
+    'Direct per-bank agreements without 180-day PSD2 consent renewal, plus B2C eFaktura and AvtaleGiro (both planned for early 2027 in Myntos)',
+  'Egen mobilapp i appbutikkene for bilag og timeføring (Myntos er en nettapp som virker i mobilnettleseren)':
+    'Dedicated mobile app in the app stores for receipts and time tracking (Myntos is a web app that works in mobile browsers)',
+  'Lengre fartstid i markedet og et bredere utvalg bransjespesifikke tredjepartsintegrasjoner':
+    'Longer track record in the market and a wider selection of industry-specific third-party integrations',
   'Det som er annerledes i Myntos': 'What is different in Myntos',
   'Lønn med a-melding, timelister, prosjekter, reiseregninger, HR og KID på faktura er inkludert til 0 kr, uten månedspris per ansatt eller tilleggspakker':
     'Payroll with a-melding, timesheets, projects, travel expenses, HR, and KID on invoices are included at NOK 0, with no monthly per-employee fee or add-on packages',
@@ -1279,12 +1511,12 @@ const EXACT: Record<string, string> = {
   'du vil bruke hele API-et eller din egen KI-assistent i regnskapet uten et tillegg i prisen':
     'you want to use the full API or your own AI assistant with your books at no extra charge',
   'Fiken passer bedre hvis': 'Fiken is a better fit if',
-  'du ønsker ferdige integrasjoner mot nettbutikk/kassasystem eller B2C eFaktura ut av boksen':
-    'you want turnkey webshop/POS integrations or B2C eFaktura out of the box',
+  'du ønsker B2C eFaktura, AvtaleGiro eller et bredere utvalg norske bransjeintegrasjoner ut av boksen':
+    'you want B2C eFaktura, AvtaleGiro, or a wider range of Norwegian industry integrations out of the box',
   'du foretrekker en egen mobilapp og et etablert økosystem av tredjepartsintegrasjoner':
     'you prefer a native mobile app and an established ecosystem of third-party integrations',
-  'Alt Myntos gjør, og det som ikke er bygget ennå, står på':
-    'Everything Myntos does, and what has not been built yet, is listed on',
+  'Hele oversikten over hva Myntos gjør i dag, står på':
+    'The full overview of what Myntos does today is on',
   'Fiken gir deg regnskapet som SAF-T-filer, en per år. Last dem opp i Myntos, så kommer kontoene, kundene og leverandørene, inngående balanse og bilagene med, også for tidligere år.':
     'Fiken exports your books as SAF-T files, one per year. Upload them to Myntos and your accounts, customers and suppliers, opening balances, and vouchers come along too, including prior years.',
   'Se flytteguiden for Fiken': 'See the migration guide for Fiken',
@@ -1305,8 +1537,8 @@ const EXACT: Record<string, string> = {
   // /sammenlign/tripletex/
   'Myntos eller Tripletex? Pris og funksjoner sammenlignet | Myntos':
     'Myntos or Tripletex? Pricing and features compared | Myntos',
-  'Tripletex har pakker med lønn, prosjekt, lager og egne bransjeløsninger. Myntos er laget for den lille bedriften som fører regnskapet selv. Her er forskjellene, med prisene fra Tripletex sine egne sider og det Myntos ikke gjør ennå.':
-    'Tripletex offers tiered packages with payroll, projects, inventory, and industry solutions. Myntos is built for small businesses keeping their own books. Here are the differences, with prices from Tripletex\'s own pages and what Myntos does not do yet.',
+  'Tripletex har pakker med lønn, prosjekt, lager og egne bransjeløsninger. Myntos er laget for bedrifter som vil ha fullt regnskap til 0 kr. Her er forskjellene, med prisene fra Tripletex sine egne sider og en åpen oversikt over begrensninger.':
+    "Tripletex offers tiered packages with payroll, projects, inventory, and industry solutions. Myntos is built for businesses that want full accounting for NOK 0. Here are the differences, with prices from Tripletex's own pages and an open overview of limitations.",
   'Priser i Myntos og Tripletex': 'Pricing in Myntos and Tripletex',
   'Tripletex, eks. mva': 'Tripletex, excl. VAT',
   'Basis fra 199 kr/mnd, Smart fra 299, Pro fra 479, Komplett fra 649':
@@ -1327,17 +1559,16 @@ const EXACT: Record<string, string> = {
   '129 kr/mnd, med i Pro og Komplett': 'NOK 129/mo, included in Pro and Komplett',
   'Et aksjeselskap uten ansatte på Basis, med årsoppgjøret, betaler 3 378 kr i året (199 kr × 12 + 990 kr), og 3 966 kr med bankintegrasjon, før transaksjonspriser, lønn (65 kr per bruker/mnd) og bilag utover 500. Alle Tripletex sine priser er uten mva.':
     'A limited company (AS) with no employees on Basis, with the year-end module, pays NOK 3,378 per year (NOK 199 × 12 + NOK 990), and NOK 3,966 with bank integration, before transaction fees, payroll (NOK 65 per user/mo), and vouchers beyond 500. All Tripletex prices are excl. VAT.',
-  'I Myntos koster det samme 0 kr, inkludert lønn med a-melding, timer, prosjekter, reiseregninger, lager, attestering, skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.':
-    'In Myntos, the same costs NOK 0, including payroll with a-melding, time tracking, projects, travel expenses, inventory, purchase approvals, tax returns for AS and ENK, the Shareholder Register Return (RF-1086), and annual accounts (RR-0002) to Regnskapsregisteret.',
-  'Det Tripletex har som Myntos ikke har ennå': 'What Tripletex has that Myntos does not have yet',
-  'Utsendelse av B2C eFaktura, AvtaleGiro og brevpost':
-    'Delivery of B2C eFaktura, AvtaleGiro, and postal mail',
-  'Egen mobilapp for timeføring, utlegg og godkjenning':
-    'Dedicated mobile app for time tracking, expense claims, and approvals',
+  'I Myntos koster kjerneregnskapet 0 kr (inkludert lønn med a-melding, timer, prosjekter, reiseregninger, lager, attestering, nettbutikk- og kassekoblinger, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling (utgående betalinger 2,50 kr innenlands, 5,00 kr lønn, 0 kr utland).':
+    'In Myntos, core accounting costs NOK 0 (including payroll with A-melding, time tracking, projects, travel expenses, inventory, purchase approvals, webshop and POS connectors, tax returns for AS and ENK, RF-1086, and annual accounts RR-0002), or NOK 588/yr excl. VAT (AI Start, NOK 49/mo) if you want live PSD2 bank integration (outgoing payments NOK 2.50 domestic, NOK 5.00 domestic salary, NOK 0 international).',
+  'Utsendelse av B2C eFaktura og AvtaleGiro (begge planlagt tidlig i 2027 i Myntos) samt fysisk brevpost (planlagt i løpet av 2027)':
+    'Delivery of B2C eFaktura and AvtaleGiro (both planned for early 2027 in Myntos) as well as physical postal mail (planned in 2027)',
+  'Egen mobilapp i appbutikkene for timeføring, utlegg og godkjenning':
+    'Dedicated mobile app in the app stores for time tracking, expense claims, and approvals',
   'Spesialiserte bransjeløsninger (f.eks. elektro og VVS) og et stort økosystem av ferdige partnerintegrasjoner':
     'Specialised industry solutions (e.g. electrical and plumbing) and a large ecosystem of off-the-shelf partner integrations',
-  'Ingen grense for antall bilag, ingen pris per transaksjon og ingen tillegg per ansatt på lønn':
-    'No voucher cap, no per-transaction fees, and no per-employee payroll surcharge',
+  'Ingen grense for antall bilag, 0 kr på EHF og KID-innbetalinger og ingen tillegg per ansatt på lønn (kun 2,50 kr/5,00 kr ved valgfrie direkte PSD2-betalinger)':
+    'No voucher cap, NOK 0 on EHF and KID incoming payments, and no per-employee payroll surcharge (only NOK 2.50/NOK 5.00 on optional direct PSD2 payments)',
   'Lønn med a-melding, timelister, prosjekter, reiseregninger, lager og attestering er med i samme 0 kr-løsning':
     'Payroll with a-melding, timesheets, projects, travel expenses, inventory, and purchase approvals are included in the same NOK 0 solution',
   'du vil ha regnskap, lønn med a-melding, timer, prosjekter, reiseregning, lager og attestering samlet til 0 kr':
@@ -1410,8 +1641,8 @@ const EXACT: Record<string, string> = {
     'Accounts are personal. Do not share a single login among multiple people. Invite them instead; it costs nothing.',
   'Myntos er et regnskapsprogram for norske forhold: føring med dobbel bokføring, bilagsarkiv, faktura, lønn med a-melding, merverdiavgift, SAF-T-eksport og innlevering via Altinn. Hva tjenesten omfatter, står på':
     'Myntos is an accounting program built for Norwegian requirements: double-entry bookkeeping, voucher archive, invoicing, payroll with A-melding, VAT, SAF-T export, and filing via Altinn. What the service covers is listed on',
-  ', og det som står der under «Det Myntos ikke gjør ennå», er ikke en del av det du får nå.':
-    ', and what is listed there under "What Myntos does not do yet" is not part of what you receive today.',
+  '. Funksjoner som er merket som planlagt eller ikke støttet, er ikke en del av tjenesten før de er lansert.':
+    '. Features marked as planned or not supported are not part of the service until they are launched.',
   'Vi lover ingen oppetid, responstid eller support. Det finnes ingen SLA, og tjenesten kan være utilgjengelig uten forvarsel.':
     'We do not promise any uptime, response time, or support. There is no SLA, and the service may be unavailable without prior notice.',
   'Regnskapsprogrammet koster': 'The accounting program costs',
@@ -1517,8 +1748,8 @@ const EXACT: Record<string, string> = {
   'Kronel og Myntos bruker samme åpne regnskapsdump-format. Du trenger ikke SAF-T for å flytte mellom dem: last ned regnskapsdumpen som en ZIP-fil i Kronel, så henter Myntos inn både regnskapstallene, produktene og alle bilagsvedlegg rett på hvert bilag.':
     'Kronel and Myntos share the same open accounting dump format. You do not need SAF-T to move between them: download the accounting dump as a ZIP file in Kronel, and Myntos imports the figures, products, and every voucher attachment directly onto each voucher.',
   'Har du regnskapsdumpen fra Kronel?': 'Do you have your accounting dump from Kronel?',
-  'Last den opp under «Flytt fra Kronel», så får du med bilag, PDF-er og bilder.':
-    'Upload it under "Move from Kronel" to bring over vouchers, PDFs, and images.',
+  'Slipp ZIP-filen rett i opplastingsfeltet, så gjenkjenner Myntos den automatisk og får med bilag, PDF-er og bilder.':
+    'Drop the ZIP file straight into the upload box so Myntos detects it automatically and brings over vouchers, PDFs, and images.',
   'Hent dataene ut av Kronel': 'Export your data from Kronel',
   'Åpne Eksport og SAF-T i Kronel': 'Open Export and SAF-T in Kronel',
   'Logg inn i Kronel og gå til eksportsiden i sidemenyen. Øverst på siden ligger kortet for regnskapsdump.':
@@ -1528,9 +1759,9 @@ const EXACT: Record<string, string> = {
   'Last ned full regnskapsdump (ZIP)': 'Download full accounting dump (ZIP)',
   'Trykk «Last ned full regnskapsdump (ZIP)» for å få med alle regnskapsår, kontoplan, kunder, leverandører, produkter, bilag, kvitteringsbilder, faktura-PDF-er og CSV-rapporter i en samlet ZIP-fil.':
     'Click "Download full accounting dump (ZIP)" to include every financial year, chart of accounts, customers, suppliers, products, vouchers, receipt images, invoice PDFs, and CSV reports in a single ZIP file.',
-  'Last opp i Myntos under «Flytt fra Kronel»': 'Upload in Myntos under "Move from Kronel"',
-  'Gå til «Hent regnskapet fra et annet program» i Myntos og bruk kortet «Flytt fra Kronel». Du ser en full oversikt over kontoer, parter, bilag og vedlegg før noe bokføres.':
-    'Open "Import your books from another program" in Myntos and use the "Move from Kronel" card. You will see a full overview of accounts, parties, vouchers, and attachments before anything is posted.',
+  'Last opp regnskapsdumpen i Myntos': 'Upload the accounting dump in Myntos',
+  'Gå til «Hent regnskapet fra et annet program» i Myntos og slipp ZIP-filen rett i opplastingsfeltet. Myntos gjenkjenner Kronel-dumpen automatisk og viser en full oversikt over kontoer, parter, bilag og vedlegg før noe bokføres.':
+    'Open "Import your books from another program" in Myntos and drop the ZIP file straight into the upload box. Myntos detects the Kronel dump automatically and shows a full overview of accounts, parties, vouchers, and attachments before anything is posted.',
   'Bilagsbilder og PDF-er fra Kronel kobles automatisk rett på riktig bilag i Myntos, uten at du trenger å laste dem opp på nytt.':
     'Receipt images and PDFs from Kronel are automatically linked directly onto the matching voucher in Myntos, without re-uploading them.',
   'Vil du flytte tilbake til Kronel senere, kan du når som helst ta ut en regnskapsdump fra Myntos under SAF-T og laste den rett inn i Kronel under «Flytt fra Myntos».':
@@ -1545,8 +1776,8 @@ const EXACT: Record<string, string> = {
     'The menu paths above were verified against Kronel on 13 August 2026. If a path has changed, Kronel itself is closer to the truth than we are.',
   'Kronel.no (søsterprogrammet vårt uten KI)': 'Kronel.no (our AI-free sister program)',
   'Hent regnskapet fra Kronel': 'Import your books from Kronel',
-  'Last opp regnskapsdumpen (ZIP) fra Kronel under «Flytt fra Kronel». Myntos viser alt før noe føres, og kobler PDF-er og kvitteringsbilder rett på bilagene.':
-    'Upload the accounting dump (ZIP) from Kronel under "Move from Kronel". Myntos previews everything before posting and binds PDFs and receipt images straight onto each voucher.',
+  'Slipp regnskapsdumpen (ZIP) fra Kronel rett i opplastingsfeltet. Myntos gjenkjenner den automatisk, viser alt før noe føres, og kobler PDF-er og kvitteringsbilder rett på bilagene.':
+    'Drop the accounting dump (ZIP) from Kronel straight into the upload box. Myntos detects it automatically, previews everything before posting, and binds PDFs and receipt images straight onto each voucher.',
 
   // ===========================================================================
   // /selvhosting/ & /ki/selvhosting/: Self-hosting Myntos tutorial
@@ -1571,9 +1802,9 @@ const EXACT: Record<string, string> = {
   'Full norsk bokføring:': 'Full Norwegian bookkeeping:',
   'dobbel bokføring (NS 4102), uforanderlig bilagsarkiv, periodelås, periodisering, anleggsregister og årsavslutning.':
     'double-entry bookkeeping (NS 4102), immutable voucher archive, period locks, accruals, fixed-asset register, and year-end closing.',
-  'Faktura, leverandør og bank:': 'Invoicing, suppliers, and bank:',
-  'salgsfaktura (§ 5-1), KID, EHF-filer, leverandørreskontro, attestering,':
-    'sales invoices (§ 5-1), KID, EHF files, accounts payable, purchase approvals,',
+  'Faktura, tilkoblinger og bank:': 'Invoicing, connectors, and bank:',
+  'salgsfaktura (§ 5-1), KID, EHF-filer, leverandørreskontro, attestering, nettbutikk- og kassekoblinger (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og webhook),':
+    'sales invoices (§ 5-1), KID, EHF files, accounts payable, purchase approvals, webshop and POS connectors (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, and webhook),',
   'Lønn, mva og innsending:': 'Payroll, VAT, and filings:',
   'lønnskjøring, a-melding, mva-melding, AS- og ENK-skattemelding, RF-1086, årsregnskap (RR-0002) og SAF-T Financial.':
     'payroll runs, A-melding, VAT returns, AS and ENK tax returns, RF-1086, annual accounts (RR-0002), and SAF-T Financial.',
@@ -1723,6 +1954,9 @@ const EXACT: Record<string, string> = {
   'EHF over Peppol': 'EHF over Peppol',
   'Automatisk sending og mottak via Ademico (EHF-XML kan alltid lastes ned uten)':
     'Automatic sending and receiving via Ademico (EHF XML can always be downloaded without it)',
+  'Direkte bankkobling (PSD2)': 'Live bank integration (PSD2)',
+  'Automatisk kontosynk, sanntidssaldo og BankID-betalinger via ZTL Payment (manuell camt.053/OCR/pain.001 virker alltid uten)':
+    'Automatic account sync, live balances, and BankID payments via ZTL Payment (manual camt.053/OCR/pain.001 always works without it)',
   'Ekstern innlogging': 'External sign-in',
   'Logg inn med Google, Microsoft, Apple eller BankID via Idura':
     'Sign in with Google, Microsoft, Apple, or BankID via Idura',
@@ -1803,7 +2037,16 @@ const EXACT: Record<string, string> = {
 
 const bundle: TranslationBundle = {
   exact: EXACT,
-  patterns: [],
+  patterns: [
+    {
+      pattern: /^(\d+(?:[\s\u00a0]\d{3})*(?:,\d+)?)\s*kr$/,
+      replace: (_match: string, amount: string) => {
+        const [whole = '', dec] = amount.trim().split(',');
+        const enWhole = whole.replace(/[\s\u00a0]+/g, ',');
+        return dec !== undefined ? `NOK ${enWhole}.${dec}` : `NOK ${enWhole}`;
+      },
+    },
+  ],
 };
 
 export default bundle;

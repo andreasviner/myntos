@@ -74,22 +74,20 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
-from typing import BinaryIO, Literal
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.arsoppgjor import opening
 from myntos.domain.arsoppgjor.findings import Finding, feil, merknad
-from myntos.domain.ledger import kontoplan
+from myntos.domain.ledger import kontoplan, landbruk
 from myntos.domain.ledger.bankkonto import format_bank_account
 from myntos.domain.ledger.chart import (
-    INPUT_VAT_ACCOUNT,
-    OUTPUT_VAT_ACCOUNT,
     PAYABLES_ACCOUNT,
     RECEIVABLES_ACCOUNT,
 )
@@ -105,14 +103,19 @@ from myntos.domain.ledger.models import (
 from myntos.domain.ledger.orgnr import validate_orgnr
 from myntos.saft import codes
 from myntos.saft.errors import SaftWrongCompanyError, SaftWrongYearError
+from myntos.saft.mapping import (
+    VAT_SETTLEMENT_ACCOUNT,
+    AccountMappingChoice,
+    folds_into_vat_settlement,
+    is_bank_series_target,
+    locked_reason_for,
+    target_account,
+)
 from myntos.saft.reader import PartyRecord, SaftBalances, SourceAccount, SourceParty
-from myntos.saft.reader import read as read_file
 
 ZERO = Decimal("0.00")
-VAT_SETTLEMENT_ACCOUNT = "2740"
 EQUITY_ACCOUNT = "2050"
-_VAT_GROUPING = ("kortsiktigGjeld", "2740")
-_FOUR_DIGITS = re.compile(r"^([1-8]\d{3})")
+_FARM_ACCOUNT = re.compile(r"^\d{4}(\d{2})(\d{3})?$")
 
 #: The grouping categories an account of each type may sit under. A pair from
 #: the list can still be the wrong kind of post for the account it is on.
@@ -136,6 +139,8 @@ class AccountToAdd:
     grouping_code: str
     #: The file's own account ids that land on this number.
     source_accounts: tuple[str, ...]
+    #: Mark the new account as a bank account so Overview & Liquidity count it.
+    is_bank_account: bool = False
 
 
 @dataclass(frozen=True)
@@ -188,33 +193,35 @@ def _signed(value: Decimal) -> tuple[Decimal, Decimal]:
     return (value, ZERO) if value > ZERO else (ZERO, -value)
 
 
-def target_account(account_id: str) -> str | None:
-    """The Myntos account a file's account id lands on: its first four digits."""
-    cleaned = account_id.strip()
-    if len(cleaned) >= 5 and cleaned.startswith("0") and cleaned[1:2] in "12345678":
-        cleaned = cleaned[1:]
-    found = _FOUR_DIGITS.match(cleaned)
-    return found.group(1) if found is not None else None
+def bank_accounts_named(
+    found: SaftBalances,
+    *,
+    account_mappings: Mapping[str, AccountMappingChoice] | None = None,
+) -> dict[str, str]:
+    """``{Myntos account: kontonummer}`` for accounts whose header or text names the file's bank.
 
-
-def bank_accounts_named(found: SaftBalances) -> dict[str, str]:
-    """``{Myntos account: kontonummer}`` for accounts whose text names the file's own bank.
-
-    The header's ``BankAccount`` list is the company's word for which
-    kontonumre are its own, so an account called «<kontonummer> Driftskreditt»
-    (the eleven digits, dotted or not) is where that bank's money is booked.
-    Only the text is read, never the number alone: a 2390 is a bank account in
-    one company's books and a loan in the next. 1920 and 1900 are left out,
-    since they count as the bank already.
+    Uses both ``Header/Company/BankAccount/GeneralLedgerAccountID`` (when present
+    in SAF-T) and 11-digit account numbers appearing inside ``AccountDescription``.
+    1920 and 1900 are left out, since they count as the bank already.
     """
     named: dict[str, str] = {}
+    header_by_gl: dict[str, str] = {
+        detail.gl_account_id.strip(): detail.account_number
+        for detail in found.bank_account_details
+        if detail.gl_account_id
+        and detail.gl_account_id.strip()
+        and len(detail.account_number) == 11
+    }
     banks = [bank for bank in found.bank_accounts if len(bank) == 11]
     for source in found.accounts:
-        number = target_account(source.account_id)
+        choice = account_mappings.get(source.account_id) if account_mappings else None
+        number = choice.target_number if choice is not None else target_account(source.account_id)
         if number is None or number in kontoplan.PAYMENT_ACCOUNTS:
             continue
-        digits = re.sub(r"\D", "", source.description)
-        bank = next((bank for bank in banks if bank in digits), None)
+        bank = header_by_gl.get(source.account_id)
+        if bank is None:
+            digits = re.sub(r"\D", "", source.description)
+            bank = next((candidate for candidate in banks if candidate in digits), None)
         if bank is not None:
             named.setdefault(number, bank)
     return named
@@ -281,17 +288,6 @@ def _kroner(value: Decimal) -> str:
     return f"{value:,.2f}".replace(",", "\u00a0").replace(".", ",")
 
 
-def folds_into_vat_settlement(number: str | None, source: SourceAccount) -> bool:
-    """Whether the opening balance puts this account's balance on 2740."""
-    return number is not None and (
-        number in {OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT}
-        or (
-            number != VAT_SETTLEMENT_ACCOUNT
-            and (source.grouping_category, source.grouping_code) == _VAT_GROUPING
-        )
-    )
-
-
 def _normalise(name: str) -> str:
     return re.sub(r"[^0-9a-zæøå]+", "", name.lower())
 
@@ -352,6 +348,7 @@ def propose_accounts(
     groupings: dict[int, tuple[str, str]],
     *,
     compare_existing: bool,
+    account_mappings: Mapping[str, AccountMappingChoice] | None = None,
 ) -> tuple[list[AccountToAdd], list[Finding]]:
     """The accounts to add for the file's, and what to say about their groupings.
 
@@ -394,7 +391,19 @@ def propose_accounts(
                 )
             continue
         account_type = kontoplan.default_type(number)
-        default = kontoplan.default_grouping(number, year)
+        choices = [
+            account_mappings[s.account_id]
+            for s in sources
+            if account_mappings and s.account_id in account_mappings
+        ]
+        mark_bank = any(c.is_bank_account is True for c in choices) or (
+            is_bank_series_target(number) and number not in kontoplan.PAYMENT_ACCOUNTS
+        )
+        default = (
+            ("balanseverdiForOmloepsmiddel", "1920")
+            if mark_bank and is_bank_series_target(number)
+            else kontoplan.default_grouping(number, year)
+        )
         pair = default
         if file_pair is not None:
             if _usable(year, account_type, file_pair):
@@ -410,15 +419,19 @@ def propose_accounts(
                         "regnskapsføreren bør se på den.",
                     )
                 )
+        chosen_desc = next((c.description for c in choices if c.description), None)
+        description = (
+            chosen_desc or _shared_name([s.description for s in sources]) or f"Konto {number}"
+        )[:255]
         to_add.append(
             AccountToAdd(
                 number=number,
-                description=_shared_name([s.description for s in sources])[:255]
-                or f"Konto {number}",
+                description=description,
                 account_type=account_type,
                 grouping_category=pair[0],
                 grouping_code=pair[1],
                 source_accounts=tuple(s.account_id for s in sources),
+                is_bank_account=mark_bank,
             )
         )
     to_add.sort(key=lambda add: add.number)
@@ -468,13 +481,13 @@ def check_company(company: Company, orgnr: str, name: str) -> None:
         )
 
 
-async def read_opening(db: AsyncSession, *, company: Company, upload: BinaryIO) -> SaftOpening:
-    """Read ``upload`` into opening-balance lines for ``company``. Posts nothing."""
-    found = read_file(upload)
-    return await from_balances(db, company=company, found=found)
-
-
-async def from_balances(db: AsyncSession, *, company: Company, found: SaftBalances) -> SaftOpening:
+async def from_balances(
+    db: AsyncSession,
+    *,
+    company: Company,
+    found: SaftBalances,
+    account_mappings: Mapping[str, AccountMappingChoice] | None = None,
+) -> SaftOpening:
     check_company(company, found.orgnr, found.company_name)
 
     year = await opening.first_year(db, company)
@@ -505,6 +518,7 @@ async def from_balances(db: AsyncSession, *, company: Company, found: SaftBalanc
 
     accounts, groupings = await chart_of(db, company, first)
     parties = list(await db.scalars(select(Party).where(Party.company_id == company.id)))
+    is_farm = landbruk.is_enabled(company)
 
     findings: list[Finding] = []
     lines: list[_Line] = []
@@ -513,14 +527,21 @@ async def from_balances(db: AsyncSession, *, company: Company, found: SaftBalanc
         amount = balance_of(source_account)
         if amount == ZERO:
             continue
-        number = target_account(source_account.account_id)
+        default_number = target_account(source_account.account_id)
+        locked = locked_reason_for(source_account.account_id, source_account, is_farm=is_farm)
+        choice = (
+            account_mappings.get(source_account.account_id)
+            if account_mappings and locked is None
+            else None
+        )
+        number = choice.target_number if choice is not None else default_number
         if balances == "utgaende" and number is not None and number[0] not in "12":
             # The closing year's income statement: what it adds up to is the
             # result, and that is placed on equity below, not posted account by
             # account into a year it does not belong to.
             result += amount
             continue
-        if folds_into_vat_settlement(number, source_account):
+        if folds_into_vat_settlement(default_number, source_account):
             findings.append(
                 merknad(
                     "mva_flyttet_til_2740",
@@ -641,29 +662,42 @@ async def from_balances(db: AsyncSession, *, company: Company, found: SaftBalanc
     # --- What the kontoplan is missing -------------------------------------------
     by_number: dict[str, list[SourceAccount]] = defaultdict(list)
     for line in lines:
-        if (
-            line.source is not None
-            and target_account(line.source.account_id) == line.account_number
-        ):
+        if line.source is None:
+            continue
+        if len(line.account_number) == 4 and line.account_number.isdigit():
             by_number[line.account_number].append(line.source)
     merged = [number for number, sources in by_number.items() if len(sources) > 1]
     if merged:
-        findings.append(
-            merknad(
-                "kontoer_slatt_sammen",
-                "Filen fører samme konto på flere avdelinger eller produktkoder ("
-                + ", ".join(
-                    f"{number}: " + ", ".join(s.account_id for s in by_number[number])
-                    for number in merged[:4]
-                )
-                + (" …" if len(merged) > 4 else "")
-                + "). Myntos har fire siffer, og inngående balanse føres uten avdeling, så de "
-                "står som egne linjer på samme konto, med koden fra filen i teksten. Bilagene i "
-                "året får avdelingen når de hentes.",
-            )
+        all_farm_shaped = all(
+            _FARM_ACCOUNT.match(s.account_id) is not None
+            for number in merged
+            for s in by_number[number]
         )
+        merged_desc = ", ".join(
+            f"{number}: " + ", ".join(s.account_id for s in by_number[number])
+            for number in merged[:4]
+        ) + (" …" if len(merged) > 4 else "")
+        if all_farm_shaped:
+            merged_msg = (
+                f"Filen fører samme konto på flere avdelinger eller produktkoder ({merged_desc}). "
+                "Myntos har fire siffer, og inngående balanse føres uten avdeling, så de står som "
+                "egne linjer på samme konto, med koden fra filen i teksten. Bilagene i året får "
+                "avdelingen når de hentes."
+            )
+        else:
+            merged_msg = (
+                f"Filen har flere underkontoer under samme firesifrede konto ({merged_desc}). "
+                "De står som egne linjer på samme konto med koden fra filen i teksten. Du kan "
+                "skille dem ut til egne kontoer i gjennomgangen før føring."
+            )
+        findings.append(merknad("kontoer_slatt_sammen", merged_msg))
     accounts_to_add, notes = propose_accounts(
-        first, by_number, accounts, groupings, compare_existing=True
+        first,
+        by_number,
+        accounts,
+        groupings,
+        compare_existing=True,
+        account_mappings=account_mappings,
     )
     findings.extend(notes)
     if accounts_to_add:
@@ -677,13 +711,18 @@ async def from_balances(db: AsyncSession, *, company: Company, found: SaftBalanc
         )
 
     # --- The bank ----------------------------------------------------------------
-    named = bank_accounts_named(found)
+    named = bank_accounts_named(found, account_mappings=account_mappings)
+    header_gl_ids = {
+        detail.gl_account_id.strip()
+        for detail in found.bank_account_details
+        if detail.gl_account_id and detail.gl_account_id.strip()
+    }
     for line in lines:
         bank = named.get(line.account_number)
-        if (
-            bank is None
-            or line.source is None
-            or bank not in re.sub(r"\D", "", line.source.description)
+        if bank is None or line.source is None:
+            continue
+        if line.source.account_id not in header_gl_ids and bank not in re.sub(
+            r"\D", "", line.source.description
         ):
             continue
         known = accounts.get(line.account_number)
@@ -736,6 +775,5 @@ __all__ = [
     "match_party",
     "party_to_add",
     "propose_accounts",
-    "read_opening",
     "target_account",
 ]

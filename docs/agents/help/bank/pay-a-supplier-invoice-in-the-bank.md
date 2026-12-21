@@ -57,7 +57,7 @@ supplier invoice, or the cost and VAT would be counted twice.
 ## Good to know
 
 - To undo a payment posted from a bank line, reverse the payment voucher under
-  «Betaling» and press «Fjern avstemmingen» on the bank line. The supplier
+  «Bokfør» and press «Fjern avstemmingen» on the bank line. The supplier
   invoice becomes open again automatically.
 
 ## Related

@@ -823,12 +823,12 @@ async def close_year(
     recognize_deferred_tax_asset: bool = False,
     created_by_user_id: int | None = None,
 ) -> tuple[ClosingPlan, list[Transaction]]:
-    """Post the plan, lock the year, log it, and open the next one.
-
-    The plan is computed again here rather than accepted from the caller, so
-    what is posted is what the rules say on the moment of posting, not what a
-    page showed a minute ago.
-    """
+    """Post the live-recomputed plan under a FinancialYear lock, lock the year, and open next."""
+    await db.execute(
+        select(FinancialYear.id)
+        .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
+        .with_for_update()
+    )
     plan = await plan_closing(
         db,
         company=company,

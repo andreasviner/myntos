@@ -33,7 +33,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.ledger.models import Company
 from myntos.domain.notifications import mva_threshold as mva_push
 from myntos.domain.notifications import service as notifications_service
@@ -44,8 +44,8 @@ from tests.conftest import join_company, register, write
 from tests.test_faktura_api import create_draft, issue, make_company
 from tests.test_faktura_ehf_validation import validator
 
-THIS_YEAR = utc_now().year
-TODAY = utc_now().date()
+TODAY = oslo_today()
+THIS_YEAR = TODAY.year
 
 
 def _unregistered_company(client: TestClient, **overrides: Any) -> dict[str, Any]:
@@ -323,6 +323,9 @@ def test_activate_and_etterfakturer_paid_invoice_transfers_payment_and_validates
     assert act_body["vat_registered"] is True
     assert act_body["vat_registered_from"] == TODAY.isoformat()
     assert act_body["status"] == "registrert"
+    # Once VAT-registered, the «Mål: Bli mva-registrert» card stays hidden on the
+    # homescreen even when etterfakturering candidates are still open.
+    assert act_body["show_on_home"] is False
 
     mva_overview = client.get(f"/api/v1/companies/{cid}/mva").json()
     assert mva_overview["settings"]["category"] == "alminnelig"
@@ -468,6 +471,9 @@ def test_tilbakegaaende_avgiftsoppgjor_scans_posts_reconciles_and_reverses(
         c["account_number"] not in {"7500", "7770"} for c in overview["retroactive_candidates"]
     )
     assert overview["estimated_recoverable_vat"] == "3000.00"
+    # Even with eligible § 8-6 purchases right after registration, an already
+    # VAT-registered company does not show the «Mål: Bli mva-registrert» card on home.
+    assert overview["show_on_home"] is False
 
     # Post the consolidated § 8-6 voucher on May 10 (3. termin).
     post_res = write(
@@ -678,3 +684,294 @@ def test_mva_threshold_cold_imports_have_no_cycle() -> None:
             check=False,
         )
         assert proc.returncode == 0, f"Cold import of {mod} failed:\n{proc.stderr}"
+
+
+def test_mixed_activity_exempt_3200_drafts_crossing_and_etterfakturering(
+    client: TestClient,
+) -> None:
+    """Mixed-activity ENK: kap. 3 exempt sales (3200) never trigger 50 000 kr or get 25 % VAT."""
+    company = _unregistered_company(client)
+    cid = company["id"]
+
+    # 1. Standard chart includes 3200 mapped to næringsspesifikasjon post 3200.
+    chart_res = client.get(f"/api/v1/companies/{cid}/kontoplan")
+    assert chart_res.status_code == 200
+    acct_3200 = next(
+        (a for a in chart_res.json()["accounts"] if a["number"] == "3200"),
+        None,
+    )
+    assert acct_3200 is not None
+    assert acct_3200["grouping_code"] == "3200"
+
+    # 2. Cashflow category salg_unntatt_mva posts to 3200 with code 0 when unregistered
+    #    and stays excluded from the 50 000 kr rolling threshold.
+    cf_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/cashflow",
+        json={
+            "type_code": "salg_unntatt_mva",
+            "occurred_on": TODAY.isoformat(),
+            "gross_amount": "40000.00",
+            "description": "Undervisning utenfor mva-loven",
+        },
+    )
+    assert cf_res.status_code == 201, cf_res.text
+    assert cf_res.json()["tax_code"] == "0"
+
+    # 3. Pure exempt (3200) invoice draft of 60 000 kr: NO draft warning, 0 kr draft projection,
+    #    and when issued it stays excluded from turnover and etterfakturering candidates.
+    exempt_draft = create_draft(
+        client,
+        cid,
+        delivery_date=TODAY.isoformat(),
+        due_date=(TODAY + timedelta(days=14)).isoformat(),
+        lines=[
+            {
+                "description": "Helsetjenester (unntatt kap. 3)",
+                "quantity": "1",
+                "unit_price": "60000.00",
+                "tax_code": "0",
+                "income_account_number": "3200",
+            }
+        ],
+    )
+    kontroll_exempt = client.get(f"/api/v1/companies/{cid}/faktura/{exempt_draft['id']}/kontroll")
+    assert kontroll_exempt.status_code == 200
+    assert not any(v["field"] == "vat_threshold" for v in kontroll_exempt.json())
+
+    ov_before_issue = client.get(f"/api/v1/companies/{cid}/mva/registrering").json()
+    assert Decimal(ov_before_issue["rolling_12m_turnover"]) == Decimal("0.00")
+    assert Decimal(ov_before_issue["excluded_income_12m"]) == Decimal("40000.00")
+    assert ov_before_issue["draft_invoices_count"] == 0
+    assert Decimal(ov_before_issue["draft_invoices_total"]) == Decimal("0.00")
+    assert ov_before_issue["draft_would_cross"] is False
+
+    exempt_issued = issue(client, cid, exempt_draft["id"])
+    assert exempt_issued.status_code == 201, exempt_issued.text
+    exempt_doc_id = exempt_issued.json()["id"]
+
+    # 4. Mixed draft: 30 000 kr taxable consulting (3100) + 40 000 kr exempt teaching (3200).
+    #    Only the 30 000 kr taxable part counts in draft projection -> no crossing warning yet.
+    mixed_draft = create_draft(
+        client,
+        cid,
+        delivery_date=TODAY.isoformat(),
+        due_date=(TODAY + timedelta(days=14)).isoformat(),
+        lines=[
+            {
+                "description": "Rådgivning",
+                "quantity": "1",
+                "unit_price": "30000.00",
+                "tax_code": "0",
+            },
+            {
+                "description": "Kurs og undervisning",
+                "quantity": "1",
+                "unit_price": "40000.00",
+                "tax_code": "0",
+                "income_account_number": "3200",
+            },
+        ],
+    )
+    kontroll_mixed_under = client.get(
+        f"/api/v1/companies/{cid}/faktura/{mixed_draft['id']}/kontroll"
+    )
+    assert kontroll_mixed_under.status_code == 200
+    assert not any(v["field"] == "vat_threshold" for v in kontroll_mixed_under.json())
+
+    ov_mixed_draft = client.get(f"/api/v1/companies/{cid}/mva/registrering").json()
+    assert ov_mixed_draft["draft_invoices_count"] == 1
+    assert Decimal(ov_mixed_draft["draft_invoices_total"]) == Decimal("30000.00")
+    assert ov_mixed_draft["draft_would_cross"] is False
+
+    # Issue the mixed draft (30 000 kr taxable + 40 000 kr exempt) -> still under 50 000 kr.
+    assert issue(client, cid, mixed_draft["id"]).status_code == 201
+    ov_after_30k = client.get(f"/api/v1/companies/{cid}/mva/registrering").json()
+    assert Decimal(ov_after_30k["rolling_12m_turnover"]) == Decimal("30000.00")
+    assert Decimal(ov_after_30k["excluded_income_12m"]) == Decimal("140000.00")
+    assert ov_after_30k["status"] == "under_grense"
+
+    # 5. Crossing mixed invoice: 35 000 kr consulting (3100) + 20 000 kr exempt (3200).
+    #    Brings taxable turnover to 65 000 kr (> 50 000 kr) while keeping 20 000 kr exempt.
+    crossing_draft = create_draft(
+        client,
+        cid,
+        delivery_date=TODAY.isoformat(),
+        due_date=(TODAY + timedelta(days=14)).isoformat(),
+        lines=[
+            {
+                "description": "Utviklingstjenester",
+                "quantity": "1",
+                "unit_price": "35000.00",
+                "tax_code": "0",
+            },
+            {
+                "description": "Foredrag og undervisning",
+                "quantity": "1",
+                "unit_price": "20000.00",
+                "tax_code": "0",
+                "income_account_number": "3200",
+            },
+        ],
+    )
+    kontroll_cross = client.get(f"/api/v1/companies/{cid}/faktura/{crossing_draft['id']}/kontroll")
+    assert any(v["field"] == "vat_threshold" for v in kontroll_cross.json())
+
+    crossing_res = issue(client, cid, crossing_draft["id"])
+    assert crossing_res.status_code == 201, crossing_res.text
+    crossing_id = crossing_res.json()["id"]
+
+    # Activate VAT registration from TODAY.
+    act = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/mva/registrering/aktiver",
+        json={"vat_registered_from": TODAY.isoformat()},
+    )
+    assert act.status_code == 200, act.text
+    ov_reg = act.json()
+    assert Decimal(ov_reg["rolling_12m_turnover"]) == Decimal("65000.00")
+    assert Decimal(ov_reg["excluded_income_12m"]) == Decimal("160000.00")
+
+    # Pure exempt 3200 invoice must NOT be offered for etterfakturering;
+    # mixed crossing invoice estimates 25 % VAT on the 35 000 kr taxable portion only (8 750 kr).
+    cand_by_id = {c["document_id"]: c for c in ov_reg["etterfakturering_candidates"]}
+    assert exempt_doc_id not in cand_by_id
+    assert crossing_id in cand_by_id
+    assert Decimal(cand_by_id[crossing_id]["estimated_vat_25"]) == Decimal("8750.00")
+
+    # 6. Etterfakturering preview automatically keeps line 2 (3200) at code 6 (0 % VAT)
+    #    and applies 25 % VAT (code 3) only to line 1 (3100).
+    prev_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/mva/registrering/etterfakturer/forhandsvis",
+        json={"document_id": crossing_id, "tax_code": "3"},
+    )
+    assert prev_res.status_code == 200, prev_res.text
+    prev = prev_res.json()
+    assert prev["can_proceed"] is True
+    assert Decimal(prev["new_net_total"]) == Decimal("55000.00")
+    assert Decimal(prev["new_vat_total"]) == Decimal("8750.00")
+    assert Decimal(prev["new_gross_total"]) == Decimal("63750.00")
+    assert prev["lines"][0]["tax_code"] == "3"
+    assert Decimal(prev["lines"][0]["vat_amount"]) == Decimal("8750.00")
+    assert prev["lines"][1]["tax_code"] == "6"
+    assert Decimal(prev["lines"][1]["vat_amount"]) == Decimal("0.00")
+
+    # Overriding ALL lines to code 6 must block proceeding.
+    all_exempt_prev = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/mva/registrering/etterfakturer/forhandsvis",
+        json={"document_id": crossing_id, "tax_code": "3", "line_tax_codes": {1: "6", 2: "6"}},
+    )
+    assert all_exempt_prev.status_code == 200, all_exempt_prev.text
+    assert all_exempt_prev.json()["can_proceed"] is False
+    assert all_exempt_prev.json()["blocking"]
+
+    # Executing mixed etterfakturering succeeds and emits valid Peppol BIS 3.0 EHF XML.
+    exec_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/mva/registrering/etterfakturer",
+        json={"document_id": crossing_id, "tax_code": "3"},
+    )
+    assert exec_res.status_code == 201, exec_res.text
+    repl_id = exec_res.json()["replacement_document_id"]
+    repl_doc = client.get(f"/api/v1/companies/{cid}/faktura/{repl_id}").json()
+    assert repl_doc["lines"][0]["tax_code"] == "3"
+    assert repl_doc["lines"][0]["income_account_number"] == "3000"
+    assert repl_doc["lines"][1]["tax_code"] == "6"
+    assert repl_doc["lines"][1]["income_account_number"] == "3200"
+    assert Decimal(repl_doc["vat_total"]) == Decimal("8750.00")
+
+    ehf_res = client.get(f"/api/v1/companies/{cid}/faktura/{repl_id}/ehf")
+    assert ehf_res.status_code == 200
+    assert [f for f in validator().validate(ehf_res.text) if f.flag == "fatal"] == []
+
+
+def test_account_3200_auto_seeds_on_demand_for_existing_companies(
+    client: TestClient,
+    database_url: str,
+) -> None:
+    """Older companies seeded before 3200 joined STANDARD_ACCOUNTS get 3200 on first use."""
+    from sqlalchemy import delete
+
+    from myntos.domain.ledger.models import Account
+
+    company = _unregistered_company(client)
+    cid = company["id"]
+
+    async def _drop_3200() -> None:
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with factory() as session:
+                await session.execute(
+                    delete(Account).where(
+                        Account.company_id == cid, Account.account_number == "3200"
+                    )
+                )
+                await session.commit()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_drop_3200())
+
+    # Creating and issuing an exempt invoice on 3200 auto-seeds 3200 cleanly.
+    draft = create_draft(
+        client,
+        cid,
+        delivery_date=TODAY.isoformat(),
+        due_date=(TODAY + timedelta(days=14)).isoformat(),
+        lines=[
+            {
+                "description": "Undervisning",
+                "quantity": "1",
+                "unit_price": "15000.00",
+                "tax_code": "0",
+                "income_account_number": "3200",
+            }
+        ],
+    )
+    issued = issue(client, cid, draft["id"])
+    assert issued.status_code == 201, issued.text
+    assert issued.json()["lines"][0]["income_account_number"] == "3200"
+
+
+def test_already_vat_registered_company_hides_goal_on_home(client: TestClient) -> None:
+    """Already VAT-registered companies never show the homescreen «Bli mva-registrert» goal."""
+    session = register(client)
+    org_id = session["memberships"][0]["organization_id"]
+    company = make_company(client, org_id, vat_registered=True)
+    cid = company["id"]
+
+    # Even with an uncoded purchase on 4000 that surfaces as a retroactive candidate,
+    # an already VAT-registered company must keep show_on_home=False.
+    _post_purchase(
+        client,
+        cid,
+        occurred_on=TODAY - timedelta(days=10),
+        account="4000",
+        amount="12500.00",
+        description="Varekjøp uten mva-kode",
+    )
+
+    overview = client.get(f"/api/v1/companies/{cid}/mva/registrering").json()
+    assert overview["vat_registered"] is True
+    assert overview["status"] == "registrert"
+    assert overview["goal_hidden"] is False
+    assert len(overview["retroactive_candidates"]) == 1
+    assert overview["show_on_home"] is False
+
+    # Explicitly setting goal_hidden=False still keeps show_on_home=False while registered.
+    unhide = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/mva/registrering/maal",
+        json={"goal_hidden": False},
+    )
+    assert unhide.status_code == 200, unhide.text
+    assert unhide.json()["show_on_home"] is False

@@ -63,6 +63,19 @@ What you must not get wrong:
   from the old program's own settlement vouchers (`elsewhere_proposal`), and
   `POST /api/v1/companies/{company_id}/mva/termin/annet-program` records one
   on the person's word (myntos-mva, «Filed from another program»).
+- **Accounts, multi-bank splitting, and account mapping.** Programs like Fiken
+  export multiple bank accounts with colon suffixes (`1920:01` Nordea, `1920:02`
+  DNB). When an upload has two or more active bank sub-accounts sharing `1920`,
+  `1950`, or `1960`, Myntos automatically proposes separate four-digit bank
+  accounts (`1920`, `1921`, `1922`, …) marked `is_bank_account: true`, so each
+  bank account keeps its own opening balance, vouchers, and inter-bank
+  transfers without manual transfer vouchers. You can inspect every active
+  source account in `review.source_accounts` and adjust or merge mappings with
+  `PUT /api/v1/companies/{company_id}/saft/innlesing/{import_id}/kontokobling`
+  before posting. Customer/supplier reskontro (`1500`/`2400`), VAT accounts
+  (`270x`/`271x`/`2740`), and farm NIBIO dimension codes remain locked.
+  Confirmed mappings are stored per company when posted and automatically
+  reused on later years and parallel-run comparisons.
 - **The documents are not in the SAF-T file.** The vouchers keep the old
   program's numbers so each one can be found in its archive. From **Tripletex**
   the documents come over too, from its PDF printout of the vouchers with their
@@ -87,6 +100,8 @@ What you must not get wrong:
 - «Hvor er kvitteringene til bilagene jeg hentet?»
 - «Her er den komplette eksporten fra Fiken»
 - «Finn kvitteringen fra Felleskjøpet i Fiken-eksporten»
+- «Vi har to bankkontoer i Fiken (1920:01 og 1920:02), kan de komme på hver sin konto i Myntos?»
+- «Endre hvilken konto 1920:02 fra Fiken føres på før vi fører bilagene»
 
 ## Before you start
 
@@ -118,6 +133,9 @@ A SAF-T file split in several parts (`…_1_3.zip`) is refused; ask for one
 covering a shorter period. One year is read up to 1 GB of XML and 300 000
 voucher lines. Optional form fields on `…/saft/innlesing`:
 
+- `fra_aar`: `YYYY` (integer, 1900–2100), skips years before the chosen start
+  year in multi-year files or complete exports (such as Fiken's complete export)
+  and takes the opening balance from the start year's file.
 - `til`: `YYYY-MM-DD`, stops the last year early.
 - `format`: `auto` (default), `kronel_dump`, `myntos_dump`, `saft`,
   `tripletex_csv`, `sie4`, `gbat10`, `journal_csv`, or `journal_xlsx` to
@@ -125,6 +143,9 @@ voucher lines. Optional form fields on `…/saft/innlesing`:
 - `program`: optional source program slug (e.g. `kronel`, `myntos-dump`,
   `tripletex`, `fiken`, `poweroffice-go`, `visma-eaccounting`) to hint metadata
   when a tabular file does not declare its own software header.
+
+One import takes up to **100 years** (counted after `fra_aar` filtering),
+streamed one year at a time up to **1 000 000 cumulative voucher lines**.
 
 Unrecognized files are refused at once, before anything is kept, and `detail`
 says what the file is (a bank statement, an EHF invoice, a PDF, a ZIP of
@@ -188,9 +209,23 @@ choosing a route (nothing is stored or posted):
      because the earliest file opens at zero (`none`).
    - `first_year_before` and `first_year_after`: where the books in Myntos
      start, before and after. Years before the first are added.
-   - `accounts_to_add`, `parties_to_add`, `dimensions_to_add`: what the post
-     adds to the kontoplan, the customers and suppliers, and the avdelinger and
+   - `accounts_to_add` (including `is_bank_account: true` for proposed new bank
+     accounts), `parties_to_add`, `dimensions_to_add`: what the post adds to
+     the kontoplan, the customers and suppliers, and the avdelinger and
      products.
+   - `source_accounts`: every active source account across the uploaded files
+     (including colon-suffixed sub-accounts like `1920:01`, `1920:02`), with
+     `source_id`, `description`, `opening_balance`, `closing_balance` (decimal
+     strings), `line_count`, `default_target`, `target_number`,
+     `target_description`, `target_exists`, `is_bank_account`,
+     `bank_account_number` (when matched from `Header/Company/BankAccount` or
+     the account name), `collision_group`, `auto_split`, and `locked_reason`
+     (`"reskontro"`, `"mva"`, `"landbruk_dimensjon"`, or `null`).
+     `unused_source_accounts` counts zero-balance, zero-line template accounts
+     left out.
+   - `account_mappings`: the effective source-to-target overrides applied in
+     this review (auto-proposed bank splits, company saved mappings, or
+     user-chosen overrides).
    - `findings`, each with its `year`, and `postable`.
    - `archives`: one for each old program's complete export or portable
      regnskapsdump in the upload, with `file_name`, `documents` (files that
@@ -200,21 +235,44 @@ choosing a route (nothing is stored or posted):
      onto their vouchers), `attached`, `already_attached`, `products_count`,
      and `products_added`. Empty for SAF-T files alone.
    Wait for a yes.
-4. `POST /api/v1/companies/{company_id}/saft/innlesing/{import_id}/foring`.
+4. *(Optional, before posting)* **Adjust account mappings** when the person
+   wants different four-digit target accounts, custom names for newly created
+   accounts, bank-account marking on an existing balance account, or to merge
+   auto-split bank accounts back onto `1920`:
+   call `PUT /api/v1/companies/{company_id}/saft/innlesing/{import_id}/kontokobling`
+   with `{"mappings": [{"source_id": "1920:02", "target_number": "1925", "description": "DNB Sparekonto", "is_bank_account": true}]}`
+   (no files are uploaded again). Pass `{"mappings": []}` to clear all
+   overrides and reset every source account to its four-digit default (which
+   merges auto-split bank accounts back onto `1920`).
+   - Validation runs immediately (422 `invalid_account_mapping`): targets must
+     be four-digit NS 4102 numbers in classes 1–8; balance-sheet accounts
+     (classes 1–2) and P&L accounts (classes 3–8) cannot cross-map; locked
+     accounts (`reskontro` `1500`/`2400`, `mva` `270x`/`271x`/`2740`, and
+     farm `landbruk_dimensjon` codes) stay on their statutory targets; existing
+     targets must be active; and `is_bank_account: true` is allowed only on
+     non-reserved accounts in classes 1–2.
+   - Needs `write` (a preview: nothing is posted to the books until step 5).
+     Answers **202** with `status: reading`; poll
+     `GET /api/v1/companies/{company_id}/saft/innlesing/{import_id}` until
+     `status` is `ready`, then show the updated review and wait for a yes.
+5. `POST /api/v1/companies/{company_id}/saft/innlesing/{import_id}/foring`.
    Answers 202; poll as in step 2 until `posted`. It adds what is missing,
    posts the opening balance and every year, in one transaction, **all or
-   nothing**. The books are read again first: if they changed so that it can no
-   longer be posted (a payment registered meanwhile), nothing is posted, the
-   import is `ready` again with `error_code` `review_changed` and a new review.
-   Show it again. Final; needs `post`; may answer 202 `approval_pending`.
-   With an export in it, the documents are kept after the books, while the
-   import is still `posting` (`step` counts them); `posted` means both are done.
-5. Complete earlier years are open in Myntos afterwards
+   nothing**, and saves confirmed non-default account mappings per company so
+   later years' imports and parallel-run comparisons reuse the exact same
+   routing automatically. The books are read again first: if they changed so
+   that it can no longer be posted (a payment registered meanwhile), nothing is
+   posted, the import is `ready` again with `error_code` `review_changed` and a
+   new review. Show it again. Final; needs `post`; may answer 202
+   `approval_pending`. With an export in it, the documents are kept after the
+   books, while the import is still `posting` (`step` counts them); `posted`
+   means both are done.
+6. Complete earlier years are open in Myntos afterwards
    (`tidligere_aar_aapne`). The person closes them under «Årsavslutning»,
    oldest first; the tax and disposition the old program booked stand, and
    Myntos books only what is left
    ([myntos-arsavslutning](https://myntos.no/llms/skills/myntos-arsavslutning.md)).
-6. Run the comparison (below) on the running year's file: it must answer
+7. Run the comparison (below) on the running year's file: it must answer
    `matches: true`.
 
 To see what came over, voucher by voucher, use the bilagsjournal
@@ -270,10 +328,12 @@ How the vouchers come over, by either route, so you can explain it:
   date, the later ones with the date after the number (`2026-1-0109`). A second
   import skips what is already there.
 - **Accounts.** The first four digits of the file's account id (Tripletex writes
-  a department and a product code after them), or wherever the opening balance
-  moved that account (the driftskreditt to 1920, if the person did that there).
-  Output VAT sub-accounts (270x) go on 2700 and input ones (271x) on 2710. The
-  old account id stays in each line's text.
+  a department and a product code after them), any explicit or auto-split
+  account mapping confirmed for the import (such as Fiken `1920:02` mapped onto
+  `1921`, saved per company for future imports and comparisons), or wherever
+  the opening balance moved that account (the driftskreditt to 1920, if the
+  person did that there). Output VAT sub-accounts (270x) go on 2700 and input
+  ones (271x) on 2710. The old account id stays in each line's text.
 - **VAT** is copied as the old program reported it: code, rate, basis and
   amounts. Tripletex's `UTTAK-3`, `TAP-1`, `JUST-1` and `TILB-1` become code 3
   or 1 with the melding's spesifikasjon. The old program's own VAT settlements
@@ -445,6 +505,8 @@ worked on, and not an archived one).
 | `inngaende_balanse_flyttes` | merknad | The opening balance posted for a later year is replaced by the earliest file's; accounts moved in it are moved again | Say it to the person |
 | `ingen_inngaende_saldoer` | merknad | The earliest file opens at zero: the books began in that year in the old program, so no opening balance is posted (and one standing for a later year is reversed) | Nothing |
 | `aar_lagt_til` | merknad | Years before Myntos's first are added | Say it |
+| `bankkontoer_fordelt` | merknad | The file has two or more active bank sub-accounts sharing a four-digit base (`1920`, `1950`, or `1960`), and Myntos proposes separate four-digit bank accounts (`1920`, `1921`, …) so balances and vouchers stay separated | Show the proposed split from `review.source_accounts`. Use `PUT …/kontokobling` if the person wants different target numbers, custom names, or `{"mappings": []}` to merge them back onto `1920` |
+| `kontoer_slatt_sammen` | merknad | Several source sub-accounts land on the same four-digit Myntos account (with the source account id kept in each line's description) | Mention it; for non-locked, non-farm accounts the person can split them onto separate accounts with `PUT …/kontokobling` before posting |
 | `bankkonto_merket` | merknad | An account whose name carries the company's kontonummer from the file's header (a driftskreditt on 2390, say) is marked as a bank account, so the overview counts the money on it. Nothing is moved; new payments still go to 1920 | Say it. The person can unmark it on «Kontoplan» (myntos-kontoplan) |
 | `bankkonto_utenfor_1920` | merknad | The same account, but the person may not change the kontoplan, so it is not marked | Ask an «Administrator» or «Eier» to mark it as a bank account (myntos-kontoplan) |
 | `aapning_fra_myntos` | merknad | The files start after Myntos's first year; that year opens with what Myntos has | Nothing |
@@ -480,14 +542,15 @@ The comparison's two `merknad`s (`sammenlignet_periode`,
 | --- | --- | --- |
 | 422 `saft_wrong_company` | The file is another company's | Ask for this company's file; never show the other company's figures |
 | 422 `saft_wrong_year` (or `failed` with it) | Not one year from 1 January; two files for one year; a year missing between them; a year cut short before the last; a year before a closed one; or (one-file routes) not the company's first year in Myntos | Ask for the files named in `detail` or `error` |
-| 409 `import_busy` | The import is being read or posted, or another is being posted | Wait and poll |
-| 422 `import_not_postable` | A `feil` in the review, nothing new, the files gone after 14 days, or accounts to add and the person is not «Administrator» or «Eier» | Read `detail`; upload again if the files are gone |
+| 409 `import_busy` | The import is being read or posted, another is being posted, or you tried to change account mappings on an import that is not `ready` (already posted or still reading) | Wait and poll; a posted import's mappings cannot be changed |
+| 422 `invalid_account_mapping` | An account mapping sent to `PUT …/kontokobling` broke a chart or statutory rule (unknown `source_id`, invalid 4-digit NS 4102 target, locked `reskontro`/`mva`/`landbruk_dimensjon` account, balance-sheet vs. P&L cross-map, deactivated target account, or `is_bank_account: true` on a class 3–8 or reserved account) | Read `detail` and fix the mapping entry, reactivate the account under «Kontoplan», or pick another active target number |
+| 422 `import_not_postable` | A `feil` in the review, nothing new, the files gone after 14 days, trying to set account mappings on a comparison import, or accounts to add and the person is not «Administrator» or «Eier» | Read `detail`; upload again if the files are gone |
 | 404 `import_not_found` | No such import in these books (a SAF-T import's id on the documents' routes is not one either) | List them |
 | `posted` with `documents_not_kept` | The books are posted, but not every document in the export was kept; `error` says why | Post the import again to keep the rest; if `error` says the export is gone after 14 days, the person sends it again |
 | 404 `imported_document_not_found` | No such kept document in these books | List them with `…/saft/dokumenter` |
 | `failed` with `printout_wrong_company` | The printout's «Org.nr.» is another company's | Ask for this company's printout; never show the other company's vouchers |
 | `failed` with `invalid_printout`, or 422 `invalid_printout` | Not Tripletex's printout of vouchers with attachments, not a PDF, closed with a password, damaged, empty, over 200 MB, or more than 24 files | Ask for the printout as in step 1 of «The documents from Tripletex» |
-| 422 `invalid_saft_file` | Not readable: not SAF-T (`detail` says what it is), a ZIP with no SAF-T file in it, cut short in the download (the file's own count or debit total disagrees), in several parts, too large, more than ten years | Ask for a fresh export, for a shorter period if it is large |
+| 422 `invalid_saft_file` | Not readable: not SAF-T (`detail` says what it is), a ZIP with no SAF-T file in it, cut short in the download (the file's own count or debit total disagrees), in several parts, too large, more than 100 years (after `fra_aar`), more than 1 000 000 cumulative voucher lines, or no files at or after `fra_aar` | Ask for a fresh export, pass `fra_aar` to start from a later year, or export a shorter period if it is large |
 | 422 `printout_not_saft` | A PDF sent as a SAF-T file | If it is Tripletex's printout, upload it to `…/saft/vedlegg`; otherwise ask for the SAF-T file |
 | 422 `saft_not_printout` | A SAF-T file or a ZIP sent to `…/saft/vedlegg` | Upload it to `…/saft/innlesing` |
 | 413 `request_too_large` | Over 2 GB on `…/saft/innlesing`, 200 MB on the other SAF-T routes | Export a shorter period, or send the years in more than one import |
@@ -506,8 +569,17 @@ personal data.
 
 ## What you cannot do here
 
-File a VAT return or anything else to Skatteetaten: no key does. During a
-parallel run the old program files, and the person decides when that changes.
+- **File a VAT return or anything else to Skatteetaten:** no key does. During a
+  parallel run the old program files, and the person decides when that changes.
+- **Register or change the company's physical bank account numbers
+  (kontonummer):** importing multi-bank SAF-T files creates and marks ledger
+  accounts (`1921`, `1922`, …) with `is_bank_account: true`, never
+  `CompanyBankAccount` records (rule 5: no key or import may change where
+  invoices are paid). After posting, tell the person they can register their
+  physical 11-digit bank account numbers and link each one to its ledger
+  account (`1920`, `1921`, …) under «Innstillinger for selskapet»
+  (`/organisasjon/#selskap`) for invoicing and bank reconciliation.
+
 Point them at
 [Bring your books over from the previous program's SAF-T files](https://myntos.no/llms/help/opening-balance-and-year-end/bring-your-books-over-from-saf-t-files.md),
 [Bring the documents over from Tripletex](https://myntos.no/llms/help/opening-balance-and-year-end/bring-the-documents-over-from-tripletex.md),

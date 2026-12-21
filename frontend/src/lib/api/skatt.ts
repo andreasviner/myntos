@@ -206,12 +206,6 @@ export interface SkattemeldingAttachment {
   created_at: string;
 }
 
-export interface SkattemeldingAttachmentList {
-  company_id: number;
-  year: number;
-  attachments: SkattemeldingAttachment[];
-}
-
 export interface SkattemeldingFormueValuationSummary {
   id: number;
   tax_year: number;
@@ -464,15 +458,6 @@ export const pollSkattemeldingValidationJob = (
 ): Promise<SkattemeldingValidationJob> =>
   request<SkattemeldingValidationJob>(
     `/api/v1/companies/${companyId}/skattemelding/${year}/validering-jobb/${encodeURIComponent(jobId)}`,
-  );
-
-/** List queued PDF attachments (skattemelding-vedlegg) for a tax year. */
-export const listSkattemeldingAttachments = (
-  companyId: number,
-  year: number,
-): Promise<SkattemeldingAttachmentList> =>
-  request<SkattemeldingAttachmentList>(
-    `/api/v1/companies/${companyId}/skattemelding/${year}/vedlegg`,
   );
 
 /** Upload a PDF attachment to be included with the year's skattemelding submission. */

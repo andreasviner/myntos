@@ -31,7 +31,7 @@ from sqlalchemy import update
 from myntos.api.deps import get_document_storage, get_working_files
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.clock import utc_now
-from myntos.saft import jobs
+from myntos.saft import jobs, move
 from myntos.saft.models import SaftImport
 from myntos.storage.base import StorageError
 from myntos.storage.working import LocalWorkingStore
@@ -922,14 +922,366 @@ def test_a_file_delivered_in_parts_is_refused_before_it_is_kept(client: TestClie
     assert _kept(client) == []
 
 
+def test_conta_timestamped_zip_is_accepted_and_unrecognized_saft_named_zip_logs_error(
+    client: TestClient,
+) -> None:
+    from myntos.domain.server_errors.recorder import RECORDER
+
+    company = _books(client)
+    conta_zip = _zip((f"SAF-T_Financial_{ORGNR}_20261216112507.xml", year_file()))
+    RECORDER.take()
+    uploaded = _upload(
+        client,
+        company["id"],
+        (f"SAFT-01.01.{LAST_YEAR}-31.12.{LAST_YEAR}-v1.40.zip", conta_zip),
+    )
+    job = _get(client, company["id"], uploaded["id"])
+    assert job["status"] == "ready", job
+    assert job["review"]["years"][0]["year"] == LAST_YEAR
+    assert RECORDER.take() == []
+
+    # Post the imported year and confirm a PDF can be attached directly to an IMPORT voucher
+    # (the exact flow used by «Legg ved bilag» on /bilag/ for imported Conta/Fiken/Tripletex years).
+    posted = _post(client, company["id"], job["id"])
+    assert posted.status_code == 202, posted.text
+    done = _get(client, company["id"], job["id"])
+    assert done["status"] == "posted", done
+    vouchers_resp = client.get(
+        f"/api/v1/companies/{company['id']}/bilag?aar={LAST_YEAR}&journal=IMPORT"
+    )
+    assert vouchers_resp.status_code == 200, vouchers_resp.text
+    imported_vouchers = vouchers_resp.json()["vouchers"]
+    assert imported_vouchers
+    voucher_id = imported_vouchers[0]["id"]
+    attach_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/cashflow/{voucher_id}/dokument",
+        files={"file": ("conta-bilag-1.pdf", b"%PDF-1.7\n%demo\n%%EOF\n", "application/pdf")},
+    )
+    assert attach_resp.status_code == 201, attach_resp.text
+    with_docs = client.get(
+        f"/api/v1/companies/{company['id']}/bilag?aar={LAST_YEAR}&med_dokument=true"
+    )
+    assert with_docs.status_code == 200, with_docs.text
+    matched = [v for v in with_docs.json()["vouchers"] if v["id"] == voucher_id]
+    assert len(matched) == 1
+    assert [d["filename"] for d in matched[0]["documents"]] == ["conta-bilag-1.pdf"]
+
+    # An archive explicitly named like SAF-T that still contains no recognized export logs ERROR.
+    bad_saft_zip = _zip(("HemmeligFirma_data.saft", b"<AuditFile/>"))
+    RECORDER.take()
+    body = _refused(client, company["id"], "SAFT-HemmeligFirma-2025.zip", bad_saft_zip)
+    assert body["code"] == "invalid_saft_file"
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert recorded[0].template == (
+        "SAF-T-named ZIP archive rejected during intake "
+        "(members=%d, xml_count=%d, nested_zip_count=%d)"
+    )
+
+
 def test_more_years_than_a_move_takes_are_counted_before_anything_is_unpacked(
     client: TestClient,
 ) -> None:
+    from myntos.domain.server_errors.recorder import RECORDER
+
     company = _books(client)
-    many = _zip(*[(f"saft-{index:02d}.xml", earlier_file()) for index in range(11)])
+    many = _zip(*[(f"saft-{index:03d}.xml", earlier_file()) for index in range(move.MAX_FILES + 1)])
+    RECORDER.take()
     body = _refused(client, company["id"], "mange.zip", many)
-    assert "høyst 10" in body["detail"]
+    assert f"høyst {move.MAX_FILES}" in body["detail"]
+    assert "startår" in body["detail"]
     assert _kept(client) == []
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert recorded[0].template == (
+        "SAF-T upload rejected: file count exceeded MAX_FILES (count=%d, limit=%d)"
+    )
+
+    # English error localization for the cap.
+    en_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        files=[("files", ("mange.zip", many, "application/zip"))],
+        headers={"Accept-Language": "en"},
+    )
+    assert en_resp.status_code == 422
+    assert f"at most {move.MAX_FILES} SAF-T files" in en_resp.json()["detail"]
+    assert "start year" in en_resp.json()["detail"]
+
+
+def _simple_year_saft(year: int, *, orgnr: str = ORGNR, opening_cash: str = "1000.00") -> bytes:
+    """Minimal valid single-year SAF-T XML with one balanced sale voucher for ``year``."""
+    v = (
+        f"<Transaction><TransactionID>1</TransactionID><Period>3</Period>"
+        f"<PeriodYear>{year}</PeriodYear><TransactionDate>{year}-03-10</TransactionDate>"
+        f"<Description>Salg {year}</Description><GLPostingDate>{year}-03-10</GLPostingDate>"
+        f"<Line><RecordID>1</RecordID><AccountID>1920</AccountID>"
+        f"<ValueDate>{year}-03-10</ValueDate><Description>Bank</Description>"
+        f"<DebitAmount><Amount>500.00</Amount></DebitAmount></Line>"
+        f"<Line><RecordID>2</RecordID><AccountID>3000</AccountID>"
+        f"<ValueDate>{year}-03-10</ValueDate><Description>Salg</Description>"
+        f"<CreditAmount><Amount>500.00</Amount></CreditAmount></Line>"
+        f"</Transaction>"
+    )
+    entries = (
+        "<GeneralLedgerEntries><NumberOfEntries>1</NumberOfEntries>"
+        "<TotalDebit>500.00</TotalDebit><TotalCredit>500.00</TotalCredit>"
+        "<Journal><JournalID>GL</JournalID><Description>Hovedbok</Description><Type>GL</Type>"
+        f"{v}</Journal></GeneralLedgerEntries>"
+    )
+    accounts: list[tuple[str, str, str | None, str | None, str, str]] = [
+        (
+            "1920",
+            "Bankinnskudd",
+            "balanseverdiForOmloepsmiddel",
+            "1920",
+            opening_cash,
+            opening_cash,
+        ),
+        (
+            "2050",
+            "Annen egenkapital",
+            "egenkapital",
+            "2050",
+            f"-{opening_cash}",
+            f"-{opening_cash}",
+        ),
+        ("3000", "Salgsinntekt", "salgsinntekt", "3000", "0.00", "-500.00"),
+    ]
+    return saft_file(year=year, accounts=accounts, after_master=entries, orgnr=orgnr)
+
+
+def test_fiken_complete_export_with_more_than_ten_saft_files_imports_cleanly(
+    client: TestClient,
+) -> None:
+    """A Fiken complete export spanning 12 years (> old cap of 10) reads, reviews, and posts."""
+    company = _books(client)
+    years = list(range(LAST_YEAR - 11, LAST_YEAR + 1))
+    assert len(years) == 12
+    export = _zip(
+        *[(f"saft/fiken-saft-{yr}.xml", _simple_year_saft(yr)) for yr in years],
+        ("bilag/kvittering.pdf", b"%PDF-1.7\n%kvittering\n%%EOF\n"),
+    )
+    resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        files=[("files", ("fiken-komplett-firma.zip", export, "application/zip"))],
+    )
+    assert resp.status_code == 202, resp.text
+    job = _get(client, company["id"], resp.json()["id"])
+    assert job["status"] == "ready", job
+    assert job["fra_aar"] is None
+    assert [row["year"] for row in job["review"]["years"]] == years
+    assert job["review"]["postable"] is True
+    assert job["review"]["archives"][0]["documents"] == 13  # 12 SAF-T XMLs + 1 PDF
+
+    posted = _post(client, company["id"], job["id"])
+    assert posted.status_code == 202, posted.text
+    done = _get(client, company["id"], job["id"])
+    assert done["status"] == "posted", done
+    assert len(done["result"]["years"]) == 12
+
+
+def test_start_year_filters_fiken_complete_export_and_skips_earlier_years_at_intake(
+    client: TestClient,
+) -> None:
+    """``fra_aar`` skips older years before unpacking, allowing even > MAX_FILES archives."""
+    company = _books(client)
+    # MAX_FILES + 2 years (> 100) narrowed to the last 3 years via fra_aar.
+    years = list(range(LAST_YEAR - (move.MAX_FILES + 1), LAST_YEAR + 1))
+    assert len(years) > move.MAX_FILES
+    start_year = LAST_YEAR - 2
+    export = _zip(
+        *[(f"saft/fiken-saft-{yr}.xml", _simple_year_saft(yr)) for yr in years],
+        ("bilag/kvittering.pdf", b"%PDF-1.7\n%kvittering\n%%EOF\n"),
+    )
+    resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        files=[("files", ("fiken-komplett-gammel.zip", export, "application/zip"))],
+        data={"fra_aar": str(start_year)},
+    )
+    assert resp.status_code == 202, resp.text
+    job = _get(client, company["id"], resp.json()["id"])
+    assert job["status"] == "ready", job
+    assert job["fra_aar"] == start_year
+    assert [row["year"] for row in job["review"]["years"]] == [start_year, LAST_YEAR - 1, LAST_YEAR]
+    assert job["review"]["opening"]["year"] == start_year
+    assert job["review"]["opening"]["action"] == "post"
+    # Only the 3 selected SAF-T files + 1 export archive were kept in the working store.
+    read_files = [f for f in job["files"] if f["kind"] == "read"]
+    export_files = [f for f in job["files"] if f["kind"] == "export"]
+    assert len(read_files) == 3
+    assert len(export_files) == 1
+
+    posted = _post(client, company["id"], job["id"])
+    assert posted.status_code == 202, posted.text
+    done = _get(client, company["id"], job["id"])
+    assert done["status"] == "posted", done
+    assert done["result"]["first_year_after"] == start_year
+
+
+def test_start_year_on_saft_only_zip_does_not_mistake_skipped_xmls_for_documents(
+    client: TestClient,
+) -> None:
+    """Skipping earlier SAF-T XMLs in a SAF-T-only ZIP must not trigger document archiving."""
+    company = _books(client)
+    saft_only = _zip(
+        (f"saft-{LAST_YEAR - 2}.xml", _simple_year_saft(LAST_YEAR - 2)),
+        (f"saft-{LAST_YEAR - 1}.xml", _simple_year_saft(LAST_YEAR - 1)),
+        (f"saft-{LAST_YEAR}.xml", _simple_year_saft(LAST_YEAR)),
+    )
+    resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        files=[("files", ("saft-aar.zip", saft_only, "application/zip"))],
+        data={"fra_aar": str(LAST_YEAR - 1)},
+    )
+    assert resp.status_code == 202, resp.text
+    job = _get(client, company["id"], resp.json()["id"])
+    assert job["status"] == "ready", job
+    assert [row["year"] for row in job["review"]["years"]] == [LAST_YEAR - 1, LAST_YEAR]
+    assert job["review"]["archives"] == []
+    assert [f["kind"] for f in job["files"]] == ["read", "read"]
+
+
+def test_start_year_on_loose_xmls_and_nested_visma_zip(client: TestClient) -> None:
+    company = _books(client)
+    # 1. Loose XMLs: earlier year skipped before storage.
+    resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        files=[
+            (
+                "files",
+                (f"{LAST_YEAR - 2}.xml", _simple_year_saft(LAST_YEAR - 2), "application/xml"),
+            ),
+            (
+                "files",
+                (f"{LAST_YEAR - 1}.xml", _simple_year_saft(LAST_YEAR - 1), "application/xml"),
+            ),
+            ("files", (f"{LAST_YEAR}.xml", _simple_year_saft(LAST_YEAR), "application/xml")),
+        ],
+        data={"fra_aar": str(LAST_YEAR - 1)},
+    )
+    assert resp.status_code == 202, resp.text
+    job = _get(client, company["id"], resp.json()["id"])
+    assert job["status"] == "ready", job
+    assert [row["year"] for row in job["review"]["years"]] == [LAST_YEAR - 1, LAST_YEAR]
+
+    # 2. Nested SAF-T ZIP (Visma eAccounting style): skips older nested ZIP cleanly.
+    outer = _zip(
+        (
+            f"saft-{LAST_YEAR - 2}.zip",
+            _zip((f"saft-{LAST_YEAR - 2}.xml", _simple_year_saft(LAST_YEAR - 2))),
+        ),
+        (f"saft-{LAST_YEAR}.zip", _zip((f"saft-{LAST_YEAR}.xml", _simple_year_saft(LAST_YEAR)))),
+    )
+    nested_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        files=[("files", ("visma-eksport.zip", outer, "application/zip"))],
+        data={"fra_aar": str(LAST_YEAR)},
+    )
+    assert nested_resp.status_code == 202, nested_resp.text
+    nested_job = _get(client, company["id"], nested_resp.json()["id"])
+    assert nested_job["status"] == "ready", nested_job
+    assert [row["year"] for row in nested_job["review"]["years"]] == [LAST_YEAR]
+    assert nested_job["review"]["archives"] == []
+
+
+def test_start_year_validation_and_english_errors(client: TestClient) -> None:
+    company = _books(client)
+    export = _zip(
+        (f"saft-{LAST_YEAR - 2}.xml", _simple_year_saft(LAST_YEAR - 2)),
+        (f"saft-{LAST_YEAR - 1}.xml", _simple_year_saft(LAST_YEAR - 1)),
+    )
+
+    # 1. fra_aar after all files' years (NB + EN).
+    later_nb = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        files=[("files", ("fiken.zip", export, "application/zip"))],
+        data={"fra_aar": str(LAST_YEAR)},
+    )
+    assert later_nb.status_code == 422, later_nb.text
+    assert f"fra og med {LAST_YEAR}" in later_nb.json()["detail"]
+    assert f"{LAST_YEAR - 2}\u2013{LAST_YEAR - 1}" in later_nb.json()["detail"]
+
+    later_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        files=[("files", ("fiken.zip", export, "application/zip"))],
+        data={"fra_aar": str(LAST_YEAR)},
+        headers={"Accept-Language": "en"},
+    )
+    assert later_en.status_code == 422, later_en.text
+    assert f"None of the SAF-T files cover {LAST_YEAR} or later" in later_en.json()["detail"]
+
+    # 2. fra_aar after til (NB + EN).
+    bad_range = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        files=[("files", ("fiken.zip", export, "application/zip"))],
+        data={"fra_aar": str(LAST_YEAR), "til": f"{LAST_YEAR - 1}-06-30"},
+    )
+    assert bad_range.status_code == 422, bad_range.text
+    assert "kan ikke være etter" in bad_range.json()["detail"]
+
+    bad_range_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        files=[("files", ("fiken.zip", export, "application/zip"))],
+        data={"fra_aar": str(LAST_YEAR), "til": f"{LAST_YEAR - 1}-06-30"},
+        headers={"Accept-Language": "en"},
+    )
+    assert bad_range_en.status_code == 422, bad_range_en.text
+    assert 'cannot be after the "Through date"' in bad_range_en.json()["detail"]
+
+    # 3. fra_aar with sammenlign=true (NB + EN).
+    compare_err = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/saft/innlesing",
+        files=[("files", (f"{LAST_YEAR}.xml", _simple_year_saft(LAST_YEAR), "application/xml"))],
+        data={"sammenlign": "true", "fra_aar": str(LAST_YEAR)},
+        headers={"Accept-Language": "en"},
+    )
+    assert compare_err.status_code == 422, compare_err.text
+    assert compare_err.json()["detail"] == "Start year only applies to imports, not comparisons."
+    assert _kept(client) == []
+
+
+def test_order_files_with_fra_aar_still_refuses_wrong_company() -> None:
+    """``move.order_files`` checks company ownership even on years before ``fra_aar``."""
+    from types import SimpleNamespace
+
+    from myntos.saft import reader
+    from myntos.saft.errors import SaftWrongCompanyError
+
+    company = SimpleNamespace(orgnr=ORGNR, name="Test AS")
+    wrong = move.SourceFile(
+        name="other-2020.xml",
+        entries=reader.read_entries_bytes(_simple_year_saft(LAST_YEAR - 2, orgnr="987654325")),
+    )
+    right = move.SourceFile(
+        name="mine-2025.xml",
+        entries=reader.read_entries_bytes(_simple_year_saft(LAST_YEAR)),
+    )
+    with pytest.raises(SaftWrongCompanyError):
+        move.order_files(cast("Any", company), [wrong, right], fra_aar=LAST_YEAR)
 
 
 def test_the_one_file_routes_tell_the_years_of_a_complete_export_apart(

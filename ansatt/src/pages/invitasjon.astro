@@ -42,7 +42,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
     <div id="inv-auth-box" hidden style="margin-top:1rem;">
       <div id="inv-oauth" class="stack" style="margin-bottom:0.9rem;"></div>
-      <form id="inv-signup-form" class="stack">
+      <form id="inv-signup-form" class="stack" novalidate>
         <h2 style="margin:0; font-size:1rem;">Opprett konto og godta</h2>
         <div class="field">
           <label for="su-name">Fullt navn</label>
@@ -52,7 +52,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           <label for="su-password">Velg passord (minst 12 tegn)</label>
           <input id="su-password" class="input" type="password" required minlength="12" autocomplete="new-password" />
         </div>
-        <button class="btn btn-primary" type="submit">Opprett konto og bli med</button>
+        <button id="btn-signup-submit" class="btn btn-primary" type="submit">Opprett konto og bli med</button>
       </form>
       <div style="margin-top:0.9rem; padding-top:0.9rem; border-top:1px solid var(--border);">
         <a id="inv-existing-login" class="btn btn-ghost" href="/logg-inn/" style="width:100%;">
@@ -67,6 +67,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   import { ApiError, api, type InvitationLookup } from '../lib/api';
   import { ROLE_LABELS, fmtDateNo } from '../lib/format';
   import { syncLanguageFromSession, t } from '../lib/i18n';
+  import { clearPortalSessionState } from '../lib/session';
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const INVITE_STORAGE_KEY = 'myntos.pending-invite';
@@ -165,14 +166,21 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         acceptBtn.hidden = true;
         switchBtn.hidden = false;
         switchBtn.onclick = async () => {
+          switchBtn.disabled = true;
           try {
             await api.logout();
           } finally {
+            clearPortalSessionState({ keepPendingInvite: true });
             window.location.reload();
           }
         };
       }
       acceptBtn.onclick = async () => {
+        if (acceptBtn.disabled) return;
+        const idle = acceptBtn.textContent ?? '';
+        acceptBtn.disabled = true;
+        acceptBtn.textContent = t('Godtar …', 'Accepting …');
+        $('inv-action-err').hidden = true;
         try {
           await api.acceptInvitation(token);
           try {
@@ -183,6 +191,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           window.location.replace('/');
         } catch (err) {
           showActionErr(err instanceof Error ? err.message : 'Kunne ikke godta.');
+          acceptBtn.disabled = false;
+          acceptBtn.textContent = idle;
         }
       };
     } catch {
@@ -204,6 +214,12 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       $('inv-signup-form').onsubmit = async (ev) => {
         ev.preventDefault();
         if (!lookup) return;
+        const submitBtn = $<HTMLButtonElement>('btn-signup-submit');
+        if (submitBtn.disabled) return;
+        const idle = submitBtn.textContent ?? '';
+        submitBtn.disabled = true;
+        submitBtn.textContent = t('Oppretter konto …', 'Creating account …');
+        $('inv-action-err').hidden = true;
         try {
           const fullName = $<HTMLInputElement>('su-name').value.trim();
           await api.register({
@@ -222,6 +238,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           window.location.replace('/');
         } catch (err) {
           showActionErr(err instanceof Error ? err.message : 'Kunne ikke opprette konto.');
+          submitBtn.disabled = false;
+          submitBtn.textContent = idle;
         }
       };
     }

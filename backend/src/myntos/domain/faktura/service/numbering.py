@@ -28,6 +28,10 @@ from myntos.domain.faktura.models import (
     SalesDocument,
 )
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.test_company import (
+    TEST_DOCUMENT_PREFIX,
+    strip_test_document_prefix,
+)
 
 # --- Issuing -------------------------------------------------------------------------
 
@@ -65,6 +69,7 @@ def format_document_number(
     year_digits: int = DEFAULT_YEAR_DIGITS,
     year_separator: str = DEFAULT_YEAR_SEPARATOR,
     sequential_digits: int = DEFAULT_SEQUENTIAL_DIGITS,
+    is_test: bool = False,
 ) -> str:
     """Format a sequence integer according to ``number_format`` and digit settings.
 
@@ -73,12 +78,16 @@ def format_document_number(
     ``year_digits`` (2..6, growing naturally past the width without truncation).
     ``SEQUENTIAL`` outputs plain integers when ``sequential_digits == 1``
     (``1, 2, 1051``) or zero-padded integers for ``2..6`` (``0001, 0002``).
+    For test companies (``is_test=True``), prepends ``TEST-`` so internal
+    ledger references can never be confused with a statutory § 5-1-3 series.
     """
     if number_format is DocumentNumberFormat.YEAR_SEQUENCE:
-        return f"{year}{year_separator}{sequence:0{year_digits}d}"
-    if sequential_digits > 1:
-        return f"{sequence:0{sequential_digits}d}"
-    return str(sequence)
+        formatted = f"{year}{year_separator}{sequence:0{year_digits}d}"
+    elif sequential_digits > 1:
+        formatted = f"{sequence:0{sequential_digits}d}"
+    else:
+        formatted = str(sequence)
+    return f"{TEST_DOCUMENT_PREFIX}{formatted}" if is_test else formatted
 
 
 def _unseparated_year_sequence(
@@ -116,17 +125,18 @@ def _highest_issued_in_mode(
     year: int,
     year_series_by_year: dict[int, int],
 ) -> int | None:
+    normalised_docs = [(strip_test_document_prefix(num), doc_date) for num, doc_date in issued_docs]
     if number_format is DocumentNumberFormat.SEQUENTIAL:
         parsed = [
             int(num)
-            for num, doc_date in issued_docs
+            for num, doc_date in normalised_docs
             if num.isdigit()
             and _unseparated_year_sequence(num, doc_date, year_series_by_year) is None
         ]
         return max(parsed) if parsed else None
     prefix = f"{int(year)}-"
     parsed_year: list[int] = []
-    for num, doc_date in issued_docs:
+    for num, doc_date in normalised_docs:
         if num.startswith(prefix):
             suffix = num[len(prefix) :]
             if suffix.isascii() and suffix.isdigit():
@@ -208,6 +218,7 @@ async def _next_document_number(db: AsyncSession, company: Company, *, issue_dat
             year_digits=series.year_digits,
             year_separator=series.year_separator,
             sequential_digits=series.sequential_digits,
+            is_test=bool(getattr(company, "is_test", False)),
         )
 
     number = series.next_number
@@ -220,6 +231,7 @@ async def _next_document_number(db: AsyncSession, company: Company, *, issue_dat
         year_digits=series.year_digits,
         year_separator=series.year_separator,
         sequential_digits=series.sequential_digits,
+        is_test=bool(getattr(company, "is_test", False)),
     )
 
 
@@ -259,6 +271,7 @@ async def peek_next_document_number(
             year_digits=year_digits,
             year_separator=year_separator,
             sequential_digits=sequential_digits,
+            is_test=bool(getattr(company, "is_test", False)),
         )
     seq_next = series.next_number if series is not None else 1
     return format_document_number(
@@ -268,23 +281,8 @@ async def peek_next_document_number(
         year_digits=year_digits,
         year_separator=year_separator,
         sequential_digits=sequential_digits,
+        is_test=bool(getattr(company, "is_test", False)),
     )
-
-
-async def peek_next_number(db: AsyncSession, *, company: Company, on: date | None = None) -> int:
-    """The next sequence integer in the company's active series without taking it."""
-    effective_date = on or utc_now().date()
-    series = await db.scalar(select(DocumentSeries).where(DocumentSeries.company_id == company.id))
-    fmt = series.number_format if series is not None else DEFAULT_DOCUMENT_NUMBER_FORMAT
-    if fmt is DocumentNumberFormat.YEAR_SEQUENCE:
-        year_next = await db.scalar(
-            select(DocumentYearSeries.next_number).where(
-                DocumentYearSeries.company_id == company.id,
-                DocumentYearSeries.year == effective_date.year,
-            )
-        )
-        return year_next if year_next is not None else 1
-    return series.next_number if series is not None else 1
 
 
 async def get_number_series(
@@ -351,6 +349,7 @@ async def get_number_series(
             year_digits=year_digits,
             year_separator=year_separator,
             sequential_digits=sequential_digits,
+            is_test=bool(getattr(company, "is_test", False)),
         ),
         minimum_next_number=active_min,
         highest_issued_number=active_highest,

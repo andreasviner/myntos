@@ -30,7 +30,7 @@ The role «Medlem» or above, to correct entries and check again.
    det kontrollen peker på, og kontroller på nytt.», with a list of what the
    check found. A point about one VAT code starts «Kode …:».
 3. Find the entries behind that code in the termin. A payment entered with the
-   wrong VAT code is corrected on «Betaling» (correct or reverse it, then
+   wrong VAT code is corrected on «Bokfør» (correct or reverse it, then
    enter it again); an invoice with a credit note; a VAT adjustment by
    reversing it.
 4. Back on the MVA page, the lines and totals have changed. Tick the

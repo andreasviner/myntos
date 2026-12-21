@@ -11,7 +11,7 @@ Why it exists and what it leaves to other pages is in
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -45,6 +45,17 @@ class VoucherDocumentResponse(BaseModel):
     byte_size: int
 
 
+class RemovedVoucherDocumentResponse(BaseModel):
+    #: Still downloadable from ``GET …/dokument/{attachment_id}`` for audit verification.
+    id: int
+    filename: str
+    content_type: str
+    byte_size: int
+    removed_at: datetime
+    removed_by_name: str | None = None
+    removed_reason: str | None = None
+
+
 class VoucherResponse(BaseModel):
     id: int
     #: The journal's code: ``KONTANT`` (payments), ``SALG`` (invoices), ``MVA``
@@ -67,6 +78,9 @@ class VoucherResponse(BaseModel):
     #: The files the bilag archive holds for the voucher: a payment's receipt,
     #: an invoice's PDF, or the old program's document brought over with it.
     documents: list[VoucherDocumentResponse]
+    #: Files previously attached to this voucher and marked removed while kept
+    #: in the five-year audit trail under bokføringsloven § 13.
+    removed_documents: list[RemovedVoucherDocumentResponse] = []
 
 
 class JournalCountResponse(BaseModel):
@@ -126,6 +140,18 @@ def _voucher_response(row: vouchers.VoucherRow) -> VoucherResponse:
                 byte_size=document.byte_size,
             )
             for document in row.documents
+        ],
+        removed_documents=[
+            RemovedVoucherDocumentResponse(
+                id=document.id,
+                filename=document.filename,
+                content_type=document.content_type,
+                byte_size=document.byte_size,
+                removed_at=document.removed_at,
+                removed_by_name=document.removed_by_name,
+                removed_reason=document.removed_reason,
+            )
+            for document in row.removed_documents
         ],
     )
 

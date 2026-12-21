@@ -14,13 +14,13 @@ A synthetic fødselsnummer carries **+80 on the month digits** (born in November
 
 | File | Source | Records |
 | --- | --- | --- |
-| `tenor-personer.json` | Syntetisk Folkeregister | 800 people |
-| `tenor-enheter.json` | Syntetisk Enhetsregister/Foretaksregister | 799 entities |
-| `tenor-personer.csv`, `tenor-enheter.csv` | the same, ids only | 100 each |
+| `tenor-personer.csv`, `tenor-enheter.csv` | Syntetisk Folkeregister / Enhetsregister (ids only) | 100 each |
+| `skattemelding-314067630-2025.xml` | Skatteetaten TT02 utkast | 1 sample |
 
-Several exports merged and deduplicated by id. Every fødselsnummer verified
-synthetic; every organisasjonsnummer verified against
-`myntos.domain.ledger.orgnr` (mod-11).
+The full raw Tenor JSON exports (800 people / 799 entities, ~38 MB) were mined
+for the verified records below and removed from the repository so clones stay
+lean. Every fødselsnummer below is verified synthetic; every organisasjonsnummer
+is verified against `myntos.domain.ledger.orgnr` (mod-11).
 
 ## The records worth using
 

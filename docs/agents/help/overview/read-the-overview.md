@@ -11,7 +11,7 @@ After signing in, Myntos opens on «Oversikt»: one company's year at a glance.
 It shows which company the figures are about, the money in and out this year,
 the VAT owed now, the next deadlines, the latest payments, and the largest
 kinds of income and cost. The figures are read off the books: the payments registered under
-«Betaling», and the vouchers brought over from another program. They are not
+«Bokfør», and the vouchers brought over from another program. They are not
 a VAT return and not finished accounts, and the page says so at the bottom.
 
 ## They might ask
@@ -79,12 +79,30 @@ account with no company yet sees «Ingen regnskap ennå» instead:
      not yet reported, plus the ones reported but not yet paid. «anslått å
      betale» means owed to Skatteetaten, «anslått til gode» means Skatteetaten
      owes the company. «herav … levert og ikke ført betalt» after it is the
-     part already filed whose payment has not been registered. When nothing
-     has been posted since a VAT deadline passed, the card shows «–» and «ikke
-     kjent: regnskapet slutter …»: the payment or refund due then is missing,
-     so no figure for today can be read off the books. «Mva-meldingen →» opens
-     the VAT return.
-5. «Neste frister» shows the next three deadlines with Skatteetaten and
+     part already filed whose payment has not been registered. For companies
+     that are not VAT-registered, the cell shows «–» with «Ikke mva-registrert»
+     and links to «Mva-registrering →»; for private individuals without an
+     organisation number, the VAT cell is hidden. When nothing has been posted
+     since a VAT deadline passed, the card shows «–» and «ikke kjent:
+     regnskapet slutter …»: the payment or refund due then is missing, so no
+     figure for today can be read off the books. «Mva-meldingen →» opens the
+     VAT return.
+5. Directly below the four KPI cells sit two side-by-side cards:
+   - «Trenger handling» collects everything currently waiting for action:
+     overdue deadlines, BankID payment approvals or expiring bank consents
+     (when live bank integration is enabled), overdue supplier and customer
+     invoices, unhandled documents in «Innboks», completed bank payments ready
+     to book, unmatched bank lines, filed VAT returns not yet recorded paid,
+     and statutory deadlines due within 14 days. When nothing is pending, it
+     shows «Alt er ajour» and «Ingen ventende oppgaver».
+   - Beside it, companies with live bank integration see «Bank i sanntid»
+     (connected accounts with booked balances, «Disponibelt» whenever it
+     differs from booked, «Synkroniser», comparison against the booked ledger
+     balance, and estimated cash after owed VAT). Companies without live bank
+     integration see «Bank og kasse» instead (booked bank and cash accounts
+     from the ledger, estimated cash after owed VAT, last posted voucher date,
+     and direct links to «Last opp kontoutskrift →» and «Betalinger →»).
+6. «Neste frister» shows the next three deadlines with Skatteetaten and
    Brønnøysund, anything «Over fristen» first. Clicking any deadline that is
    filed from Myntos (VAT return, A-melding, annual employee summary,
    shareholder register return, tax return, or annual accounts) goes straight
@@ -92,15 +110,15 @@ account with no company yet sees «Ingen regnskap ennå» instead:
    outside Myntos (such as advance tax) stay plain text. «Alle frister →»
    opens the whole year:
    [See your deadlines](https://myntos.no/llms/help/overview/see-your-deadlines.md).
-6. «Siste bevegelser» lists the latest payments: «Dato», «Beskrivelse»,
+7. «Siste bevegelser» lists the latest payments: «Dato», «Beskrivelse»,
    «Type», «Beløp». A corrected payment is one line with «Rettet. 2 eldre
    bilag.» under it; a reversed one is struck through with «Motpostert …
    Går i null.». «Se hele kontantstrømmen →» opens the full register, and
    «Se alle bilag →» every voucher in the books, including those brought over
    from another program, which the payments list never shows.
-7. «Største poster i år» lists the largest types of income and cost this
+8. «Største poster i år» lists the largest types of income and cost this
    year, each marked «Inn» or «Ut», with «Antall» and «Sum».
-8. The note at the bottom links to the pages that are not in the top menu:
+9. The note at the bottom links to the pages that are not in the top menu:
    «Mva-melding», «SAF-T», «Bankavstemming», «Regnskapet år for år», «Hent
    regnskapet fra et annet program», «Inngående balanse», «Årsavslutning»,
    «Skattemelding», «Frister» and «KI i Myntos», among others:
@@ -127,7 +145,7 @@ account with no company yet sees «Ingen regnskap ennå» instead:
 
 - The VAT figure is read off the books, across all years. A period that has
   been reported still counts until its payment is registered under
-  «Betaling». The VAT return itself is per period and is under
+  «Bokfør». The VAT return itself is per period and is under
   «Mva-meldingen →».
 - The overview is one year. Earlier years, also those brought over from
   another program, are under «Regnskapet år for år».

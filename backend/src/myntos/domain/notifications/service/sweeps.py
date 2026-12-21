@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
+from myntos.core.schedule import is_oslo_quiet_hours, seconds_until_aligned_tick
 from myntos.domain.identity.models import CompanyMembership, User
 from myntos.domain.ledger.models import Company, FinancialYear
 from myntos.domain.lonn.models import PayrollRun, PayrollRunStatus
@@ -116,6 +117,7 @@ async def sweep_deadlines(
             .where(
                 CompanyMembership.user_id.in_(deadline_user_ids),
                 Company.closed_at.is_(None),
+                Company.is_test.is_(False),
             )
         )
     ).all()
@@ -127,7 +129,11 @@ async def sweep_deadlines(
 
     companies = list(
         await db.scalars(
-            select(Company).where(Company.id.in_(company_ids), Company.closed_at.is_(None))
+            select(Company).where(
+                Company.id.in_(company_ids),
+                Company.closed_at.is_(None),
+                Company.is_test.is_(False),
+            )
         )
     )
     if not companies:
@@ -330,21 +336,25 @@ async def sweep_regularly(
         if interval <= 0:
             return
         try:
-            sessions = (
-                sessions_factory()
-                if callable(sessions_factory)
-                and not isinstance(sessions_factory, async_sessionmaker)
-                else sessions_factory
-            )
-            sweep_once_fn = _pkg_attr("sweep_once", sweep_once)
-            summary = await sweep_once_fn(sessions)
-            if summary.notifications_sent or summary.notifications_failed:
-                logger.info(
-                    "Notification sweep checked %d companies: sent=%d failed=%d",
-                    summary.companies_checked,
-                    summary.notifications_sent,
-                    summary.notifications_failed,
+            # No statutory deadline, overdue invoice, or bill due reminder window
+            # opens overnight (22:00-07:00 Europe/Oslo), so skip DB queries in
+            # quiet hours to let serverless Postgres stay suspended overnight.
+            if not is_oslo_quiet_hours():
+                sessions = (
+                    sessions_factory()
+                    if callable(sessions_factory)
+                    and not isinstance(sessions_factory, async_sessionmaker)
+                    else sessions_factory
                 )
+                sweep_once_fn = _pkg_attr("sweep_once", sweep_once)
+                summary = await sweep_once_fn(sessions)
+                if summary.notifications_sent or summary.notifications_failed:
+                    logger.info(
+                        "Notification sweep checked %d companies: sent=%d failed=%d",
+                        summary.companies_checked,
+                        summary.notifications_sent,
+                        summary.notifications_failed,
+                    )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -353,4 +363,4 @@ async def sweep_regularly(
                 type(exc).__name__,
                 exc_info=True,
             )
-        await asyncio.sleep(interval)
+        await asyncio.sleep(seconds_until_aligned_tick(interval))

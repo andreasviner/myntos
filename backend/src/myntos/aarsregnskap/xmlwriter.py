@@ -23,6 +23,7 @@ import xml.etree.ElementTree as ET
 from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.aarsregnskap.compute import ComputedAarsregnskap
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 
@@ -35,8 +36,7 @@ UNDER_DATA_FORMAT_ID = "758"
 UNDER_DATA_FORMAT_VERSION = "51980"
 
 SYSTEM_NAME = "Myntos"
-# Brreg's official code for machine-readable notes supplied in RR-0002-U
-# (verified against Brreg's NYDOK Postman collections for RR-0002).
+# Brreg's official code for machine-readable notes in RR-0002-U (NYDOK Postman).
 NOTE_MASKINELL_BEHANDLING = "20"
 
 
@@ -68,7 +68,7 @@ def _el(
     attrs = {"orid": str(orid)} if orid is not None else {}
     node = ET.SubElement(parent, f"{{{ns}}}{tag}", attrs)
     if text is not None:
-        node.text = text
+        node.text = strip_illegal_xml_chars(text)
     return node
 
 

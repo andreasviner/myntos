@@ -34,6 +34,7 @@ export interface User {
   preferred_language?: AppLanguage;
   hide_agent_invite_warning?: boolean;
   hide_psd2_payment_fee_confirm?: boolean;
+  mottak_direct_account?: boolean;
 }
 
 export interface HealthStatus {
@@ -418,12 +419,14 @@ export interface AccountPreferencesPayload {
   preferred_language?: AppLanguage;
   hide_agent_invite_warning?: boolean;
   hide_psd2_payment_fee_confirm?: boolean;
+  mottak_direct_account?: boolean;
 }
 
 export interface AccountPreferencesResponse {
   preferred_language: AppLanguage;
   hide_agent_invite_warning: boolean;
   hide_psd2_payment_fee_confirm: boolean;
+  mottak_direct_account: boolean;
 }
 
 export const updateAccountPreferences = (

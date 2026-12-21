@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import as_utc, utc_now
+from myntos.core.clock import as_utc, oslo_today, utc_now
 from myntos.domain.byraa.errors import (
     AmlCheckNotFoundError,
     ChecklistItemNotFoundError,
@@ -174,7 +174,7 @@ def _is_aml_complete(check: AmlKycCheck) -> bool:
 def _compute_aml_status(
     company_id: int, checks: list[AmlKycCheck], *, today: date | None = None
 ) -> AmlStatusSummary:
-    as_of = today or utc_now().date()
+    as_of = today or oslo_today()
     if not checks:
         return AmlStatusSummary(
             company_id=company_id,
@@ -580,7 +580,7 @@ async def build_engagement_letter_pdf(
         status=letter.status,
         signed_at=as_utc(letter.signed_at) if letter.signed_at is not None else None,
         notes=letter.notes,
-        generated_on=utc_now().date(),
+        generated_on=oslo_today(),
     )
     return letter, render_oppdragsavtale_pdf(data)
 

@@ -24,7 +24,6 @@ from myntos import ext
 LOGO_CID = "myntos-logo"
 LOGO_WIDTH = 48
 INK = "#1c1f1e"
-GREEN = "#0f8a68"
 
 
 @lru_cache(maxsize=1)

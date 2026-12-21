@@ -8,12 +8,13 @@ skill: myntos-ki
 # What Myntos's own KI does
 
 Myntos has its own KI, separate from any AI assistant a person connects with
-a key. Built-in open models («Lite», «Medium», «Smart») and all image/PDF OCR
-run via **Løynd** (own servers in Norway plus OVHcloud AI Endpoints in France,
-EEA), and optional **«Ultra»** on KI Pro and KI Ekspert runs text-only on
-**Google Cloud Vertex AI in the EU** (ephemeral RAM cache only, no disk
-retention). Nothing trains a model, and companies may also configure an opt-in
-custom AI backend under `/utvikler/`.
+a key. Built-in open multimodal models («Lite», «Medium», «Smart») run via
+**Løynd** (own servers in Norway plus OVHcloud AI Endpoints in France, EEA),
+and optional **«Ultra»** on KI Pro and KI Ekspert runs natively (text,
+EXIF-stripped images, and scanned PDFs) on **Google Cloud Vertex AI in the EU**
+(ephemeral RAM cache only, no disk retention). Digital PDFs extract locally
+without sending files to an AI model. Nothing trains a model, and companies may
+also configure an opt-in custom AI backend under `/utvikler/`.
 
 It is used when the person asks for it:
 
@@ -23,8 +24,10 @@ It is used when the person asks for it:
   quote, payment, or manual voucher form (it never moves you to another page
   without a click);
 - answering questions about the company's books in **KI** chat
-  (`https://myntos.no/ki/`);
-- reading a receipt or invoice they upload on «Betaling», to fill in the form;
+  (`https://myntos.no/ki/`), including reading received e-mail invoices,
+  receipts, and «Søppelpost» in **Innboks** (counts, sender/subject/excerpt,
+  and extracted PDF text) directly without waiting for separate approval;
+- reading a receipt or invoice they upload on «Bokfør», to fill in the form;
 - filling in an invoice from the customer's e-mail, and suggesting invoice
   lines from a description, on «Faktura»;
 - turning a screenshot or photo into text in a KI box, with «Legg ved bilde»;
@@ -46,8 +49,8 @@ Under every KI box, «KI-nivå» offers four levels:
   in the EU (`eu` multi-region, no model training, ephemeral RAM-only cache,
   never stored on disk). Exclusively for companies on **KI Pro** or
   **KI Ekspert** because closed-weights frontier models cost significantly more
-  per request to run than open models; raw images and PDFs are never sent here
-  (only extracted text).
+  per request to run than open models; reads text, EXIF-stripped images, and
+  scanned PDFs natively in the EU.
 
 KI plans only upgrade the AI models: full functionality and compatibility across
 all of Myntos works completely without a plan (on «Lite»), and companies can
@@ -84,9 +87,13 @@ Enhetsregisteret, its industry code and whether it is VAT-registered, and the
 description the person typed in the form. Names, dates and currency are only
 accepted when they appear in the document itself.
 
-Pictures, the bilag's included, are always read on Løynd's own machines in
-Norway, whatever the level. Only the text read from them goes on to «Medium»,
-«Smart», or «Ultra» (or a company's opt-in custom backend).
+Pictures and scanned PDFs are read natively by the KI level you choose (with
+EXIF/GPS location data stripped first): «Lite» on Løynd's servers in Norway,
+«Medium» and «Smart» on Løynd in Norway/France (OVHcloud AI Endpoints, EEA),
+«Ultra» on Google Cloud Vertex AI in the EU, or your company's opt-in custom
+backend (falling back to Løynd OCR in Norway only if the custom model is
+text-only). Digital PDFs extract locally in Myntos before any AI model is
+called.
 
 ## What is sent for «Analyse»
 

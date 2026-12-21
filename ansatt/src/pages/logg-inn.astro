@@ -74,8 +74,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 <script>
   import { MYNTOS_BASE_URL, api, type LoginTotpChallenge } from '../lib/api';
   import { LANG_EVENT, syncLanguageFromSession, t, withLangParam } from '../lib/i18n';
-  import { safeNext as sanitizeNext } from '../lib/session';
-  import { clearActiveCompany } from '../lib/tenant';
+  import { clearPortalSessionState, safeNext as sanitizeNext } from '../lib/session';
 
   const CALLBACK_ERRORS: Record<string, [string, string]> = {
     innlogging_avbrutt: ['Innloggingen ble avbrutt.', 'Sign-in was cancelled.'],
@@ -118,9 +117,20 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   const params = new URLSearchParams(window.location.search);
   const safeNext = sanitizeNext(params.get('neste'));
   const continueHref = safeNext.startsWith('/logg-inn') ? '/' : safeNext;
+  // OIDC sign-in onto a TOTP-protected account hands off a short-lived step-2
+  // challenge in the URL fragment so it never touches server logs (SEC-19).
   const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-  const hasTotpChallenge = Boolean(hashParams.get('totp_challenge')?.trim());
+  const oauthTotpChallenge = hashParams.get('totp_challenge')?.trim() ?? '';
+  const hasTotpChallenge = oauthTotpChallenge !== '';
   let pendingChallenge = '';
+  if (hasTotpChallenge) {
+    pendingChallenge = oauthTotpChallenge;
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    $('login-step').hidden = true;
+    $('totp-form').hidden = false;
+    $<HTMLButtonElement>('btn-totp').disabled = false;
+    $<HTMLInputElement>('totp-code').focus();
+  }
 
   function showErr(msg: string) {
     const el = $('login-err');
@@ -191,8 +201,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     } catch {
       // Clear local hints regardless so the user can sign in cleanly.
     } finally {
-      clearActiveCompany();
-      delete document.documentElement.dataset.auth;
+      clearPortalSessionState();
       $('already-signed-in').hidden = true;
       $('login-step').hidden = false;
       btn.disabled = false;

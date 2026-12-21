@@ -142,6 +142,17 @@ const EXACT: Record<string, string> = {
     'Upload a bank statement (camt.053) from online banking and reconcile transactions against vouchers and invoices.',
   'Last opp kontoutskrift (camt.053 eller CSV) fra nettbanken, eller la Myntos hente bevegelser direkte fra banken med PSD2, og avstem mot bilag og fakturaer.':
     'Upload a bank statement (camt.053 or CSV) from online banking, or let Myntos fetch transactions directly from your bank via PSD2, and reconcile against vouchers and invoices.',
+  'Avstem bankbevegelser mot bilag og fakturaer, eller importer kontoutskrift (camt.053 eller CSV).':
+    'Reconcile bank transactions against vouchers and invoices, or import a bank statement (camt.053 or CSV).',
+  'Hentes automatisk i bakgrunnen og ved åpning. Ingen duplikater.':
+    'Fetched automatically in the background and on load. No duplicates.',
+  'Last opp camt.053 eller CSV fra nettbanken': 'Upload camt.053 or CSV from online banking',
+  'Foreslår kategori, mva-kode og tekst på uavstemte linjer':
+    'Suggests category, VAT code, and description on unreconciled lines',
+  'Oversikt og nedlasting av importerte filer og PSD2-uttrekk':
+    'Overview and download of imported files and PSD2 syncs',
+  'Vis alle': 'Show all',
+  'Flere valg': 'More actions',
   'Slik fungerer bankavstemmingen': 'How bank reconciliation works',
   'Hver bevegelse på kontoen settes ved siden av bilagene som allerede er ført, så du ser hva som er forklart og hva som mangler. Ingenting bokføres automatisk uten at du bekrefter det.':
     'Each bank account transaction is placed alongside existing vouchers so you can see what is accounted for and what is missing. Nothing is posted automatically without your confirmation.',
@@ -1037,7 +1048,7 @@ const EXACT: Record<string, string> = {
     'These books are registered as a sole proprietorship (ENK). A sole proprietorship does not distribute share dividends via accounts',
   '. I stedet fører du penger du tar ut til deg selv som privatuttak mot konto':
     '. Instead, record money you withdraw for yourself as private drawings against account',
-  'Før privatuttak under Betaling': 'Record private drawings under Payments',
+  'Før privatuttak under Bokfør': 'Record private drawings under Post',
   'Uttak av egne gårdsprodukter (landbruk)': 'Withdrawals of own farm produce (agriculture)',
   'Nytt utbyttevedtak (AS)': 'New dividend resolution (AS)',
   'Registrer generalforsamlingens vedtak om ordinært utbytte, tilleggsutbytte eller ekstraordinært utbytte. Deretter bokfører du avsetningen (':
@@ -1393,8 +1404,25 @@ const EXACT: Record<string, string> = {
   '2900 Forskudd fra kunder / gavekort': '2900 Customer prepayments / gift cards',
 
   // --- /verdipapirer/ (static markup & attributes) ---
+  'Før aksjer, fond, obligasjoner og meglerkontoer (1960) rett i regnskapet med automatiske bilag, fritaksmetoden og skattemessige formuesverdier.':
+    'Book shares, funds, bonds, and brokerage accounts (1960) directly into your ledger with automatic vouchers, the participation exemption, and tax wealth valuations.',
+  'Inntektsår for verdipapirer og formue': 'Income year for securities and wealth',
   'Inntektsår for formuesverdier': 'Income year for wealth valuations',
   'Til Skattemelding': 'To Tax return',
+  'Før overføringer til meglerkonto (': 'Post transfers to brokerage accounts (',
+  '), kjøp, salg, utbytte og verdiendringer i journalen': '), purchases, sales, dividends, and valuation changes in journal',
+  ', med direkte kobling til': ', directly wired into',
+  'Slik føres meglerkontoer (1960), verdipapirer og fritaksmetoden':
+    'How brokerage accounts (1960), securities, and the participation exemption work',
+  'Kontoer hos aksjemegler (for eksempel Nordnet) eller utenlandske banker opprettes som egne underkontoer av':
+    'Accounts at a stockbroker (for example Nordnet) or foreign banks are created as dedicated sub-accounts under',
+  'i kontoplanen. Overfør penger fra driftskontoen (':
+    'in the chart of accounts. Transfer funds from your operating account (',
+  'til': 'to',
+  '), og bokfør kjøp (inkludert kurtasje i kostprisen), salg (FIFO eller gjennomsnittskostpris), utbytte og årsavslutning rett fra tabellen. Alle bilag kan spores i':
+    '), and book purchases (including brokerage fees in cost basis), sales (FIFO or average cost), dividends, and year-end adjustments straight from the table. All vouchers can be traced in',
+  bilagsoversikten: 'the voucher journal',
+  'og reverseres med begrunnelse ved feil.': 'and reversed with an explanation if posted in error.',
   'Registrer eide aksjer, fond og skattemessige formuesverdier for direkte bruk i':
     'Register owned shares, funds, and tax wealth values for direct use in',
   skattemeldingen: 'the tax return',
@@ -1402,19 +1430,61 @@ const EXACT: Record<string, string> = {
   'Verdipapirene og skattemessige formuesverdier for fast eiendom og aksjer (når de skiller seg fra bokført verdi) brukes direkte i beregningen av permanente forskjeller etter fritaksmetoden og i formuesberegningen.':
     'Owned securities and tax wealth valuations for real estate and shares (when they differ from book value) are used directly when calculating permanent differences under the participation exemption (fritaksmetoden) and taxable wealth.',
   'Henter verdipapirer og formue …': 'Loading securities and wealth valuations …',
+  'Bokført verdi verdipapirer': 'Book value of securities',
+  '0 aktive poster': '0 active holdings',
+  'Saldo megler- og 1960-kontoer': 'Brokerage & 1960 accounts balance',
+  'Ingen 1960-konto ennå': 'No 1960 account yet',
+  'Fritaksmetoden (': 'Participation exemption (',
   'Kostpris verdipapirer': 'Securities cost basis',
   'Utbytte (fritaksmetoden)': 'Dividends (participation exemption)',
   '3 %-regel: 0,00 kr': '3% rule: NOK 0.00',
   'Bokført verdi (formueposter)': 'Book value (wealth items)',
   'Skattemessig formuesverdi (': 'Tax wealth value (',
   'Forskjell: 0,00 kr': 'Difference: NOK 0.00',
+  'Megler- og bankkontoer (1960)': 'Brokerage and bank accounts (1960)',
+  'Bokført saldo per': 'Booked balance as of',
+  '. Meglerkontoer og utenlandske bankkontoer får automatisk egne underkontoer av':
+    '. Brokerage accounts and foreign bank accounts automatically receive sub-accounts under',
+  'og kan også brukes i': 'and can also be used in',
+  bankavstemming: 'bank reconciliation',
+  'Administrer kontoer': 'Manage accounts',
+  'Bokført saldo': 'Booked balance',
+  'Har selskapet saldo hos Nordnet, en annen aksjemegler eller en utenlandsk bank? Legg den til som meglerkonto nedenfor, så oppretter Myntos automatisk en underkonto av':
+    'Does the company hold a balance at Nordnet, another stockbroker, or a foreign bank? Add it as a brokerage account below, and Myntos will automatically create a sub-account under',
+  'i kontoplanen.': 'in the chart of accounts.',
+  'Overfør mellom bank- og meglerkonto': 'Transfer between bank and brokerage account',
+  'Fra konto': 'From account',
+  'Til konto': 'To account',
+  '(valgfritt, konto 7770)': '(optional, account 7770)',
+  'f.eks. Overføring til Nordnet AF-konto': 'e.g. Transfer to Nordnet brokerage',
+  'Bokfør overføring': 'Post transfer',
+  'Legg til megler- eller utenlandsk konto (1960)': 'Add brokerage or foreign account (1960)',
+  'Aksjemegler / investeringskonto (1960)': 'Stockbroker / investment account (1960)',
+  'Utenlandsk bankkonto (1960)': 'Foreign bank account (1960)',
+  'Annen innskuddskonto (1960)': 'Other deposit account (1960)',
+  'Navn på kontoen': 'Account name',
+  'f.eks. Nordnet AF-konto eller Wise EUR': 'e.g. Nordnet brokerage or Wise EUR',
+  'Kontonummer / kundenummer / IBAN': 'Account number / client ID / IBAN',
+  'f.eks. Nordnet 12345678 eller DE89...': 'e.g. Nordnet 12345678 or DE89...',
+  'Opprett konto (1960)': 'Create account (1960)',
+  CHF: 'CHF',
+  'Bokførte kontooverføringer (': 'Posted account transfers (',
+  'Fra → til': 'From → to',
   'Eide verdipapirer': 'Owned securities',
+  'Registrer verdipapiret og bruk Kjøp, Salg, Utbytte og Verdi for å bokføre rett i hovedboken. For aksjeselskap gir aksjer innenfor fritaksmetoden (skatteloven § 2-38) skattefritt utbytte (med 3 % sjablonginntekt) og skattefri gevinst.':
+    'Register each security and use Buy, Sell, Dividend, and Value to post straight to the general ledger. For limited companies (AS), shares covered by the participation exemption (Tax Act § 2-38) receive tax-exempt dividends (subject to the 3% rule) and tax-exempt gains.',
   'For aksjeselskap gir aksjer innenfor fritaksmetoden (skatteloven § 2-38) skattefritt utbytte (med 3 % sjablonginntekt) og skattefri gevinst ved realisasjon.':
     'For limited companies (AS), shares covered by the participation exemption (Tax Act § 2-38) receive tax-exempt dividends (subject to the 3% taxable inclusion rule) and tax-exempt capital gains on realisation.',
+  Snittkost: 'Avg cost',
   'Realisert gevinst/tap': 'Realised gain/loss',
+  Fritak: 'Exempt',
   Fritaksmetoden: 'Participation exemption',
   'Ingen eide verdipapirer er registrert ennå.': 'No owned securities registered yet.',
   'Legg til verdipapir': 'Add security',
+  'Antall, kostpris, konto, utbytte og gevinst/tap styres av bokførte bilag i journal':
+    'Quantity, cost basis, account, dividends, and gain/loss are maintained by posted vouchers in journal',
+  '. Bruk Kjøp, Salg, Utbytte, Verdi eller Reverser i historikken for å endre tallene.':
+    '. Use Buy, Sell, Dividend, Value, or Reverse in the history to adjust these figures.',
   'f.eks. Equinor ASA': 'e.g. Equinor ASA',
   'Norsk aksje': 'Norwegian share',
   'Utenlandsk aksje': 'Foreign share',
@@ -1422,10 +1492,24 @@ const EXACT: Record<string, string> = {
   Rentefond: 'Fixed-income fund',
   Obligasjon: 'Bond',
   'Annet verdipapir': 'Other security',
+  '1350 · Aksjer og andeler (anleggsmiddel)': '1350 · Shares and units (fixed asset)',
+  '1810 · Markedsbaserte aksjer (omløpsmiddel)': '1810 · Market-based shares (current asset)',
+  '1800 · Aksjer i samme konsern': '1800 · Shares in group companies',
+  '1830 · Markedsbaserte obligasjoner': '1830 · Market-based bonds',
+  '1360 · Obligasjoner (anleggsmiddel)': '1360 · Bonds (fixed asset)',
+  '1880 · Andre finansielle instrumenter': '1880 · Other financial instruments',
+  'Standard meglerkonto': 'Default brokerage account',
+  'Ingen fast (velges ved føring)': 'None fixed (chosen on booking)',
   ISIN: 'ISIN',
   'f.eks. NO0010096985': 'e.g. NO0010096985',
   Landkode: 'Country code',
   Regnskapskonto: 'Ledger account',
+  'Inngående antall': 'Opening quantity',
+  '(0 ved nykjøp)': '(0 for new purchase)',
+  'Inngående kostpris': 'Opening cost basis',
+  '(0,00 ved nykjøp)': '(0.00 for new purchase)',
+  'Mottatt utbytte': 'Dividends received',
+  '(uten bilag)': '(without voucher)',
   'Kostpris (inngangsverdi)': 'Cost basis (acquisition cost)',
   'Mottatt utbytte i året': 'Dividends received during the year',
   'Realisert gevinst / tap (-)': 'Realised gain / loss (-)',
@@ -1434,6 +1518,8 @@ const EXACT: Record<string, string> = {
   'Omfattet av fritaksmetoden (skatteloven § 2-38, gjelder aksjeselskap)':
     'Covered by the participation exemption (Tax Act § 2-38, applies to AS companies)',
   'Lagre verdipapir': 'Save security',
+  'Avstemming mot hovedboken': 'General ledger reconciliation',
+  Verdipapirregister: 'Securities register',
   'Skattemessige formuesverdier for': 'Tax wealth valuations for',
   'For fast eiendom og aksjer brukes skattemessig formuesverdi i stedet for bokført verdi i skattemeldingen. Når en verdi er registrert her, tas den automatisk inn i formuespostene for inntektsåret.':
     'For real estate and shares, the tax wealth value is used instead of book value in the tax return. Once recorded here, it is automatically included in the wealth items for the income year.',
@@ -1456,6 +1542,35 @@ const EXACT: Record<string, string> = {
   'Bokført verdi i balansen': 'Book value on balance sheet',
   'Skattemessig formuesverdi': 'Tax wealth value',
   'Lagre formuesverdi': 'Save wealth valuation',
+  Handelsdato: 'Trade date',
+  'Antall andeler / aksjer': 'Number of shares / units',
+  'Kjøpesum uten kurtasje (kr)': 'Purchase price excl. fee (NOK)',
+  'Kurtasje / gebyr (kr)': 'Brokerage / fee (NOK)',
+  'Betalt fra konto': 'Paid from account',
+  'f.eks. Kjøp via Nordnet': 'e.g. Purchase via Nordnet',
+  'Bokfør kjøp': 'Post purchase',
+  'Antall som selges': 'Quantity to sell',
+  'Selg alt': 'Sell all',
+  'Brutto salgssum (kr)': 'Gross sale proceeds (NOK)',
+  'Utbetalt til konto': 'Paid into account',
+  Kostprismetode: 'Cost basis method',
+  'FIFO (først inn, først ut)': 'FIFO (first in, first out)',
+  Gjennomsnittskostpris: 'Average cost',
+  'Bokfør salg': 'Post sale',
+  'Brutto utbytte (kr)': 'Gross dividend (NOK)',
+  'Utenlandsk kildeskatt (kr)': 'Foreign withholding tax (NOK)',
+  Inntektskonto: 'Income account',
+  '8090 · Annen finansinntekt / aksjeutbytte': '8090 · Other financial income / share dividends',
+  '8050 · Annen renteinntekt / konsernutbytte': '8050 · Other interest income / group dividends',
+  '8079 · Annen finansinntekt': '8079 · Other financial income',
+  'Bokfør utbytte': 'Post dividend',
+  'Dato (vanligvis 31.12.)': 'Date (usually 31 Dec)',
+  'Ny bokført verdi (kr)': 'New book value (NOK)',
+  'f.eks. Markedsverdi per 31.12.': 'e.g. Market value as of 31 Dec',
+  'Bokfør verdiendring': 'Post valuation change',
+  'f.eks. Feil beløp overført, føres på nytt med rett beløp':
+    'e.g. Wrong amount transferred, rebooking with correct amount',
+  'Reverser overføring': 'Reverse transfer',
 
   // --- /verdipapirer/ (dynamic script UI & validation) ---
   'Oppdater verdipapir': 'Update security',
@@ -1618,6 +1733,17 @@ const EXACT: Record<string, string> = {
   'Automatisk bankkobling (PSD2) krever et aktivt betalt abonnement. På gratisplanen og i prøveperiode kan du fortsatt bruke camt.053, OCR/camt.054 og pain.001 helt gratis.':
     'Automatic bank integration (PSD2) requires an active paid subscription. On the free plan and during a free trial you can still use camt.053, OCR/camt.054, and pain.001 completely free.',
   'Filtrer bankbevegelser': 'Filter bank transactions',
+  'Hurtigfilter for uavstemte banklinjer': 'Quick filters for unreconciled bank lines',
+  'Kort- og transaksjonsgebyr fra banken (krever ikke eget vedlegg)':
+    'Bank card/transaction fee (no separate receipt required)',
+  'Bankgebyr fra banken (krever ikke eget vedlegg)':
+    'Bank fee (no separate receipt required)',
+  'Renteinntekt fra banken (krever ikke eget vedlegg)':
+    'Bank interest income (no separate receipt required)',
+  'Rentekostnad fra banken (krever ikke eget vedlegg)':
+    'Bank interest expense (no separate receipt required)',
+  'Beløpet stemmer med valutakursen fra banken':
+    "Amount matches the bank's currency conversion",
   'Motpart, melding eller KID …': 'Counterparty, message, or KID …',
   'Før betaling av kortgjeld (2385)': 'Record card liability payment (2385)',
   'Butikk eller tekst': 'Merchant or description',
@@ -1629,10 +1755,10 @@ const EXACT: Record<string, string> = {
   'Fakturanummeret står i bankteksten': 'Invoice number appears in the bank text',
   'Leverandørnavnet stemmer med banklinjen': 'Supplier name matches the bank line',
   'Betalt nær faktura- eller forfallsdato': 'Paid near the invoice or due date',
-  'KID-en stemmer med dokumentet i Mottatt': 'KID reference matches the document in Inbox',
+  'KID-en stemmer med dokumentet i Innboks': 'KID reference matches the document in Inbox',
   'Samme beløp som lest fra dokumentet': 'Same amount as read from the document',
   'Navnet stemmer med mottatt bilag': 'Name matches the received document',
-  'Teksten stemmer med emne eller filnavn i Mottatt': 'Text matches the subject or filename in Inbox',
+  'Teksten stemmer med emne eller filnavn i Innboks': 'Text matches the subject or filename in Inbox',
   'Samme dato som dokumentet': 'Same date as the document',
   'Nær dokumentdatoen': 'Near the document date',
   'Mottatt rett ved bankdatoen': 'Received close to the bank date',
@@ -1642,6 +1768,26 @@ const EXACT: Record<string, string> = {
   'Last ned fil': 'Download file',
   'Nettleseren støtter ikke innebygd PDF-visning. Bruk «Last ned fil» under for å åpne dokumentet.':
     'Your browser does not support inline PDF viewing. Use "Download file" below to open the document.',
+  'Bokfør synkroniserte oppgjør fra tilkoblede nettbutikker og kassasystemer under':
+    'Book synced settlements from connected webshops and POS systems under',
+  ', importer CSV-oppgjør eller registrer dagsoppgjør (Z-rapport).':
+    ', import CSV settlements, or record daily cash settlements (Z-report).',
+  'Synkroniserte oppgjør': 'Synced settlements',
+  'Oppgjør og dagssalg hentet fra tilkoblede nettbutikker, betalingsformidlere og kassasystemer. Kontroller foreslått kontering og mva-splitt, eller bokfør alle klare med ett klikk.':
+    'Settlements and daily sales synced from connected webshops, payment providers, and POS systems. Review suggested postings and VAT split, or book all ready entries in one click.',
+  'Du har lesetilgang til dette regnskapet. Du kan forhåndsvise synkroniserte oppgjør, men ikke bokføre bilag.':
+    'You have read-only access to these books. You can preview synced settlements, but cannot book vouchers.',
+  'Venter på bokføring': 'Waiting to be booked',
+  'Trenger gjennomsyn': 'Needs review',
+  'Alle oppgjør': 'All settlements',
+  'Filtrer etter tilkobling': 'Filter by connection',
+  'Alle tilkoblinger': 'All connections',
+  'Synkroniser nå': 'Sync now',
+  'Bokfør alle klare': 'Book all ready',
+  'Administrer tilkoblinger →': 'Manage connections →',
+  'Ingen nettbutikk, betalingsformidler eller kassasystem er koblet til ennå. Koble til Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp eller egen webhook gratis (0 kr) under Tilkoblinger.':
+    'No webshop, payment provider, or POS system is connected yet. Connect Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, or a custom webhook for free (NOK 0) under Connections.',
+  'Ingen oppgjør passer valgt filter.': 'No settlements match the selected filter.',
 };
 
 const PATTERNS: readonly PatternRule[] = [

@@ -38,11 +38,13 @@ import {
   writeCachedCompanyLogo,
 } from './companylogo';
 import { orgnummer } from './format';
+import { watchCompanyHeaderBadges } from './header_badges';
 import { PUBLIC_HOME_HREF, isPublicHomeRequest } from './homeview';
-import { LANG_EVENT, currentLanguage, type AppLanguage } from './i18n';
+import { LANG_EVENT, currentLanguage, t, type AppLanguage } from './i18n';
 import { isIndexable } from './indexing';
 import { incomingBadge, incomingBadgeTitle } from './mottak';
 import {
+  isTestCompany,
   loadSession,
   paintCompanyLogo,
   rememberChrome,
@@ -50,7 +52,7 @@ import {
   signedInHint,
 } from './session';
 import { setupBadge, setupBadgeTitle, visiblePendingSetupSteps } from './setup';
-import { activeCompanyId, activeCompanyMovedElsewhere } from './tenant';
+import { activeCompanyId } from './tenant';
 
 /** Routes on myntos.no an employee-only (`ansatt`) account is allowed to stay on. */
 const ALLOWED_WITHOUT_BOOKS = new Set([
@@ -76,12 +78,27 @@ export function hasBooksAccess(company: Company | null | undefined): boolean {
   );
 }
 
-/** Build the Timelister portal entry URL, preserving `?lang=en` when English is active. */
-export function timelisterPortalUrl(lang: AppLanguage = currentLanguage()): string {
-  const base = TIMELISTER_BASE_URL.endsWith('/') ? TIMELISTER_BASE_URL : `${TIMELISTER_BASE_URL}/`;
-  const url = new URL(base);
-  if (lang === 'en') url.searchParams.set('lang', 'en');
-  return url.toString();
+/**
+ * Build the Timelister portal entry URL, preserving `?lang=en` when English is
+ * active. Returns an empty string when `PUBLIC_TIMELISTER_BASE_URL` is unset
+ * (for example in self-hosted single-origin Docker builds without a separate
+ * employee portal subdomain).
+ */
+export function timelisterPortalUrl(
+  lang: AppLanguage = currentLanguage(),
+  baseUrl: string = TIMELISTER_BASE_URL,
+): string {
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return '';
+  const base = trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
+  try {
+    const url = new URL(base);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    if (lang === 'en') url.searchParams.set('lang', 'en');
+    return url.toString();
+  } catch {
+    return '';
+  }
 }
 
 export function shouldRedirectEmployeeToTimelister(
@@ -104,7 +121,12 @@ let portalLangBound = false;
 export function syncPortalReturnLinks(root: ParentNode = document): void {
   const href = timelisterPortalUrl();
   for (const link of root.querySelectorAll<HTMLAnchorElement>('[data-timelister-link]')) {
-    link.href = href;
+    if (href) {
+      link.href = href;
+      link.hidden = false;
+    } else {
+      link.hidden = true;
+    }
   }
 }
 
@@ -197,8 +219,11 @@ export function bootstrapHeaderCompany(): void {
           isNotFound,
         )
       ) {
-        window.location.replace(timelisterPortalUrl());
-        return;
+        const portalHref = timelisterPortalUrl();
+        if (portalHref) {
+          window.location.replace(portalHref);
+          return;
+        }
       }
       applyPortalOnlyChrome(isEmployeeOnly);
       // currentCompany fills the header name as a side effect; the answer is
@@ -369,50 +394,20 @@ export function showSetupSteps(steps: readonly string[]): void {
   }
 }
 
-const BADGE_VISIBILITY_COOLDOWN_MS = 15_000;
-const BADGE_POLL_INTERVAL_MS = 60_000;
-let badgeWatcherStarted = false;
-
 /**
- * Keep the «Mottatt» (and «Godkjenning») badges fresh while the page stays open.
+ * Keep the «Mottatt» (and «Godkjenning») badges fresh while the user is active.
  *
- * Incoming EHF invoices arrive from Ademico in the background (and e-mail
- * invoices via the inbound webhook), so a person who keeps Myntos open in a
- * tab would otherwise never see a new invoice until they clicked to another
- * page. Refreshes silently on tab return (throttled) and once a minute while
- * visible, stopping immediately if another tab switched company so the tenant
- * consistency wall is never breached.
+ * Delegates to `watchCompanyHeaderBadges` in `header_badges.ts`, which pauses
+ * polling after 10 minutes of user inactivity so unattended desktop tabs never
+ * keep serverless Postgres awake overnight or prevent the 24-hour idle session
+ * timeout from expiring.
  */
 function watchHeaderBadges(current: Company | undefined): void {
-  if (badgeWatcherStarted || current === undefined || !hasBooksAccess(current)) return;
-  if (document.querySelector('[data-incoming-count]') === null) return;
-  badgeWatcherStarted = true;
-
-  let lastCheckedAt = Date.now();
-  const refresh = (): void => {
-    if (document.visibilityState !== 'visible') return;
-    if (activeCompanyMovedElsewhere() || activeCompanyId() !== current.id) return;
-    lastCheckedAt = Date.now();
-    void getIncomingCounts(current.id)
-      .then((counts) => showIncomingCount(counts.total))
-      .catch((error: unknown) => reportUnexpectedError(error));
-    if (current.agent_access_enabled) {
-      void listApprovals(current.id, 'pending')
-        .then((found) => showWaitingCount(found.filter(isWaiting).length))
-        .catch((error: unknown) => reportUnexpectedError(error));
-    }
-  };
-
-  document.addEventListener('visibilitychange', () => {
-    if (
-      document.visibilityState === 'visible' &&
-      Date.now() - lastCheckedAt >= BADGE_VISIBILITY_COOLDOWN_MS
-    ) {
-      refresh();
-    }
+  watchCompanyHeaderBadges(current, {
+    hasBooksAccess,
+    onIncomingCount: showIncomingCount,
+    onWaitingCount: showWaitingCount,
   });
-
-  window.setInterval(refresh, BADGE_POLL_INTERVAL_MS);
 }
 
 /** The permission /organisasjon/ requires before it will set up a company. */
@@ -653,15 +648,30 @@ function companyRow(
   const label = document.createElement('span');
   label.textContent = company.name;
   name.append(label);
+  const isTest = isTestCompany(company);
+  if (isTest) {
+    const badge = document.createElement('span');
+    badge.className = 'nav-sandbox-badge';
+    badge.dataset.testCompanyBadge = 'true';
+    badge.textContent = t('Testforetak', 'Test company');
+    badge.title = t(
+      'Testforetak for øving og testing (fakturaer uten fakturanummer, ingen innsending til Altinn).',
+      'Test company for practice and testing (invoices without statutory numbers, no Altinn submissions).',
+    );
+    name.append(badge);
+  }
   // The same dot the header carries, meaning the same thing: nobody has proved
-  // in Altinn that they may act for this company. Repeated per row because the
-  // point of the list is comparing companies.
-  if (!company.verified && company.orgnr !== null) {
+  // in Altinn that they may act for this company. Suppressed on test companies,
+  // which never go through Altinn verification.
+  if (!company.verified && company.orgnr !== null && !isTest) {
     const dot = document.createElement('span');
     dot.className = 'nav-dot';
     dot.setAttribute('role', 'img');
-    dot.setAttribute('aria-label', 'Ikke bekreftet');
-    dot.title = 'Ingen har bekreftet i Altinn at de kan opptre for dette selskapet ennå.';
+    dot.setAttribute('aria-label', t('Ikke bekreftet', 'Unconfirmed'));
+    dot.title = t(
+      'Ingen har bekreftet i Altinn at de kan opptre for dette selskapet ennå.',
+      'No one has confirmed in Altinn that they may act for this company yet.',
+    );
     name.append(dot);
   }
 

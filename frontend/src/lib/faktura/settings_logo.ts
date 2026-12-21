@@ -1,31 +1,27 @@
 /**
- * Invoice PDF style picker, logo layout picker, company logo upload/dropzone, number series, and tabs.
+ * Invoice PDF style picker, email style picker, logo layout pickers, company logo upload/dropzone, and tabs.
  */
 import {
   ApiError,
   deleteFakturaLogo,
   fetchFakturaLogo,
-  getInvoiceNumberSeries,
   updateFakturaPdfStyle,
-  updateInvoiceNumberSeries,
   uploadFakturaLogo,
-  type InvoiceNumberFormat,
-  type InvoiceYearSeparator,
   type LogoLayout,
   type PdfStyle,
 } from '../api';
 import { syncUploadedCompanyLogo } from '../company';
 import { blobToLogoDataUrl, MAX_LOGO_UPLOAD_BYTES, renderCompanyAvatar } from '../companylogo';
 import { el, setStatus, show } from '../dom';
-import {
-  formatInvoicePreview,
-  modeBounds,
-  SEQUENTIAL_DIGIT_OPTIONS,
-  validateSeriesInput,
-  YEAR_DIGIT_OPTIONS,
-} from '../faktura-series';
+import { mountCompanyEmailLogoPicker, mountCompanyEmailStylePicker } from '../emailstyle';
 import { orgnummer } from '../format';
 import { t } from '../i18n';
+import {
+  applySettingsSummaryBadge,
+  invoiceEmailStyleSummaryBadge,
+  invoiceLogoSummaryBadge,
+  invoiceStyleSummaryBadge,
+} from '../invoice-settings-summary';
 import { logoLayoutLabel, mountLogoLayoutPicker, normalizeLogoLayout } from '../logolayout';
 import {
   mountCompanyPdfStylePicker,
@@ -33,7 +29,12 @@ import {
   pdfStyleLabel,
   wirePdfStylePreview,
 } from '../pdfstyle';
+import { setActiveCompany } from '../session';
+import { clearRecurringPreview } from './recurring_preview';
+import { bindSeriesEvents, paintSettingsSummarySeries, refreshNumberSeries } from './settings_series';
 import type { FakturaContext, FakturaTab } from './state';
+
+export { paintSettingsSummarySeries, refreshNumberSeries };
 
 export function selectedFormPdfStyle(ctx: FakturaContext): PdfStyle {
   const checked = ctx.dom.form.querySelector<HTMLInputElement>('input[name="pdf_style"]:checked');
@@ -80,14 +81,48 @@ export function updateAdvancedLogoBadge(ctx: FakturaContext, dataUrl: string | n
   delete ctx.dom.advancedLogoCurrent.dataset.empty;
 }
 
+export function paintSettingsSummaryLogoAndStyle(ctx: FakturaContext): void {
+  applySettingsSummaryBadge('settings-summary-logo', invoiceLogoSummaryBadge(ctx.state.company));
+  applySettingsSummaryBadge('settings-summary-utseende', invoiceStyleSummaryBadge(ctx.state.company));
+  applySettingsSummaryBadge(
+    'settings-summary-epost-utseende',
+    invoiceEmailStyleSummaryBadge(ctx.state.company),
+  );
+}
+
+/** Open a collapsed accordion row inside `/faktura/#innstillinger` and scroll to it. */
+export function openSettingsAccordion(id: string, behavior: ScrollBehavior = 'auto'): void {
+  const target = document.getElementById(id);
+  if (target === null) return;
+  if (target instanceof HTMLDetailsElement) {
+    target.open = true;
+  } else {
+    const ancestor = target.closest('details');
+    if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
+  }
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  target.scrollIntoView({ behavior: reduced ? 'auto' : behavior, block: 'start' });
+}
+
 export function handleLogoLayoutSaved(ctx: FakturaContext, nextLayout: LogoLayout, source: 'settings' | 'advanced'): void {
   ctx.state.company.logo_layout = nextLayout;
+  setActiveCompany(ctx.state.company);
+  paintSettingsSummaryLogoAndStyle(ctx);
   updateAdvancedLogoBadge(ctx, ctx.state.currentLogoDataUrl);
   const state = logoLayoutSyncState(ctx, ctx.state.currentLogoDataUrl);
   if (source === 'settings') {
     ctx.widgets.advancedLogoLayoutPicker.sync(state);
   } else {
     ctx.widgets.logoLayoutPicker.sync(state);
+  }
+  if (ctx.state.company.email_logo_layout == null) {
+    ctx.widgets.emailLogoLayoutPicker.sync({ ...state, layout: nextLayout });
+    ctx.widgets.settingsEmailStylePicker.sync({
+      companyId: ctx.state.company.id,
+      style: ctx.state.company.invoice_email_style ?? ctx.state.company.invoice_pdf_style,
+      logoLayout: nextLayout,
+      writable: ctx.state.mayWrite,
+    });
   }
   ctx.widgets.previewDetail.clear();
 }
@@ -99,6 +134,9 @@ export function activateTab(ctx: FakturaContext, requested: FakturaTab): void {
     // åpne med et klart skjema neste gang fanen velges.
     ctx.actions.showStep('form');
   }
+  if (ctx.state.activeTab === 'faste' && tab !== 'faste') {
+    clearRecurringPreview();
+  }
   ctx.state.activeTab = tab;
   for (const btn of ctx.dom.fakturaTabButtons) {
     const selected = btn.dataset.fakturaTab === tab;
@@ -109,159 +147,6 @@ export function activateTab(ctx: FakturaContext, requested: FakturaTab): void {
   show(el('#faktura-workspace'), tab === 'fakturaer');
   show(el('#recurring-section'), tab === 'faste');
   show(el('#logo-section'), tab === 'logo');
-}
-
-// --- Fakturanummerering ----------------------------------------------------------
-
-export function selectedSeriesFormat(ctx: FakturaContext): InvoiceNumberFormat {
-  return ctx.dom.seriesFmtSeq.checked ? 'sequential' : 'year_sequence';
-}
-
-export function selectedSeriesSeparator(ctx: FakturaContext): InvoiceYearSeparator {
-  return ctx.dom.seriesSeparatorSelect.value === '' ? '' : '-';
-}
-
-export function populateSeriesDigitsOptions(ctx: FakturaContext, 
-  fmt: InvoiceNumberFormat,
-  year: number,
-  sep: InvoiceYearSeparator,
-  desiredDigits: number,
-): void {
-  const allowed = fmt === 'year_sequence' ? YEAR_DIGIT_OPTIONS : SEQUENTIAL_DIGIT_OPTIONS;
-  ctx.dom.seriesDigitsSelect.replaceChildren();
-  for (const count of allowed) {
-    const opt = document.createElement('option');
-    opt.value = String(count);
-    if (fmt === 'sequential' && count === 1) {
-      opt.textContent = t(
-        'Ingen nullutfylling (1, 2, 3 …)',
-        'No zero-padding (1, 2, 3 …)',
-      );
-    } else {
-      const example = formatInvoicePreview(fmt, 1, year, { digits: count, separator: sep });
-      opt.textContent = t(`${count} sifre (${example})`, `${count} digits (${example})`);
-    }
-    ctx.dom.seriesDigitsSelect.append(opt);
-  }
-  const valid = allowed.includes(desiredDigits as never)
-    ? desiredDigits
-    : fmt === 'year_sequence'
-      ? 4
-      : 1;
-  ctx.dom.seriesDigitsSelect.value = String(valid);
-}
-
-export function syncSeparatorLabels(ctx: FakturaContext, year: number, digits: number): void {
-  const hyphenOpt = ctx.dom.seriesSeparatorSelect.querySelector<HTMLOptionElement>('option[value="-"]');
-  const noneOpt = ctx.dom.seriesSeparatorSelect.querySelector<HTMLOptionElement>('option[value=""]');
-  if (hyphenOpt !== null) {
-    const ex = formatInvoicePreview('year_sequence', 1, year, { digits, separator: '-' });
-    hyphenOpt.textContent = t(`Bindestrek (${ex})`, `Hyphen (${ex})`);
-  }
-  if (noneOpt !== null) {
-    const ex = formatInvoicePreview('year_sequence', 1, year, { digits, separator: '' });
-    noneOpt.textContent = t(`Ingen skilletegn (${ex})`, `No separator (${ex})`);
-  }
-}
-
-export function renderSeriesPreviewAndBounds(ctx: FakturaContext, syncControlsFromServer: boolean): void {
-  if (ctx.state.currentSeries === null) {
-    show(ctx.dom.seriesPreview, false);
-    return;
-  }
-  const fmt = selectedSeriesFormat(ctx);
-  const year = ctx.state.currentSeries.current_year;
-  const bounds = modeBounds(ctx.state.currentSeries, fmt);
-
-  if (syncControlsFromServer) {
-    ctx.dom.seriesSeparatorSelect.value = ctx.state.currentSeries.year_separator === '' ? '' : '-';
-    populateSeriesDigitsOptions(ctx, fmt, year, selectedSeriesSeparator(ctx), bounds.digits);
-    ctx.dom.seriesNextInput.value = String(bounds.nextNumber);
-  } else {
-    const currentDigits = Number(ctx.dom.seriesDigitsSelect.value) || bounds.digits;
-    populateSeriesDigitsOptions(ctx, fmt, year, selectedSeriesSeparator(ctx), currentDigits);
-  }
-
-  const activeDigits = Number(ctx.dom.seriesDigitsSelect.value) || bounds.digits;
-  const activeSep = selectedSeriesSeparator(ctx);
-  syncSeparatorLabels(ctx, year, fmt === 'year_sequence' ? activeDigits : ctx.state.currentSeries.year_digits);
-
-  ctx.dom.seriesExampleYear.textContent = formatInvoicePreview('year_sequence', 1, year, {
-    digits: fmt === 'year_sequence' ? activeDigits : ctx.state.currentSeries.year_digits,
-    separator: fmt === 'year_sequence' ? activeSep : ctx.state.currentSeries.year_separator,
-  });
-  const seqPreviewDigits =
-    fmt === 'sequential' ? activeDigits : ctx.state.currentSeries.sequential_digits;
-  ctx.dom.seriesExampleSeq.textContent =
-    seqPreviewDigits > 1
-      ? `${formatInvoicePreview('sequential', 1, year, { digits: seqPreviewDigits })}, ${formatInvoicePreview('sequential', 2, year, { digits: seqPreviewDigits })} …`
-      : '1, 2, 3 …';
-
-  show(ctx.dom.seriesSeparatorField, fmt === 'year_sequence');
-  ctx.dom.seriesNextLabel.textContent =
-    fmt === 'year_sequence'
-      ? t(`Neste løpenummer i ${year}`, `Next sequence number in ${year}`)
-      : t('Neste fakturanummer', 'Next invoice number');
-  ctx.dom.seriesNextInput.min = String(bounds.minimumNextNumber);
-  ctx.dom.seriesNextInput.disabled = !ctx.state.mayWrite;
-  ctx.dom.seriesFmtYear.disabled = !ctx.state.mayWrite;
-  ctx.dom.seriesFmtSeq.disabled = !ctx.state.mayWrite;
-  ctx.dom.seriesDigitsSelect.disabled = !ctx.state.mayWrite;
-  ctx.dom.seriesSeparatorSelect.disabled = !ctx.state.mayWrite;
-  show(ctx.dom.seriesActions, ctx.state.mayWrite);
-
-  const formatOpts = { digits: activeDigits, separator: activeSep };
-  const parsed = Number(ctx.dom.seriesNextInput.value.trim());
-  const previewSeq =
-    Number.isInteger(parsed) && parsed >= bounds.minimumNextNumber ? parsed : bounds.nextNumber;
-  const formattedNext = formatInvoicePreview(fmt, previewSeq, year, formatOpts);
-  ctx.dom.seriesPreviewNumber.textContent = formattedNext;
-  const unchanged =
-    fmt === ctx.state.currentSeries.number_format &&
-    previewSeq === ctx.state.currentSeries.next_number &&
-    activeDigits === ctx.state.currentSeries.sequence_digits &&
-    (fmt === 'sequential' || activeSep === ctx.state.currentSeries.year_separator);
-  ctx.dom.seriesPreviewKid.textContent = unchanged
-    ? ctx.state.currentSeries.next_payment_reference
-    : t('Beregnes ved lagring', 'Calculated on save');
-  show(ctx.dom.seriesPreview, true);
-
-  if (bounds.highestIssued !== null) {
-    const highestText = formatInvoicePreview(fmt, bounds.highestIssued, year, formatOpts);
-    ctx.dom.seriesNextHint.textContent =
-      fmt === 'year_sequence'
-        ? t(
-            `Høyeste utstedte i ${year} er ${highestText}. Minste tillatte løpenummer er ${bounds.minimumNextNumber}.`,
-            `Highest issued in ${year} is ${highestText}. Minimum allowed sequence number is ${bounds.minimumNextNumber}.`,
-          )
-        : t(
-            `Høyeste utstedte nummer er ${highestText}. Minste tillatte nummer er ${bounds.minimumNextNumber}.`,
-            `Highest issued number is ${highestText}. Minimum allowed number is ${bounds.minimumNextNumber}.`,
-          );
-  } else {
-    ctx.dom.seriesNextHint.textContent =
-      fmt === 'year_sequence'
-        ? t(
-            `Ingen dokumenter utstedt i ${year}-serien ennå. Minste tillatte løpenummer er ${bounds.minimumNextNumber}.`,
-            `No documents issued in the ${year} series yet. Minimum allowed sequence number is ${bounds.minimumNextNumber}.`,
-          )
-        : t(
-            `Ingen dokumenter utstedt i fortløpende serie ennå. Minste tillatte nummer er ${bounds.minimumNextNumber}.`,
-            `No documents issued in the sequential series yet. Minimum allowed number is ${bounds.minimumNextNumber}.`,
-          );
-  }
-}
-
-export async function refreshNumberSeries(ctx: FakturaContext): Promise<void> {
-  try {
-    ctx.state.currentSeries = await getInvoiceNumberSeries(ctx.state.company.id);
-    ctx.dom.seriesFmtYear.checked = ctx.state.currentSeries.number_format === 'year_sequence';
-    ctx.dom.seriesFmtSeq.checked = ctx.state.currentSeries.number_format === 'sequential';
-    renderSeriesPreviewAndBounds(ctx, true);
-  } catch {
-    ctx.state.currentSeries = null;
-    show(ctx.dom.seriesPreview, false);
-  }
 }
 
 // --- Firmalogo -------------------------------------------------------------------
@@ -296,7 +181,12 @@ export function setLogoPreviewData(ctx: FakturaContext, dataUrl: string | null):
   const syncState = logoLayoutSyncState(ctx, dataUrl);
   ctx.widgets.logoLayoutPicker.sync(syncState);
   ctx.widgets.advancedLogoLayoutPicker.sync(syncState);
+  ctx.widgets.emailLogoLayoutPicker.sync({
+    ...syncState,
+    layout: ctx.state.company.email_logo_layout ?? ctx.state.company.logo_layout,
+  });
   updateAdvancedLogoBadge(ctx, dataUrl);
+  paintSettingsSummaryLogoAndStyle(ctx);
   if (dataUrl === null) {
     ctx.dom.logoPreviewBox.replaceChildren();
     ctx.dom.advancedLogoThumb.replaceChildren();
@@ -467,32 +357,70 @@ export function createSettingsWidgets(ctx: FakturaContext) {
     t(`Bruk «${pdfStyleLabel(chosen)}» på fakturaen`, `Use "${pdfStyleLabel(chosen)}" on invoice`),
 }));
   const settingsPdfStylePicker = mountCompanyPdfStylePicker(
-  el<HTMLElement>('#settings-style-picker'),
-  (nextStyle) => {
-    ctx.state.company.invoice_pdf_style = nextStyle;
-    if (ctx.state.editing === null) {
-      setFormPdfStyle(ctx, nextStyle);
-      ctx.actions.updateAdvancedSummary();
-    } else {
-      syncAdvancedDefaultStyleAction(ctx);
-    }
-    if (ctx.dom.advancedStyleStatus !== null) setStatus(ctx.dom.advancedStyleStatus, '');
-  },
-);
+    el<HTMLElement>('#settings-style-picker'),
+    (nextStyle) => {
+      ctx.state.company.invoice_pdf_style = nextStyle;
+      setActiveCompany(ctx.state.company);
+      if (ctx.state.company.invoice_email_style == null) {
+        ctx.widgets.settingsEmailStylePicker.sync({
+          companyId: ctx.state.company.id,
+          style: nextStyle,
+          logoLayout: ctx.state.company.email_logo_layout ?? ctx.state.company.logo_layout,
+          writable: ctx.state.mayWrite,
+        });
+      }
+      paintSettingsSummaryLogoAndStyle(ctx);
+      if (ctx.state.editing === null) {
+        setFormPdfStyle(ctx, nextStyle);
+        ctx.actions.updateAdvancedSummary();
+      } else {
+        syncAdvancedDefaultStyleAction(ctx);
+      }
+      if (ctx.dom.advancedStyleStatus !== null) setStatus(ctx.dom.advancedStyleStatus, '');
+    },
+  );
+  const settingsEmailStylePicker = mountCompanyEmailStylePicker(
+    el<HTMLElement>('#settings-email-style-picker'),
+    (nextStyle) => {
+      ctx.state.company.invoice_email_style = nextStyle;
+      setActiveCompany(ctx.state.company);
+      paintSettingsSummaryLogoAndStyle(ctx);
+    },
+  );
   const logoLayoutPicker = mountLogoLayoutPicker(
-  el<HTMLElement>('#faktura-logo-layout-picker'),
-  (nextLayout) => handleLogoLayoutSaved(ctx, nextLayout, 'settings'),
-  { getPreviewStyle: () => normalizePdfStyle(ctx.state.company.invoice_pdf_style) },
-);
+    el<HTMLElement>('#faktura-logo-layout-picker'),
+    (nextLayout) => handleLogoLayoutSaved(ctx, nextLayout, 'settings'),
+    { getPreviewStyle: () => normalizePdfStyle(ctx.state.company.invoice_pdf_style) },
+  );
+  const emailLogoLayoutPicker = mountCompanyEmailLogoPicker(
+    el<HTMLElement>('#faktura-email-logo-layout-picker'),
+    (nextLayout) => {
+      ctx.state.company.email_logo_layout = nextLayout;
+      setActiveCompany(ctx.state.company);
+      ctx.widgets.settingsEmailStylePicker.sync({
+        companyId: ctx.state.company.id,
+        style: ctx.state.company.invoice_email_style ?? ctx.state.company.invoice_pdf_style,
+        logoLayout: nextLayout,
+        writable: ctx.state.mayWrite,
+      });
+      paintSettingsSummaryLogoAndStyle(ctx);
+    },
+    {
+      getPreviewStyle: () =>
+        normalizePdfStyle(ctx.state.company.invoice_email_style ?? ctx.state.company.invoice_pdf_style),
+    },
+  );
   const advancedLogoLayoutPicker = mountLogoLayoutPicker(
-  el<HTMLElement>('#advanced-logo-layout-picker'),
-  (nextLayout) => handleLogoLayoutSaved(ctx, nextLayout, 'advanced'),
-  { getPreviewStyle: () => selectedFormPdfStyle(ctx) },
-);
+    el<HTMLElement>('#advanced-logo-layout-picker'),
+    (nextLayout) => handleLogoLayoutSaved(ctx, nextLayout, 'advanced'),
+    { getPreviewStyle: () => selectedFormPdfStyle(ctx) },
+  );
   return {
     advancedStylePreview,
     settingsPdfStylePicker,
+    settingsEmailStylePicker,
     logoLayoutPicker,
+    emailLogoLayoutPicker,
     advancedLogoLayoutPicker,
   };
 }
@@ -506,6 +434,8 @@ export function bindSettingsLogoEvents(ctx: FakturaContext): void {
     void updateFakturaPdfStyle(ctx.state.company.id, nextStyle)
       .then((res) => {
         ctx.state.company.invoice_pdf_style = normalizePdfStyle(res.invoice_pdf_style ?? nextStyle);
+        setActiveCompany(ctx.state.company);
+        paintSettingsSummaryLogoAndStyle(ctx);
         ctx.widgets.settingsPdfStylePicker.sync({
           companyId: ctx.state.company.id,
           style: ctx.state.company.invoice_pdf_style,
@@ -568,99 +498,7 @@ export function bindSettingsLogoEvents(ctx: FakturaContext): void {
     }
   });
 
-  ctx.dom.seriesFmtYear.addEventListener('change', () => {
-    setStatus(ctx.dom.seriesStatus, '');
-    renderSeriesPreviewAndBounds(ctx, true);
-  });
-
-  ctx.dom.seriesFmtSeq.addEventListener('change', () => {
-    setStatus(ctx.dom.seriesStatus, '');
-    renderSeriesPreviewAndBounds(ctx, true);
-  });
-
-  ctx.dom.seriesDigitsSelect.addEventListener('change', () => {
-    setStatus(ctx.dom.seriesStatus, '');
-    renderSeriesPreviewAndBounds(ctx, false);
-  });
-
-  ctx.dom.seriesSeparatorSelect.addEventListener('change', () => {
-    setStatus(ctx.dom.seriesStatus, '');
-    renderSeriesPreviewAndBounds(ctx, false);
-  });
-
-  ctx.dom.seriesNextInput.addEventListener('input', () => {
-    renderSeriesPreviewAndBounds(ctx, false);
-  });
-
-  ctx.dom.seriesForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (!ctx.state.mayWrite || ctx.state.currentSeries === null) return;
-    setStatus(ctx.dom.seriesStatus, '');
-    const fmt = selectedSeriesFormat(ctx);
-    const bounds = modeBounds(ctx.state.currentSeries, fmt);
-    const activeDigits = Number(ctx.dom.seriesDigitsSelect.value) || bounds.digits;
-    const activeSep = selectedSeriesSeparator(ctx);
-    const checked = validateSeriesInput(
-      ctx.dom.seriesNextInput.value,
-      bounds.minimumNextNumber,
-      fmt,
-      ctx.state.currentSeries.current_year,
-      { digits: activeDigits, separator: activeSep },
-    );
-    if (!checked.ok) {
-      setStatus(ctx.dom.seriesStatus, checked.message);
-      ctx.dom.seriesNextInput.focus();
-      return;
-    }
-    const defaultLabel =
-      ctx.dom.seriesSubmit.textContent ?? t('Lagre fakturanummerering', 'Save invoice numbering');
-    ctx.dom.seriesSubmit.disabled = true;
-    ctx.dom.seriesSubmit.textContent = t('Lagrer …', 'Saving …');
-    const payload =
-      fmt === 'year_sequence'
-        ? {
-            number_format: fmt,
-            next_number: checked.value,
-            sequence_digits: activeDigits,
-            year_separator: activeSep,
-          }
-        : {
-            number_format: fmt,
-            next_number: checked.value,
-            sequence_digits: activeDigits,
-          };
-    void updateInvoiceNumberSeries(ctx.state.company.id, payload)
-      .then(async (updated) => {
-        ctx.state.currentSeries = updated;
-        ctx.dom.seriesFmtYear.checked = updated.number_format === 'year_sequence';
-        ctx.dom.seriesFmtSeq.checked = updated.number_format === 'sequential';
-        renderSeriesPreviewAndBounds(ctx, true);
-        await ctx.actions.refreshKidPreview();
-        setStatus(
-          ctx.dom.seriesStatus,
-          t(
-            `Fakturanummereringen er oppdatert. Neste dokument får nummer ${updated.next_document_number}.`,
-            `Invoice numbering updated. The next document will be numbered ${updated.next_document_number}.`,
-          ),
-          'ok',
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          ctx.dom.seriesStatus,
-          error instanceof ApiError
-            ? error.message
-            : t(
-                'Kunne ikke oppdatere fakturanummereringen.',
-                'Could not update invoice numbering.',
-              ),
-        );
-      })
-      .finally(() => {
-        ctx.dom.seriesSubmit.textContent = defaultLabel;
-        ctx.dom.seriesSubmit.disabled = false;
-      });
-  });
+  bindSeriesEvents(ctx);
 
   ctx.dom.logoUploadBtn.addEventListener('click', () => openFakturaLogoPicker(ctx));
 
@@ -684,4 +522,14 @@ export function bindSettingsLogoEvents(ctx: FakturaContext): void {
   ctx.dom.logoDeleteBtn.addEventListener('click', () => deleteCurrentFakturaLogo(ctx));
 
   ctx.dom.advancedLogoDeleteBtn.addEventListener('click', () => deleteCurrentFakturaLogo(ctx));
+
+  // «Endre logo» inne i Utseende på faktura-PDF åpner Firmalogo-raden selv om ankeret allerede står i URL-en.
+  for (const jump of el('#logo-section').querySelectorAll<HTMLAnchorElement>('a[data-org-jump]')) {
+    jump.addEventListener('click', (event) => {
+      const targetHash = jump.dataset.orgJump;
+      if (!targetHash || !targetHash.startsWith('#')) return;
+      event.preventDefault();
+      openSettingsAccordion(targetHash.slice(1), 'smooth');
+    });
+  }
 }

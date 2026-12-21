@@ -14,13 +14,17 @@ from collections import OrderedDict, deque
 
 from fastapi import Request
 
+from myntos.auth.tokens import hash_token
 from myntos.core.config import get_settings
 from myntos.domain.altinn.errors import SystemUserRateLimitedError
 from myntos.domain.identity.errors import (
     AuthRateLimitedError,
     InvitationRateLimitedError,
 )
+from myntos.domain.mottak.errors import InboundEmailRateLimitedError
+from myntos.domain.notifications.errors import PushDeviceRateLimitedError
 
+_MINUTE_SECONDS = 60.0
 _HOUR_SECONDS = 3600.0
 _MAX_KEYS = 4096
 
@@ -69,21 +73,34 @@ class SlidingWindowLimiter:
 _REGISTER_IP_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 _PASSWORD_RESET_IP_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 _OAUTH_DCR_IP_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
+_TOKEN_ENDPOINT_IP_LIMITER = SlidingWindowLimiter(window_seconds=_MINUTE_SECONDS)
 _INVITATION_USER_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 _INVITATION_COMPANY_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 _SYSTEM_USER_USER_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 _SYSTEM_USER_COMPANY_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
+_PUSH_DEVICE_CRED_LIMITER = SlidingWindowLimiter(window_seconds=_MINUTE_SECONDS)
+_PUSH_DEVICE_IP_LIMITER = SlidingWindowLimiter(window_seconds=_MINUTE_SECONDS)
+_INBOUND_EMAIL_WEBHOOK_IP_LIMITER = SlidingWindowLimiter(window_seconds=_MINUTE_SECONDS)
+_PUBLIC_TOKEN_IP_LIMITER = SlidingWindowLimiter(window_seconds=_MINUTE_SECONDS)
+
+_INBOUND_EMAIL_WEBHOOK_MAX_PER_IP_PER_MINUTE = 120
+_PUBLIC_TOKEN_MAX_PER_IP_PER_MINUTE = 120
 
 
 def reset_auth_rate_limits() -> None:
-    """Clear all auth, invitation, and systembruker sliding-window counters (for tests)."""
+    """Clear all auth, invitation, systembruker, webhook, and token rate-limit counters."""
     _REGISTER_IP_LIMITER.reset()
     _PASSWORD_RESET_IP_LIMITER.reset()
     _OAUTH_DCR_IP_LIMITER.reset()
+    _TOKEN_ENDPOINT_IP_LIMITER.reset()
     _INVITATION_USER_LIMITER.reset()
     _INVITATION_COMPANY_LIMITER.reset()
     _SYSTEM_USER_USER_LIMITER.reset()
     _SYSTEM_USER_COMPANY_LIMITER.reset()
+    _PUSH_DEVICE_CRED_LIMITER.reset()
+    _PUSH_DEVICE_IP_LIMITER.reset()
+    _INBOUND_EMAIL_WEBHOOK_IP_LIMITER.reset()
+    _PUBLIC_TOKEN_IP_LIMITER.reset()
 
 
 def client_ip(request: Request) -> str:
@@ -118,6 +135,21 @@ def check_oauth_dcr_rate_limit(request: Request) -> None:
     if not allowed:
         raise AuthRateLimitedError(
             "for mange OAuth-klientregistreringer fra denne tilkoblingen. Vent litt og prøv igjen."
+        )
+
+
+def check_token_endpoint_rate_limit(request: Request) -> None:
+    """Enforce a pre-DB per-IP rolling-minute cap on public token/revoke routes.
+
+    Runs ahead of ``DbSession`` on ``/oauth/token``, ``/agent/token``, and
+    ``/agent/revoke`` so unauthenticated floods shed load in memory rather than
+    acquiring PostgreSQL connections.
+    """
+    limit = get_settings().token_endpoint_max_per_ip_per_minute
+    allowed, _retry = _TOKEN_ENDPOINT_IP_LIMITER.allow(client_ip(request), limit=limit)
+    if not allowed:
+        raise AuthRateLimitedError(
+            "for mange token-forespørsler fra denne tilkoblingen. Vent litt og prøv igjen."
         )
 
 
@@ -181,4 +213,83 @@ def check_system_user_rate_limit(*, user_id: int, company_id: int) -> None:
         raise SystemUserRateLimitedError(
             "selskapet har opprettet for mange forespørsler om Altinn-systembruker den siste "
             "timen. Vent litt og prøv igjen."
+        )
+
+
+def _push_device_credential_key(request: Request) -> str | None:
+    """Derive a zero-PII digest key from the caller's session bearer or cookie token."""
+    auth_header = request.headers.get("authorization")
+    if auth_header:
+        scheme, _, value = auth_header.partition(" ")
+        token = value.strip()
+        if scheme.lower() == "bearer" and token:
+            return f"cred:{hash_token(token)[:32]}"
+    cookie_token = request.cookies.get(get_settings().session_cookie_name)
+    if cookie_token:
+        return f"cred:{hash_token(cookie_token)[:32]}"
+    return None
+
+
+def check_push_device_register_rate_limit(request: Request) -> None:
+    """Enforce a pre-DB rolling-minute cap on ``PUT /api/v1/account/notifications/devices``.
+
+    Runs as a route dependency *before* ``CurrentUser`` / ``DbSession`` queries
+    Neon so a buggy mobile client stuck in a push-token listener loop (for
+    example an un-updated iOS binary re-triggering ``addPushTokenListener`` on
+    every ``getExpoPushTokenAsync`` call) sheds load in memory with HTTP 429
+    rather than saturating the SQLAlchemy connection pool for all users.
+    """
+    limit = get_settings().push_device_register_max_per_minute
+    if limit <= 0:
+        return
+
+    ip_key = f"ip:{client_ip(request)}"
+    cred_key = _push_device_credential_key(request)
+    if cred_key is not None:
+        allowed_cred, retry_cred = _PUSH_DEVICE_CRED_LIMITER.allow(cred_key, limit=limit)
+        if not allowed_cred:
+            raise PushDeviceRateLimitedError(
+                "For mange enhetsregistreringer for push-varsler. Vent litt og prøv igjen.",
+                retry_after=retry_cred,
+            )
+        ip_limit = max(limit * 4, 60)
+    else:
+        ip_limit = limit
+
+    allowed_ip, retry_ip = _PUSH_DEVICE_IP_LIMITER.allow(ip_key, limit=ip_limit)
+    if not allowed_ip:
+        raise PushDeviceRateLimitedError(
+            "For mange enhetsregistreringer for push-varsler. Vent litt og prøv igjen.",
+            retry_after=retry_ip,
+        )
+
+
+def check_inbound_email_webhook_rate_limit(request: Request) -> None:
+    """Enforce a pre-body per-IP rolling-minute cap on ``POST /api/v1/webhooks/inbound-email``.
+
+    Runs ahead of ``DbSession`` and ``read_bounded_body`` so unauthenticated
+    callers cannot allocate 26 MiB buffers in memory before HMAC checks run.
+    """
+    allowed, _retry = _INBOUND_EMAIL_WEBHOOK_IP_LIMITER.allow(
+        client_ip(request), limit=_INBOUND_EMAIL_WEBHOOK_MAX_PER_IP_PER_MINUTE
+    )
+    if not allowed:
+        raise InboundEmailRateLimitedError(
+            "for mange innkommende e-postforespørsler fra denne tilkoblingen"
+        )
+
+
+def check_public_token_rate_limit(request: Request) -> None:
+    """Enforce a pre-DB per-IP rolling-minute cap on public unauthenticated token routes.
+
+    Protects customer document portal links, iCal deadline feeds, and email/invitation
+    token endpoints from unauthenticated DB/CPU floods while staying generous for
+    legitimate browser sessions and calendar pollers.
+    """
+    allowed, _retry = _PUBLIC_TOKEN_IP_LIMITER.allow(
+        client_ip(request), limit=_PUBLIC_TOKEN_MAX_PER_IP_PER_MINUTE
+    )
+    if not allowed:
+        raise AuthRateLimitedError(
+            "for mange forespørsler fra denne tilkoblingen. Vent litt og prøv igjen."
         )

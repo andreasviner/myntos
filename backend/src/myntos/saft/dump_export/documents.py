@@ -25,7 +25,7 @@ from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
 from myntos.domain.ledger.models import Company
 from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.lonn.models import Employee, PayrollRun, PayrollRunStatus
-from myntos.domain.mottak.models import IncomingMailDocument
+from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
 from myntos.domain.peppol.models import PeppolIncomingDocument
 from myntos.saft.dump_export.common import (
     ZERO,
@@ -479,7 +479,10 @@ async def _export_incoming(
     incoming_mail = list(
         await db.scalars(
             select(IncomingMailDocument)
-            .where(IncomingMailDocument.company_id == company.id)
+            .where(
+                IncomingMailDocument.company_id == company.id,
+                IncomingMailDocument.status != MailDocumentStatus.SPAM,
+            )
             .order_by(IncomingMailDocument.id)
         )
     )

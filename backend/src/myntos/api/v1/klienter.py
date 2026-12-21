@@ -36,6 +36,7 @@ class ClientOverviewRowResponse(BaseModel):
     role: str
     verified: bool
     system_user_approved: bool
+    is_test: bool = False
     next_deadline: ClientDeadlineResponse | None
     overdue_deadlines_count: int
     unbooked_incoming_count: int
@@ -122,6 +123,7 @@ async def list_clients(
                 role=row.role.value,
                 verified=row.verified,
                 system_user_approved=row.system_user_approved,
+                is_test=row.is_test,
                 next_deadline=(
                     ClientDeadlineResponse(
                         title=row.next_deadline.title,

@@ -1,0 +1,28 @@
+/* Chromeless legal reading view (`?app=1`) when opened from native mobile apps.
+ * Hides site navigation, footer, pricing/signup CTAs, and promotional banners
+ * so legal documents render cleanly inside in-app browsers.
+ */
+html[data-app-view='1'] .skip-link,
+html[data-app-view='1'] .site-header,
+html[data-app-view='1'] .site-footer,
+html[data-app-view='1'] .kronel-banner,
+html[data-app-view='1'] .feedback-fab,
+html[data-app-view='1'] #feedback-dialog,
+html[data-app-view='1'] .hjelp-skuff,
+html[data-app-view='1'] .tilkobling-feil {
+  display: none !important;
+}
+
+html[data-app-view='1'] main.page {
+  padding-top: 1rem;
+  padding-bottom: 2.5rem;
+}
+
+html[data-app-view='1'] .legal-toc-col {
+  top: 1rem;
+}
+
+html[data-app-view='1'] .app-view-delink {
+  color: inherit;
+  text-decoration: none;
+}

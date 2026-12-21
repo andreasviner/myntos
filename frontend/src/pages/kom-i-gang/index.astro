@@ -11,11 +11,6 @@ import { guider, sjekkliste, startISteg, importStatus, SJEKKET } from '../../dat
  * Selve guidene rendres av [guide].astro fra samme datafil, slik at menyen i
  * BaseLayout, kortene her og sidene aldri kan komme i utakt.
  */
-const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
-  day: 'numeric',
-  month: 'long',
-  year: 'numeric',
-});
 const schema = [
   {
     '@type': 'BreadcrumbList',
@@ -87,7 +82,8 @@ const schema = [
     <a class="card guide-card" href="/sammenlign/">
       <h3 class="card-title">Sammenlign programmene</h3>
       <p class="card-hint">
-        Fiken og Tripletex side ved side med Myntos: pris, funksjoner og hva Myntos ikke gjør ennå.
+        Fiken, Tripletex, Conta, PowerOffice Go m.fl. side ved side med Myntos: priser, funksjoner
+        og forskjeller.
       </p>
       <span class="guide-go" aria-hidden="true">
         Se sammenligningen
@@ -144,11 +140,6 @@ const schema = [
       ))
     }
   </ol>
-
-  <div class="note">
-    Menyveiene i guidene er kontrollert mot leverandørenes egne hjelpesider {sjekketNorsk}. Menyer
-    flyttes uten forvarsel, så hver guide har kildene sine nederst. De er alltid ferskere enn oss.
-  </div>
 
   {/* Den innloggede har allerede konto: kortet viser dem dit filene lastes opp. */}
   <div class="cta cta-banner card" data-auth-only="ut">

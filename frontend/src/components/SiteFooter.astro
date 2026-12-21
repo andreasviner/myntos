@@ -1,0 +1,139 @@
+---
+import Logo from './Logo.astro';
+
+/**
+ * Delt bunntekst for offentlige og innloggede sider, skilt ut fra
+ * `BaseLayout.astro` så layouten holdes ryddig. Stilene ligger i det globale
+ * stilarket til `BaseLayout.astro`.
+ */
+interface Props {
+  minimalChrome: boolean;
+  chromeLang?: 'nb';
+  trustpilotUrl: string | null;
+}
+
+const { minimalChrome, chromeLang, trustpilotUrl } = Astro.props;
+---
+
+<footer class:list={['site-footer', minimalChrome && 'site-footer-minimal']} lang={chromeLang}>
+  <div class="site-footer-inner">
+    {!minimalChrome && (
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <Logo class="footer-logo" />
+          <p class="footer-tagline">
+            Regnskap for norske regler, med kildekoden i åpent lende.
+          </p>
+        </div>
+        <nav class="footer-col" aria-label="Produkt">
+          <h2>Produkt</h2>
+          <a href="/funksjoner/">Funksjoner</a>
+          <a href="/priser/">Priser</a>
+          <a href="/regnskapsprogram/">For AS, ENK og holding</a>
+          <a href="/planer/">KI-planer</a>
+          <a href="/ki/about/">Om KI i Myntos</a>
+          <a href="/api/">API og utviklere</a>
+          <a
+            href="https://kronel.no"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="footer-kronel-link"
+          >
+            Kronel.no (uten KI) ↗
+          </a>
+        </nav>
+        <nav class="footer-col" aria-label="Kom i gang">
+          <h2>Kom i gang</h2>
+          <a href="/gratis-regnskapsprogram/">Beste gratis regnskapsprogram</a>
+          <a href="/kom-i-gang/">Flytt regnskapet hit</a>
+          <a href="/kom-i-gang/kronel/">Flytte fra Kronel</a>
+          <a href="/kom-i-gang/fiken/">Flytte fra Fiken</a>
+          <a href="/kom-i-gang/tripletex/">Flytte fra Tripletex</a>
+          <a href="/sammenlign/">Sammenlign programmene</a>
+          <a href="/kontohjelp/">Kontohjelp og ordbok</a>
+          <a href="/ordbok/">Regnskapsordbok</a>
+          <a href="/kalkulator/">Regnskapskalkulatorer</a>
+        </nav>
+        <nav class="footer-col" aria-label="Ressurser">
+          <h2>Ressurser</h2>
+          <a href="/status/">Driftsstatus</a>
+          <a href="/sikkerhet/">Sikkerhet og kryptering</a>
+          <a href="/kvantesikkerhet/">Kvantesikkerhet</a>
+          <a href="/bankpriser/">Bankpriser for bedrift</a>
+          <a href="/kid-og-ocr/">OCR-avtale og KID i banken</a>
+          <a href="/selvhosting/">Selvhosting av Myntos</a>
+          <a href="/llms/">LLM-dokumentasjon</a>
+          <a href="/funksjoner/#apen-kildekode">Offentlig kildekode</a>
+          <a href="/tilbakemelding/">Meld feil eller ønsker</a>
+          <a href="/registrer/" data-auth-only="ut">Opprett konto</a>
+        </nav>
+        <nav class="footer-col" aria-label="Juridisk">
+          <h2>Juridisk</h2>
+          <a href="/vilkar/">Bruksvilkår</a>
+          <a href="/personvern/">Personvern</a>
+          <a href="/databehandleravtale/">Databehandleravtale</a>
+          <a href="/datadeling/">Datadeling</a>
+          <a href="/ansvar/">Ansvarsfraskrivelse</a>
+        </nav>
+      </div>
+    )}
+    <div class="footer-base">
+      {/*
+        Names the product and the company in one sentence, and says how they
+        relate. Google's brand review reads a bare "© Lindeman Technologies"
+        as the site's name, which is not what the service is called.
+      */}
+      <p class="meta">
+        Myntos er en tjeneste fra Lindeman Technologies. © 2026.
+        <a href="https://github.com/andreasviner/myntos" rel="noopener">Kildekoden er offentlig</a>.
+        Søsterprogram uten KI:
+        <a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel.no ↗</a>.
+      </p>
+      {/* Her sto «Myntos er i beta og leveres uten garanti» på hver side til
+          2026-10-22. Ansvarsfraskrivelsen står under Juridisk over, og der
+          er den lest av dem som leter etter den. */}
+      {/*
+        The site is Norwegian; this is the one English page, for readers who
+        need to assess what the application does without reading Norwegian.
+        Linked from every page because that is where a reviewer looks.
+      */}
+      <p class="meta footer-base-links">
+        {
+          minimalChrome ? (
+            <>
+              <a href="/vilkar/">Bruksvilkår</a>
+              <span class="footer-sep" aria-hidden="true">·</span>
+              <a href="/personvern/">Personvern</a>
+              <span class="footer-sep" aria-hidden="true">·</span>
+              <a href="/databehandleravtale/">Databehandleravtale</a>
+            </>
+          ) : (
+            <>
+              <span class="footer-auth-link" data-auth-only="inn">
+                <span class="footer-slim-only">
+                  <a href="/?forside=1">Offentlig forside</a>
+                  <span class="footer-sep" aria-hidden="true">·</span>
+                  <a href="/funksjoner/">Funksjoner</a>
+                  <span class="footer-sep" aria-hidden="true">·</span>
+                  <a href="/priser/">Priser</a>
+                  <span class="footer-sep" aria-hidden="true">·</span>
+                  <a href="/personvern/">Personvern</a>
+                  <span class="footer-sep" aria-hidden="true">·</span>
+                </span>
+                <a href="/tilbakemelding/">Meld feil eller ønsker</a>
+                {trustpilotUrl && (
+                  <span class="footer-slim-only">
+                    <span class="footer-sep" aria-hidden="true">·</span>
+                    <a href={trustpilotUrl} target="_blank" rel="noopener noreferrer">Vurder Myntos på Trustpilot ↗</a>
+                  </span>
+                )}
+                <span class="footer-sep" aria-hidden="true">·</span>
+              </span>
+              <a href="/about/" lang="en">About Myntos (in English)</a>
+            </>
+          )
+        }
+      </p>
+    </div>
+  </div>
+</footer>

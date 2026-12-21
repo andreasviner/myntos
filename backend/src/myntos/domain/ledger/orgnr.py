@@ -7,6 +7,7 @@ import the other's service to get at it.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from myntos.domain.ledger.errors import CompanyOrgnrRequiredError, InvalidOrgnrError
@@ -16,6 +17,11 @@ if TYPE_CHECKING:
 
 # Mod-11 weights applied to the first eight digits (Brønnøysundregistrene).
 _WEIGHTS = (3, 2, 7, 6, 5, 4, 3, 2)
+# Accepts bare 9 ASCII digits as well as Norwegian VAT-number spellings copied
+# off invoices (e.g. "NO 999 888 777 MVA", "NO999888777", "999 888 777 MVA").
+# ASCII-only so non-ASCII digits like Arabic-Indic "٩" or superscripts "³"
+# cannot pass as an alternate spelling of an existing orgnr.
+_ORGNR_PATTERN = re.compile(r"^(?:NO)?([0-9]{9})(?:MVA)?$", re.IGNORECASE | re.ASCII)
 
 
 def require_company_orgnr(company: Company, *, feature: str) -> str:
@@ -47,12 +53,11 @@ def validate_orgnr(orgnr: str) -> str:
     as one digit; Brønnøysundregistrene simply never issues those numbers, so
     such an input is invalid rather than a special case.
     """
-    digits = orgnr.replace(" ", "")
-    # ASCII as well as digits: isdigit() also takes "٩" and "³", and the first
-    # passed the check as a different string from the same number, so a second
-    # company could be made on an orgnr that already had one.
-    if len(digits) != 9 or not digits.isascii() or not digits.isdigit():
+    compact = "".join(orgnr.split())
+    match = _ORGNR_PATTERN.match(compact)
+    if match is None:
         raise InvalidOrgnrError("organisasjonsnummer må være ni siffer")
+    digits = match.group(1)
     total = sum(int(digit) * weight for digit, weight in zip(digits[:8], _WEIGHTS, strict=True))
     remainder = total % 11
     check_digit = 0 if remainder == 0 else 11 - remainder

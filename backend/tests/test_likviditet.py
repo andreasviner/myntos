@@ -40,11 +40,14 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from myntos.core.config import get_settings
+from myntos.core.i18n import _current_lang
+from myntos.core.i18n_audit import looks_like_untranslated_norwegian
 from myntos.db.session import get_session
 from myntos.domain.ledger.models import Company
 from myntos.domain.likviditet import service as likviditet_service
 from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.periods import PeriodType, Termin
+from myntos.domain.server_errors import recorder
 from myntos.integrations import norgesbank
 from tests.conftest import PASSWORD, agent_header, join_company, register, write
 from tests.test_cashflow_api import record
@@ -601,6 +604,15 @@ def test_recurring_invoice_templates_projected_and_toggleable(
     monkeypatch.setattr(likviditet_service, "today_in_norway", lambda: as_of)
     company = signed_in_company(client, email="fast@example.no")
     cid = int(company["id"])
+    assert (
+        write(
+            client,
+            "PUT",
+            f"/api/v1/companies/{cid}/faste-fakturaer/oppsett",
+            json={"email": "faktura@fast.no", "recurring_default_channel": "auto"},
+        ).status_code
+        == 200
+    )
     customer = _create_party(client, cid, party_type="kunde", name="Abonnent AS", orgnr="915933149")
 
     # Monthly template: next_issue_date=2026-03-05, end_date=2026-04-30, 14 days terms.
@@ -1122,6 +1134,15 @@ def test_permissions_and_sibling_company_isolation(
     assert (
         write(
             client,
+            "PUT",
+            f"/api/v1/companies/{cid_b}/faste-fakturaer/oppsett",
+            json={"email": "faktura@b.no", "recurring_default_channel": "auto"},
+        ).status_code
+        == 200
+    )
+    assert (
+        write(
+            client,
             "POST",
             f"/api/v1/companies/{cid_b}/faste-fakturaer",
             json={
@@ -1196,3 +1217,201 @@ def test_permissions_and_sibling_company_isolation(
         join_company(client, cid_b, email=email, role=role)
         assert client.get(f"/api/v1/companies/{cid_b}/likviditet").status_code == 200
         assert client.get(f"/api/v1/companies/{cid_b}/likviditet/csv").status_code == 200
+
+
+# --- 10. English i18n localization of forecast warnings (zero audit leaks) -----------
+
+
+def test_build_warnings_localizes_every_branch_in_english_and_norwegian() -> None:
+    """Every cash-forecast warning branch renders clean English without Norwegian leaks."""
+    cases = [
+        # Negative opening + overdue receivables/payables + GL diff + 1 pending (with total)
+        {
+            "opening_balance": Decimal("-2500.00"),
+            "gl_opening_balance": Decimal("50000.00"),
+            "lowest_balance": Decimal("-12500.50"),
+            "lowest_balance_date": date(2026, 4, 25),
+            "goes_negative": True,
+            "overdue_receivables_total": Decimal("15000.00"),
+            "overdue_payables_total": Decimal("3200.00"),
+            "live_booked_total": Decimal("35000.00"),
+            "gl_vs_live_bank_diff": Decimal("-15000.00"),
+            "pending_psd2_payments_count": 1,
+            "pending_psd2_payments_total": Decimal("4200.00"),
+            "missing_live_balance_warning": True,
+        },
+        # Positive opening dipping negative + multiple pending PSD2 payments without NOK total
+        {
+            "opening_balance": Decimal("10000.00"),
+            "gl_opening_balance": Decimal("10000.00"),
+            "lowest_balance": Decimal("-15000.00"),
+            "lowest_balance_date": date(2026, 5, 2),
+            "goes_negative": True,
+            "overdue_receivables_total": Decimal("0.00"),
+            "overdue_payables_total": Decimal("0.00"),
+            "pending_psd2_payments_count": 2,
+            "pending_psd2_payments_total": Decimal("0.00"),
+            "missing_live_balance_warning": False,
+        },
+    ]
+
+    nb_all: list[str] = []
+    for kwargs in cases:
+        nb_all.extend(likviditet_service._build_warnings(**kwargs))  # type: ignore[arg-type]
+    assert len(nb_all) == 8
+    assert any("1 ventende PSD2-betaling på til sammen 4 200,00 kr" in w for w in nb_all)
+    assert any("2 ventende PSD2-betalinger som venter" in w for w in nb_all)
+
+    token = _current_lang.set("en")
+    try:
+        en_all: list[str] = []
+        for kwargs in cases:
+            en_all.extend(likviditet_service._build_warnings(**kwargs))  # type: ignore[arg-type]
+    finally:
+        _current_lang.reset(token)
+
+    assert len(en_all) == 8
+    for warning in en_all:
+        assert not looks_like_untranslated_norwegian(warning), (
+            f"English liquidity warning still looks Norwegian: {warning!r}"
+        )
+    assert any(
+        "No real-time NOK balance from bank connection (PSD2) is available yet." in w
+        for w in en_all
+    )
+    assert any(
+        "Current bank balance is already negative (-NOK 2,500.00)" in w
+        and "-NOK 12,500.50 (25 Apr 2026)" in w
+        for w in en_all
+    )
+    assert any(
+        "Projected bank balance drops below NOK 0, reaching -NOK 15,000.00 on 2 May 2026." in w
+        for w in en_all
+    )
+    assert any("NOK 15,000.00 in overdue customer receivables" in w for w in en_all)
+    assert any("NOK 3,200.00 in overdue outgoing payments" in w for w in en_all)
+    assert any(
+        "Booked bank balance (NOK 35,000.00) differs from general ledger bank balance "
+        "(NOK 50,000.00) by -NOK 15,000.00." in w
+        for w in en_all
+    )
+    assert any("1 pending PSD2 payment totalling NOK 4,200.00" in w for w in en_all)
+    assert any("2 pending PSD2 payments awaiting approval or processing" in w for w in en_all)
+
+
+def test_likviditet_english_request_emits_localized_warnings_and_zero_i18n_audit_errors(
+    client: TestClient,
+) -> None:
+    """GET /likviditet under English language returns English warnings with zero audit errors."""
+    today = likviditet_service.today_in_norway()
+    company = signed_in_company(client, email="en-likviditet@example.no")
+    cid = int(company["id"])
+
+    # Opening cash 10 000, upcoming bill 25 000 (dips to -15 000), overdue receivable & payable.
+    assert (
+        record(
+            client,
+            cid,
+            type_code="egenkapitalinnskudd",
+            gross_amount="10000.00",
+            description="Startkapital",
+            occurred_on=today.isoformat(),
+        ).status_code
+        == 201
+    )
+    supplier = _create_party(client, cid, party_type="leverandor", name="Nordic Supply AS")
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/leverandorfakturaer",
+            json={
+                "party_id": supplier["id"],
+                "invoice_number": "EN-SUP-1",
+                "invoice_date": today.isoformat(),
+                "due_date": (today + timedelta(days=10)).isoformat(),
+                "type_code": "kontorrekvisita",
+                "gross_amount": "25000.00",
+                "tax_code": "0",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/leverandorfakturaer",
+            json={
+                "party_id": supplier["id"],
+                "invoice_number": "EN-SUP-OLD",
+                "invoice_date": (today - timedelta(days=20)).isoformat(),
+                "due_date": (today - timedelta(days=5)).isoformat(),
+                "type_code": "kontorrekvisita",
+                "gross_amount": "4500.00",
+                "tax_code": "0",
+            },
+        ).status_code
+        == 201
+    )
+    d_ov = create_draft(
+        client,
+        cid,
+        buyer_name="Late Client AS",
+        delivery_date=(today - timedelta(days=20)).isoformat(),
+        due_date=(today - timedelta(days=4)).isoformat(),
+        lines=[
+            {
+                "description": "Consulting",
+                "quantity": "1",
+                "unit_price": "12000.00",
+                "tax_code": "5",
+            }
+        ],
+    )
+    assert issue(client, cid, d_ov["id"]).status_code == 201
+
+    recorder.RECORDER.take()
+
+    # 1. Explicit Accept-Language / X-Myntos-Language headers return English warnings & zero leaks.
+    for headers in ({"Accept-Language": "en"}, {"X-Myntos-Language": "en"}):
+        en_data = _get_forecast(
+            client,
+            cid,
+            params={"dager": 60, "inkluder_mva": False},
+            headers=headers,
+        )
+        assert len(en_data["warnings"]) == 3
+        for warning in en_data["warnings"]:
+            assert not looks_like_untranslated_norwegian(warning), warning
+        assert any("drops below NOK 0" in w for w in en_data["warnings"])
+        assert any("overdue customer receivables" in w for w in en_data["warnings"])
+        assert any("overdue outgoing payments" in w for w in en_data["warnings"])
+
+    # 2. Persistent user preferred_language="en" (without explicit header) also localizes warnings.
+    pref = write(
+        client,
+        "PATCH",
+        "/api/v1/account/preferences",
+        json={"preferred_language": "en"},
+    )
+    assert pref.status_code == 200, pref.text
+    pref_data = _get_forecast(client, cid, params={"dager": 60, "inkluder_mva": False})
+    assert len(pref_data["warnings"]) == 3
+    for warning in pref_data["warnings"]:
+        assert not looks_like_untranslated_norwegian(warning), warning
+
+    # 3. Explicit Norwegian header overrides preferred_language="en" and keeps Bokmål.
+    nb_data = _get_forecast(
+        client,
+        cid,
+        params={"dager": 60, "inkluder_mva": False},
+        headers={"X-Myntos-Language": "nb"},
+    )
+    assert any("går under 0 kr" in w for w in nb_data["warnings"])
+    assert any("forfalte kundefordringer" in w for w in nb_data["warnings"])
+    assert any("forfalte utbetalinger" in w for w in nb_data["warnings"])
+
+    # Zero i18n audit ERROR logs recorded across all English requests.
+    i18n_errors = [occ for occ in recorder.RECORDER.take() if occ.logger == "myntos.core.i18n"]
+    assert i18n_errors == []

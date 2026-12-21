@@ -13,10 +13,13 @@
  * is a credential that can withdraw the item (docs/frontend-conventions.md).
  */
 
-import { ApiError, sendFeedback } from './api';
+import { ApiError, attachFeedbackScreenshot, sendFeedback } from './api';
 import { closeMenus } from './chrome';
+import { reportUnexpectedError } from './clienterrors';
 import { setStatus, show } from './dom';
 import { currentFeedbackPage, type FeedbackKind } from './feedback';
+import { mountFeedbackScreenshot } from './feedback_screenshot';
+import { t } from './i18n';
 import { safePortalLinkUrl } from './links';
 
 const DIALOG_ID = 'tilbakemelding-dialog';
@@ -103,6 +106,11 @@ export function initFeedbackWidget(): void {
     return;
   }
 
+  const screenshot = mountFeedbackScreenshot({
+    container: form,
+    pasteTarget: dialog,
+  });
+
   function chosenKind(): FeedbackKind {
     const checked = form!.querySelector<HTMLInputElement>('input[name="kind"]:checked');
     return (checked?.value ?? 'improvement') as FeedbackKind;
@@ -110,6 +118,7 @@ export function initFeedbackWidget(): void {
 
   function resetToEmptyForm(): void {
     form!.reset();
+    screenshot?.reset();
     delete pageInput!.dataset.touched;
     pageInput!.value = currentFeedbackPage(window.location.pathname) ?? '';
     setStatus(statusEl!, '');
@@ -162,40 +171,68 @@ export function initFeedbackWidget(): void {
     }
     const contactEmail = emailInput.value.trim() || null;
     sendBtn.disabled = true;
-    sendBtn.textContent = 'Sender …';
+    sendBtn.textContent = t('Sender …', 'Sending …');
     setStatus(statusEl, '');
-    void sendFeedback({
-      kind: chosenKind(),
-      text: message,
-      page: pageInput.value.trim() || null,
-      contact_email: contactEmail,
-    })
-      .then((answer) => {
+    void (async () => {
+      try {
+        const imagePayload = screenshot ? await screenshot.exportFile() : null;
+        const answer = await sendFeedback({
+          kind: chosenKind(),
+          text: message,
+          page: pageInput.value.trim() || null,
+          contact_email: contactEmail,
+        });
+        let screenshotError: string | null = null;
+        if (imagePayload !== null) {
+          try {
+            await attachFeedbackScreenshot(answer.reference, imagePayload.blob, imagePayload.filename);
+          } catch (uploadError: unknown) {
+            if (!(uploadError instanceof ApiError)) {
+              reportUnexpectedError(uploadError);
+            }
+            screenshotError =
+              uploadError instanceof ApiError
+                ? uploadError.message
+                : t(
+                    'Tilbakemeldingen ble sendt, men skjermbildet kunne ikke lastes opp.',
+                    'The feedback was sent, but the screenshot could not be uploaded.',
+                  );
+          }
+        }
         const safeUrl = safePortalLinkUrl(answer.url) ?? '/tilbakemelding/';
         sentLink.href = safeUrl;
         sentLink.textContent = safeUrl;
         show(sentNoteEmail, contactEmail !== null);
         show(sentNoteAnon, contactEmail === null);
+        screenshot?.reset();
         show(form, false);
         show(sentBox, true);
+        if (screenshotError !== null) {
+          setStatus(statusEl, screenshotError);
+        }
         copyBtn.focus();
-      })
-      .catch((error: unknown) => {
+      } catch (error: unknown) {
+        if (!(error instanceof ApiError)) {
+          reportUnexpectedError(error);
+        }
         setStatus(
           statusEl,
           error instanceof ApiError
             ? error.message
-            : 'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.',
+            : t(
+                'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.',
+                'We could not send your feedback. Please try again.',
+              ),
         );
         if (error instanceof ApiError && /e-?post|email/i.test(error.message)) {
           emailInput.focus();
         }
         statusEl.scrollIntoView?.({ block: 'nearest' });
-      })
-      .finally(() => {
+      } finally {
         sendBtn.disabled = false;
-        sendBtn.textContent = 'Send tilbakemelding';
-      });
+        sendBtn.textContent = t('Send tilbakemelding', 'Send feedback');
+      }
+    })();
   });
 
   copyBtn.addEventListener('click', () => {

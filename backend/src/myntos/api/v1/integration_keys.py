@@ -215,11 +215,15 @@ async def create_integration_key(
             ),
         )
     issued.key.user = user
-    return IssuedIntegrationKeyResponse(
+    response = IssuedIntegrationKeyResponse(
         company_id=context.company.id,
         key=_key_response(issued.key),
         secret=issued.secret,
     )
+    # Commit before returning so an immediate call with the newly minted key
+    # never races with BackgroundTasks mail delivery (matching api/v1/agent.py).
+    await db.commit()
+    return response
 
 
 @router.delete(
@@ -255,3 +259,6 @@ async def stop_integration_key(
         company_name=context.company.name,
         reason=AgentKeyStop.PERSON,
     )
+    # Commit revocation before returning so BackgroundTasks mail delivery never
+    # leaves a stopped integration key active in PostgreSQL.
+    await db.commit()

@@ -1,0 +1,433 @@
+---
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/**
+ * Offentlig veiledning om VOEC-mva, innførselsmva (kode 81), omvendt
+ * avgiftsplikt og lovlige bilag ved kjøp fra utlandet (/voec-og-importmva/).
+ *
+ * Lenkes direkte fra KI-analysen i Mottatt og Kontantstrøm når et bilag
+ * inneholder VOEC-mva (25 % Sales tax) eller kjøp i utenlandsk valuta.
+ */
+
+const SJEKKET = '2026-12-17';
+const URL = 'https://myntos.no/voec-og-importmva/';
+
+interface Sporsmal {
+  q: string;
+  a: string;
+}
+
+const vanligeSporsmal: readonly Sporsmal[] = [
+  {
+    q: 'Hvorfor ble ordren på over 3 000 kr likevel belastet med VOEC-mva?',
+    a: '3 000-kronersgrensen i VOEC gjelder per enkeltvare (ekskl. frakt), ikke per samlet ordre. Kjøper du for eksempel 10 komponenter til 500 kr per stykk (totalt 5 000 kr), ligger hver enkeltvare under 3 000 kr, og nettbutikken krever inn 25 % VOEC-mva med mindre selskapets organisasjonsnummer er registrert på kontoen.',
+  },
+  {
+    q: 'Mister jeg skattefradraget når mva-koden settes til 0?',
+    a: 'Nei. Mva-kode 0 betyr bare at du ikke krever fradrag for 25 % merverdiavgift på mva-meldingen. Hele beløpet (inkludert VOEC-mvaen og eventuelle kortgebyrer som ble trukket fra konto) føres som en fradragsberettiget driftskostnad og reduserer selskapets skattepliktige resultat.',
+  },
+  {
+    q: 'Kan jeg få tilbake VOEC-mva som allerede er betalt?',
+    a: 'Skatteetaten tillater ikke fradrag for VOEC-mva på mva-meldingen. Den eneste muligheten for å få VOEC-mva refundert er å kontakte selgeren eller markedsplassen direkte, oppgi selskapets organisasjonsnummer og be om refusjon av forbrukermvaen. Dersom selgeren avslår, føres hele beløpet som kostnad med mva-kode 0.',
+  },
+  {
+    q: 'Hva skjer hvis speditøren (DHL, Posten, UPS) krever innførselsmva av meg privat?',
+    a: 'Mva-registrerte selskaper skal ikke betale innførselsmva til speditøren, men beregne og trekke den fra på mva-meldingen (kode 81) ut fra tolldeklarasjonen i Altinn. Oppgi alltid firmanavn og organisasjonsnummer som mottaker ved bestilling, og gi beskjed til speditøren før fortolling slik at deklarasjonen blir utstedt på selskapets org.nr.',
+  },
+  {
+    q: 'Hvorfor holder ikke alltid en videresendt e-post fra Alibaba eller nettbutikken som bilag?',
+    a: 'Bokføringsforskriften § 5-1-1 krever at bilaget viser selger, kjøper (ved kjøp over 1 000 kr), dato, totalbeløp og hva som faktisk ble kjøpt (ytelsens art og omfang). E-poster som bare bekrefter betaling (for eksempel med «Item subtotal USD 0.00» uten varelinjer) er ikke gyldige bilag alene. Last ned den faktiske handelsfakturaen (Commercial Invoice / Tax Invoice PDF) fra nettbutikken.',
+  },
+];
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Kontohjelp', item: 'https://myntos.no/kontohjelp/' },
+      { '@type': 'ListItem', position: 3, name: 'VOEC og import-mva', item: URL },
+    ],
+  },
+  {
+    '@type': 'FAQPage',
+    '@id': `${URL}#faq`,
+    inLanguage: 'nb-NO',
+    mainEntity: vanligeSporsmal.map((item) => ({
+      '@type': 'Question',
+      name: item.q,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: item.a,
+      },
+    })),
+  },
+];
+---
+
+<BaseLayout
+  title="VOEC og import-mva for bedrifter | Myntos"
+  description="Hva VOEC-mva (25 % Sales tax) er, hvorfor bedrifter ikke får mva-fradrag, hvordan du bruker org.nr. hos Alibaba og nettbutikker, og hvordan import-mva (kode 81) føres."
+  width="wide"
+  schema={schema}
+  dateModified={SJEKKET}
+>
+  <div class="voec-guide">
+    <nav class="crumbs" aria-label="Brødsmuler">
+      <a href="/kontohjelp/">Kontohjelp</a>
+      <span aria-hidden="true">/</span>
+      <span>VOEC og import-mva</span>
+    </nav>
+
+    <header class="page-banner voec-hero">
+      <div class="page-banner-copy">
+        <h1>VOEC og import-mva for norske bedrifter</h1>
+        <p class="lead">
+          Hvorfor du ikke får mva-fradrag for 25 % «Sales tax» (VOEC) fra Alibaba, AliExpress og
+          andre utenlandske nettbutikker, og hvordan du unngår å betale unødvendig mva neste gang.
+        </p>
+      </div>
+      <div class="page-banner-art">
+        <Mascot pose="mva" width={132} />
+      </div>
+    </header>
+
+    <section class="voec-callout voec-callout-warn" aria-labelledby="voec-kort-tittel">
+      <h2 id="voec-kort-tittel">Kort oppsummert: VOEC gjelder bare forbrukere</h2>
+      <p>
+        <strong>VOEC</strong> (VAT On E-Commerce) er Skatteetatens ordning der utenlandske
+        markedsplasser krever inn 25 % norsk mva i kassen på varer under <strong>3 000 kr per
+        vare</strong> solgt til privatpersoner. Næringsdrivende er unntatt fra ordningen og har
+        <strong>ikke lov til å kreve mva-fradrag</strong> for VOEC-mva på mva-meldingen.
+      </p>
+      <p>
+        Ble ordren likevel belastet med VOEC-mva, fører du hele beløpet med
+        <strong>mva-kode 0</strong> som vanlig driftskostnad (du beholder skattefradraget på hele
+        beløpet).
+      </p>
+    </section>
+
+    <div class="voec-grid">
+      <section class="card voec-section">
+        <h2>Slik unngår du VOEC ved fremtidige kjøp</h2>
+        <ol class="voec-steps">
+          <li>
+            <h3>1. Registrer selskapets org.nr. hos nettbutikken</h3>
+            <p>
+              Legg inn firmanavn og norsk organisasjonsnummer (med MVA) i skatte- eller
+              bedriftsprofilen hos markedsplassen (for eksempel under <em>Tax Information</em> eller
+              <em>VAT exemption</em> på Alibaba). Da faktureres du med <strong>0 % mva</strong> i
+              kassen.
+            </p>
+          </li>
+          <li>
+            <h3>2. Bruk firmanavn og org.nr. som mottaker på forsendelsen</h3>
+            <p>
+              Står pakken bare i ditt privatnavn, fortoller speditøren (DHL, Posten, UPS, FedEx)
+              varen som privatimport. Sørg for at selskapets navn og org.nr. står på ordren og
+              leveringsadressen før varen ankommer Norge.
+            </p>
+          </li>
+          <li>
+            <h3>3. Før innførselsmva fra tolldeklarasjonen (kode 81)</h3>
+            <p>
+              Er selskapet mva-registrert, betaler du ikke innførselsmva til speditøren. Du henter
+              deklarasjonsoversikten fra Altinn under{' '}
+              <a href="/toll-og-mva/" data-auth-only="inn">Toll og mva</a>
+              <strong data-auth-only="ut">Toll og mva</strong> og
+              fører <strong>mva-kode 81</strong>. 25 % innførselsmva beregnes og trekkes fra i
+              samme mva-melding, slik at netto mva-kostnad blir <strong>0 kr</strong>.
+            </p>
+          </li>
+        </ol>
+      </section>
+
+      <aside class="card voec-section voec-aside">
+        <h2>Sjekk også kravene til gyldig bilag</h2>
+        <p>
+          En e-post som bare sier at betalingen er mottatt (for eksempel uten varelinjer eller med
+          <em>Item subtotal USD 0.00</em>) oppfyller ikke bokføringsforskriften § 5-1-1 nr. 3 om å
+          vise hva som faktisk ble kjøpt.
+        </p>
+        <ul class="voec-checklist">
+          <li>Last ned <strong>Commercial Invoice</strong> eller <strong>Tax Invoice (PDF)</strong> fra leverandørens ordreside.</li>
+          <li>Sjekk at firmanavn står som kjøper på kjøp over <strong>1 000 kr</strong>.</li>
+          <li>Ta vare på <strong>tolldeklarasjonen</strong> fra Altinn eller speditør ved vareimport uten VOEC (§ 5-5-2).</li>
+          <li>Bokfør det faktiske NOK-beløpet som ble trukket fra konto (inkl. kortgebyr og vekslingspåslag). Har du PSD2-bankkobling i Myntos, henter KI beløpet automatisk fra banken.</li>
+        </ul>
+      </aside>
+    </div>
+
+    <section class="card voec-section">
+      <h2>Hvilken mva-kode gjelder ved kjøp fra utlandet?</h2>
+      <div class="table-wrap">
+        <table class="voec-table">
+          <thead>
+            <tr>
+              <th scope="col">Situasjon</th>
+              <th scope="col">Mva-kode i Myntos</th>
+              <th scope="col">Hva skjer med mvaen?</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Varekjøp belastet med VOEC-mva</strong><br /><span class="muted">25 % «Sales tax» / «VOEC ID» på varer under 3 000 kr/stk</span></td>
+              <td><span class="mono-pill">0</span></td>
+              <td>Ingen mva-fradrag. Hele beløpet (inkl. VOEC-mva) føres som kostnad.</td>
+            </tr>
+            <tr>
+              <td><strong>Vareimport uten VOEC (mva-registrert)</strong><br /><span class="muted">Fortollet på selskapets org.nr.</span></td>
+              <td><span class="mono-pill">0</span> på faktura + <span class="mono-pill">81</span> på tolldeklarasjon</td>
+              <td>Selve leverandørfakturaen føres med kode 0. Innførselsmva føres fra Altinn under <a href="/toll-og-mva/" data-auth-only="inn">Toll og mva</a><strong data-auth-only="ut">Toll og mva</strong> (netto 0 kr).</td>
+            </tr>
+            <tr>
+              <td><strong>Vareimport uten VOEC (ikke mva-registrert)</strong><br /><span class="muted">Speditør eller Tolletaten fakturerer mva</span></td>
+              <td><span class="mono-pill">0</span></td>
+              <td>Både varefaktura og tollregning føres som kostnad med kode 0. Ta vare på tolldeklarasjonen for senere tilbakegående oppgjør (§ 8-6).</td>
+            </tr>
+            <tr>
+              <td><strong>Utenlandske tjenester og programvare (SaaS)</strong><br /><span class="muted">Fjernleverbare tjenester, mva-registrert</span></td>
+              <td><span class="mono-pill">86</span></td>
+              <td>Omvendt avgiftsplikt (25 % beregnet og trukket fra samtidig på mva-meldingen = netto 0 kr).</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card voec-section">
+      <h2>Vanlige spørsmål</h2>
+      <div class="voec-faq">
+        {vanligeSporsmal.map((item) => (
+          <details class="voec-faq-item">
+            <summary>{item.q}</summary>
+            <p>{item.a}</p>
+          </details>
+        ))}
+      </div>
+    </section>
+
+    <div class="voec-actions card">
+      <div class="voec-actions-copy">
+        <h2>Klar til å føre bilaget?</h2>
+        <p class="muted">
+          Hent tolldeklarasjoner fra Altinn under Toll og mva, eller gå tilbake til innboksen for å
+          fullføre bokføringen.
+        </p>
+      </div>
+      <div class="voec-actions-btns">
+        <a class="btn btn-primary" href="/toll-og-mva/" data-auth-only="inn">Åpne Toll og mva</a>
+        <a class="btn btn-soft" href="/innkommende/" data-auth-only="inn">Tilbake til Innboks</a>
+        <a class="btn btn-primary" href="/registrer/" data-auth-only="ut">Opprett gratis konto</a>
+        <a class="btn btn-ghost" href="/kontohjelp/">Søk i Kontohjelp</a>
+      </div>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .voec-guide {
+    display: flex;
+    flex-direction: column;
+    gap: 1.35rem;
+  }
+  .voec-guide p,
+  .voec-guide li {
+    text-wrap: pretty;
+  }
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.86rem;
+    color: var(--faint);
+    padding-top: 0.35rem;
+  }
+  .crumbs a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .crumbs a:hover {
+    color: var(--fg-strong);
+  }
+  .voec-hero h1 {
+    margin: 0 0 0.55rem;
+  }
+  .voec-callout {
+    padding: 1.1rem 1.35rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .voec-callout-warn {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+  }
+  .voec-callout h2 {
+    margin: 0 0 0.45rem;
+    font-size: 1.08rem;
+  }
+  .voec-callout p {
+    margin: 0 0 0.55rem;
+    max-width: 60ch;
+    line-height: 1.6;
+  }
+  .voec-callout p:last-child {
+    margin-bottom: 0;
+  }
+  .voec-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
+    gap: 1.2rem;
+    align-items: start;
+  }
+  .voec-section {
+    padding: 1.25rem 1.4rem;
+  }
+  .voec-section h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.12rem;
+  }
+  .voec-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.95rem;
+  }
+  .voec-steps h3 {
+    margin: 0 0 0.25rem;
+    font-size: 0.98rem;
+  }
+  .voec-steps p {
+    margin: 0;
+    color: var(--fg);
+    line-height: 1.58;
+    max-width: 68ch;
+  }
+  .voec-aside p {
+    margin: 0 0 0.75rem;
+    line-height: 1.58;
+  }
+  .voec-checklist {
+    margin: 0;
+    padding-left: 1.15rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    line-height: 1.55;
+  }
+  .table-wrap {
+    overflow-x: auto;
+  }
+  .voec-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+  }
+  .voec-table th,
+  .voec-table td {
+    text-align: left;
+    vertical-align: top;
+    padding: 0.7rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+    line-height: 1.5;
+  }
+  .voec-table th {
+    font-size: 0.82rem;
+    font-weight: 650;
+    color: var(--muted);
+  }
+  .voec-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .mono-pill {
+    display: inline-block;
+    padding: 0.1rem 0.45rem;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    font-family: var(--font-numeric);
+    font-size: 0.84rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .voec-faq {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  .voec-faq-item {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    padding: 0.65rem 0.9rem;
+  }
+  .voec-faq-item summary {
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.95rem;
+    line-height: 1.4;
+  }
+  .voec-faq-item p {
+    margin: 0.55rem 0 0;
+    line-height: 1.6;
+    max-width: 72ch;
+    color: var(--fg);
+  }
+  .voec-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.15rem 1.4rem;
+  }
+  .voec-actions-copy h2 {
+    margin: 0 0 0.25rem;
+    font-size: 1.05rem;
+  }
+  .voec-actions-copy p {
+    margin: 0;
+    font-size: 0.92rem;
+  }
+  .voec-actions-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+  }
+  @media (max-width: 860px) {
+    .voec-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 640px) {
+    .voec-table thead {
+      display: none;
+    }
+    .voec-table,
+    .voec-table tbody,
+    .voec-table tr,
+    .voec-table td {
+      display: block;
+      width: 100%;
+    }
+    .voec-table tbody tr {
+      padding: 0.75rem 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .voec-table tbody tr:first-child {
+      padding-top: 0;
+    }
+    .voec-table tbody tr:last-child {
+      padding-bottom: 0;
+      border-bottom: 0;
+    }
+    .voec-table td {
+      padding: 0.22rem 0;
+      border-bottom: 0;
+    }
+  }
+</style>

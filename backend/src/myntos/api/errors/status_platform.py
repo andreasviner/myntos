@@ -26,7 +26,6 @@ from myntos.domain.altinn.errors import (
     ClientDelegationsScopeMissingError,
     DialogNotFoundError,
     DialogportenRemoteError,
-    InvalidDialogQueryError,
     InvalidSystemUserResourceError,
     SystemUserNotApprovedError,
     SystemUserNotAvailableError,
@@ -138,12 +137,14 @@ from myntos.domain.mottak.errors import (
     InvalidWebhookSignatureError,
     MailDocumentAlreadyBookedError,
     MailDocumentDismissedError,
+    MailDocumentInSpamError,
     MailDocumentInvalidError,
     MailDocumentNotFoundError,
 )
 from myntos.domain.notifications.errors import (
     InvalidPushDeviceError,
     PushCompanyNotFoundError,
+    PushDeviceRateLimitedError,
 )
 from myntos.domain.peppol.errors import (
     AccessPointRefusedError,
@@ -375,6 +376,7 @@ PLATFORM_STATUS_BY_ERROR: dict[type[Exception], int] = {
     MailDocumentNotFoundError: status.HTTP_404_NOT_FOUND,
     MailDocumentAlreadyBookedError: status.HTTP_409_CONFLICT,
     MailDocumentDismissedError: status.HTTP_409_CONFLICT,
+    MailDocumentInSpamError: status.HTTP_409_CONFLICT,
     MailDocumentInvalidError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # --- Altinn 3 systembruker, Dialogporten og Skatteetaten Krav og betalinger ---
     SystemUserNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -385,7 +387,6 @@ PLATFORM_STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidSystemUserResourceError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     SystemUserRemoteError: status.HTTP_502_BAD_GATEWAY,
     DialogNotFoundError: status.HTTP_404_NOT_FOUND,
-    InvalidDialogQueryError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     DialogportenRemoteError: status.HTTP_502_BAD_GATEWAY,
     InvalidKravPeriodError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ClientDelegationsScopeMissingError: status.HTTP_502_BAD_GATEWAY,
@@ -398,6 +399,7 @@ PLATFORM_STATUS_BY_ERROR: dict[type[Exception], int] = {
     # --- Mobilvarsler (push) ---
     PushCompanyNotFoundError: status.HTTP_404_NOT_FOUND,
     InvalidPushDeviceError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    PushDeviceRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
     # --- Byråfunksjonalitet ---
     AmlCheckNotFoundError: status.HTTP_404_NOT_FOUND,
     EngagementLetterNotFoundError: status.HTTP_404_NOT_FOUND,

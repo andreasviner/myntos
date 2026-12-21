@@ -15,6 +15,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from myntos.api.deps import (
     FAKTURA_INTEGRATION,
@@ -23,7 +24,11 @@ from myntos.api.deps import (
     DbSession,
     key_write,
 )
+from myntos.core.clock import utc_now
+from myntos.domain.faktura.errors import InvalidRecurringInvoiceError
+from myntos.domain.faktura.models import RecurringAutomationMode, RecurringInvoice
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.models import AgentApproval, AgentApprovalStatus
 from myntos.domain.ledger import parties
 from myntos.domain.ledger.errors import InvalidOrgnrError
 from myntos.domain.ledger.models import Party, PartyType
@@ -36,6 +41,11 @@ from myntos.domain.parter.warnings import (
 )
 
 router = APIRouter(tags=["parter"])
+
+_AGENT_AUTO_SEND_PARTY_GUARD_MSG = (
+    "en API-nøkkel kan ikke endre en kunde som er knyttet til en aktiv fast faktura med "
+    "automatisk utsending eller en ventende godkjenning for utsending; gjør endringen selv i Myntos"
+)
 
 
 class PartyResponse(BaseModel):
@@ -58,7 +68,10 @@ class PartyResponse(BaseModel):
 class CreatePartyRequest(BaseModel):
     party_type: PartyType
     name: str = Field(min_length=1, max_length=255)
-    orgnr: str | None = Field(default=None, max_length=11)
+    # Up to 24 chars so pasted Norwegian VAT-number formats like
+    # "NO 999 888 777 MVA" reach validate_orgnr instead of failing raw length
+    # validation before normalisation.
+    orgnr: str | None = Field(default=None, max_length=24)
     # Generated when omitted, so nobody has to invent a numbering scheme before
     # registering their first supplier.
     party_id: str | None = Field(default=None, max_length=64)
@@ -80,7 +93,7 @@ class CreatePartyRequest(BaseModel):
 
 class UpdatePartyRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
-    orgnr: str | None = Field(default=None, max_length=11)
+    orgnr: str | None = Field(default=None, max_length=24)
     address_line: str | None = Field(default=None, max_length=255)
     postal_code: str | None = Field(default=None, max_length=16)
     city: str | None = Field(default=None, max_length=128)
@@ -265,9 +278,52 @@ async def update_party(
     Refusals: 404 ``party_not_found`` when the id is not one of this company's
     parties; 422 ``invalid_orgnr`` when the number's check digit is wrong; 422
     ``invalid_country_code`` when ``country`` is not a two-letter ISO code; 422
-    ``invalid_language`` when ``invoice_language`` is unsupported.
+    ``invalid_language`` when ``invoice_language`` is unsupported; 422
+    ``invalid_recurring_invoice`` when an AI agent key tries to edit a customer
+    linked to an active ``auto_send`` recurring invoice or pending send approval.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if context.agent_key is not None:
+        existing = await parties.get_party(db, company=context.company, party_pk=party_pk)
+        if existing.party_type is PartyType.KUNDE:
+            # Lock linked recurring templates so a concurrent auto_send approval
+            # replay cannot race with a write-scoped key editing buyer orgnr/identity.
+            linked_templates = list(
+                await db.scalars(
+                    select(RecurringInvoice)
+                    .where(
+                        RecurringInvoice.company_id == context.company.id,
+                        RecurringInvoice.party_id == existing.id,
+                    )
+                    .with_for_update()
+                )
+            )
+            if any(
+                tpl.active and tpl.automation_mode == RecurringAutomationMode.AUTO_SEND.value
+                for tpl in linked_templates
+            ):
+                raise InvalidRecurringInvoiceError(_AGENT_AUTO_SEND_PARTY_GUARD_MSG)
+            if linked_templates:
+                send_paths = tuple(
+                    path
+                    for tpl in linked_templates
+                    for path in (
+                        f"/api/v1/companies/{context.company.id}/faste-fakturaer/{tpl.id}/automatisering",
+                        f"/api/v1/companies/{context.company.id}/faste-fakturaer/{tpl.id}/kjor",
+                    )
+                )
+                pending_send = await db.scalar(
+                    select(AgentApproval.id)
+                    .where(
+                        AgentApproval.company_id == context.company.id,
+                        AgentApproval.status == AgentApprovalStatus.PENDING,
+                        AgentApproval.expires_at > utc_now(),
+                        AgentApproval.path.in_(send_paths),
+                    )
+                    .limit(1)
+                )
+                if pending_send is not None:
+                    raise InvalidRecurringInvoiceError(_AGENT_AUTO_SEND_PARTY_GUARD_MSG)
     party = await parties.update_party(
         db,
         company=context.company,

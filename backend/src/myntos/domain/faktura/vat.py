@@ -52,11 +52,6 @@ class VatCategory(enum.StrEnum):
         """True for every category EN 16931 wants an exemption reason on."""
         return self is not VatCategory.STANDARD
 
-    @property
-    def is_exclusive(self) -> bool:
-        """True for the category that may not share an invoice (BR-O-11)."""
-        return self is VatCategory.OUT_OF_SCOPE
-
 
 class UnsupportedSalesTaxCodeError(FakturaError):
     """The VAT code cannot appear on a sales document."""
@@ -137,6 +132,22 @@ def is_sales_code(tax_code: str) -> bool:
     return tax_code in _SALES_TREATMENTS
 
 
+def clean_decimal(value: Decimal) -> Decimal:
+    """Strip PostgreSQL ``Numeric`` trailing zeroes without scientific notation.
+
+    ``Decimal("1.000000")`` -> ``Decimal("1")``, ``Decimal("2.500")`` ->
+    ``Decimal("2.5")``, ``Decimal("-0.000")`` -> ``Decimal("0")``.
+    """
+    normalised = value.normalize()
+    if normalised == 0:
+        return Decimal(0)
+    # normalize() turns 100 into 1E+2; quantizing back to an integer exponent
+    # undoes scientific notation without reintroducing trailing decimals.
+    if normalised == normalised.to_integral_value():
+        return normalised.quantize(Decimal(1))
+    return normalised
+
+
 def percent(rate: Decimal) -> Decimal:
     """A stored fraction (``0.250000``) as the percentage the XML wants (``25``).
 
@@ -144,9 +155,4 @@ def percent(rate: Decimal) -> Decimal:
     percentages numerically, but the document is also read by people, and trailing
     zeroes on a rate look like a precision that is not there.
     """
-    scaled = (rate * 100).normalize()
-    # normalize() turns 0 into 0E+2 and 100 into 1E+2; quantizing back to an
-    # integer exponent undoes the exponent form without reintroducing decimals.
-    if scaled == scaled.to_integral_value():
-        return scaled.quantize(Decimal(1))
-    return scaled
+    return clean_decimal(rate * 100)

@@ -32,7 +32,9 @@ import enum
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from xml.parsers import expat
 
+from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_clark
 from myntos.skattemelding import schema, xmlwriter
 
 # The name a submitting system gives itself in ``opprettetAv``.
@@ -86,11 +88,9 @@ def _text(element: ET.Element | None, name: str) -> str | None:
 
 
 def _parse(content: bytes, what: str) -> ET.Element:
-    # The stdlib parser, for the reason myntos.domain.mva.melding gives: this
-    # comes from Skatteetaten over TLS on a token we hold.
     try:
-        return ET.fromstring(content)  # noqa: S314
-    except ET.ParseError as error:
+        return parse_xml_clark(content)
+    except (DeclarationRefusedError, expat.ExpatError, ET.ParseError) as error:
         raise EnvelopeError(f"{what} er ikke lesbar XML") from error
 
 

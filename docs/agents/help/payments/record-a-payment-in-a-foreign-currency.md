@@ -1,6 +1,6 @@
 ---
 title: Record a payment in a foreign currency
-description: How a person records a receipt or invoice in euro, dollars, pounds or another foreign currency on the Betaling page in Myntos, what the «Regnet om» amount is, and why the amount to enter is what the bank actually charged in kroner. Use when someone asks how to book a foreign receipt, which exchange rate to use, or why the amount field is empty or converted.
+description: How a person records a receipt or invoice in euro, dollars, pounds or another foreign currency on the Bokfør page in Myntos, what the «Regnet om» amount is, and why the amount to enter is what the bank actually charged in kroner. Use when someone asks how to book a foreign receipt, which exchange rate to use, or why the amount field is empty or converted.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -8,7 +8,7 @@ skill: myntos-kontantstrom
 # Record a payment in a foreign currency
 
 The books in Myntos are kept in Norwegian kroner. A receipt in euro, dollars
-or pounds is still registered on the «Betaling» page as usual, but the amount
+or pounds is still registered on the «Bokfør» page as usual, but the amount
 entered is what actually left the bank account in kroner, with the bank's
 exchange rate and any card fee included. Myntos helps by converting the
 receipt's total at Norges Bank's rate, but that is an estimate: the bank

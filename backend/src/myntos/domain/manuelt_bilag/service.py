@@ -72,9 +72,6 @@ from myntos.domain.manuelt_bilag.tax_codes import (
     _code_problem as _code_problem,
 )
 from myntos.domain.manuelt_bilag.tax_codes import (
-    usable_tax_codes as usable_tax_codes,
-)
-from myntos.domain.manuelt_bilag.tax_codes import (
     usable_tax_codes_with_rates as usable_tax_codes_with_rates,
 )
 from myntos.domain.mva.codes import MVA_CODES, CodeKind

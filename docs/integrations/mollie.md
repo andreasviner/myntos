@@ -7,8 +7,8 @@ and KI Ekspert, «Ultra»). What the levels and plans are, and why a request is
 never refused for want of quota, is in
 [ARCHITECTURE.md § KI levels](../ARCHITECTURE.md#ki-levels-and-the-plans-that-pay-for-three-of-them).
 
-It is the same provider and the same design as Løynd's own checkout
-(`loynd-backend/app/mollie.py`), so the owner runs one way of taking money.
+It is the same provider and checkout pattern used by Løynd, so billing follows
+one consistent flow.
 
 Code (lives in the optional `myntos-ki` plugin, attached via `myntos.ext`):
 `myntos_ki.integrations.mollie` (the client), `myntos_ki.ki.plans` (prices),

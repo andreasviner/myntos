@@ -8,7 +8,7 @@ skill: myntos-selskap
 # Use quick search (Ctrl+K / Cmd+K) and the Mer menu to jump anywhere
 
 Myntos keeps the top navigation bar clean with your daily pages («Oversikt»,
-«Betaling», «Faktura», «Mottatt», «Analyse», «KI», optional «Godkjenning», and
+«Bokfør», «Faktura», «Innboks», «Analyse», «KI», optional «Godkjenning», and
 «Mer» at the end) while putting every other tool one keystroke or click away
 through global quick search (`Ctrl+K` / `Cmd+K`) and the «Mer» menu.
 

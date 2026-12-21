@@ -1,6 +1,6 @@
 ---
 title: Put a payment on an avdeling or prosjekt
-description: How a person puts a payment on an avdeling, prosjekt or driftsgren when registering it on the Betaling page in Myntos, and how to move one already posted. Use when someone asks how to book a payment to a department, a project or a farm's production line.
+description: How a person puts a payment on an avdeling, prosjekt or driftsgren when registering it on the Bokfør page in Myntos, and how to move one already posted. Use when someone asks how to book a payment to a department, a project or a farm's production line.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -8,7 +8,7 @@ skill: myntos-kontantstrom
 # Put a payment on an avdeling or prosjekt
 
 When the company has avdelinger, prosjekter or driftsgrener, the payment form
-on «Betaling» has one list for each, and the choice is posted with the
+on «Bokfør» has one list for each, and the choice is posted with the
 payment. It is what the result per avdeling is built from. The lists are not
 there at all when the company has none.
 
@@ -27,7 +27,7 @@ there at all when the company has none.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`) and fill
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`) and fill
    in the payment as usual.
 2. Below «Betalt via», choose in the list named after the dimension
    («Avdeling», «Prosjekt», «Driftsgren»). «Ingen» leaves the payment on none.

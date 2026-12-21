@@ -384,65 +384,6 @@ def _top_marginal_monthly_rate(spec: TaxTableSpec, params: TaxYearParams) -> Dec
     return annual_marginal * annual_factor / spec.months_divisor
 
 
-def compute_annual_tax(
-    annual_gross: Decimal,
-    *,
-    spec: TaxTableSpec,
-    year: int = 2026,
-) -> Decimal:
-    """Compute annual Norwegian personal tax for a wage earner under ``spec``."""
-    if annual_gross <= ZERO:
-        return ZERO
-    params = tax_params(year)
-
-    # 1. Minstefradrag i lønn: 46 %, capped at year's maximum (never exceeding gross).
-    minstefradrag = min(
-        annual_gross,
-        params.minstefradrag_max,
-        annual_gross * params.minstefradrag_rate,
-    )
-
-    # 2. Alminnelig inntekt after minstefradrag, personfradrag, Finnmarksfradrag,
-    #    and table fradrag/tillegg adjustment.
-    extra_finnmark = params.finnmark_fradrag if spec.finnmark else ZERO
-    alminnelig_inntekt = max(
-        ZERO,
-        annual_gross
-        - minstefradrag
-        - params.personfradrag
-        - extra_finnmark
-        + spec.alminnelig_adjustment,
-    )
-    alm_rate = params.alminnelig_rate_finnmark if spec.finnmark else params.alminnelig_rate
-    skatt_alminnelig = alminnelig_inntekt * alm_rate
-
-    # 3. Trygdeavgift with fribeløp and 25 % phase-in cap.
-    if spec.trygdeavgift_kind == "none" or annual_gross <= params.trygdeavgift_fribelop:
-        trygdeavgift = ZERO
-    else:
-        t_rate = (
-            params.trygdeavgift_lav_rate
-            if spec.trygdeavgift_kind == "low"
-            else params.trygdeavgift_rate
-        )
-        full_trygd = annual_gross * t_rate
-        phase_in_cap = (annual_gross - params.trygdeavgift_fribelop) * (
-            params.trygdeavgift_phase_in_rate
-        )
-        trygdeavgift = min(full_trygd, phase_in_cap)
-
-    # 4. Trinnskatt across all progressive brackets.
-    trinnskatt = ZERO
-    for lower, upper, rate_gen, rate_finn in params.trinnskatt:
-        if annual_gross <= lower:
-            break
-        slice_top = annual_gross if upper is None else min(annual_gross, upper)
-        bracket_rate = rate_finn if spec.finnmark else rate_gen
-        trinnskatt += (slice_top - lower) * bracket_rate
-
-    return max(ZERO, skatt_alminnelig + trygdeavgift + trinnskatt)
-
-
 def compute_tabelltrekk(
     monthly_gross: Decimal,
     *,

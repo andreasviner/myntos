@@ -2,7 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { TIMELISTER_BASE_URL } from '../lib/api';
 
-const timelisterTarget = `${TIMELISTER_BASE_URL}/`;
+const timelisterTarget = TIMELISTER_BASE_URL ? `${TIMELISTER_BASE_URL}/` : '';
 ---
 
 <BaseLayout
@@ -18,7 +18,7 @@ const timelisterTarget = `${TIMELISTER_BASE_URL}/`;
       <strong>timelister.myntos.no</strong>, slik at ansatte og innleide kan føre timer og bruke
       timeliste-KI uten innsyn i selskapets bøker.
     </p>
-    <a class="btn btn-primary" id="go-timelister" href={timelisterTarget}>
+    <a class="btn btn-primary" id="go-timelister" href={timelisterTarget || '/timer/'}>
       Åpne timelister.myntos.no →
     </a>
     <p class="card-hint" style="margin-top: 1rem;">
@@ -29,7 +29,16 @@ const timelisterTarget = `${TIMELISTER_BASE_URL}/`;
 
   <script is:inline define:vars={{ timelisterTarget }}>
     (function myntosInlineRedirect() {
-      var target = timelisterTarget + window.location.search + window.location.hash;
+      if (!timelisterTarget) return;
+      var search = window.location.search || '';
+      try {
+        if (window.localStorage.getItem('myntos.lang') === 'en' && !/[?&]lang=/.test(search)) {
+          search = search ? search + '&lang=en' : '?lang=en';
+        }
+      } catch (_err) {
+        /* ignore storage access errors */
+      }
+      var target = timelisterTarget + search + window.location.hash;
       var link = document.getElementById('go-timelister');
       if (link) link.setAttribute('href', target);
       window.location.replace(target);

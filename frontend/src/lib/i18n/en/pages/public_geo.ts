@@ -50,8 +50,8 @@ const EXACT: Record<string, string> = {
     'NOK 0 forever for the full core accounting program (including Peppol EHF, camt.053/OCR/pain.001, and "Lite" AI). Optional plans from NOK 49/mo excl. VAT add larger AI models and live PSD2 bank integration.',
   'Dobbel bokføring, bilagsarkiv, faktura og EHF over Peppol (0 kr), lønn med a-melding, timelister, reiseregning, mva-melding, skattemelding (AS og ENK), RF-1086, årsregnskap (RR-0002), direkte PSD2-bankkobling (betalte planer), SAF-T og offentlig kildekode.':
     'Double-entry bookkeeping, receipt archive, invoicing and EHF over Peppol (NOK 0), payroll with A-melding, timesheets, travel expenses, VAT return, tax return (AS and ENK), RF-1086, annual accounts (RR-0002), live PSD2 bank integration (paid plans), SAF-T, and public source code.',
-  'Direkte PSD2-bankkobling (ZTL Payment) krever en valgfri betalt plan fra 49 kr/mnd eks. mva (filbasert camt.053/OCR/pain.001 er alltid 0 kr). Ingen B2C eFaktura, AvtaleGiro eller brevpost ennå.':
-    'Live PSD2 bank integration (ZTL Payment) requires an optional paid plan from NOK 49/mo excl. VAT (file-based camt.053/OCR/pain.001 is always NOK 0). No B2C eFaktura, AvtaleGiro, or postal mail yet.',
+  'Direkte PSD2-bankkobling (ZTL Payment) krever en valgfri betalt plan fra 49 kr/mnd eks. mva (filbasert camt.053/OCR/pain.001 er alltid 0 kr). Privat B2C eFaktura og AvtaleGiro er planlagt tidlig i 2027, og fysisk brevpost i løpet av 2027.':
+    'Live PSD2 bank integration (ZTL Payment) requires an optional paid plan from NOK 49/mo excl. VAT (file-based camt.053/OCR/pain.001 is always NOK 0). Consumer B2C eFaktura and AvtaleGiro are planned for early 2027, and physical postal mail in 2027.',
   'AS, ENK, holdingselskaper og regnskapsførere som vil ha fullt regnskap, lønn og årsoppgjør til 0 kr, med innebygd KI i EØS og åpent API.':
     'AS, ENK, holding companies, and accountants wanting full bookkeeping, payroll, and year-end filings for NOK 0, with built-in EEA AI and an open API.',
   'Permanent gratis (uten KI)': 'Permanently free (no AI)',
@@ -104,8 +104,8 @@ const EXACT: Record<string, string> = {
     'Full accounting with direct bank integration, native mobile apps, an established partner ecosystem, and paid year-end filings for AS and ENK.',
   'Ikke gratis etter prøveperioden. Totalkostnaden for et lite AS med bank og årsoppgjør havner typisk på 4 000–6 500 kr i året eks. mva.':
     'Not free after the trial. Total cost for a small AS with bank integration and year-end typically runs NOK 4,000–6,500 per year excl. VAT.',
-  'Bedrifter som prioriterer ferdige nettbutikkintegrasjoner, B2C eFaktura eller bransjemoduler over 0 kr i pris.':
-    'Businesses prioritising turnkey webshop connectors, B2C eFaktura, or industry modules over NOK 0 pricing.',
+  'Bedrifter som prioriterer B2C eFaktura, egen mobilapp i appbutikkene eller bransjespesifikke partnerintegrasjoner over 0 kr i pris.':
+    'Businesses prioritising B2C eFaktura, a dedicated mobile app in the app stores, or industry-specific partner integrations over NOK 0 pricing.',
   'Excel eller LibreOffice Calc': 'Excel or LibreOffice Calc',
   'Regneark (manuelt)': 'Spreadsheet (manual)',
   '0 kr (LibreOffice) eller inkludert i eksisterende Microsoft 365-lisens.':
@@ -184,8 +184,8 @@ const EXACT: Record<string, string> = {
     'Myntos does not sell data, shows no ads inside the accounting app, and never trains AI models on your books. Running costs for optional large AI models and high integration volumes are covered by companies that voluntarily choose an AI plan (from NOK 49/mo excl. VAT). The source code is public under Elastic License 2.0, so you can also inspect or self-host it with no agreement with us.',
   'Hva mangler Myntos sammenlignet med betalte programmer som Fiken og Tripletex?':
     'What does Myntos lack compared with paid programs like Fiken and Tripletex?',
-  'Myntos dekker i dag både filbasert bankavstemming (camt.053/pain.001 til 0 kr) og direkte PSD2-bankkobling mot 90 norske banker på betalte planer (fra 49 kr/mnd eks. mva). Det Fiken og Tripletex fortsatt har som Myntos ikke har ennå, er B2C eFaktura, AvtaleGiro, fysisk brevpost, egen mobilapp i appbutikkene og et større utvalg ferdige tredjepartsintegrasjoner mot nettbutikker og kassasystemer.':
-    'Myntos covers both file-based bank reconciliation (camt.053/pain.001 at NOK 0) and live PSD2 bank integration across 90 Norwegian banks on paid plans (from NOK 49/mo excl. VAT). What Fiken and Tripletex still offer that Myntos does not yet have is B2C eFaktura, AvtaleGiro, physical postal mail, a public app-store mobile app, and a wider range of turnkey integrations with webshops and POS systems.',
+  'Myntos dekker i dag både filbasert bankavstemming (camt.053/pain.001 til 0 kr), direkte PSD2-bankkobling mot 90 norske banker på betalte planer (fra 49 kr/mnd eks. mva) og direkte nettbutikk-, betalings- og kassasystemkoblinger (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og signert webhook) til 0 kr. Det Fiken og Tripletex har som Myntos ikke har i dag, er privat B2C eFaktura og AvtaleGiro (begge planlagt tidlig i 2027), fysisk brevpost (planlagt i løpet av 2027), egen mobilapp i appbutikkene og et bredere utvalg bransjespesifikke partnerintegrasjoner.':
+    'Myntos covers file-based bank reconciliation (camt.053/pain.001 at NOK 0), live PSD2 bank integration across 90 Norwegian banks on paid plans (from NOK 49/mo excl. VAT), and direct webshop, payment, and POS connectors (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, and signed webhooks) at NOK 0. What Fiken and Tripletex offer that Myntos does not today is consumer B2C eFaktura and AvtaleGiro (both planned early 2027), physical postal mail (planned in 2027), a public app-store mobile app, and a wider range of industry-specific partner integrations.',
   'Priser, lovkrav og funksjonsoversikter er kontrollert mot kildene under per 14. desember 2026. Leverandørenes priser endrer seg over tid, så sjekk alltid deres egne prissider før du velger.':
     'Prices, legal requirements, and feature lists were verified against the sources below as of 14 December 2026. Vendor prices change over time, so always check their own pricing pages before choosing.',
   'Lovdata: Bokføringsforskriften § 7-1 (regneark ved under 600 bilag)':
@@ -237,8 +237,8 @@ const EXACT: Record<string, string> = {
   'Aksjeselskap (AS) · 0 kr for alltid': 'Limited company (AS) · NOK 0 forever',
   'Gratis regnskapsprogram for aksjeselskap (AS)':
     'Free accounting software for limited companies (AS)',
-  'Et lite aksjeselskap har mange lovpålagte innleveringer i løpet av året, og hos tradisjonelle leverandører koster abonnement, lønn og årsoppgjør raskt 4 000 til 6 000 kr i året. I Myntos er hele årshjulet for AS inkludert til 0 kr for alltid.':
-    'A small Norwegian AS has many statutory filings each year, and with traditional vendors subscription, payroll, and year-end quickly cost NOK 4,000–6,000 a year. In Myntos the entire AS annual cycle is included for NOK 0 forever.',
+  'Et lite aksjeselskap har mange lovpålagte innleveringer i løpet av året, og hos tradisjonelle leverandører koster abonnement, lønn og årsoppgjørsprogram raskt 4 000 til 6 000 kr i året. I Myntos er hele årshjulet for AS inkludert til 0 kr for alltid.':
+    'A small Norwegian AS has many statutory filings each year, and with traditional vendors subscription, payroll, and year-end software quickly cost NOK 4,000–6,000 a year. In Myntos the entire AS annual cycle is included for NOK 0 forever.',
   'Sammenlign gratis alternativer': 'Compare free alternatives',
   'Dette får du til 0 kr for Aksjeselskap (AS)': 'What you get for NOK 0 for a Limited company (AS)',
   'Dobbel bokføring etter NS 4102 med bilagsarkiv og innebygd KI i Norge og EU («Lite» er 0 kr)':
@@ -255,8 +255,8 @@ const EXACT: Record<string, string> = {
     'Tax return and business specification for AS submitted via Altinn with ID-porten',
   'Årsregnskap (RR-0002) med noter for små foretak, styre- og generalforsamlingsprotokoll levert til Regnskapsregisteret':
     'Annual accounts (RR-0002) with small-company notes and board/GM minutes filed to Regnskapsregisteret',
-  'Låneregister, utbytteføring, anleggsregister med saldoavskrivning, budsjett, timelister og SAF-T-eksport':
-    'Loan register, dividend accounting, fixed-asset register with declining-balance depreciation, budgets, timesheets, and SAF-T export',
+  'Låneregister, utbytteføring, anleggsregister med saldoavskrivning, direkte nettbutikk- og kassekoblinger (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og webhook), budsjett, timelister og SAF-T-eksport':
+    'Loan register, dividend accounting, fixed-asset register with declining-balance depreciation, live webshop and POS connectors (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, and webhook), budgets, timesheets, and SAF-T export',
   'Lovpålagte oppgaver og frister': 'Statutory filings and deadlines',
   'Lovpålagte oppgaver for Aksjeselskap (AS) i Myntos':
     'Statutory filings for Limited company (AS) in Myntos',
@@ -286,9 +286,9 @@ const EXACT: Record<string, string> = {
     'A typical small AS without employees pays around NOK 3,400–5,000 a year in subscriptions and year-end fees with established vendors, and more with payroll and bank feeds. In Myntos it is NOK 0 forever, including multiple users and an accountant.',
   'Se prissammenligninger mot andre programmer →': 'See price comparisons against other programs →',
   'Verdt å vite før du bytter': 'Worth knowing before switching',
-  'Filbasert bankavstemming (camt.053, OCR og pain.001) er alltid 0 kr i Myntos, mens direkte PSD2-bankkobling via ZTL Payment (90 norske banker, automatisk synk og BankID-betalinger) inngår i valgfrie betalte planer fra 49 kr/mnd eks. mva. Trenger du B2C eFaktura, AvtaleGiro eller bransjespesifikke partnerintegrasjoner, er Fiken eller Tripletex fortsatt et naturlig alternativ.':
-    'File-based bank reconciliation (camt.053, OCR, and pain.001) is always NOK 0 in Myntos, while live PSD2 bank integration via ZTL Payment (90 Norwegian banks, automatic sync, and BankID payments) is included on optional paid plans from NOK 49/mo excl. VAT. If you need B2C eFaktura, AvtaleGiro, or industry-specific partner connectors, Fiken or Tripletex remain natural options.',
-  'Se hele listen over hva som ikke er bygget ennå →': 'See the full list of what is not built yet →',
+  'Filbasert bankavstemming (camt.053, OCR og pain.001) er alltid 0 kr i Myntos, mens direkte PSD2-bankkobling via ZTL Payment (90 norske banker, automatisk synk og BankID-betalinger: 2,50 kr innenlands, 5,00 kr lønn, 0 kr utland eks. mva) inngår i valgfrie betalte planer fra 49 kr/mnd eks. mva. Privat B2C eFaktura og AvtaleGiro er planlagt tidlig i 2027 (fysisk brevpost i løpet av 2027); trenger du dette i dag eller bransjespesifikke partnerintegrasjoner, er Fiken eller Tripletex fortsatt et naturlig alternativ.':
+    'File-based bank reconciliation (camt.053, OCR, and pain.001) is always NOK 0 in Myntos, while live PSD2 bank integration via ZTL Payment (90 Norwegian banks, automatic sync, and BankID payments: NOK 2.50 domestic, NOK 5.00 domestic salary, NOK 0 international excl. VAT) is included on optional paid plans from NOK 49/mo excl. VAT. Consumer B2C eFaktura and AvtaleGiro are planned for early 2027 (physical postal mail in 2027); if you need these today or industry-specific partner connectors, Fiken or Tripletex remain natural options.',
+  'Se hele funksjonsoversikten →': 'See the full feature overview →',
   'Vanlige spørsmål om regnskap for Aksjeselskap (AS)':
     'Frequently asked questions about AS accounting',
   'Er det lov å føre regnskapet for et AS i et gratis program?':
@@ -297,8 +297,8 @@ const EXACT: Record<string, string> = {
     'Yes. Limited companies must follow the Bookkeeping Act and Accounting Act and file tax returns, RF-1086, and annual accounts via an accounting system, but the law does not require the software to cost money. Myntos is built around NS 4102, SAF-T, and Skatteetaten’s APIs.',
   'Koster årsoppgjøret for AS noe ekstra i Myntos?':
     'Does AS year-end filing cost extra in Myntos?',
-  'Nei. Både skattemelding med næringsspesifikasjon, aksjonærregisteroppgave (RF-1086) og årsregnskap (RR-0002) til Regnskapsregisteret koster 0 kr i Myntos.':
-    'No. The tax return with business specification, shareholder register return (RF-1086), and annual accounts (RR-0002) to Regnskapsregisteret all cost NOK 0 in Myntos.',
+  'Nei. Både skattemelding med næringsspesifikasjon, aksjonærregisteroppgave (RF-1086) og årsregnskap (RR-0002) til Regnskapsregisteret koster 0 kr i Myntos. Du kan også bruke Myntos gratis som rent årsoppgjørsprogram ved å importere SAF-T fra ditt nåværende system.':
+    'No. The tax return with business specification, shareholder register return (RF-1086), and annual accounts (RR-0002) to Regnskapsregisteret all cost NOK 0 in Myntos. You can also use Myntos free as a standalone year-end filing tool by importing SAF-T from your current system.',
   'Kan jeg kjøre lønn til meg selv i eget AS gratis?':
     'Can I run payroll for myself in my own AS for free?',
   'Ja. Lønnsmodulen i Myntos har ingen månedspris per ansatt og dekker 2026-regler (direkte innbetaling av forskuddstrekk uten konto 1950), skattekort, arbeidsgiveravgift, feriepenger, OTP, lønnsslipper og a-melding til 0 kr.':
@@ -328,8 +328,8 @@ const EXACT: Record<string, string> = {
     'Whether you run a sole proprietorship on the side or full time, you can avoid both manual Excel sheets and expensive annual subscriptions. Myntos gives you full bookkeeping, invoicing, VAT returns, and ENK tax return with business specification for NOK 0 forever.',
   'Dette får du til 0 kr for Enkeltpersonforetak (ENK)':
     'What you get for NOK 0 for a Sole proprietorship (ENK)',
-  'Enkel registrering av inntekter og utgifter med dobbel bokføring i bakgrunnen':
-    'Simple entry of income and expenses with double-entry bookkeeping handled automatically',
+  'Enkel registrering av inntekter og utgifter på ferdig NS 4102-kontoplan for ENK med dobbel bokføring i bakgrunnen':
+    'Simple entry of income and expenses on a ready-made NS 4102 chart of accounts for ENK with double-entry bookkeeping handled automatically',
   'Last opp kvittering eller PDF, så leser innebygd KI i Norge/EU beløp, mva og forslag til konto (0 kr på «Lite»)':
     'Upload a receipt or PDF and built-in Norway/EU AI reads amount, VAT, and suggests the account (NOK 0 on "Lite")',
   'Faktura etter bokføringsforskriften § 5-1 med KID, logo og EHF over Peppol':
@@ -365,8 +365,8 @@ const EXACT: Record<string, string> = {
     'Deadlines appear in the calendar and can be fetched from Skatteetaten (NOK 0)',
   'Mange ENK-drivere betaler 3 500–4 800 kr i året for regnskapsprogram og næringsspesifikasjon, selv med bare noen titalls bilag. Med Myntos er både regnskapet, fakturering og skattemeldingen 0 kr, uten bilagsgrense og uten prøveperiode.':
     'Many ENK owners pay NOK 3,500–4,800 per year for accounting software and the business specification, even with only a few dozen vouchers. With Myntos, bookkeeping, invoicing, and the tax return are all NOK 0 with no voucher cap and no trial.',
-  'Filbasert bankavstemming (camt.053) er 0 kr for alltid, og for et ENK med moderat antall bevegelser tar filopplastingen et minutt i måneden uten bankens API-gebyr. Ønsker du automatisk banksynkronisering og direkte betaling, kan du aktivere PSD2-bankkobling (ZTL Payment) med en valgfri plan fra 49 kr/mnd eks. mva.':
-    'File-based bank reconciliation (camt.053) is NOK 0 forever, and for an ENK with moderate transaction volume uploading takes a minute a month without the bank’s API fee. If you want automatic bank syncing and direct payments, you can enable live PSD2 bank integration (ZTL Payment) on an optional plan from NOK 49/mo excl. VAT.',
+  'Filbasert bankavstemming (camt.053, OCR og pain.001) er 0 kr for alltid, og for et ENK med moderat antall bevegelser tar filopplastingen et minutt i måneden uten bankens API-gebyr. Ønsker du automatisk banksynkronisering og direkte BankID-betaling, kan du aktivere PSD2-bankkobling (ZTL Payment) med en valgfri betalt plan fra 49 kr/mnd eks. mva (utgående betalinger 2,50 kr innenlands, 5,00 kr lønn, 0 kr utland eks. mva).':
+    'File-based bank reconciliation (camt.053, OCR, and pain.001) is NOK 0 forever, and for an ENK with moderate transaction volume uploading takes a minute a month without the bank’s API fee. If you want automatic bank syncing and direct BankID payments, you can enable live PSD2 bank integration (ZTL Payment) on an optional paid plan from NOK 49/mo excl. VAT (outgoing payments NOK 2.50 domestic, NOK 5.00 domestic salary, NOK 0 international excl. VAT).',
   'Vanlige spørsmål om regnskap for Enkeltpersonforetak (ENK)':
     'Frequently asked questions about ENK accounting',
   'Trenger et lite ENK regnskapsprogram, eller holder Excel?':
@@ -482,8 +482,6 @@ const EXACT: Record<string, string> = {
   // ===========================================================================
   'Sammenlign Myntos med andre regnskapsprogrammer | Myntos':
     'Compare Myntos with other accounting programs | Myntos',
-  'Leter du etter et alternativ til regnskapsprogrammet du har? Her er Myntos sammenlignet med Fiken, Tripletex, Conta, PowerOffice Go, Visma eAccounting, Gratisregnskap.no og Regnio, med prisene fra leverandørenes egne sider og det Myntos ikke gjør ennå. Se også vår samlede':
-    'Looking for an alternative to your current accounting software? Here is Myntos compared side by side with Fiken, Tripletex, Conta, PowerOffice Go, Visma eAccounting, Gratisregnskap.no, and Regnio, using each vendor’s published prices and stating what Myntos does not do yet. Also see our complete',
   'oversikt over gratis regnskapsprogrammer i Norge':
     'overview of free accounting programs in Norway',
   '. Prisene er kontrollert 14. desember 2026.': '. Prices were verified on 14 December 2026.',
@@ -494,8 +492,8 @@ const EXACT: Record<string, string> = {
     'Myntos or Conta? Pricing and features compared | Myntos',
   'Standard til 209 kr/mnd eller Smart til 339 kr/mnd, med tillegg for bank, lønn og årsoppgjør.':
     'Standard at NOK 209/mo or Smart at NOK 339/mo, with add-ons for bank, payroll, and year-end.',
-  'Conta er et populært valg for små bedrifter som vil fakturere og føre regnskap selv. Her er forskjellene mellom Conta og Myntos, med prisene fra Contas egne sider og det Myntos ikke gjør ennå.':
-    'Conta is a popular choice for small Norwegian businesses handling invoicing and bookkeeping themselves. Here are the differences between Conta and Myntos, using Conta’s own published prices and listing what Myntos does not do yet.',
+  'Conta er et populært valg for små bedrifter som vil fakturere og føre regnskap selv. Her er forskjellene mellom Conta og Myntos, med prisene fra Contas egne sider og en åpen oversikt over begrensninger.':
+    'Conta is a popular choice for small Norwegian businesses handling invoicing and bookkeeping themselves. Here are the differences between Conta and Myntos, using Conta’s own published prices and an open overview of limitations.',
   'Standard 209 kr/mnd, Smart 339 kr/mnd (ved årlig fakturering)':
     'Standard NOK 209/mo, Smart NOK 339/mo (billed annually)',
   'Ubegrenset inkludert': 'Unlimited included',
@@ -512,12 +510,12 @@ const EXACT: Record<string, string> = {
   '79 kr per bruker/mnd': 'NOK 79 per user/mo',
   'Et lite aksjeselskap uten ansatte på Conta Standard med årsoppgjør betaler 4 007 kr i året (209 kr × 12 + 1 499 kr), og 4 955 kr med bankintegrasjon. På Smart-pakken med bank og årsoppgjør blir summen 6 515 kr i året, før lønn og timeregistrering. Priser er eks. mva.':
     'A small AS with no employees on Conta Standard plus year-end pays NOK 4,007 a year (NOK 209 × 12 + NOK 1,499), or NOK 4,955 with bank integration. On Smart with bank and year-end the total is NOK 6,515 a year before payroll and time tracking. All prices excl. VAT.',
-  'I Myntos koster det samme 0 kr, inkludert EHF, KID, lønn med a-melding, timelister, tilbud, skattemelding for AS og ENK, RF-1086 og årsregnskap (RR-0002).':
-    'In Myntos the same setup costs NOK 0, including EHF, KID, payroll with A-melding, timesheets, quotes, AS and ENK tax returns, RF-1086, and annual accounts (RR-0002).',
-  'Utsendelse av B2C eFaktura og fysisk brevpost':
-    'Delivery of B2C eFaktura and physical postal mail',
-  'Egen mobilapp og chat-/telefonsupport i Smart-pakken':
-    'Native mobile app plus chat and phone support on the Smart plan',
+  'I Myntos koster kjerneregnskapet 0 kr (inkludert EHF, KID, lønn med a-melding, timelister, tilbud, nettbutikk- og kassekoblinger, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling.':
+    'In Myntos, core accounting costs NOK 0 (including EHF, KID, payroll with A-melding, timesheets, quotes, webshop and POS connectors, AS and ENK tax returns, RF-1086, and annual accounts RR-0002), or NOK 588/yr excl. VAT (AI Start, NOK 49/mo) if you want live PSD2 bank integration.',
+  'Utsendelse av B2C eFaktura (planlagt tidlig i 2027 i Myntos) og fysisk brevpost (planlagt i løpet av 2027)':
+    'Delivery of B2C eFaktura (planned for early 2027 in Myntos) and physical postal mail (planned in 2027)',
+  'Egen mobilapp i appbutikkene og chat-/telefonsupport i Smart-pakken':
+    'Native mobile app in the app stores plus chat and phone support on the Smart plan',
   'Lang fartstid i det norske småbedriftsmarkedet og stort økosystem av tjenester':
     'Long track record in the Norwegian SMB market and broad service ecosystem',
   'Ingen pakkenivåer for å få KID, prosjekter, avdelinger, timelister, tilbud eller ubegrenset antall selskaper på samme konto':
@@ -551,6 +549,8 @@ const EXACT: Record<string, string> = {
   'Stykkpris per bilag og faktura i standardplanen':
     'Per-voucher and per-invoice fees on the standard plan',
   'Bank og AutoPay': 'Bank and AutoPay',
+  'camt.053/OCR/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (2,50 kr innenlands, 5,00 kr lønn, 0 kr utland)':
+    'camt.053/OCR/pain.001 (NOK 0) or live PSD2 from NOK 49/mo (NOK 2.50 domestic, NOK 5.00 payroll, NOK 0 international)',
   'Direkte bankkobling og AutoPay inkludert': 'Direct bank feed and AutoPay included',
   'Tilleggsmodul med fastpris og pris per ansatt/lønnskjøring':
     'Add-on module with base fee plus per-employee / payroll-run charge',
@@ -560,12 +560,13 @@ const EXACT: Record<string, string> = {
   'Innebygd årsoppgjør rulles ut desember 2026 / januar 2027 (RF-1086 for 2026 er 0 kr)':
     'Built-in year-end rolling out December 2026 / January 2027 (RF-1086 for 2026 is NOK 0)',
   'API og KI-agenter': 'API and AI agents',
-  '0 kr, med OpenAPI 3.1 og MCP': 'NOK 0, with OpenAPI 3.1 and MCP',
+  '0 kr: OpenAPI 3.1, MCP og nettbutikk-/kassekoblinger (Shopify, WooCommerce, Stripe, Vipps, Klarna, Zettle, SumUp)':
+    'NOK 0: OpenAPI 3.1, MCP, and webshop/POS connectors (Shopify, WooCommerce, Stripe, Vipps, Klarna, Zettle, SumUp)',
   'Stort partnerøkosystem via integrasjoner': 'Large partner ecosystem via integrations',
   'Med standardplanen (ca. 425 kr/mnd) betaler et selskap over 5 100 kr i året i fast grunnpris eks. mva, før bilagsgebyrer og lønnsmodul. Mindre foretak på Mikro/Nano-pakker ligger lavere, typisk rundt 1 200–2 500 kr/år med bilagstak.':
     'On the standard plan (approx. NOK 425/mo) a company pays over NOK 5,100 per year in fixed base fees excl. VAT before voucher fees and payroll. Smaller firms on Mikro/Nano plans pay less, typically NOK 1,200–2,500/yr with a voucher cap.',
-  'I Myntos koster regnskapet, lønn, timelister, byråoversikt og alle lovpålagte innleveringer 0 kr uansett antall bilag og brukere.':
-    'In Myntos bookkeeping, payroll, timesheets, bureau workspace, and all statutory filings cost NOK 0 regardless of voucher count or users.',
+  'I Myntos koster regnskapet, lønn, timelister, byråoversikt, nettbutikk- og kassekoblinger og alle lovpålagte innleveringer 0 kr uansett antall bilag og brukere (eller 588 kr/år eks. mva med KI Start for direkte PSD2-bankkobling).':
+    'In Myntos, bookkeeping, payroll, timesheets, bureau workspace, webshop and POS connectors, and all statutory filings cost NOK 0 regardless of voucher count or users (or NOK 588/yr excl. VAT with AI Start for live PSD2 bank integration).',
   'Innebygd AutoPay-remittering med direkte bankavtale og bred støtte for storbedrifter':
     'Built-in AutoPay remittance with direct bank agreements and broad enterprise support',
   'Bransjeledende utbredelse blant norske regnskapsbyråer og svært mange tredjepartsintegrasjoner':
@@ -584,8 +585,8 @@ const EXACT: Record<string, string> = {
     'you want to inspect the source code, self-host, or access the full API for your own agents',
   'regnskapsbyrået ditt allerede jobber i PowerOffice Go og forventer samarbeid der':
     'your accounting bureau already works in PowerOffice Go and expects collaboration there',
-  'du trenger AutoPay, ferdige kassasystem-/nettbutikkoblinger eller en moden mobilapp i stor skala':
-    'you need AutoPay, turnkey POS/webshop connectors, or a mature mobile app at scale',
+  'du trenger AutoPay, bransjespesifikke partnerintegrasjoner eller en moden mobilapp i stor skala':
+    'you need AutoPay, industry-specific partner integrations, or a mature mobile app at scale',
   'PowerOffice: priser': 'PowerOffice: pricing',
   'PowerOffice: årsoppgjør': 'PowerOffice: year-end',
 
@@ -608,19 +609,20 @@ const EXACT: Record<string, string> = {
   'Årsoppgjør (AS eller ENK)': 'Year-end (AS or ENK)',
   '109 kr/mnd som tilleggsmodul (1 308 kr/år)': 'NOK 109/mo add-on module (NOK 1,308/yr)',
   'Bank og integrasjoner': 'Bank and integrations',
-  'camt.053 og pain.001, 0 kr': 'camt.053 and pain.001, NOK 0',
+  'camt.053/OCR/pain.001 og nettbutikk-/kassekoblinger (0 kr); direkte PSD2 fra 49 kr/mnd':
+    'camt.053/OCR/pain.001 and webshop/POS connectors (NOK 0); live PSD2 from NOK 49/mo',
   '129 kr/mnd': 'NOK 129/mo',
   '4 kr per sendt/mottatt EHF': 'NOK 4 per sent/received EHF',
   'Tilbud, ordre og lager': 'Quotes, orders, and inventory',
   'Tilbud/ordre 119 kr/mnd; lager 149 kr/mnd': 'Quotes/orders NOK 119/mo; inventory NOK 149/mo',
   'Et aksjeselskap på Smart (279 kr/mnd) med bankintegrasjon (129 kr/mnd) og årsoppgjør (109 kr/mnd) betaler 6 204 kr i året eks. mva, før ekstra brukere (89 kr/mnd), lønnsslipper og 4 kr per EHF. På Start med 250 bilag og årsoppgjør blir summen 3 216 kr/år uten bankkobling.':
     'An AS on Smart (NOK 279/mo) with bank integration (NOK 129/mo) and year-end (NOK 109/mo) pays NOK 6,204 per year excl. VAT, before extra users (NOK 89/mo), payslips, and NOK 4 per EHF. On Start with 250 vouchers and year-end the total is NOK 3,216/yr without bank integration.',
-  'I Myntos koster hele regnskapet med ubegrenset antall brukere og bilag, tilbud, lager, lønn og årsoppgjør 0 kr uten bindingstid.':
-    'In Myntos the full accounting suite with unlimited users and vouchers, quotes, inventory, payroll, and year-end costs NOK 0 with no lock-in.',
+  'I Myntos koster hele regnskapet med ubegrenset antall brukere og bilag, tilbud, lager, lønn, nettbutikk- og kassekoblinger og årsoppgjør 0 kr uten bindingstid (eller 588 kr/år eks. mva med KI Start for direkte PSD2-bankkobling).':
+    'In Myntos, the full accounting suite with unlimited users and vouchers, quotes, inventory, payroll, webshop and POS connectors, and year-end costs NOK 0 with no lock-in (or NOK 588/yr excl. VAT with AI Start for live PSD2 bank integration).',
   'Direkte bankintegrasjon mot de fleste norske banker':
     'Direct bank integration with most Norwegian banks',
-  'Egen mobilapp og bred støtte i Visma/Spiris-økosystemet med mange ferdige partnerintegrasjoner':
-    'Native mobile app and broad support across the Visma/Spiris ecosystem with many turnkey partner integrations',
+  'Egen mobilapp i appbutikkene og bred støtte i Visma/Spiris-økosystemet med mange ferdige partnerintegrasjoner':
+    'Native mobile app in the app stores and broad support across the Visma/Spiris ecosystem with many turnkey partner integrations',
   'Etablert kundestøtte og bred kjennskap blant norske regnskapsførere':
     'Established customer support and widespread familiarity among Norwegian accountants',
   'Ingen 12 måneders bindingstid, ingen forhåndsfakturering og ingen ekstra kostnad per bruker':
@@ -652,6 +654,8 @@ const EXACT: Record<string, string> = {
   '0 kr (sending og mottak)': 'NOK 0 (sending and receiving)',
   '0 kr (EDI over Peppol)': 'NOK 0 (EDI over Peppol)',
   'B2C eFaktura, AvtaleGiro, Digipost': 'B2C eFaktura, AvtaleGiro, Digipost',
+  'B2C eFaktura og AvtaleGiro tidlig 2027; brevpost i 2027':
+    'B2C eFaktura and AvtaleGiro early 2027; postal mail in 2027',
   '5 kr/stk (brevpost 12 kr/stk)': 'NOK 5/item (postal mail NOK 12/item)',
   'Mva-melding og AS-årsoppgjør': 'VAT return and AS year-end',
   '0 kr (mva, skattemelding, RF-1086, RR-0002)': 'NOK 0 (VAT, tax return, RF-1086, RR-0002)',
@@ -660,8 +664,8 @@ const EXACT: Record<string, string> = {
   '0 kr, innebygd': 'NOK 0, built in',
   'Ikke tilgjengelig foreløpig': 'Not available yet',
   'Lønn, a-melding og timelister': 'Payroll, A-melding, and timesheets',
-  'camt.053 og pain.001 (0 kr), pluss direkte PSD2 fra 49 kr/mnd':
-    'camt.053 and pain.001 (NOK 0), plus live PSD2 from NOK 49/mo',
+  'camt.053, OCR og pain.001 (0 kr), pluss direkte PSD2 fra 49 kr/mnd':
+    'camt.053, OCR, and pain.001 (NOK 0), plus live PSD2 from NOK 49/mo',
   'Filbasert bankavstemming (ikke Open Banking)': 'File-based bank reconciliation (no Open Banking)',
   'Kildekode og API': 'Source code and API',
   'Offentlig kildekode (selvdrift mulig) og åpent REST-API/MCP':
@@ -669,18 +673,18 @@ const EXACT: Record<string, string> = {
   'Lukket kildekode': 'Closed source',
   'For et lite AS uten ansatte som bare sender faktura på e-post eller EHF, er Gratisregnskap.no 0 kr i året. Sender du B2C eFaktura, AvtaleGiro, Digipost eller brev, betaler du 5–12 kr per sending.':
     'For a small AS without employees only sending email or EHF invoices, Gratisregnskap.no is NOK 0 a year. Sending B2C eFaktura, AvtaleGiro, Digipost, or letters costs NOK 5–12 per item.',
-  'Myntos er også 0 kr i året for både AS og ENK, og dekker i tillegg lønn med a-melding, timelister, prosjekter, reiseregninger og ENK-skattemelding uten tillegg. Valgfrie KI-planer starter på 49 kr/mnd eks. mva for større KI-modeller.':
-    'Myntos is also NOK 0 a year for both AS and ENK, and additionally covers payroll with A-melding, timesheets, projects, travel expenses, and ENK tax returns at no charge. Optional AI plans start at NOK 49/mo excl. VAT for larger AI models.',
+  'Myntos er også 0 kr i året for både AS og ENK, og dekker i tillegg lønn med a-melding, timelister, prosjekter, reiseregninger, nettbutikk- og kassekoblinger og ENK-skattemelding uten tillegg. Valgfrie planer starter på 49 kr/mnd eks. mva for større KI-modeller og direkte PSD2-bankkobling.':
+    'Myntos is also NOK 0 a year for both AS and ENK, and additionally covers payroll with A-melding, timesheets, projects, travel expenses, webshop and POS connectors, and ENK tax returns at no charge. Optional plans start at NOK 49/mo excl. VAT for larger AI models and live PSD2 bank integration.',
   'Kundestøtte på både telefon og e-post fra norsk leverandør':
     'Customer support by both phone and email from a Norwegian provider',
-  'Støtte for utsendelse av B2C eFaktura, AvtaleGiro, Digipost og fysisk brevpost':
-    'Support for sending B2C eFaktura, AvtaleGiro, Digipost, and physical postal mail',
+  'Støtte for utsendelse av B2C eFaktura og AvtaleGiro (begge planlagt tidlig i 2027 i Myntos), Digipost og fysisk brevpost (planlagt i løpet av 2027)':
+    'Support for sending B2C eFaktura and AvtaleGiro (both planned for early 2027 in Myntos), Digipost, and physical postal mail (planned in 2027)',
   'Drift i norske datasentre (Myntos lagrer data i EU/EØS med KI i Norge og EU)':
     'Hosted in Norwegian data centres (Myntos stores data in EU/EEA with AI in Norway and the EU)',
   'Komplett lønnssystem med a-melding (A02/A03/A07), timelister, prosjekter, reiseregning og HR inkludert til 0 kr':
     'Complete payroll system with A-melding (A02/A03/A07), timesheets, projects, travel expenses, and HR included for NOK 0',
-  'Skattemelding med næringsspesifikasjon for både ENK og AS til 0 kr':
-    'Tax return with business specification for both ENK and AS for NOK 0',
+  'Skattemelding med næringsspesifikasjon for både ENK og AS, pluss direkte nettbutikk-, betalings- og kassekoblinger (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og webhook) til 0 kr':
+    'Tax return with business specification for both ENK and AS, plus live webshop, payment, and POS connectors (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, and webhook) for NOK 0',
   'Offentlig kildekode (Elastic License 2.0) med mulighet for selvdrift, samt åpent REST-API og MCP for KI-agenter':
     'Public source code (Elastic License 2.0) with self-hosting, plus an open REST API and MCP for AI agents',
   'du driver ENK eller et AS som trenger lønn, a-melding, timelister, prosjekter eller reiseregninger til 0 kr':
@@ -733,8 +737,8 @@ const EXACT: Record<string, string> = {
     'Closed source; AI agent activation NOK 10 per company',
   'For et selskap med 300 bilag, 12 bankavstemminger, 60 sendte e-postfakturaer og 1 SAF-T-eksport i året blir forbrukskostnaden i Regnio rundt 940 kr/år etter at startkreditten på 30 kr er brukt (eller 0 kr hvis alt føres 100 % manuelt uten KI, e-postutsendelse og SAF-T).':
     'For a company with 300 vouchers, 12 bank reconciliations, 60 emailed invoices, and 1 SAF-T export a year, usage fees in Regnio come to around NOK 940/year after the NOK 30 starter credit (or NOK 0 if everything is done 100% manually without AI, email sending, and SAF-T).',
-  'I Myntos koster alle 300 bilag med KI «Lite», ubegrenset antall selskaper, filbasert bankavstemming, Peppol EHF, e-postutsendelse, SAF-T-eksport og alle Altinn-innleveringer 0 kr i året.':
-    'In Myntos all 300 vouchers with "Lite" AI, unlimited companies, file-based bank reconciliation, Peppol EHF, emailed invoices, SAF-T exports, and all Altinn filings cost NOK 0 per year.',
+  'I Myntos koster alle 300 bilag med KI «Lite», ubegrenset antall selskaper, filbasert bankavstemming, Peppol EHF, e-postutsendelse, nettbutikk- og kassekoblinger, SAF-T-eksport og alle Altinn-innleveringer 0 kr i året (eller 588 kr/år eks. mva med KI Start for direkte PSD2-bankkobling).':
+    'In Myntos, all 300 vouchers with "Lite" AI, unlimited companies, file-based bank reconciliation, Peppol EHF, emailed invoices, webshop and POS connectors, SAF-T exports, and all Altinn filings cost NOK 0 per year (or NOK 588/yr excl. VAT with AI Start for live PSD2 bank integration).',
   'Egen bransjemodul for klinikker og helseaktører (Regnio Helse med timebestilling, Helfo-oppgjør, terminaloppgjør og behandlerlønn)':
     'Dedicated industry module for clinics and healthcare providers (Regnio Helse with online booking, Helfo reconciliation, terminal settlements, and practitioner payroll)',
   'Forbruksbasert betaling uten fast månedsplan hvis du bare trenger sporadiske KI-kjøringer på toppmodeller':
@@ -766,8 +770,8 @@ const EXACT: Record<string, string> = {
   'Oppdatert med 2026-satser (14. desember 2026)': 'Updated with 2026 rates (14 December 2026)',
   'Gratis regnskapskalkulatorer for norske bedrifter':
     'Free accounting calculators for Norwegian businesses',
-  'Beregn mva, arbeidsgiveravgift, kjøregodtgjørelse, lønn mot utbytte og timepris rett i nettleseren. Alle kalkulatorene bruker norske 2026-satser, krever ingen innlogging og sender ingen tall til noen server.':
-    'Calculate VAT, employer’s national insurance (AGA), mileage allowance, salary vs. dividend, and hourly rate right in your browser. Every calculator uses official Norwegian 2026 rates, requires no login, and sends no numbers to any server.',
+  'Beregn mva, arbeidsgiveravgift, kjøregodtgjørelse, lønn mot utbytte, ENK eller AS og timepris rett i nettleseren. Alle kalkulatorene bruker norske 2026-satser, krever ingen innlogging og sender ingen tall til noen server.':
+    'Calculate VAT, employer’s national insurance (AGA), mileage allowance, salary vs. dividend, ENK vs. AS, and hourly rate right in your browser. Every calculator uses official Norwegian 2026 rates, requires no login, and sends no numbers to any server.',
   'Åpne kalkulator →': 'Open calculator →',
   'Mer for norske AS og ENK': 'More for Norwegian AS and ENK companies',
   'Trenger du selve regnskapsprogrammet bak tallene? Hele kjerneregnskapet i Myntos er gratis (0 kr for alltid) for både AS, ENK og holdingselskaper.':
@@ -1039,8 +1043,8 @@ const PATTERNS: PatternRule[] = [
   { pattern: /^Priser i Myntos og (.+)$/, replace: 'Prices in Myntos and $1' },
   { pattern: /^(.+), eks\. mva$/, replace: '$1, excl. VAT' },
   {
-    pattern: /^Det (.+) har som Myntos ikke har ennå$/,
-    replace: 'What $1 has that Myntos does not yet',
+    pattern: /^Det (.+) har som Myntos ikke har i dag$/,
+    replace: 'What $1 has that Myntos does not offer today',
   },
   { pattern: /^(.+) passer bedre hvis$/, replace: '$1 is a better fit if' },
   { pattern: /^Flytte fra (.+)$/, replace: 'Moving from $1' },

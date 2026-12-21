@@ -405,7 +405,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             // Ignore storage errors.
           }
           setStatus(status, `Du har nå tilgang til ${invitation.company_name}.`, 'ok');
-          const dest = invitation.role === 'ansatt' ? `${TIMELISTER_BASE_URL}/` : '/';
+          const dest =
+            invitation.role === 'ansatt' && TIMELISTER_BASE_URL ? `${TIMELISTER_BASE_URL}/` : '/';
           el('#ingress').textContent =
             invitation.role === 'ansatt'
               ? 'Sender deg til timelister.myntos.no …'

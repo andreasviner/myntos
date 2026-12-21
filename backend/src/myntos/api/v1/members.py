@@ -38,7 +38,7 @@ from myntos.core.config import get_settings
 from myntos.core.mail import Delivery
 from myntos.core.security import is_portal_origin
 from myntos.domain.identity import service
-from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.access import Permission, require_can_grant_role, require_permission
 from myntos.domain.identity.errors import PermissionDeniedError
 from myntos.domain.identity.invitation_mail import invitation_mail
 from myntos.domain.identity.models import (
@@ -48,6 +48,7 @@ from myntos.domain.identity.models import (
     OrganizationInvitation,
     OrganizationRole,
 )
+from myntos.domain.ledger.test_company import require_non_test_company
 
 router = APIRouter(tags=["members"])
 
@@ -297,6 +298,9 @@ async def invite_member(
     colleague was emailed before anything has tried: the one fact the inviter
     needs is precisely whether the message went.
     """
+    require_non_test_company(context.company, feature="Invitasjon av brukere")
+    require_permission(context.membership.role, Permission.MEMBER_MANAGE)
+    require_can_grant_role(context.membership.role, payload.role)
     if is_portal_origin(request) and payload.role is not OrganizationRole.EMPLOYEE:
         raise PermissionDeniedError(
             "fra ansatt- eller timelisteportalen kan du bare invitere med rollen Ansatt. "
@@ -317,6 +321,7 @@ async def invite_member(
         employee_id=payload.employee_id,
         portal=payload.portal,
     )
+    await db.commit()
     delivery = await _post_invitation(
         post, invitation, token=token, company=context.company.name, sender=user
     )
@@ -356,6 +361,8 @@ async def resend_invitation(
         invitation_id=invitation_id,
         actor_role=context.membership.role,
     )
+    require_non_test_company(context.company, feature="Invitasjon av brukere")
+    require_permission(context.membership.role, Permission.MEMBER_MANAGE)
     rate_limit.check_invitation_rate_limit(
         user_id=user.id,
         company_id=context.company.id,
@@ -367,6 +374,7 @@ async def resend_invitation(
         invitation_id=invitation_id,
         actor=context.membership,
     )
+    await db.commit()
     delivery = await _post_invitation(
         post,
         invitation,
@@ -514,7 +522,9 @@ async def change_member_role(
             company_name=context.company.name,
             reason=AgentKeyStop.NOT_OWNER,
         )
-    return _member_response(target, is_self=target.user_id == context.membership.user_id)
+    response = _member_response(target, is_self=target.user_id == context.membership.user_id)
+    await db.commit()
+    return response
 
 
 @router.delete("/companies/{company_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -561,3 +571,4 @@ async def remove_member(
         company_name=context.company.name,
         reason=AgentKeyStop.MEMBER_REMOVED,
     )
+    await db.commit()

@@ -759,14 +759,6 @@ def payout_from(stored: dict[str, Any]) -> int | None:
     return payout if isinstance(payout, int) else None
 
 
-def answers_from(stored: dict[str, Any]) -> upersonlig.Answers:
-    return upersonlig.Answers(
-        benefits_with_shareholders=bool(stored["ytelser_til_aksjonaerer"]),
-        wound_up=bool(stored.get("fullt_avviklet")),
-        liquidation_payout=payout_from(stored),
-    )
-
-
 async def record_validation(
     db: AsyncSession,
     *,

@@ -168,6 +168,9 @@ def test_deleting_the_company_shares_nothing_and_opening_it_again_does_not_resum
 def test_a_person_who_chose_to_share_leaves_their_name(client: TestClient) -> None:
     """Myntos keeps what it was given on that choice, so the choice keeps who made it."""
     company = books_of(client)
+    # A second owner ensures the company survives account erasure (otherwise an
+    # empty sole-owned company is deleted outright with ON DELETE CASCADE).
+    join_company(client, company["id"], email=OLA, role="owner")
     assert client.get("/api/v1/account/erasure").json()["keeps_name"] is False
 
     assert share(client, company["id"], "usage").status_code == 200

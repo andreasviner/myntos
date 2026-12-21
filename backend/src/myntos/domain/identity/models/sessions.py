@@ -117,10 +117,6 @@ class UserSession(Base):
 
     user: Mapped[User] = relationship(back_populates="sessions")
 
-    @property
-    def is_revoked(self) -> bool:
-        return self.revoked_at is not None
-
 
 class OAuthLoginAttempt(Base):
     """An in-flight OpenID Connect authorization-code flow.

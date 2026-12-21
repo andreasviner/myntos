@@ -80,7 +80,7 @@ browser, so the page opens the same way next time.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Ingen inntekter eller kostnader er ført ennå.» | Nothing is booked in the company yet | Book the first voucher under «Betaling» ([Record a payment from a receipt](https://myntos.no/llms/help/payments/record-a-payment-from-a-receipt.md)), or bring the books over from the previous program |
+| «Ingen inntekter eller kostnader er ført ennå.» | Nothing is booked in the company yet | Book the first voucher under «Bokfør» ([Record a payment from a receipt](https://myntos.no/llms/help/payments/record-a-payment-from-a-receipt.md)), or bring the books over from the previous program |
 | «Ingen bilag i perioden» | The books have no vouchers in the chosen dates | Choose another period; the card says the date of the last voucher |
 | «Regnskapet i Myntos dekker ikke hele samme periode året før, så tallene sammenlignes ikke.» | The company was not in Myntos for all of the year before, so a percentage would compare a full period with part of one | Nothing is wrong. To compare, bring the earlier year over from the previous program |
 | «Regnskapet i Myntos begynner i …, så månedene før står tomme.» under the monthly charts | The period starts before the company's first voucher in Myntos | Nothing is wrong: the empty months are outside the books, not months with nothing earned |

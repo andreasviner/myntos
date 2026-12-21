@@ -6,13 +6,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <BaseLayout
   title="Opprett konto | Myntos"
-  description="Opprett en Myntos-konto med e-post, Google, Microsoft eller BankID, og inviter kollegaer inn i samme organisasjon."
+  description="Gratis norsk regnskap. Opprett konto med e-post, Google, Microsoft, Apple eller BankID, og sett opp selskapet på neste steg."
+  chrome="minimal"
 >
   <div class="auth-page">
     <div class="auth-head">
       <div>
         <h1>Opprett konto</h1>
-        <p class="lead">Kontoen din hører til en organisasjon. Kollegaer inviteres inn i den samme.</p>
+        <p class="lead" id="register-lead">Gratis for alltid. Opprett kontoen din først, så setter du opp selskapet på neste steg.</p>
       </div>
       <Mascot pose="velkommen" width={104} />
     </div>
@@ -81,8 +82,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
 
     {/* Samtykket må stå der kontoen faktisk opprettes, også for
-        leverandørinnlogging, som er knappene over skjemaet. */}
-    <p class="consent" id="register-consent">
+        leverandørinnlogging, som er knappene over skjemaet. Nøytral klasse og
+        id (ikke «consent») slik at utvidelser som blokkerer informasjonskapsel-
+        bannere aldri fjerner vilkårslenken fra DOM-en. */}
+    <p class="terms-note" id="register-terms">
       Ved å opprette en konto godtar du <a href="/vilkar/">bruksvilkårene</a> og
       <a href="/personvern/">personvernerklæringen</a>.
     </p>
@@ -124,13 +127,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: -0.25rem 0 1rem;
     font-size: 0.9rem;
   }
-  .consent {
+  .terms-note {
     text-align: center;
     margin-top: 1rem;
     font-size: 0.85rem;
     color: var(--muted);
   }
-  .consent a {
+  .terms-note a {
     color: var(--muted);
   }
   .switch {
@@ -143,8 +146,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <script>
   import { ApiError, getProviders, logout, registerAccount } from '../lib/api';
   import { callbackErrorMessage, renderProviderButtons } from '../lib/providers';
-  import { el, setStatus, show } from '../lib/dom';
-  import { currentLanguage } from '../lib/i18n';
+  import { el, maybe, setStatus, show } from '../lib/dom';
+  import { currentLanguage, t } from '../lib/i18n';
   import {
     can,
     clearClientSessionState,
@@ -155,25 +158,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { mountTurnstile, type TurnstileController } from '../lib/turnstile';
 
   const status = el<HTMLParagraphElement>('#status');
-  const alreadyCard = el<HTMLDivElement>('#already-signed-in');
-  const alreadyUser = el<HTMLElement>('#already-signed-in-user');
-  const alreadyAddCompany = el<HTMLAnchorElement>('#already-signed-in-add-company');
-  const alreadyLogout = el<HTMLButtonElement>('#already-signed-in-logout');
-  const registerStep = el<HTMLDivElement>('#register-step');
-  const registerConsent = el<HTMLParagraphElement>('#register-consent');
-  const authSwitch = el<HTMLParagraphElement>('#auth-switch');
+  const alreadyCard = maybe<HTMLDivElement>('#already-signed-in');
+  const alreadyUser = maybe<HTMLElement>('#already-signed-in-user');
+  const alreadyAddCompany = maybe<HTMLAnchorElement>('#already-signed-in-add-company');
+  const alreadyLogout = maybe<HTMLButtonElement>('#already-signed-in-logout');
+  const registerStep = maybe<HTMLDivElement>('#register-step');
+  const registerTerms = maybe<HTMLParagraphElement>('#register-terms');
+  const authSwitch = maybe<HTMLParagraphElement>('#auth-switch');
   const form = el<HTMLFormElement>('#register-form');
   const submit = el<HTMLButtonElement>('#submit');
   const passwordField = el<HTMLInputElement>('input[name="password"]');
   const emailField = el<HTMLInputElement>('input[name="email"]');
-  const turnstileSlot = el<HTMLDivElement>('#turnstile-slot');
+  const turnstileSlot = maybe<HTMLDivElement>('#turnstile-slot');
   let turnstile: TurnstileController = mountTurnstile(turnstileSlot, { siteKey: null });
 
-  // Where to go once the account exists. Usually the front page; an invitation
-  // sends people here with `?neste=` pointing back at itself, and dropping that
-  // would mean signing up and then losing the invitation that asked you to.
+  function showIfPresent(node: HTMLElement | null, visible: boolean): void {
+    if (node !== null) show(node, visible);
+  }
+
+  // Where to go once the account exists. A fresh email signup goes straight
+  // into company setup (/nytt-selskap/) instead of landing on an empty
+  // overview; an invitation passes `?neste=` pointing back at itself so the
+  // user returns to accept it. Provider buttons keep `next` (default `/`),
+  // and the OIDC callback sends brand-new accounts straight to `/nytt-selskap/`.
   const params = new URLSearchParams(window.location.search);
-  const next = safeNext(params.get('neste'));
+  const explicitNext = params.get('neste');
+  const next = safeNext(explicitNext);
+  const emailSignupDestination = explicitNext !== null ? next : '/nytt-selskap/';
 
   // An invitation stores email/name in sessionStorage (SEC-24) so PII and
   // tokens never appear in query logs; keep legacy ?epost=&navn= fallback.
@@ -191,14 +202,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     (typeof pendingInvite?.email === 'string' ? pendingInvite.email : null);
   if (invited !== null && invited !== '') {
     emailField.value = invited;
-    el('#email-hint').textContent = 'Invitasjonen gjelder denne adressen.';
+    const emailHint = maybe('#email-hint');
+    if (emailHint !== null) emailHint.textContent = 'Invitasjonen gjelder denne adressen.';
+  }
+  if (
+    (invited !== null && invited !== '') ||
+    (explicitNext !== null && explicitNext.startsWith('/invitasjon'))
+  ) {
+    const registerLead = maybe('#register-lead');
+    if (registerLead !== null) {
+      registerLead.textContent = t(
+        'Opprett kontoen din, så kommer du rett tilbake til invitasjonen.',
+        'Create your account and you will return straight to the invitation.',
+      );
+    }
   }
 
   const invitedName =
     params.get('navn') ??
     (typeof pendingInvite?.full_name === 'string' ? pendingInvite.full_name : null);
   if (invitedName !== null && invitedName !== '') {
-    el<HTMLInputElement>('[name="full_name"]').value = invitedName;
+    const nameField = maybe<HTMLInputElement>('[name="full_name"]');
+    if (nameField !== null) nameField.value = invitedName;
   }
 
   // En registrering med leverandør som feilet, kommer tilbake hit med en fast
@@ -212,28 +237,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   void loadSession().then((session) => {
-    if (session === null) return;
-    alreadyUser.textContent = session.user.full_name || session.user.email;
+    if (session === null || alreadyCard === null) return;
+    if (alreadyUser !== null) {
+      alreadyUser.textContent = session.user.full_name || session.user.email;
+    }
     const mayAdd = session.memberships.some((m) =>
       can(session, m.organization_id, 'organization:manage'),
     );
-    show(alreadyAddCompany, mayAdd);
+    showIfPresent(alreadyAddCompany, mayAdd);
     show(alreadyCard, true);
-    show(registerStep, false);
-    show(registerConsent, false);
-    show(authSwitch, false);
+    showIfPresent(registerStep, false);
+    showIfPresent(registerTerms, false);
+    showIfPresent(authSwitch, false);
   });
 
-  alreadyLogout.addEventListener('click', () => {
+  alreadyLogout?.addEventListener('click', () => {
     alreadyLogout.disabled = true;
     void logout()
       .catch(() => undefined)
       .finally(() => {
         clearClientSessionState();
-        show(alreadyCard, false);
-        show(registerStep, true);
-        show(registerConsent, true);
-        show(authSwitch, true);
+        showIfPresent(alreadyCard, false);
+        showIfPresent(registerStep, true);
+        showIfPresent(registerTerms, true);
+        showIfPresent(authSwitch, true);
         alreadyLogout.disabled = false;
       });
   });
@@ -257,12 +284,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // the same cached call in lib/api.
   void getProviders()
     .then(({ password_min_length: minimum, turnstile_site_key: siteKey, email_delivery: mailed }) => {
-      el('#password-hint').textContent =
-        `Minst ${minimum} tegn. Lengde teller mer enn krøllete tegn.`;
+      const passwordHint = maybe('#password-hint');
+      if (passwordHint !== null) {
+        passwordHint.textContent = `Minst ${minimum} tegn. Lengde teller mer enn krøllete tegn.`;
+      }
       // Advisory only: the form is novalidate, and the server has the last word.
       passwordField.minLength = minimum;
-      show(
-        el('#bankid-frigjor-hjelp'),
+      showIfPresent(
+        maybe('#bankid-frigjor-hjelp'),
         mailed && callbackError === 'email_belongs_to_bankid_account',
       );
       if (siteKey) {
@@ -294,28 +323,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
 
+    const submitLabel = submit.textContent ?? t('Opprett konto', 'Create account');
     submit.disabled = true;
+    submit.textContent = t('Oppretter konto …', 'Creating account …');
     setStatus(status, '');
-    show(el('#bankid-frigjor-hjelp'), false);
+    showIfPresent(maybe('#bankid-frigjor-hjelp'), false);
     void registerAccount({
       email,
       password,
       full_name: fullName,
       ...(turnstileToken !== null ? { turnstile_token: turnstileToken } : {}),
     })
-      .then(async () => {
-        // Sender en anonym sign_up-hendelse i Advanced Consent Mode v2 (med
-        // annonsekapsler etter «Godta», ellers kapselløst), og hopper alltid
-        // over invitasjonslenker med ?epost=.
-        // Må kjøres før rememberAuth('inn') mens /registrer/ fortsatt er en
-        // utlogget offentlig side uten regnskaps-DOM (SEC-31); ellers avbryter
-        // trackSignUp på signedInHint() og ingen e-postregistreringer måles.
-        // Lastes dynamisk så en blokkert modul aldri kan stoppe registreringen.
-        await import('../lib/siteprefs')
-          .then(({ trackSignUp }) => trackSignUp('email'))
-          .catch(() => undefined);
+      .then(() => {
         rememberAuth('inn');
-        window.location.href = next;
+        window.location.href = emailSignupDestination;
       })
       .catch((error: unknown) => {
         turnstile.reset();
@@ -323,6 +344,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           status,
           error instanceof ApiError ? error.message : 'Vi fikk ikke opprettet kontoen.',
         );
+        submit.textContent = submitLabel;
         submit.disabled = false;
       });
   });

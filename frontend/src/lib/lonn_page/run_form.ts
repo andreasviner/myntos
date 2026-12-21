@@ -1,3 +1,4 @@
+import { normaliseAmount } from '../amount';
 import {
   ApiError,
   type Employment,
@@ -31,7 +32,8 @@ import {
   parseOverrideExtraTaxMinPercent,
   parseOverrideTargetTax,
 } from '../lonn';
-import { cell, normalizeDecimal, taxAmountCell, type LonnPageContext } from './state';
+import { isIsoDateString, parseMonthInput, parseYearInput } from './form_validation';
+import { cell, refreshSafely, taxAmountCell, type LonnPageContext } from './state';
 
 export interface RunFormController {
   renderRunOverridesForPeriod(): void;
@@ -367,7 +369,9 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
     ctx.varLinesHost.append(row);
   }
 
-  function collectVariableLines(): ExtendedPayrollVariableLinePayload[] {
+  function collectVariableLines():
+    | { ok: true; lines: ExtendedPayrollVariableLinePayload[] }
+    | { ok: false; error: string } {
     const items: ExtendedPayrollVariableLinePayload[] = [];
     for (const row of ctx.varLinesHost.querySelectorAll<HTMLElement>('.var-row')) {
       const empId = Number(row.querySelector<HTMLSelectElement>('.vl-emp')?.value ?? '0');
@@ -382,34 +386,53 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         ? false
         : (row.querySelector<HTMLInputElement>('.vl-fp')?.checked ?? true);
       if (kind === 'timelonn' || kind === 'overtid') {
-        const hours = normalizeDecimal(row.querySelector<HTMLInputElement>('.vl-hours')?.value ?? '');
-        const rate = normalizeDecimal(row.querySelector<HTMLInputElement>('.vl-rate')?.value ?? '');
+        const hoursRaw = row.querySelector<HTMLInputElement>('.vl-hours')?.value.trim() ?? '';
+        const rateRaw = row.querySelector<HTMLInputElement>('.vl-rate')?.value.trim() ?? '';
+        const hours = hoursRaw ? normaliseAmount(hoursRaw, 2) : null;
+        const rate = rateRaw ? normaliseAmount(rateRaw, 2) : null;
+        if (hours === null || Number(hours) <= 0 || rate === null || Number(rate) <= 0) {
+          return {
+            ok: false,
+            error: t(
+              'Timelønn og overtid krever gyldig antall timer og timesats større enn 0.',
+              'Hourly wages and overtime require valid hours and hourly rate greater than 0.',
+            ),
+          };
+        }
         items.push({
           employee_id: empId,
           kind,
           description: desc,
-          hours: hours || null,
-          rate: rate || null,
+          hours,
+          rate,
           feriepenger_eligible: fpEligible,
           is_net_deduction: false,
           pay_code_id: payCodeId,
         });
       } else {
-        const amount = normalizeDecimal(
-          row.querySelector<HTMLInputElement>('.vl-amount')?.value ?? '',
-        );
+        const amountRaw = row.querySelector<HTMLInputElement>('.vl-amount')?.value.trim() ?? '';
+        const amount = amountRaw ? normaliseAmount(amountRaw, 2) : null;
+        if (amount === null || Number(amount) <= 0) {
+          return {
+            ok: false,
+            error: t(
+              'Oppgi et gyldig beløp større enn 0 kr på hver variabel lønnslinje.',
+              'Enter a valid amount greater than 0 NOK on each variable payroll line.',
+            ),
+          };
+        }
         items.push({
           employee_id: empId,
           kind,
           description: desc,
-          amount: amount || null,
+          amount,
           feriepenger_eligible: fpEligible,
           is_net_deduction: kind === 'trekk' && isNet,
           pay_code_id: payCodeId,
         });
       }
     }
-    return items;
+    return { ok: true, lines: items };
   }
 
   function renderReadyClaims(list: ReadyTravelClaim[]): void {
@@ -428,11 +451,8 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         const info = document.createElement('span');
         const bookedLabel = claim.is_booked ? 'bokført på 2910' : 'godkjent, bokføres i LONN';
         const empLabel = claim.matched_employee_name
-          ? t(`Ansatt: ${claim.matched_employee_name}`, `Employee: ${claim.matched_employee_name}`)
-          : t(
-              'Mangler ansattkobling (koble til ansatt på /reise/ først)',
-              'Missing employee link (link employee on /reise/ first)',
-            );
+          ? `Ansatt: ${claim.matched_employee_name}`
+          : 'Mangler ansattkobling (koble til ansatt på /reise/ først)';
         const taxPart =
           Number(claim.taxable_amount) > 0
             ? ` (trekkfritt ${kroner(claim.tax_free_amount)}, trekkpliktig ${kroner(claim.taxable_amount)})`
@@ -501,7 +521,35 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
   function buildRunPayloadFromForm():
     | { ok: true; payload: ExtendedPayrollRunInputPayload }
     | { ok: false; error: string } {
+    const year = parseYearInput(el<HTMLInputElement>('#run-year').value);
+    if (year === null) {
+      return {
+        ok: false,
+        error: t(
+          'Oppgi et gyldig inntektsår mellom 2020 og 2100.',
+          'Enter a valid income year between 2020 and 2100.',
+        ),
+      };
+    }
+    const month = parseMonthInput(el<HTMLSelectElement>('#run-month').value);
+    if (month === null) {
+      return {
+        ok: false,
+        error: t('Velg en gyldig måned mellom 1 og 12.', 'Select a valid month between 1 and 12.'),
+      };
+    }
     const paydayVal = el<HTMLInputElement>('#run-payday').value.trim();
+    if (paydayVal && !isIsoDateString(paydayVal)) {
+      return {
+        ok: false,
+        error: t(
+          'Oppgi en gyldig utbetalingsdato (ÅÅÅÅ-MM-DD).',
+          'Enter a valid payday (YYYY-MM-DD).',
+        ),
+      };
+    }
+    const varLinesRes = collectVariableLines();
+    if (!varLinesRes.ok) return varLinesRes;
     const travelClaimIds = Array.from(
       document.querySelectorAll<HTMLInputElement>('.ready-claim-cb:checked'),
     ).map((cb) => Number(cb.value));
@@ -523,17 +571,11 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
       const baseRaw = row.querySelector<HTMLInputElement>('.run-ov-base')?.value ?? '';
       const targetTaxRaw = row.querySelector<HTMLInputElement>('.run-ov-target-tax')?.value ?? '';
       const bonusRaw = row.querySelector<HTMLInputElement>('.run-ov-bonus')?.value ?? '';
-      const baseRes = parseNonNegativeAmount(
-        baseRaw,
-        t(`grunnlønn for ${empName}`, `base salary for ${empName}`),
-      );
+      const baseRes = parseNonNegativeAmount(baseRaw, `grunnlønn for ${empName}`);
       if (!baseRes.ok) return baseRes;
       const targetTaxRes = parseOverrideTargetTax(targetTaxRaw, empName);
       if (!targetTaxRes.ok) return targetTaxRes;
-      const bonusRes = parseNonNegativeAmount(
-        bonusRaw,
-        t(`bonus for ${empName}`, `bonus for ${empName}`),
-      );
+      const bonusRes = parseNonNegativeAmount(bonusRaw, `bonus for ${empName}`);
       if (!bonusRes.ok) return bonusRes;
       const extraRow = extraRowsByEmp.get(empId);
       const extraAmtRaw =
@@ -575,13 +617,13 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
     return {
       ok: true,
       payload: {
-        year: Number(el<HTMLInputElement>('#run-year').value),
-        month: Number(el<HTMLSelectElement>('#run-month').value),
+        year,
+        month,
         payday: paydayVal || null,
         is_june_settlement: el<HTMLInputElement>('#run-june').checked,
         halv_skatt: el<HTMLInputElement>('#run-halv-skatt').checked,
         overrides,
-        variable_lines: collectVariableLines(),
+        variable_lines: varLinesRes.lines,
         travel_claim_ids: travelClaimIds,
       },
     };
@@ -654,7 +696,7 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
           `Opprettet utkast til lønnskjøring for ${formatPeriodLabel(created.year, created.month)}.`,
           'ok',
         );
-        return ctx.actions.refreshAll();
+        return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
         setStatus(

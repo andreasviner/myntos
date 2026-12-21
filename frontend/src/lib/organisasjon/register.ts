@@ -5,6 +5,7 @@
 import { ApiError, type Company, getCompanyRegister, refreshCompany, type RegisterAccess, type RegisteredRoleWithAccess } from '../api';
 import { el, setStatus, show } from '../dom';
 import { isoDate, kroner, orgnummer } from '../format';
+import { isTestCompany } from '../session';
 import { ROLES, field, type OrgContext } from './state';
 
 export function createRegister(ctx: OrgContext) {
@@ -325,7 +326,7 @@ export function createRegister(ctx: OrgContext) {
    * one quiet fetch, which then stores it for every visit after this one.
    */
   async function loadStoredRegister(company: Company): Promise<void> {
-    if (company.orgnr === null) {
+    if (company.orgnr === null || isTestCompany(company)) {
       ctx.state.register = null;
       showRegister();
       showRegisterAge();

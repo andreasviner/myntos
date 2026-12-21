@@ -1,67 +1,53 @@
 /**
- * Invoice form lifecycle, defaults, copy-previous, AI draft proposal fill, load draft, save, and discard.
+ * Invoice form lifecycle, defaults, copy-previous, load draft, save, and discard.
  */
 import {
   ApiError,
   copyFaktura,
   createFaktura,
   deleteFaktura,
-  draftFaktura,
   getFaktura,
   updateFaktura,
   type Faktura,
-  type FakturaDraft,
-  type KiLevel,
-  type RegisterBuyerSuggestion,
 } from '../api';
 import { uploadInvoiceExtraAttachment } from '../api_portal';
-import { populateCountrySelect } from '../countries';
 import { el, setStatus, show } from '../dom';
-import { formatBuyerAddressLine, formatBuyerOrgnr } from '../faktura-buyer';
-import { isoDate, todayIso } from '../format';
-import { t } from '../i18n';
 import {
-  acceptRegisterBuyerSuggestion,
-  describeFill,
-  dismissRegisterBuyerSuggestion,
-  FILLABLE_FIELDS,
-  planFill,
-  shouldAskRegisterBuyerSuggestion,
-  type FillableField,
-  type FillPlan,
-  type FormState,
-} from '../invoice-proposal';
+  formatDecimalInput,
+  formatExchangeRateValue,
+  formatPriceInput,
+  isoDate,
+  todayIso,
+} from '../format';
+import { t } from '../i18n';
 import { normalizePdfStyle } from '../pdfstyle';
+import {
+  getBuyerField,
+  resetBuyerDraft,
+  setBuyerField,
+  syncManualBuyerDom,
+} from './buyer_fields';
 import { blank, setChecked, setField, value } from './dom';
+import {
+  bindDraftAiEvents,
+  clearKiMarks,
+  clearPendingBuyerSuggestion,
+  requestProposal,
+  resetFormFieldsVisibility,
+  revealFormFields,
+  unmarkKi,
+} from './draft_ai';
 import { ORGNR_HINT, addIsoDays, digitsOf } from './labels';
 import type { FakturaContext } from './state';
 
-/**
- * Show the full invoice form underneath the KI box, one-way until reset.
- *
- * Mirrors /kontantstrom/: once KI has produced a proposal or the user chose
- * manual entry, all invoice fields stay visible so nothing folds away while
- * they are editing.
- */
-export function revealFormFields(ctx: FakturaContext): void {
-  ctx.dom.fakturaFields.hidden = false;
-  ctx.dom.manualRow.hidden = true;
-}
-
-export function resetFormFieldsVisibility(ctx: FakturaContext): void {
-  if (ctx.state.kiOffered) {
-    ctx.dom.fakturaFields.hidden = true;
-    ctx.dom.manualRow.hidden = false;
-  } else {
-    revealFormFields(ctx);
-  }
-}
+export { requestProposal, resetFormFieldsVisibility, revealFormFields };
 
 export function resetForm(ctx: FakturaContext): void {
   ctx.state.editing = null;
   ctx.dom.form.reset();
   ctx.state.inheritedReference = null;
   ctx.state.inheritedOrderReference = null;
+  ctx.state.untouchedPartyId = undefined;
   ctx.state.buyerEditOpen = false;
   ctx.state.buyerSearchOpen = false;
   ctx.state.buyerEditedFromSaved = false;
@@ -78,12 +64,13 @@ export function resetForm(ctx: FakturaContext): void {
   ctx.state.registered = null;
   el('#form-title').textContent = t('Ny faktura', 'New invoice');
   el<HTMLTextAreaElement>('#fill-text').value = '';
+  ctx.widgets.ki.clearAttachments('faktura-fyll');
   clearPendingBuyerSuggestion(ctx);
   setStatus(el('#fill-status'), '');
   clearKiMarks(ctx);
   ctx.dom.orgnrHint.textContent = ORGNR_HINT;
   setDefaults(ctx);
-  populateCountrySelect(el<HTMLSelectElement>('#buyer-country'), 'NO');
+  resetBuyerDraft(ctx);
   setField(ctx.dom, 'currency_code', 'NOK');
   setField(ctx.dom, 'exchange_rate', '');
   setField(ctx.dom, 'exchange_rate_date', '');
@@ -116,7 +103,11 @@ export function resetForm(ctx: FakturaContext): void {
   );
 }
 
-export function syncPrevMonthShortcut(ctx: FakturaContext, btn: HTMLButtonElement, onClick: (iso: string) => void): void {
+export function syncPrevMonthShortcut(
+  ctx: FakturaContext,
+  btn: HTMLButtonElement,
+  onClick: (iso: string) => void,
+): void {
   const lawful = ctx.state.catalogue.previous_month_end_lawful_date ?? null;
   show(btn, lawful !== null);
   if (lawful !== null) {
@@ -142,7 +133,9 @@ export function setDefaults(ctx: FakturaContext): void {
   if (due !== null) {
     due.value = addIsoDays(today, ctx.state.catalogue.default_payment_term_days);
   }
-  if (ctx.state.company.city !== null && ctx.state.company.city !== '') setField(ctx.dom, 'delivery_place', ctx.state.company.city);
+  if (ctx.state.company.city !== null && ctx.state.company.city !== '') {
+    setField(ctx.dom, 'delivery_place', ctx.state.company.city);
+  }
   // Standardverdier og ikke svar, så en dato eller et sted den innlimte
   // teksten nevner, kan ta plassen deres.
   ctx.state.untouched = {
@@ -161,7 +154,7 @@ export function setDefaults(ctx: FakturaContext): void {
  */
 export function previousDocument(ctx: FakturaContext): Faktura | null {
   const partyId = ctx.dom.partySelect.value === '' ? null : Number(ctx.dom.partySelect.value);
-  const orgnr = digitsOf(value(ctx.dom.form, 'buyer_orgnr'));
+  const orgnr = digitsOf(getBuyerField(ctx, 'buyer_orgnr'));
   if (partyId === null && orgnr.length !== 9) return null;
   return (
     ctx.state.documents.find(
@@ -227,197 +220,6 @@ export function linesAreBlank(ctx: FakturaContext): boolean {
   );
 }
 
-// --- Skjemaet fra en innlimt tekst ------------------------------------------------
-//
-// Boksen øverst: kundens e-post med fakturaopplysningene, eller en setning om
-// salget, inn; kjøper, datoer, referanse og linjer ut. Hva som får skrives
-// hvor, avgjøres i lib/invoice-proposal.ts, der regelen er testet: bare felt
-// som står slik skjemaet satte dem, og kjøperen helt eller ikke i det hele
-// tatt. Hvilken registrert kunde teksten mener, har backend avgjort mot
-// selskapets eget kunderegister.
-
-export function markKi(ctx: FakturaContext, name: string): void {
-  const field = ctx.dom.form.querySelector(`[name="${name}"]`)?.closest<HTMLElement>('.field');
-  if (field !== null && field !== undefined) field.dataset.source = 'ki';
-}
-
-export function unmarkKi(_ctx: FakturaContext, node: Element): void {
-  const field = node.closest<HTMLElement>('.field');
-  if (field?.dataset.source === 'ki') delete field.dataset.source;
-}
-
-export function clearKiMarks(ctx: FakturaContext): void {
-  for (const field of ctx.dom.form.querySelectorAll<HTMLElement>('.field[data-source="ki"]')) {
-    delete field.dataset.source;
-  }
-}
-
-export function formState(ctx: FakturaContext): FormState {
-  const values = Object.fromEntries(
-    FILLABLE_FIELDS.map((name) => [name, value(ctx.dom.form, name)]),
-  ) as Record<FillableField, string>;
-  return { partyId: ctx.dom.partySelect.value, values, untouched: ctx.state.untouched };
-}
-
-export function applyFill(ctx: FakturaContext, plan: FillPlan): void {
-  if (plan.partyId !== null) {
-    ctx.dom.partySelect.value = String(plan.partyId);
-    markKi(ctx, 'party_id');
-  }
-  const filled = Object.entries(plan.fields) as [FillableField, string][];
-  for (const [name, text] of filled) {
-    setField(ctx.dom, name, text);
-    ctx.state.untouched[name] = text;
-  }
-  if (plan.business !== null) setChecked(ctx.dom, 'buyer_is_business', plan.business);
-  // Slått opp i Enhetsregisteret som om nummeret var skrevet: registeret
-  // fyller bare felt som står tomme, og linjen under nummeret sier om
-  // kjøperen er slettet eller konkurs. Nummeret kan stå i teksten, eller
-  // backend kan ha funnet det i registeret på navnet alene
-  // (buyer_orgnr_source), og adressen fylles likt for begge. Før merkingen,
-  // fordi skrivingen tar merket av feltet den skjer i.
-  if (plan.fields.buyer_orgnr !== undefined) {
-    ctx.dom.form
-      .querySelector('[name="buyer_orgnr"]')
-      ?.dispatchEvent(new Event('input', { bubbles: true }));
-  }
-  for (const [name] of filled) markKi(ctx, name);
-  if (plan.partyId !== null || Object.keys(plan.fields).some((f) => f.startsWith('buyer_'))) {
-    ctx.state.buyerEditOpen = false;
-    ctx.state.buyerSearchOpen = false;
-  }
-  if (plan.fields.delivery_date !== undefined) ctx.actions.syncInvoiceVatState();
-  ctx.actions.updateBuyerContext();
-  ctx.actions.updateNoteSummary();
-  ctx.actions.updateAdvancedSummary();
-}
-
-export function clearPendingBuyerSuggestion(ctx: FakturaContext): void {
-  ctx.state.pendingProposal = null;
-  ctx.dom.fillBuyerConfirm.hidden = true;
-  ctx.dom.fillBuyerConfirmQuestion.textContent = '';
-  ctx.dom.fillBuyerConfirmMeta.textContent = '';
-  ctx.dom.fillBuyerConfirmMeta.hidden = true;
-}
-
-export function showPendingBuyerSuggestion(ctx: FakturaContext, proposal: FakturaDraft): void {
-  const suggestion = proposal.buyer_register_suggestion;
-  if (!suggestion) return;
-  ctx.state.pendingProposal = proposal;
-  const orgFmt = formatBuyerOrgnr(suggestion.orgnr);
-  ctx.dom.fillBuyerConfirmQuestion.textContent = t(
-    `Mente du «${suggestion.name}» (org.nr. ${orgFmt})?`,
-    `Did you mean "${suggestion.name}" (org. no. ${orgFmt})?`,
-  );
-  const metaParts: string[] = [];
-  const hasAddress = Boolean(
-    suggestion.address_line?.trim() || suggestion.postal_code?.trim() || suggestion.city?.trim(),
-  );
-  if (hasAddress) {
-    metaParts.push(
-      formatBuyerAddressLine({
-        addressLine: suggestion.address_line ?? '',
-        postalCode: suggestion.postal_code ?? '',
-        city: suggestion.city ?? '',
-        country: suggestion.country || 'NO',
-      }),
-    );
-  }
-  if (suggestion.bankrupt) metaParts.push(t('Under konkurs', 'In bankruptcy'));
-  else if (suggestion.under_liquidation) {
-    metaParts.push(t('Under avvikling', 'Under liquidation'));
-  }
-  ctx.dom.fillBuyerConfirmMeta.textContent = metaParts.join(' · ');
-  show(ctx.dom.fillBuyerConfirmMeta, metaParts.length > 0);
-  ctx.dom.fillBuyerConfirmNo.textContent =
-    proposal.buyer_name !== null && proposal.buyer_name.trim() !== ''
-      ? t(`Nei, bruk «${proposal.buyer_name}»`, `No, keep "${proposal.buyer_name}"`)
-      : t('Nei', 'No');
-  setStatus(el('#fill-status'), '');
-  ctx.dom.fillBuyerConfirm.hidden = false;
-  ctx.dom.fillBuyerConfirmYes.focus();
-}
-
-export function completeProposalFill(ctx: FakturaContext, 
-  proposal: FakturaDraft,
-  confirmedSuggestion?: RegisterBuyerSuggestion | null,
-): void {
-  const status = el('#fill-status');
-  const plan = planFill(proposal, formState(ctx), ctx.state.parties);
-  applyFill(ctx, plan);
-  if (plan.partyId === null && confirmedSuggestion && confirmedSuggestion.country) {
-    populateCountrySelect(
-      el<HTMLSelectElement>('#buyer-country'),
-      confirmedSuggestion.country || 'NO',
-    );
-    ctx.actions.updateBuyerContext();
-  }
-  // Et skjema som alt har linjer, får de nye under, aldri i stedet.
-  if (proposal.lines.length > 0) {
-    if (linesAreBlank(ctx)) ctx.dom.linesBox.replaceChildren();
-    for (const line of proposal.lines) ctx.actions.addLine({ ...line, discount_percent: '0' }, 'ki');
-  }
-  ctx.actions.recalculate();
-  revealFormFields(ctx);
-
-  const filledAny =
-    plan.partyId !== null || Object.keys(plan.fields).length > 0 || proposal.lines.length > 0;
-  const said = [
-    describeFill(plan, proposal.lines.length),
-    filledAny
-      ? t(
-          'Kontroller alt som er merket KI. Det er du som utsteder fakturaen.',
-          'Review everything marked AI. You are the one issuing the invoice.',
-        )
-      : '',
-    ...proposal.warnings,
-    filledAny && proposal.lines.length === 0
-      ? t('Skriv inn linjene under «Linjer».', 'Enter the lines under "Lines".')
-      : '',
-  ];
-  setStatus(status, said.filter((part) => part !== '').join(' '), filledAny ? 'ok' : undefined);
-}
-
-export async function requestProposal(ctx: FakturaContext, explicitLevel?: KiLevel): Promise<void> {
-  const text = el<HTMLTextAreaElement>('#fill-text').value.trim();
-  const status = el('#fill-status');
-  const button = el<HTMLButtonElement>('#fill-draft');
-  clearPendingBuyerSuggestion(ctx);
-  if (text === '') {
-    setStatus(
-      status,
-      t(
-        'Lim inn e-posten fra kunden, eller skriv noen ord om salget.',
-        'Paste the email from the customer, or write a few words about the sale.',
-      ),
-    );
-    return;
-  }
-  button.disabled = true;
-  const level = explicitLevel ?? ctx.widgets.ki.level('faktura-fyll');
-  setStatus(status, t('Fyller ut fakturaen …', 'Filling in the invoice …'), 'ok');
-  try {
-    const proposal = await draftFaktura(ctx.state.company.id, text, level);
-    ctx.widgets.ki.answered(level, proposal.ki_level);
-    const previewPlan = planFill(proposal, formState(ctx), ctx.state.parties);
-    if (shouldAskRegisterBuyerSuggestion(proposal, previewPlan)) {
-      showPendingBuyerSuggestion(ctx, proposal);
-      return;
-    }
-    completeProposalFill(ctx, proposal);
-  } catch (error: unknown) {
-    revealFormFields(ctx);
-    setStatus(
-      status,
-      error instanceof ApiError
-        ? error.message
-        : t('Vi fikk ikke fylt ut fakturaen.', 'Could not fill in the invoice.'),
-    );
-  } finally {
-    button.disabled = false;
-  }
-}
-
 export function loadIntoForm(ctx: FakturaContext, document_: Faktura): void {
   ctx.actions.closeDetail();
   ctx.actions.closeRedate();
@@ -426,21 +228,19 @@ export function loadIntoForm(ctx: FakturaContext, document_: Faktura): void {
   // Det et lagret utkast sier, er utkastets, og boksen øverst fyller bare
   // inn tomme felt i det.
   ctx.state.untouched = {};
+  ctx.state.untouchedPartyId = undefined;
   clearKiMarks(ctx);
   clearPendingBuyerSuggestion(ctx);
   setStatus(el('#fill-status'), '');
   ctx.dom.orgnrHint.textContent = ORGNR_HINT;
   el('#form-title').textContent = t('Endre utkast', 'Edit draft');
   ctx.dom.partySelect.value = document_.party_id === null ? '' : String(document_.party_id);
-  setField(ctx.dom, 'buyer_name', document_.buyer_name);
-  setField(ctx.dom, 'buyer_orgnr', document_.buyer_orgnr ?? '');
-  setField(ctx.dom, 'buyer_address_line', document_.buyer_address_line ?? '');
-  setField(ctx.dom, 'buyer_postal_code', document_.buyer_postal_code ?? '');
-  setField(ctx.dom, 'buyer_city', document_.buyer_city ?? '');
-  populateCountrySelect(
-    el<HTMLSelectElement>('#buyer-country'),
-    document_.buyer_country || 'NO',
-  );
+  setBuyerField(ctx, 'buyer_name', document_.buyer_name);
+  setBuyerField(ctx, 'buyer_orgnr', document_.buyer_orgnr ?? '');
+  setBuyerField(ctx, 'buyer_address_line', document_.buyer_address_line ?? '');
+  setBuyerField(ctx, 'buyer_postal_code', document_.buyer_postal_code ?? '');
+  setBuyerField(ctx, 'buyer_city', document_.buyer_city ?? '');
+  setBuyerField(ctx, 'buyer_country', document_.buyer_country || 'NO');
   setField(ctx.dom, 'issue_date', document_.issue_date ?? todayIso());
   setField(ctx.dom, 'delivery_date', document_.delivery_date ?? '');
   setField(ctx.dom, 'delivery_place', document_.delivery_place ?? '');
@@ -468,25 +268,28 @@ export function loadIntoForm(ctx: FakturaContext, document_: Faktura): void {
   setChecked(ctx.dom, 'buyer_is_business', document_.buyer_is_business);
   setChecked(ctx.dom, 'reverse_charge', document_.reverse_charge);
   setField(ctx.dom, 'currency_code', document_.currency_code || 'NOK');
-  setField(ctx.dom, 
+  setField(
+    ctx.dom,
     'exchange_rate',
     document_.currency_code !== 'NOK' && document_.exchange_rate
-      ? document_.exchange_rate.replace('.', ',')
+      ? formatExchangeRateValue(document_.exchange_rate)
       : '',
   );
   setField(ctx.dom, 'exchange_rate_date', document_.exchange_rate_date ?? '');
   ctx.actions.syncFxUI();
   setField(ctx.dom, 'language', document_.language ?? 'nb');
-  ctx.actions.setFormPdfStyle(normalizePdfStyle(document_.pdf_style ?? ctx.state.company.invoice_pdf_style));
+  ctx.actions.setFormPdfStyle(
+    normalizePdfStyle(document_.pdf_style ?? ctx.state.company.invoice_pdf_style),
+  );
   ctx.widgets.syncSpellcheck();
   const docPct = Number(document_.document_discount_percent ?? '0');
   const docAmt = Number(document_.document_discount_amount ?? '0');
   if (docPct > 0) {
     setField(ctx.dom, 'document_discount_mode', 'percent');
-    setField(ctx.dom, 'document_discount_value', String(docPct).replace('.', ','));
+    setField(ctx.dom, 'document_discount_value', formatDecimalInput(document_.document_discount_percent));
   } else if (docAmt > 0) {
     setField(ctx.dom, 'document_discount_mode', 'amount');
-    setField(ctx.dom, 'document_discount_value', String(docAmt).replace('.', ','));
+    setField(ctx.dom, 'document_discount_value', formatPriceInput(document_.document_discount_amount));
   } else {
     setField(ctx.dom, 'document_discount_mode', 'none');
     setField(ctx.dom, 'document_discount_value', '');
@@ -524,7 +327,14 @@ export function loadIntoForm(ctx: FakturaContext, document_: Faktura): void {
   el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-export async function copyFromDocument(ctx: FakturaContext, 
+export function openDraftReview(ctx: FakturaContext, document_: Faktura): void {
+  loadIntoForm(ctx, document_);
+  setStatus(el('#review-status'), '');
+  ctx.actions.renderReview(document_, document_.violations);
+}
+
+export async function copyFromDocument(
+  ctx: FakturaContext,
   item: Faktura,
   trigger: HTMLButtonElement,
   statusTarget: HTMLElement,
@@ -567,7 +377,10 @@ export async function copyFromDocument(ctx: FakturaContext,
   }
 }
 
-export async function save(ctx: FakturaContext, body: Parameters<typeof createFaktura>[1]): Promise<Faktura> {
+export async function save(
+  ctx: FakturaContext,
+  body: Parameters<typeof createFaktura>[1],
+): Promise<Faktura> {
   await ctx.actions.registerBuyer();
   const partyId = ctx.dom.partySelect.value === '' ? null : Number(ctx.dom.partySelect.value);
   const finalBody =
@@ -617,83 +430,96 @@ export async function discard(ctx: FakturaContext, item: Faktura): Promise<void>
   }
 }
 
+function submitDraft(ctx: FakturaContext): void {
+  setStatus(ctx.dom.formStatus, '');
+  const built = ctx.actions.buildPayload();
+  if (!built.ok) {
+    setStatus(ctx.dom.formStatus, built.message);
+    built.focus();
+    return;
+  }
+  // Lukk, tøm og deaktiver manuelle adressefelt før utkastet lagres og skjemaet
+  // skjules, slik at nettleseren ikke tilbyr «Lagre adresse?» for kunden.
+  ctx.state.buyerEditOpen = false;
+  syncManualBuyerDom(ctx);
+  ctx.dom.reviewButton.disabled = true;
+  const defaultReviewLabel =
+    ctx.dom.reviewButton.textContent ?? t('Se over fakturaen', 'Review invoice');
+  void save(ctx, built.body)
+    .then(async (saved) => {
+      let current = saved;
+      if (ctx.state.pendingAttachments.length > 0) {
+        ctx.dom.reviewButton.textContent = t('Laster opp vedlegg …', 'Uploading attachments …');
+        const remaining: File[] = [];
+        let uploadError: string | null = null;
+        for (let i = 0; i < ctx.state.pendingAttachments.length; i += 1) {
+          const file = ctx.state.pendingAttachments[i];
+          if (uploadError !== null) {
+            remaining.push(file);
+            continue;
+          }
+          try {
+            const uploaded = await uploadInvoiceExtraAttachment(
+              ctx.state.company.id,
+              current.id,
+              file,
+            );
+            ctx.state.draftAttachments.push({
+              id: uploaded.id,
+              filename: uploaded.filename,
+              content_type: uploaded.content_type,
+              size_bytes: uploaded.size_bytes,
+              description: uploaded.description ?? null,
+              ehf_compatible: uploaded.ehf_compatible ?? true,
+              included_in_ehf: uploaded.included_in_ehf ?? false,
+              created_at: uploaded.created_at,
+            });
+          } catch (error: unknown) {
+            remaining.push(file);
+            uploadError =
+              error instanceof ApiError
+                ? error.message
+                : t(
+                    `Kunne ikke laste opp vedlegget «${file.name}».`,
+                    `Could not upload attachment "${file.name}".`,
+                  );
+          }
+        }
+        ctx.state.pendingAttachments = remaining;
+        ctx.actions.renderDraftAttachments();
+        if (uploadError !== null) {
+          setStatus(ctx.dom.vedleggStatus, uploadError);
+          return;
+        }
+        current = await getFaktura(ctx.state.company.id, current.id);
+        ctx.state.editing = current;
+        ctx.state.draftAttachments = [...(current.attachments ?? [])];
+        ctx.actions.renderDraftAttachments();
+        await ctx.actions.refresh();
+      }
+      ctx.actions.renderReview(current, current.violations);
+    })
+    .catch((error: unknown) => {
+      setStatus(
+        ctx.dom.formStatus,
+        error instanceof ApiError ? error.message : t('Vi fikk ikke lagret.', 'Could not save.'),
+      );
+    })
+    .finally(() => {
+      ctx.dom.reviewButton.textContent = defaultReviewLabel;
+      ctx.dom.reviewButton.disabled = false;
+    });
+}
+
 export function bindDraftEvents(ctx: FakturaContext): void {
   // Submitting the form saves the draft and opens the review. Saving is not a
   // decision the user makes. It is what has to have happened before the
   // backend can check anything, since the checks run against the *stored*
   // document. Nothing is issued and nothing is numbered.
+  ctx.dom.reviewButton.addEventListener('click', () => submitDraft(ctx));
   ctx.dom.form.addEventListener('submit', (event) => {
     event.preventDefault();
-    setStatus(ctx.dom.formStatus, '');
-    const built = ctx.actions.buildPayload();
-    if (!built.ok) {
-      setStatus(ctx.dom.formStatus, built.message);
-      built.focus();
-      return;
-    }
-    ctx.dom.reviewButton.disabled = true;
-    const defaultReviewLabel =
-      ctx.dom.reviewButton.textContent ?? t('Se over fakturaen', 'Review invoice');
-    void save(ctx, built.body)
-      .then(async (saved) => {
-        let current = saved;
-        if (ctx.state.pendingAttachments.length > 0) {
-          ctx.dom.reviewButton.textContent = t('Laster opp vedlegg …', 'Uploading attachments …');
-          const remaining: File[] = [];
-          let uploadError: string | null = null;
-          for (let i = 0; i < ctx.state.pendingAttachments.length; i += 1) {
-            const file = ctx.state.pendingAttachments[i];
-            if (uploadError !== null) {
-              remaining.push(file);
-              continue;
-            }
-            try {
-              const uploaded = await uploadInvoiceExtraAttachment(ctx.state.company.id, current.id, file);
-              ctx.state.draftAttachments.push({
-                id: uploaded.id,
-                filename: uploaded.filename,
-                content_type: uploaded.content_type,
-                size_bytes: uploaded.size_bytes,
-                description: uploaded.description ?? null,
-                ehf_compatible: uploaded.ehf_compatible ?? true,
-                included_in_ehf: uploaded.included_in_ehf ?? false,
-                created_at: uploaded.created_at,
-              });
-            } catch (error: unknown) {
-              remaining.push(file);
-              uploadError =
-                error instanceof ApiError
-                  ? error.message
-                  : t(
-                      `Kunne ikke laste opp vedlegget «${file.name}».`,
-                      `Could not upload attachment "${file.name}".`,
-                    );
-            }
-          }
-          ctx.state.pendingAttachments = remaining;
-          ctx.actions.renderDraftAttachments();
-          if (uploadError !== null) {
-            setStatus(ctx.dom.vedleggStatus, uploadError);
-            return;
-          }
-          current = await getFaktura(ctx.state.company.id, current.id);
-          ctx.state.editing = current;
-          ctx.state.draftAttachments = [...(current.attachments ?? [])];
-          ctx.actions.renderDraftAttachments();
-          await ctx.actions.refresh();
-        }
-        ctx.actions.renderReview(current, current.violations);
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          ctx.dom.formStatus,
-          error instanceof ApiError ? error.message : t('Vi fikk ikke lagret.', 'Could not save.'),
-        );
-      })
-      .finally(() => {
-        ctx.dom.reviewButton.textContent = defaultReviewLabel;
-        ctx.dom.reviewButton.disabled = false;
-      });
+    submitDraft(ctx);
   });
 
   el('#back-to-form').addEventListener('click', () => {
@@ -723,44 +549,14 @@ export function bindDraftEvents(ctx: FakturaContext): void {
 
   ctx.dom.copyButton.addEventListener('click', () => copyPrevious(ctx));
 
-  el('#manual-entry').addEventListener('click', () => {
-    clearPendingBuyerSuggestion(ctx);
-    revealFormFields(ctx);
-    ctx.dom.buyerSearchInput.focus();
-  });
+  bindDraftAiEvents(ctx);
 
-  ctx.dom.fillBuyerConfirmYes.addEventListener('click', () => {
-    const proposal = ctx.state.pendingProposal;
-    if (proposal === null) return;
-    const suggestion = proposal.buyer_register_suggestion ?? null;
-    clearPendingBuyerSuggestion(ctx);
-    completeProposalFill(ctx, acceptRegisterBuyerSuggestion(proposal, ctx.state.parties), suggestion);
-  });
-
-  ctx.dom.fillBuyerConfirmNo.addEventListener('click', () => {
-    const proposal = ctx.state.pendingProposal;
-    if (proposal === null) return;
-    clearPendingBuyerSuggestion(ctx);
-    completeProposalFill(ctx, dismissRegisterBuyerSuggestion(proposal));
-  });
-
-  el('#fill-draft').addEventListener('click', () => void requestProposal(ctx));
-
-  el<HTMLTextAreaElement>('#fill-text').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      if (!el<HTMLButtonElement>('#fill-draft').disabled) {
-        event.preventDefault();
-        void requestProposal(ctx);
-      }
-    }
-  });
-
-  // Et felt KI fylte inn, er personens straks det endres, og merket går med.
+  // Et felt eller en linje KI fylte inn, er personens straks det endres, og merket går med.
   for (const kind of ['input', 'change']) {
     ctx.dom.form.addEventListener(kind, (event) => {
       if (event.target instanceof Element) {
         unmarkKi(ctx, event.target);
-        const name = event.target.getAttribute('name');
+        const name = event.target.getAttribute('data-buyer-field') ?? event.target.getAttribute('name');
         if (
           name &&
           ((name.startsWith('buyer_') && name !== 'buyer_reference') || name === 'buyer_is_business')

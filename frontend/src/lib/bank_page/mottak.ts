@@ -5,7 +5,7 @@ import {
   fetchIncomingMailBlob,
   incomingEhfPdfUrl,
   incomingMailFileUrl,
-  interpretDocument,
+  interpretDocumentStreaming,
   listIncomingEhf,
   listIncomingMail,
   type BankLine,
@@ -13,11 +13,13 @@ import {
   type IncomingMailSuggestion,
 } from '../api';
 import { showIncomingCount } from '../company';
-import { el, setStatus, show } from '../dom';
+import { setStatus, show } from '../dom';
 import { isoDate, kroner } from '../format';
 import { t, translateText } from '../i18n';
+import { mountInlineThinking } from '../kithinking';
 import { isVatActiveOn } from '../oppgjor';
 import { fillTaxSelect, narrowTaxSelect, reverseChargeHint } from '../taxcodes';
+import { createMottakPreviewController } from './mottak_preview';
 import {
   applyKiProposalToLineControls,
   describe,
@@ -39,8 +41,16 @@ export interface MottakController {
     title: string,
     filename: string,
   ): Promise<void>;
-  incomingEhfSuggestionList(line: BankLine): HTMLElement | null;
-  incomingMailSuggestionList(line: BankLine): HTMLElement | null;
+  incomingEhfSuggestionList(
+    line: BankLine,
+    items?: IncomingEhfSuggestion[],
+    collapseOverflow?: boolean,
+  ): HTMLElement | null;
+  incomingMailSuggestionList(
+    line: BankLine,
+    items?: IncomingMailSuggestion[],
+    collapseOverflow?: boolean,
+  ): HTMLElement | null;
 }
 
 export function createMottakController(ctx: BankPageContext): MottakController {
@@ -59,118 +69,47 @@ export function createMottakController(ctx: BankPageContext): MottakController {
     showIncomingCount(ehfs.length + mails.length);
   }
 
-  const mottakPreviewDialog = el<HTMLDialogElement>('#mottak-preview-dialog');
-  const mottakPreviewTitle = el('#mottak-preview-title');
-  const mottakPreviewSub = el('#mottak-preview-sub');
-  const mottakPreviewLoading = el('#mottak-preview-loading');
-  const mottakPreviewStatus = el<HTMLParagraphElement>('#mottak-preview-status');
-  const mottakPreviewStage = el('#mottak-preview-stage');
-  const mottakPreviewFrame = el<HTMLIFrameElement>('#mottak-preview-frame');
-  const mottakPreviewImgWrap = el<HTMLDivElement>('#mottak-preview-img-wrap');
-  const mottakPreviewFallback = el('#mottak-preview-fallback');
-  const mottakPreviewDownload = el<HTMLAnchorElement>('#mottak-preview-download');
-  let mottakPreviewUrl: string | null = null;
-  let mottakPreviewSeq = 0;
+  const { openBlobPreview } = createMottakPreviewController();
 
-  function clearMottakPreviewUrl(): void {
-    if (mottakPreviewUrl !== null) {
-      URL.revokeObjectURL(mottakPreviewUrl);
-      mottakPreviewUrl = null;
-    }
-    mottakPreviewFrame.removeAttribute('src');
-    mottakPreviewImgWrap.replaceChildren();
-    show(mottakPreviewFrame, false);
-    show(mottakPreviewImgWrap, false);
-    show(mottakPreviewFallback, false);
-    show(mottakPreviewStage, false);
-    show(mottakPreviewDownload, false);
-  }
-
-  mottakPreviewDialog.addEventListener('close', () => {
-    mottakPreviewSeq += 1;
-    clearMottakPreviewUrl();
-    setStatus(mottakPreviewStatus, '');
-    show(mottakPreviewLoading, false);
-  });
-  el('#mottak-preview-close').addEventListener('click', () => mottakPreviewDialog.close());
-  el('#mottak-preview-done').addEventListener('click', () => mottakPreviewDialog.close());
-
-  async function openBlobPreview(
-    blobPromise: Promise<Blob | null>,
-    fallbackUrl: string,
-    title: string,
-    filename: string,
-  ): Promise<void> {
-    const seq = ++mottakPreviewSeq;
-    clearMottakPreviewUrl();
-    mottakPreviewTitle.textContent = title;
-    mottakPreviewSub.textContent = filename;
-    setStatus(mottakPreviewStatus, '');
-    show(mottakPreviewLoading, true);
-    if (!mottakPreviewDialog.open) {
-      mottakPreviewDialog.showModal();
-    }
-    try {
-      const blob = await blobPromise;
-      if (seq !== mottakPreviewSeq || !mottakPreviewDialog.open) return;
-      show(mottakPreviewLoading, false);
-      if (blob === null) {
-        mottakPreviewDownload.href = fallbackUrl;
-        mottakPreviewDownload.download = filename;
-        show(mottakPreviewDownload, true);
-        setStatus(
-          mottakPreviewStatus,
-          t(
-            'Fikk ikke forhåndsvist dokumentet. Bruk Last ned fil under for å åpne det.',
-            'Could not preview the document. Use Download file below to open it.',
-          ),
-        );
-        return;
-      }
-      const url = URL.createObjectURL(blob);
-      mottakPreviewUrl = url;
-      mottakPreviewDownload.href = url;
-      mottakPreviewDownload.download = filename;
-      show(mottakPreviewDownload, true);
-      show(mottakPreviewStage, true);
-      if (blob.type.startsWith('image/')) {
-        const img = node('img', undefined, 'mottak-preview-img');
-        img.src = url;
-        img.alt = title;
-        mottakPreviewImgWrap.replaceChildren(img);
-        show(mottakPreviewImgWrap, true);
-      } else if (blob.type === 'application/pdf' && navigator.pdfViewerEnabled !== false) {
-        mottakPreviewFrame.src = url;
-        show(mottakPreviewFrame, true);
-      } else {
-        show(mottakPreviewFallback, true);
-      }
-    } catch (error: unknown) {
-      if (seq !== mottakPreviewSeq || !mottakPreviewDialog.open) return;
-      show(mottakPreviewLoading, false);
-      mottakPreviewDownload.href = fallbackUrl;
-      mottakPreviewDownload.download = filename;
-      show(mottakPreviewDownload, true);
-      setStatus(
-        mottakPreviewStatus,
-        message(
-          error,
-          t(
-            'Fikk ikke hentet dokumentet for forhåndsvisning.',
-            'Could not load the document for preview.',
-          ),
-        ),
-      );
-    }
-  }
-
-  function incomingEhfSuggestionList(line: BankLine): HTMLElement | null {
-    if (line.incoming_ehf_suggestions.length === 0) return null;
+  function buildCollapsibleSuggestionList(items: HTMLLIElement[]): HTMLElement {
     const list = node('ul', undefined, 'mottak-suggestions');
-    for (const suggestion of line.incoming_ehf_suggestions) {
-      list.append(incomingEhfSuggestionCard(line, suggestion));
-    }
+    list.append(items[0]);
+    if (items.length === 1) return list;
+
+    const rest = items.slice(1);
+    const more = node('details', undefined, 'mottak-more');
+    const summary = node(
+      'summary',
+      rest.length === 1
+        ? t('Vis 1 annet forslag fra Innboks', 'Show 1 more suggestion from Inbox')
+        : t(
+            `Vis ${rest.length} flere forslag fra Innboks`,
+            `Show ${rest.length} more suggestions from Inbox`,
+          ),
+      'mottak-more-summary',
+    );
+    const subList = node('ul', undefined, 'mottak-suggestions');
+    subList.append(...rest);
+    more.append(summary, subList);
+    const li = node('li');
+    li.append(more);
+    list.append(li);
     return list;
+  }
+
+  function incomingEhfSuggestionList(
+    line: BankLine,
+    items: IncomingEhfSuggestion[] = line.incoming_ehf_suggestions,
+    collapseOverflow = true,
+  ): HTMLElement | null {
+    if (items.length === 0) return null;
+    const cards = items.map((suggestion) => incomingEhfSuggestionCard(line, suggestion));
+    if (!collapseOverflow) {
+      const list = node('ul', undefined, 'mottak-suggestions');
+      list.append(...cards);
+      return list;
+    }
+    return buildCollapsibleSuggestionList(cards);
   }
 
   function incomingEhfSuggestionCard(line: BankLine, s: IncomingEhfSuggestion): HTMLLIElement {
@@ -221,7 +160,7 @@ export function createMottakController(ctx: BankPageContext): MottakController {
         `ehf-${s.invoice_number || s.incoming_id}.pdf`,
       );
     });
-    const openInboxLink = node('a', t('Åpne i Mottatt', 'Open in Inbox'), 'btn btn-ghost btn-tiny');
+    const openInboxLink = node('a', t('Åpne i Innboks', 'Open in Inbox'), 'btn btn-ghost btn-tiny');
     openInboxLink.href = `/innkommende/?ehf=${s.incoming_id}`;
     links.append(openPdfBtn, openInboxLink);
 
@@ -232,6 +171,16 @@ export function createMottakController(ctx: BankPageContext): MottakController {
 
     const form = node('form', undefined, 'mottak-inline-form');
     form.noValidate = true;
+    form.hidden = true;
+
+    const openFormBtn = node(
+      'button',
+      t('Bokfør og avstem', 'Book and reconcile'),
+      s.confidence === 'sterk' ? 'btn btn-primary btn-tiny' : 'btn btn-soft btn-tiny',
+    );
+    openFormBtn.type = 'button';
+    openFormBtn.setAttribute('aria-expanded', 'false');
+    links.append(openFormBtn);
 
     const grid = node('div', undefined, 'mottak-inline-grid');
     const typeField = node('label', undefined, 'field');
@@ -314,8 +263,21 @@ export function createMottakController(ctx: BankPageContext): MottakController {
       'btn btn-primary btn-small',
     );
     submitBtn.type = 'submit';
-    actionRow.append(submitBtn);
+    const cancelBtn = node('button', t('Avbryt', 'Cancel'), 'btn btn-ghost btn-small');
+    cancelBtn.type = 'button';
+    cancelBtn.addEventListener('click', () => {
+      form.hidden = true;
+      openFormBtn.setAttribute('aria-expanded', 'false');
+    });
+    openFormBtn.addEventListener('click', () => {
+      form.hidden = !form.hidden;
+      openFormBtn.setAttribute('aria-expanded', String(!form.hidden));
+      if (!form.hidden) typeSelect.focus();
+    });
+    actionRow.append(submitBtn, cancelBtn);
 
+    const kiThinkSlot = node('div', undefined, 'bank-ki-thinking');
+    kiThinkSlot.hidden = true;
     const kiNote = node('p', '', 'ki-inline-note');
     kiNote.hidden = true;
     const statusEl = node('p', undefined, 'status');
@@ -328,11 +290,12 @@ export function createMottakController(ctx: BankPageContext): MottakController {
         kiBtn.disabled = true;
         kiBtn.textContent = t('Leser …', 'Reading …');
         statusEl.hidden = true;
-        kiNote.textContent = t(
-          'Leser EHF-fakturaen med KI (Løynd) …',
-          'Reading the EHF invoice with AI (Løynd) …',
-        );
-        show(kiNote, true);
+        show(kiNote, false);
+        const thinking = mountInlineThinking(kiThinkSlot, {
+          initialLabel: t('Leser EHF-fakturaen med KI …', 'Reading the EHF invoice with AI …'),
+          hasAttachments: true,
+          mode: 'pipeline',
+        });
         void (async () => {
           const blob = await fetchIncomingEhfPdfBlob(ctx.company.id, s.incoming_id);
           if (blob === null) {
@@ -346,14 +309,23 @@ export function createMottakController(ctx: BankPageContext): MottakController {
           const file = new File([blob], `ehf-${s.invoice_number || s.incoming_id}.pdf`, {
             type: 'application/pdf',
           });
-          const proposal = await interpretDocument(
+          const proposal = await interpretDocumentStreaming(
             ctx.company.id,
             [file],
             `${s.seller_name} ${s.invoice_number}`.trim(),
-            line.direction,
-            'free',
-            true,
+            {
+              retning: line.direction,
+              niva: 'free',
+              bekreftetRetning: true,
+              onStatus: (st) => thinking.pushStatus(st),
+              onThinking: (piece) => thinking.appendThinking(piece),
+            },
           );
+          const done = thinking.finish();
+          if (!done.hasThinking && done.steps.length === 0) {
+            kiThinkSlot.replaceChildren();
+            show(kiThinkSlot, false);
+          }
           applyKiProposalToLineControls(
             ctx,
             proposal,
@@ -372,8 +344,12 @@ export function createMottakController(ctx: BankPageContext): MottakController {
                   'Forslaget er fylt ut med KI. Kontroller kategori og mva-kode før du bokfører.',
                   'Filled with AI. Check the category and VAT code before booking.',
                 );
+          show(kiNote, true);
         })()
           .catch((error: unknown) => {
+            thinking.stop();
+            kiThinkSlot.replaceChildren();
+            show(kiThinkSlot, false);
             show(kiNote, false);
             setStatus(
               statusEl,
@@ -394,7 +370,7 @@ export function createMottakController(ctx: BankPageContext): MottakController {
       actionRow.append(kiBtn);
     }
 
-    form.append(grid, actionRow, kiNote, statusEl);
+    form.append(grid, actionRow, kiThinkSlot, kiNote, statusEl);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       submitBtn.disabled = true;
@@ -432,13 +408,19 @@ export function createMottakController(ctx: BankPageContext): MottakController {
     return item;
   }
 
-  function incomingMailSuggestionList(line: BankLine): HTMLElement | null {
-    if (line.incoming_mail_suggestions.length === 0) return null;
-    const list = node('ul', undefined, 'mottak-suggestions');
-    for (const suggestion of line.incoming_mail_suggestions) {
-      list.append(incomingMailSuggestionCard(line, suggestion));
+  function incomingMailSuggestionList(
+    line: BankLine,
+    items: IncomingMailSuggestion[] = line.incoming_mail_suggestions,
+    collapseOverflow = true,
+  ): HTMLElement | null {
+    if (items.length === 0) return null;
+    const cards = items.map((suggestion) => incomingMailSuggestionCard(line, suggestion));
+    if (!collapseOverflow) {
+      const list = node('ul', undefined, 'mottak-suggestions');
+      list.append(...cards);
+      return list;
     }
-    return list;
+    return buildCollapsibleSuggestionList(cards);
   }
 
   function incomingMailSuggestionCard(line: BankLine, s: IncomingMailSuggestion): HTMLLIElement {
@@ -475,7 +457,7 @@ export function createMottakController(ctx: BankPageContext): MottakController {
     const title = node(
       'span',
       t(
-        `${s.confidence === 'sterk' ? 'Trolig' : 'Mulig'} bilag i Mottatt: ${displayLabel}`,
+        `${s.confidence === 'sterk' ? 'Trolig' : 'Mulig'} bilag i Innboks: ${displayLabel}`,
         `${s.confidence === 'sterk' ? 'Likely' : 'Possible'} document in Inbox: ${displayLabel}`,
       ),
       'mottak-card-title',
@@ -512,7 +494,7 @@ export function createMottakController(ctx: BankPageContext): MottakController {
         s.filename,
       );
     });
-    const openInboxLink = node('a', t('Åpne i Mottatt', 'Open in Inbox'), 'btn btn-ghost btn-tiny');
+    const openInboxLink = node('a', t('Åpne i Innboks', 'Open in Inbox'), 'btn btn-ghost btn-tiny');
     openInboxLink.href = `/innkommende/?epost=${s.mail_id}`;
     links.append(openFileBtn, openInboxLink);
 
@@ -523,6 +505,16 @@ export function createMottakController(ctx: BankPageContext): MottakController {
 
     const form = node('form', undefined, 'mottak-inline-form');
     form.noValidate = true;
+    form.hidden = true;
+
+    const openFormBtn = node(
+      'button',
+      t('Bokfør og avstem', 'Book and reconcile'),
+      s.confidence === 'sterk' ? 'btn btn-primary btn-tiny' : 'btn btn-soft btn-tiny',
+    );
+    openFormBtn.type = 'button';
+    openFormBtn.setAttribute('aria-expanded', 'false');
+    links.append(openFormBtn);
 
     const grid = node('div', undefined, 'mottak-inline-grid');
     const typeField = node('label', undefined, 'field');
@@ -556,8 +548,13 @@ export function createMottakController(ctx: BankPageContext): MottakController {
       if (keepSelected && prev !== '' && hasOpt(prev)) {
         taxSelect.value = prev;
       } else {
-        const preferred = vatActive ? (entry?.default_tax_code ?? '0') : '0';
+        const preferred = vatActive
+          ? (s.suggested_tax_code ?? entry?.default_tax_code ?? '0')
+          : '0';
         if (hasOpt(preferred)) taxSelect.value = preferred;
+        else if (hasOpt(entry?.default_tax_code ?? '0')) {
+          taxSelect.value = entry?.default_tax_code ?? '0';
+        }
       }
       syncRevHint();
       const visibleOpts = Array.from(taxSelect.options).filter((opt) => !opt.hidden).length;
@@ -585,9 +582,10 @@ export function createMottakController(ctx: BankPageContext): MottakController {
     descInput.type = 'text';
     descInput.maxLength = 255;
     descInput.value = (
-      s.hint_vendor && !baseName.toLowerCase().includes(s.hint_vendor.toLowerCase())
+      s.suggested_description?.trim() ||
+      (s.hint_vendor && !baseName.toLowerCase().includes(s.hint_vendor.toLowerCase())
         ? `${s.hint_vendor}, ${baseName}`
-        : baseName || proposedDescription(line)
+        : baseName || proposedDescription(line))
     ).slice(0, 255);
     descField.append(node('span', t('Beskrivelse', 'Description')), descInput);
 
@@ -600,8 +598,21 @@ export function createMottakController(ctx: BankPageContext): MottakController {
       'btn btn-primary btn-small',
     );
     submitBtn.type = 'submit';
-    actionRow.append(submitBtn);
+    const cancelBtn = node('button', t('Avbryt', 'Cancel'), 'btn btn-ghost btn-small');
+    cancelBtn.type = 'button';
+    cancelBtn.addEventListener('click', () => {
+      form.hidden = true;
+      openFormBtn.setAttribute('aria-expanded', 'false');
+    });
+    openFormBtn.addEventListener('click', () => {
+      form.hidden = !form.hidden;
+      openFormBtn.setAttribute('aria-expanded', String(!form.hidden));
+      if (!form.hidden) typeSelect.focus();
+    });
+    actionRow.append(submitBtn, cancelBtn);
 
+    const kiThinkSlot = node('div', undefined, 'bank-ki-thinking');
+    kiThinkSlot.hidden = true;
     const kiNote = node('p', '', 'ki-inline-note');
     kiNote.hidden = true;
     const statusEl = node('p', undefined, 'status');
@@ -614,25 +625,35 @@ export function createMottakController(ctx: BankPageContext): MottakController {
         kiBtn.disabled = true;
         kiBtn.textContent = t('Leser …', 'Reading …');
         statusEl.hidden = true;
-        kiNote.textContent = t(
-          'Leser vedlegget med KI (Løynd) …',
-          'Reading the attachment with AI (Løynd) …',
-        );
-        show(kiNote, true);
+        show(kiNote, false);
+        const thinking = mountInlineThinking(kiThinkSlot, {
+          initialLabel: t('Leser vedlegget med KI …', 'Reading the attachment with AI …'),
+          hasAttachments: true,
+          mode: 'pipeline',
+        });
         void (async () => {
           const blob = await fetchIncomingMailBlob(ctx.company.id, s.mail_id);
           if (blob === null) {
             throw new Error(t('Fikk ikke hentet vedlegget.', 'Could not fetch the attachment.'));
           }
           const file = new File([blob], s.filename, { type: s.content_type });
-          const proposal = await interpretDocument(
+          const proposal = await interpretDocumentStreaming(
             ctx.company.id,
             [file],
             (s.subject || describe(line)).trim(),
-            line.direction,
-            'free',
-            true,
+            {
+              retning: line.direction,
+              niva: 'free',
+              bekreftetRetning: true,
+              onStatus: (st) => thinking.pushStatus(st),
+              onThinking: (piece) => thinking.appendThinking(piece),
+            },
           );
+          const done = thinking.finish();
+          if (!done.hasThinking && done.steps.length === 0) {
+            kiThinkSlot.replaceChildren();
+            show(kiThinkSlot, false);
+          }
           applyKiProposalToLineControls(
             ctx,
             proposal,
@@ -651,8 +672,12 @@ export function createMottakController(ctx: BankPageContext): MottakController {
                   'Forslaget er fylt ut med KI. Kontroller kategori og mva-kode før du bokfører.',
                   'Filled with AI. Check the category and VAT code before booking.',
                 );
+          show(kiNote, true);
         })()
           .catch((error: unknown) => {
+            thinking.stop();
+            kiThinkSlot.replaceChildren();
+            show(kiThinkSlot, false);
             show(kiNote, false);
             setStatus(
               statusEl,
@@ -670,7 +695,7 @@ export function createMottakController(ctx: BankPageContext): MottakController {
       actionRow.append(kiBtn);
     }
 
-    form.append(grid, actionRow, kiNote, statusEl);
+    form.append(grid, actionRow, kiThinkSlot, kiNote, statusEl);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       submitBtn.disabled = true;
@@ -692,7 +717,7 @@ export function createMottakController(ctx: BankPageContext): MottakController {
             message(
               error,
               t(
-                'Vi fikk ikke bokført bilaget fra Mottatt.',
+                'Vi fikk ikke bokført bilaget fra Innboks.',
                 'Could not book the document from Inbox.',
               ),
             ),

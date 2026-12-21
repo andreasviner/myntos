@@ -144,33 +144,38 @@ def api_base_url(auth: _OAuth2Credentials | _BasicCredentials | None = None) -> 
     return DEFAULT_BASIC_API_BASE_URL
 
 
-_KNOWN_OAUTH2_ERRORS: dict[str, str] = {
-    "invalid_request": "invalid_request",
-    "invalid_client": "invalid_client",
-    "invalid_grant": "invalid_grant",
-    "unauthorized_client": "unauthorized_client",
-    "unsupported_grant_type": "unsupported_grant_type",
-    "invalid_scope": "invalid_scope",
-    "access_denied": "access_denied",
-    "server_error": "server_error",
-    "temporarily_unavailable": "temporarily_unavailable",
-}
-
-
-def _oauth2_error_summary(response: httpx.Response) -> str:
-    """Return a static RFC 6749 error code from an OAuth2 failure without logging response text."""
+def _error_code_from_response(response: httpx.Response) -> str:
+    """Return a static RFC 6749 error code from a failure response without logging body text."""
     try:
         payload: object = response.json()
     except ValueError:
         return "unreadable_body"
-    if isinstance(payload, dict):
-        raw_error = payload.get("error")
-        if isinstance(raw_error, str):
-            known = _KNOWN_OAUTH2_ERRORS.get(raw_error.strip().lower())
-            if known is not None:
-                return known
+    if not isinstance(payload, dict):
+        return "unexpected_body"
+    raw_error = payload.get("error")
+    if not isinstance(raw_error, str):
         return "unknown_error"
-    return "unexpected_body"
+    match raw_error.strip().lower():
+        case "invalid_request":
+            return "invalid_request"
+        case "invalid_client":
+            return "invalid_client"
+        case "invalid_grant":
+            return "invalid_grant"
+        case "unauthorized_client":
+            return "unauthorized_client"
+        case "unsupported_grant_type":
+            return "unsupported_grant_type"
+        case "invalid_scope":
+            return "invalid_scope"
+        case "access_denied":
+            return "access_denied"
+        case "server_error":
+            return "server_error"
+        case "temporarily_unavailable":
+            return "temporarily_unavailable"
+        case _:
+            return "unknown_error"
 
 
 async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
@@ -250,7 +255,7 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
         logger.error(
             "Ademico OAuth2 token endpoint refused credentials with HTTP %d (%s)",
             response.status_code,
-            _oauth2_error_summary(response),
+            _error_code_from_response(response),
         )
         raise AdemicoUnavailableError(
             "tilgangspunktet godtok ikke nøkkelen til Myntos", logged=True
@@ -259,7 +264,7 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
         logger.error(
             "Ademico OAuth2 token endpoint answered HTTP %d (%s)",
             response.status_code,
-            _oauth2_error_summary(response),
+            _error_code_from_response(response),
         )
         raise AdemicoUnavailableError("uventet svar fra tilgangspunktet", logged=True)
 

@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from datetime import date
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from myntos.domain.bank import matching
-from myntos.domain.bank.models import BankLineVoucherMatch, BankStatementLine
+from myntos.domain.bank.models import (
+    BankLineTransferPair,
+    BankLineVoucherMatch,
+    BankStatementLine,
+)
 from myntos.domain.bank.payment_models import (
     BankConnectedAccount,
     BankConsent,
@@ -22,8 +28,15 @@ from myntos.domain.bank.payment_models import (
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.cashflow import CashFlowDirection
-from myntos.domain.ledger.chart import BANK_ACCOUNT
-from myntos.domain.ledger.models import Company, Journal, Transaction, TransactionLine
+from myntos.domain.ledger.chart import BANK_ACCOUNT, CASH_ACCOUNT, OPENING_JOURNAL_ID
+from myntos.domain.ledger.models import (
+    Company,
+    CompanyBankAccount,
+    Journal,
+    Transaction,
+    TransactionLine,
+)
+from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.mottak import service as mottak_service
 from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentSource, MailDocumentStatus
@@ -31,7 +44,7 @@ from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol import ubl_reader
 from myntos.domain.peppol.models import IncomingStatus, PeppolIncomingDocument
 
-from ._common import bank_movement
+from ._common import _ORE
 
 # --- Suggestions -------------------------------------------------------------------
 
@@ -48,15 +61,136 @@ def facts(line: BankStatementLine) -> matching.LineFacts:
     )
 
 
-async def _candidates(
-    db: AsyncSession, company: Company, *, earliest: date, latest: date
-) -> list[matching.Candidate]:
-    """Posted bank vouchers in the window that nothing has claimed yet.
+def _is_bank_gl_account(
+    account_number: str,
+    *,
+    is_bank_account: bool,
+    mapped_accounts: frozenset[str],
+) -> bool:
+    """True when ``account_number`` can explain a bank statement movement.
+
+    Cash (``1900``) is always excluded even though it belongs to
+    ``PAYMENT_ACCOUNTS``: a cash receipt for the same amount on the same day is
+    a coincidence the register must not offer against a bank line.
+    """
+    if account_number == CASH_ACCOUNT:
+        return False
+    return account_number == BANK_ACCOUNT or is_bank_account or account_number in mapped_accounts
+
+
+def _party_name_for_voucher(
+    transaction: Transaction,
+    view: ledger_service.CashFlowView | None,
+) -> str | None:
+    """Resolve the single counterparty name for ``transaction``, if unambiguous."""
+    if view is not None:
+        return view.party_name
+    parties = [tx_line.party for tx_line in transaction.lines if tx_line.party is not None]
+    distinct_ids = {party.id for party in parties}
+    return parties[0].name if len(distinct_ids) == 1 else None
+
+
+def _candidates_for_transaction(
+    transaction: Transaction,
+    *,
+    mapped_accounts: frozenset[str] = frozenset(),
+) -> list[tuple[str, matching.Candidate]]:
+    """Build ``(ledger_account_number, Candidate)`` pairs for ``transaction``.
+
+    Computes the signed net movement per eligible bank GL account (``1920``,
+    accounts marked ``is_bank_account=True``, or any non-cash GL account mapped
+    on one of the company's bank accounts). Deriving amount and direction from
+    each bank account's net movement matches
+    :func:`~myntos.domain.bank.service.reconciliation._assert_explains`, so
+    secondary bank accounts (``1921``/``1922``/``1960``), driftskreditt
+    (``2390``), manual vouchers, SAF-T imports, and inter-account transfers all
+    surface on the exact GL account(s) whose balance they moved while cash
+    (``1900``) and non-bank accounts stay excluded.
+    """
+    net_by_account: dict[str, Decimal] = {}
+    for tx_line in transaction.lines:
+        account = tx_line.account
+        if not _is_bank_gl_account(
+            account.account_number,
+            is_bank_account=account.is_bank_account,
+            mapped_accounts=mapped_accounts,
+        ):
+            continue
+        net_by_account[account.account_number] = (
+            net_by_account.get(account.account_number, ZERO) + tx_line.debit - tx_line.credit
+        )
+    if not net_by_account:
+        return []
+
+    view = ledger_service.describe(transaction)
+    party_name = _party_name_for_voucher(transaction, view)
+    type_code = view.type_code if view is not None else transaction.voucher_type
+
+    found: list[tuple[str, matching.Candidate]] = []
+    for account_number, net in net_by_account.items():
+        if net == ZERO:
+            continue
+        found.append(
+            (
+                account_number,
+                matching.Candidate(
+                    voucher_id=transaction.id,
+                    voucher_no=transaction.transaction_id,
+                    occurred_on=transaction.transaction_date,
+                    gross_amount=abs(net).quantize(_ORE),
+                    direction=CashFlowDirection.INN if net > ZERO else CashFlowDirection.UT,
+                    description=transaction.description,
+                    party_name=party_name,
+                    type_code=type_code,
+                ),
+            )
+        )
+    return found
+
+
+async def _ledger_accounts_by_bank_account(
+    db: AsyncSession,
+    *,
+    company: Company,
+    lines: Sequence[BankStatementLine],
+) -> dict[int, str]:
+    """Map ``company_bank_account.id`` -> ``effective_ledger_account`` for ``company``.
+
+    Batched in one company-scoped query so :func:`suggest` never performs a
+    per-line lookup or reads a bank account belonging to another company
+    (docs/company-isolation.md).
+    """
+    bank_account_ids = sorted(
+        {line.bank_account_id for line in lines if line.bank_account_id is not None}
+    )
+    if not bank_account_ids:
+        return {}
+    rows = await db.scalars(
+        select(CompanyBankAccount).where(
+            CompanyBankAccount.company_id == company.id,
+            CompanyBankAccount.id.in_(bank_account_ids),
+        )
+    )
+    return {row.id: row.effective_ledger_account for row in rows}
+
+
+async def _candidates_by_account(
+    db: AsyncSession,
+    company: Company,
+    *,
+    earliest: date,
+    latest: date,
+    mapped_accounts: frozenset[str] = frozenset(),
+) -> dict[str, list[matching.Candidate]]:
+    """Posted bank vouchers in the window that nothing has claimed yet, by GL account.
 
     Three things take a voucher out of the running, each for the reason the
     register's own summary gives for leaving it out of the figures: it is a
     reversal, it has been reversed, or it already explains another bank line.
-    What is left is a voucher that still stands and is still unexplained.
+    Opening balances (``IB``) are excluded as well because they carry forward a
+    starting balance rather than recording a bank movement. What is left is
+    bucketed by bank GL account number so each statement line is matched only
+    against vouchers on its bank account's :attr:`CompanyBankAccount.effective_ledger_account`.
     """
     reversal = aliased(Transaction, name="cancelling_voucher")
     claimed = (
@@ -77,11 +211,20 @@ async def _candidates(
         .where(BankVoucherSplitLine.company_id == company.id)
         .scalar_subquery()
     )
+    claimed_transfer = (
+        select(BankLineTransferPair.transaction_pk)
+        .where(
+            BankLineTransferPair.company_id == company.id,
+            BankLineTransferPair.transaction_pk.is_not(None),
+        )
+        .scalar_subquery()
+    )
     rows = await db.scalars(
         select(Transaction)
         .join(Journal, Journal.id == Transaction.journal_id)
         .where(
             Journal.company_id == company.id,
+            Journal.journal_id != OPENING_JOURNAL_ID,
             Transaction.posted_at.is_not(None),
             Transaction.transaction_date >= earliest,
             Transaction.transaction_date <= latest,
@@ -90,6 +233,7 @@ async def _candidates(
             Transaction.id.not_in(claimed),
             Transaction.id.not_in(claimed_multi),
             Transaction.id.not_in(claimed_split),
+            Transaction.id.not_in(claimed_transfer),
         )
         .options(
             selectinload(Transaction.lines).selectinload(TransactionLine.account),
@@ -97,30 +241,13 @@ async def _candidates(
             selectinload(Transaction.lines).selectinload(TransactionLine.tax_code),
         )
     )
-    found: list[matching.Candidate] = []
+    by_account: dict[str, list[matching.Candidate]] = {}
     for transaction in rows:
-        view = ledger_service.describe(transaction)
-        # Only money that went through the bank can be the booking of a bank
-        # line. A cash receipt for the same amount on the same day is a
-        # coincidence the register must not offer. 1920 alone, not every
-        # account marked as a bank account: a statement belongs to a
-        # kontonummer, and nothing yet says which ledger account that
-        # kontonummer's money is booked on (docs/integrations/bank.md).
-        if view is None or view.payment_account != BANK_ACCOUNT:
-            continue
-        found.append(
-            matching.Candidate(
-                voucher_id=view.id,
-                voucher_no=view.voucher_no,
-                occurred_on=view.occurred_on,
-                gross_amount=view.gross_amount,
-                direction=view.direction,
-                description=view.description,
-                party_name=view.party_name,
-                type_code=view.type_code,
-            )
-        )
-    return found
+        for account_number, candidate in _candidates_for_transaction(
+            transaction, mapped_accounts=mapped_accounts
+        ):
+            by_account.setdefault(account_number, []).append(candidate)
+    return by_account
 
 
 _ACTIVE_CONSENT_STATUSES: frozenset[str] = frozenset(
@@ -262,15 +389,17 @@ async def connected_accounts_by_bank_account(
     return by_bank_account
 
 
-async def _preferred_voucher_candidates(
+async def _preferred_voucher_candidates_by_account(
     db: AsyncSession,
     company: Company,
     voucher_pks: Sequence[int],
-) -> list[matching.Candidate]:
-    """Fetch standing unmatched bank vouchers referenced by PSD2 instructions."""
+    *,
+    mapped_accounts: frozenset[str] = frozenset(),
+) -> dict[str, list[matching.Candidate]]:
+    """Fetch standing unmatched bank vouchers referenced by PSD2 instructions, by GL account."""
     unique_pks = sorted(set(voucher_pks))
     if not unique_pks:
-        return []
+        return {}
     reversal = aliased(Transaction, name="psd2_cancelling_voucher")
     claimed = (
         select(BankStatementLine.transaction_pk)
@@ -290,6 +419,14 @@ async def _preferred_voucher_candidates(
         .where(BankVoucherSplitLine.company_id == company.id)
         .scalar_subquery()
     )
+    claimed_transfer = (
+        select(BankLineTransferPair.transaction_pk)
+        .where(
+            BankLineTransferPair.company_id == company.id,
+            BankLineTransferPair.transaction_pk.is_not(None),
+        )
+        .scalar_subquery()
+    )
     rows = await db.scalars(
         select(Transaction)
         .join(Journal, Journal.id == Transaction.journal_id)
@@ -302,6 +439,7 @@ async def _preferred_voucher_candidates(
             Transaction.id.not_in(claimed),
             Transaction.id.not_in(claimed_multi),
             Transaction.id.not_in(claimed_split),
+            Transaction.id.not_in(claimed_transfer),
         )
         .options(
             selectinload(Transaction.lines).selectinload(TransactionLine.account),
@@ -309,24 +447,13 @@ async def _preferred_voucher_candidates(
             selectinload(Transaction.lines).selectinload(TransactionLine.tax_code),
         )
     )
-    extra: list[matching.Candidate] = []
+    extra_by_account: dict[str, list[matching.Candidate]] = {}
     for transaction in rows:
-        view = ledger_service.describe(transaction)
-        if view is None or bank_movement(transaction) is None:
-            continue
-        extra.append(
-            matching.Candidate(
-                voucher_id=view.id,
-                voucher_no=view.voucher_no,
-                occurred_on=view.occurred_on,
-                gross_amount=view.gross_amount,
-                direction=view.direction,
-                description=view.description,
-                party_name=view.party_name,
-                type_code=view.type_code,
-            )
-        )
-    return extra
+        for account_number, candidate in _candidates_for_transaction(
+            transaction, mapped_accounts=mapped_accounts
+        ):
+            extra_by_account.setdefault(account_number, []).append(candidate)
+    return extra_by_account
 
 
 async def suggest(
@@ -336,23 +463,50 @@ async def suggest(
     lines: Sequence[BankStatementLine],
     psd2_instructions: dict[str, BankPaymentInstruction] | None = None,
 ) -> dict[int, list[matching.Suggestion]]:
-    """Ranked candidate vouchers for each unmatched line, in one query.
+    """Ranked candidate vouchers for each unmatched line, batched across the page.
 
     One fetch over the union of the lines' windows rather than one per line:
-    a page of two hundred lines must not be two hundred queries. When a line's
-    ``end_to_end_id`` matches a company PSD2 payment whose ``settled_transaction_pk``
-    points to a standing unmatched voucher, that voucher is boosted to score 100.
+    a page of two hundred lines must not be two hundred queries. Each line is
+    ranked strictly against candidates on its bank account's mapped GL account
+    (:attr:`CompanyBankAccount.effective_ledger_account`, defaulting to
+    ``1920``), so secondary accounts (``1921``, ``1922``, ``1960``) and
+    driftskreditt (``2390``) match their own vouchers without cross-matching
+    other bank accounts. When a line's ``end_to_end_id`` matches a company PSD2
+    payment whose ``settled_transaction_pk`` points to a standing unmatched
+    voucher on the line's GL account, that voucher is boosted to score 100.
     """
     open_lines = [line for line in lines if not line.is_matched]
     if not open_lines:
         return {}
     if psd2_instructions is None:
         psd2_instructions = await psd2_instructions_for_lines(db, company=company, lines=open_lines)
+    ledger_by_bank_account = await _ledger_accounts_by_bank_account(
+        db, company=company, lines=open_lines
+    )
+    line_ledger: dict[int, str] = {
+        line.id: (
+            ledger_by_bank_account.get(line.bank_account_id, BANK_ACCOUNT)
+            if line.bank_account_id is not None
+            else BANK_ACCOUNT
+        )
+        for line in open_lines
+    }
+    mapped_accounts = frozenset(line_ledger.values())
+
     earliest = min(line.booking_date for line in open_lines) - matching.WINDOW_BEFORE
     latest = max(line.booking_date for line in open_lines) + matching.WINDOW_AFTER
-    candidates = await _candidates(db, company, earliest=earliest, latest=latest)
+    candidates_by_account = await _candidates_by_account(
+        db,
+        company,
+        earliest=earliest,
+        latest=latest,
+        mapped_accounts=mapped_accounts,
+    )
 
-    existing_ids = {c.voucher_id for c in candidates}
+    seen_by_account: dict[str, set[int]] = {
+        acc: {c.voucher_id for c in group} for acc, group in candidates_by_account.items()
+    }
+    fetched_voucher_ids = {voucher_id for ids in seen_by_account.values() for voucher_id in ids}
     preferred_by_line: dict[int, int] = {}
     missing_preferred: list[int] = []
     for line in open_lines:
@@ -360,15 +514,27 @@ async def suggest(
         instr = psd2_instructions.get(e2e) if e2e is not None else None
         if instr is not None and instr.settled_transaction_pk is not None:
             preferred_by_line[line.id] = instr.settled_transaction_pk
-            if instr.settled_transaction_pk not in existing_ids:
+            if instr.settled_transaction_pk not in fetched_voucher_ids:
                 missing_preferred.append(instr.settled_transaction_pk)
     if missing_preferred:
-        candidates.extend(await _preferred_voucher_candidates(db, company, missing_preferred))
+        extra_by_account = await _preferred_voucher_candidates_by_account(
+            db,
+            company,
+            missing_preferred,
+            mapped_accounts=mapped_accounts,
+        )
+        for account_number, extra_candidates in extra_by_account.items():
+            bucket = candidates_by_account.setdefault(account_number, [])
+            seen = seen_by_account.setdefault(account_number, set())
+            for candidate in extra_candidates:
+                if candidate.voucher_id not in seen:
+                    bucket.append(candidate)
+                    seen.add(candidate.voucher_id)
 
     return {
         line.id: matching.rank(
             facts(line),
-            candidates,
+            candidates_by_account.get(line_ledger[line.id], []),
             preferred_voucher_id=preferred_by_line.get(line.id),
         )
         for line in open_lines
@@ -485,31 +651,74 @@ async def suggest_incoming_ehf(
     return {line.id: matching.rank_incoming_ehf(facts(line), candidates) for line in open_lines}
 
 
+def _parse_cached_mail_ai_hints(
+    raw_json: str | None,
+) -> tuple[str | None, Decimal | None, str | None, str | None, str | None]:
+    """Read optional foreign-amount and category hints from cached ``ai_suggestion_json``."""
+    if not raw_json or not raw_json.strip():
+        return (None, None, None, None, None)
+    try:
+        parsed = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return (None, None, None, None, None)
+    if not isinstance(parsed, dict):
+        return (None, None, None, None, None)
+
+    raw_ccy = parsed.get("currency_code")
+    currency = raw_ccy.strip().upper()[:3] if isinstance(raw_ccy, str) and raw_ccy.strip() else None
+
+    foreign_amount: Decimal | None = None
+    raw_foreign = parsed.get("foreign_amount")
+    if raw_foreign is not None:
+        try:
+            dec = Decimal(str(raw_foreign)).quantize(_ORE)
+            if dec.is_finite() and dec > ZERO:
+                foreign_amount = dec
+        except InvalidOperation:
+            foreign_amount = None
+
+    raw_type = parsed.get("type_code")
+    type_code = raw_type.strip() if isinstance(raw_type, str) and raw_type.strip() else None
+    raw_tax = parsed.get("tax_code")
+    tax_code = raw_tax.strip() if isinstance(raw_tax, str) and raw_tax.strip() else None
+    raw_desc = parsed.get("description")
+    description = raw_desc.strip()[:255] if isinstance(raw_desc, str) and raw_desc.strip() else None
+    return (currency, foreign_amount, type_code, tax_code, description)
+
+
 async def suggest_incoming_mails(
     db: AsyncSession,
     *,
     company: Company,
     lines: Sequence[BankStatementLine],
+    include_email: bool = True,
 ) -> dict[int, list[matching.IncomingMailSuggestion]]:
     """Ranked unhandled Mottatt e-mail/uploaded documents (``status=ny``) per unmatched line."""
     open_lines = [line for line in lines if not line.is_matched]
     if not open_lines:
         return {}
+    stmt = select(IncomingMailDocument).where(
+        IncomingMailDocument.company_id == company.id,
+        IncomingMailDocument.status == MailDocumentStatus.NY,
+    )
+    if not include_email:
+        # Agent keys without mottak_mail_read_allowed may only see direct
+        # uploads, never untrusted external e-mail metadata/subjects/senders.
+        stmt = stmt.where(IncomingMailDocument.source_kind == MailDocumentSource.OPPLASTING.value)
     unbooked = list(
         await db.scalars(
-            select(IncomingMailDocument)
-            .where(
-                IncomingMailDocument.company_id == company.id,
-                IncomingMailDocument.status == MailDocumentStatus.NY,
-            )
-            .order_by(IncomingMailDocument.received_at.desc(), IncomingMailDocument.id.desc())
-            .limit(500)
+            stmt.order_by(
+                IncomingMailDocument.received_at.desc(), IncomingMailDocument.id.desc()
+            ).limit(500)
         )
     )
     if not unbooked:
         return {}
-    inbox = await mottak_service.ensure_inbox_address(db, company=company)
-    allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
+    if getattr(company, "is_test", False):
+        allowed: list[str] = []
+    else:
+        inbox = await mottak_service.ensure_inbox_address(db, company=company)
+        allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
     members = await mottak_service.verified_member_emails(db, company_id=company.id)
     candidates: list[matching.IncomingMailCandidate] = []
     for doc in unbooked:
@@ -529,6 +738,13 @@ async def suggest_incoming_mails(
             allowed_senders=allowed,
             source_kind=source_kind,
         )
+        (
+            hint_currency,
+            hint_foreign_amount,
+            hint_type_code,
+            hint_tax_code,
+            hint_description,
+        ) = _parse_cached_mail_ai_hints(doc.ai_suggestion_json)
         candidates.append(
             matching.IncomingMailCandidate(
                 mail_id=doc.id,
@@ -547,6 +763,11 @@ async def suggest_incoming_mails(
                 hint_invoice_number=doc.hint_invoice_number,
                 hint_kid=doc.hint_kid,
                 hint_is_credit_note=bool(doc.hint_is_credit_note),
+                hint_currency=hint_currency,
+                hint_foreign_amount=hint_foreign_amount,
+                hint_type_code=hint_type_code,
+                hint_tax_code=hint_tax_code,
+                hint_description=hint_description,
             )
         )
     return {line.id: matching.rank_incoming_mails(facts(line), candidates) for line in open_lines}

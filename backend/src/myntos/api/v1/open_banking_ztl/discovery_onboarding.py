@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Any, Literal
 
+import httpx
 from fastapi import APIRouter, Query, Request, status
 
 from myntos.api.deps import (
@@ -17,6 +19,7 @@ from myntos.api.deps import (
 )
 from myntos.core.error_messages_en import localize_list, localize_text
 from myntos.core.i18n import current_language
+from myntos.domain.bank.errors import BankStatementError
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.integrations import ztl, ztl_service
 
@@ -44,6 +47,7 @@ from .schemas import (
     ValidateFxPaymentResponse,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["betalinger"])
 
 
@@ -206,7 +210,9 @@ async def list_supported_banks(
 )
 async def get_cross_border_requirements(
     context: CurrentCompany,
-    mottakerland: Annotated[str | None, Query(min_length=2, max_length=2)] = None,
+    mottakerland: Annotated[
+        str | None, Query(min_length=2, max_length=2, pattern=r"^[A-Za-z]{2}$")
+    ] = None,
 ) -> CrossBorderRequirementsResponse:
     """Return supported cross-border destination countries, supported currencies (including
     forward limits), and when ``mottakerland`` (ISO 3166-1 alpha-2, e.g. ``DE``, ``SE``,
@@ -225,7 +231,8 @@ async def get_cross_border_requirements(
         req_data = await ztl.ZTL_CLIENT.get_country_payment_requirements(mottakerland.upper())
         try:
             reg_codes = await ztl.ZTL_CLIENT.list_regulatory_reporting_codes("NO")
-        except Exception:
+        except (BankStatementError, httpx.HTTPError):
+            logger.warning("Could not load ZTL regulatory reporting codes for country=%s", "NO")
             reg_codes = []
     return CrossBorderRequirementsResponse(
         company_id=context.company.id,

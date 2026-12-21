@@ -114,6 +114,7 @@ export const updatePayrollRunExtended = (
 // --- Payroll depth (naturalytelser, trekk, lønnsarter, brukerkobling) -----------
 
 export type BenefitKind = 'ekom' | 'firmabil' | 'forsikring' | 'fri_bolig' | 'annet';
+export type CarFuelType = 'elbil' | 'ladbar_hybrid' | 'diesel' | 'bensin';
 export type DeductionKind = 'utleggstrekk' | 'bidragstrekk' | 'fagforening' | 'annet_trekk';
 export type PayCodeCategory = 'lonn' | 'tillegg' | 'styrehonorar' | 'frilanser' | 'kaar' | 'trekk';
 
@@ -128,6 +129,7 @@ export interface EmployeeBenefit {
   monthly_taxable_value: string;
   car_list_price: string | null;
   car_first_reg_year: number | null;
+  car_fuel_type: CarFuelType | null;
   active: boolean;
   start_date: string;
   end_date: string | null;
@@ -142,6 +144,7 @@ export interface CreateEmployeeBenefitPayload {
   monthly_taxable_value?: string | null;
   car_list_price?: string | null;
   car_first_reg_year?: number | null;
+  car_fuel_type?: CarFuelType | null;
   active?: boolean;
   start_date: string;
   end_date?: string | null;

@@ -19,15 +19,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <BaseLayout
   title="Sett opp regnskapet | Myntos"
-  description="Sett opp regnskapet for et selskap i Myntos, og inviter kollegene dine inn."
+  description="Sett opp regnskapet for selskap, privatperson eller testforetak i Myntos."
 >
   <div class="oppsett">
     <header class="oppsett-head page-banner">
       <div class="page-banner-copy">
         <h1 id="tittel">Sett opp regnskapet</h1>
         <p class="oppsett-ingress" id="ingress">
-          Sett opp for et selskap med organisasjonsnummer, eller som privatperson uten firma for å
-          sende faktura.
+          Sett opp for et selskap med organisasjonsnummer, som privatperson uten firma, eller opprett
+          et testforetak for å prøve Myntos først.
         </p>
       </div>
       <div class="page-banner-art">
@@ -44,7 +44,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <li data-steg="ferdig"><span class="steg-tall">3</span> Ferdig</li>
     </ol>
 
-    <p class="status" id="side-status" hidden></p>
+    <p class="status" id="side-status" role="alert" hidden></p>
 
     <div class="loading-box" id="laster">
       <Loader variant="screen" label="Henter oppsett …" />
@@ -77,6 +77,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         >
           Privatperson (uten org.nr.)
         </button>
+        <button
+          type="button"
+          class="oppsett-modus-knapp"
+          id="modus-test"
+          aria-pressed="false"
+        >
+          Testforetak
+        </button>
       </div>
 
       <div class="card" id="altinn" hidden>
@@ -85,14 +93,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           Logg inn med ID-porten, så henter vi selskapene du har rettigheter for. Da slipper du å
           skrive inn organisasjonsnummeret, og du kan ikke skrive det feil.
         </p>
-        <p class="status" id="altinn-status" hidden></p>
+        <p class="status" id="altinn-status" role="alert" hidden></p>
         <a class="btn btn-primary" id="altinn-login" href="#">Hent selskapene mine</a>
         <ul class="oppsett-parter" id="altinn-parter" hidden></ul>
       </div>
 
       <div class="card" id="manuelt-kort">
         <h2 id="manuelt-tittel">Skriv inn organisasjonsnummeret</h2>
-        <form id="selskap-form" class="oppsett-form">
+        <p class="status" id="selskap-status" role="alert" hidden></p>
+        <form id="selskap-form" class="oppsett-form" novalidate>
           <div class="oppsett-par">
             <label class="field">
               <span>Organisasjonsnummer</span>
@@ -117,12 +126,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <div class="oppsett-knapper">
             <button class="btn btn-primary" type="submit">Neste</button>
           </div>
-          <p class="oppsett-privat-lenke">
-            Har du ikke firma eller organisasjonsnummer?
-            <button type="button" class="oppsett-tekstknapp" id="bytt-til-privat">
-              Sett opp som privatperson uten org.nr.
-            </button>
-          </p>
         </form>
       </div>
 
@@ -134,8 +137,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           for organisasjonsnummer, og personnummer trengs ikke. MVA, EHF og offentlige innleveringer
           er slått av, og du kan legge til organisasjonsnummer senere hvis du registrerer foretak.
         </p>
-        <p class="status" id="privat-status" hidden></p>
-        <form id="privat-form" class="oppsett-form">
+        <p class="status" id="privat-status" role="alert" hidden></p>
+        <form id="privat-form" class="oppsett-form" novalidate>
           <div class="oppsett-par">
             <label class="field">
               <span>Fullt navn</span>
@@ -169,6 +172,72 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
         </form>
       </div>
+
+      <div class="card" id="test-kort" hidden>
+        <h2>Testforetak for øving og testing</h2>
+        <p class="card-hint">
+          Et tomt øvingsregnskap med full NS 4102-kontoplan, mva-koder og en syntetisk testkonto
+          (1234.56.78903). Du kan øve på bilag, faktura og rapporter uten å påvirke ekte regnskap.
+        </p>
+        <p class="oppsett-ehf-varsel">
+          Fakturaer i et testforetak får ikke lovpålagt fakturanummer og merkes som testfaktura.
+          Innsending til Altinn, Skatteetaten, EHF, bank og e-post er deaktivert, og du kan slette
+          testforetaket med en gang uten fem års oppbevaringsplikt.
+        </p>
+        <p class="status" id="test-status" role="alert" hidden></p>
+        <form id="test-form" class="oppsett-form" novalidate>
+          <div class="oppsett-par">
+            <label class="field">
+              <span>Eksempelnavn</span>
+              <div class="oppsett-test-navnrad">
+                <input
+                  type="text"
+                  name="test_name"
+                  autocomplete="off"
+                  placeholder="Nordlys Test AS"
+                />
+                <button type="button" class="btn btn-ghost btn-small" id="test-nytt-forslag">
+                  Nytt forslag
+                </button>
+              </div>
+              <span class="field-hint">
+                Et automatisk eksempelnavn. Du kan beholde det, trykke «Nytt forslag» eller skrive
+                ditt eget.
+              </span>
+            </label>
+            <label class="field">
+              <span>Organisasjonsform</span>
+              <select name="test_org_form">
+                <option value="AS" selected>AS (aksjeselskap)</option>
+                <option value="ENK">ENK (enkeltpersonforetak)</option>
+              </select>
+              <span class="field-hint">
+                Velg om du vil øve på et aksjeselskap eller et enkeltpersonforetak.
+              </span>
+            </label>
+          </div>
+          <div class="oppsett-par">
+            <label class="field">
+              <span>Første regnskapsår</span>
+              <input type="number" name="test_first_year" min="2000" max="2100" required />
+            </label>
+            <div class="field oppsett-test-mva">
+              <label class="oppsett-sjekk">
+                <input type="checkbox" name="test_vat_registered" checked />
+                <span>Mva-registrert (anbefales for å teste mva og faktura)</span>
+              </label>
+              <span class="field-hint">
+                Du kan ha opptil 3 testforetak samtidig på kontoen.
+              </span>
+            </div>
+          </div>
+          <div class="oppsett-knapper">
+            <button class="btn btn-primary" type="submit" id="test-opprett">
+              Opprett testforetak
+            </button>
+          </div>
+        </form>
+      </div>
     </section>
 
     {/* --- Steg 2: om regnskapet ------------------------------------------ */}
@@ -194,17 +263,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       <div class="card">
         <h2>Litt om regnskapet</h2>
-        <p class="status" id="regnskap-status" hidden></p>
-        <form id="regnskap-form" class="oppsett-form">
+        <p class="status" id="regnskap-status" role="alert" hidden></p>
+        <form id="regnskap-form" class="oppsett-form" novalidate>
           <div class="oppsett-par">
             <label class="field">
               <span>Første regnskapsår i Myntos</span>
               <input type="number" name="first_financial_year" min="2000" max="2100" required />
               <span class="field-hint">
-                Velg første år du skal føre regnskap i Myntos, ikke selskapets stiftelsesår (velg
-                for eksempel i fjor hvis du skal fullføre fjorårets regnskap). Kan endres senere
-                under Innstillinger for selskapet → Selskapet så lenge ingen tidligere føringer
-                eller avslutninger hindrer det. Standard mva-satser gjelder fra 2022.
+                Velg første år du skal føre i Myntos (for eksempel i fjor hvis fjoråret ikke er
+                avsluttet). Kan endres senere under Innstillinger for selskapet → Selskapet.
               </span>
             </label>
             {/* Spurt her, mens vi har oppmerksomheten: uten kontonummer kan
@@ -212,7 +279,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 i den første. Kan stå tomt, for et regnskap skal kunne føres av
                 noen som ikke fakturerer. */}
             <label class="field">
-              <span>Kontonummer</span>
+              <span>Kontonummer (valgfritt)</span>
               <input
                 type="text"
                 name="bank_account"
@@ -222,21 +289,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               />
               <span class="field-hint">
                 Kontoen fakturaene skal betales til. Kan fylles ut senere, men en faktura kan ikke
-                utstedes før den er på plass. Har selskapet flere kontoer, legges resten inn under
-                Organisasjon → Selskapet.
+                utstedes før den er på plass. Flere kontoer legges inn under Innstillinger for
+                selskapet → Selskapet.
               </span>
             </label>
           </div>
-          {/* E-faktura (EHF) er på som standard for nye selskaper så de er klare til
-              2027-kravet og mottar leverandørfakturaer rett i Myntos. Brukeren kan
-              velge bort mottak (eller hele EHF-oppsettet), og når oppslaget ser at
-              organisasjonsnummeret allerede mottar e-faktura i et annet program,
-              slår vi av mottaksvalget og varsler før noe prøves. */}
+          {/* E-faktura (EHF) vises her bare når selskapet ble valgt via Altinn,
+              slik at bekreftelse og EHF kan aktiveres i samme steg. For manuelt
+              org.nr. tilbys EHF først på steg 3 så brukeren aldri blir spurt to ganger. */}
           <fieldset class="oppsett-ehf" id="ehf-oppsett" hidden>
             <legend>E-faktura (EHF)</legend>
             <p class="card-hint">
               Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Med
-              mottak slått på kommer også leverandørfakturaer rett inn under Mottatt i Myntos.
+              mottak slått på kommer også leverandørfakturaer rett inn under Innboks i Myntos.
             </p>
             <p class="oppsett-ehf-varsel" id="ehf-oppsett-konflikt" hidden></p>
             <label class="oppsett-sjekk">
@@ -249,11 +314,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </label>
             <p class="field-hint" id="ehf-oppsett-merknad" hidden></p>
           </fieldset>
-          {/* «Hopp over» setter opp regnskapet med det som står forhåndsvalgt:
-              dette året, ingen kontonummer og standardvalget for e-faktura. */}
           <div class="oppsett-knapper">
             <button class="btn btn-primary" type="submit" id="opprett">Sett opp regnskapet</button>
-            <button type="button" class="btn btn-ghost" id="hopp-over">Hopp over</button>
             <button type="button" class="btn btn-ghost" id="tilbake">Tilbake</button>
           </div>
         </form>
@@ -274,21 +336,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </section>
 
-    {/* --- Steg 3: ferdig, og hvem skal inn --------------------------------
+    {/* --- Steg 3: ferdig, og rett til første oppgave -----------------------
 
-        Kvitteringen først, og så det man som regel vil gjøre nå. Et regnskap
-        med én bruker er det vanlige på dag én og sjelden det man vil ha på dag
-        tretti: regnskapsføreren, kompanjongen eller den som skal se tallene
-        skal inn, og det spørsmålet er lettest å svare på her, mens man
-        allerede er i gang. */}
+        Kvitteringen først, så de viktigste veiene videre (oversikten, import
+        fra tidligere program eller første faktura). E-faktura (hvis ikke allerede
+        aktivert) og invitasjon av kollegaer/regnskapsfører står som valgfrie
+        sekundærkort under, slik at en solo-gründer aldri møter et invitasjonsskjema
+        som hovedoppgave. */}
     <section class="oppsett-steg" id="steg-ferdig" hidden>
       <div class="card oppsett-kvittering">
         <Mascot pose="levert" width={92} />
         <div>
           <h2 id="ferdig-tittel">Regnskapet er satt opp</h2>
           <p class="card-hint" id="ferdig-tekst"></p>
-          <p class="status" id="ferdig-status" hidden></p>
+          <p class="status" id="ferdig-status" role="status" hidden></p>
         </div>
+      </div>
+
+      <div class="card oppsett-neste" id="ferdig-neste-kort">
+        <h2>Hva vil du gjøre nå?</h2>
+        <div class="oppsett-knapper">
+          <a class="btn btn-primary" id="ferdig-oversikt" href="/">Åpne oversikten</a>
+          <a class="btn btn-soft" id="ferdig-import" href="/tidligere-program/">
+            Hent fra tidligere program
+          </a>
+          <a class="btn btn-soft" id="ferdig-faktura" href="/faktura/">Lag første faktura</a>
+        </div>
+        <p class="oppsett-neste-fot">
+          <a href="/organisasjon/">Innstillinger for selskapet</a>
+        </p>
       </div>
 
       {/* Når selskapet ikke ble hentet fra Altinn i steg 1, eller mottak
@@ -304,9 +380,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </label>
         <p class="status" id="ferdig-ehf-status" role="status" hidden></p>
         <div class="oppsett-knapper">
-          <button type="button" class="btn btn-primary" id="ferdig-ehf-knapp">
+          <button type="button" class="btn btn-soft" id="ferdig-ehf-knapp">
             Bekreft med ID-porten og aktiver e-faktura
           </button>
+          <button type="button" class="btn btn-ghost" id="ferdig-ehf-senere">Ikke nå</button>
           <a
             class="btn btn-ghost"
             id="ferdig-ehf-adresse"
@@ -318,51 +395,47 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
       </div>
 
-      <div class="card">
-        <h2>Inviter kollegene dine</h2>
-        <p class="card-hint">
-          Vi sender en e-post med en lenke inn i regnskapet. Invitasjonen gjelder bare adressen du
-          skriver inn, så en videresendt lenke er ikke en billett inn.
-        </p>
-        <p class="status" id="invitasjon-status" hidden></p>
+      <details class="card oppsett-invitasjon-detaljer" id="invitasjon-kort">
+        <summary class="oppsett-invitasjon-sammendrag">
+          Inviter kollega eller regnskapsfører (valgfritt)
+        </summary>
+        <div class="oppsett-invitasjon-innhold">
+          <p class="card-hint">
+            Vi sender en e-post med en lenke inn i regnskapet. Invitasjonen gjelder bare adressen du
+            skriver inn, så en videresendt lenke er ikke en billett inn.
+          </p>
+          <p class="status" id="invitasjon-status" role="alert" hidden></p>
 
-        <form id="invitasjon-form" class="oppsett-form">
-          <div class="oppsett-par">
-            <label class="field">
-              <span>E-postadresse</span>
-              <input type="email" name="email" required autocomplete="off" placeholder="ola@firma.no" />
-            </label>
-            <label class="field">
-              <span>Rolle</span>
-              <select name="role">
-                <option value="revisor">
-                  Revisor: kan gjennomgå regnskapet, eksportere SAF-T og lese hendelsesloggen, men ikke endre noe
-                </option>
-                <option value="viewer">Leser: ser regnskapet, kan ikke endre noe</option>
-                <option value="member" selected>Medlem: kan føre bilag og lage fakturaer</option>
-                <option value="admin">Administrator: kan også styre selskaper og medlemmer</option>
-                <option value="owner">Eier: kan alt, også abonnementet</option>
-              </select>
-            </label>
-          </div>
-          <div class="oppsett-knapper">
-            <button class="btn btn-primary" type="submit" id="inviter">Send invitasjon</button>
-          </div>
-        </form>
+          <form id="invitasjon-form" class="oppsett-form" novalidate>
+            <div class="oppsett-par">
+              <label class="field">
+                <span>E-postadresse</span>
+                <input type="email" name="email" required autocomplete="off" placeholder="ola@firma.no" />
+              </label>
+              <label class="field">
+                <span>Rolle</span>
+                <select name="role">
+                  <option value="revisor">
+                    Revisor: kan gjennomgå regnskapet, eksportere SAF-T og lese hendelsesloggen, men ikke endre noe
+                  </option>
+                  <option value="viewer">Leser: ser regnskapet, kan ikke endre noe</option>
+                  <option value="member" selected>Medlem: kan føre bilag og lage fakturaer</option>
+                  <option value="admin">Administrator: kan også styre selskaper og medlemmer</option>
+                  <option value="owner">Eier: kan alt, også abonnementet</option>
+                </select>
+              </label>
+            </div>
+            <div class="oppsett-knapper">
+              <button class="btn btn-soft" type="submit" id="inviter">Send invitasjon</button>
+            </div>
+          </form>
 
-        {/* Hver invitasjon som er sendt, med hva som faktisk skjedde. En
-            liste og ikke en statuslinje, fordi man inviterer flere etter
-            hverandre og den forrige fortsatt er verdt å se. */}
-        <ul class="oppsett-invitert" id="invitert" hidden></ul>
-      </div>
-
-      <div class="oppsett-knapper oppsett-avslutt">
-        <a class="btn btn-primary" id="ferdig-faktura" href="/faktura/" hidden>
-          Lag første faktura
-        </a>
-        <a class="btn btn-primary" id="ferdig-oversikt" href="/">Åpne regnskapet</a>
-        <a class="btn btn-ghost" href="/organisasjon/">Til organisasjonen</a>
-      </div>
+          {/* Hver invitasjon som er sendt, med hva som faktisk skjedde. En
+              liste og ikke en statuslinje, fordi man inviterer flere etter
+              hverandre og den forrige fortsatt er verdt å se. */}
+          <ul class="oppsett-invitert" id="invitert" hidden></ul>
+        </div>
+      </details>
     </section>
 
     {/* Spør før et selskap «Registrert av en annen» blir valgt og bekreftet. */}
@@ -486,37 +559,64 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--fg-strong);
     font-weight: 650;
   }
-  .oppsett-privat-lenke {
-    margin: 0.2rem 0 0;
-    padding-top: 0.85rem;
-    border-top: 1px solid var(--border);
-    font-size: 0.9rem;
+  .oppsett-neste {
+    display: grid;
+    gap: 0.85rem;
+  }
+  .oppsett-neste h2 {
+    margin: 0;
+  }
+  .oppsett-neste-fot {
+    margin: 0.15rem 0 0;
+    font-size: 0.88rem;
+  }
+  .oppsett-neste-fot a {
     color: var(--muted);
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem 0.5rem;
+    text-decoration: none;
   }
-  .oppsett-tekstknapp {
-    appearance: none;
-    border: 0;
-    background: none;
-    padding: 0.25rem 0;
-    min-height: 2.25rem;
+  .oppsett-neste-fot a:hover {
     color: var(--accent);
-    font: inherit;
-    font-weight: 600;
     text-decoration: underline;
-    text-underline-offset: 0.2rem;
+  }
+  .oppsett-invitasjon-detaljer {
+    padding: 0;
+  }
+  .oppsett-invitasjon-sammendrag {
     cursor: pointer;
-  }
-  .oppsett-tekstknapp:hover {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 1.05rem 1.25rem;
+    font-weight: 600;
     color: var(--fg-strong);
+    user-select: none;
   }
-  .oppsett-tekstknapp:focus-visible {
+  .oppsett-invitasjon-sammendrag::-webkit-details-marker {
+    display: none;
+  }
+  .oppsett-invitasjon-sammendrag::after {
+    content: '+';
+    font-size: 1.15rem;
+    line-height: 1;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .oppsett-invitasjon-detaljer[open] .oppsett-invitasjon-sammendrag::after {
+    content: '–';
+  }
+  .oppsett-invitasjon-sammendrag:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 2px;
-    border-radius: 4px;
+    outline-offset: -2px;
+    border-radius: var(--radius);
+  }
+  .oppsett-invitasjon-innhold {
+    padding: 0 1.25rem 1.25rem;
+    border-top: 1px solid var(--border);
+  }
+  .oppsett-invitasjon-innhold .card-hint {
+    margin-top: 0.9rem;
   }
   .oppsett .card h2 {
     margin: 0 0 0.5rem;
@@ -844,1450 +944,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     min-width: 0;
     font-size: 0.82rem;
   }
+  .oppsett-test-navnrad {
+    display: flex;
+    gap: 0.5rem;
+    align-items: stretch;
+  }
+  .oppsett-test-navnrad input {
+    flex: 1;
+    min-width: 0;
+  }
+  .oppsett-test-navnrad button {
+    flex: none;
+    white-space: nowrap;
+  }
+  .oppsett-test-mva {
+    justify-content: center;
+    gap: 0.4rem;
+  }
 </style>
 
 <script>
-  import {
-    ApiError,
-    createCompany,
-    getGovernmentLoginStatus,
-    getPeppolAvailability,
-    governmentLoginStartUrl,
-    inviteMember,
-    listAuthorizedParties,
-    lookupUnit,
-    type AuthorizedParty,
-    type Company,
-    type Invitation,
-    type Membership,
-    type RegisteredUnit,
-  } from '../lib/api';
-  import { loadCompanies, mountChromeCompanyMenu } from '../lib/company';
-  import { el, setStatus, show } from '../lib/dom';
-  import {
-    activateCompanyEhf,
-    checkCompanyExternalReceiving,
-    completeConfirmAndActivateEhf,
-    startConfirmAndActivateEhf,
-  } from '../lib/ehf-setup';
-  import { orgnummer } from '../lib/format';
-  import { askClaimedAnyway, confirmOwnership, formatPartyAccess } from '../lib/ownership';
-  import {
-    ACTIVATE_BOTH_LABEL,
-    ACTIVATE_SEND_ONLY_LABEL,
-    CONFIRM_AND_ACTIVATE_LABEL,
-    ENABLE_RECEIVING_LABEL,
-    clearPendingEhfSetup,
-    defaultSetupMode,
-    externalReceivingConflictHint,
-    externalReceivingState,
-    setupOutcomeSentence,
-    takePendingEhfSetup,
-    type EhfSetupMode,
-    type ExternalReceivingState,
-  } from '../lib/peppol';
-  import { deletedYear, standing } from '../lib/register';
-  // The backend never reflects ID-porten's own error text, since it would be
-  // attacker-influenced content rendered in our page: the callback sends a fixed
-  // keyword and CALLBACK_ERRORS owns the wording.
-  import { callbackErrorMessage } from '../lib/providers';
-  import {
-    isSandboxOrgnr,
-    loadSession,
-    redirectToLogin,
-    setActiveCompany,
-  } from '../lib/session';
+  import { mountNyttSelskapPage } from '../lib/nytt_selskap/index';
 
-  const sideStatus = el<HTMLParagraphElement>('#side-status');
-  const digitsOf = (value: string): string => value.replace(/[^0-9]+/g, '');
-
-  /** The organization the books will belong to. */
-  let membership: Membership;
-  /** Every company already on the account, so Altinn can say which are set up. */
-  let companies: Company[] = [];
-  /** Whether the user is setting up a private-person profile without an orgnr. */
-  let privateMode = false;
-  /** Whether the Altinn block was offered by the deployment (restored when switching back). */
-  let altinnAvailable = false;
-  /** The orgnr Altinn vouched for, when it was Altinn that filled the form in. */
-  let fromAltinn: string | null = null;
-  /** The orgnr when the Altinn entry picked is marked deleted (`is_deleted`). */
-  let fromAltinnDeleted: string | null = null;
-  /**
-   * The orgnr the person said «Ja» for in ClaimedDialog, knowing somebody else
-   * has confirmed it. Only counts while it is also `fromAltinn`: a number
-   * typed by hand is not confirmed here at all.
-   */
-  let agreedAnyway: string | null = null;
-  // --- The three steps ------------------------------------------------------------
-  //
-  // Sections that show one at a time, rather than three pages with state passed
-  // between them: everything answered so far is still in the DOM, so going back
-  // a step is going back, not filling it in again.
-
-  type Steg = 'selskap' | 'regnskap' | 'ferdig';
-  const ORDER: Steg[] = ['selskap', 'regnskap', 'ferdig'];
-
-  function visSteg(steg: Steg): void {
-    for (const name of ORDER) show(el(`#steg-${name}`), name === steg);
-    const at = ORDER.indexOf(steg);
-    for (const [index, name] of ORDER.entries()) {
-      const marker = el(`[data-steg="${name}"]`, el('#steg'));
-      if (index === at) marker.setAttribute('aria-current', 'step');
-      else marker.removeAttribute('aria-current');
-      marker.dataset.gjort = String(index < at);
-    }
-    // The organization is only a question while there is still a company to
-    // create; afterwards it is settled, and a control that would do nothing is
-    // worse than none.
-    // Scrolled to the top, because a step change is a change of subject and the
-    // browser keeps the scroll position of the step that just left.
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  // --- Step 1: which company ------------------------------------------------------
-
-  /** What the register says about a unit, in one line under the orgnr field. */
-  function describe(unit: RegisteredUnit): string {
-    const parts = [unit.organisation_form_description, unit.city].filter(
-      (part): part is string => typeof part === 'string' && part !== '',
-    );
-    // Worth saying plainly: someone outside Merverdiavgiftsregisteret should not
-    // start booking output VAT, and there is no other point at which we mention it.
-    // Not for a deleted unit, which the register answers with no flags at all.
-    if (!unit.registered_in_vat_register && !unit.deleted_on) parts.push('ikke mva-registrert');
-    parts.push(...standing(unit));
-    return parts.join(' · ');
-  }
-
-  /**
-   * Fill in the company name from its organisasjonsnummer.
-   *
-   * The registered name is what every filing has to carry, so letting the
-   * register supply it removes the one field a person can get subtly wrong, and
-   * the mismatch would otherwise stay invisible until a submission bounces.
-   *
-   * Advisory throughout. A register that is slow, unreachable or simply does not
-   * know the number must never be what stops someone setting up their books, so
-   * every failure here ends with a hint and a form the user can still fill in.
-   */
-  function wireOrgnrLookup(
-    form: HTMLFormElement,
-    // Called whenever the register has answered, or failed to. Step 2 shows
-    // what the register said about the chosen company, and picking one out of
-    // the Altinn list moves there immediately, before the lookup it starts has
-    // come back. Without this the confirmation card would sit there with a
-    // blank line under the name for good.
-    settled: () => void,
-  ): {
-    registered: () => RegisteredUnit | null;
-    choose: (orgnr: string, name: string) => void;
-  } {
-    const orgnrField = el<HTMLInputElement>('input[name="orgnr"]', form);
-    const nameField = el<HTMLInputElement>('input[name="name"]', form);
-    const hint = el('#orgnr-hint');
-
-    let found: RegisteredUnit | null = null;
-    let pending: ReturnType<typeof setTimeout> | undefined;
-    // Only the newest lookup may write to the form: typing nine digits, then
-    // correcting one, leaves two requests in flight and no guarantee of order.
-    let latest = 0;
-    // The last name *we* wrote, whether from the register or from Altinn.
-    let ourName: string | null = null;
-
-    const setName = (value: string): void => {
-      // An empty field, or one still holding what we put there, is ours to
-      // fill. Anything else the user typed deliberately, so leave it alone.
-      if (nameField.value.trim() === '' || nameField.value === ourName) {
-        nameField.value = value;
-        ourName = value;
-      }
-    };
-
-    const lookup = (orgnr: string): void => {
-      const ticket = ++latest;
-      hint.textContent = 'Slår opp i Enhetsregisteret …';
-      void lookupUnit(orgnr)
-        .then((unit) => {
-          if (ticket !== latest) return;
-          setName(unit.name);
-          found = unit;
-          hint.textContent = describe(unit);
-          settled();
-        })
-        .catch((error: unknown) => {
-          if (ticket !== latest) return;
-          found = null;
-          hint.textContent =
-            error instanceof ApiError
-              ? `${error.message} Du kan skrive navnet selv.`
-              : 'Vi fikk ikke slått opp nummeret. Du kan skrive navnet selv.';
-          settled();
-        });
-    };
-
-    orgnrField.addEventListener('input', () => {
-      clearTimeout(pending);
-      const orgnr = digitsOf(orgnrField.value);
-      if (orgnr.length !== 9) {
-        // Nothing to say yet, and nothing worth contradicting mid-typing.
-        latest += 1;
-        hint.textContent = 'Vi henter navnet fra Enhetsregisteret.';
-        return;
-      }
-      // A brief pause, so pasting a number or fixing its last digit costs one
-      // request rather than one per keystroke.
-      pending = setTimeout(() => lookup(orgnr), 250);
-    });
-
-    return {
-      registered: () => found,
-      /**
-       * Fill the form from a company picked out of the Altinn list.
-       *
-       * The register is still asked, immediately rather than after the typing
-       * pause: the address, the mva-registration and the Foretaksregisteret
-       * marking all come from there and from nowhere else, and Altinn carries
-       * none of them. Altinn's name goes in meanwhile so the field is never
-       * blank, and is replaced by the register's the moment it answers.
-       */
-      choose: (orgnr: string, name: string) => {
-        clearTimeout(pending);
-        orgnrField.value = orgnr;
-        found = null;
-        ourName = null;
-        setName(name);
-        lookup(orgnr);
-      },
-    };
-  }
-
-  /**
-   * The Altinn list: the companies this person may report for, as a picker.
-   *
-   * Three states, and which one shows is the deployment's and Altinn's answer
-   * rather than a preference:
-   *
-   * - **Absent.** No ID-porten client is configured, so nothing is offered.
-   *   `GET /skatt/status` says so before anything is drawn, because a login that
-   *   cannot be completed is worse than no button at all.
-   * - **A login button.** Configured, but this person has not logged in. The
-   *   round trip goes through BankID and back to this page.
-   * - **The list.** Logged in, so the companies are shown, each one filling in
-   *   the form when clicked.
-   *
-   * Reading the list does not spend the ID-porten login, so coming back to this
-   * page twice does not cost a second BankID.
-   */
-  function mountAltinn(choose: (orgnr: string, name: string) => void): void {
-    const block = el<HTMLDivElement>('#altinn');
-    const intro = el<HTMLParagraphElement>('#altinn-intro');
-    const altinnStatus = el<HTMLParagraphElement>('#altinn-status');
-    const loginLink = el<HTMLAnchorElement>('#altinn-login');
-    const list = el<HTMLUListElement>('#altinn-parter');
-
-    let parties: AuthorizedParty[] = [];
-
-    /** Take a company from the list, and go straight on to step 2. */
-    const pick = (party: AuthorizedParty, agreed: boolean): void => {
-      setStatus(altinnStatus, '');
-      fromAltinn = party.orgnr;
-      fromAltinnDeleted = party.is_deleted === true ? party.orgnr : null;
-      agreedAnyway = agreed ? party.orgnr : null;
-      choose(party.orgnr, party.name);
-      // Straight to the next question. Picking a company out of Altinn *is*
-      // the answer to "which company", and stopping to admire a filled-in
-      // form would be a step that asks nothing.
-      el<HTMLInputElement>('#regnskap-form input[name="first_financial_year"]').focus();
-      visSteg('regnskap');
-      visValgt();
-    };
-
-    const selectParty = (party: AuthorizedParty): void => {
-      // Asked here, where the choice is made, rather than after the books
-      // have been set up: «Ja» picks it and confirms it like any other,
-      // «Avbryt» leaves the list as it was.
-      if (party.claimed) {
-        void askClaimedAnyway(party.name).then((yes) => {
-          if (yes) pick(party, true);
-        });
-        return;
-      }
-      pick(party, false);
-    };
-
-    const openExisting = (company: Company, path: string): void => {
-      setActiveCompany(company);
-      window.location.href = path;
-    };
-
-    /** One row: the name, then what it is, then a short summary of why Altinn offers it. */
-    const drawParty = (
-      party: AuthorizedParty,
-      existing: Company | undefined,
-      inOwnOrg: boolean,
-    ): HTMLElement => {
-      const deleted = party.is_deleted === true;
-
-      const text = document.createElement('span');
-      text.className = 'oppsett-part-tekst';
-
-      const name = document.createElement('span');
-      name.className = 'oppsett-part-navn';
-      name.dataset.noTranslate = '';
-      name.textContent = party.name;
-
-      // The orgnr always, because two companies in a group share a name more
-      // often than not, but on its own line and in groups of three, rather
-      // than welded to the end of the name.
-      const meta = document.createElement('span');
-      meta.className = 'oppsett-part-meta';
-      const number = document.createElement('span');
-      number.className = 'oppsett-part-orgnr';
-      number.textContent = orgnummer(party.orgnr);
-      meta.append(number);
-      const rest = [
-        party.unit_type,
-        party.parent_orgnr === null ? null : `underenhet av ${orgnummer(party.parent_orgnr)}`,
-      ].filter((part): part is string => typeof part === 'string' && part !== '');
-      if (rest.length > 0) meta.append(` · ${rest.join(' · ')}`);
-
-      text.append(name, meta);
-
-      // En kort oppsummering av hvorfor selskapet tilbys fra Altinn (hovedrolle
-      // eller de mest relevante tilgangspakkene), i stedet for å liste alle
-      // avledede Altinn-koder og tilgangspakker.
-      const accessLabel = formatPartyAccess(party);
-      if (accessLabel !== '') {
-        const roles = document.createElement('span');
-        roles.className = 'oppsett-part-roller';
-        roles.textContent = accessLabel;
-        text.append(roles);
-      }
-
-      if (
-        existing !== undefined &&
-        existing.name.trim().toLowerCase() !== party.name.trim().toLowerCase()
-      ) {
-        const foundAs = document.createElement('span');
-        foundAs.className = 'oppsett-part-funnet';
-        foundAs.textContent = `Satt opp som «${existing.name}»`;
-        text.append(foundAs);
-      }
-
-      const buildTags = (items: { label: string; kind?: 'slettet' }[]): HTMLSpanElement | null => {
-        if (items.length === 0) return null;
-        const group = document.createElement('span');
-        group.className = 'oppsett-part-tags';
-        for (const entry of items) {
-          const tag = document.createElement('span');
-          tag.className =
-            entry.kind === 'slettet'
-              ? 'oppsett-part-tag oppsett-part-tag-slettet'
-              : 'oppsett-part-tag';
-          tag.textContent = entry.label;
-          group.append(tag);
-        }
-        return group;
-      };
-
-      // Already accessible in Myntos: never leave the user at a disabled dead
-      // end. Offer direct navigation into the existing books (and settings,
-      // where they can verify, adjust, or delete and recreate it). When the
-      // existing access is via another organization, also allow setting up
-      // their own books here.
-      if (existing !== undefined) {
-        const row = document.createElement('div');
-        row.className = deleted
-          ? 'oppsett-part oppsett-part-eksisterende oppsett-part-slettet'
-          : 'oppsett-part oppsett-part-eksisterende';
-        row.append(text);
-
-        const side = document.createElement('span');
-        side.className = 'oppsett-part-side';
-
-        const tags: { label: string; kind?: 'slettet' }[] = [];
-        if (deleted) tags.push({ label: 'Slettet', kind: 'slettet' });
-        tags.push({ label: inOwnOrg ? 'Allerede satt opp' : 'Allerede tilgang' });
-        const tagGroup = buildTags(tags);
-        if (tagGroup !== null) side.append(tagGroup);
-
-        const actions = document.createElement('span');
-        actions.className = 'oppsett-part-knapper';
-        const hasBooks = existing.permissions.includes('ledger:read');
-
-        const openBtn = document.createElement('button');
-        openBtn.type = 'button';
-        openBtn.className = 'btn btn-ghost btn-small';
-        openBtn.textContent = 'Åpne';
-        openBtn.addEventListener('click', () => {
-          openExisting(existing, hasBooks ? '/' : '/timelister/');
-        });
-        actions.append(openBtn);
-
-        if (inOwnOrg) {
-          if (hasBooks) {
-            const settingsBtn = document.createElement('button');
-            settingsBtn.type = 'button';
-            settingsBtn.className = 'btn btn-ghost btn-small';
-            settingsBtn.textContent = 'Innstillinger';
-            settingsBtn.addEventListener('click', () => {
-              openExisting(existing, '/organisasjon/');
-            });
-            actions.append(settingsBtn);
-          }
-        } else {
-          const setupOwnBtn = document.createElement('button');
-          setupOwnBtn.type = 'button';
-          setupOwnBtn.className = 'btn btn-ghost btn-small';
-          setupOwnBtn.textContent = 'Sett opp eget';
-          setupOwnBtn.addEventListener('click', () => selectParty(party));
-          actions.append(setupOwnBtn);
-        }
-
-        side.append(actions);
-        row.append(side);
-        return row;
-      }
-
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = deleted ? 'oppsett-part oppsett-part-slettet' : 'oppsett-part';
-      button.append(text);
-
-      // Status badges on the right: "Slettet" mirrors Altinn's own marking so a
-      // dissolved company is unmistakable yet still pickable for its final tax
-      // return; "Registrert av en annen" warns before proceeding.
-      const tags: { label: string; kind?: 'slettet' }[] = [];
-      if (deleted) tags.push({ label: 'Slettet', kind: 'slettet' });
-      if (party.claimed) tags.push({ label: 'Registrert av en annen' });
-      const tagGroup = buildTags(tags);
-      if (tagGroup !== null) button.append(tagGroup);
-
-      button.addEventListener('click', () => selectParty(party));
-      return button;
-    };
-
-    const draw = (): void => {
-      list.replaceChildren();
-      const ownByOrgnr = new Map<string, Company>();
-      const otherByOrgnr = new Map<string, Company>();
-      for (const company of companies) {
-        if (company.orgnr === null) continue;
-        if (company.organization_id === membership.organization_id) {
-          ownByOrgnr.set(company.orgnr, company);
-        } else if (!otherByOrgnr.has(company.orgnr)) {
-          otherByOrgnr.set(company.orgnr, company);
-        }
-      }
-      // Active companies first, deleted ones grouped clearly below while keeping
-      // Altinn's relative ordering (main unit before subunits) inside each group.
-      const ordered = [...parties].sort(
-        (a, b) => Number(a.is_deleted === true) - Number(b.is_deleted === true),
-      );
-      for (const party of ordered) {
-        const own = ownByOrgnr.get(party.orgnr);
-        const existing = own ?? otherByOrgnr.get(party.orgnr);
-        const item = document.createElement('li');
-        item.append(drawParty(party, existing, own !== undefined));
-        list.append(item);
-      }
-      show(list, parties.length > 0);
-    };
-
-    const load = (): void => {
-      setStatus(altinnStatus, 'Henter selskapene fra Altinn …', 'ok');
-      void listAuthorizedParties()
-        .then((found) => {
-          parties = found;
-          setStatus(
-            altinnStatus,
-            found.length === 0
-              ? 'Altinn har ingen selskaper registrert på deg. Du kan skrive inn nummeret selv.'
-              : '',
-            'ok',
-          );
-          draw();
-        })
-        .catch((error: unknown) => {
-          // The login can lapse between the status call and this one, and the
-          // way out of that is the button, not an error message.
-          if (error instanceof ApiError && error.status === 409) {
-            show(loginLink, true);
-            setStatus(altinnStatus, 'Innloggingen i ID-porten har gått ut. Logg inn på nytt.');
-            return;
-          }
-          setStatus(
-            altinnStatus,
-            error instanceof ApiError
-              ? error.message
-              : 'Vi fikk ikke hentet selskapene fra Altinn. Du kan skrive inn nummeret selv.',
-          );
-        });
-    };
-
-    void getGovernmentLoginStatus('bekreft')
-      .then((state) => {
-        if (!state.available) return;
-        altinnAvailable = true;
-        show(block, !privateMode);
-        loginLink.href = governmentLoginStartUrl('/nytt-selskap/', 'bekreft');
-        show(loginLink, !state.logged_in);
-        if (!state.logged_in) return;
-        intro.textContent =
-          'Selskapene du har rettigheter for i Altinn. Velg ett, så fyller vi ut resten.';
-        // With the list on screen, typing a number by hand is the fallback
-        // rather than the offer, and the heading should say which is which.
-        el('#manuelt-tittel').textContent = 'Eller skriv inn organisasjonsnummeret selv';
-        load();
-      })
-      // Silent on purpose: this whole block is an offer to save typing, and an
-      // error banner about a convenience would sit on top of the form that
-      // still works perfectly well without it.
-      .catch(() => undefined);
-  }
-
-  // --- Step 2: the books ----------------------------------------------------------
-
-  const selskapForm = el<HTMLFormElement>('#selskap-form');
-  const privatForm = el<HTMLFormElement>('#privat-form');
-  const privatStatus = el<HTMLParagraphElement>('#privat-status');
-  const modusSelskapBtn = el<HTMLButtonElement>('#modus-selskap');
-  const modusPrivatBtn = el<HTMLButtonElement>('#modus-privat');
-
-  function setModus(isPrivate: boolean): void {
-    privateMode = isPrivate;
-    modusSelskapBtn.setAttribute('aria-pressed', String(!isPrivate));
-    modusPrivatBtn.setAttribute('aria-pressed', String(isPrivate));
-    show(el('#altinn'), !isPrivate && altinnAvailable);
-    show(el('#manuelt-kort'), !isPrivate);
-    show(el('#privat-kort'), isPrivate);
-    setStatus(privatStatus, '');
-  }
-
-  modusSelskapBtn.addEventListener('click', () => setModus(false));
-  modusPrivatBtn.addEventListener('click', () => setModus(true));
-  el<HTMLButtonElement>('#bytt-til-privat').addEventListener('click', () => {
-    setModus(true);
-    el<HTMLInputElement>('input[name="private_name"]', privatForm).focus();
-  });
-
-  const { registered, choose } = wireOrgnrLookup(selskapForm, () => {
-    // Only when it is on screen: redrawing a hidden card is work nobody sees,
-    // and it would overwrite the name the user is still typing in step 1.
-    if (!el('#steg-regnskap').hidden) visValgt();
-  });
-
-  /** Show the company chosen in step 1, as the confirmation step 2 opens with. */
-  const ehfBlock = el<HTMLFieldSetElement>('#ehf-oppsett');
-  const ehfSendCheck = el<HTMLInputElement>('#ehf-aktiver-send');
-  const ehfReceiveCheck = el<HTMLInputElement>('#ehf-aktiver-mottak');
-  const ehfReceiveRow = el<HTMLLabelElement>('#ehf-aktiver-mottak-rad');
-  const ehfConflict = el<HTMLParagraphElement>('#ehf-oppsett-konflikt');
-  const ehfNote = el<HTMLParagraphElement>('#ehf-oppsett-merknad');
-
-  let peppolAvailable = false;
-  let step2CheckedOrgnr: string | null = null;
-  let step2ElmaTicket = 0;
-  let step2ElmaState: ExternalReceivingState = 'unknown';
-  let step2ReceivingTouched = false;
-
-  /** Oppdater EHF-valgene i steg 2 etter live-oppslag og brukerens valg. */
-  function drawStep2Ehf(orgnr: string, deleted: boolean): void {
-    const offer = peppolAvailable && orgnr.length === 9 && !isSandboxOrgnr(orgnr) && !deleted;
-    show(ehfBlock, offer);
-    if (!offer) return;
-
-    const taken = step2ElmaState === 'taken';
-    if (taken) {
-      ehfConflict.textContent = externalReceivingConflictHint();
-    }
-    show(ehfConflict, taken);
-
-    if (!ehfSendCheck.checked) {
-      ehfReceiveCheck.checked = false;
-      ehfReceiveCheck.disabled = true;
-      show(ehfReceiveRow, false);
-      ehfNote.textContent =
-        'Du kan aktivere e-faktura senere under Innstillinger for selskapet → Tilkoblinger → E-faktura.';
-      show(ehfNote, true);
-      return;
-    }
-
-    ehfReceiveCheck.disabled = false;
-    show(ehfReceiveRow, true);
-    if (!step2ReceivingTouched) {
-      ehfReceiveCheck.checked = defaultSetupMode(step2ElmaState) === 'send_and_receive';
-    }
-
-    if (fromAltinn === orgnr) {
-      ehfNote.textContent =
-        'Selskapet bekreftes i Altinn og e-faktura aktiveres med en gang. Du kan slå av mottak ' +
-        'når som helst under Innstillinger for selskapet → Tilkoblinger → E-faktura.';
-    } else {
-      ehfNote.textContent =
-        'Du bekrefter eierskapet med ID-porten i neste steg, så aktiveres e-faktura automatisk.';
-    }
-    show(ehfNote, true);
-  }
-
-  function checkStep2Ehf(orgnr: string, deleted: boolean): void {
-    if (!peppolAvailable || orgnr.length !== 9 || isSandboxOrgnr(orgnr) || deleted) {
-      drawStep2Ehf(orgnr, deleted);
-      return;
-    }
-    if (step2CheckedOrgnr === orgnr) {
-      drawStep2Ehf(orgnr, deleted);
-      return;
-    }
-    step2CheckedOrgnr = orgnr;
-    step2ElmaState = 'unknown';
-    step2ReceivingTouched = false;
-    ehfSendCheck.checked = true;
-    ehfReceiveCheck.checked = true;
-    drawStep2Ehf(orgnr, deleted);
-
-    const ticket = ++step2ElmaTicket;
-    void getPeppolAvailability(orgnr)
-      .then((res) => {
-        if (ticket !== step2ElmaTicket) return;
-        peppolAvailable = res.available;
-        step2ElmaState = externalReceivingState(res.already_receiving_on_peppol);
-        const currentUnit = registered();
-        const stillDeleted =
-          (currentUnit?.orgnr === orgnr && deletedYear(currentUnit) !== null) ||
-          fromAltinnDeleted === orgnr;
-        drawStep2Ehf(orgnr, stillDeleted);
-      })
-      .catch(() => undefined);
-  }
-
-  ehfSendCheck.addEventListener('change', () => {
-    const data = new FormData(selskapForm);
-    const orgnr = digitsOf(String(data.get('orgnr') ?? ''));
-    const unit = registered();
-    const deleted =
-      (unit?.orgnr === orgnr && deletedYear(unit) !== null) || fromAltinnDeleted === orgnr;
-    if (ehfSendCheck.checked && !step2ReceivingTouched) {
-      ehfReceiveCheck.checked = defaultSetupMode(step2ElmaState) === 'send_and_receive';
-    }
-    drawStep2Ehf(orgnr, deleted);
-  });
-
-  ehfReceiveCheck.addEventListener('change', () => {
-    step2ReceivingTouched = true;
-  });
-
-  function visValgt(): void {
-    if (privateMode) {
-      const pdata = new FormData(privatForm);
-      const pname = String(pdata.get('private_name') ?? '').trim();
-      const addr = String(pdata.get('private_address') ?? '').trim();
-      const postnr = String(pdata.get('private_postal_code') ?? '').trim();
-      const poststed = String(pdata.get('private_city') ?? '').trim();
-      const postLine = [postnr, poststed].filter(Boolean).join(' ');
-      const detailParts = [addr, postLine, 'ikke mva-registrert'].filter(Boolean);
-      el('#valgt-navn').textContent = pname;
-      el('#valgt-orgnr').textContent = 'Privatperson (uten org.nr.)';
-      el('#valgt-detaljer').textContent = detailParts.join(' · ');
-      el('#bytt-selskap').textContent = 'Endre opplysninger';
-      show(el('#valgt-slettet'), false);
-      show(ehfBlock, false);
-      return;
-    }
-    el('#bytt-selskap').textContent = 'Bytt selskap';
-    const data = new FormData(selskapForm);
-    const orgnr = digitsOf(String(data.get('orgnr') ?? ''));
-    el('#valgt-navn').textContent = String(data.get('name') ?? '').trim();
-    el('#valgt-orgnr').textContent = orgnummer(orgnr);
-    const unit = registered();
-    el('#valgt-detaljer').textContent = unit?.orgnr === orgnr ? describe(unit) : '';
-    // A deleted company still owes its last skattemelding, and its books start
-    // in the year it was dissolved, at the latest: said, and that year filled in.
-    const gone = unit?.orgnr === orgnr ? deletedYear(unit) : null;
-    const isDeleted = gone !== null || fromAltinnDeleted === orgnr;
-    show(el('#valgt-slettet'), isDeleted);
-    if (gone !== null) {
-      el<HTMLInputElement>('input[name="first_financial_year"]', regnskapForm).value = String(
-        Math.min(gone, thisYear),
-      );
-    }
-    checkStep2Ehf(orgnr, isDeleted);
-  }
-
-  privatForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const pdata = new FormData(privatForm);
-    const pname = String(pdata.get('private_name') ?? '').trim();
-    const addr = String(pdata.get('private_address') ?? '').trim();
-    if (pname === '' || addr === '') {
-      setStatus(privatStatus, 'Fyll inn navn og gateadresse for å fortsette.');
-      return;
-    }
-    setStatus(privatStatus, '');
-    fromAltinn = null;
-    fromAltinnDeleted = null;
-    agreedAnyway = null;
-    visSteg('regnskap');
-    visValgt();
-  });
-
-  selskapForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const orgnr = digitsOf(el<HTMLInputElement>('input[name="orgnr"]', selskapForm).value);
-    if (orgnr.length !== 9) {
-      el('#orgnr-hint').textContent = 'Et organisasjonsnummer er ni siffer.';
-      return;
-    }
-    // A number typed by hand carries no proof, even if the Altinn list filled
-    // the field in earlier and it was then edited.
-    if (fromAltinn !== orgnr) {
-      fromAltinn = null;
-      fromAltinnDeleted = null;
-    }
-    visSteg('regnskap');
-    visValgt();
-  });
-
-  el<HTMLButtonElement>('#bytt-selskap').addEventListener('click', () => {
-    visSteg('selskap');
-  });
-  el<HTMLButtonElement>('#tilbake').addEventListener('click', () => {
-    visSteg('selskap');
-  });
-
-  const regnskapForm = el<HTMLFormElement>('#regnskap-form');
-  const regnskapStatus = el<HTMLParagraphElement>('#regnskap-status');
-  const oppretter = el<HTMLDivElement>('#oppretter');
-  const byttSelskap = el<HTMLButtonElement>('#bytt-selskap');
-  const thisYear = new Date().getFullYear();
-  el<HTMLInputElement>('input[name="first_financial_year"]', regnskapForm).value = String(thisYear);
-
-  /**
-   * The loading panel in place of the form, or the form back again.
-   *
-   * The form is hidden rather than disabled: the person has answered, and the
-   * thing to look at now is that the books are being made. «Bytt selskap» is
-   * disabled with it, because switching company halfway through a create
-   * would leave the confirmation card naming a company other than the one
-   * that comes back.
-   */
-  function arbeider(busy: boolean, name = ''): void {
-    if (busy) el('#oppretter-tittel').textContent = `Setter opp regnskapet for ${name} …`;
-    show(regnskapForm, !busy);
-    show(oppretter, busy);
-    byttSelskap.disabled = busy;
-  }
-
-  // A fast answer would otherwise flash the panel for a frame, which reads as
-  // a glitch rather than as work done. Long enough to be read, short enough
-  // that nobody is waiting on it.
-  const MINSTE_VISNING_MS = 700;
-
-  const ferdigEhfCard = el<HTMLDivElement>('#ferdig-ehf-kort');
-  const ferdigEhfTitle = el<HTMLHeadingElement>('#ferdig-ehf-tittel');
-  const ferdigEhfText = el<HTMLParagraphElement>('#ferdig-ehf-tekst');
-  const ferdigEhfConflict = el<HTMLParagraphElement>('#ferdig-ehf-konflikt');
-  const ferdigEhfReceiveRow = el<HTMLLabelElement>('#ferdig-ehf-mottak-rad');
-  const ferdigEhfReceiveCheck = el<HTMLInputElement>('#ferdig-ehf-mottak');
-  const ferdigEhfStatus = el<HTMLParagraphElement>('#ferdig-ehf-status');
-  const ferdigEhfBtn = el<HTMLButtonElement>('#ferdig-ehf-knapp');
-  const ferdigEhfAddressLink = el<HTMLAnchorElement>('#ferdig-ehf-adresse');
-
-  type Step3EhfKind = 'hidden' | 'confirm_and_activate' | 'activate' | 'enable_receiving';
-  let createdCompany: Company | null = null;
-  let step3EhfKind: Step3EhfKind = 'hidden';
-  let step3ElmaState: ExternalReceivingState = 'unknown';
-  let step3ReceivingTouched = false;
-
-  function syncStep3ButtonLabel(): void {
-    if (step3EhfKind === 'enable_receiving') {
-      ferdigEhfBtn.textContent = ENABLE_RECEIVING_LABEL;
-      return;
-    }
-    if (step3EhfKind === 'confirm_and_activate') {
-      ferdigEhfBtn.textContent = CONFIRM_AND_ACTIVATE_LABEL;
-      return;
-    }
-    ferdigEhfBtn.textContent = ferdigEhfReceiveCheck.checked
-      ? ACTIVATE_BOTH_LABEL
-      : ACTIVATE_SEND_ONLY_LABEL;
-  }
-
-  function showStep3EhfCard(
-    kind: Step3EhfKind,
-    options: {
-      elma?: ExternalReceivingState;
-      wantReceiving?: boolean;
-      statusMessage?: string;
-      showAddressLink?: boolean;
-    } = {},
-  ): void {
-    step3EhfKind = kind;
-    if (options.elma !== undefined) step3ElmaState = options.elma;
-    show(ferdigEhfCard, kind !== 'hidden');
-    if (kind === 'hidden') return;
-
-    const taken = step3ElmaState === 'taken';
-    if (taken) ferdigEhfConflict.textContent = externalReceivingConflictHint();
-    show(ferdigEhfConflict, taken);
-    show(ferdigEhfAddressLink, options.showAddressLink === true);
-    setStatus(ferdigEhfStatus, options.statusMessage ?? '');
-
-    if (kind === 'enable_receiving') {
-      ferdigEhfTitle.textContent = 'Slå på mottak av e-faktura (EHF)';
-      ferdigEhfText.textContent =
-        'Sending av e-faktura er allerede aktivert. Når mottak er slått av i det forrige ' +
-        'regnskapsprogrammet, trykker du her for å motta leverandørfakturaer rett i Myntos.';
-      show(ferdigEhfReceiveRow, false);
-    } else if (kind === 'confirm_and_activate') {
-      ferdigEhfTitle.textContent = 'Bekreft selskapet og aktiver e-faktura (EHF)';
-      ferdigEhfText.textContent =
-        'Bekreft eierskapet med ID-porten, så aktiverer vi e-faktura (EHF) i samme steg. Fra ' +
-        '1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura, og med mottak ' +
-        'på kommer leverandørfakturaer rett inn under Mottatt.';
-      if (options.wantReceiving !== undefined) {
-        ferdigEhfReceiveCheck.checked = options.wantReceiving;
-      } else if (!step3ReceivingTouched) {
-        ferdigEhfReceiveCheck.checked = defaultSetupMode(step3ElmaState) === 'send_and_receive';
-      }
-      show(ferdigEhfReceiveRow, true);
-    } else {
-      ferdigEhfTitle.textContent = 'Aktiver e-faktura (EHF)';
-      ferdigEhfText.textContent =
-        'Selskapet er bekreftet i Altinn. Trykk under for å aktivere e-faktura (EHF) nå.';
-      if (options.wantReceiving !== undefined) {
-        ferdigEhfReceiveCheck.checked = options.wantReceiving;
-      } else if (!step3ReceivingTouched) {
-        ferdigEhfReceiveCheck.checked = defaultSetupMode(step3ElmaState) === 'send_and_receive';
-      }
-      show(ferdigEhfReceiveRow, true);
-    }
-    syncStep3ButtonLabel();
-  }
-
-  ferdigEhfReceiveCheck.addEventListener('change', () => {
-    step3ReceivingTouched = true;
-    syncStep3ButtonLabel();
-  });
-
-  function applyConfirmedCompany(saved: Company): void {
-    createdCompany = saved;
-    companies = companies.map((item) => (item.id === saved.id ? saved : item));
-    setActiveCompany(saved);
-    mountChromeCompanyMenu(companies, saved);
-  }
-
-  ferdigEhfBtn.addEventListener('click', () => {
-    const company = createdCompany;
-    if (company === null) return;
-
-    const mode: EhfSetupMode =
-      step3EhfKind === 'enable_receiving'
-        ? 'send_and_receive'
-        : ferdigEhfReceiveCheck.checked
-          ? 'send_and_receive'
-          : 'send_only';
-    const wasUnconfirmed = !company.verified;
-
-    ferdigEhfBtn.disabled = true;
-    show(ferdigEhfAddressLink, false);
-    setStatus(
-      ferdigEhfStatus,
-      wasUnconfirmed
-        ? 'Bekrefter selskapet i Altinn og aktiverer e-faktura …'
-        : 'Aktiverer e-faktura …',
-      'ok',
-    );
-
-    const run = async (): Promise<void> => {
-      if (wasUnconfirmed) {
-        const result = await startConfirmAndActivateEhf(company, mode, '/nytt-selskap/', {
-          fallbackToSendOnly: true,
-          onCompanyConfirmed: applyConfirmedCompany,
-        });
-        if (result.status === 'redirecting') return;
-        if (result.status === 'cancelled') {
-          setStatus(
-            ferdigEhfStatus,
-            'Eierskapet ble ikke bekreftet. Du kan gjøre det nå eller senere under «Innstillinger for selskapet».',
-          );
-          return;
-        }
-        const activation = result.activation!;
-        setStatus(
-          el('#ferdig-status'),
-          setupOutcomeSentence({
-            canReceive: activation.standing.can_receive,
-            receivingConflictFallback: activation.receivingConflictFallback,
-            confirmedNow: true,
-          }),
-          'ok',
-        );
-        if (activation.standing.can_receive) {
-          showStep3EhfCard('hidden');
-        } else if (activation.receivingConflictFallback || step3ElmaState === 'taken') {
-          showStep3EhfCard('enable_receiving', { elma: 'taken' });
-        } else {
-          showStep3EhfCard('hidden');
-        }
-        return;
-      }
-
-      const fallbackToSendOnly = step3EhfKind !== 'enable_receiving';
-      const activation = await activateCompanyEhf(company.id, mode, { fallbackToSendOnly });
-      setStatus(
-        el('#ferdig-status'),
-        setupOutcomeSentence({
-          canReceive: activation.standing.can_receive,
-          receivingConflictFallback: activation.receivingConflictFallback,
-          confirmedNow: false,
-        }),
-        'ok',
-      );
-      if (activation.standing.can_receive) {
-        showStep3EhfCard('hidden');
-      } else if (activation.receivingConflictFallback) {
-        showStep3EhfCard('enable_receiving', { elma: 'taken' });
-      } else {
-        showStep3EhfCard('hidden');
-      }
-    };
-
-    void run()
-      .catch((error: unknown) => {
-        if (error instanceof ApiError && error.code === 'company_address_missing') {
-          show(ferdigEhfAddressLink, true);
-        }
-        if (createdCompany?.verified && step3EhfKind === 'confirm_and_activate') {
-          showStep3EhfCard('activate', {
-            wantReceiving: ferdigEhfReceiveCheck.checked,
-            showAddressLink: error instanceof ApiError && error.code === 'company_address_missing',
-            statusMessage:
-              error instanceof ApiError
-                ? error.message
-                : 'Vi fikk ikke aktivert e-faktura akkurat nå. Prøv igjen.',
-          });
-          setStatus(el('#ferdig-status'), 'Eierskapet er bekreftet i Altinn.', 'ok');
-          return;
-        }
-        setStatus(
-          ferdigEhfStatus,
-          error instanceof ApiError
-            ? error.message
-            : 'Vi fikk ikke fullført oppsettet for e-faktura. Prøv igjen.',
-        );
-      })
-      .finally(() => {
-        ferdigEhfBtn.disabled = false;
-      });
-  });
-
-  /**
-   * Create the books, from the form or from «Hopp over».
-   *
-   * One path for both, so skipping the questions cannot quietly create books
-   * any differently from answering them with the defaults.
-   */
-  function settOpp(firstYear: number, bankAccount: string | null): void {
-    const isPrivate = privateMode;
-    const selskap = new FormData(selskapForm);
-    const privat = new FormData(privatForm);
-    const orgnr = isPrivate ? null : digitsOf(String(selskap.get('orgnr') ?? ''));
-    const name = isPrivate
-      ? String(privat.get('private_name') ?? '').trim()
-      : String(selskap.get('name') ?? '').trim();
-    const wantEhf = !isPrivate && !ehfBlock.hidden && ehfSendCheck.checked;
-    const chosenMode: EhfSetupMode = ehfReceiveCheck.checked ? 'send_and_receive' : 'send_only';
-    const knownElma = step2ElmaState;
-    setStatus(regnskapStatus, '');
-    arbeider(true, name);
-    const pause = new Promise((resolve) => setTimeout(resolve, MINSTE_VISNING_MS));
-
-    // What the register said rides along only when it belongs to the number
-    // actually being submitted, since the orgnr may have been edited after the
-    // lookup, and then none of it describes this company.
-    const unit = isPrivate ? null : registered();
-    const fromRegister = orgnr !== null && unit?.orgnr === orgnr ? unit : null;
-    // Same guard, for the same reason: Altinn said nothing about a number that
-    // was typed over afterwards.
-    const provenInAltinn = !isPrivate && orgnr !== null && fromAltinn === orgnr;
-
-    const payload = isPrivate
-      ? {
-          organization_id: membership.organization_id,
-          orgnr: null,
-          is_private: true,
-          name,
-          first_financial_year: firstYear,
-          address_line: String(privat.get('private_address') ?? '').trim() || null,
-          postal_code: String(privat.get('private_postal_code') ?? '').trim() || null,
-          city: String(privat.get('private_city') ?? '').trim() || null,
-          vat_registered: false,
-          in_foretaksregisteret: false,
-          organisation_form: 'PRIVAT',
-          bank_account: bankAccount,
-        }
-      : {
-          organization_id: membership.organization_id,
-          orgnr,
-          name,
-          first_financial_year: firstYear,
-          address_line: fromRegister?.address_line ?? null,
-          postal_code: fromRegister?.postal_code ?? null,
-          city: fromRegister?.city ?? null,
-          vat_registered: fromRegister?.registered_in_vat_register ?? false,
-          in_foretaksregisteret: fromRegister?.registered_in_foretaksregisteret ?? false,
-          organisation_form: fromRegister?.organisation_form ?? null,
-          bank_account: bankAccount,
-        };
-
-    // The registration flags come from Enhetsregisteret and nowhere else. They
-    // decide what every future salgsdokument may claim: whether it may show
-    // merverdiavgift at all (§ 15-14), and whether it must carry the word
-    // "Foretaksregisteret" (§ 5-1-2), so a guess is not good enough.
-    void Promise.all([createCompany(payload), pause])
-      .then(async ([company]) => {
-        const isFirstCompany = companies.length === 0;
-        companies = [...companies, company];
-        createdCompany = company;
-        step3ElmaState = knownElma;
-        step3ReceivingTouched = false;
-        // The new books are what the rest of the site should open on, and what
-        // the header should say from here on. One call for both: this is where
-        // the two used to come apart, storing the new company's id beside the
-        // previous company's name, so the next page load painted one company's
-        // name above another company's figures until /companies answered.
-        setActiveCompany(company);
-        mountChromeCompanyMenu(companies, company);
-        // The cached list every other page shares is now behind what just
-        // happened here.
-        void loadCompanies(true).catch(() => undefined);
-        // Bare ved første selskap, uten å sende orgnr eller navn, og bare når
-        // besøkende på forhånd har godtatt annonsemåling. Lastes dynamisk så en
-        // blokkert modul aldri kan bryte opprettelsen av selskapet.
-        if (isFirstCompany) {
-          void import('../lib/siteprefs')
-            .then(({ trackFirstCompanyCreated }) => trackFirstCompanyCreated(company.orgnr))
-            .catch(() => undefined);
-        }
-
-        el('#ferdig-tittel').textContent = `Regnskapet for ${company.name} er satt opp`;
-        el('#ferdig-tekst').textContent = isPrivate
-          ? 'Kontoplanen og regnskapsåret er på plass. Du kan opprette fakturaer uten mva med en gang.'
-          : 'Kontoplanen, mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med en gang.';
-        const ferdigFaktura = el<HTMLAnchorElement>('#ferdig-faktura');
-        const ferdigOversikt = el<HTMLAnchorElement>('#ferdig-oversikt');
-        show(ferdigFaktura, isPrivate);
-        ferdigOversikt.className = isPrivate ? 'btn btn-ghost' : 'btn btn-primary';
-        showStep3EhfCard('hidden');
-        visSteg('ferdig');
-
-        if (isPrivate) {
-          ferdigFaktura.focus();
-          return;
-        }
-
-        if (!provenInAltinn) {
-          if (wantEhf) {
-            showStep3EhfCard('confirm_and_activate', {
-              elma: knownElma,
-              wantReceiving: chosenMode === 'send_and_receive',
-            });
-            if (knownElma === 'unknown') {
-              void checkCompanyExternalReceiving(company.id, company.orgnr).then((detected) => {
-                if (createdCompany?.id !== company.id || step3EhfKind !== 'confirm_and_activate') {
-                  return;
-                }
-                step3ElmaState = detected;
-                if (detected === 'taken') {
-                  ferdigEhfConflict.textContent = externalReceivingConflictHint();
-                  show(ferdigEhfConflict, true);
-                  if (!step3ReceivingTouched) {
-                    ferdigEhfReceiveCheck.checked = false;
-                    syncStep3ButtonLabel();
-                  }
-                }
-              });
-            }
-          } else {
-            el<HTMLInputElement>('#invitasjon-form input[name="email"]').focus();
-          }
-          return;
-        }
-        // Picked out of the Altinn list, so the proof is already in hand: this
-        // person is logged in with ID-porten and Altinn just said they may act
-        // for it. Confirming here saves a second trip through BankID. Somebody
-        // else's confirmation was asked about when the company was picked;
-        // one made since then is asked about now.
-        try {
-          const saved = await confirmOwnership(company, { agreed: agreedAnyway === orgnr });
-          if (saved === null) {
-            setStatus(
-              el('#ferdig-status'),
-              'Eierskapet er ikke bekreftet. Det kan gjøres senere under «Innstillinger for selskapet».',
-            );
-            if (wantEhf) {
-              showStep3EhfCard('confirm_and_activate', {
-                elma: knownElma,
-                wantReceiving: chosenMode === 'send_and_receive',
-              });
-            }
-            return;
-          }
-          applyConfirmedCompany(saved);
-
-          if (!wantEhf) {
-            setStatus(el('#ferdig-status'), 'Eierskapet er bekreftet i Altinn.', 'ok');
-            el<HTMLInputElement>('#invitasjon-form input[name="email"]').focus();
-            return;
-          }
-
-          setStatus(
-            el('#ferdig-status'),
-            'Eierskapet er bekreftet i Altinn. Aktiverer e-faktura …',
-            'ok',
-          );
-          try {
-            const activation = await activateCompanyEhf(saved.id, chosenMode, {
-              fallbackToSendOnly: true,
-            });
-            setStatus(
-              el('#ferdig-status'),
-              setupOutcomeSentence({
-                canReceive: activation.standing.can_receive,
-                receivingConflictFallback: activation.receivingConflictFallback,
-                confirmedNow: true,
-              }),
-              'ok',
-            );
-            if (
-              !activation.standing.can_receive &&
-              (activation.receivingConflictFallback || knownElma === 'taken')
-            ) {
-              showStep3EhfCard('enable_receiving', { elma: 'taken' });
-            } else {
-              el<HTMLInputElement>('#invitasjon-form input[name="email"]').focus();
-            }
-          } catch (ehfError: unknown) {
-            setStatus(el('#ferdig-status'), 'Eierskapet er bekreftet i Altinn.', 'ok');
-            showStep3EhfCard('activate', {
-              elma: knownElma,
-              wantReceiving: chosenMode === 'send_and_receive',
-              showAddressLink:
-                ehfError instanceof ApiError && ehfError.code === 'company_address_missing',
-              statusMessage:
-                ehfError instanceof ApiError
-                  ? ehfError.message
-                  : 'E-faktura ble ikke aktivert automatisk. Du kan prøve igjen under.',
-            });
-          }
-        } catch (error: unknown) {
-          // The books exist and work either way, so this is a note and not a
-          // failure. Everything that can go wrong here is answerable from
-          // /organisasjon/, which shows the company as unconfirmed.
-          setStatus(
-            el('#ferdig-status'),
-            `Eierskapet ble ikke bekreftet: ${
-              error instanceof ApiError ? error.message : 'vi fikk ikke kontakt med Altinn.'
-            }`,
-          );
-          if (wantEhf) {
-            showStep3EhfCard('confirm_and_activate', {
-              elma: knownElma,
-              wantReceiving: chosenMode === 'send_and_receive',
-            });
-          }
-        }
-      })
-      .catch((error: unknown) => {
-        // The form comes back as it was left, with the reason above it: what
-        // was typed is still there to be corrected.
-        arbeider(false);
-        setStatus(
-          regnskapStatus,
-          error instanceof ApiError ? error.message : 'Vi fikk ikke satt opp regnskapet.',
-        );
-      });
-  }
-
-  regnskapForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const regnskap = new FormData(regnskapForm);
-    settOpp(
-      Number(regnskap.get('first_financial_year')),
-      String(regnskap.get('bank_account') ?? '').trim() || null,
-    );
-  });
-
-  // The defaults, not whatever is in the fields: «Hopp over» means the
-  // questions were not answered, so a half-typed kontonummer must not ride
-  // along and fail the create on its check digit.
-  el<HTMLButtonElement>('#hopp-over').addEventListener('click', () => {
-    settOpp(thisYear, null);
-  });
-
-  // --- Step 3: who else is coming in ----------------------------------------------
-
-  const invitasjonForm = el<HTMLFormElement>('#invitasjon-form');
-  const invitasjonStatus = el<HTMLParagraphElement>('#invitasjon-status');
-  const invitert = el<HTMLUListElement>('#invitert');
-  const inviterKnapp = el<HTMLButtonElement>('#inviter');
-
-  /**
-   * En linje per invitasjon, med det som faktisk skjedde, og lenken under.
-   *
-   * Lenken sto bare der når e-posten ikke gikk, fordi en sendt e-post så ut
-   * til å ligge i innboksen allerede. Det gjorde den ikke: Cloudflare svarer
-   * «i kø» før søppelpostfilteret har lest meldingen, og i oktober 2026
-   * avviste det tre invitasjoner som siden hadde meldt «sendt». Lenken vises
-   * bare denne gangen, så den står der alltid, med felt og kopiknapp.
-   */
-  function tegnInvitasjon(invitation: Invitation): void {
-    const row = document.createElement('li');
-
-    const top = document.createElement('div');
-    top.className = 'oppsett-invitert-topp';
-    const address = document.createElement('span');
-    address.className = 'oppsett-invitert-adresse';
-    address.textContent = invitation.email;
-    const answer = document.createElement('span');
-    answer.className = 'oppsett-invitert-svar';
-    answer.dataset.tone = invitation.email_sent === true ? 'ok' : 'nøytral';
-    answer.textContent =
-      invitation.email_sent === true
-        ? 'E-post sendt. Kommer den ikke fram, send lenken selv:'
-        : 'Vi fikk ikke sendt e-posten. Send lenken selv:';
-    top.append(address, answer);
-    row.append(top);
-
-    if (invitation.invite_url !== null) {
-      const copyRow = document.createElement('div');
-      copyRow.className = 'oppsett-kopirad';
-      const field = document.createElement('input');
-      field.type = 'text';
-      field.readOnly = true;
-      field.value = invitation.invite_url;
-      field.setAttribute('aria-label', `Invitasjonslenke for ${invitation.email}`);
-      const copy = document.createElement('button');
-      copy.type = 'button';
-      copy.className = 'btn btn-ghost btn-small';
-      copy.textContent = 'Kopier';
-      copy.addEventListener('click', () => {
-        void navigator.clipboard.writeText(field.value).then(
-          () => {
-            copy.textContent = 'Kopiert';
-          },
-          // Clipboard access can be refused; selecting the text still works.
-          () => field.select(),
-        );
-      });
-      copyRow.append(field, copy);
-      row.append(copyRow);
-    }
-
-    invitert.append(row);
-    show(invitert, true);
-  }
-
-  invitasjonForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const company = createdCompany;
-    if (company === null) return;
-    const data = new FormData(invitasjonForm);
-    inviterKnapp.disabled = true;
-    setStatus(invitasjonStatus, '');
-    void inviteMember(
-      company.id,
-      String(data.get('email') ?? '').trim(),
-      String(data.get('role') ?? 'member'),
-    )
-      .then((invitation) => {
-        tegnInvitasjon(invitation);
-        // The form empties and keeps the focus: inviting two people is one
-        // action done twice, not two visits to the page.
-        invitasjonForm.reset();
-        el<HTMLInputElement>('input[name="email"]', invitasjonForm).focus();
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          invitasjonStatus,
-          error instanceof ApiError ? error.message : 'Invitasjonen ble ikke opprettet.',
-        );
-      })
-      .finally(() => {
-        inviterKnapp.disabled = false;
-      });
-  });
-
-  // --- Getting here ---------------------------------------------------------------
-
-  /**
-   * Say what happened, when the browser is here because BankID went wrong.
-   *
-   * The ID-porten round trip starts and ends on this page, so a login that was
-   * cancelled or refused comes back here carrying `?error=`. Without this it
-   * would come back to a page that had simply forgotten it ever asked.
-   *
-   * The marker is then dropped from the URL: it describes one arrival, and
-   * leaving it there would make a reload re-announce a failure from minutes ago.
-   */
-  function meldFraOmInnlogging(): boolean {
-    const marker = new URLSearchParams(window.location.search).get('error');
-    if (marker === null) return false;
-    clearPendingEhfSetup();
-    setStatus(
-      sideStatus,
-      callbackErrorMessage(marker) ?? 'Innloggingen feilet. Prøv en gang til.',
-    );
-    const url = new URL(window.location.href);
-    url.searchParams.delete('error');
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-    return true;
-  }
-
-  const returnedWithLoginError = meldFraOmInnlogging();
-
-  void loadSession().then(async (session) => {
-    if (session === null) {
-      redirectToLogin();
-      return;
-    }
-    // Setting up books is an ``organization:manage`` errand on the account the
-    // books will belong to. Somebody invited to *a company* has no membership
-    // of that account at all and therefore lands here with nothing: told so,
-    // rather than shown a form that ends in a 404.
-    //
-    // The first such account, and no choice offered, because there is nothing
-    // to choose between: signup makes one, and nobody joins another.
-    const first = session.memberships.find((item) =>
-      item.permissions.includes('organization:manage'),
-    );
-    if (first === undefined) {
-      el('#laster').hidden = true;
-      setStatus(
-        sideStatus,
-        'Du kan ikke sette opp nye regnskap på denne kontoen. Er du invitert inn i et ' +
-          'selskap, er det bare det selskapet du har tilgang til.',
-      );
-      return;
-    }
-    membership = first;
-
-    try {
-      companies = await loadCompanies();
-    } catch {
-      // Only used to mark the Altinn rows that are already set up. Worth
-      // stepping over: it is the difference between a helpful list and a
-      // slightly less helpful one, not between a working page and a broken one.
-      companies = [];
-    }
-
-    // Sjekk om installasjonen har e-faktura påslått i bakgrunnen så steg 2
-    // slipper å vente når brukeren går videre.
-    void getPeppolAvailability()
-      .then((res) => {
-        peppolAvailable = res.available;
-        if (!el('#steg-regnskap').hidden) visValgt();
-      })
-      .catch(() => undefined);
-
-    // Kom brukeren nettopp tilbake fra ID-porten for å bekrefte selskapet og
-    // aktivere e-faktura i steg 3? Da fullfører vi steget med en gang.
-    const pendingEhf = returnedWithLoginError ? null : takePendingEhfSetup('/nytt-selskap/');
-    if (pendingEhf !== null) {
-      const target = companies.find((item) => item.id === pendingEhf.companyId);
-      if (target !== undefined) {
-        createdCompany = target;
-        setActiveCompany(target);
-        mountChromeCompanyMenu(companies, target);
-        el('#laster').hidden = true;
-        el('#ferdig-tittel').textContent = `Regnskapet for ${target.name} er satt opp`;
-        el('#ferdig-tekst').textContent =
-          'Kontoplanen, mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med en gang.';
-        visSteg('ferdig');
-        setStatus(
-          el('#ferdig-status'),
-          'Bekrefter selskapet i Altinn og aktiverer e-faktura …',
-          'ok',
-        );
-        try {
-          const result = await completeConfirmAndActivateEhf(target, pendingEhf.mode, {
-            fallbackToSendOnly: true,
-            onCompanyConfirmed: applyConfirmedCompany,
-          });
-          if (result.status === 'cancelled') {
-            setStatus(
-              el('#ferdig-status'),
-              'Eierskapet er ikke bekreftet. Det kan gjøres her eller senere under «Innstillinger for selskapet».',
-            );
-            showStep3EhfCard('confirm_and_activate', {
-              wantReceiving: pendingEhf.mode === 'send_and_receive',
-            });
-          } else if (result.activation !== undefined) {
-            setStatus(
-              el('#ferdig-status'),
-              setupOutcomeSentence({
-                canReceive: result.activation.standing.can_receive,
-                receivingConflictFallback: result.activation.receivingConflictFallback,
-                confirmedNow: !target.verified,
-              }),
-              'ok',
-            );
-            if (
-              !result.activation.standing.can_receive &&
-              result.activation.receivingConflictFallback
-            ) {
-              showStep3EhfCard('enable_receiving', { elma: 'taken' });
-            } else {
-              showStep3EhfCard('hidden');
-            }
-          }
-        } catch (error: unknown) {
-          const confirmedNow = createdCompany?.verified === true;
-          if (confirmedNow) {
-            setStatus(el('#ferdig-status'), 'Eierskapet er bekreftet i Altinn.', 'ok');
-            showStep3EhfCard('activate', {
-              wantReceiving: pendingEhf.mode === 'send_and_receive',
-              showAddressLink: error instanceof ApiError && error.code === 'company_address_missing',
-              statusMessage:
-                error instanceof ApiError
-                  ? error.message
-                  : 'E-faktura ble ikke aktivert automatisk. Prøv igjen under.',
-            });
-          } else {
-            setStatus(
-              el('#ferdig-status'),
-              `Eierskapet ble ikke bekreftet: ${
-                error instanceof ApiError ? error.message : 'vi fikk ikke kontakt med Altinn.'
-              }`,
-            );
-            showStep3EhfCard('confirm_and_activate', {
-              wantReceiving: pendingEhf.mode === 'send_and_receive',
-            });
-          }
-        }
-        return;
-      }
-    }
-
-    el('#laster').hidden = true;
-    visSteg('selskap');
-    // Forhåndsutfyll organisasjonsnummer (og eventuelt navn) når siden åpnes
-    // fra «Opprett i Myntos» på /klienter/, eller åpne direkte i privatmodus
-    // fra ?modus=privat.
-    const query = new URLSearchParams(window.location.search);
-    const requestedModus = (query.get('modus') ?? '').trim().toLowerCase();
-    const prefillOrgnr = digitsOf(query.get('orgnr') ?? '');
-    const prefillName = (query.get('navn') ?? '').trim();
-    if (requestedModus === 'privat' && prefillOrgnr.length !== 9) {
-      setModus(true);
-      if (prefillName !== '') {
-        el<HTMLInputElement>('input[name="private_name"]', privatForm).value = prefillName;
-      }
-    } else if (prefillOrgnr.length === 9) {
-      choose(prefillOrgnr, prefillName);
-    }
-    mountAltinn(choose);
-  });
+  mountNyttSelskapPage();
 </script>

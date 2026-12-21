@@ -27,6 +27,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
+from myntos.core.xml_safe import parse_xml_clark
 from myntos.domain.arsoppgjor.findings import Finding, merknad
 from myntos.domain.verdipapirer.service import FormueEntry
 from myntos.skattemelding import codes, schema, upersonlig, xmlwriter
@@ -498,7 +499,7 @@ def _strip_derived_naering(content: bytes) -> bytes:
     it cleanly from the new næringsspesifikasjon while preserving every other personal
     section (salary, banks, loans, deductions, property, and oppgavegiver).
     """
-    root = ET.fromstring(content)  # noqa: S314 - document served by Skatteetaten
+    root = parse_xml_clark(content)
     for child in list(root):
         if _local(child.tag) != "naering":
             continue
@@ -527,7 +528,7 @@ def _insert_jordbruksfradrag_into_naering(
     node_data: dict[str, object],
 ) -> bytes:
     """Insert ``<jordbruksfradrag>`` into an existing ``<naering>`` in XSD order if absent."""
-    root = ET.fromstring(content)  # noqa: S314 - document served by Skatteetaten
+    root = parse_xml_clark(content)
     naering = next((c for c in root if _local(c.tag) == "naering"), None)
     if naering is None:
         return content

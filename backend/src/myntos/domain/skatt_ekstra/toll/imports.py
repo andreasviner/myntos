@@ -17,6 +17,7 @@ from myntos.domain.skatt_ekstra.toll.csv_zip import (
     extract_customs_files_from_zip,
 )
 from myntos.domain.skatt_ekstra.toll.types import (
+    MAX_CUSTOMS_ZIP_TOTAL_BYTES,
     CustomsImportResult,
     CustomsImportRowResult,
     ParsedCustomsRow,
@@ -140,6 +141,8 @@ async def import_declarations(
     created_by_user_id: int | None = None,
 ) -> CustomsImportResult:
     """Import customs declarations from a Tolletaten XML, CSV, or ZIP upload."""
+    if len(raw_bytes) > MAX_CUSTOMS_ZIP_TOTAL_BYTES:
+        raise InvalidCustomsDeclarationError("tollfilen er for stor")
     if not raw_bytes or not raw_bytes.strip():
         raise InvalidCustomsDeclarationError("filen er tom")
     checked_default = validate_customs_code(default_mva_code)

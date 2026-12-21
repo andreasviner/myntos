@@ -28,7 +28,7 @@ from __future__ import annotations
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, Index, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Enum, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from myntos.core.clock import utc_now
@@ -141,3 +141,9 @@ class Feedback(Base):
     # or duplicate ``done`` saves, and cleared if reopened or declined, so
     # resolution times (such as average bug fix time) stay accurate.
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Optional EXIF-stripped screenshot stored encrypted in the EEA document
+    # store (opaque key, never a user filename or identity). Deleted together
+    # with the row on withdrawal, triage delete, or closing retention purge.
+    screenshot_storage_key: Mapped[str | None] = mapped_column(String(255))
+    screenshot_content_type: Mapped[str | None] = mapped_column(String(64))
+    screenshot_byte_size: Mapped[int | None] = mapped_column(Integer)

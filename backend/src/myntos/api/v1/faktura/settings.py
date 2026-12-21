@@ -24,8 +24,9 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.core.config import get_settings
 from myntos.core.i18n import is_english
-from myntos.domain.faktura import compliance, kid
+from myntos.domain.faktura import compliance, kid, portal_email
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import pdf as faktura_pdf
 from myntos.domain.faktura import service as faktura_service
@@ -40,6 +41,8 @@ from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 
 from .helpers import _call_oslo_today, _number_series_response
 from .schemas import (
+    EmailStylePreviewResponse,
+    EmailStyleResponse,
     ExchangeRateResponse,
     FakturaCatalogueResponse,
     InvoiceSeriesResponse,
@@ -48,6 +51,7 @@ from .schemas import (
     PdfStyleResponse,
     SalesTaxOptionResponse,
     UnitResponse,
+    UpdateEmailStyleRequest,
     UpdateInvoiceSeriesRequest,
     UpdateLogoLayoutRequest,
     UpdatePdfStyleRequest,
@@ -277,6 +281,115 @@ async def preview_faktura_pdf_style(
         filename=filename,
         disposition="inline" if inline else "attachment",
         fallback="eksempel-faktura.pdf",
+    )
+
+
+@router.patch(
+    "/companies/{company_id}/faktura/epost-utseende",
+    openapi_extra=key_write("endre utseende på faktura-e-post"),
+)
+async def update_faktura_email_style(
+    context: CurrentCompany,
+    db: DbSession,
+    payload: UpdateEmailStyleRequest,
+) -> EmailStyleResponse:
+    """Update the company's visual theme and/or logo header layout for outgoing document emails.
+
+    Applies to outgoing invoice, credit note, quote, payment reminder, and
+    recurring invoice HTML emails sent via the EEA document mail transport.
+    Supply ``invoice_email_style`` (`standard`, `moderne`, `klassisk`,
+    `minimalistisk`, or `kontrast`), ``email_logo_layout`` (`side_by_side`,
+    `stacked`, `compact_name`, `top_right`, or `none`), or both. Registered before
+    ``/faktura/{document_id}`` so the literal ``epost-utseende`` segment never
+    collides with integer document ids. Requires ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if payload.invoice_email_style is not None:
+        await faktura_service.update_company_email_style(
+            db, company=context.company, email_style=payload.invoice_email_style
+        )
+    if payload.email_logo_layout is not None:
+        await logo_service.update_email_logo_layout(
+            db, company=context.company, layout=payload.email_logo_layout
+        )
+    return EmailStyleResponse(
+        invoice_email_style=faktura_service.company_email_style_of(context.company),
+        email_logo_layout=logo_service.email_logo_layout_of(context.company),
+    )
+
+
+@router.get(
+    "/companies/{company_id}/faktura/epost-utseende/eksempel",
+    openapi_extra=KEY_READ,
+)
+async def preview_faktura_email_style(
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+    stil: Annotated[PdfStyle | None, Query()] = None,
+    logo_utforming: Annotated[logo_service.EmailLogoLayout | None, Query()] = None,
+    spraak: Annotated[Literal["nb", "en"] | None, Query()] = None,
+) -> EmailStylePreviewResponse:
+    """Render an unsaved sample invoice email showing a chosen email theme and logo layout.
+
+    Uses the company's real name, reply-to email, uploaded logo (embedded as a
+    data URL for safe browser iframe framing), primary bank account, and
+    OCR/KID preview with realistic sample invoice details so a person can
+    compare all five email styles (``standard``, ``moderne``, ``klassisk``,
+    ``minimalistisk``, ``kontrast``) and all five logo header placements
+    (``side_by_side``, ``stacked``, ``compact_name``, ``top_right``, ``none``)
+    before saving.
+    Stores nothing, sends no email, and takes no number from the invoice
+    series. Registered before ``/faktura/{document_id}``. Requires
+    ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    today = _call_oslo_today()
+    chosen_style = stil or faktura_service.company_email_style_of(context.company)
+    chosen_layout = (
+        logo_utforming
+        if logo_utforming is not None
+        else logo_service.email_logo_layout_of(context.company)
+    )
+    chosen_lang = spraak or ("en" if is_english() else "nb")
+    upcoming = await faktura_service.peek_next_document_number(
+        db, company=context.company, on=today
+    )
+    primary_account = context.company.primary_bank_account
+    preview_kid = (
+        kid.preview_for_next(
+            upcoming,
+            issue_date=today,
+            config=kid.config_from_bank_account(primary_account),
+        )
+        if primary_account is not None and primary_account.ocr_enabled
+        else None
+    )
+    logo = await logo_service.load_email_logo(
+        storage, company=context.company, layout_override=chosen_layout
+    )
+    sample = portal_email.build_sample_email_preview(
+        seller_name=context.company.name,
+        reply_to=context.company.email,
+        document_number=upcoming,
+        issue_date=today,
+        bank_account=primary_account.account if primary_account is not None else None,
+        payment_reference=preview_kid,
+        style=chosen_style,
+        logo_layout=chosen_layout,
+        logo=logo,
+        portal_base_url=get_settings().frontend_base_url,
+        language=chosen_lang,
+    )
+    return EmailStylePreviewResponse(
+        company_id=context.company.id,
+        style=sample.style,
+        logo_layout=sample.logo_layout,
+        subject=sample.subject,
+        text_body=sample.text_body,
+        html_body=sample.html_body,
+        reply_to=sample.reply_to,
+        has_logo=context.company.logo_storage_key is not None,
     )
 
 

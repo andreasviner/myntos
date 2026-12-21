@@ -34,6 +34,8 @@ _EXTENSIONS = {
     "image/webp": "webp",
     "image/gif": "gif",
     "image/heic": "heic",
+    # Original RFC 5322 email retained alongside body-rendered PDFs for SHA-256 verification.
+    "message/rfc822": "eml",
     # The office formats the document archive takes (myntos.domain.dokumentarkiv).
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",

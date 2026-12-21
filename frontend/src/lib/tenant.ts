@@ -60,6 +60,8 @@ export interface ActiveCompany {
   verified: boolean;
   /** True for private individuals without a 9-digit organisation number. */
   isPrivate?: boolean;
+  /** True for practice test companies (synthetic 999xxxxxx orgnr, no external sends). */
+  isTest?: boolean;
 }
 
 function storage(): Storage | null {
@@ -110,6 +112,7 @@ function parse(raw: string): ActiveCompany | null {
     name: record.name,
     verified: record.verified === true,
     ...(record.isPrivate === true ? { isPrivate: true } : {}),
+    ...(record.isTest === true ? { isTest: true } : {}),
   };
 }
 
@@ -145,11 +148,13 @@ export function activeCompanyId(): number | null {
  */
 export function setActiveCompany(company: Company): ActiveCompany {
   const isPrivate = company.orgnr === null || company.is_private === true;
+  const isTest = company.is_test === true;
   const active: ActiveCompany = {
     id: company.id,
     name: company.name,
     verified: company.verified,
     ...(isPrivate ? { isPrivate: true } : {}),
+    ...(isTest ? { isTest: true } : {}),
   };
   frozen = active;
   try {

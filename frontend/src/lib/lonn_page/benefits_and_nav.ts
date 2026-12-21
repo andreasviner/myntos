@@ -16,6 +16,7 @@ import {
   updateEmployeeBenefit,
   updateEmployeeDeduction,
   type BenefitKind,
+  type CarFuelType,
   type CustomPayCode,
   type DeductionKind,
   type EmployeeBenefit,
@@ -23,18 +24,26 @@ import {
   type PayCodeCategory,
 } from '../api_hr';
 import { el, setStatus, show } from '../dom';
-import { isoDate, kroner, todayIso } from '../format';
+import { formatDecimalInput, isoDate, kroner, todayIso } from '../format';
 import {
   EKOM_MONTHLY_CAP_2026,
   PAY_CODE_CATEGORY_OPTIONS,
   benefitKindLabel,
+  carFuelTypeLabel,
+  carFuelTypeSurchargeText,
   deductionKindLabel,
-  estimateFirmabilMonthly2026,
+  estimateFirmabilMonthly,
   payCodeCategoryLabel,
 } from '../hr';
 import { t } from '../i18n';
 import { formatAccountNumber, navRefundKindLabel, navRefundStatusMeta } from '../lonn';
-import { cell, mayWrite, normalizeDecimal, type LonnPageContext } from './state';
+import {
+  validateBenefitDraft,
+  validateDeductionDraft,
+  validatePayCodeDraft,
+} from './benefits_validation';
+import { isIsoDateString, validateNavRefundDraft } from './form_validation';
+import { cell, mayWrite, normalizeDecimal, refreshSafely, type LonnPageContext } from './state';
 
 export interface BenefitsAndNavController {
   syncBenefitFields(): void;
@@ -51,26 +60,44 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
     const isCar = kind === 'firmabil';
     show(el('#ben-car-price-wrap'), isCar);
     show(el('#ben-car-year-wrap'), isCar);
+    show(el('#ben-car-fuel-wrap'), isCar);
     const valInput = el<HTMLInputElement>('#ben-value');
     const hint = el('#ben-value-hint');
     if (kind === 'ekom') {
       valInput.placeholder = `${EKOM_MONTHLY_CAP_2026},00`;
       hint.textContent =
-        'EKOM 2026: maks 4 392 kr/år (366,00 kr/mnd). La feltet stå tomt for standardsats.';
+        'EKOM: maks 4 392 kr/år (366,00 kr/mnd). La feltet stå tomt for standardsats.';
     } else if (isCar) {
       const priceNum = Number(normalizeDecimal(el<HTMLInputElement>('#ben-car-price').value));
       const yearRaw = el<HTMLInputElement>('#ben-car-year').value.trim();
       const firstYear = yearRaw ? Number(yearRaw) : null;
+      const fuelRaw = el<HTMLSelectElement>('#ben-car-fuel').value;
+      const fuelType = (fuelRaw || null) as CarFuelType | null;
       const startVal = el<HTMLInputElement>('#ben-start').value;
-      const startYear = startVal ? Number(startVal.slice(0, 4)) : 2026;
-      const previewYear = Number.isFinite(startYear) && startYear >= 2020 ? startYear : 2026;
-      const est = estimateFirmabilMonthly2026(priceNum, firstYear, previewYear);
-      if (est) {
+      const fallbackYear = new Date().getFullYear();
+      const startYear = startVal ? Number(startVal.slice(0, 4)) : fallbackYear;
+      const previewYear = Number.isFinite(startYear) && startYear >= 2020 ? startYear : fallbackYear;
+      const est = estimateFirmabilMonthly(priceNum, firstYear, previewYear, fuelType);
+      if (previewYear >= 2027) {
+        if (est && fuelType) {
+          valInput.placeholder = est.replace('.', ',');
+          hint.textContent = `Beregnet ${previewYear} firmabilfordel: ${kroner(est)}/mnd (20 % av listepris + ${carFuelTypeSurchargeText(fuelType)}/år for ${carFuelTypeLabel(fuelType)}). La feltet stå tomt for automatisk beregning per lønnsår.`;
+        } else if (Number.isFinite(priceNum) && priceNum > 0 && !fuelType) {
+          valInput.placeholder = '';
+          hint.textContent =
+            'Velg drivlinje for automatisk 2027-beregning (20 % av listepris + fast kostnadstillegg), eller oppgi månedlig verdi manuelt.';
+        } else {
+          valInput.placeholder = '';
+          hint.textContent =
+            'Oppgi listepris som ny og velg drivlinje for automatisk firmabilberegning fra 2027.';
+        }
+      } else if (est) {
         valInput.placeholder = est.replace('.', ',');
-        hint.textContent = `Beregnet 2026 firmabilfordel: ${kroner(est)}/mnd (30 % inntil 370 300 kr + 20 % over). La feltet stå tomt for automatisk beregning per lønnsår.`;
+        const bracketText = previewYear <= 2025 ? '362 300 kr' : '370 300 kr';
+        hint.textContent = `Beregnet ${previewYear} firmabilfordel: ${kroner(est)}/mnd (30 % inntil ${bracketText} + 20 % over). La feltet stå tomt for automatisk beregning per lønnsår.`;
       } else {
         valInput.placeholder = '';
-        hint.textContent = 'Oppgi listepris som ny for automatisk 2026 firmabilberegning.';
+        hint.textContent = 'Oppgi listepris som ny for automatisk firmabilberegning.';
       }
     } else {
       valInput.placeholder = '';
@@ -102,9 +129,20 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
         badge.textContent = b.active ? 'Aktiv' : 'Inaktiv';
         stTd.append(badge);
 
+        const descTd = document.createElement('td');
+        const descText = document.createElement('span');
+        descText.textContent = `${b.description} · ${benefitKindLabel(b.benefit_kind)}`;
+        descTd.append(descText);
+        if (b.benefit_kind === 'firmabil' && b.car_fuel_type) {
+          const fuelBadge = document.createElement('span');
+          fuelBadge.className = 'badge ben-fuel-badge';
+          fuelBadge.textContent = carFuelTypeLabel(b.car_fuel_type);
+          descTd.append(' ', fuelBadge);
+        }
+
         tr.append(
           cell(`${b.employee_name} (${b.fnr_masked})`),
-          cell(`${b.description} · ${benefitKindLabel(b.benefit_kind)}`),
+          descTd,
           cell(kroner(b.monthly_taxable_value), 'num'),
           cell(period),
           stTd,
@@ -175,7 +213,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
         const rule = d.monthly_amount
           ? kroner(d.monthly_amount)
           : d.percent_of_gross
-            ? `${d.percent_of_gross} % av brutto`
+            ? `${formatDecimalInput(d.percent_of_gross)} % av brutto`
             : '–';
         const debtText =
           d.total_debt_amount !== null
@@ -356,10 +394,21 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
                 todayIso(),
               );
               if (!dateRaw) return;
+              const paidDate = dateRaw.trim();
+              if (!isIsoDateString(paidDate)) {
+                setStatus(
+                  ctx.navListStatus,
+                  t(
+                    'Oppgi en gyldig utbetalingsdato på formatet ÅÅÅÅ-MM-DD.',
+                    'Enter a valid payment date in YYYY-MM-DD format.',
+                  ),
+                );
+                return;
+              }
               payBtn.disabled = true;
               setStatus(ctx.navListStatus, '');
               void markNavRefundPaid(ctx.company.id, claim.id, {
-                paid_date: dateRaw.trim(),
+                paid_date: paidDate,
                 payment_account_code: '1920',
               })
                 .then(() => {
@@ -368,7 +417,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
                     'Mottatt utbetaling fra NAV er bokført (1920 / 1579).',
                     'ok',
                   );
-                  return ctx.actions.refreshAll();
+                  return refreshSafely(ctx);
                 })
                 .catch((err: unknown) => {
                   setStatus(
@@ -406,7 +455,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
             void reverseNavRefund(ctx.company.id, claim.id, reason.trim())
               .then(() => {
                 setStatus(ctx.navListStatus, 'NAV-refusjonskravet er reversert.', 'ok');
-                return ctx.actions.refreshAll();
+                return refreshSafely(ctx);
               })
               .catch((err: unknown) => {
                 setStatus(
@@ -443,6 +492,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
   });
   el('#ben-car-price').addEventListener('input', syncBenefitFields);
   el('#ben-car-year').addEventListener('input', syncBenefitFields);
+  el('#ben-car-fuel').addEventListener('change', syncBenefitFields);
   el('#ben-start').addEventListener('change', syncBenefitFields);
 
   el('#toggle-deduction-form').addEventListener('click', () => {
@@ -460,29 +510,32 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
 
   ctx.benefitForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    setStatus(ctx.benefitFormStatus, '');
+    const draft = validateBenefitDraft({
+      employeeId: el<HTMLSelectElement>('#ben-emp').value,
+      benefitKind: el<HTMLSelectElement>('#ben-kind').value as BenefitKind,
+      description: el<HTMLInputElement>('#ben-desc').value,
+      monthlyTaxableValue: el<HTMLInputElement>('#ben-value').value,
+      carListPrice: el<HTMLInputElement>('#ben-car-price').value,
+      carFirstRegYear: el<HTMLInputElement>('#ben-car-year').value,
+      carFuelType: el<HTMLSelectElement>('#ben-car-fuel').value,
+      startDate: el<HTMLInputElement>('#ben-start').value,
+      endDate: el<HTMLInputElement>('#ben-end').value,
+    });
+    if (!draft.ok) {
+      setStatus(ctx.benefitFormStatus, draft.error);
+      return;
+    }
     const btn = el<HTMLButtonElement>('#ben-save-btn');
     btn.disabled = true;
-    setStatus(ctx.benefitFormStatus, '');
-    const kind = el<HTMLSelectElement>('#ben-kind').value as BenefitKind;
-    const valRaw = normalizeDecimal(el<HTMLInputElement>('#ben-value').value);
-    const carPriceRaw = normalizeDecimal(el<HTMLInputElement>('#ben-car-price').value);
-    const carYearRaw = el<HTMLInputElement>('#ben-car-year').value.trim();
-    void createEmployeeBenefit(ctx.company.id, {
-      employee_id: Number(el<HTMLSelectElement>('#ben-emp').value),
-      benefit_kind: kind,
-      description: el<HTMLInputElement>('#ben-desc').value.trim(),
-      monthly_taxable_value: valRaw || null,
-      car_list_price: kind === 'firmabil' && carPriceRaw ? carPriceRaw : null,
-      car_first_reg_year: kind === 'firmabil' && carYearRaw ? Number(carYearRaw) : null,
-      start_date: el<HTMLInputElement>('#ben-start').value,
-      end_date: el<HTMLInputElement>('#ben-end').value || null,
-    })
+    void createEmployeeBenefit(ctx.company.id, draft.payload)
       .then(() => {
         ctx.benefitForm.reset();
         el<HTMLInputElement>('#ben-start').value = todayIso();
+        syncBenefitFields();
         show(ctx.benefitForm, false);
         setStatus(ctx.benefitsStatus, 'Naturalytelsen er registrert.', 'ok');
-        return ctx.actions.refreshAll();
+        return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
         setStatus(
@@ -497,30 +550,32 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
 
   ctx.deductionForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    setStatus(ctx.deductionFormStatus, '');
+    const draft = validateDeductionDraft({
+      employeeId: el<HTMLSelectElement>('#ded-emp').value,
+      deductionKind: el<HTMLSelectElement>('#ded-kind').value as DeductionKind,
+      creditorName: el<HTMLInputElement>('#ded-creditor').value,
+      creditorAccount: el<HTMLInputElement>('#ded-account').value,
+      kid: el<HTMLInputElement>('#ded-kid').value,
+      monthlyAmount: el<HTMLInputElement>('#ded-amount').value,
+      percentOfGross: el<HTMLInputElement>('#ded-percent').value,
+      totalDebtAmount: el<HTMLInputElement>('#ded-total-debt').value,
+      startDate: el<HTMLInputElement>('#ded-start').value,
+      endDate: el<HTMLInputElement>('#ded-end').value,
+    });
+    if (!draft.ok) {
+      setStatus(ctx.deductionFormStatus, draft.error);
+      return;
+    }
     const btn = el<HTMLButtonElement>('#ded-save-btn');
     btn.disabled = true;
-    setStatus(ctx.deductionFormStatus, '');
-    const amtRaw = normalizeDecimal(el<HTMLInputElement>('#ded-amount').value);
-    const pctRaw = normalizeDecimal(el<HTMLInputElement>('#ded-percent').value);
-    const debtRaw = normalizeDecimal(el<HTMLInputElement>('#ded-total-debt').value);
-    void createEmployeeDeduction(ctx.company.id, {
-      employee_id: Number(el<HTMLSelectElement>('#ded-emp').value),
-      deduction_kind: el<HTMLSelectElement>('#ded-kind').value as DeductionKind,
-      creditor_name: el<HTMLInputElement>('#ded-creditor').value.trim(),
-      creditor_account: el<HTMLInputElement>('#ded-account').value.trim() || null,
-      kid: el<HTMLInputElement>('#ded-kid').value.trim() || null,
-      monthly_amount: amtRaw || null,
-      percent_of_gross: pctRaw || null,
-      total_debt_amount: debtRaw || null,
-      start_date: el<HTMLInputElement>('#ded-start').value,
-      end_date: el<HTMLInputElement>('#ded-end').value || null,
-    })
+    void createEmployeeDeduction(ctx.company.id, draft.payload)
       .then(() => {
         ctx.deductionForm.reset();
         el<HTMLInputElement>('#ded-start').value = todayIso();
         show(ctx.deductionForm, false);
         setStatus(ctx.deductionsStatus, 'Det faste trekket er registrert.', 'ok');
-        return ctx.actions.refreshAll();
+        return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
         setStatus(
@@ -535,26 +590,31 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
 
   ctx.paycodeForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    setStatus(ctx.paycodeFormStatus, '');
+    const draft = validatePayCodeDraft({
+      code: el<HTMLInputElement>('#pc-code').value,
+      name: el<HTMLInputElement>('#pc-name').value,
+      category: el<HTMLSelectElement>('#pc-category').value as PayCodeCategory,
+      glAccount: el<HTMLInputElement>('#pc-account').value,
+      ameldingBeskrivelse: el<HTMLInputElement>('#pc-amelding').value,
+      agaLiable: el<HTMLInputElement>('#pc-aga').checked,
+      feriepengerEligible: el<HTMLInputElement>('#pc-fp').checked,
+      taxable: el<HTMLInputElement>('#pc-taxable').checked,
+    });
+    if (!draft.ok) {
+      setStatus(ctx.paycodeFormStatus, draft.error);
+      return;
+    }
     const btn = el<HTMLButtonElement>('#pc-save-btn');
     btn.disabled = true;
-    setStatus(ctx.paycodeFormStatus, '');
-    void createPayCode(ctx.company.id, {
-      code: el<HTMLInputElement>('#pc-code').value.trim(),
-      name: el<HTMLInputElement>('#pc-name').value.trim(),
-      category: el<HTMLSelectElement>('#pc-category').value as PayCodeCategory,
-      gl_account: el<HTMLInputElement>('#pc-account').value.trim(),
-      amelding_beskrivelse: el<HTMLInputElement>('#pc-amelding').value.trim() || null,
-      aga_liable: el<HTMLInputElement>('#pc-aga').checked,
-      feriepenger_eligible: el<HTMLInputElement>('#pc-fp').checked,
-      taxable: el<HTMLInputElement>('#pc-taxable').checked,
-    })
+    void createPayCode(ctx.company.id, draft.payload)
       .then(() => {
         ctx.paycodeForm.reset();
         el<HTMLSelectElement>('#pc-category').value = 'styrehonorar';
         syncPayCodeCategoryDefaults();
         show(ctx.paycodeForm, false);
         setStatus(ctx.paycodesStatus, 'Lønnsarten er opprettet.', 'ok');
-        return ctx.actions.refreshAll();
+        return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
         setStatus(
@@ -571,32 +631,23 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
     ev.preventDefault();
     const btn = el<HTMLButtonElement>('#nav-save-btn');
     setStatus(ctx.navFormStatus, '');
-    const empRaw = el<HTMLSelectElement>('#nav-emp').value;
-    const periodFrom = el<HTMLInputElement>('#nav-from').value;
-    const periodTo = el<HTMLInputElement>('#nav-to').value;
-    const refundRaw = el<HTMLInputElement>('#nav-refund')
-      .value.trim()
-      .replace(/\s+/g, '')
-      .replace(',', '.');
-    const fpRaw =
-      el<HTMLInputElement>('#nav-fp-refund').value.trim().replace(/\s+/g, '').replace(',', '.') ||
-      '0.00';
-    if (!empRaw || !periodFrom || !periodTo || !refundRaw) {
-      setStatus(ctx.navFormStatus, 'Velg ansatt og fyll ut periode og refusjonsbeløp.');
+    const draft = validateNavRefundDraft({
+      employeeId: el<HTMLSelectElement>('#nav-emp').value,
+      kind: el<HTMLSelectElement>('#nav-kind').value as NavRefundKind,
+      periodFrom: el<HTMLInputElement>('#nav-from').value,
+      periodTo: el<HTMLInputElement>('#nav-to').value,
+      bookedDate: el<HTMLInputElement>('#nav-booked').value,
+      refundAmount: el<HTMLInputElement>('#nav-refund').value,
+      feriepengerRefundAmount: el<HTMLInputElement>('#nav-fp-refund').value,
+      reference: el<HTMLInputElement>('#nav-ref').value,
+      note: el<HTMLInputElement>('#nav-note').value,
+    });
+    if (!draft.ok) {
+      setStatus(ctx.navFormStatus, draft.error);
       return;
     }
     btn.disabled = true;
-    void createNavRefund(ctx.company.id, {
-      employee_id: Number(empRaw),
-      kind: el<HTMLSelectElement>('#nav-kind').value as NavRefundKind,
-      period_from: periodFrom,
-      period_to: periodTo,
-      booked_date: el<HTMLInputElement>('#nav-booked').value || null,
-      refund_amount: refundRaw,
-      feriepenger_refund_amount: fpRaw,
-      reference: el<HTMLInputElement>('#nav-ref').value.trim() || null,
-      note: el<HTMLInputElement>('#nav-note').value.trim() || null,
-    })
+    void createNavRefund(ctx.company.id, draft.payload)
       .then((created) => {
         el<HTMLInputElement>('#nav-refund').value = '';
         el<HTMLInputElement>('#nav-fp-refund').value = '0,00';
@@ -607,7 +658,7 @@ export function createBenefitsAndNavController(ctx: LonnPageContext): BenefitsAn
           `Bokførte NAV-refusjonskrav på ${kroner(created.total_refund_amount)} (redusert AGA ${kroner(created.aga_refund_amount)}).`,
           'ok',
         );
-        return ctx.actions.refreshAll();
+        return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
         setStatus(

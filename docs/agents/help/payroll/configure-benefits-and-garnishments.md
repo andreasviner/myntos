@@ -43,14 +43,21 @@ self-service access on «Min lønn».
 1. Scroll to «Naturalytelser, utleggstrekk og lønnsarter» → «Naturalytelser
    (EKOM, firmabil, forsikring)» and click «Legg til naturalytelse».
 2. Choose «Ansatt» and «Type naturalytelse»:
-   - For `EKOM (telefon / bredbånd, 366 kr/mnd)`, Myntos applies the 2026
-     statutory cap of `366,00 kr/mnd` (`4 392 kr/år`) automatically.
-   - For `Firmabil (standardregel 30 % / 20 %)`, fill in «Listepris som ny
-     (kr)» and «Førstegangsregistrert (år)» and leave «Skattepliktig verdi per
-     måned (kr)» blank to calculate the monthly taxable benefit automatically
-     for each payroll year (30 % up to `370 300 kr` in 2026 + 20 % above,
-     automatically reduced to 75 % basis from the income year the car is older
-     than 3 years on January 1).
+   - For `EKOM (telefon / bredbånd, 366 kr/mnd)`, Myntos applies the statutory
+     cap of `366,00 kr/mnd` (`4 392 kr/år`) automatically (unchanged in 2026
+     and 2027).
+   - For `Firmabil (standardregel)`, fill in «Listepris som ny (kr)»,
+     «Førstegangsregistrert (år)», and «Drivlinje (fra 2027)» (`Elbil /
+     hydrogen`, `Ladbar hybrid (PHEV)`, `Diesel`, or `Bensin`), and leave
+     «Skattepliktig verdi per måned (kr)» blank to calculate the monthly
+     taxable benefit automatically for each payroll year:
+     - Up to 2026: 30 % up to `370 300 kr` (2026) + 20 % above, with 75 % basis
+       for cars older than 3 years on January 1.
+     - From 2027: flat 20 % of list price (75 %-reduced only on the 20 %
+       component for cars older than 3 years on January 1) plus a fixed annual
+       drivetrain surcharge (`16 200 kr` electric/hydrogen, `22 400 kr` plug-in
+       hybrid, `28 100 kr` diesel, `39 700 kr` petrol). Drivetrain is required
+       from 2027 unless you enter a manual monthly taxable value.
    - For `Skattepliktig forsikring`, `Fri bolig / losji`, or `Annen
      naturalytelse`, enter «Skattepliktig verdi per måned (kr)».
 3. Fill in «Beskrivelse», «Startdato», and optional «Sluttdato (valgfritt)»,

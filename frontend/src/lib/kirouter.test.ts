@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import type { KiRouteDecision } from './api';
+import type { KiRouteDecision, RecurringFakturaDraft } from './api';
 import {
-  buildContinueInChatHandoff,
   buildKiHandoff,
   buildOpenChatThreadHandoff,
+  buildRecurringPrefillHandoff,
   consumeKiHandoff,
   describeRouteSuggestion,
   safeRouteHref,
@@ -158,7 +158,7 @@ describe('KI handoff storage and company isolation', () => {
     expect(buildKiHandoff(7, decision, 'free')).toBeNull();
   });
 
-  it('returns null handoff for inline_answer and builds a ki_chat handoff to continue in chat', () => {
+  it('returns null handoff for inline_answer', () => {
     const t0 = 1_700_000_000_000;
     const decision: KiRouteDecision = {
       kind: 'inline_answer',
@@ -176,13 +176,6 @@ describe('KI handoff storage and company isolation', () => {
       manuelt_bilag: null,
     };
     expect(buildKiHandoff(7, decision, 'free', t0)).toBeNull();
-    expect(buildContinueInChatHandoff(7, decision.prompt!, 'medium', t0)).toEqual({
-      kind: 'ki_chat',
-      companyId: 7,
-      prompt: 'Er det noen frister som kommer?',
-      level: 'medium',
-      createdAt: t0,
-    });
   });
 
   it('hands off ki_chat_thread once for the matching company so /ki/ opens the moved thread', () => {
@@ -218,6 +211,106 @@ describe('KI handoff storage and company isolation', () => {
       JSON.stringify({ kind: 'ki_chat_thread', companyId: 7, threadId: 'bad', createdAt: t0 }),
     );
     expect(consumeKiHandoff('ki_chat_thread', 7, t0 + 4_000, store)).toBeNull();
+  });
+
+  it('hands off fast_faktura_fyll once with prefilled draft and enforces company isolation', () => {
+    const store = makeStore();
+    const t0 = 1_700_000_000_000;
+    const draft: RecurringFakturaDraft = {
+      title: 'Driftsavtale',
+      interval: 'maanedlig',
+      next_issue_date: null,
+      end_date: null,
+      automation_mode: 'auto_send',
+      delivery_channel: 'epost',
+      email_subject: null,
+      email_message: null,
+      include_share_link: null,
+      customers: [],
+      payment_terms_days: null,
+      currency_code: null,
+      language: null,
+      note: null,
+      delivery_place: null,
+      buyer_reference: null,
+      order_reference: null,
+      project_reference: null,
+      document_discount_percent: null,
+      document_discount_amount: null,
+      reverse_charge: null,
+      payment_reference_auto: null,
+      pdf_style: null,
+      lines: [
+        {
+          description: 'Månedlig drift',
+          quantity: '1',
+          unit_code: 'MON',
+          unit_price: '5000.00',
+          tax_code: '3',
+          discount_percent: '0.00',
+        },
+      ],
+      filled_fields: ['title', 'interval', 'automation_mode', 'lines'],
+      missing_fields: [
+        {
+          field: 'next_issue_date',
+          part: 1,
+          label: 'Neste fakturadato',
+          reason: 'Oppstartsdato ble ikke oppgitt.',
+          required: true,
+          line_index: null,
+          party_id: null,
+        },
+      ],
+      warnings: [],
+      ki_level: 'free',
+    };
+
+    const decision: KiRouteDecision = {
+      kind: 'fast_faktura_fyll',
+      href: '/faktura/#faste',
+      label: 'Faste fakturaer',
+      summary: 'Klar til å åpne Faste fakturaer.',
+      ki_used: true,
+      prompt: 'Sett opp månedlig driftsavtale på 5000 kr',
+      answer: null,
+      links: [],
+      ki_level: 'free',
+      notices: [],
+      tilbud: null,
+      kontantstrom: null,
+      manuelt_bilag: null,
+      fast_faktura: draft,
+    };
+
+    const handoff = buildKiHandoff(15, decision, 'medium', t0);
+    expect(handoff).toEqual({
+      kind: 'fast_faktura_fyll',
+      companyId: 15,
+      prompt: 'Sett opp månedlig driftsavtale på 5000 kr',
+      fast_faktura: draft,
+      level: 'medium',
+      createdAt: t0,
+    });
+    storeKiHandoff(handoff, store);
+    // Wrong company clears the handoff
+    expect(consumeKiHandoff('fast_faktura_fyll', 99, t0 + 1_000, store)).toBeNull();
+    expect(consumeKiHandoff('fast_faktura_fyll', 15, t0 + 1_200, store)).toBeNull();
+
+    // Direct handoff from /ki/ chat
+    const chatHandoff = buildRecurringPrefillHandoff(
+      15,
+      draft,
+      'Sett opp månedlig driftsavtale',
+      'medium',
+      t0,
+    );
+    expect(chatHandoff).not.toBeNull();
+    storeKiHandoff(chatHandoff, store);
+    const consumed = consumeKiHandoff('fast_faktura_fyll', 15, t0 + 2_000, store);
+    expect(consumed?.kind).toBe('fast_faktura_fyll');
+    expect(consumed?.fast_faktura?.title).toBe('Driftsavtale');
+    expect(consumeKiHandoff('fast_faktura_fyll', 15, t0 + 2_500, store)).toBeNull();
   });
 });
 
@@ -308,6 +401,26 @@ describe('describeRouteSuggestion', () => {
     );
     expect(manual.usesHandoff).toBe(true);
     expect(manual.href).toBe('/manuelt-bilag/');
+
+    const recurringNb = describeRouteSuggestion(
+      { ...baseDecision, kind: 'fast_faktura_fyll', href: '/faktura/#faste', label: 'Faste fakturaer' },
+      'nb',
+    );
+    expect(recurringNb.usesHandoff).toBe(true);
+    expect(recurringNb.href).toBe('/faktura/#faste');
+    expect(recurringNb.actionLabel).toContain('Faste fakturaer');
+
+    const recurringEn = describeRouteSuggestion(
+      {
+        ...baseDecision,
+        kind: 'fast_faktura_fyll',
+        href: '/faktura/#faste',
+        label: 'Recurring invoices',
+      },
+      'en',
+    );
+    expect(recurringEn.usesHandoff).toBe(true);
+    expect(recurringEn.actionLabel).toContain('Recurring invoices');
   });
 
   it('sanitizes external URLs through safeRouteHref', () => {

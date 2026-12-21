@@ -431,7 +431,7 @@ def test_myntos_dump_full_roundtrip_and_format_mismatch_refusal(client: TestClie
     )
     dst_cid = int(dst_company["id"])
 
-    # Uploading a Myntos dump into the Kronel-dump endpoint (format="kronel_dump") MUST fail
+    # Uploading a Myntos dump with explicit format="kronel_dump" MUST fail
     wrong = write(
         client,
         "POST",
@@ -440,15 +440,17 @@ def test_myntos_dump_full_roundtrip_and_format_mismatch_refusal(client: TestClie
         data={"format": "kronel_dump", "program": "kronel"},
     )
     assert wrong.status_code == 422
-    assert "Importer Myntos-dump" in wrong.text
+    assert "Automatisk gjenkjenning" in wrong.text
+    assert "Myntos regnskapsdump" in wrong.text
 
-    # Uploading with format="myntos_dump" succeeds and previews bilag attachments + products
+    # Uploading with format="auto" (and even a generic filename, no program hint) auto-detects
+    # Myntos dump and previews bilag attachments + products identically to other programs.
     up = write(
         client,
         "POST",
         f"/api/v1/companies/{dst_cid}/saft/innlesing",
-        files=[("files", (f"myntos-dump-{ORGNR}.zip", dump_zip, "application/zip"))],
-        data={"format": "myntos_dump", "program": "myntos-dump"},
+        files=[("files", ("sikkerhetskopi.zip", dump_zip, "application/zip"))],
+        data={"format": "auto"},
     )
     assert up.status_code == 202, up.text
     job_id = int(up.json()["id"])
@@ -503,7 +505,7 @@ def test_kronel_dump_import_into_myntos_and_wrong_format_refusal(client: TestCli
 
     kronel_zip = _make_kronel_dump(orgnr=ORGNR, year=THIS_YEAR)
 
-    # Refused when sent with format="myntos_dump"
+    # Refused when sent with explicit format="myntos_dump"
     wrong = write(
         client,
         "POST",
@@ -512,15 +514,16 @@ def test_kronel_dump_import_into_myntos_and_wrong_format_refusal(client: TestCli
         data={"format": "myntos_dump", "program": "myntos-dump"},
     )
     assert wrong.status_code == 422
-    assert "Flytt fra Kronel" in wrong.text
+    assert "Automatisk gjenkjenning" in wrong.text
+    assert "Kronel regnskapsdump" in wrong.text
 
-    # Accepted with format="kronel_dump"
+    # Auto-detected with format="auto" and no program hint (even with a generic filename)
     up = write(
         client,
         "POST",
         f"/api/v1/companies/{cid}/saft/innlesing",
-        files=[("files", (f"kronel-dump-{ORGNR}.zip", kronel_zip, "application/zip"))],
-        data={"format": "kronel_dump", "program": "kronel"},
+        files=[("files", ("eksport-arkiv.zip", kronel_zip, "application/zip"))],
+        data={"format": "auto"},
     )
     assert up.status_code == 202, up.text
     job_id = int(up.json()["id"])

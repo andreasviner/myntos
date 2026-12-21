@@ -19,8 +19,13 @@ And no AI and no program can:
   (kontonummer) on the company can be added, changed or removed with a key.
   This is what a stolen key would be used for: one changed number and the next
   invoice is paid to somebody else;
-- **decide who has access**: members, roles, invitations, other keys, or the
-  switch that turns keys on;
+- **decide who has access or change inbox security on its own**: members,
+  roles, invitations, other keys, the switch that turns keys on, ongoing
+  PSD2 / Innboks e-mail read toggles, or «Innboks» inbox settings (an AI can
+  request adding an approved inbound e-mail sender for «Innboks» or temporarily
+  lifting the 500/hour inbound e-mail cap for 1–72 hours during bulk imports;
+  both always wait on «Godkjenning» for an administrator or owner to confirm
+  and never grant login access or company membership);
 - **delete the account or a company**, or change whether the company's
   receipts may be read by Myntos's own KI;
 - **approve its own requests**: only the person does that, on «Godkjenning».

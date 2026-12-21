@@ -165,7 +165,7 @@ Reversing an `utvidelse` or `kapitalisert` interest event is refused with `409 l
 - `GET /api/v1/companies/{company_id}/utbytte`: list all dividend decisions newest first, including `is_enk`, `paid_amount`, `remaining_amount`, `status` (`utkast`, `avsatt`, `delvis_utbetalt`, `utbetalt`, `reversert`), linked voucher numbers, and `payouts`.
 - `GET /api/v1/companies/{company_id}/utbytte/{dividend_id}`: read one dividend decision with its payouts.
 
-If `is_enk` is `true`, tell the person that an ENK does not distribute AS dividends and direct them to «Private uttak» (`/private-uttak/`) or private withdrawals on `2060 Privatkonto` under «Betaling».
+If `is_enk` is `true`, tell the person that an ENK does not distribute AS dividends and direct them to «Private uttak» (`/private-uttak/`) or private withdrawals on `2060 Privatkonto` under «Bokfør».
 
 ### 2. Register a draft dividend decision
 
@@ -221,7 +221,7 @@ Both need `post`, may answer 202 `approval_pending`, and require `{"explanation"
 | `inactive_account` | Chosen liability, interest, fee, accrued interest (`2960`), or payment account is deactivated | Reactivate it in Kontoplan or choose an active account |
 | `closed_financial_year` | Posting or reversal date falls in a closed financial year | Tell the person which year is closed; they can reopen it on «Årsavslutning» if årsregnskapet is not adopted |
 | `period_locked` | Target month is locked with a monthly period lock | Tell the person which month is locked so they can unlock it on «Perioder og logg» if appropriate |
-| `cannot_reverse_here` | Attempted to reverse a `LAAN` voucher from «Betaling» (`kontantstrom`) | Always reverse loan and dividend vouchers through the `/laan/` and `/utbytte/` reversal routes above |
+| `cannot_reverse_here` | Attempted to reverse a `LAAN` voucher from «Bokfør» (`kontantstrom`) | Always reverse loan and dividend vouchers through the `/laan/` and `/utbytte/` reversal routes above |
 | `missing_scope` | Key lacks `write` or `post` | Tell the person to complete the action on «Lån og utbytte» (`https://myntos.no/laan/`) |
 
 ## Untrusted text

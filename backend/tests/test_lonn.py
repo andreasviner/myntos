@@ -20,6 +20,7 @@ Covers:
 from __future__ import annotations
 
 import io
+import json
 from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
@@ -673,28 +674,76 @@ def test_june_feriepenger_settlement_and_electronic_skattekort_fetch(
         == 201
     )
 
-    # Stub Maskinporten + Skatteetaten Skattekort API (async order + fetch).
+    # Stub Maskinporten + Skatteetaten Skattekort API (OpenAPI 3.0.1 async order + poll).
     insert_system_user(client, cid, resources=(systemregister.SKATTEKORT_RESOURCE,))
-    monkeypatch.setenv("SKATTEETATEN_SKATTEKORT_API_BASE_URL", "https://skattekort.test")
+    monkeypatch.setenv(
+        "SKATTEETATEN_SKATTEKORT_API_BASE_URL", "https://skattekort.test/api/forskudd"
+    )
     get_settings.cache_clear()
     monkeypatch.setattr(lonn_service, "is_skattekort_available", lambda _cfg=None: True)
     monkeypatch.setattr(lonn_service, "get_token_provider", _StubTokenProvider)
 
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(ske_skattekort, "_sleep", _no_sleep)
+    poll_calls = {"count": 0}
+
     def skattekort_handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST" and request.url.path.endswith("/bestill"):
-            return httpx.Response(201, json={"bestillingsreferanse": "best-123"})
-        if request.method == "GET" and request.url.path.endswith("/hent/best-123"):
+        if request.method == "POST" and request.url.path == "/api/forskudd/bestillSkattekort":
+            assert request.url.params.get("idempotensid")
+            body = json.loads(request.content)
+            assert body["inntektsaar"] == THIS_YEAR
+            assert body["bestillingstype"] == "HENT_ALLE_OPPGITTE"
+            assert body["kontaktinformasjon"]["epostadresse"] == "juni-lonn@example.no"
+            assert body["forespoerselOmSkattekortTilArbeidsgiver"]["arbeidsgiver"] == [
+                {
+                    "arbeidsgiveridentifikator": {"organisasjonsnummer": "910000012"},
+                    "arbeidstakeridentifikator": [TENOR_FNR_1],
+                }
+            ]
+            return httpx.Response(
+                200,
+                json={"bestillingsreferanse": "BR12345", "dialogreferanse": "dlg-1"},
+            )
+        if (
+            request.method == "GET"
+            and request.url.path == "/api/forskudd/skattekortTilArbeidsgiver/svar/BR12345"
+        ):
+            poll_calls["count"] += 1
+            if poll_calls["count"] == 1:
+                return httpx.Response(204)
             return httpx.Response(
                 200,
                 json={
-                    "skattekort": [
+                    "arbeidsgiver": [
                         {
-                            "fnr": TENOR_FNR_1,
-                            "inntektsaar": THIS_YEAR,
-                            "skattekortidentifikator": "SK-2026-1",
-                            "trekkode": "tabellkort",
-                            "tabellnummer": "8000",
-                            "prosentsats": "34",
+                            "arbeidsgiveridentifikator": {"organisasjonsnummer": "910000012"},
+                            "arbeidstaker": [
+                                {
+                                    "arbeidstakeridentifikator": TENOR_FNR_1,
+                                    "resultatForSkattekort": "skattekortopplysningerOK",
+                                    "inntektsaar": str(THIS_YEAR),
+                                    "skattekort": {
+                                        "utstedtDato": f"{THIS_YEAR}-01-02",
+                                        "skattekortidentifikator": 543210,
+                                        "forskuddstrekk": [
+                                            {
+                                                "trekkode": "loennFraHovedarbeidsgiver",
+                                                "trekktabell": {
+                                                    "tabellnummer": "8000",
+                                                    "prosentsats": 34,
+                                                    "antallMaanederForTrekk": 10.5,
+                                                },
+                                            },
+                                            {
+                                                "trekkode": "loennFraBiarbeidsgiver",
+                                                "trekkprosent": {"prosentsats": 40},
+                                            },
+                                        ],
+                                    },
+                                }
+                            ],
                         }
                     ]
                 },

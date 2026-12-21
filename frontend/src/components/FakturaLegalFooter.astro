@@ -1,0 +1,116 @@
+---
+/**
+ * Dempet, sammenfoldet lov- og regelreferanse nederst på `/faktura/` slik at
+ * toppen av siden går rett på selve fakturaarbeidet uten lovparagrafer i veien.
+ */
+---
+
+<aside class="faktura-legal-foot" aria-label="Regler for fakturering">
+  <details class="legal-disclosure">
+    <summary class="legal-summary">
+      <span>Om fakturakrav, nummerering og kreditnota</span>
+      <span class="legal-chevron" aria-hidden="true">
+        <svg
+          viewBox="0 0 24 24"
+          width="15"
+          height="15"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.9"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </span>
+    </summary>
+    <div class="legal-body">
+      <p>
+        Fakturaer og kreditnotaer sendes som e-faktura (EHF) eller PDF og kontrolleres mot kravene i
+        bokføringsforskriften § 5-1.
+      </p>
+      <p>
+        Fakturaen får først et nummer når den utstedes. Et utkast kan endres og slettes fritt, mens
+        en utstedt faktura bare kan rettes med kreditnota, slik bokføringsforskriften § 5-2-7
+        krever.
+      </p>
+      <p>
+        Les mer i ordboken om <a href="/ordbok/kreditnota/">kreditnota</a> og
+        <a href="/ordbok/ehf-og-peppol/">EHF og Peppol</a>.
+      </p>
+    </div>
+  </details>
+</aside>
+
+<style>
+  .faktura-legal-foot {
+    margin-top: 0.75rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+  }
+  .legal-disclosure {
+    max-width: 52rem;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  .legal-summary {
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 2.25rem;
+    color: var(--muted);
+    font-weight: 560;
+    cursor: pointer;
+    user-select: none;
+    border-radius: var(--radius-small);
+    transition: color 140ms ease;
+  }
+  .legal-summary::-webkit-details-marker {
+    display: none;
+  }
+  .legal-summary:hover {
+    color: var(--fg-strong);
+  }
+  .legal-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .legal-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 160ms ease-out;
+  }
+  .legal-disclosure[open] > .legal-summary {
+    color: var(--fg-strong);
+  }
+  .legal-disclosure[open] > .legal-summary .legal-chevron {
+    transform: rotate(180deg);
+  }
+  .legal-body {
+    margin-top: 0.5rem;
+    padding: 0.85rem 1.05rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    line-height: 1.56;
+  }
+  .legal-body p {
+    margin: 0;
+  }
+  .legal-body p + p {
+    margin-top: 0.5rem;
+  }
+  @media (pointer: coarse) {
+    .legal-summary {
+      min-height: 2.75rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .legal-summary,
+    .legal-chevron {
+      transition: none;
+    }
+  }
+</style>

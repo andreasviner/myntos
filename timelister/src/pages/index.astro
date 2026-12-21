@@ -105,7 +105,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     <section class="kpi-grid" aria-label="Ukens nøkkeltall">
       <div class="kpi">
         <div class="kpi-label">Ført denne uken</div>
-        <div id="kpi-total" class="kpi-value num">0,00 t</div>
+        <div id="kpi-total" class="kpi-value num">0 t 00 min</div>
       </div>
       <div class="kpi">
         <div class="kpi-label">Normal arbeidstid</div>
@@ -164,15 +164,16 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         </table>
       </div>
       <p class="muted-sm grid-tip">
-        Tips: Skriv timer direkte i en celle (f.eks. <code>7,5</code>) og trykk Enter eller Tab for
-        å lagre. Sett <code>0</code> for å fjerne registreringen. Markerte dager (★) er norske helligdager.
+        Tips: Skriv timer direkte i en celle (f.eks. <code>7,5</code> eller <code>1:20</code>) og
+        trykk Enter eller Tab for å lagre. Sett <code>0</code> for å fjerne registreringen. Markerte
+        dager (★) er norske helligdager.
       </p>
     </section>
 
-    <!-- Hurtigregistrering (støtter både desimaltimer og Fra–Til klokkeslett) -->
+    <!-- Hurtigregistrering (støtter desimaltimer, TT:MM og Fra–Til klokkeslett) -->
     <details class="card detail-entry-disclosure">
       <summary class="detail-entry-summary">
-        <h2>Detaljregistrering (desimal eller fra–til)</h2>
+        <h2>Detaljregistrering (timer, TT:MM eller fra–til)</h2>
         <span class="muted-sm">Åpne for klokkeslett, pause og beskrivelse</span>
       </summary>
       <div class="detail-entry-body">
@@ -202,7 +203,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         </div>
         <div class="field">
           <label for="qe-hours">Timer (eller bruk fra–til)</label>
-          <input id="qe-hours" class="input num" type="text" inputmode="decimal" placeholder="7,5" />
+          <input id="qe-hours" class="input num" type="text" inputmode="text" placeholder="7,5 eller 1:20" />
         </div>
         <div class="field">
           <label for="qe-start">Fra (kl.)</label>
@@ -302,39 +303,28 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     type SelfActiveClock,
     type SelfProject,
     type SelfSummary,
-    type SelfTimeEntry,
     type SelfTimesheetPeriod,
     type SelfWeeklyTimesheet,
   } from '../lib/api';
   import {
     addDaysIso,
-    computeRangeHours,
+    computeRangeSeconds,
     entryKindLabel,
     escapeHtml,
     fmtDateNo,
     fmtDurationClock,
-    fmtHours,
     fmtHoursUnit,
     fmtShortDateNo,
     fmtSignedHoursUnit,
+    formatDuration,
     isoDate,
-    parseHoursInput,
+    parseDurationInput,
     periodStatusLabel,
-    weekdayShort,
+    resolveDurationSeconds,
   } from '../lib/format';
   import { LANG_EVENT, t } from '../lib/i18n';
   import { requirePortalContext } from '../lib/session';
-
-  interface GridRow {
-    key: string;
-    project_id: number;
-    project_code: string;
-    project_name: string;
-    activity: string;
-    entry_kind: EntryKind;
-    billable: boolean;
-    byDate: Record<string, SelfTimeEntry[]>;
-  }
+  import { renderWeekGrid, type GridRow } from '../lib/week_grid';
 
   let company: Company | null = null;
   let projects: SelfProject[] = [];
@@ -346,6 +336,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   let clockTimer: number | null = null;
   let currentDateIso = isoDate(new Date());
   let bannerSeq = 0;
+  let weekLoadGen = 0;
+  let summaryLoadGen = 0;
   const draftRows: GridRow[] = [];
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -461,49 +453,6 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     }
   }
 
-  function buildGridRows(w: SelfWeeklyTimesheet): GridRow[] {
-    const map = new Map<string, GridRow>();
-    for (const day of w.days) {
-      for (const e of day.entries) {
-        const key = `${e.project_id}|${e.activity}|${e.entry_kind}|${e.billable}`;
-        let row = map.get(key);
-        if (!row) {
-          row = {
-            key,
-            project_id: e.project_id,
-            project_code: e.project_code,
-            project_name: e.project_name,
-            activity: e.activity,
-            entry_kind: e.entry_kind,
-            billable: e.billable,
-            byDate: {},
-          };
-          map.set(key, row);
-        }
-        (row.byDate[day.worked_on] ??= []).push(e);
-      }
-    }
-    for (const dr of draftRows) {
-      if (!map.has(dr.key)) map.set(dr.key, { ...dr, byDate: {} });
-    }
-    if (map.size === 0 && projects.length > 0) {
-      const first = projects[0];
-      const defaultAct = first.activities[0]?.name ?? t('Arbeid', 'Work');
-      const key = `${first.id}|${defaultAct}|normal|true`;
-      map.set(key, {
-        key,
-        project_id: first.id,
-        project_code: first.code,
-        project_name: first.name,
-        activity: defaultAct,
-        entry_kind: 'normal',
-        billable: true,
-        byDate: {},
-      });
-    }
-    return Array.from(map.values());
-  }
-
   function renderWeek() {
     if (!weekly || !company) return;
     const w = weekly;
@@ -551,147 +500,26 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       warnBox.hidden = true;
     }
 
-    $('kpi-total').textContent = fmtHoursUnit(w.total_worked_hours);
+    const totalSec = resolveDurationSeconds(w.total_worked_duration_seconds, w.total_worked_hours);
+    $('kpi-total').textContent = formatDuration(totalSec);
     $('kpi-normal').textContent = fmtHoursUnit(w.normal_hours_per_week);
     const otSum =
       Number(w.overtime_50_hours) + Number(w.overtime_100_hours) + Number(w.evening_weekend_hours);
     $('kpi-overtime').textContent = fmtHoursUnit(otSum);
     $('kpi-flex').textContent = fmtSignedHoursUnit(w.flexitime_balance_hours);
 
-    // Table header
-    const head = $('week-grid-head');
-    head.innerHTML =
-      `<th class="sticky-col">${escapeHtml(t('Prosjekt / aktivitet', 'Project / activity'))}</th>` +
-      w.days
-        .map(
-          (d, idx) =>
-            `<th class="day-col ${d.is_public_holiday ? 'is-holiday' : ''}" title="${escapeHtml(d.holiday_name ?? '')}">
-              <div>${weekdayShort(idx)}</div>
-              <div class="day-sub">${fmtShortDateNo(d.worked_on)}${d.is_public_holiday ? ' ★' : ''}</div>
-            </th>`,
-        )
-        .join('') +
-      `<th class="num">${escapeHtml(t('Sum', 'Total'))}</th>`;
-
-    // Table rows
-    const rows = buildGridRows(w);
-    const body = $('week-grid-body');
-    body.innerHTML = '';
-
-    for (const row of rows) {
-      const tr = document.createElement('tr');
-      let rowTotal = 0;
-
-      const labelTd = document.createElement('td');
-      labelTd.className = 'sticky-col';
-      labelTd.innerHTML = `
-        <div class="row-proj" data-no-translate>${escapeHtml(row.project_code)} · ${escapeHtml(row.project_name)}</div>
-        <div class="row-meta"><span data-no-translate>${escapeHtml(row.activity)}</span> · ${escapeHtml(entryKindLabel(row.entry_kind))}${row.billable ? '' : escapeHtml(t(' · Ikke fakturerbar', ' · Non-billable'))}</div>
-      `;
-      tr.appendChild(labelTd);
-
-      for (const [dayIdx, day] of w.days.entries()) {
-        const cellEntries = row.byDate[day.worked_on] ?? [];
-        const cellSum = cellEntries.reduce((acc, item) => acc + Number(item.hours), 0);
-        rowTotal += cellSum;
-        const anyLocked = lockedWeek || cellEntries.some((item) => item.locked);
-        const multiEntry = cellEntries.length > 1;
-
-        const td = document.createElement('td');
-        td.className = `day-cell${day.is_public_holiday ? ' is-holiday' : ''}`;
-
-        const input = document.createElement('input');
-        input.type = 'text';
-        input.inputMode = 'decimal';
-        input.className = 'grid-cell-input num';
-        input.dataset.rowKey = row.key;
-        input.dataset.workedOn = day.worked_on;
-        input.setAttribute(
-          'aria-label',
-          `${row.project_name}, ${row.activity}, ${weekdayShort(dayIdx)} ${fmtShortDateNo(day.worked_on)}`,
-        );
-        input.value = cellSum > 0 ? fmtHours(cellSum) : '';
-        input.placeholder = '0';
-        input.disabled = anyLocked || multiEntry;
-        if (anyLocked) input.title = t('Låst (godkjent eller fakturert)', 'Locked (approved or invoiced)');
-        else if (multiEntry)
-          input.title = t(
-            'Flere registreringer denne dagen. Rediger i listen under',
-            'Multiple entries on this day. Edit in the list below',
-          );
-
-        input.addEventListener('keydown', (ev) => {
-          if (ev.key === 'Enter') input.blur();
-        });
-
-        input.addEventListener('blur', async () => {
-          const raw = input.value.trim();
-          const prevStr = cellSum > 0 ? fmtHours(cellSum) : '';
-          if (raw === prevStr || (raw === '' && cellSum === 0)) return;
-          const parsed = raw === '' ? '0.00' : parseHoursInput(raw);
-          if (parsed === null) {
-            showBanner(
-              t(
-                'Ugyldig timetall. Skriv et tall mellom 0 og 24 (f.eks. 7,5).',
-                'Invalid hours. Enter a number between 0 and 24 (e.g. 7.5).',
-              ),
-              'err',
-            );
-            input.value = prevStr;
-            return;
-          }
-          const numVal = Number(parsed);
-          try {
-            if (cellEntries.length === 1) {
-              if (numVal === 0) {
-                await api.deleteMyEntry(cid, cellEntries[0].id);
-              } else {
-                await api.updateMyEntry(cid, cellEntries[0].id, { hours: parsed });
-              }
-            } else if (cellEntries.length === 0 && numVal > 0) {
-              await api.createMyEntry(cid, {
-                project_id: row.project_id,
-                worked_on: day.worked_on,
-                hours: parsed,
-                activity: row.activity || t('Arbeid', 'Work'),
-                entry_kind: row.entry_kind,
-                billable: row.billable,
-              });
-            }
-            await refreshWeek();
-          } catch (err) {
-            showBanner(
-              err instanceof Error ? err.message : t('Kunne ikke lagre timer.', 'Could not save hours.'),
-              'err',
-            );
-            input.value = prevStr;
-          }
-        });
-
-        td.appendChild(input);
-        tr.appendChild(td);
-      }
-
-      const sumTd = document.createElement('td');
-      sumTd.className = 'num';
-      sumTd.style.textAlign = 'right';
-      sumTd.style.fontWeight = '700';
-      sumTd.textContent = fmtHours(rowTotal);
-      tr.appendChild(sumTd);
-      body.appendChild(tr);
-    }
-
-    // Footer totals
-    const foot = $('week-grid-foot');
-    foot.innerHTML =
-      `<td class="sticky-col"><strong>${escapeHtml(t('Sum per dag', 'Daily total'))}</strong></td>` +
-      w.days
-        .map(
-          (d) =>
-            `<td class="day-total num"><strong>${fmtHours(d.total_worked_hours)}</strong></td>`,
-        )
-        .join('') +
-      `<td class="num"><strong>${fmtHoursUnit(w.total_worked_hours)}</strong></td>`;
+    renderWeekGrid({
+      companyId: cid,
+      weekly: w,
+      projects,
+      draftRows,
+      lockedWeek,
+      headRow: $('week-grid-head'),
+      bodyEl: $('week-grid-body'),
+      footRow: $('week-grid-foot'),
+      onShowBanner: showBanner,
+      onRefreshWeek: refreshWeek,
+    });
 
     // Detailed entries table
     const entriesBody = $('week-entries-body');
@@ -702,13 +530,15 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     } else {
       entriesBody.innerHTML = allEntries
         .map(
-          (e) => `
+          (e) => {
+            const entryDur = formatDuration(resolveDurationSeconds(e.duration_seconds, e.hours));
+            return `
           <tr>
             <td class="mono-cell">${fmtDateNo(e.worked_on)}</td>
             <td data-no-translate>${escapeHtml(e.project_code)} · ${escapeHtml(e.project_name)}</td>
             <td data-no-translate>${escapeHtml(e.activity)}</td>
             <td>${escapeHtml(entryKindLabel(e.entry_kind))}</td>
-            <td class="num"><strong>${fmtHoursUnit(e.hours)}</strong></td>
+            <td class="num"><strong>${escapeHtml(entryDur)}</strong></td>
             <td class="muted-sm" data-no-translate>${escapeHtml(e.description || '–')}</td>
             <td class="actions-col">
               ${
@@ -717,7 +547,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
                   : `<button class="btn btn-ghost btn-sm" type="button" data-del-entry="${e.id}">${escapeHtml(t('Slett', 'Delete'))}</button>`
               }
             </td>
-          </tr>`,
+          </tr>`;
+          },
         )
         .join('');
       entriesBody.querySelectorAll<HTMLButtonElement>('[data-del-entry]').forEach((btn) => {
@@ -759,6 +590,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
   async function refreshWeek() {
     if (!company) return;
+    const gen = ++weekLoadGen;
     // Bevar tastaturfokus når en celle i Ukesskjema lagrer ved Tab/blur,
     // slik at brukeren kan taste fortløpende fra mandag til fredag uten å miste fokus.
     const active = document.activeElement;
@@ -766,7 +598,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       active instanceof HTMLInputElement && active.classList.contains('grid-cell-input')
         ? { rowKey: active.dataset.rowKey, workedOn: active.dataset.workedOn }
         : null;
-    weekly = await api.getMyWeek(company.id, currentDateIso);
+    const nextWeekly = await api.getMyWeek(company.id, currentDateIso);
+    if (gen !== weekLoadGen) return;
+    weekly = nextWeekly;
     renderWeek();
     if (focusCoord?.rowKey && focusCoord.workedOn) {
       const target = Array.from(
@@ -802,12 +636,16 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     box.innerHTML = `<table class="data-table"><thead><tr><th>${escapeHtml(t('Periode', 'Period'))}</th><th>${escapeHtml(t('Timer', 'Hours'))}</th><th>Status</th></tr></thead><tbody>${cachedPeriods
       .slice(0, 12)
       .map(
-        (p) =>
-          `<tr>
+        (p) => {
+          const pDur = formatDuration(
+            resolveDurationSeconds(p.hours.total_worked_duration_seconds, p.hours.total_worked_hours),
+          );
+          return `<tr>
             <td class="num">${fmtDateNo(p.period_start)} – ${fmtDateNo(p.period_end)}</td>
-            <td class="num">${fmtHoursUnit(p.hours.total_worked_hours)}</td>
+            <td class="num">${escapeHtml(pDur)}</td>
             <td><span class="badge ${p.status === 'godkjent' || p.status === 'overfort_lonn' ? 'badge-ok' : p.status === 'avvist' ? 'badge-err' : 'badge-warn'}">${escapeHtml(periodStatusLabel(p.status))}</span></td>
-          </tr>`,
+          </tr>`;
+        },
       )
       .join('')}</tbody></table>`;
   }
@@ -831,16 +669,27 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     }
     const entryWord =
       sum.entry_count === 1 ? t('føring', 'entry') : t('føringer', 'entries');
+    const sumTotalDur = formatDuration(
+      resolveDurationSeconds(sum.total_worked_duration_seconds, sum.total_worked_hours),
+    );
+    const sumBillableDur = formatDuration(
+      resolveDurationSeconds(sum.billable_duration_seconds, sum.billable_hours),
+    );
     box.innerHTML = `
-      <div style="margin-bottom:0.6rem;"><strong>${escapeHtml(t('Totalt', 'Total'))} ${fmtHoursUnit(sum.total_worked_hours)}</strong> (${sum.entry_count} ${escapeHtml(entryWord)} · ${fmtHoursUnit(sum.billable_hours)} ${escapeHtml(t('fakturerbar', 'billable'))})</div>
+      <div style="margin-bottom:0.6rem;"><strong>${escapeHtml(t('Totalt', 'Total'))} ${escapeHtml(sumTotalDur)}</strong> (${sum.entry_count} ${escapeHtml(entryWord)} · ${escapeHtml(sumBillableDur)} ${escapeHtml(t('fakturerbar', 'billable'))})</div>
       <table class="data-table">
         <thead><tr><th>${escapeHtml(t('Prosjekt', 'Project'))}</th><th class="num">${escapeHtml(t('Timer', 'Hours'))}</th><th class="num">${escapeHtml(t('Fakturerbar', 'Billable'))}</th></tr></thead>
         <tbody>
           ${sum.by_project
-            .map(
-              (r) =>
-                `<tr><td data-no-translate>${escapeHtml(r.project_code)} · ${escapeHtml(r.project_name)}</td><td class="num">${fmtHoursUnit(r.total_hours)}</td><td class="num">${fmtHoursUnit(r.billable_hours)}</td></tr>`,
-            )
+            .map((r) => {
+              const rTotal = formatDuration(
+                resolveDurationSeconds(r.total_duration_seconds, r.total_hours),
+              );
+              const rBill = formatDuration(
+                resolveDurationSeconds(r.billable_duration_seconds, r.billable_hours),
+              );
+              return `<tr><td data-no-translate>${escapeHtml(r.project_code)} · ${escapeHtml(r.project_name)}</td><td class="num">${escapeHtml(rTotal)}</td><td class="num">${escapeHtml(rBill)}</td></tr>`;
+            })
             .join('')}
         </tbody>
       </table>
@@ -852,7 +701,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     const fra = $<HTMLInputElement>('sum-from').value;
     const til = $<HTMLInputElement>('sum-to').value;
     if (!fra || !til) return;
-    cachedSummary = await api.getMySummary(company.id, fra, til);
+    const gen = ++summaryLoadGen;
+    const nextSummary = await api.getMySummary(company.id, fra, til);
+    if (gen !== summaryLoadGen) return;
+    cachedSummary = nextSummary;
     renderSummary();
   }
 
@@ -862,10 +714,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     const brk = Number($<HTMLInputElement>('qe-break').value || '0');
     const preview = $('qe-preview');
     if (s && e) {
-      const hrs = computeRangeHours(s, e, brk);
+      const sec = computeRangeSeconds(s, e, brk);
       preview.textContent =
-        hrs !== null
-          ? `${t('Beregnet', 'Calculated')}: ${fmtHoursUnit(hrs)}`
+        sec !== null
+          ? `${t('Beregnet', 'Calculated')}: ${formatDuration(sec)}`
           : t('Slutt må være etter start', 'End time must be after start time');
     } else {
       preview.textContent = '';
@@ -961,10 +813,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         const entry = await api.stopMyClock(company.id, { break_minutes: brk });
         activeClock = null;
         renderClock();
+        const entryDurNb = formatDuration(resolveDurationSeconds(entry.duration_seconds, entry.hours), 'nb');
+        const entryDurEn = formatDuration(resolveDurationSeconds(entry.duration_seconds, entry.hours), 'en');
         showBanner(
           t(
-            `Stempling lagret: ${fmtHoursUnit(entry.hours)} på ${entry.project_name}.`,
-            `Timer saved: ${fmtHoursUnit(entry.hours)} on ${entry.project_name}.`,
+            `Stempling lagret: ${entryDurNb} på ${entry.project_name}.`,
+            `Timer saved: ${entryDurEn} on ${entry.project_name}.`,
           ),
         );
         await refreshWeek();
@@ -979,17 +833,25 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       }
     });
 
+    const runWeekNav = () => {
+      void refreshWeek().catch((err: unknown) => {
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke laste uken.', 'Could not load week.'),
+          'err',
+        );
+      });
+    };
     $('btn-prev-week').addEventListener('click', () => {
       currentDateIso = addDaysIso(currentDateIso, -7);
-      refreshWeek();
+      runWeekNav();
     });
     $('btn-next-week').addEventListener('click', () => {
       currentDateIso = addDaysIso(currentDateIso, 7);
-      refreshWeek();
+      runWeekNav();
     });
     $('btn-today-week').addEventListener('click', () => {
       currentDateIso = isoDate(new Date());
-      refreshWeek();
+      runWeekNav();
     });
 
     $('btn-copy-prev').addEventListener('click', async () => {
@@ -1022,9 +884,13 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
     $('btn-submit-week').addEventListener('click', () => {
       if (!company || !weekly) return;
+      const totalSec = resolveDurationSeconds(
+        weekly.total_worked_duration_seconds,
+        weekly.total_worked_hours,
+      );
       $('submit-week-summary').textContent = t(
-        `Du sender inn uke ${weekly.iso_week} (${fmtShortDateNo(weekly.week_start)}–${fmtDateNo(weekly.week_end)}) med totalt ${fmtHoursUnit(weekly.total_worked_hours)} til leder for godkjenning.`,
-        `You are submitting week ${weekly.iso_week} (${fmtShortDateNo(weekly.week_start)}–${fmtDateNo(weekly.week_end)}) totaling ${fmtHoursUnit(weekly.total_worked_hours)} to your manager for approval.`,
+        `Du sender inn uke ${weekly.iso_week} (${fmtShortDateNo(weekly.week_start)}–${fmtDateNo(weekly.week_end)}) med totalt ${formatDuration(totalSec, 'nb')} til leder for godkjenning.`,
+        `You are submitting week ${weekly.iso_week} (${fmtShortDateNo(weekly.week_start)}–${fmtDateNo(weekly.week_end)}) totaling ${formatDuration(totalSec, 'en')} to your manager for approval.`,
       );
       ($<HTMLDialogElement>('submit-week-dialog')).showModal();
     });
@@ -1118,17 +984,30 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       const billable = $<HTMLInputElement>('qe-billable').checked;
 
       let hours: string | null = null;
+      let duration_minutes: number | null = null;
       let started_at: string | null = null;
       let ended_at: string | null = null;
 
       if (rawHours) {
-        hours = parseHoursInput(rawHours);
-        if (!hours || Number(hours) <= 0 || Number(hours) > 24) {
+        const parsed = parseDurationInput(rawHours, { allowZero: false });
+        if (!parsed.ok || parsed.kind === 'zero') {
           hoursInput.focus();
-          return showBanner(
-            t('Oppgi gyldig antall timer (0,01–24,00).', 'Enter a valid number of hours (0.01–24.00).'),
-            'err',
-          );
+          const msg =
+            !parsed.ok && parsed.reason === 'minutes_range'
+              ? t(
+                  'Minutter i varighet (TT:MM) må være mellom 00 og 59.',
+                  'Minutes in duration (HH:MM) must be between 00 and 59.',
+                )
+              : t(
+                  'Oppgi gyldig varighet som desimaltimer eller TT:MM (f.eks. 7,5 eller 1:20).',
+                  'Enter a valid duration as decimal hours or HH:MM (e.g. 7.5 or 1:20).',
+                );
+          return showBanner(msg, 'err');
+        }
+        if (parsed.kind === 'hhmm') {
+          duration_minutes = parsed.durationMinutes;
+        } else {
+          hours = parsed.hours;
         }
       } else if (startTime && endTime) {
         started_at = `${worked_on}T${startTime}:00`;
@@ -1151,9 +1030,11 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         await api.createMyEntry(company.id, {
           project_id,
           worked_on,
-          hours,
-          started_at,
-          ended_at,
+          ...(duration_minutes !== null
+            ? { duration_minutes }
+            : hours !== null
+              ? { hours }
+              : { started_at, ended_at }),
           break_minutes,
           activity,
           description,
@@ -1178,7 +1059,16 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       }
     });
 
-    $('btn-load-summary').addEventListener('click', loadSummary);
+    $('btn-load-summary').addEventListener('click', () => {
+      void loadSummary().catch((err: unknown) => {
+        showBanner(
+          err instanceof Error
+            ? err.message
+            : t('Kunne ikke laste oppsummeringen.', 'Could not load summary.'),
+          'err',
+        );
+      });
+    });
     $('btn-export-csv').addEventListener('click', async () => {
       if (!company) return;
       const fra = $<HTMLInputElement>('sum-from').value;
@@ -1356,10 +1246,17 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   }
   .week-grid :global(.day-col) {
     text-align: center;
-    min-width: 78px;
+    min-width: 86px;
   }
   .week-grid :global(.day-total) {
     text-align: center;
+    white-space: nowrap;
+    font-size: 0.82rem;
+  }
+  .week-grid :global(.row-sum-cell) {
+    text-align: right;
+    font-weight: 700;
+    white-space: nowrap;
   }
   .week-grid :global(.day-sub) {
     font-size: 0.72rem;

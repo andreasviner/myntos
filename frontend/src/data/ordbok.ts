@@ -24,6 +24,8 @@ export interface OrdbokBegrep {
   slug: string;
   begrep: string;
   definisjon: string;
+  /** Valgfri kort, komplett meta description (< 165 tegn) der første setning i `definisjon` er lengre. */
+  metaBeskrivelse?: string;
   eksempel: string;
   kategori: OrdbokKategoriId;
   appPath: string;
@@ -72,6 +74,7 @@ export const ordbokBegreper: readonly OrdbokBegrep[] = [
     slug: "dobbel-bokforing",
     begrep: "Dobbel bokføring",
     definisjon: "Grunnprinsippet i alt norsk regnskap: hver økonomisk hendelse føres på minst to kontoer med lik sum i debet og kredit, slik at balansen alltid går opp.",
+    metaBeskrivelse: "Dobbel bokføring: Grunnprinsippet i norsk regnskap der hver hendelse føres på minst to kontoer med lik sum i debet og kredit. Regler og eksempel.",
     eksempel: "En utsendt faktura øker både salgsinntekten på 3000 (kredit) og det kunden skylder deg på 1500 Kundefordringer (debet).",
     kategori: "grunnleggende",
     appPath: "/bilag/",
@@ -261,6 +264,7 @@ export const ordbokBegreper: readonly OrdbokBegrep[] = [
     slug: "ehf-og-peppol",
     begrep: "EHF og Peppol",
     definisjon: "Elektronisk handelsformat (EHF) er den norske standarden for maskinlesbare fakturaer sendt over Peppol-nettverket, rett fra ett regnskapsprogram til et annet uten PDF og manuell punching.",
+    metaBeskrivelse: "EHF og Peppol: Norsk standard for maskinlesbare fakturaer sendt rett mellom regnskapsprogrammer uten PDF. Slik fungerer det gratis i Myntos.",
     eksempel: "Slår du på e-faktura på /organisasjon/, mottar du leverandørfakturaer rett i /innkommende/ og kan sende EHF med ett klikk fra /faktura/.",
     kategori: "faktura-bank",
     appPath: "/innkommende/",
@@ -306,6 +310,7 @@ export const ordbokBegreper: readonly OrdbokBegrep[] = [
     slug: "arsavslutning",
     begrep: "Årsavslutning",
     definisjon: "Prosessen der du avslutter et regnskapsår: beregner skatt (AS), disponerer årsresultatet mot egenkapitalen og låser året slik at tallene blir klare for skattemelding og årsregnskap.",
+    metaBeskrivelse: "Årsavslutning: Slik avslutter du regnskapsåret med skatt, resultatdisponering og låsing før skattemelding og årsregnskap. Regler og eksempel.",
     eksempel: "På /arsavslutning/ ser du foreløpig resultat, legger inn skatt og avslutter året med ett lukkebilag.",
     kategori: "arsoppgjor",
     appPath: "/arsavslutning/",
@@ -351,6 +356,7 @@ export const ordbokBegreper: readonly OrdbokBegrep[] = [
     slug: "bankavstemming",
     begrep: "Bankavstemming",
     definisjon: "Kontrollen som sikrer at hver eneste transaksjon på bankutskriften stemmer overens med det som er bokført på bankkonto 1920 i regnskapet, krone for krone.",
+    metaBeskrivelse: "Bankavstemming: Kontrollen som sikrer at hver transaksjon i banken stemmer med bokført bankkonto 1920, krone for krone. Regler og eksempel.",
     eksempel: "Last opp en camt.053-fil fra nettbanken på /bank/ for å koble banklinjer til bilag, fakturaer og regler.",
     kategori: "faktura-bank",
     appPath: "/bank/",
@@ -396,6 +402,7 @@ export const ordbokBegreper: readonly OrdbokBegrep[] = [
     slug: "otp",
     begrep: "Obligatorisk tjenestepensjon (OTP)",
     definisjon: "Lovpålagt pensjonssparing arbeidsgiver betaler for ansatte (minst 2 % av lønn fra første krone for foretak som omfattes av OTP-loven). Bokføres på 5940.",
+    metaBeskrivelse: "Obligatorisk tjenestepensjon (OTP): Lovpålagt pensjonssparing arbeidsgiver betaler for ansatte (minst 2 % av lønn). Regler, satser og eksempel.",
     eksempel: "Har bedriften ansatte som utløser OTP-plikt, settes prosentsatsen på /lonn/ slik at pensjon og AGA på pensjon føres automatisk.",
     kategori: "lonn",
     appPath: "/lonn/",
@@ -405,6 +412,7 @@ export const ordbokBegreper: readonly OrdbokBegrep[] = [
     slug: "representasjon",
     begrep: "Representasjon",
     definisjon: "Tiltak som retter seg utad mot personer som ikke er knyttet til bedriften (kunder, leverandører, forretningsforbindelser), typisk mat og drikke på restaurant. Som hovedregel uten skattefradrag og alltid uten mva-fradrag.",
+    metaBeskrivelse: "Representasjon: Utgifter til kunder og forretningsforbindelser, som mat og drikke på restaurant. Slik fører du det og reglene for fradrag.",
     eksempel: "En kundemiddag på 2 400 kr med vin føres på 7360 med mva-kode 0 og deltakerliste på bilaget.",
     kategori: "grunnleggende",
     appPath: "/kontantstrom/",
@@ -414,6 +422,7 @@ export const ordbokBegreper: readonly OrdbokBegrep[] = [
     slug: "periodelas",
     begrep: "Periodelås",
     definisjon: "En lås du setter på en avsluttet måned (for eksempel etter bankavstemming eller mva-termin) slik at ingen ved et uhell kan bokføre eller endre bilag bakover i tid.",
+    metaBeskrivelse: "Periodelås: Låser avsluttede måneder etter bankavstemming eller mva-termin så ingen endrer bilag bakover i tid. Regler og eksempel i Myntos.",
     eksempel: "På /perioder/ kan administrator eller eier låse avstemte måneder og inspisere den kronologiske hendelsesloggen.",
     kategori: "grunnleggende",
     appPath: "/perioder/",
@@ -430,14 +439,40 @@ export const ordbokBegreper: readonly OrdbokBegrep[] = [
   },
 ];
 
-export const ordbokEtterSlug = new Map(ordbokBegreper.map((b) => [b.slug, b]));
+/**
+ * Velger opptil `limit` beslektede begreper i samme kategori ved syklisk rotasjon
+ * rundt gjeldende begrep, slik at hvert enkelt av de 41 oppslagsordene får jevn
+ * intern lenking (ikke bare de første seks i hver kategori).
+ */
+export function ordbokRelaterte(begrep: OrdbokBegrep, limit = 6): OrdbokBegrep[] {
+  const sameCategory = ordbokBegreper.filter((b) => b.kategori === begrep.kategori);
+  const idx = sameCategory.findIndex((b) => b.slug === begrep.slug);
+  if (idx === -1 || sameCategory.length <= 1) return [];
+  const count = Math.min(limit, sameCategory.length - 1);
+  const out: OrdbokBegrep[] = [];
+  for (let offset = 1; offset <= count; offset++) {
+    out.push(sameCategory[(idx + offset) % sameCategory.length]);
+  }
+  return out;
+}
 
-/** Lager en unik, konsis meta description under 170 tegn for hvert oppslagsord. */
+/** Lager en unik, konsis meta description under 170 tegn uten avkuttede setninger der første setning får plass. */
 export function ordbokMetaBeskrivelse(b: OrdbokBegrep): string {
+  if (b.metaBeskrivelse) return b.metaBeskrivelse;
   const prefix = `${b.begrep}: `;
   const maxLen = 165;
+  const tail = " Forklaring, regler og eksempel.";
   const full = `${prefix}${b.definisjon}`;
-  if (full.length <= maxLen) return full;
+  if (full.length <= maxLen) {
+    return full.length + tail.length <= maxLen ? `${full}${tail}` : full;
+  }
+  const firstSentenceMatch = b.definisjon.match(/^[^.!?]+[.!?]/);
+  if (firstSentenceMatch !== null) {
+    const first = `${prefix}${firstSentenceMatch[0].trim()}`;
+    if (first.length <= maxLen) {
+      return first.length + tail.length <= maxLen ? `${first}${tail}` : first;
+    }
+  }
   const cut = full.slice(0, maxLen - 1);
   const space = cut.lastIndexOf(" ");
   const trimmed = (space > prefix.length + 20 ? cut.slice(0, space) : cut).replace(/[,;:\-–]+$/, "");

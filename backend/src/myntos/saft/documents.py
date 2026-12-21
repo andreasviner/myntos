@@ -254,7 +254,9 @@ async def plan(
             (int(pk), digest)
             for pk, digest in await db.execute(
                 select(Attachment.transaction_pk, Attachment.sha256).where(
-                    Attachment.company_id == company.id, Attachment.transaction_pk.in_(pks)
+                    Attachment.company_id == company.id,
+                    Attachment.transaction_pk.in_(pks),
+                    Attachment.removed_at.is_(None),
                 )
             )
         }

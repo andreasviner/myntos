@@ -1,4 +1,4 @@
-import { getCompanyCatalogue, listDimensions, listParties } from '../api';
+import { getCompanyCatalogue, getSubledger, listDimensions, listParties } from '../api';
 import { currentCompany, loadCompanies } from '../company';
 import { el, setStatus, show } from '../dom';
 import { companyOrgnrLabel } from '../format';
@@ -17,6 +17,7 @@ import {
   populateBankAccountFilter,
 } from './state';
 import { createStatementsImportController } from './statements_import';
+import { buildOpenBalanceMap, subledgerCutoffDateIso } from './subledger_settlement';
 
 export function initBankPage(): void {
   const ctx = createBankPageContext();
@@ -29,8 +30,20 @@ export function initBankPage(): void {
   const statementsImport = createStatementsImportController(ctx);
   const psd2Sync = createPsd2SyncController(ctx);
 
+  async function refreshSubledgers(): Promise<void> {
+    if (!ctx.company || !mayWrite(ctx)) return;
+    const cutoff = subledgerCutoffDateIso();
+    const [customers, suppliers] = await Promise.all([
+      getSubledger(ctx.company.id, { type: 'kunde', per: cutoff }).catch(() => null),
+      getSubledger(ctx.company.id, { type: 'leverandor', per: cutoff }).catch(() => null),
+    ]);
+    if (customers !== null) ctx.customerOpenBalances = buildOpenBalanceMap(customers);
+    if (suppliers !== null) ctx.supplierOpenBalances = buildOpenBalanceMap(suppliers);
+  }
+
   Object.assign(ctx.actions, {
     refreshOpenMottak: mottak.refreshOpenMottak,
+    refreshSubledgers,
     openBlobPreview: mottak.openBlobPreview,
     incomingEhfSuggestionList: mottak.incomingEhfSuggestionList,
     incomingMailSuggestionList: mottak.incomingMailSuggestionList,
@@ -40,8 +53,11 @@ export function initBankPage(): void {
     updateLinesPager: lines.updateLinesPager,
     refreshStatements: statementsImport.refreshStatements,
     updateStatementsPager: statementsImport.updateStatementsPager,
+    updateStatementsSummary: statementsImport.updateStatementsSummary,
     syncCsvOnLangChange: statementsImport.syncCsvOnLangChange,
+    syncImportDisclosureDefault: statementsImport.syncImportDisclosureDefault,
     refreshRules: rules.refreshRules,
+    updateRulesSummary: rules.updateRulesSummary,
     refreshPsd2Accounts: psd2Sync.refreshPsd2Accounts,
     openMultiMatchDialog: multiMatch.openMultiMatchDialog,
     openCompositeDialog: compositeAndVoucher.openCompositeDialog,
@@ -57,7 +73,22 @@ export function initBankPage(): void {
     lines.updateLinesPager();
     statementsImport.updateStatementsPager();
     statementsImport.syncCsvOnLangChange();
+    rules.updateRulesSummary();
   });
+
+  function openHashSection(): void {
+    const hash = window.location.hash;
+    if (hash === '#importer') {
+      ctx.importDetailsTouchedByUser = true;
+      ctx.importDetails.open = true;
+    } else if (hash === '#bankregler') {
+      ctx.rulesDetails.open = true;
+    } else if (hash === '#kontoutskrifter') {
+      ctx.statementsDetails.open = true;
+    }
+  }
+  openHashSection();
+  window.addEventListener('hashchange', openHashSection);
 
   void loadSession().then(async (session) => {
     if (session === null) {
@@ -81,6 +112,7 @@ export function initBankPage(): void {
           listParties(ctx.company.id),
           listDimensions(ctx.company.id),
           mottak.refreshOpenMottak(),
+          refreshSubledgers(),
         ]);
         ctx.catalogue = loadedCatalogue;
         ctx.parties = loadedParties;

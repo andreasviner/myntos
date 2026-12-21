@@ -32,15 +32,16 @@ from decimal import Decimal
 from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.formats.common import (
     ORE,
+    STANDARD_SAFT_VAT_CODES,
     ZERO,
     clean_orgnr,
     infer_vat_code_from_rate,
     normalize_account_id,
     normalize_header,
-    normalize_vat_code,
     parse_amount,
     parse_csv_matrix,
     parse_date,
+    resolve_tabular_vat_code,
     vat_rate_for_code,
 )
 from myntos.saft.reader import (
@@ -218,6 +219,36 @@ def _find_col(
     return None
 
 
+def _looks_like_amount_column(
+    data_rows: list[list[str]] | tuple[tuple[str, ...], ...],
+    col_idx: int,
+) -> bool:
+    """Whether an ambiguous ``MVA`` column holds monetary amounts rather than VAT codes."""
+    saw_numeric = False
+    saw_amount_marker = False
+    checked = 0
+    for row in data_rows:
+        if checked >= 200:
+            break
+        raw = _cell(row, col_idx)
+        if not raw or raw in {"-", "\u2013", "\u2014"}:
+            continue
+        checked += 1
+        if "%" in raw:
+            return False
+        parsed = parse_amount(raw)
+        if parsed is None:
+            return False
+        saw_numeric = True
+        if (
+            parsed < ZERO
+            or parsed != int(parsed)
+            or str(int(parsed)) not in STANDARD_SAFT_VAT_CODES
+        ):
+            saw_amount_marker = True
+    return saw_numeric and saw_amount_marker
+
+
 def detect_journal_columns(
     rows: list[list[str]] | tuple[tuple[str, ...], ...],
 ) -> JournalColumnMap | None:
@@ -271,6 +302,17 @@ def detect_journal_columns(
             } <= name_set:
                 vendor_hint = "QuickBooks"
 
+        vat_code_col = _find_col(names, _VAT_CODE_COLS)
+        vat_amount_col = _find_col(names, _VAT_AMOUNT_COLS)
+        if (
+            vat_code_col is not None
+            and vat_amount_col is None
+            and names[vat_code_col] == "mva"
+            and _looks_like_amount_column(rows[row_idx + 1 :], vat_code_col)
+        ):
+            vat_amount_col = vat_code_col
+            vat_code_col = None
+
         return JournalColumnMap(
             header_row_index=row_idx,
             account=acct,
@@ -281,8 +323,8 @@ def detect_journal_columns(
             credit=credit,
             amount=amount,
             description=_find_col(names, _DESC_COLS),
-            vat_code=_find_col(names, _VAT_CODE_COLS),
-            vat_amount=_find_col(names, _VAT_AMOUNT_COLS),
+            vat_code=vat_code_col,
+            vat_amount=vat_amount_col,
             cust_no=_find_col(names, _CUST_NO_COLS),
             cust_name=_find_col(names, _CUST_NAME_COLS),
             supp_no=_find_col(names, _SUPP_NO_COLS),
@@ -353,16 +395,78 @@ def _parse_optional_saldobalanse_sheet(sheet: XlsxSheet) -> dict[str, tuple[str,
     return {}
 
 
+def _row_amount(row: list[str] | tuple[str, ...], col_map: JournalColumnMap) -> Decimal | None:
+    if col_map.debit is not None and col_map.credit is not None:
+        raw_d = _cell(row, col_map.debit)
+        raw_c = _cell(row, col_map.credit)
+        if not raw_d and not raw_c:
+            return None
+        d_val = parse_amount(raw_d) or ZERO
+        c_val = parse_amount(raw_c) or ZERO
+        return (d_val - c_val).quantize(ORE)
+    parsed_amt = parse_amount(_cell(row, col_map.amount))
+    return parsed_amt.quantize(ORE) if parsed_amt is not None else None
+
+
+def has_parseable_journal_rows(
+    rows: list[list[str]] | tuple[tuple[str, ...], ...],
+    col_map: JournalColumnMap,
+    *,
+    max_scan: int = 500,
+) -> bool:
+    """Return True when ``rows`` contains at least one valid GL voucher line for ``col_map``.
+
+    Prevents non-GL spreadsheets or empty template tabs (for example bank exports
+    or summary sheets that happen to carry ``Dato``, ``Konto``, and ``Beløp``
+    headers without four-digit NS 4102 accounts) from being accepted as ledger
+    imports only to fail during background parsing.
+    """
+    prefer_day_first = col_map.vendor_hint != "QuickBooks"
+    section_acct: str | None = None
+    start = col_map.header_row_index + 1
+    for row in rows[start : start + max_scan]:
+        desc = _cell(row, col_map.description)
+        if desc.lower().startswith(_SKIP_DESC_PREFIXES):
+            section_acct = None
+            continue
+        raw_acct = _cell(row, col_map.account)
+        if raw_acct:
+            acct = normalize_account_id(raw_acct)
+            if not acct or not _ACCOUNT_NUMBER_RE.match(acct):
+                section_acct = None
+                continue
+        else:
+            acct = section_acct or ""
+            if not acct:
+                continue
+        parsed_date = parse_date(_cell(row, col_map.date), prefer_day_first=prefer_day_first)
+        amt = _row_amount(row, col_map)
+        if raw_acct and parsed_date is None and (amt is None or amt == ZERO):
+            section_acct = acct
+            continue
+        if raw_acct:
+            section_acct = None
+        voucher_no = _cell(row, col_map.voucher)
+        if not voucher_no and desc.lower().startswith(
+            ("inngående saldo", "inngaende saldo", "opening balance")
+        ):
+            continue
+        if parsed_date is not None and amt is not None and amt != ZERO:
+            return True
+    return False
+
+
 def pick_journal_sheet(sheets: list[XlsxSheet]) -> tuple[XlsxSheet, JournalColumnMap] | None:
     """Select the primary General Ledger / Bilagsjournal sheet from an Excel workbook."""
-    # Prefer sheets whose name hints at journal/hovedbok first.
+    # Prefer sheets whose name hints at journal/hovedbok first, and require at
+    # least one valid GL voucher row so empty or summary tabs are skipped.
     ordered = sorted(
         sheets,
         key=lambda s: 0 if any(k in s.name.lower() for k in _JOURNAL_SHEET_KEYWORDS) else 1,
     )
     for sheet in ordered:
         col_map = detect_journal_columns(sheet.rows)
-        if col_map is not None:
+        if col_map is not None and has_parseable_journal_rows(sheet.rows, col_map):
             return sheet, col_map
     return None
 
@@ -417,28 +521,44 @@ def parse_tabular_journal(
     by_year_analysis: dict[int, dict[tuple[str, str], AnalysisRecord]] = defaultdict(dict)
     by_year_dates: dict[int, list[date]] = defaultdict(list)
 
+    section_acct: str | None = None
+    section_acct_name = ""
     for row in rows[col_map.header_row_index + 1 :]:
-        raw_acct = _cell(row, col_map.account)
-        acct = normalize_account_id(raw_acct)
-        if not acct or not _ACCOUNT_NUMBER_RE.match(acct):
-            continue
         desc = _cell(row, col_map.description)
         if desc.lower().startswith(_SKIP_DESC_PREFIXES):
+            section_acct = None
+            section_acct_name = ""
             continue
+        raw_acct = _cell(row, col_map.account)
+        if raw_acct:
+            acct = normalize_account_id(raw_acct)
+            if not acct or not _ACCOUNT_NUMBER_RE.match(acct):
+                section_acct = None
+                section_acct_name = ""
+                continue
+            acct_name = _cell(row, col_map.account_name) or " ".join(raw_acct.split()[1:]).strip()
+        else:
+            if not section_acct:
+                continue
+            acct = section_acct
+            acct_name = _cell(row, col_map.account_name) or section_acct_name
         raw_date = _cell(row, col_map.date)
         parsed_date = parse_date(raw_date, prefer_day_first=prefer_day_first)
 
-        if col_map.debit is not None and col_map.credit is not None:
-            d_val = parse_amount(_cell(row, col_map.debit)) or ZERO
-            c_val = parse_amount(_cell(row, col_map.credit)) or ZERO
-            amt = (d_val - c_val).quantize(ORE)
-        else:
-            parsed_amt = parse_amount(_cell(row, col_map.amount))
-            if parsed_amt is None:
-                continue
-            amt = parsed_amt.quantize(ORE)
+        amt_opt = _row_amount(row, col_map)
+        if raw_acct and parsed_date is None and (amt_opt is None or amt_opt == ZERO):
+            # Section-grouped Hovedbok header row (e.g. "1920 Bankinnskudd" on its own row
+            # above transaction rows whose Account cell is left blank).
+            section_acct = acct
+            section_acct_name = acct_name
+            continue
+        if raw_acct:
+            section_acct = None
+            section_acct_name = ""
+        if amt_opt is None:
+            continue
+        amt = amt_opt
 
-        acct_name = _cell(row, col_map.account_name) or raw_acct.partition(" ")[2].strip()
         voucher_no = _cell(row, col_map.voucher)
 
         # Capture explicit opening balance rows ("Inngående saldo" / "Opening Balance").
@@ -543,7 +663,9 @@ def parse_tabular_journal(
                 acct=acct,
                 amt=amt,
                 desc=desc or acct_name or f"Bilag {v_key}",
-                vat_code=normalize_vat_code(_cell(row, col_map.vat_code)),
+                vat_code=resolve_tabular_vat_code(
+                    _cell(row, col_map.vat_code), account_number=acct, amount=amt
+                ),
                 vat_amt=parse_amount(_cell(row, col_map.vat_amount)),
                 party_kind=party_kind,
                 party_id=party_id,
@@ -712,6 +834,7 @@ def parse_tabular_journal(
 __all__ = [
     "JournalColumnMap",
     "detect_journal_columns",
+    "has_parseable_journal_rows",
     "parse_tabular_journal",
     "pick_journal_sheet",
 ]

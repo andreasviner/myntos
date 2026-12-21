@@ -1,5 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  resetClientErrorReporting,
+  setClientErrorReportingEnabled,
+} from './clienterrors';
 import {
   applyDomLanguage,
   applyLanguageHeader,
@@ -15,6 +19,7 @@ import {
   translateText,
   type TranslationBundle,
 } from './i18n';
+import { detectSystemAlertSlot, looksLikeUntranslatedNorwegian } from './i18n/audit';
 import { EN_COMMON } from './i18n/en/common';
 import { loadRouteBundle } from './i18n/en/routes';
 
@@ -636,8 +641,8 @@ describe('frontend i18n runtime', () => {
     );
     expect(translateText('7,5 t', EN_COMMON)).toBe('7.5 h');
     expect(translateText('40 t', EN_COMMON)).toBe('40 h');
-    expect(translateText('3 ubehandlede fakturaer i Mottatt', EN_COMMON)).toBe(
-      '3 unprocessed invoices in Received',
+    expect(translateText('3 ubehandlede fakturaer i Innboks', EN_COMMON)).toBe(
+      '3 unprocessed invoices in Inbox',
     );
     expect(translateText('Bokførte betalingen som bilag 2026-0014.', EN_COMMON)).toBe(
       'Posted payment as voucher 2026-0014.',
@@ -688,6 +693,24 @@ describe('frontend i18n runtime', () => {
     expect(
       translateText('2026-01-15 · Stiftelse (klasse 01)', merge(tax)),
     ).toBe('2026-01-15 · Incorporation (class 01)');
+    expect(translateText('Aksjeklasse 01', merge(tax))).toBe('Share class 01');
+    expect(translateText('Rediger aksjeklasse 01 Ordinære aksjer', merge(tax))).toBe(
+      'Edit share class 01 Ordinary shares',
+    );
+    expect(translateText('Må rettes før innsending av RF-1086', merge(tax))).toBe(
+      'Must be fixed before submitting RF-1086',
+    );
+    expect(translateText('Må rettes før innsending av årsregnskapet', merge(tax))).toBe(
+      'Must be fixed before submitting the annual accounts',
+    );
+    expect(translateText('Må rettes før innsending av skattemeldingen', merge(tax))).toBe(
+      'Must be fixed before submitting the tax return',
+    );
+    expect(translateText('Merknader til kontroll', merge(tax))).toBe('Notes to review');
+    // Multi-word Norwegian sentences starting with "Aksjeklasse " must never be half-translated.
+    const rawFinding =
+      'Aksjeklasse 01 (Ordinære aksjer) har ingen aksjonærer i 2026. Skatteetaten krever minst ett underskjema ved innsending.';
+    expect(translateText(rawFinding, merge(tax))).toBe(rawFinding);
     expect(
       translateText('Periode 2026-T1 · Renter 120,00 kr · Gebyr 50,00 kr', merge(tax)),
     ).toBe('Period 2026-T1 · Interest 120,00 kr · Fee 50,00 kr');
@@ -699,5 +722,137 @@ describe('frontend i18n runtime', () => {
     ).toBe(
       'Book value: 10 000,00 kr | Counted value: 9 500,00 kr | Variance: -500,00 kr. No accounting entry created.',
     );
+  });
+
+  it('prevents greedy single-word prefix patterns across all bundles from half-translating Norwegian sentences', async () => {
+    const routes = [
+      '/',
+      '/logg-inn/',
+      '/innstillinger/',
+      '/bilag/',
+      '/faktura/',
+      '/bank/',
+      '/lonn/',
+      '/aksjonaer/',
+      '/lager/',
+    ];
+    const bundles = await Promise.all(routes.map((r) => loadRouteBundle(r)));
+    const probes = [
+      'Aksjeklasse 01 (Ordinære aksjer) har ingen aksjonærer i 2026. Skatteetaten krever minst ett underskjema ved innsending.',
+      'Konto 1700 Forskuddsbetalt kostnad finnes ikke i kontoplanen ennå.',
+      'Bilag 2026-0001 er allerede reversert eller rettet i regnskapet.',
+      'Faktura 1001 kan ikke bokføres fordi regnskapsåret er avsluttet.',
+      'Tilbud 2026-01 er utløpt og kan ikke sendes til kunden.',
+      'Periode 2026-03 er låst og kan ikke endres før du låser den opp.',
+      'Frist 31.05.2026 er overskredet og meldingen kan ikke sendes uten retting.',
+      'Beløp 1000 kr stemmer ikke med saldoen i hovedboken.',
+    ];
+
+    for (const pageBundle of bundles) {
+      const merged: TranslationBundle = {
+        exact: pageBundle ? { ...EN_COMMON.exact, ...pageBundle.exact } : EN_COMMON.exact,
+        patterns: pageBundle?.patterns
+          ? [...pageBundle.patterns, ...(EN_COMMON.patterns ?? [])]
+          : EN_COMMON.patterns,
+      };
+      for (const probe of probes) {
+        const out = translateText(probe, merged);
+        // Either untouched (so no Frankenstein half-translation) or fully translated into clean English.
+        if (out !== probe) {
+          expect(looksLikeUntranslatedNorwegian(out)).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('detects untranslated Norwegian in findings containers and reports zero-PII client leak', () => {
+    expect(
+      looksLikeUntranslatedNorwegian(
+        'Share class 01 (Ordinære aksjer) har ingen aksjonærer i 2026.',
+      ),
+    ).toBe(true);
+    expect(
+      looksLikeUntranslatedNorwegian("Company 'Ola og Kari fra Bergen AS' was not found."),
+    ).toBe(false);
+    expect(looksLikeUntranslatedNorwegian('Tax expense has fractions of an øre.')).toBe(false);
+
+    const makeEl = (tagName: string, id: string, classes: string[], parent: unknown = null) => ({
+      nodeType: 1,
+      tagName,
+      id,
+      parentElement: parent,
+      classList: { contains: (c: string) => classes.includes(c) },
+      hasAttribute: () => false,
+      getAttribute: () => null,
+    });
+
+    const findingsBox = makeEl('SECTION', 'errors-box', ['findings-box', 'errors']);
+    const list = makeEl('UL', 'errors', ['findings-list'], findingsBox);
+    const li = makeEl('LI', '', [], list);
+    expect(detectSystemAlertSlot(li as unknown as Element)).toBe('findings');
+
+    const regularDiv = makeEl('DIV', 'main', ['card']);
+    expect(detectSystemAlertSlot(regularDiv as unknown as Element)).toBeNull();
+
+    // Verify translateSubtree sends a single zero-PII report for a leaked finding, never user text.
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    const g = globalThis as unknown as {
+      window?: { location: { origin: string; pathname: string } };
+      fetch?: typeof fetch;
+      Node?: { ELEMENT_NODE: number; TEXT_NODE: number };
+      NodeFilter?: { SHOW_ELEMENT: number; SHOW_TEXT: number };
+      HTMLInputElement?: unknown;
+      document?: {
+        createTreeWalker: () => { nextNode: () => unknown };
+      };
+    };
+    const prevWindow = g.window;
+    const prevFetch = g.fetch;
+    resetClientErrorReporting();
+    setClientErrorReportingEnabled(true);
+    g.window = { location: { origin: 'https://myntos.no', pathname: '/aksjonaer/' } };
+    g.fetch = fetchMock as unknown as typeof fetch;
+    g.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 };
+    g.HTMLInputElement = class {};
+    const leakedText = {
+      nodeType: 3,
+      parentElement: li,
+      nodeValue: 'Konto 9876 for Hemmelig AS finnes ikke i kontoplanen.',
+    };
+    let yielded = false;
+    g.document = {
+      createTreeWalker: () => ({
+        nextNode: () => {
+          if (yielded) return null;
+          yielded = true;
+          return leakedText;
+        },
+      }),
+    };
+
+    try {
+      translateSubtree(leakedText as unknown as Node, { exact: {} });
+    } finally {
+      resetClientErrorReporting();
+      g.window = prevWindow;
+      g.fetch = prevFetch;
+      delete g.Node;
+      delete g.HTMLInputElement;
+      delete g.document;
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}')) as {
+      kind?: string;
+      exception?: string;
+      page?: string;
+      frames?: Array<{ file: string; function: string }>;
+    };
+    expect(body.kind).toBe('untranslated_en_ui');
+    expect(body.exception).toBe('I18nLeakError');
+    expect(body.page).toBe('/aksjonaer/');
+    expect(body.frames?.[0]?.function).toBe('i18n.findings');
+    expect(JSON.stringify(body)).not.toContain('Hemmelig');
+    expect(JSON.stringify(body)).not.toContain('9876');
   });
 });

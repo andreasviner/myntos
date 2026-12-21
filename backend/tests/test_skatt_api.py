@@ -695,3 +695,33 @@ def test_mobile_idporten_start_refuses_unconfigured_deployment(client: TestClien
         headers={"Authorization": f"Bearer {bearer}"},
     )
     assert response.status_code == 503
+
+
+def test_idporten_error_callback_consumes_attempt_and_blocks_replay(
+    client: TestClient,
+    idporten: StubIdPorten,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Error callbacks consume the attempt once so replaying state cannot spam ERROR logs."""
+    register(client, "replay-err@example.no")
+    started = client.get("/api/v1/skatt/idporten/start", follow_redirects=False)
+    assert started.status_code == 303
+    state = idporten.seen["state"]
+
+    with caplog.at_level("ERROR", logger="myntos.api.v1.skatt"):
+        first = client.get(
+            f"/api/v1/skatt/idporten/callback?state={state}&error=server_error",
+            follow_redirects=False,
+        )
+        assert first.status_code == 303
+        assert "error=innlogging_ikke_mulig" in first.headers["location"]
+        assert len(caplog.records) == 1
+
+        # Replaying the exact same state + flow cookie must NOT log at ERROR again.
+        replay = client.get(
+            f"/api/v1/skatt/idporten/callback?state={state}&error=server_error",
+            follow_redirects=False,
+        )
+        assert replay.status_code == 303
+        assert "error=innlogging_avbrutt" in replay.headers["location"]
+        assert len(caplog.records) == 1

@@ -173,7 +173,11 @@ async def notify_mva_threshold_bg(
     try:
         async with sessions() as db:
             company = await db.scalar(
-                select(Company).where(Company.id == company_id, Company.closed_at.is_(None))
+                select(Company).where(
+                    Company.id == company_id,
+                    Company.closed_at.is_(None),
+                    Company.is_test.is_(False),
+                )
             )
             if company is None:
                 return
@@ -260,6 +264,7 @@ async def sweep_mva_thresholds(
             .where(
                 CompanyMembership.user_id.in_(eligible_user_ids),
                 Company.closed_at.is_(None),
+                Company.is_test.is_(False),
                 Company.orgnr.is_not(None),
                 Company.vat_registered.is_(False),
                 Company.vat_registration_goal_hidden.is_(False),

@@ -43,7 +43,7 @@ already; any other company can switch it on.
 4. The card says what happened: «Landbruk er slått på. 69 kontoer er lagt til
    i kontoplanen.» The new accounts appear in the list above, each placed in its
    post in the næringsspesifikasjon.
-5. The farm types are now in «Hva gjaldt det?» on «Betaling».
+5. The farm types are now in «Hva gjaldt det?» on «Bokfør».
 
 To switch it off, click «Slå av landbruk» on the same card. «La næringskoden
 avgjøre» hands the decision back to the company's næringskode.

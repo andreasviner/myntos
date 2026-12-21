@@ -2,6 +2,7 @@
 import KronelBanner from '../components/KronelBanner.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { DATABEHANDLER_UNDERLEVERANDORER } from '../data/underdatabehandlere';
+import '../styles/legal-dpa.css';
 
 /**
  * Databehandleravtale etter GDPR artikkel 28 mellom kundens virksomhet
@@ -18,8 +19,8 @@ import { DATABEHANDLER_UNDERLEVERANDORER } from '../data/underdatabehandlere';
  * som /personvern/, slik at de to dokumentene aldri kan komme i utakt.
  */
 
-const versjonsdatoIso = '2026-12-10';
-const versjonsdatoTekst = '10. desember 2026';
+const versjonsdatoIso = '2026-12-21';
+const versjonsdatoTekst = '21. desember 2026';
 
 const kategorier = [
   {
@@ -86,6 +87,7 @@ const schema = [
   schema={schema}
   dateModified={versjonsdatoIso}
 >
+  <div class="dpa-page">
   <header class="dpa-head">
     <div class="dpa-head-copy">
       <h1>Databehandleravtale</h1>
@@ -339,8 +341,9 @@ const schema = [
           database og dokumentlager krypteres med HTTPS/TLS. Databasen og dokumentlageret krypteres
           ved lagring hos infrastrukturleverandørene. Særlig beskyttelsesverdige verdier, blant
           annet ansattes fødselsnummer, tofaktorhemmeligheter (TOTP), signeringshemmeligheter for
-          webhooks og tilkoblede e-postpålogginger, krypteres i tillegg på applikasjonsnivå med
-          Fernet-kryptering. Passord lagres kun som Argon2id-hash, og økt-, invitasjons- og
+          webhooks, tilkoblede e-postpålogginger og tilgangsnøkler for tredjepartstilkoblinger
+          (nettbutikk, betaling og kasse), krypteres i tillegg på applikasjonsnivå med Fernet- og
+          AES-256-GCM-kryptering. Passord lagres kun som Argon2id-hash, og økt-, invitasjons- og
           API-nøkler lagres utelukkende som SHA-256-hash.
         </li>
         <li>
@@ -364,8 +367,8 @@ const schema = [
         <li>
           <strong>Minimal logging uten regnskapsdata:</strong> Tekniske feillogger lagrer kun hvor i
           koden en feil oppsto, rute uten identifiserende parametere og tidspunkt, aldri navn,
-          fødselsnummer, regnskapstall eller bilagsinnhold. Innloggede regnskapssider laster ingen
-          tredjeparts sporings- eller annonseskript.
+          fødselsnummer, regnskapstall eller bilagsinnhold. Myntos laster ingen tredjeparts
+          sporings- eller annonseskript.
         </li>
         <li>
           <strong>Kontroll på API-nøkler og myndighetsinnsending:</strong> Nøkler for KI-agenter og
@@ -430,14 +433,13 @@ const schema = [
         behandlingsansvarlige i Norge for lovpålagte meldinger som sendes inn av virksomheten.
         Innlogging med Google eller Microsoft velges eventuelt av den enkelte bruker, og Mollie
         B.V. benyttes kun dersom en eier betaler en KI-plan med kort (uten tilgang til regnskapet,
-        som selvstendig behandlingsansvarlig for kortopplysninger). Google Ads-måling kjører aldri
-        på innloggede regnskapssider og mottar aldri regnskaps- eller personopplysninger (se
-        <a href="/personvern/">personvernerklæringen</a>). Dersom Behandlingsansvarlig selv
+        som selvstendig behandlingsansvarlig for kortopplysninger). Dersom Behandlingsansvarlig selv
         aktiverer API-nøkler for egne KI-agenter, kobler til egen KI-backend
-        (<a href="/utvikler/">Utviklerinnstillinger</a>), kobler til en ekstern e-postboks eller
-        oppretter utgående webhooks (<a href="/webhooks/">Utgående webhooks</a>), er
-        Behandlingsansvarlig selv ansvarlig for valgt mottaker og eventuelle overføringer utenfor
-        EØS.
+        (<a href="/utvikler/">Utviklerinnstillinger</a>), kobler til en ekstern e-postboks,
+        kobler til nettbutikk-, betalings- eller kassasystemer
+        (<a href="/organisasjon/#tredjepart">Tilkoblinger</a>) eller oppretter utgående webhooks
+        (<a href="/webhooks/">Utgående webhooks</a>), er Behandlingsansvarlig selv ansvarlig for
+        valgt leverandør eller mottaker og eventuelle overføringer utenfor EØS.
       </p>
       <p>
         <strong>Lagring i EØS og bokføringsforskriften § 7-5:</strong> Alt lagret regnskapsmateriale
@@ -457,16 +459,16 @@ const schema = [
       </p>
       <ul>
         <li>
-          <strong>Norge og EU/EØS uten lagring:</strong> Nivået «Lite», all lesing av bilder (OCR)
-          og bakgrunnslesing av bilag for «Analyse» kjører på Løynds egne servere i Norge uten
-          lagring. Nivåene «Medium» og «Smart» (på valgfri KI-plan) kjører på Løynds servere i Norge
-          når de er ledige, og ellers hos Løynds underdatabehandler OVHcloud (AI Endpoints) i
-          Frankrike uten lagring. Toppnivået «Ultra» (kun ved aktivt valg på KI Pro eller KI
-          Ekspert) mottar utelukkende uthentet tekst (aldri bilder eller rå PDF-er) på Google Cloud
-          Vertex AI i EU (multiregion <code>eu</code>) med kortvarig minnebuffer i RAM
-          (<code>EPHEMERAL</code>, aldri lagret på disk; automatiske sikkerhetsfiltre hos Google kan
-          i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager for
-          misbrukskontroll).
+          <strong>Norge og EU/EØS uten lagring:</strong> Digitale PDF-er leses lokalt i Myntos uten
+          KI-kall. Nivået «Lite» og bakgrunnslesing av bilag for «Analyse» kjører på Løynds egne
+          servere i Norge uten lagring. Nivåene «Medium» og «Smart» (på valgfri KI-plan) kjører på
+          Løynds servere i Norge når de er ledige, og ellers hos Løynds underdatabehandler OVHcloud
+          (AI Endpoints) i Frankrike uten lagring. Toppnivået «Ultra» (kun ved aktivt valg på KI Pro
+          eller KI Ekspert) kjører på Google Cloud Vertex AI i EU (multiregion <code>eu</code>) med
+          kortvarig minnebuffer i RAM (<code>EPHEMERAL</code>, aldri lagret på disk; automatiske
+          sikkerhetsfiltre hos Google kan i unntakstilfeller lagre en flagget forespørsel i EU i
+          inntil 90 dager for misbrukskontroll). Bilder (uten EXIF-stedsdata) og skannede PDF-er
+          leses direkte av det KI-nivået brukeren velger.
         </li>
         <li>
           <strong>Null modelltrening:</strong> Verken Databehandler, Løynd, OVHcloud eller Google
@@ -568,8 +570,9 @@ const schema = [
         <li>
           <strong>Selskap med bokførte bilag eller regnskapsmateriale:</strong> Ved sletting låses
           selskapet umiddelbart: tilganger for øvrige brukere fjernes, ventende invitasjoner,
-          API-nøkler, webhooks, kalenderlenker, tilkoblede e-postbokser og eventuell datadeling
-          stoppes med en gang. Regnskapsmaterialet oppbevares deretter låst frem til
+          API-nøkler, webhooks, kalenderlenker, tilkoblede e-postbokser, tredjepartstilkoblinger
+          (med tilhørende nøkler) og eventuell datadeling stoppes med en gang. Regnskapsmaterialet
+          oppbevares deretter låst frem til
           <strong>31. desember fem år etter siste regnskapsår med føringer</strong>, i samsvar med
           oppbevaringsplikten i bokføringsloven § 13. I oppbevaringstiden kan en eier gjenåpne
           arkivet fra <a href="/konto/">Din konto</a> ved behov for dokumentasjon (for eksempel
@@ -683,445 +686,8 @@ const schema = [
       <KronelBanner />
     </div>
   </div>
+  </div>
 </BaseLayout>
-
-<style>
-  .dpa-head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(17.5rem, 22rem);
-    gap: 1.5rem 2.75rem;
-    align-items: start;
-    padding: 1.25rem 0 0.5rem;
-    margin-bottom: 1.5rem;
-  }
-  .dpa-head-copy {
-    min-width: 0;
-  }
-  /* «Databehandleravtale» er 19 tegn i ett ord; skalerer mykt ned på smale skjermer. */
-  .dpa-head-copy h1 {
-    margin-top: 0;
-    font-size: clamp(1.75rem, 1.15rem + 2.6vw, 3.2rem);
-    overflow-wrap: break-word;
-    hyphens: auto;
-  }
-  .trust-strip {
-    list-style: none;
-    padding: 0;
-    margin: 1rem 0 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem 1.2rem;
-    color: var(--muted);
-    font-size: 0.87rem;
-    font-weight: 560;
-  }
-  .trust-strip li {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-  }
-  .trust-strip li::before {
-    content: '';
-    width: 0.36rem;
-    height: 0.36rem;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-    opacity: 0.75;
-  }
-  .dpa-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.6rem;
-    margin-top: 1.2rem;
-  }
-  .dpa-print-icon {
-    width: 1rem;
-    height: 1rem;
-    flex-shrink: 0;
-  }
-  .dpa-facts {
-    padding: 1rem 1.15rem;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    box-shadow: var(--shadow);
-  }
-  .dpa-facts-title {
-    margin: 0 0 0.6rem;
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--faint);
-  }
-  .dpa-facts-list {
-    margin: 0;
-    display: grid;
-    gap: 0.42rem;
-  }
-  .dpa-facts-list > div {
-    display: grid;
-    gap: 0.06rem;
-    padding-bottom: 0.42rem;
-    border-bottom: 1px solid var(--border);
-  }
-  .dpa-facts-list > div:last-child {
-    padding-bottom: 0;
-    border-bottom: none;
-  }
-  .dpa-facts-list dt {
-    font-size: 0.78rem;
-    color: var(--muted);
-  }
-  .dpa-facts-list dd {
-    margin: 0;
-    font-size: 0.91rem;
-    font-weight: 600;
-    color: var(--fg-strong);
-  }
-  .dpa-facts-list dd a {
-    font-weight: 600;
-  }
-  .num {
-    font-variant-numeric: tabular-nums;
-  }
-  .legal-layout {
-    display: grid;
-    grid-template-columns: 16rem minmax(0, 1fr);
-    gap: 2.25rem 3.25rem;
-    align-items: start;
-  }
-  .legal-toc-col {
-    position: sticky;
-    top: 5.25rem;
-  }
-  .legal-toc {
-    padding: 1.1rem 1.15rem;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    box-shadow: var(--shadow);
-    max-height: calc(100vh - 6.75rem);
-    overflow-y: auto;
-  }
-  .legal-toc-title {
-    margin: 0 0 0.65rem;
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--faint);
-  }
-  .legal-toc-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 0.15rem;
-  }
-  .legal-toc-list a {
-    display: block;
-    padding: 0.34rem 0.55rem;
-    border-radius: var(--radius-small);
-    font-size: 0.86rem;
-    line-height: 1.35;
-    color: var(--muted);
-    text-decoration: none;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .legal-toc-list a:hover,
-  .legal-toc-list a:focus-visible {
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .legal-body {
-    min-width: 0;
-  }
-  .legal-body > p,
-  .legal-body > ul,
-  .legal-body > h2,
-  .legal-body > .summary,
-  .legal-body > .note {
-    max-width: 65ch;
-  }
-  .legal-body > .table-scroll {
-    margin: 1rem 0 1.4rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-  }
-  .summary {
-    border-color: var(--accent-line);
-    background: linear-gradient(160deg, var(--accent-soft), var(--surface) 65%);
-    margin-top: 0;
-    margin-bottom: 1.25rem;
-  }
-  .summary-title {
-    margin: 0;
-    font-size: 1.15rem;
-  }
-  .ticks {
-    list-style: none;
-    padding: 0;
-    margin: 1rem 0 0;
-    display: grid;
-    gap: 0.5rem;
-  }
-  .ticks li {
-    position: relative;
-    padding-left: 1.5rem;
-    font-size: 0.95rem;
-  }
-  .ticks li::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 0.5em;
-    width: 0.66rem;
-    height: 0.36rem;
-    border-left: 2px solid var(--accent);
-    border-bottom: 2px solid var(--accent);
-    transform: rotate(-45deg);
-  }
-  h2 {
-    margin-top: 2.5rem;
-    scroll-margin-top: 5.5rem;
-  }
-  ul:not(.ticks):not(.trust-strip) {
-    display: grid;
-    gap: 0.5rem;
-  }
-  code {
-    font-family: var(--font-numeric);
-    font-size: 0.9em;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 0.05rem 0.3rem;
-    overflow-wrap: anywhere;
-  }
-  .dpa-sign-box {
-    margin: 2.5rem 0 1.5rem;
-    padding: 1.45rem 1.6rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    max-width: 68ch;
-  }
-  .dpa-sign-box h2 {
-    margin-top: 0;
-    font-size: 1.2rem;
-  }
-  .dpa-sign-intro {
-    margin: 0.35rem 0 1.25rem;
-    color: var(--muted);
-    font-size: 0.92rem;
-  }
-  .dpa-sign-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.5rem 2rem;
-  }
-  .dpa-sign-party {
-    margin: 0 0 0.8rem;
-    font-size: 0.82rem;
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--fg-strong);
-  }
-  .dpa-sign-fields {
-    margin: 0;
-    display: grid;
-    gap: 0.85rem;
-  }
-  .dpa-sign-fields dt {
-    font-size: 0.8rem;
-    color: var(--muted);
-    margin-bottom: 0.2rem;
-  }
-  .dpa-sign-fields dd {
-    margin: 0;
-    font-size: 0.92rem;
-    color: var(--fg-strong);
-  }
-  .dpa-sign-line {
-    height: 1.7rem;
-    border-bottom: 1px solid var(--border-strong);
-  }
-  .dpa-print-footer {
-    display: none;
-  }
-
-  @media (width < 60rem) {
-    .dpa-head {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 1.35rem;
-    }
-    .legal-layout {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 1.75rem;
-    }
-    .legal-toc-col {
-      position: static;
-    }
-    .legal-toc {
-      max-height: none;
-    }
-    .legal-toc-list {
-      grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
-      gap: 0.2rem 0.75rem;
-    }
-  }
-
-  @media (width < 42rem) {
-    .dpa-sign-grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-
-  @media print {
-    @page {
-      margin: 18mm 16mm;
-    }
-    :global(html),
-    :global(body) {
-      background: #ffffff !important;
-      color: #111111 !important;
-      font-size: 10.5pt;
-      line-height: 1.5;
-    }
-    :global(.site-header),
-    :global(.site-footer),
-    :global(.skip-link),
-    :global(.selskap-byttet),
-    :global(.tilkobling-feil),
-    :global(.kronel-banner),
-    .no-print {
-      display: none !important;
-    }
-    :global(.page),
-    :global(.page-wide) {
-      max-width: none !important;
-      padding: 0 !important;
-      margin: 0 !important;
-    }
-    .dpa-head {
-      grid-template-columns: minmax(0, 1fr) 16rem;
-      gap: 1rem 1.5rem;
-      padding: 0 0 0.85rem;
-      margin-bottom: 1rem;
-      border-bottom: 1pt solid #c8d2ce;
-    }
-    .dpa-head-copy h1 {
-      font-size: 20pt;
-      color: #111111;
-    }
-    .dpa-facts {
-      box-shadow: none;
-      border: 0.75pt solid #c8d2ce;
-      background: #ffffff;
-      padding: 0.75rem 0.9rem;
-      break-inside: avoid;
-      page-break-inside: avoid;
-    }
-    .dpa-facts-title,
-    .dpa-facts-list dt,
-    .dpa-sign-fields dt,
-    .dpa-sign-intro,
-    .trust-strip {
-      color: #3f4a46 !important;
-    }
-    .dpa-facts-list dd,
-    .dpa-sign-fields dd,
-    .dpa-sign-party,
-    h2 {
-      color: #111111 !important;
-    }
-    .legal-layout {
-      display: block;
-    }
-    .legal-body > p,
-    .legal-body > ul,
-    .legal-body > h2,
-    .legal-body > .summary,
-    .legal-body > .dpa-sign-box {
-      max-width: none;
-    }
-    .summary {
-      background: #f6f9f8 !important;
-      border: 0.75pt solid #b7c8c2 !important;
-      box-shadow: none;
-      padding: 0.9rem 1.1rem;
-      break-inside: avoid;
-      page-break-inside: avoid;
-    }
-    .legal-body > .table-scroll {
-      overflow: visible;
-      border: 0.75pt solid #c8d2ce;
-      border-radius: 4px;
-      background: #ffffff;
-    }
-    :global(table.data) {
-      font-size: 9pt;
-    }
-    :global(table.data thead) {
-      display: table-header-group;
-    }
-    :global(table.data tr) {
-      break-inside: avoid;
-      page-break-inside: avoid;
-    }
-    :global(table.data th),
-    :global(table.data td) {
-      padding: 0.45rem 0.55rem;
-      border-bottom: 0.5pt solid #d2dad6;
-      color: #111111;
-    }
-    h2 {
-      font-size: 13pt;
-      margin-top: 1.4rem;
-      margin-bottom: 0.45rem;
-      break-after: avoid;
-      page-break-after: avoid;
-    }
-    a {
-      color: #111111 !important;
-      text-decoration: none;
-    }
-    code {
-      background: #f3f5f4;
-      border-color: #d2dad6;
-      color: #111111;
-    }
-    .dpa-sign-box {
-      margin-top: 1.5rem;
-      padding: 1rem 1.15rem;
-      border: 0.75pt solid #b7c8c2;
-      background: #ffffff;
-      break-inside: avoid;
-      page-break-inside: avoid;
-    }
-    .dpa-sign-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 1rem 1.5rem;
-    }
-    .dpa-sign-line {
-      border-bottom-color: #555555;
-    }
-    .dpa-print-footer {
-      display: block;
-      margin-top: 1.25rem;
-      padding-top: 0.5rem;
-      border-top: 0.5pt solid #c8d2ce;
-      font-size: 8.5pt;
-      color: #4a5551;
-    }
-  }
-</style>
 
 <script>
   document.getElementById('dpa-print-btn')?.addEventListener('click', () => {

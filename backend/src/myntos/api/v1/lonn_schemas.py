@@ -34,14 +34,16 @@ class PayrollSettingsResponse(BaseModel):
 
 
 class UpdatePayrollSettingsRequest(BaseModel):
-    underenhet_orgnr: str | None = Field(default=None, max_length=16)
-    aga_zone: str = Field(default="1", max_length=8)
+    underenhet_orgnr: str | None = Field(default=None, max_length=32)
+    aga_zone: str = Field(default="1", max_length=16)
     aga_beregningsregel: str = Field(default="generelleNaeringer", max_length=32)
-    default_feriepenger_rate: Decimal = Field(default=feriepenger.RATE_FIVE_WEEKS)
+    default_feriepenger_rate: Decimal | _BOUNDED_INPUT_STR = Field(
+        default=feriepenger.RATE_FIVE_WEEKS
+    )
     otp_rate: Decimal | _BOUNDED_INPUT_STR = Field(default=Decimal("0.0200"))
     otp_provider_name: str | None = Field(default=None, max_length=128)
-    otp_provider_orgnr: str | None = Field(default=None, max_length=16)
-    default_payday_day: int = Field(default=25, ge=1, le=31)
+    otp_provider_orgnr: str | None = Field(default=None, max_length=32)
+    default_payday_day: int | _BOUNDED_INPUT_STR = Field(default=25)
     show_manual_tax_withholding: bool | None = None
 
 
@@ -92,32 +94,32 @@ class EmployeeResponse(BaseModel):
 
 
 class CreateEmployeeRequest(BaseModel):
-    full_name: str = Field(min_length=1, max_length=255)
-    fnr: str = Field(min_length=11, max_length=20)
+    full_name: str = Field(max_length=255)
+    fnr: str = Field(max_length=32)
     employee_number: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, max_length=255)
-    bank_account: str | None = Field(default=None, max_length=20)
-    birth_date: date | None = None
+    bank_account: str | None = Field(default=None, max_length=32)
+    birth_date: date | _BOUNDED_INPUT_STR | None = None
     address_line: str | None = Field(default=None, max_length=255)
     postal_code: str | None = Field(default=None, max_length=16)
     city: str | None = Field(default=None, max_length=128)
-    country_code: str = Field(default="NO", max_length=4)
-    feriepenger_rate: Decimal | None = None
+    country_code: str = Field(default="NO", max_length=32)
+    feriepenger_rate: Decimal | _BOUNDED_INPUT_STR | None = None
     extra_tax_amount: Decimal | _BOUNDED_INPUT_STR | None = None
     extra_tax_min_percent: Decimal | _BOUNDED_INPUT_STR | None = None
 
 
 class UpdateEmployeeRequest(BaseModel):
-    full_name: str | None = Field(default=None, min_length=1, max_length=255)
+    full_name: str | None = Field(default=None, max_length=255)
     employee_number: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, max_length=255)
-    bank_account: str | None = Field(default=None, max_length=20)
-    birth_date: date | None = None
+    bank_account: str | None = Field(default=None, max_length=32)
+    birth_date: date | _BOUNDED_INPUT_STR | None = None
     address_line: str | None = Field(default=None, max_length=255)
     postal_code: str | None = Field(default=None, max_length=16)
     city: str | None = Field(default=None, max_length=128)
-    country_code: str | None = Field(default=None, max_length=4)
-    feriepenger_rate: Decimal | None = None
+    country_code: str | None = Field(default=None, max_length=32)
+    feriepenger_rate: Decimal | _BOUNDED_INPUT_STR | None = None
     clear_feriepenger_rate: bool = False
     extra_tax_amount: Decimal | _BOUNDED_INPUT_STR | None = None
     clear_extra_tax_amount: bool = False
@@ -128,15 +130,15 @@ class UpdateEmployeeRequest(BaseModel):
 
 class ManualSkattekortRequest(BaseModel):
     skattekort_type: str = Field(max_length=32)
-    year: int = Field(ge=2020, le=2100)
+    year: int | _BOUNDED_INPUT_STR
     tabellnummer: str | None = Field(default=None, max_length=16)
-    prosent: Decimal | None = None
-    frikort_belop: Decimal | None = None
-    frikort_brukt: Decimal | None = None
+    prosent: Decimal | _BOUNDED_INPUT_STR | None = None
+    frikort_belop: Decimal | _BOUNDED_INPUT_STR | None = None
+    frikort_brukt: Decimal | _BOUNDED_INPUT_STR | None = None
 
 
 class FetchSkattekortRequest(BaseModel):
-    year: int = Field(ge=2020, le=2100)
+    year: int | _BOUNDED_INPUT_STR
     employee_ids: list[int] | None = None
 
 
@@ -213,9 +215,9 @@ class PayrollVariableLineRequest(BaseModel):
     employee_id: int
     kind: str = Field(default="", max_length=24)
     description: str = Field(default="", max_length=255)
-    hours: Decimal | None = None
-    rate: Decimal | None = None
-    amount: Decimal | None = None
+    hours: Decimal | _BOUNDED_INPUT_STR | None = None
+    rate: Decimal | _BOUNDED_INPUT_STR | None = None
+    amount: Decimal | _BOUNDED_INPUT_STR | None = None
     feriepenger_eligible: bool | None = None
     is_net_deduction: bool = False
     pay_code_id: int | None = None
@@ -305,8 +307,8 @@ class LinkedTravelClaimResponse(BaseModel):
 
 
 class PayrollRunInputRequest(BaseModel):
-    year: int = Field(ge=2020, le=2100)
-    month: int = Field(ge=1, le=12)
+    year: int | _BOUNDED_INPUT_STR
+    month: int | _BOUNDED_INPUT_STR
     payday: date | _BOUNDED_INPUT_STR | None = None
     is_june_settlement: bool = False
     halv_skatt: bool = False
@@ -492,7 +494,7 @@ class PayrollRunResponse(BaseModel):
 
 
 class ReversePayrollRunRequest(BaseModel):
-    reason: str = Field(min_length=5, max_length=1000)
+    reason: str = Field(max_length=1000)
 
 
 class LinkEmployeeUserRequest(BaseModel):

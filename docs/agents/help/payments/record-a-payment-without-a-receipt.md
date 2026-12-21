@@ -1,6 +1,6 @@
 ---
 title: Record a payment without a receipt
-description: How a person registers a payment on the Betaling page in Myntos by filling in the form by hand, with «Fyll inn detaljer manuelt», when there is no receipt or invoice to upload. Use when someone asks how to record a cash expense, a bank fee or any payment they have no document for, or how to type a payment in themselves.
+description: How a person registers a payment on the Bokfør page in Myntos by filling in the form by hand, with «Fyll inn detaljer manuelt», when there is no receipt or invoice to upload. Use when someone asks how to record a cash expense, a bank fee or any payment they have no document for, or how to type a payment in themselves.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -31,11 +31,11 @@ or reversed.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`).
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
 2. Under «Beskrivelse», click «Fyll inn detaljer manuelt». The fields
    open.
 3. Choose «Penger inn» or «Penger ut». Nothing is chosen in advance when
-   opening «Betaling» from the top menu; from the overview, «Registrer inntekt»
+   opening «Bokfør» from the top menu; from the overview, «Registrer inntekt»
    starts with «Penger inn» chosen (and the heading «Registrer en inntekt») and
    «Registrer betaling» starts with «Penger ut» chosen (and the heading
    «Registrer en betaling»), and either can still be changed.

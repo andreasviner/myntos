@@ -96,7 +96,7 @@ async def _export_vouchers_and_reports(
     att_rows = list(
         await db.scalars(
             select(Attachment)
-            .where(Attachment.company_id == company.id)
+            .where(Attachment.company_id == company.id, Attachment.removed_at.is_(None))
             .order_by(Attachment.transaction_pk, Attachment.id)
         )
     )

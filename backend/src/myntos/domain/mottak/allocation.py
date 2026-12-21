@@ -7,12 +7,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.mottak import address as address_rules
 from myntos.domain.mottak.models import CompanyInboxAddress, SenderPolicy
 
 
 async def ensure_inbox_address(db: AsyncSession, *, company: Company) -> CompanyInboxAddress:
     """Return the company's inbox address row, allocating a unique local-part if absent."""
+    require_non_test_company(company, feature="E-postmottak for bilag")
     existing = await db.scalar(
         select(CompanyInboxAddress).where(CompanyInboxAddress.company_id == company.id)
     )

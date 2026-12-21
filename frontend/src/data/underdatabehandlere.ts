@@ -23,9 +23,8 @@ export interface Underleverandor {
    * True for underdatabehandlere som behandler regnskaps- eller kontodata på
    * vegne av Lindeman Technologies AS under databehandleravtalen (GDPR art. 28).
    * False for selvstendig behandlingsansvarlige (myndigheter, betalingsformidler
-   * for valgfrie kortkjøp), valgfrie innloggingsleverandører som brukeren selv
-   * har konto hos, og annonsemåling på utloggede offentlige sider (som aldri
-   * kjører på innloggede regnskapssider).
+   * for valgfrie kortkjøp) og valgfrie innloggingsleverandører som brukeren selv
+   * har konto hos.
    */
   readonly iDatabehandleravtale: boolean;
 }
@@ -68,19 +67,28 @@ export const UNDERLEVERANDORER: readonly Underleverandor[] = [
     iDatabehandleravtale: true,
   },
   {
+    // EØS-posttjener kun for utgående salgsdokumenter (fakturaer, faste fakturaer,
+    // tilbud, purringer og kreditnotaer) når selskapet velger e-postlevering.
+    id: 'scaleway',
+    navn: 'Scaleway SAS (Transactional Email)',
+    rolle: 'Utgående dokument-e-post når et selskap selv velger å sende fakturaer, faste fakturaer, tilbud, purringer eller kreditnotaer på e-post til kunder (mottakeradresse, emne, meldingstekst og vedlagt PDF). Brukes bare når selskapet velger e-postutsending',
+    sted: 'EØS (Paris, Frankrike, fr-par)',
+    iDatabehandleravtale: true,
+  },
+  {
     id: 'loynd',
     navn: 'Løynd',
-    rolle: 'KI-forslag, «Analyse», «KI-revisor» og KI-chat: bilag du laster opp (selve filene: PDF-er til tekstuthenting, bilder leses av modellen), offentlige opplysninger om selskapet fra Enhetsregisteret, en frivillig setning du selv skriver om bilaget, salgsbeskrivelsen du skriver i fakturaskjemaet, bilder du legger i en KI-boks, bilagsopplysninger fra perioden når noen åpner «Analyse» (dato, beløp, konto, beskrivelse, linjetekst og motpartsnavn, ikke selve bilagsfilene), et sammenstilt sammendrag av periodens tall, fordelinger, største motparter, faste kostnader og sammendrag av de største bilagene når noen starter «Dyp KI-analyse» eller «KI-revisor» (for «KI-revisor» også funn fra våre faste regnskapskontroller), og et sammendrag av regnskapet samt relevante bokførte bilag når noen stiller spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se avsnitt 3d2, 3d4 og /ki/about/',
-    dpaRolle: 'KI-forslag, «Analyse», «KI-revisor» og KI-chat: bilag som lastes opp (PDF-er til tekstuthenting, bilder leses av modellen), offentlige opplysninger fra Enhetsregisteret, frivillige bilags- og fakturabeskrivelser, bilder i KI-boks, bilagsopplysninger for «Analyse» (uten bilagsfilene), sammenstilte periodesammendrag og kontrollfunn for «Dyp KI-analyse» og «KI-revisor», samt regnskapssammendrag og relevante bokførte bilag ved spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se punkt 6 og /ki/about/',
-    sted: 'EØS, uten lagring. Nivået «Lite», alle bilder og bakgrunnslesing av bilag for «Analyse» på Løynds egne servere i Norge; «Medium» og «Smart» (også for «Dyp KI-analyse», «KI-revisor» og KI-chat når det velges) der når de er ledige, og ellers hos OVHcloud (AI Endpoints) i Frankrike, som er Løynds underdatabehandler',
+    rolle: 'KI-forslag, «Analyse», «KI-revisor» og KI-chat på nivåene «Lite», «Medium» og «Smart»: bilag du laster opp (digitale PDF-er leses lokalt hos Myntos, mens bilder uten EXIF-stedsdata og skannede PDF-er leses direkte av valgt modell), offentlige opplysninger om selskapet fra Enhetsregisteret, en frivillig setning du selv skriver om bilaget, salgsbeskrivelsen du skriver i fakturaskjemaet, bilder du legger i en KI-boks eller KI-chat, bilagsopplysninger fra perioden når noen åpner «Analyse» (dato, beløp, konto, beskrivelse, linjetekst og motpartsnavn, ikke selve bilagsfilene), et sammenstilt sammendrag av periodens tall, fordelinger, største motparter, faste kostnader og sammendrag av de største bilagene når noen starter «Dyp KI-analyse» eller «KI-revisor» (for «KI-revisor» også funn fra våre faste regnskapskontroller), og et sammendrag av regnskapet samt relevante bokførte bilag når noen stiller spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se avsnitt 3d2, 3d4 og /ki/about/',
+    dpaRolle: 'KI-forslag, «Analyse», «KI-revisor» og KI-chat på «Lite», «Medium» og «Smart»: bilag som lastes opp (digitale PDF-er leses lokalt hos Myntos, bilder uten EXIF-stedsdata og skannede PDF-er leses direkte av valgt modell), offentlige opplysninger fra Enhetsregisteret, frivillige bilags- og fakturabeskrivelser, bilder i KI-boks eller KI-chat, bilagsopplysninger for «Analyse» (uten bilagsfilene), sammenstilte periodesammendrag og kontrollfunn for «Dyp KI-analyse» og «KI-revisor», samt regnskapssammendrag og relevante bokførte bilag ved spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se punkt 6 og /ki/about/',
+    sted: 'EØS, uten lagring. Nivået «Lite» og bakgrunnslesing av bilag for «Analyse» kjører på Løynds egne servere i Norge; «Medium» og «Smart» (inkludert bilder og skannede PDF-er når disse nivåene velges) kjører der når de er ledige, og ellers hos OVHcloud (AI Endpoints) i Frankrike, som er Løynds underdatabehandler',
     iDatabehandleravtale: true,
   },
   {
     // Kun når noen i et selskap med «KI Pro» eller «KI Ekspert» velger nivået «Ultra».
-    // Bilder og rå PDF-er sendes aldri hit (kun uthentet tekst).
+    // Mottar tekst samt EXIF-strippet bilde / skannet PDF når brukeren velger «Ultra».
     id: 'vertex-ai',
     navn: 'Google Cloud (Vertex AI)',
-    rolle: 'Kun når en bruker i et selskap med «KI Pro» eller «KI Ekspert» aktivt velger nivået «Ultra» i KI-chat, bilagsforslag, fakturaforslag, «Dyp KI-analyse» eller «KI-revisor». Mottar bare uthentet tekst (aldri bilder eller rå PDF-er) og ingen data for «Lite», «Medium», «Smart» eller bakgrunnslesing på «Analyse»',
+    rolle: 'Kun når en bruker i et selskap med «KI Pro» eller «KI Ekspert» aktivt velger nivået «Ultra» i KI-chat, bilagsforslag, fakturaforslag, «Dyp KI-analyse» eller «KI-revisor». Mottar tekst, bilder (uten EXIF-stedsdata) og skannede PDF-er ved aktivt «Ultra»-valg (digitale PDF-er leses lokalt hos Myntos), og ingen data for «Lite», «Medium», «Smart» eller bakgrunnslesing på «Analyse»',
     sted: 'EU (Vertex AI EU-multiregion `eu`), uten modelltrening og med kun kortvarig minnebuffer i RAM (`EPHEMERAL`, aldri lagret på disk). Google lagrer ikke forespørslene dine til vanlig, men automatiske sikkerhetsfiltre kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager for misbrukskontroll',
     iDatabehandleravtale: true,
   },
@@ -114,15 +122,6 @@ export const UNDERLEVERANDORER: readonly Underleverandor[] = [
     navn: 'Google, Microsoft',
     rolle: 'Kun hvis du velger å logge inn med dem',
     sted: 'Se leverandørens egen personvernerklæring',
-    iDatabehandleravtale: false,
-  },
-  {
-    // Kun for utloggede besøkende på offentlige sider og den anonyme
-    // mellomlandingssiden /registrert/ (Advanced Consent Mode v2).
-    id: 'google-ads',
-    navn: 'Google Ireland Limited (Google Ads / Google-tagg)',
-    rolle: 'Annonsemåling på offentlige sider og ved kontoopprettelse i Google Consent Mode v2 (Advanced-modus): uten samtykke sendes kun anonyme, kapselløse signaler uten informasjonskapsler; først etter «Godta» settes førsteparts annonsekapsler. Lastes aldri på innloggede regnskapssider eller /tilbakemelding/, og mottar aldri e-postadresse, navn, organisasjonsnummer eller regnskapsdata',
-    sted: 'EØS (Irland), men Google kan overføre måledata til USA (Google LLC) etter EUs standardkontraktsvilkår og EU–US Data Privacy Framework. Gjelder aldri innloggede regnskapssider',
     iDatabehandleravtale: false,
   },
   {

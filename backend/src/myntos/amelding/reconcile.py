@@ -29,6 +29,12 @@ from myntos.domain.ledger.chart import (
 )
 from myntos.domain.ledger.models import Account, Company, Journal, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.lonn.models import (
+    PayrollRun,
+    PayrollRunLine,
+    PayrollRunStatus,
+    PayrollVariableLine,
+)
 
 
 @dataclass(frozen=True)
@@ -79,6 +85,39 @@ async def ledger_payroll_totals(
             f"ugyldig månedsintervall for avstemming: {month_from} til {month_to}"
         )
 
+    # Include any custom wage-expense GL accounts booked via PayrollVariableLine in posted
+    # runs (excluding net deductions and liability/benefit accounts) alongside 5000/5300/5330.
+    custom_gl_rows = list(
+        await db.scalars(
+            select(PayrollVariableLine.gl_account)
+            .distinct()
+            .join(PayrollRunLine, PayrollRunLine.id == PayrollVariableLine.payroll_run_line_id)
+            .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
+            .where(
+                PayrollRun.company_id == company.id,
+                PayrollRun.year == year,
+                PayrollRun.month >= month_from,
+                PayrollRun.month <= month_to,
+                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
+                PayrollVariableLine.is_net_deduction.is_(False),
+                PayrollVariableLine.gl_account.is_not(None),
+            )
+        )
+    )
+    gross_accounts = tuple(
+        sorted(
+            {SALARY_EXPENSE_ACCOUNT, "5300", "5330"}
+            | {
+                acc.strip()
+                for acc in custom_gl_rows
+                if acc
+                and acc.strip()
+                and acc.strip() not in (WITHHOLDING_TAX_ACCOUNT, AGA_PAYABLE_ACCOUNT)
+            }
+        )
+    )
+    queried_accounts = (*gross_accounts, WITHHOLDING_TAX_ACCOUNT, AGA_PAYABLE_ACCOUNT)
+
     rows = (
         await db.execute(
             select(
@@ -96,15 +135,7 @@ async def ledger_payroll_totals(
                 Transaction.period >= month_from,
                 Transaction.period <= month_to,
                 Transaction.posted_at.is_not(None),
-                Account.account_number.in_(
-                    (
-                        SALARY_EXPENSE_ACCOUNT,
-                        "5300",
-                        "5330",
-                        WITHHOLDING_TAX_ACCOUNT,
-                        AGA_PAYABLE_ACCOUNT,
-                    )
-                ),
+                Account.account_number.in_(queried_accounts),
             )
             .group_by(Account.account_number)
         )
@@ -113,7 +144,6 @@ async def ledger_payroll_totals(
     by_acc: dict[str, tuple[Decimal, Decimal]] = {
         str(acc): (Decimal(str(dr)), Decimal(str(cr))) for acc, dr, cr in rows
     }
-    gross_accounts = (SALARY_EXPENSE_ACCOUNT, "5300", "5330")
     dr_5000 = sum((by_acc.get(acc, (ZERO, ZERO))[0] for acc in gross_accounts), ZERO)
     cr_5000 = sum((by_acc.get(acc, (ZERO, ZERO))[1] for acc in gross_accounts), ZERO)
     dr_2600, cr_2600 = by_acc.get(WITHHOLDING_TAX_ACCOUNT, (ZERO, ZERO))

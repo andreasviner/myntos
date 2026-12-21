@@ -40,6 +40,7 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.core.clock import oslo_today as _today
+from myntos.core.error_messages_en import localize_text
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.chart import ACCRUAL_JOURNAL_ID
 from myntos.domain.periodisering import service
@@ -405,7 +406,7 @@ async def preview_accrual(
             PreviewWarningResponse(
                 code=w.code,
                 blocking=w.blocking,
-                message=w.message,
+                message=localize_text(w.message),
             )
             for w in checked.warnings
         ],

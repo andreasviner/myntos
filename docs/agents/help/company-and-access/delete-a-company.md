@@ -10,6 +10,9 @@ skill: myntos-selskap
 An owner can delete a company from Myntos. What happens depends on whether
 anything was ever entered:
 
+- **Test company («Testforetak»)**: always deleted at once together with all
+  test vouchers, test invoices, and uploaded attachments, with **no** five-year
+  retention lock and no SAF-T download step required.
 - **Nothing entered** (no voucher, bilag, invoice or draft, VAT filing,
   customer or supplier, opening balance): the company is deleted at once and
   cannot be brought back.

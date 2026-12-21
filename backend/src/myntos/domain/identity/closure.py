@@ -91,6 +91,7 @@ from myntos.domain.identity.models import (
     OrganizationMembership,
     OrganizationRole,
 )
+from myntos.domain.koblinger.models import CommerceConnection
 from myntos.domain.lager.models import PurchaseOrder
 from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, Journal, Party, Transaction, TransactionLine
@@ -112,7 +113,10 @@ from myntos.domain.lonn.models import (
     PayrollVariableLine,
 )
 from myntos.domain.mottak.autopost_models import AutopostSettings
-from myntos.domain.mottak.models import CompanyInboxAddress, IncomingMailDocument
+from myntos.domain.mottak.models import (
+    CompanyInboxAddress,
+    IncomingMailDocument,
+)
 from myntos.domain.mva.models import MvaFiling, MvaFilingDocument
 from myntos.domain.peppol.models import PeppolRegistration
 from myntos.domain.webhooks.models import WebhookEndpoint
@@ -176,6 +180,8 @@ class ClosurePlan:
     members_leaving: int
     # Keys for agents that stop for good.
     live_keys: int
+    # Whether this is a practice test company (exempt from 5-year retention lock).
+    is_test: bool = False
 
 
 def _normalised(name: str) -> str:
@@ -230,7 +236,8 @@ async def plan_closure(
     """
     today = today or today_in_norway()
     years = await _years_with_vouchers(db, company.id)
-    kept = await has_books(db, company.id)
+    is_test = bool(getattr(company, "is_test", False))
+    kept = (not is_test) and await has_books(db, company.id)
     members_leaving = await db.scalar(
         select(func.count())
         .select_from(CompanyMembership)
@@ -250,6 +257,7 @@ async def plan_closure(
         years=years,
         members_leaving=members_leaving or 0,
         live_keys=live_keys or 0,
+        is_test=is_test,
     )
 
 
@@ -322,27 +330,14 @@ async def close_company(
     # Anything this request already changed is written while the rows exist,
     # as in the erasure: the commit at the end must not chase deleted rows.
     await db.flush()
-    await _cancel_ztl_subscription_best_effort(db, company.id)
+    if not getattr(company, "is_test", False):
+        await _cancel_ztl_subscription_best_effort(db, company.id)
 
     if plan.outcome is ClosureOutcome.DELETED:
-        from myntos.auth import idempotency
-
-        await idempotency.purge_for_company(db, company.id)
-        logo_key = company.logo_storage_key
-        # Papers in the document archive do not make books (erasure.has_books),
-        # so a company holding only those is deleted here, and their files with
-        # it: the cascade takes the rows, and nothing would name the files after.
-        archive_keys = list(
-            await db.scalars(
-                select(CompanyDocument.storage_key).where(CompanyDocument.company_id == company.id)
-            )
-        )
-        # The database cascades take the seeded chart, VAT codes, bank
-        # accounts, register snapshot, products, memberships, keys and invitations.
-        await db.execute(delete(Company).where(Company.id == company.id))
+        storage_keys = await purge_company_now(db, company.id)
         db.expunge(company)
         if storage is not None:
-            for key in [*([logo_key] if logo_key else []), *archive_keys]:
+            for key in storage_keys:
                 await storage.delete(key)
         return plan
 
@@ -447,6 +442,24 @@ async def close_company(
         update(WebhookEndpoint)
         .where(WebhookEndpoint.company_id == company.id, WebhookEndpoint.active.is_(True))
         .values(active=False)
+        .execution_options(synchronize_session="fetch")
+    )
+    # Closed books immediately pause third-party commerce connections and wipe
+    # stored API keys, OAuth tokens, and webhook signing secrets (GDPR art. 5(1)(e)
+    # & art. 32); historical CommerceEvent rows remain linked for 5-year retention
+    # and reopening never quietly re-arms external polling or auto-posting.
+    await db.execute(
+        update(CommerceConnection)
+        .where(CommerceConnection.company_id == company.id)
+        .values(
+            status="paused",
+            auto_post=False,
+            sync_interval_minutes=0,
+            credentials_encrypted=None,
+            webhook_secret_encrypted=None,
+            webhook_secret_prefix=None,
+            updated_at=now_closed,
+        )
         .execution_options(synchronize_session="fetch")
     )
     # Let installed plugins disable integrations, discard credentials, and stop subscriptions.
@@ -651,13 +664,18 @@ async def _stored_keys(db: AsyncSession, company_id: int) -> list[str]:
     keys += await db.scalars(
         select(ImportedDocument.storage_key).where(ImportedDocument.company_id == company_id)
     )
-    # Emailed invoice attachments waiting or archived in Mottatt go with the
-    # rest of the company's primary documentation at retention expiry.
-    keys += await db.scalars(
-        select(IncomingMailDocument.storage_key).where(
-            IncomingMailDocument.company_id == company_id
+    # Emailed invoice attachments (and any archived raw .eml originals) waiting or
+    # archived in Mottatt go with the rest of the company's primary documentation
+    # at retention expiry.
+    mail_rows = (
+        await db.execute(
+            select(
+                IncomingMailDocument.storage_key,
+                IncomingMailDocument.raw_eml_storage_key,
+            ).where(IncomingMailDocument.company_id == company_id)
         )
-    )
+    ).all()
+    keys += [key for row in mail_rows for key in row if key]
     # Archived payment reminder and inkassovarsel PDFs (§ 13 primary records).
     # Fee-bearing reminders share a storage_key with their bilag attachment, so
     # deduplicate before building thumbnail keys.
@@ -832,6 +850,34 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
         await db.execute(delete(Organization).where(Organization.id == organization_id))
 
 
+async def purge_company_now(db: AsyncSession, company_id: int) -> list[str]:
+    """Permanently delete a company and return all storage keys to remove.
+
+    Used for immediate deletion of empty companies and test companies (*testforetak*),
+    both from :func:`close_company` and from GDPR account erasure. Collects core
+    and plugin-owned storage blobs, invokes plugin close hooks, clears OAuth /
+    sandbox / idempotency rows, and deletes every RESTRICT-linked bookkeeping
+    table in referrer-first order via :func:`_delete_books`.
+    """
+    from myntos.auth import idempotency
+    from myntos.auth.oauth_models import SandboxCompany
+
+    await idempotency.purge_for_company(db, company_id)
+    storage_keys = list(
+        dict.fromkeys(
+            [
+                *(await _stored_keys(db, company_id)),
+                *(await ext.collect_company_storage_keys(db, company_id=company_id)),
+            ]
+        )
+    )
+    await ext.on_company_close(db, company_id=company_id, now=utc_now())
+    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.company_id == company_id))
+    await db.execute(delete(SandboxCompany).where(SandboxCompany.company_id == company_id))
+    await _delete_books(db, company_id)
+    return storage_keys
+
+
 async def due_for_purge(db: AsyncSession, *, today: date | None = None) -> list[int]:
     """The deleted companies whose last day of retention is behind us."""
     today = today or today_in_norway()
@@ -863,7 +909,15 @@ async def purge_expired(
     purged: list[int] = []
     for company_id in await due_for_purge(db, today=today):
         try:
-            for key in await _stored_keys(db, company_id):
+            keys = list(
+                dict.fromkeys(
+                    [
+                        *(await _stored_keys(db, company_id)),
+                        *(await ext.collect_company_storage_keys(db, company_id=company_id)),
+                    ]
+                )
+            )
+            for key in keys:
                 await storage.delete(key)
             await _delete_books(db, company_id)
             await db.commit()

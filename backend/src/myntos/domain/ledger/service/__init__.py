@@ -79,6 +79,7 @@ from .companies import (
 from .financial_years import (
     _open_financial_year,
     ensure_financial_year,
+    extend_observed_tax_rates,
     first_financial_year_for,
     first_financial_years_by_company,
     open_earlier_years,
@@ -179,6 +180,7 @@ __all__ = [
     "delete_bank_account",
     "describe",
     "ensure_financial_year",
+    "extend_observed_tax_rates",
     "first_financial_year_for",
     "first_financial_years_by_company",
     "get_bank_account",

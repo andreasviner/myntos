@@ -3,13 +3,15 @@
  */
 
 import { DEFAULT_MODE, isAgentInviteWarningHidden, isLive, type Mode, MODES, pasteText, rememberAgentInviteWarningHidden, rightsLabel, scopesFor, settleModes, stateLabel } from '../agentkeys';
-import { type AgentKey, ApiError, type Company, createAgentKey, createIntegrationKey, type IntegrationKey, listAgentKeys, listApprovals, listIntegrationKeys, setAgentAccess, setAgentKeyPsd2Access, stopAgentKey, stopIntegrationKey, updateAccountPreferences } from '../api';
+import { API_BASE_URL, type AgentKey, ApiError, type Company, createAgentKey, createIntegrationKey, type IntegrationKey, listAgentKeys, listApprovals, listIntegrationKeys, setAgentAccess, setAgentKeyMottakMailAccess, setAgentKeyPsd2Access, stopAgentKey, stopIntegrationKey, updateAccountPreferences } from '../api';
 import { isWaiting } from '../approvals';
 import { reportUnexpectedError } from '../clienterrors';
 import { clearStatus, el, setStatus, show } from '../dom';
 import { isoDate } from '../format';
+import { t } from '../i18n';
 import { addressesLabel, integrationStateLabel, parseAddresses } from '../integrationkeys';
 import { canInCompany } from '../session';
+import { dismissOrgFocusPulse } from './focus';
 import { cell, type OrgContext } from './state';
 
 export function createAgentsIntegrations(ctx: OrgContext) {
@@ -83,6 +85,34 @@ export function createAgentsIntegrations(ctx: OrgContext) {
           });
           actions.append(avPsd2);
         }
+        if (key.mottak_mail_read_allowed === true) {
+          const avMail = document.createElement('button');
+          avMail.type = 'button';
+          avMail.className = 'btn-link';
+          avMail.textContent = 'Slå av e-postlesing';
+          avMail.addEventListener('click', () => {
+            avMail.disabled = true;
+            void setAgentKeyMottakMailAccess(ctx.bokene().id, key.id, false)
+              .then(async () => {
+                setStatus(
+                  agentStatus,
+                  `Direkte e-postlesing i Innboks er slått av for «${key.name}».`,
+                  'ok',
+                );
+                await refreshAgents();
+              })
+              .catch((error: unknown) => {
+                avMail.disabled = false;
+                setStatus(
+                  agentStatus,
+                  error instanceof ApiError
+                    ? error.message
+                    : 'Kunne ikke slå av e-postlesing for nøkkelen.',
+                );
+              });
+          });
+          actions.append(avMail);
+        }
         const stopp = document.createElement('button');
         stopp.type = 'button';
         stopp.className = 'btn-link';
@@ -107,15 +137,24 @@ export function createAgentsIntegrations(ctx: OrgContext) {
       }
 
       const rettCelle = document.createElement('td');
-      if (key.psd2_read_allowed === true) {
+      if (key.psd2_read_allowed === true || key.mottak_mail_read_allowed === true) {
         const stack = document.createElement('div');
         stack.className = 'org-agent-rett-celle';
         const textSpan = document.createElement('span');
         textSpan.textContent = rightsLabel(key);
-        const badge = document.createElement('span');
-        badge.className = 'org-agent-psd2-merke';
-        badge.textContent = 'Direkte PSD2-banktilgang';
-        stack.append(textSpan, badge);
+        stack.append(textSpan);
+        if (key.psd2_read_allowed === true) {
+          const badge = document.createElement('span');
+          badge.className = 'org-agent-psd2-merke';
+          badge.textContent = 'Direkte PSD2-banktilgang';
+          stack.append(badge);
+        }
+        if (key.mottak_mail_read_allowed === true) {
+          const badge = document.createElement('span');
+          badge.className = 'org-agent-psd2-merke';
+          badge.textContent = 'Leser e-post i Innboks';
+          stack.append(badge);
+        }
         rettCelle.append(stack);
       } else {
         rettCelle.textContent = rightsLabel(key);
@@ -231,6 +270,7 @@ export function createAgentsIntegrations(ctx: OrgContext) {
    * med mindre brukeren har valgt å ikke vise den igjen.
    */
   function openAgentDialog(): void {
+    dismissOrgFocusPulse();
     clearStatus(dialogStatus);
     const company = ctx.bokene();
     el('#agent-forstaar-tekst').textContent =
@@ -242,6 +282,38 @@ export function createAgentsIntegrations(ctx: OrgContext) {
   }
 
   function wireAgents(): void {
+    const mcpEndpoint = `${(API_BASE_URL || window.location.origin).replace(/\/+$/, '')}/api/v1/mcp`;
+    const mcpUrlEl = document.querySelector<HTMLElement>('#agent-mcp-url');
+    const dialogMcpUrlEl = document.querySelector<HTMLElement>('#agent-dialog-mcp-url');
+    if (mcpUrlEl) mcpUrlEl.textContent = mcpEndpoint;
+    if (dialogMcpUrlEl) dialogMcpUrlEl.textContent = mcpEndpoint;
+    const copyMcp = (targetStatus: HTMLParagraphElement): void => {
+      void navigator.clipboard.writeText(mcpEndpoint).then(
+        () =>
+          setStatus(
+            targetStatus,
+            t(
+              'MCP-lenken er kopiert. Lim den inn i ChatGPT, Claude, Gemini eller Cursor.',
+              'MCP link copied. Paste it into ChatGPT, Claude, Gemini, or Cursor.',
+            ),
+            'ok',
+          ),
+        () =>
+          setStatus(
+            targetStatus,
+            t(`Kopier manuelt: ${mcpEndpoint}`, `Copy manually: ${mcpEndpoint}`),
+          ),
+      );
+    };
+    document.querySelector<HTMLButtonElement>('#agent-mcp-kopier')?.addEventListener('click', () => {
+      copyMcp(agentStatus);
+    });
+    document
+      .querySelector<HTMLButtonElement>('#agent-dialog-mcp-kopier')
+      ?.addEventListener('click', () => {
+        copyMcp(dialogStatus);
+      });
+
     el<HTMLButtonElement>('#agent-vis').addEventListener('click', openAgentDialog);
     el<HTMLButtonElement>('#agent-lukk').addEventListener('click', () => agentDialog.close());
     for (const button of agentDialog.querySelectorAll<HTMLButtonElement>('[data-agent-lukk]')) {

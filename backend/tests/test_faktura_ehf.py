@@ -344,6 +344,75 @@ def test_payment_means_appears_only_when_there_is_somewhere_to_pay() -> None:
     assert find(means, "cac:PayeeFinancialAccount/cbc:ID").text == "15062033158"
 
 
+def test_domestic_nok_ehf_uses_norwegian_bban_even_when_iban_and_bic_are_stored() -> None:
+    """Domestic Norwegian NOK EHF must emit 11-digit BBAN (no BIC) so KID stays payable.
+
+    Norwegian banks and ERPs reject domestic KID payments against an IBAN.
+    Companies that adopt a bank account via PSD2/ZTL or store IBAN/BIC for
+    foreign billing still need domestic NOK invoices to carry the 11-digit BBAN.
+    """
+    domestic = parse(
+        ehf.render(
+            issued(
+                currency_code="NOK",
+                buyer_country="NO",
+                seller_country="NO",
+                seller_bank_account="15062033158",
+                seller_iban="NO9386011117947",
+                seller_bic="DNBANOKK",
+                payment_reference="5200546959",
+            )
+        )
+    )
+    means = find(domestic, "cac:PaymentMeans")
+    assert find(means, "cbc:PaymentID").text == "5200546959"
+    assert find(means, "cac:PayeeFinancialAccount/cbc:ID").text == "15062033158"
+    assert (
+        means.find("cac:PayeeFinancialAccount/cac:FinancialInstitutionBranch", {"cac": CAC}) is None
+    )
+
+    # Foreign currency still emits IBAN + BIC.
+    eur_doc = parse(
+        ehf.render(
+            issued(
+                currency_code="EUR",
+                exchange_rate=Decimal("11.5000"),
+                buyer_country="NO",
+                seller_bank_account="15062033158",
+                seller_iban="NO9386011117947",
+                seller_bic="DNBANOKK",
+                payment_reference=None,
+            )
+        )
+    )
+    eur_means = find(eur_doc, "cac:PaymentMeans")
+    assert find(eur_means, "cac:PayeeFinancialAccount/cbc:ID").text == "NO9386011117947"
+    assert (
+        find(eur_means, "cac:PayeeFinancialAccount/cac:FinancialInstitutionBranch/cbc:ID").text
+        == "DNBANOKK"
+    )
+
+    # Foreign buyer billed in NOK also emits IBAN + BIC.
+    foreign_buyer = parse(
+        ehf.render(
+            issued(
+                currency_code="NOK",
+                buyer_country="SE",
+                seller_bank_account="15062033158",
+                seller_iban="NO9386011117947",
+                seller_bic="DNBANOKK",
+                payment_reference=None,
+            )
+        )
+    )
+    se_means = find(foreign_buyer, "cac:PaymentMeans")
+    assert find(se_means, "cac:PayeeFinancialAccount/cbc:ID").text == "NO9386011117947"
+    assert (
+        find(se_means, "cac:PayeeFinancialAccount/cac:FinancialInstitutionBranch/cbc:ID").text
+        == "DNBANOKK"
+    )
+
+
 def test_norwegian_characters_survive_the_round_trip() -> None:
     root = parse(ehf.render(issued(buyer_name="Grønn Ørn Ærlig AS")))
     assert find(root, "cac:AccountingCustomerParty/cac:Party/cac:PartyName/cbc:Name").text == (

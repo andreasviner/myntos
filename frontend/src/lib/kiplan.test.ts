@@ -395,3 +395,72 @@ describe('action buttons and invoice delivery labels', () => {
     expect(deliveryLabel({ ...base, delivery_status: 'failed' })).toContain('Sending feilet');
   });
 });
+
+describe('yearly billing quotes (1 month free)', () => {
+  const [startPlan, plussPlan, proPlan] = KI_PLANS;
+
+  it('quotes 11x monthly price for new yearly subscriptions', () => {
+    const noSub = status({
+      subscription_available: true,
+      can_manage_subscription: true,
+      subscription: null,
+    });
+    const yearlyStart = planChangeQuote(startPlan!, noSub, 'yearly', TODAY);
+    expect(yearlyStart.kind).toBe('new');
+    expect(yearlyStart.dueNowExclOre).toBe(53900);
+    expect(yearlyStart.dueNowInclOre).toBe(67375);
+    expect(yearlyStart.monthlyLine).toContain('539 kr / år');
+    expect(yearlyStart.confirmButtonLabel).toContain('673,75 kr/år');
+  });
+
+  it('credits unused monthly days when switching active monthly to yearly', () => {
+    const onMonthlyPluss = status({
+      subscription_available: true,
+      can_manage_subscription: true,
+      subscription: subscription({
+        plan: 'pluss',
+        plan_name: 'KI Pluss',
+        billing_interval: 'monthly',
+        current_period_interval: 'monthly',
+        price_excl_vat: '149.00',
+        billed_excl_vat: '149.00',
+        current_period_start: '2026-11-25T10:00:00Z',
+        current_period_end: '2026-12-25T10:00:00Z',
+      }),
+    });
+    // Day 0 of month -> full 149 kr credited -> 1639 - 149 = 1490 kr due now.
+    const toYearly = planChangeQuote(plussPlan!, onMonthlyPluss, 'yearly', TODAY);
+    expect(toYearly.kind).toBe('interval');
+    expect(toYearly.dueNowExclOre).toBe(149000);
+    expect(toYearly.cardDeltaBadge).toBe('1 mnd gratis');
+  });
+
+  it('prorates mid-year upgrades and keeps paid year intact when switching yearly to monthly', () => {
+    const onYearlyStart = status({
+      subscription_available: true,
+      can_manage_subscription: true,
+      subscription: subscription({
+        plan: 'start',
+        plan_name: 'KI Start',
+        billing_interval: 'yearly',
+        current_period_interval: 'yearly',
+        price_excl_vat: '539.00',
+        vat_amount: '134.75',
+        price_incl_vat: '673.75',
+        billed_excl_vat: '539.00',
+        current_period_start: '2026-06-01T10:00:00Z',
+        current_period_end: '2027-06-01T10:00:00Z',
+      }),
+    });
+    const midpoint = new Date('2026-12-01T10:00:00Z');
+    const upgradeToPro = planChangeQuote(proPlan!, onYearlyStart, 'yearly', midpoint);
+    expect(upgradeToPro.kind).toBe('upgrade');
+    // (4389 - 539) * 182 / 365 = 1919.73 kr
+    expect(upgradeToPro.dueNowExclOre).toBe(191973);
+
+    const switchToMonthly = planChangeQuote(startPlan!, onYearlyStart, 'monthly', midpoint);
+    expect(switchToMonthly.kind).toBe('interval');
+    expect(switchToMonthly.dueNowExclOre).toBe(0);
+    expect(switchToMonthly.monthlyLine).toContain('49 kr / md');
+  });
+});

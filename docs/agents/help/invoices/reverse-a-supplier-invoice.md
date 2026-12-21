@@ -23,7 +23,7 @@ reversal net to zero, and then a corrected invoice can be registered.
 - The role «Medlem», «Administrator» or «Eier».
 - The financial year of the invoice must be open.
 - **No payments may still stand on the invoice.** If a payment was already
-  registered, reverse the payment voucher first under «Betaling»
+  registered, reverse the payment voucher first under «Bokfør»
   ([Reverse a payment](https://myntos.no/llms/help/payments/reverse-a-payment.md)).
 
 ## Steps
@@ -39,7 +39,7 @@ reversal net to zero, and then a corrected invoice can be registered.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Reverser» button on an invoice that has payments | Standing payments exist against account 2400 | Reverse the payment voucher(s) under «Betaling» first, then return here and press «Reverser» |
+| No «Reverser» button on an invoice that has payments | Standing payments exist against account 2400 | Reverse the payment voucher(s) under «Bokfør» first, then return here and press «Reverser» |
 | «regnskapsåret … er avsluttet» | The invoice's financial year is closed | Reopen the year under «Årsavslutning» before reversing |
 
 ## Good to know

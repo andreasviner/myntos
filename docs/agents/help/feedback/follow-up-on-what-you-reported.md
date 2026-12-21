@@ -29,14 +29,14 @@ If they have lost it, see the table below.
 ## Steps
 
 1. Open the link. The card «Din tilbakemelding» shows «Type», «Sendt» and
-   «Status» (plus «Kontakt» if they left an optional e-mail address), and the
-   text they sent.
+   «Status» (plus «Kontakt» if they left an optional e-mail address), the
+   text they sent, and any attached screenshot.
 2. The status is one of «Ikke lest ennå», «Lest», «Planlagt», «Ferdig» or
    «Blir ikke gjort».
 3. If Myntos has answered, the answer is under «Svar fra Myntos».
 4. To take it back, press «Trekk tilbake» and confirm. **It is deleted and
-   cannot be brought back**, together with any optional e-mail address. The
-   page says «Trukket tilbake. Den er slettet hos oss.»
+   cannot be brought back**, together with any optional e-mail address and
+   attached screenshot. The page says «Trukket tilbake. Den er slettet hos oss.»
 
 ## If something stops them
 

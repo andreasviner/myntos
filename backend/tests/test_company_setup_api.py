@@ -453,3 +453,98 @@ def test_roles_sandbox_private_and_agent_psd2_gate(
     assert agent_res.status_code == 200, agent_res.text
     assert agent_res.json()["bank_integration_available"] is False
     assert all(step["code"] != "bankintegrasjon" for step in agent_res.json()["steps"])
+
+
+def test_advanced_setup_recurring_invoices_independent_of_basic_checklist(
+    client: TestClient,
+) -> None:
+    company, _ = _create_company(
+        client,
+        email="advanced-oppsett@example.no",
+        orgnr="910000039",
+        address_line="Storgata 5",
+        postal_code="0155",
+        city="Oslo",
+        bank_account=ACCOUNT,
+    )
+    cid = company["id"]
+
+    async def _set_logo() -> None:
+        async with _sessions(client)() as db:
+            comp = await db.get(Company, cid)
+            assert comp is not None
+            comp.logo_storage_key = f"companies/{cid}/logo.jpg"
+            await db.commit()
+
+    asyncio.run(_set_logo())
+
+    # Basic setup is 100% done, while advanced_steps shows faste_fakturaer as incomplete.
+    before = client.get(f"/api/v1/companies/{cid}/oppsett").json()
+    assert before["all_done"] is True
+    assert before["remaining_count"] == 0
+    assert client.get("/api/v1/companies").json()[0]["setup_pending_steps"] == []
+    assert [step["code"] for step in before["advanced_steps"]] == ["faste_fakturaer"]
+    rec_step = before["advanced_steps"][0]
+    assert rec_step["completed"] is False
+    assert rec_step["status"] == "mangler"
+    assert rec_step["href"] == "/faktura/#innstillinger-faste"
+
+    # Completing recurring setup without a company reply-to email is rejected (422).
+    missing_email = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}",
+        json={"complete_recurring_setup": True},
+    )
+    assert missing_email.status_code == 422, missing_email.text
+    assert missing_email.json()["code"] == "invalid_recurring_setup"
+
+    # Saving reply-to email, default BCC, default channel, and completing setup succeeds.
+    saved = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}",
+        json={
+            "email": "faktura@firma.no",
+            "invoice_bcc_email": "arkiv@firma.no",
+            "recurring_default_channel": "ehf_og_epost",
+            "complete_recurring_setup": True,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    saved_body = saved.json()
+    assert saved_body["email"] == "faktura@firma.no"
+    assert saved_body["invoice_bcc_email"] == "arkiv@firma.no"
+    assert saved_body["recurring_default_channel"] == "ehf_og_epost"
+    assert saved_body["recurring_setup_completed"] is True
+    assert saved_body["recurring_setup_completed_at"] is not None
+
+    after = client.get(f"/api/v1/companies/{cid}/oppsett").json()
+    rec_done = after["advanced_steps"][0]
+    assert rec_done["completed"] is True
+    assert rec_done["status"] == "ferdig"
+    assert "faktura@firma.no" in (rec_done["status_note"] or "")
+    assert "arkiv@firma.no" in (rec_done["status_note"] or "")
+
+    # English locale localizes advanced_steps cleanly.
+    after_en = client.get(
+        f"/api/v1/companies/{cid}/oppsett",
+        headers={"Accept-Language": "en"},
+    ).json()
+    rec_en = after_en["advanced_steps"][0]
+    assert rec_en["title"] == "Recurring invoice setup"
+    assert "Reply-To: faktura@firma.no" in (rec_en["status_note"] or "")
+
+    # Clearing company email later immediately flips recurring_setup_completed back to False.
+    cleared = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}",
+        json={"email": ""},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["recurring_setup_completed"] is False
+    reopened = client.get(f"/api/v1/companies/{cid}/oppsett").json()["advanced_steps"][0]
+    assert reopened["completed"] is False
+    assert reopened["status"] == "mangler"
+    assert "svaradresse" in (reopened["status_note"] or "").lower()

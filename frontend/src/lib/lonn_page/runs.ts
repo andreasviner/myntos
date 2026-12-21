@@ -18,7 +18,14 @@ import {
 } from '../lonn';
 import { openPsd2PayDialog } from '../psd2_pay_flow';
 import { buildDraftEditorForm } from './draft_editor';
-import { cell, mayManage, mayWrite, taxAmountCell, type LonnPageContext } from './state';
+import {
+  cell,
+  mayManage,
+  mayWrite,
+  refreshSafely,
+  taxAmountCell,
+  type LonnPageContext,
+} from './state';
 
 export interface RunsController {
   renderRuns(list: ExtendedPayrollRun[]): void;
@@ -40,8 +47,8 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
         head.className = 'run-head';
         const title = document.createElement('strong');
         const flags: string[] = [];
-        if (run.is_june_settlement) flags.push(t('Feriepengeoppgjør', 'Holiday pay settlement'));
-        if (run.halv_skatt) flags.push(t('Halv skatt', 'Half tax'));
+        if (run.is_june_settlement) flags.push('Feriepengeoppgjør');
+        if (run.halv_skatt) flags.push('Halv skatt');
         const flagStr = flags.length > 0 ? ` (${flags.join(', ')})` : '';
         title.textContent = `${formatPeriodLabel(run.year, run.month)}${flagStr}`;
 
@@ -186,7 +193,7 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
                     `Lønnskjøringen for ${formatPeriodLabel(run.year, run.month)} er bokført i journal LONN.`,
                     'ok',
                   );
-                  return ctx.actions.refreshAll();
+                  return refreshSafely(ctx);
                 })
                 .catch((err: unknown) => {
                   setStatus(
@@ -334,11 +341,21 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
 
   ctx.reverseForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#rev-submit');
-    btn.disabled = true;
     setStatus(ctx.revStatus, '');
     const runId = Number(el<HTMLInputElement>('#rev-run-id').value);
     const reason = el<HTMLInputElement>('#rev-reason').value.trim();
+    if (reason.length < 5) {
+      setStatus(
+        ctx.revStatus,
+        t(
+          'Oppgi en skriftlig begrunnelse på minst 5 tegn.',
+          'Enter a written reason of at least 5 characters.',
+        ),
+      );
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#rev-submit');
+    btn.disabled = true;
     void reversePayrollRun(ctx.company.id, runId, reason)
       .then(() => {
         show(ctx.reverseForm, false);
@@ -347,7 +364,7 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
           'Lønnskjøringen er reversert med motbilag i journal LONN.',
           'ok',
         );
-        return ctx.actions.refreshAll();
+        return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
         setStatus(

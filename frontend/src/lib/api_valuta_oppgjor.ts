@@ -12,6 +12,7 @@ import {
   request,
   type BookedOppgjorVoucher,
   type OppgjorVoucherLine,
+  type RemovedAttachmentInfo,
   type SettlementRow,
   type SupplierAttachment,
   type SupplierInvoiceFilter,
@@ -81,6 +82,7 @@ export interface SupplierInvoiceFx {
   payments: SupplierPaymentFx[];
   lines: SupplierInvoiceLineFx[];
   attachments: SupplierAttachment[];
+  removed_attachments?: RemovedAttachmentInfo[];
 }
 
 export interface SupplierInvoiceListFx {

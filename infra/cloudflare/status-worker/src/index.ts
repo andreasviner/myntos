@@ -4,7 +4,7 @@
  * Why this worker exists:
  * A status page that depends exclusively on the backend server goes dark during
  * the exact outage customers need it for. This worker runs on Cloudflare's edge
- * on a 5-minute Cron trigger, probing `api.myntos.no` and `myntos.no` from
+ * on a 30-minute Cron trigger, probing `api.myntos.no` and `myntos.no` from
  * outside the origin server and persisting 90 days of daily availability rollups
  * in Workers KV (`STATUS_KV`).
  *
@@ -21,7 +21,6 @@ interface KVNamespace {
 export interface Env {
   STATUS_KV?: KVNamespace;
   API_STATUS_URL: string;
-  API_HEALTH_URL: string;
   WEB_URL: string;
   CORS_ORIGIN?: string;
 }
@@ -55,7 +54,8 @@ interface LatestSnapshot {
 }
 
 const HISTORY_DAYS = 90;
-const KV_DAILY_TTL_SECONDS = 95 * 24 * 60 * 60;
+const KV_HISTORY_KEY = 'history_90d';
+const KV_PAYLOAD_KEY = 'status_payload_v1';
 const SEVERITY: Record<ServiceHealth, number> = {
   operational: 0,
   maintenance: 1,
@@ -135,6 +135,7 @@ async function runEdgeProbe(env: Env): Promise<LatestSnapshot> {
     } else {
       overall = res.status >= 500 ? 'outage' : 'degraded';
       components = [{ id: 'api', status: overall, latency_ms: apiLatencyMs }];
+      await res.body?.cancel();
     }
   } catch {
     apiLatencyMs = Math.max(1, Date.now() - t0);
@@ -146,11 +147,15 @@ async function runEdgeProbe(env: Env): Promise<LatestSnapshot> {
   const webStart = Date.now();
   try {
     const webRes = await fetchWithTimeout(env.WEB_URL, 5000);
-    const webLatency = Math.max(1, Date.now() - webStart);
-    const webStatus: ServiceHealth = webRes.ok ? 'operational' : 'degraded';
-    components.push({ id: 'web', status: webStatus, latency_ms: webLatency });
-    if (webStatus !== 'operational') {
-      overall = worst(overall, webStatus);
+    try {
+      const webLatency = Math.max(1, Date.now() - webStart);
+      const webStatus: ServiceHealth = webRes.ok ? 'operational' : 'degraded';
+      components.push({ id: 'web', status: webStatus, latency_ms: webLatency });
+      if (webStatus !== 'operational') {
+        overall = worst(overall, webStatus);
+      }
+    } finally {
+      await webRes.body?.cancel();
     }
   } catch {
     components.push({ id: 'web', status: 'outage', latency_ms: null });
@@ -185,9 +190,33 @@ async function runEdgeProbe(env: Env): Promise<LatestSnapshot> {
 
     await env.STATUS_KV.put('latest', JSON.stringify(snapshot));
 
-    const dayKey = osloDateString(now);
-    const kvKey = `daily:${dayKey}`;
-    let bucket: DailyBucket = {
+    // Store all 90 daily buckets inside a single KV document (`history_90d`)
+    // and pre-render the public response into `status_payload_v1`. That keeps
+    // both the Cron trigger and unauthenticated GET requests to O(1) KV
+    // subrequests (well within Cloudflare Workers' Free-tier 50-subrequest cap
+    // and immune to KV read-amplification attacks).
+    const dates = recentOsloDates(now, HISTORY_DAYS);
+    const keepDates = new Set(dates);
+    const dayKey = dates[dates.length - 1] ?? osloDateString(now);
+
+    let historyMap: Record<string, DailyBucket> = {};
+    const existingHistoryRaw = await env.STATUS_KV.get(KV_HISTORY_KEY);
+    if (existingHistoryRaw) {
+      try {
+        const parsed = JSON.parse(existingHistoryRaw) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [key, value] of Object.entries(parsed as Record<string, DailyBucket>)) {
+            if (keepDates.has(key) && value && typeof value === 'object') {
+              historyMap[key] = value;
+            }
+          }
+        }
+      } catch {
+        historyMap = {};
+      }
+    }
+
+    const bucket: DailyBucket = historyMap[dayKey] ?? {
       date: dayKey,
       checks_total: 0,
       checks_ok: 0,
@@ -195,14 +224,6 @@ async function runEdgeProbe(env: Env): Promise<LatestSnapshot> {
       latency_count: 0,
       worst_status: 'operational',
     };
-    const existingRaw = await env.STATUS_KV.get(kvKey);
-    if (existingRaw) {
-      try {
-        bucket = JSON.parse(existingRaw) as DailyBucket;
-      } catch {
-        // Reset corrupted bucket.
-      }
-    }
     bucket.checks_total += 1;
     if (overall !== 'outage') {
       bucket.checks_ok += 1;
@@ -212,33 +233,23 @@ async function runEdgeProbe(env: Env): Promise<LatestSnapshot> {
       bucket.latency_count += 1;
     }
     bucket.worst_status = worst(bucket.worst_status, overall);
+    historyMap[dayKey] = bucket;
 
-    await env.STATUS_KV.put(kvKey, JSON.stringify(bucket), {
-      expirationTtl: KV_DAILY_TTL_SECONDS,
-    });
+    const payload = assembleStatusPayload(snapshot, dates, historyMap);
+    await Promise.all([
+      env.STATUS_KV.put(KV_HISTORY_KEY, JSON.stringify(historyMap)),
+      env.STATUS_KV.put(KV_PAYLOAD_KEY, JSON.stringify(payload)),
+    ]);
   }
 
   return snapshot;
 }
 
-async function buildStatusPayload(env: Env): Promise<Record<string, unknown>> {
-  const now = new Date();
-  let latest: LatestSnapshot | null = null;
-  if (env.STATUS_KV) {
-    const raw = await env.STATUS_KV.get('latest');
-    if (raw) {
-      try {
-        latest = JSON.parse(raw) as LatestSnapshot;
-      } catch {
-        latest = null;
-      }
-    }
-  }
-  if (!latest) {
-    latest = await runEdgeProbe(env);
-  }
-
-  const dates = recentOsloDates(now, HISTORY_DAYS);
+function assembleStatusPayload(
+  latest: LatestSnapshot | null,
+  dates: string[],
+  historyMap: Record<string, DailyBucket>,
+): Record<string, unknown> {
   const dailyHistory: Array<{
     date: string;
     status: DailyHealth;
@@ -251,49 +262,9 @@ async function buildStatusPayload(env: Env): Promise<Record<string, unknown>> {
   let totalChecks = 0;
   let totalOk = 0;
 
-  if (env.STATUS_KV) {
-    const values = await Promise.all(dates.map((d) => env.STATUS_KV!.get(`daily:${d}`)));
-    for (let i = 0; i < dates.length; i += 1) {
-      const date = dates[i]!;
-      const raw = values[i];
-      if (!raw) {
-        dailyHistory.push({
-          date,
-          status: 'no_data',
-          uptime_percent: null,
-          checks_total: 0,
-          checks_ok: 0,
-          avg_latency_ms: null,
-        });
-        continue;
-      }
-      try {
-        const b = JSON.parse(raw) as DailyBucket;
-        totalChecks += b.checks_total;
-        totalOk += b.checks_ok;
-        dailyHistory.push({
-          date,
-          status: b.worst_status,
-          uptime_percent:
-            b.checks_total > 0 ? Math.round((10000 * b.checks_ok) / b.checks_total) / 100 : null,
-          checks_total: b.checks_total,
-          checks_ok: b.checks_ok,
-          avg_latency_ms:
-            b.latency_count > 0 ? Math.round(b.latency_sum_ms / b.latency_count) : null,
-        });
-      } catch {
-        dailyHistory.push({
-          date,
-          status: 'no_data',
-          uptime_percent: null,
-          checks_total: 0,
-          checks_ok: 0,
-          avg_latency_ms: null,
-        });
-      }
-    }
-  } else {
-    for (const date of dates) {
+  for (const date of dates) {
+    const b = historyMap[date];
+    if (!b || typeof b.checks_total !== 'number' || typeof b.checks_ok !== 'number') {
       dailyHistory.push({
         date,
         status: 'no_data',
@@ -302,15 +273,43 @@ async function buildStatusPayload(env: Env): Promise<Record<string, unknown>> {
         checks_ok: 0,
         avg_latency_ms: null,
       });
+      continue;
     }
+    totalChecks += b.checks_total;
+    totalOk += b.checks_ok;
+    dailyHistory.push({
+      date,
+      status: b.worst_status,
+      uptime_percent:
+        b.checks_total > 0 ? Math.round((10000 * b.checks_ok) / b.checks_total) / 100 : null,
+      checks_total: b.checks_total,
+      checks_ok: b.checks_ok,
+      avg_latency_ms:
+        b.latency_count > 0 ? Math.round(b.latency_sum_ms / b.latency_count) : null,
+    });
+  }
+
+  const uptime90d = totalChecks > 0 ? Math.round((10000 * totalOk) / totalChecks) / 100 : null;
+  if (!latest) {
+    return {
+      source: 'edge_monitor',
+      status: 'no_data',
+      checked_at: null,
+      uptime_90d_percent: uptime90d,
+      checks_90d_total: totalChecks,
+      components: [],
+      daily_history: dailyHistory,
+      active_incidents: [],
+      recent_incidents: [],
+      encryption: null,
+    };
   }
 
   return {
     source: 'edge_monitor',
     status: latest.status,
     checked_at: latest.checked_at,
-    uptime_90d_percent:
-      totalChecks > 0 ? Math.round((10000 * totalOk) / totalChecks) / 100 : null,
+    uptime_90d_percent: uptime90d,
     checks_90d_total: totalChecks,
     components: latest.components,
     daily_history: dailyHistory,
@@ -320,10 +319,26 @@ async function buildStatusPayload(env: Env): Promise<Record<string, unknown>> {
   };
 }
 
-function corsHeaders(env: Env, request: Request): Record<string, string> {
-  const allowed = env.CORS_ORIGIN || '*';
-  const reqOrigin = request.headers.get('origin');
-  const origin = allowed === '*' || reqOrigin === allowed ? reqOrigin || allowed : allowed;
+async function buildStatusPayload(
+  env: Env,
+): Promise<{ hasData: boolean; body: string }> {
+  // Never trigger an outbound origin probe or 90-key fan-out from unauthenticated
+  // HTTP traffic: only the Cron trigger (`scheduled`) probes origin and writes
+  // the pre-rolled `status_payload_v1` snapshot, so GET stays at 1 KV read.
+  if (env.STATUS_KV) {
+    const prebuilt = await env.STATUS_KV.get(KV_PAYLOAD_KEY);
+    if (prebuilt) {
+      return { hasData: true, body: prebuilt };
+    }
+  }
+
+  const dates = recentOsloDates(new Date(), HISTORY_DAYS);
+  const emptyPayload = assembleStatusPayload(null, dates, {});
+  return { hasData: false, body: JSON.stringify(emptyPayload) };
+}
+
+function corsHeaders(env: Env): Record<string, string> {
+  const origin = env.CORS_ORIGIN || '*';
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
@@ -341,7 +356,7 @@ export default {
 
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const headers = corsHeaders(env, request);
+    const headers = corsHeaders(env);
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers });
@@ -356,14 +371,14 @@ export default {
       });
     }
     if (url.pathname === '/' || url.pathname === '/status.json') {
-      const payload = await buildStatusPayload(env);
-      const body = request.method === 'HEAD' ? null : JSON.stringify(payload);
+      const { hasData, body: payloadBody } = await buildStatusPayload(env);
+      const body = request.method === 'HEAD' ? null : payloadBody;
       return new Response(body, {
-        status: 200,
+        status: hasData ? 200 : 503,
         headers: {
           ...headers,
           'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=30',
+          'Cache-Control': hasData ? 'public, max-age=30' : 'no-store',
         },
       });
     }

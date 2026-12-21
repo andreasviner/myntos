@@ -1,12 +1,12 @@
 ---
 name: myntos-autopost
-description: Opt-in automatic posting of incoming EHF and email invoices with deterministic supplier and EHF line-level coding rules, read-only coding & hold-reason preview, audited batch execution, and audit log inspection. Use when a user wants to configure supplier or EHF line-keyword coding rules, preview how unbooked Mottatt invoices would be coded or why they are held back, run automatic posting when enabled, or inspect the automatic posting audit log.
+description: Opt-in automatic posting of incoming EHF and email invoices with deterministic supplier and EHF line-level coding rules, read-only coding & hold-reason preview, audited batch execution, and audit log inspection. Use when a user wants to configure supplier or EHF line-keyword coding rules, preview how unbooked Innboks invoices would be coded or why they are held back, run automatic posting when enabled, or inspect the automatic posting audit log.
 ---
 
 # Automatic posting of incoming invoices & EHF line coding
 
 Myntos can automatically code and book incoming EHF and email supplier invoices
-from «Mottatt» (`/innkommende/`) onto account `2400` (Leverandørgjeld, journal
+from «Innboks» (`/innkommende/`) onto account `2400` (Leverandørgjeld, journal
 `KJOP`) with the invoice PDF archived beside the voucher.
 
 **Strictly opt-in.** Automatic posting starts **off** (`enabled: false`) for
@@ -32,7 +32,7 @@ posting:
    deductible input VAT (`require_vat_registered_supplier`, merverdiavgiftsloven
    § 8-1)
 
-Every held invoice stays unbooked in Mottatt with a concrete Norwegian
+Every held invoice stays unbooked in Innboks with a concrete Norwegian
 explanation written to the audit log.
 
 All paths are on `https://api.myntos.no`.
@@ -78,7 +78,7 @@ You have an access token and the `company_id` (myntos-connect).
      rule (existing audit entries keep their history).
 3. **Preview coding and hold reasons (read-only).**
    `GET /api/v1/companies/{company_id}/autopost/forhandsvis` (optional
-   `?kilde=ehf` or `?kilde=epost`) evaluates every unbooked Mottatt document
+   `?kilde=ehf` or `?kilde=epost`) evaluates every unbooked Innboks document
    without posting anything. Inspect `eligible`, `confidence`, `coding_source`
    (`regel`, `ki`, `blandet`), per-line `lines`, and `hold_reasons`.
 4. **Run automatic posting (only when enabled).**

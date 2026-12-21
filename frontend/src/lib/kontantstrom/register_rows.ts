@@ -5,13 +5,20 @@ import {
   checkDuplicateDocuments,
   documentUrl,
   fetchThumbnail,
+  removeDocument,
   reverseCashFlow,
   uploadDocument,
   type AttachmentInfo,
   type CashFlowEntry,
   type CashFlowPart,
+  type RemovedAttachmentInfo,
 } from '../api';
 import { authorOf } from '../authors';
+import {
+  buildRemovedAttachmentsDetails,
+  createRemoveAttachmentButton,
+  removeAttachmentErrorText,
+} from '../bilag-attachments';
 import {
   duplicateRowConfirmMessage,
   groupDuplicateFiles,
@@ -207,6 +214,29 @@ export function createRegisterRowRenderer(
       if (preview.toggleButton !== null) actions.append(preview.toggleButton);
       if (preview.openTabButton !== null) actions.append(preview.openTabButton);
       actions.append(preview.downloadLink);
+      if (ctx.mayWrite) {
+        actions.append(
+          createRemoveAttachmentButton({
+            filename: attachment.filename,
+            variant: 'ghost',
+            onRemove: async () => {
+              await removeDocument(ctx.company.id, attachment.id);
+              await ctx.actions.refresh();
+              setStatus(
+                ctx.pageStatus,
+                t(
+                  'Vedlegget er fjernet fra bilaget og lagret i revisjonssporet.',
+                  'Attachment removed from the voucher and kept in the audit trail.',
+                ),
+                'ok',
+              );
+            },
+            onError: (error: unknown) => {
+              setStatus(ctx.pageStatus, removeAttachmentErrorText(error));
+            },
+          }),
+        );
+      }
 
       const item = document.createElement('li');
       item.className = 'bilag-file-entry';
@@ -227,7 +257,11 @@ export function createRegisterRowRenderer(
    * kolonner gjorde registeret uleselig for det ene tilfellet der noen lurte
    * på hvilken mva-kode som ble brukt.
    */
-  function detailRow(entry: CashFlowEntry, bilag: AttachmentInfo[]): HTMLTableRowElement {
+  function detailRow(
+    entry: CashFlowEntry,
+    bilag: AttachmentInfo[],
+    removedBilag: RemovedAttachmentInfo[],
+  ): HTMLTableRowElement {
     const row = document.createElement('tr');
     row.className = 'detail-row';
     row.hidden = true;
@@ -249,6 +283,9 @@ export function createRegisterRowRenderer(
       );
       if (bilag.length > 0) list.append(fileList(bilag));
       holder.append(list);
+      if (removedBilag.length > 0) {
+        holder.append(buildRemovedAttachmentsDetails(ctx.company.id, removedBilag));
+      }
       row.append(holder);
       return row;
     }
@@ -269,6 +306,9 @@ export function createRegisterRowRenderer(
     if (bilag.length > 0) list.append(fileList(bilag));
 
     holder.append(list);
+    if (removedBilag.length > 0) {
+      holder.append(buildRemovedAttachmentsDetails(ctx.company.id, removedBilag));
+    }
     row.append(holder);
     return row;
   }
@@ -360,6 +400,7 @@ export function createRegisterRowRenderer(
     inGroup: boolean,
     bilag: AttachmentInfo[] = entry.attachments,
     freshId?: number,
+    removedBilag: RemovedAttachmentInfo[] = entry.removed_attachments ?? [],
   ): RenderedEntry {
     const row = document.createElement('tr');
     const isReversed = entry.reversed_by_id !== null;
@@ -374,7 +415,7 @@ export function createRegisterRowRenderer(
       row.hidden = true;
     }
 
-    const detail = detailRow(entry, bilag);
+    const detail = detailRow(entry, bilag, removedBilag);
 
     const actions = document.createElement('td');
     actions.className = 'row-actions';
@@ -524,6 +565,7 @@ export function createRegisterRowRenderer(
       false,
       vouchersIn(row).flatMap((e) => e.attachments),
       freshId,
+      vouchersIn(row).flatMap((e) => e.removed_attachments ?? []),
     );
     const members = row.history.map((older) => renderEntry(older, true));
 

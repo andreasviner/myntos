@@ -60,7 +60,6 @@ _SANDBOX_MOCK_ACCOUNT_RE = re.compile(r"^\d{10,16}$")
 # Final states according to ZTL API V2 docs.
 FINAL_PAYMENT_STATUSES = frozenset({"Completed", "Rejected", "Cancelled", "Failed"})
 FINAL_ONBOARDING_STATUSES = frozenset({"Accepted", "Rejected", "Cancelled"})
-FINAL_CONSENT_STATUSES = frozenset({"EXPIRED", "REVOKED", "REJECTED"})
 # Local BankConsent statuses that remain usable for live AIS/PIS calls.
 ACTIVE_CONSENT_STATUSES = frozenset(
     {BankConsentStatus.AKTIV.value, BankConsentStatus.UTLOP_SNART.value}

@@ -78,6 +78,10 @@ class PrintoutWrongCompanyError(SaftImportError):
     """
 
 
+class InvalidAccountMappingError(SaftImportError):
+    """An account mapping chosen for a SAF-T import violates chart or statutory rules."""
+
+
 class InvalidVoucherImportError(SaftImportError):
     """The year's vouchers cannot be posted from the file yet.
 

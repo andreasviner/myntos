@@ -277,6 +277,7 @@ async def keep(
     twice.
     """
     source: BinaryIO = await asyncio.to_thread(working.open_seekable, key)
+    archive: zipfile.ZipFile | None = None
     try:
         try:
             archive = await asyncio.to_thread(zipfile.ZipFile, source)
@@ -351,6 +352,8 @@ async def keep(
             await db.commit()
         await progress(len(to_keep), len(to_keep))
     finally:
+        if archive is not None:
+            await asyncio.to_thread(archive.close)
         await asyncio.to_thread(source.close)
     if broken:
         listed = result["skipped"]

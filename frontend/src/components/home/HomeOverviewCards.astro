@@ -1,0 +1,117 @@
+---
+/**
+ * Oversiktsseksjoner øverst på den offentlige forsiden:
+ * 1) «Det Myntos gjør» (6 funksjonskort mot /funksjoner/)
+ * 2) «Hvorfor Myntos» (4 prinsipper inkludert kvantesikkerhet og norske regler)
+ */
+
+const features = [
+  {
+    href: '/funksjoner/#kontantstrom',
+    title: 'Bilag og betalinger',
+    text: 'Last opp kvitteringen eller fakturaen, så foreslår Myntos konto og mva. Du bekrefter før det bokføres.',
+    icon: 'M5 4h14v16l-3-2-4 2-4-2-3 2V4Zm3 5h8M8 13h5',
+  },
+  {
+    href: '/funksjoner/#faktura',
+    title: 'Faktura med EHF',
+    text: 'Send og motta e-faktura (EHF) over Peppol med KID, kontrollert etter norske fakturaregler.',
+    icon: 'M6 3h9l4 4v14H6V3Zm8 1v4h4M9 12h6M9 16h4',
+  },
+  {
+    href: '/funksjoner/#lonn',
+    title: 'Lønn, timer og HR',
+    text: 'Kjør lønn med elektronisk skattekort, lønnsslipper, feriepenger, timelister og a-melding.',
+    icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m12-12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm6 12v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  },
+  {
+    href: '/funksjoner/#skattemelding',
+    title: 'Mva, skatt og årsoppgjør',
+    text: 'Lever mva-melding, skattemelding for AS og ENK, RF-1086 og årsregnskap rett til Altinn.',
+    icon: 'M4 20h16M6 20V10m4 10V10m4 10V10m4 10V10M3 10l9-6 9 6',
+  },
+  {
+    href: '/funksjoner/#bank',
+    title: 'Bankavstemming',
+    text: 'Avstem gratis med bankfiler (camt.053 og OCR), eller koble banken direkte via PSD2.',
+    icon: 'M3 7h18v11H3V7Zm0 4h18M7 15h3',
+  },
+  {
+    href: '/funksjoner/#flytting',
+    title: 'SAF-T inn og ut',
+    text: 'Flytt enkelt fra Fiken, Tripletex, PowerOffice Go eller Conta, og ta regnskapet ut igjen når du vil.',
+    icon: 'M7 7h10v10M7 17 17 7',
+  },
+];
+
+const reasons = [
+  {
+    href: '/priser/',
+    title: 'Gratis, for alltid',
+    text: 'Ingen prøveperiode og ingen grense på antall bilag. Alle innleveringer til Altinn koster 0 kr.',
+  },
+  {
+    href: '/kvantesikkerhet/',
+    title: 'Satser på kvantesikkerhet',
+    text: 'Regnskap oppbevares i minst fem år. Overføring og lagring beskyttes med moderne, kvantemotstandsdyktig kryptering.',
+  },
+  {
+    href: '/personvern/',
+    title: 'Dataene dine er dine',
+    text: 'Database, bilag og KI ligger i Norge og EØS. Ingen annonser, ingen sporing og ingen salg av data.',
+  },
+  {
+    href: '/funksjoner/#saft',
+    title: 'Bygget på norske regler',
+    text: 'Dobbel bokføring og SAF-T fra første linje. Førte bilag endres aldri, og rettelser skjer med motpostering.',
+  },
+];
+---
+
+<section class="home-section" id="funksjoner">
+  <div class="section-head-row">
+    <h2>Det Myntos gjør</h2>
+    <a class="section-more" href="/funksjoner/">Alle funksjoner</a>
+  </div>
+  <div class="features-six">
+    {
+      features.map((feature) => (
+        <a class="card feature" href={feature.href}>
+          <div class="feature-head">
+            <span class="feature-icon" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d={feature.icon}></path>
+              </svg>
+            </span>
+            <h3 class="card-title">{feature.title}</h3>
+          </div>
+          <p class="card-hint">{feature.text}</p>
+        </a>
+      ))
+    }
+  </div>
+</section>
+
+<section class="home-section reasons-band" id="hvorfor">
+  <div class="section-head-row">
+    <h2>Hvorfor Myntos</h2>
+    <a class="section-more" href="/priser/">Les mer om prisen</a>
+  </div>
+  <div class="reasons-grid">
+    {
+      reasons.map((reason) => (
+        <a class="reason-item" href={reason.href}>
+          <h3 class="card-title">{reason.title}</h3>
+          <p class="card-hint">{reason.text}</p>
+        </a>
+      ))
+    }
+  </div>
+</section>

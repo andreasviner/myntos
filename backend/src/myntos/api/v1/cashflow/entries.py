@@ -96,10 +96,33 @@ async def list_entries(
         limit=limit,
         offset=offset,
     )
-    attachments = await bilag_service.list_attachments(
-        db, company=context.company, voucher_pks=[view.id for view in views]
+    all_attachments = await bilag_service.list_attachments(
+        db,
+        company=context.company,
+        voucher_pks=[view.id for view in views],
+        include_removed=True,
     )
-    return [_cash_flow_response(view, attachments.get(view.id)) for view in views]
+    removed_user_ids = [
+        att.removed_by_user_id
+        for items in all_attachments.values()
+        for att in items
+        if att.removed_at is not None
+    ]
+    removed_names = await bilag_service.actor_names(db, removed_user_ids)
+    responses: list[CashFlowResponse] = []
+    for view in views:
+        active_atts, removed_atts = bilag_service.split_active_and_removed(
+            all_attachments.get(view.id)
+        )
+        responses.append(
+            _cash_flow_response(
+                view,
+                active_atts,
+                removed_attachments=removed_atts,
+                removed_by_names=removed_names,
+            )
+        )
+    return responses
 
 
 @router.post(
@@ -176,6 +199,7 @@ async def record_entry(
         tax_code=payload.tax_code,
         vat_amount=payload.vat_amount,
         payment_method=payload.payment_method,
+        payment_account_number=payload.payment_account_number,
         party_pk=payload.party_id,
         account_number=payload.account_number,
         dimension_value_ids=payload.dimension_value_ids,
@@ -280,6 +304,7 @@ async def edit_entry(
         tax_code=payload.tax_code,
         vat_amount=payload.vat_amount,
         payment_method=payload.payment_method,
+        payment_account_number=payload.payment_account_number,
         party_pk=payload.party_id,
         # What makes the three vouchers readable as one correction rather than
         # as three unrelated payments. Set here and nowhere else: an ordinary
@@ -356,6 +381,7 @@ async def record_composite(
         description=payload.description,
         parts=_composite_parts(payload),
         payment_method=payload.payment_method,
+        payment_account_number=payload.payment_account_number,
         party_pk=payload.party_id,
         created_by_user_id=user.id,
     )
@@ -421,6 +447,7 @@ async def edit_composite(
         description=payload.description,
         parts=_composite_parts(payload),
         payment_method=payload.payment_method,
+        payment_account_number=payload.payment_account_number,
         party_pk=payload.party_id,
         corrects_pk=voucher_id,
         created_by_user_id=user.id,

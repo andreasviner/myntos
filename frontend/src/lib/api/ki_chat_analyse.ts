@@ -1,3 +1,4 @@
+import type { ChatActionProposal, ChatActionType } from '../api_autopost';
 import { reportClientError } from '../clienterrors';
 import { t } from '../i18n';
 import { activeCompanyId } from '../tenant';
@@ -49,6 +50,7 @@ export interface KiChatMessage {
   requested_level: KiLevel | null;
   notices: string[];
   charts: Chart[];
+  proposed_actions?: ChatActionProposal[];
   documents?: ChatPdfDocument[];
   attachments?: KiChatAttachmentSummary[];
   created_at: string;
@@ -99,6 +101,11 @@ export interface KiChatStreamHandlers extends KiChatContextOptions {
   onDocument?: (doc: ChatPdfDocument) => void;
 }
 
+export interface KiChatInitialActionInput {
+  action_type: ChatActionType;
+  payload: Record<string, unknown>;
+}
+
 export interface KiChatInitialTurn {
   user_content: string;
   assistant_content: string;
@@ -107,6 +114,7 @@ export interface KiChatInitialTurn {
   thinking?: string | null;
   notices?: string[];
   user_attachments?: KiChatAttachmentInput[];
+  proposed_actions?: KiChatInitialActionInput[];
 }
 
 export interface CreateKiChatThreadOptions {

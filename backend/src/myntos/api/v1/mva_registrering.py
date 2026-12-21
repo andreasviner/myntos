@@ -392,9 +392,10 @@ async def get_mva_registration_overview(
     returns a 4-step guided checklist.
 
     Optional query parameter ``dato`` (``YYYY-MM-DD``) evaluates the rolling
-    12-month window as of that date (defaults to today in Oslo time). Amounts
-    are returned as decimal strings. Needs ``ledger:read``; a key needs
-    ``read``.
+    12-month window as of that date (defaults to today in Oslo time).
+    ``show_on_home`` is ``true`` only while the company has an orgnr, is not
+    yet VAT-registered, and has not set ``goal_hidden``. Amounts are returned
+    as decimal strings. Needs ``ledger:read``; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     unit = await _snapshot_unit(db, context.company)
@@ -489,7 +490,10 @@ async def preview_etterfakturering(
     Shows the credit note and replacement VAT invoice numbers, recalculated VAT
     totals per line, any already-paid customer amount that will be reallocated
     automatically on account 1500 (so only the unpaid VAT remains open), and
-    all compliance findings before anything is posted.
+    all compliance findings before anything is posted. Lines originally booked
+    to exempt account 3200-3299 automatically default to code ``6`` (0 % exempt);
+    pass ``line_tax_codes`` (accepting ``3``, ``31``, ``33``, ``32``, ``5``,
+    ``52``, ``6``) to override individual lines on mixed invoices.
 
     Call this before ``POST …/mva/registrering/etterfakturer`` and show the
     amounts and warnings to the user. Needs ``ledger:read``; a key needs

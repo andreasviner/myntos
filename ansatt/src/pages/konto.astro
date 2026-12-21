@@ -21,7 +21,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     </dl>
     <p class="muted-sm" style="margin-top:0.85rem;">
       Passord, passnøkler og tofaktor-innstillinger administreres på
-      <a id="link-full-account" href="https://myntos.no/konto/" target="_blank" rel="noopener">
+      <a id="link-full-account" href="https://myntos.no/konto/" target="_blank" rel="noopener noreferrer">
         myntos.no/konto/ ↗
       </a>.
     </p>
@@ -131,6 +131,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     } catch {
       // Ignore restricted storage on separated portal origin.
     }
+    void api.updateAccountPreferences({ hide_agent_invite_warning: true }).catch(() => undefined);
   }
 
   function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {

@@ -512,11 +512,12 @@ def test_oauth_pkce_flow_and_remote_mcp_server(feature_client: TestClient) -> No
         == 201
     )
 
-    # RFC 8414 metadata
+    # RFC 8414 + RFC 9207 metadata
     meta = feature_client.get("/api/v1/oauth/metadata")
     assert meta.status_code == 200
     assert meta.json()["code_challenge_methods_supported"] == ["S256"]
     assert meta.json()["mcp_endpoint"].endswith("/api/v1/mcp")
+    assert meta.json()["authorization_response_iss_parameter_supported"] is True
 
     # Reject insecure non-loopback HTTP redirect URI
     bad_client = write(
@@ -705,23 +706,9 @@ def test_oauth_pkce_flow_and_remote_mcp_server(feature_client: TestClient) -> No
         headers=mcp_headers,
     )
     tool_names = {t["name"] for t in tools_r.json()["result"]["tools"]}
-    assert tool_names == {
-        "get_company_overview",
-        "list_vouchers",
-        "get_resultat_balanse",
-        "list_invoices",
-        "list_deadlines",
-        "search_kontohjelp",
-        "create_invoice_draft",
-        "list_my_projects",
-        "get_my_week",
-        "log_my_hours",
-        "start_my_clock",
-        "stop_my_clock",
-        "get_my_shifts",
-        "get_my_vacation_balance",
-        "list_my_payslips",
-    }
+    from myntos.auth.oauth_mcp import MCP_TOOLS
+
+    assert tool_names == {t["name"] for t in MCP_TOOLS}
 
     # Call each tool!
     ov = feature_client.post(
@@ -973,12 +960,13 @@ def test_claude_remote_mcp_oauth_discovery_dcr_form_token_and_protocol_negotiati
         assert body["bearer_methods_supported"] == ["header"]
         assert body["scopes_supported"] == ["read", "write", "post"]
 
-    # 3. RFC 8414 Authorization Server Metadata (root, subpath, and /api/v1/oauth/metadata)
+    # 3. RFC 8414 + RFC 9207 Authorization Server Metadata (root, subpath, OIDC, /oauth/metadata)
     as_meta_root = anon.get("/.well-known/oauth-authorization-server")
     as_meta_sub = anon.get("/.well-known/oauth-authorization-server/api/v1/mcp")
+    as_meta_oidc = anon.get("/.well-known/openid-configuration")
     as_meta_v1 = anon.get("/api/v1/oauth/metadata")
     assert as_meta_root.status_code == 200
-    assert as_meta_root.json() == as_meta_sub.json() == as_meta_v1.json()
+    assert as_meta_root.json() == as_meta_sub.json() == as_meta_oidc.json() == as_meta_v1.json()
     meta = as_meta_root.json()
     assert meta["issuer"] == TEST_ORIGIN
     assert meta["authorization_endpoint"].endswith("/oauth-godkjenn/")
@@ -986,6 +974,7 @@ def test_claude_remote_mcp_oauth_discovery_dcr_form_token_and_protocol_negotiati
     assert meta["registration_endpoint"] == f"{TEST_ORIGIN}/api/v1/oauth/register"
     assert meta["code_challenge_methods_supported"] == ["S256"]
     assert meta["token_endpoint_auth_methods_supported"] == ["none"]
+    assert meta["authorization_response_iss_parameter_supported"] is True
 
     # 4. Legacy MCP 2025-03-26 fallback GET /authorize redirects to /oauth-godkjenn/ (never 404)
     fallback_qs = (
@@ -1034,6 +1023,7 @@ def test_claude_remote_mcp_oauth_discovery_dcr_form_token_and_protocol_negotiati
     assert info.status_code == 200, info.text
     assert info.json()["client_name"] == "claudeai"
     assert info.json()["redirect_uri"] == claude_cb
+    assert info.json()["issuer"] == meta["issuer"]
 
     verifier = "c" * 64
     challenge = compute_pkce_s256_challenge(verifier)
@@ -1052,6 +1042,7 @@ def test_claude_remote_mcp_oauth_discovery_dcr_form_token_and_protocol_negotiati
         },
     )
     assert consent.status_code == 200, consent.text
+    assert consent.json()["issuer"] == meta["issuer"]
     auth_code = consent.json()["code"]
 
     # 7. Claude exchanges auth code via application/x-www-form-urlencoded + RFC 8707 resource
@@ -1272,6 +1263,7 @@ def test_oauth_dcr_token_hardening_https_upgrade_and_pruning(
             prod_as.json()["registration_endpoint"] == "https://api.myntos.no/api/v1/oauth/register"
         )
         assert prod_as.json()["authorization_endpoint"] == "https://myntos.no/oauth-godkjenn/"
+        assert prod_as.json()["authorization_response_iss_parameter_supported"] is True
 
         prod_prm = prod_client.get("/.well-known/oauth-protected-resource")
         assert prod_prm.status_code == 200
@@ -1288,3 +1280,208 @@ def test_oauth_dcr_token_hardening_https_upgrade_and_pruning(
         for var in ("ENVIRONMENT", "DATABASE_URL", "FRONTEND_BASE_URL", "CORS_ORIGINS"):
             monkeypatch.delenv(var, raising=False)
         get_settings.cache_clear()
+
+
+def test_mcp_project_reports_permissions_and_gbp_draft(feature_client: TestClient) -> None:
+    """MCP exposes agent permissions, project profitability, dimension P&L, and GBP drafts."""
+    register(feature_client, email="mcp-proj@example.no", full_name="Prosjekt Leder")
+    company_id = setup_company(feature_client, name="Rådgivning AS")
+
+    # Create PROSJEKT dimension + value
+    dim_r = write(
+        feature_client,
+        "POST",
+        f"/api/v1/companies/{company_id}/dimensjoner",
+        json={"code": "PROSJEKT", "description": "Prosjekt"},
+    )
+    assert dim_r.status_code == 201, dim_r.text
+    dim_id = dim_r.json()[0]["id"]
+    val_r = write(
+        feature_client,
+        "POST",
+        f"/api/v1/companies/{company_id}/dimensjoner/{dim_id}/verdier",
+        json={"value": "P-UK", "description": "UK Advisory"},
+    )
+    assert val_r.status_code == 201, val_r.text
+    dim_value_id = val_r.json()[0]["values"][0]["id"]
+
+    # Create UK customer and UK subcontractor
+    cust = write(
+        feature_client,
+        "POST",
+        f"/api/v1/companies/{company_id}/parties",
+        json={
+            "party_type": "kunde",
+            "name": "London Defence Client Ltd",
+            "address_line": "10 Whitehall",
+            "postal_code": "SW1A 2DY",
+            "city": "London",
+            "country": "GB",
+        },
+    ).json()
+    supplier = write(
+        feature_client,
+        "POST",
+        f"/api/v1/companies/{company_id}/parties",
+        json={"party_type": "leverandor", "name": "UK Subcontractor Ltd", "country": "GB"},
+    ).json()
+
+    # Create consulting project linked to PROSJEKT dimension
+    proj = write(
+        feature_client,
+        "POST",
+        f"/api/v1/companies/{company_id}/timer/prosjekter",
+        json={
+            "code": "P-UK",
+            "name": "UK Advisory",
+            "party_id": cust["id"],
+            "dimension_value_id": dim_value_id,
+            "default_hourly_rate": "1800.00",
+            "default_tax_code": "52",
+            "budget_amount_nok": "100000.00",
+        },
+    ).json()
+    project_id = proj["id"]
+
+    # Log 10 billable hours + 2 500 NOK travel rebill outlay
+    assert (
+        write(
+            feature_client,
+            "POST",
+            f"/api/v1/companies/{company_id}/timer/registreringer",
+            json={
+                "project_id": project_id,
+                "worked_on": "2026-06-10",
+                "hours": "10.00",
+                "activity": "Rådgivning",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        write(
+            feature_client,
+            "POST",
+            f"/api/v1/companies/{company_id}/timer/viderefakturering",
+            json={
+                "project_id": project_id,
+                "description": "Fly og hotell London",
+                "cost_amount": "2500.00",
+                "markup_percent": "0.00",
+                "tax_code": "52",
+            },
+        ).status_code
+        == 201
+    )
+
+    # Book a UK subcontractor invoice in GBP (1000 GBP * 13.50 = 13 500 NOK) tagged to project
+    bill_r = write(
+        feature_client,
+        "POST",
+        f"/api/v1/companies/{company_id}/leverandorfakturaer",
+        json={
+            "party_id": supplier["id"],
+            "invoice_number": "UK-2026-01",
+            "invoice_date": "2026-06-12",
+            "due_date": "2026-06-26",
+            "currency": "GBP",
+            "exchange_rate": "13.5000",
+            "lines": [
+                {
+                    "type_code": "datakostnad",
+                    "gross_amount": "1000.00",
+                    "tax_code": "0",
+                    "dimension_value_ids": [dim_value_id],
+                }
+            ],
+        },
+    )
+    assert bill_r.status_code == 201, bill_r.text
+
+    # Issue a read+write agent key (NO post scope!)
+    mcp_headers = agent_header(
+        feature_client, company_id, scopes=("read", "write"), approval_scopes=()
+    )
+
+    def call_tool(req_id: int, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        r = feature_client.post(
+            "/api/v1/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": args},
+            },
+            headers=mcp_headers,
+        )
+        assert r.status_code == 200, r.text
+        res_obj: dict[str, Any] = r.json()["result"]
+        return res_obj
+
+    # 1. Inspect permissions: can read & draft, cannot post or send
+    perm = call_tool(1, "get_agent_permissions", {})
+    assert perm["isError"] is False, perm
+    p_data = perm["structuredContent"]
+    assert p_data["scopes"] == ["read", "write"]
+    assert p_data["capabilities"]["can_read_books"] is True
+    assert p_data["capabilities"]["can_prepare_drafts_directly"] is True
+    assert p_data["capabilities"]["can_post_directly"] is False
+    assert p_data["capabilities"]["can_send_invoices_or_filings_directly"] is False
+    assert p_data["mcp_tools"]["posting_tools"] == []
+    assert p_data["mcp_tools"]["sending_tools"] == []
+
+    # 2. list_projects
+    listed = call_tool(2, "list_projects", {"active_only": True})
+    assert listed["isError"] is False, listed
+    assert listed["structuredContent"]["count"] == 1
+    assert listed["structuredContent"]["projects"][0]["code"] == "P-UK"
+
+    # 3. get_project_report (single project + all projects)
+    rep = call_tool(3, "get_project_report", {"project_id": project_id})
+    assert rep["isError"] is False, rep
+    row = rep["structuredContent"]["projects"][0]
+    assert row["project_code"] == "P-UK"
+    assert row["unbilled_wip_nok"] == "20500.00"  # 10h*1800 + 2500 outlay
+    assert row["rebill_expenses_cost_nok"] == "2500.00"
+    assert row["gl_dimension_expenses_nok"] == "13500.00"  # 1000 GBP * 13.50
+    assert row["total_cost_nok"] == "16000.00"
+    assert row["gross_margin_nok"] == "4500.00"
+
+    rep_all = call_tool(4, "get_project_report", {})
+    assert rep_all["isError"] is False
+    assert rep_all["structuredContent"]["summary"]["total_cost_nok"] == "16000.00"
+
+    # 4. get_dimension_report (PROSJEKT)
+    dim_rep = call_tool(5, "get_dimension_report", {"year": 2026, "dimension_code": "PROSJEKT"})
+    assert dim_rep["isError"] is False, dim_rep
+    assert dim_rep["structuredContent"]["count"] == 1
+    assert dim_rep["structuredContent"]["dimensions"][0]["rows"][0]["costs"] == "13500.00"
+
+    # 5. create_invoice_draft in GBP (editable draft only — never issued or sent)
+    gbp_draft = call_tool(
+        6,
+        "create_invoice_draft",
+        {
+            "party_id": cust["id"],
+            "currency_code": "GBP",
+            "exchange_rate": "13.50",
+            "language": "en",
+            "project_reference": "P-UK",
+            "lines": [
+                {
+                    "description": "Advisory services June 2026",
+                    "quantity": "10",
+                    "unit_price": "150.00",
+                    "tax_code": "52",
+                }
+            ],
+        },
+    )
+    assert gbp_draft["isError"] is False, gbp_draft
+    gd = gbp_draft["structuredContent"]
+    assert gd["status"] == "utkast"
+    assert gd["currency_code"] == "GBP"
+    assert gd["language"] == "en"
+    assert gd["buyer_country"] == "GB"
+    assert gd["project_reference"] == "P-UK"
+    assert gd["payable"] == "1500.00"

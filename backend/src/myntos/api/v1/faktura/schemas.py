@@ -14,14 +14,12 @@ from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
-    DEFAULT_PAYMENT_TERM_DAYS,
     DEFAULT_UNIT_CODE,
     MAX_INVOICE_NOTE_LENGTH,
     DocumentNumberFormat,
     DocumentType,
     InvoiceStatus,
     PdfStyle,
-    RecurringInterval,
 )
 from myntos.domain.faktura.service import LineInput
 from myntos.domain.ledger.service import PaymentMethod
@@ -497,68 +495,55 @@ class UpdatePdfStyleRequest(BaseModel):
     )
 
 
-class RecurringInvoiceResponse(BaseModel):
-    id: int
-    party_id: int
-    party_name: str
-    title: str
-    interval: RecurringInterval
-    next_issue_date: date
-    end_date: date | None
-    payment_terms_days: int
-    language: str
-    delivery_place: str | None
-    buyer_reference: str | None
-    order_reference: str | None
-    note: str | None
-    document_discount_percent: Decimal
-    document_discount_amount: Decimal
-    lines: list[LinePayload]
-    active: bool
-    last_generated_at: datetime | None
-    created_at: datetime
-    updated_at: datetime
+class EmailStyleResponse(BaseModel):
+    """The company's visual style and logo header layout for outgoing invoice emails."""
+
+    invoice_email_style: PdfStyle = PdfStyle.STANDARD
+    email_logo_layout: logo_service.EmailLogoLayout = logo_service.EmailLogoLayout.SIDE_BY_SIDE
 
 
-class CreateRecurringInvoiceRequest(BaseModel):
-    party_id: int
-    title: str = Field(max_length=255)
-    interval: RecurringInterval
-    next_issue_date: date
-    end_date: date | None = None
-    payment_terms_days: int = DEFAULT_PAYMENT_TERM_DAYS
-    language: str | None = Field(default=None, max_length=8)
-    delivery_place: str | None = Field(default=None, max_length=255)
-    buyer_reference: str | None = Field(default=None, max_length=128)
-    order_reference: str | None = Field(default=None, max_length=128)
-    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
-    document_discount_percent: Decimal = Field(default=Decimal(0))
-    document_discount_amount: Decimal = Field(default=Decimal(0))
-    lines: list[LinePayload] = Field(default_factory=list)
-    active: bool = True
+class UpdateEmailStyleRequest(BaseModel):
+    """Update the visual theme and/or company logo placement used in outgoing document emails."""
+
+    invoice_email_style: PdfStyle | None = Field(
+        default=None,
+        description=(
+            "Visual theme for outgoing invoice, quote, and reminder emails: `standard`, "
+            "`moderne`, `klassisk`, `minimalistisk`, or `kontrast`."
+        ),
+    )
+    email_logo_layout: logo_service.EmailLogoLayout | None = Field(
+        default=None,
+        description=(
+            "Header arrangement for the company logo in outgoing emails: `side_by_side` "
+            "(logo, vertical rule, seller name), `stacked` (logo above seller name), "
+            "`compact_name` (logo only at top, seller name in sign-off), `top_right` "
+            "(same text header as `none` with the logo in the top-right corner), or "
+            "`none` (text only)."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _require_at_least_one_field(self) -> UpdateEmailStyleRequest:
+        if self.invoice_email_style is None and self.email_logo_layout is None:
+            raise ValueError("Oppgi minst ett felt: invoice_email_style eller email_logo_layout.")
+        return self
 
 
-class UpdateRecurringInvoiceRequest(BaseModel):
-    party_id: int | None = None
-    title: str | None = Field(default=None, max_length=255)
-    interval: RecurringInterval | None = None
-    next_issue_date: date | None = None
-    end_date: date | None = None
-    payment_terms_days: int | None = None
-    language: str | None = Field(default=None, max_length=8)
-    delivery_place: str | None = Field(default=None, max_length=255)
-    buyer_reference: str | None = Field(default=None, max_length=128)
-    order_reference: str | None = Field(default=None, max_length=128)
-    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
-    document_discount_percent: Decimal | None = None
-    document_discount_amount: Decimal | None = None
-    lines: list[LinePayload] | None = None
-    active: bool | None = None
+class EmailStylePreviewResponse(BaseModel):
+    """Unsaved sample invoice email HTML & text rendered with the company's branding."""
+
+    company_id: int
+    style: PdfStyle
+    logo_layout: logo_service.EmailLogoLayout
+    subject: str
+    text_body: str
+    html_body: str
+    reply_to: str | None = None
+    has_logo: bool = False
 
 
-class GenerateRecurringResponse(BaseModel):
-    draft: FakturaResponse
-    template: RecurringInvoiceResponse
+# Recurring invoice schemas live in ``recurring_schemas.py`` to keep this module concise.
 
 
 class RegisterPaymentRequest(BaseModel):

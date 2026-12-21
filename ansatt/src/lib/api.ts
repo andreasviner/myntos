@@ -6,239 +6,38 @@
  * outward and inward `WrongCompanyError` tenant wall on every request.
  */
 
-import { reportClientError } from './clienterrors';
 import {
-  applyLanguageHeader,
+  API_BASE_URL,
+  ApiError,
+  MYNTOS_BASE_URL,
+  TIMELISTER_BASE_URL,
+  WrongCompanyError,
+  json,
+  request,
+  requestBlob,
+} from './api_core';
+import {
   currentLanguage,
   isEnglish,
   registerAccountLanguageSync,
-  t,
   type AppLanguage,
 } from './i18n';
-import { activeCompanyId } from './tenant';
 
-export const API_BASE_URL = (
-  import.meta.env.PUBLIC_API_BASE_URL ?? 'http://localhost:8000'
-).replace(/\/+$/, '');
-
-export const TIMELISTER_BASE_URL = (
-  import.meta.env.PUBLIC_TIMELISTER_BASE_URL ?? 'https://timelister.myntos.no'
-).replace(/\/+$/, '');
-
-export const MYNTOS_BASE_URL = (
-  import.meta.env.PUBLIC_MYNTOS_BASE_URL ?? 'https://myntos.no'
-).replace(/\/+$/, '');
-
-export class ApiError extends Error {
-  readonly status: number;
-  readonly code: string | null;
-
-  constructor(status: number, message: string, code: string | null) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-    this.code = code;
-  }
-
-  get isUnauthenticated(): boolean {
-    return this.status === 401;
-  }
-
-  /** True for network failures, 5xx errors, or proxy HTML pages (not 401). */
-  get isTransient(): boolean {
-    return (
-      (this.status === 0 && this.code === 'network') ||
-      this.status >= 500 ||
-      this.code === 'invalid_json'
-    );
-  }
-}
-
-export class WrongCompanyError extends ApiError {
-  readonly expected: number | null;
-  readonly actual: number;
-
-  constructor(message: string, expected: number | null, actual: number) {
-    super(0, message, 'wrong-company');
-    this.name = 'WrongCompanyError';
-    this.expected = expected;
-    this.actual = actual;
-  }
-}
-
-interface ValidationIssue {
-  msg?: string;
-}
-
-function messageFrom(status: number, body: unknown): string {
-  if (typeof body === 'object' && body !== null && 'detail' in body) {
-    const detail = (body as { detail: unknown }).detail;
-    if (typeof detail === 'string') return detail;
-    if (Array.isArray(detail)) {
-      const msgs = (detail as ValidationIssue[])
-        .map((item) => item.msg)
-        .filter((msg): msg is string => typeof msg === 'string');
-      if (msgs.length > 0) return msgs.join('. ');
-    }
-  }
-  if (status >= 500) {
-    return t(
-      'Noe gikk galt hos oss. Prøv igjen om litt.',
-      'Something went wrong on our end. Please try again shortly.',
-    );
-  }
-  return t(`Forespørselen feilet (${status}).`, `Request failed (${status}).`);
-}
-
-const COMPANY_SCOPED = /^\/api\/v1\/companies\/(\d+)(?:[/?]|$)/;
-
-function companyInPath(path: string): number | null {
-  const match = COMPANY_SCOPED.exec(path);
-  return match === null ? null : Number(match[1]);
-}
-
-function assertCompanyScope(companyId: number, body: unknown): void {
-  const rows = Array.isArray(body) ? body : [body];
-  for (const row of rows) {
-    if (typeof row !== 'object' || row === null) continue;
-    const owner = (row as { company_id?: unknown }).company_id;
-    if (typeof owner !== 'number' || owner === companyId) continue;
-    const err = new WrongCompanyError(
-      t(
-        'Vi stoppet visningen: svaret fra serveren gjaldt et annet selskap.',
-        'We stopped displaying this data: the server response belonged to a different company.',
-      ),
-      companyId,
-      owner,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
-  }
-}
-
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const scope = companyInPath(path);
-  const active = activeCompanyId();
-  if (scope !== null && active !== null && scope !== active) {
-    const err = new WrongCompanyError(
-      t(
-        'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-        'We blocked a request for a different company than the one you are viewing. Please reload the page.',
-      ),
-      active,
-      scope,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
-  }
-  const headers = applyLanguageHeader(init.headers);
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      credentials: 'include',
-      ...init,
-      ...(headers !== undefined ? { headers } : {}),
-    });
-  } catch {
-    throw new ApiError(
-      0,
-      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
-      'network',
-    );
-  }
-  if (response.status === 204) return undefined as T;
-  const text = await response.text();
-  let body: unknown = null;
-  let invalidJson = false;
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = null;
-      invalidJson = true;
-    }
-  }
-  if (!response.ok) {
-    const code =
-      typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
-        ? (body as { code: string }).code
-        : null;
-    const err = new ApiError(response.status, messageFrom(response.status, body), code);
-    if (response.status >= 500 && body === null) {
-      reportClientError('api_unexpected_5xx', err);
-    }
-    throw err;
-  }
-  if (text && invalidJson) {
-    const err = new ApiError(
-      response.status,
-      t('Uventet svar fra serveren. Prøv igjen om litt.', 'Unexpected server response. Please try again.'),
-      'invalid_json',
-    );
-    reportClientError('api_invalid_json', err);
-    throw err;
-  }
-  if (scope !== null) assertCompanyScope(scope, body);
-  return body as T;
-}
-
-export function json<T>(path: string, method: string, payload: unknown): Promise<T> {
-  return request<T>(path, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
-  const scope = companyInPath(path);
-  const active = activeCompanyId();
-  if (scope !== null && active !== null && scope !== active) {
-    const err = new WrongCompanyError(
-      t(
-        'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-        'We blocked a request for a different company than the one you are viewing. Please reload the page.',
-      ),
-      active,
-      scope,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
-  }
-  const headers = applyLanguageHeader(init.headers);
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      credentials: 'include',
-      ...init,
-      ...(headers !== undefined ? { headers } : {}),
-    });
-  } catch {
-    throw new ApiError(
-      0,
-      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
-      'network',
-    );
-  }
-  if (!response.ok) {
-    let body: unknown = null;
-    try {
-      body = await response.json();
-    } catch {
-      body = null;
-    }
-    const code =
-      typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
-        ? (body as { code: string }).code
-        : null;
-    const err = new ApiError(response.status, messageFrom(response.status, body), code);
-    if (response.status >= 500 && body === null) {
-      reportClientError('api_unexpected_5xx', err);
-    }
-    throw err;
-  }
-  return response.blob();
-}
+export {
+  API_BASE_URL,
+  ApiError,
+  MYNTOS_BASE_URL,
+  TIMELISTER_BASE_URL,
+  WrongCompanyError,
+  json,
+  request,
+  requestBlob,
+};
+export {
+  streamEmployeeChat,
+  type EmployeeStreamCallbacks,
+  type EmployeeStreamStatus,
+} from './ki_stream';
 
 // --- Shared types --------------------------------------------------------------------
 
@@ -266,7 +65,8 @@ export interface LoginTotpChallenge {
 export interface Company {
   id: number;
   organization_id: number;
-  orgnr: string;
+  orgnr: string | null;
+  is_test?: boolean;
   name: string;
   verified: boolean;
   ki_enabled: boolean;
@@ -758,155 +558,6 @@ export const api = {
   revokeAgentKey: (companyId: number, keyId: number) =>
     request<void>(`/api/v1/companies/${companyId}/agent-keys/${keyId}`, { method: 'DELETE' }),
 };
-
-export interface EmployeeStreamCallbacks {
-  onStart?: () => void;
-  onDelta?: (text: string) => void;
-  onAction?: (proposal: ProposedTimerAction) => void;
-  onDone?: (turn: EmployeeChatTurnResponse) => void;
-  onError?: (message: string) => void;
-}
-
-export async function streamEmployeeChat(
-  companyId: number,
-  threadId: number,
-  payload: { content: string; level: KiLevel; surface: 'ansatt' | 'timelister' },
-  callbacks: EmployeeStreamCallbacks,
-  signal?: AbortSignal,
-): Promise<void> {
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    const err = new WrongCompanyError(
-      t(
-        'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-        'We blocked a request for a different company than the one you are viewing. Please reload the page.',
-      ),
-      active,
-      companyId,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
-  }
-  let res: Response;
-  try {
-    res = await fetch(
-      `${API_BASE_URL}/api/v1/companies/${companyId}/ansatt/ki/samtaler/${threadId}/meldinger/strom`,
-      {
-        method: 'POST',
-        credentials: 'include',
-        headers: applyLanguageHeader({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(payload),
-        signal,
-      },
-    );
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new ApiError(
-      0,
-      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
-      'network',
-    );
-  }
-  if (!res.ok) {
-    let body: unknown = null;
-    try {
-      body = await res.json();
-    } catch {
-      body = null;
-    }
-    const code =
-      typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
-        ? (body as { code: string }).code
-        : null;
-    const err = new ApiError(res.status, messageFrom(res.status, body), code);
-    if (res.status >= 500 && body === null) {
-      reportClientError('api_unexpected_5xx', err);
-    }
-    throw err;
-  }
-  if (!res.body) {
-    throw new ApiError(
-      502,
-      t('KI svarte ikke akkurat nå.', 'AI did not respond right now.'),
-      'ki_stream_incomplete',
-    );
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let sawDone = false;
-  let sawError = false;
-
-  const dispatch = (rawEvent: string) => {
-    const lines = rawEvent.split('\n');
-    let eventName = 'message';
-    const dataParts: string[] = [];
-    for (const ln of lines) {
-      if (ln.startsWith('event:')) eventName = ln.slice(6).trim();
-      else if (ln.startsWith('data:')) dataParts.push(ln.slice(5).trim());
-    }
-    if (dataParts.length === 0) return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(dataParts.join('\n'));
-    } catch (error) {
-      reportClientError('sse_corrupt_frame', error);
-      return;
-    }
-    if (eventName === 'start') {
-      callbacks.onStart?.();
-    } else if (eventName === 'delta' && typeof (parsed as { tekst?: unknown }).tekst === 'string') {
-      callbacks.onDelta?.((parsed as { tekst: string }).tekst);
-    } else if (eventName === 'forslag') {
-      callbacks.onAction?.(parsed as ProposedTimerAction);
-    } else if (eventName === 'ferdig') {
-      assertCompanyScope(companyId, parsed);
-      if (typeof parsed === 'object' && parsed !== null && 'thread' in parsed) {
-        assertCompanyScope(companyId, (parsed as { thread?: unknown }).thread);
-      }
-      sawDone = true;
-      callbacks.onDone?.(parsed as EmployeeChatTurnResponse);
-    } else if (eventName === 'feil') {
-      sawError = true;
-      callbacks.onError?.(
-        String(
-          (parsed as { melding?: unknown }).melding ??
-            t('KI svarte ikke akkurat nå.', 'AI did not respond right now.'),
-        ),
-      );
-    }
-  };
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, '\n');
-      let idx = buffer.indexOf('\n\n');
-      while (idx !== -1) {
-        const chunk = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        if (chunk.trim()) dispatch(chunk);
-        idx = buffer.indexOf('\n\n');
-      }
-      if (done) break;
-    }
-    if (buffer.trim()) dispatch(buffer);
-  } finally {
-    reader.releaseLock();
-  }
-
-  if (!sawDone && !sawError) {
-    throw new ApiError(
-      502,
-      t(
-        'Svaret ble avbrutt før det ble ferdig. Prøv igjen.',
-        'The reply was interrupted before it finished. Please try again.',
-      ),
-      'ki_stream_incomplete',
-    );
-  }
-}
 
 export type FeedbackKind = 'bug' | 'improvement' | 'request';
 

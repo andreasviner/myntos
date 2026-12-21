@@ -8,8 +8,9 @@ original. :meth:`DocumentStorage.delete` exists for the end of that period
 and for the few stored files that are not records of the books: the purge of
 books deleted from Myntos whose retention has run out
 (myntos.domain.identity.closure), a company deleted at once because it held
-no books, a supplementary file taken off a draft invoice, and a paper a person
-deletes from the document archive (myntos.domain.dokumentarkiv). Never a
+no books, a supplementary file taken off a draft invoice, a paper a person
+deletes from the document archive (myntos.domain.dokumentarkiv), and optional
+feedback screenshots removed when feedback is withdrawn or purged. Never a
 bilag on a voucher. Backends: local filesystem
 (:mod:`myntos.storage.local`, development) and Cloudflare R2
 (:mod:`myntos.storage.r2`, production).

@@ -2,6 +2,7 @@
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/skattemelding.css';
 ---
 
 <BaseLayout
@@ -9,6 +10,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Se næringsspesifikasjonen for aksjeselskap eller enkeltpersonforetak, kontroller skattemeldingen hos Skatteetaten og send den inn."
   width="wide"
 >
+  <div class="skattemelding-page">
   <header class="page-head">
     <div>
       <p class="eyebrow">Skattemelding</p>
@@ -80,7 +82,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     {/* Det som stopper, først: en skattemelding som ikke kan kontrolleres er
         det viktigste å vite om året, og hver feil lenker dit den rettes. */}
-    <ul class="findings errors" id="errors" hidden></ul>
+    <section class="findings-box errors" id="errors-box" hidden>
+      <h2 class="findings-heading">Må rettes før innsending av skattemeldingen</h2>
+      <ul class="findings" id="errors"></ul>
+    </section>
 
     <section class="card">
       <h2 class="card-title" id="year-title"></h2>
@@ -576,7 +581,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           id="enk-handoff-link"
           href="#"
           target="_blank"
-          rel="noopener"
+          rel="noopener noreferrer"
         >
           Åpne skattemeldingen på skatteetaten.no
         </a>
@@ -589,346 +594,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <p class="card-hint">
           Når skatteoppgjøret kommer kan du bokføre det under{' '}
           <a href="/avstemming/#skatt-bokforing">Avstemming</a> eller føre betaling av skatt under{' '}
-          <a href="/kontantstrom/?type=skatt_oppgjor">Betaling</a>.
+          <a href="/kontantstrom/?type=skatt_oppgjor">Bokfør</a>.
         </p>
       </div>
     </section>
   </div>
+  </div>
 </BaseLayout>
-
-<style>
-  .page-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1rem;
-  }
-  .page-head h1 {
-    margin: 0;
-    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
-  }
-  .orgnr {
-    margin: 0.2rem 0 0;
-  }
-  .eyebrow {
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    font-size: 0.78rem;
-    font-weight: 700;
-    color: var(--muted);
-    margin: 0 0 0.4rem;
-  }
-  .year-nav {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .year {
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    min-width: 3.5rem;
-    text-align: center;
-  }
-  .card {
-    margin-bottom: 1.5rem;
-  }
-  /* Merkelappen får bryte linjen på en smal skjerm; lange verdier i landbruk
-     får også bryte i stedet for å presse kortet bredere. */
-  .totals {
-    display: grid;
-    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-    gap: 0.3rem 1.5rem;
-    margin: 0.5rem 0 1rem;
-    font-variant-numeric: tabular-nums;
-  }
-  .totals :global(dt) {
-    color: var(--muted);
-  }
-  .totals :global(dd) {
-    margin: 0;
-    text-align: right;
-  }
-  @media (max-width: 36rem) {
-    .totals {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 0.15rem;
-    }
-    .totals :global(dd) {
-      text-align: left;
-      margin-bottom: 0.45rem;
-    }
-  }
-  .totals :global(.grand) {
-    font-weight: 700;
-    font-size: 1.15rem;
-  }
-  .findings {
-    padding-left: 1.2rem;
-    margin: 0.5rem 0 1rem;
-  }
-  /* Funnene, postene, saldoene og innsendingene lages av skriptet, så reglene
-     henges på listene og tabellene i malen og når radene med :global(). */
-  .findings :global(li) {
-    margin-bottom: 0.35rem;
-  }
-  .errors {
-    color: var(--negative);
-  }
-  .errors :global(a) {
-    margin-left: 0.35rem;
-  }
-  .posts :global(tr.group th) {
-    padding-top: 1rem;
-    text-align: left;
-  }
-  .posts :global(tr.side th) {
-    padding-top: 1.5rem;
-    font-size: 1rem;
-    text-transform: none;
-    letter-spacing: 0;
-    color: var(--fg-strong);
-  }
-  /* Kontoene står under navnet og ikke i en egen kolonne, så beløpet får
-     plass også på en smal skjerm. */
-  .posts :global(.accounts) {
-    display: block;
-    color: var(--muted);
-    font-size: 0.85rem;
-  }
-  /* «Aksjekapital/Egenkapital andre foretak» har ikke noe sted å brytes, og
-     ville ellers gjort tabellen bredere enn skjermen. */
-  .posts :global(td) {
-    hyphens: auto;
-    overflow-wrap: anywhere;
-  }
-  .posts :global(td:first-child) {
-    white-space: nowrap;
-    overflow-wrap: normal;
-  }
-  @media (max-width: 600px) {
-    .posts :global(th),
-    .posts :global(td) {
-      padding-left: 0.35rem;
-      padding-right: 0.35rem;
-    }
-  }
-  .equity-title,
-  #saldi-block h3,
-  #linear-assets-block h3,
-  #non-depreciable-block h3,
-  #formue-valuations-block h3 {
-    margin-top: 1.5rem;
-  }
-  .vedlegg-list {
-    list-style: none;
-    padding: 0;
-    margin: 0.75rem 0;
-    display: grid;
-    gap: 0.45rem;
-  }
-  .vedlegg-list :global(li) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem 1rem;
-    padding: 0.45rem 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-  }
-  .vedlegg-form {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem;
-    margin-top: 0.75rem;
-  }
-  .vedlegg-form input[type='file'] {
-    width: auto;
-    flex: 1 1 16rem;
-    min-width: 0;
-    max-width: 100%;
-  }
-  .question {
-    border: 0;
-    padding: 0;
-    margin: 0 0 1rem;
-    display: grid;
-    gap: 0.4rem;
-    max-width: 40rem;
-  }
-  .question legend {
-    font-weight: 600;
-    margin-bottom: 0.4rem;
-  }
-  .radio {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-  }
-  .review {
-    margin-top: 1.5rem;
-    padding: 1rem 1.2rem;
-    border: 2px solid var(--accent);
-    border-radius: var(--radius-small);
-    max-width: 40rem;
-  }
-  .handoff {
-    margin-top: 1.5rem;
-    padding: 1rem 1.2rem;
-    border: 2px solid var(--accent);
-    background: var(--accent-soft);
-    border-radius: var(--radius-small);
-    max-width: 40rem;
-  }
-  .handoff h3 {
-    margin-top: 0;
-  }
-  .enk-fields {
-    display: grid;
-    gap: 0.9rem;
-    margin-bottom: 1rem;
-    max-width: 40rem;
-  }
-  .enk-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-    gap: 0.9rem;
-  }
-  .review h3,
-  #history h3 {
-    margin-top: 0;
-  }
-  .check {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.5rem;
-    margin: 0.8rem 0;
-  }
-  .check input {
-    margin-top: 0.25rem;
-  }
-  #history {
-    margin-top: 2rem;
-  }
-  .filings {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: grid;
-    gap: 0.75rem;
-  }
-  .filings > :global(li) {
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-small);
-    padding: 0.75rem 1rem;
-  }
-  .filings :global(.filing-head) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1rem;
-    align-items: baseline;
-  }
-  .filings :global(.filing-meta) {
-    margin: 0.35rem 0 0;
-    font-size: 0.9rem;
-  }
-  .filings :global(.filing-links) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem 1rem;
-    margin-top: 0.5rem;
-  }
-  .filings :global(.badge[data-tone='ok']) {
-    background: var(--accent-soft);
-    color: var(--positive);
-  }
-  .filings :global(.badge[data-tone='error']) {
-    background: var(--danger-bg);
-    color: var(--negative);
-  }
-  .missing-year-card .empty-box {
-    padding: 1.5rem 1rem;
-  }
-  .missing-year-card .card-title {
-    margin: 0.35rem 0 0;
-  }
-  .missing-year-card .card-hint {
-    max-width: 38rem;
-    margin: 0.25rem auto 0;
-  }
-  .missing-year-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.65rem;
-    margin-top: 1rem;
-  }
-  .subform {
-    margin: 0.75rem 0 1rem;
-    padding: 0.9rem 1rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-small);
-  }
-  .subform h3 {
-    margin: 0 0 0.35rem;
-    font-size: 0.98rem;
-  }
-  .card-head {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 0.75rem 1rem;
-    margin-bottom: 0.75rem;
-  }
-  .card-actions,
-  .form-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: center;
-    margin-top: 0.75rem;
-  }
-  .temp-diffs-head {
-    margin-top: 1rem;
-    margin-bottom: 0.45rem;
-  }
-  .temp-diffs-head h3 {
-    margin: 0;
-  }
-  .temp-diffs-table :global(select.td-type) {
-    min-width: 14rem;
-    max-width: 18rem;
-    padding: 0.25rem 0.4rem;
-    font-size: 0.86rem;
-  }
-  .temp-diffs-table :global(input.td-num) {
-    width: 6.75rem;
-    text-align: right;
-    padding: 0.2rem 0.35rem;
-    font-variant-numeric: tabular-nums;
-  }
-  .sysuser-note {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem 0.6rem;
-    margin: 0 0 1rem;
-  }
-  .sysuser-note .badge[data-tone='ok'] {
-    background: var(--accent-soft);
-    color: var(--positive);
-  }
-  .auto-validate-box {
-    margin-top: 0.85rem;
-  }
-  .poll-status {
-    margin: 0.25rem 0 0.75rem;
-  }
-</style>
 
 <script>
   import {
@@ -969,7 +641,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     takeErrand,
     type Errand,
   } from '../lib/errand';
-  import { companyOrgnrLabel, isoDate, kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, formatDecimalInput, isoDate, kroner, orgnummer } from '../lib/format';
   import { safeExternalHttpsUrl } from '../lib/links';
   import { createStatusPoller } from '../lib/polling';
   import { callbackErrorMessage } from '../lib/providers';
@@ -1088,7 +760,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const errors = current.findings.filter((f) => f.severity === 'feil');
     const notes = current.findings.filter((f) => f.severity === 'merknad');
     el('#errors').replaceChildren(...errors.map(findingItem));
-    show(el('#errors'), errors.length > 0);
+    show(el('#errors-box'), errors.length > 0);
     el('#notes').replaceChildren(...notes.map(findingItem));
     show(el('#notes'), notes.length > 0);
   }
@@ -1227,7 +899,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         ['Skjermingsgrunnlag før gjeld', kroner(pi.sum_foer_gjeld)],
         ['Skjermingsgrunnlag etter gjeld', kroner(pi.sum_etter_gjeld)],
         [
-          `Skjermingsfradrag (${pi.skjermingsrente.replace('.', ',')} %)`,
+          `Skjermingsfradrag (${formatDecimalInput(pi.skjermingsrente)} %)`,
           `− ${kroner(pi.skjermingsfradrag)}`,
         ],
         ['Beregnet personinntekt', kroner(pi.beregnet_personinntekt), true],
@@ -1284,7 +956,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ];
       if (farmCard.jordbruksfradrag_vilkaar_oppfylt && farmCard.ektefelle_andel_prosent !== '0.00') {
         farmRows.push([
-          `Fordeling (ektefelle ${farmCard.ektefelle_andel_prosent.replace('.', ',')} %)`,
+          `Fordeling (ektefelle ${formatDecimalInput(farmCard.ektefelle_andel_prosent)} %)`,
           `Innehaver ${kroner(farmCard.jordbruksfradrag_innehaver)}, ektefelle ${kroner(farmCard.jordbruksfradrag_ektefelle)}`,
         ]);
       }
@@ -1349,7 +1021,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           cell(saldo.label),
           cell(kroner(saldo.basis), 'num'),
           cell(kroner(saldo.depreciation), 'num'),
-          cell(`${saldo.rate_percent.replace('.', ',')} %`, 'num'),
+          cell(`${formatDecimalInput(saldo.rate_percent)} %`, 'num'),
           cell(kroner(saldo.closing), 'num'),
         );
         return tr;

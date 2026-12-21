@@ -148,6 +148,60 @@ async def ensure_financial_year(
     return await _open_financial_year(db, company, year)
 
 
+async def extend_observed_tax_rates(
+    db: AsyncSession,
+    company: Company,
+    *,
+    first: int,
+    old_first: int,
+    observed_rates: Mapping[str, set[Decimal]],
+) -> None:
+    """Carry seeded/initial VAT rates back to ``first`` when streamed files proved them.
+
+    Called by :mod:`myntos.saft.move` after streaming years before ``old_first``
+    one at a time: :func:`open_earlier_years` already moved 0 % codes to
+    ``first`` and positive seeded codes back to 2022-01-01 upfront, and this
+    finishes the pre-2022 (or custom-code) extension once every earlier year's
+    lines have been seen without needing a second pass over the files.
+    """
+    if not observed_rates or first >= old_first:
+        return
+    old_start = date(old_first, 1, 1)
+    new_start = date(first, 1, 1)
+    tax_codes = list(
+        await db.scalars(
+            select(TaxCode)
+            .where(TaxCode.company_id == company.id)
+            .options(selectinload(TaxCode.rates))
+        )
+    )
+    for tax_code in tax_codes:
+        seed = TAX_CODES_BY_CODE.get(tax_code.code)
+        eligible_starts = {old_start}
+        if seed is not None:
+            eligible_starts.add(_seeded_tax_rate_valid_from(old_first, seed.rate))
+            eligible_starts.add(_seeded_tax_rate_valid_from(first, seed.rate))
+        candidates = [
+            rate
+            for rate in tax_code.rates
+            if rate.valid_to is None and rate.valid_from in eligible_starts
+        ]
+        if len(candidates) != 1:
+            continue
+        rate = candidates[0]
+        if observed_rates.get(tax_code.code) != {rate.rate}:
+            continue
+        if new_start >= rate.valid_from:
+            continue
+        conflicts = any(
+            other.id != rate.id and (other.valid_to is None or other.valid_to >= new_start)
+            for other in tax_code.rates
+        )
+        if conflicts:
+            continue
+        rate.valid_from = new_start
+
+
 async def open_earlier_years(
     db: AsyncSession,
     company: Company,

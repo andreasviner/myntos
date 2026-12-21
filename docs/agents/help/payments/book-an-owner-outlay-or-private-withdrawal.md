@@ -40,14 +40,14 @@ loan rules under aksjeloven § 8-7).
 
 - **In an AS (with reimbursement):**
   1. Either submit the receipt on «Reise og utlegg» (`/reise/`) if you are on
-     payroll, OR book it via «Betaling» (`/kontantstrom/`) / «Manuelt bilag»
+     payroll, OR book it via «Bokfør» (`/kontantstrom/`) / «Manuelt bilag»
      (`/manuelt-bilag/`): Debit the expense account (plus any deductible input
      VAT) / Credit **`2915` Kortsiktig gjeld til eiere og styremedlemmer** (or
      `2910` Gjeld til ansatte / `2255` Gjeld til eiere).
   2. When the AS transfers the exact amount from bank (`1920`) back to your
      personal account, book Debit `2915` (or `2910`) / Credit `1920` (no VAT).
 - **In an ENK:**
-  1. Book the receipt on «Betaling» (`/kontantstrom/`) or «Manuelt bilag»
+  1. Book the receipt on «Bokfør» (`/kontantstrom/`) or «Manuelt bilag»
      (`/manuelt-bilag/`): Debit the expense account (plus deductible VAT if
      VAT-registered) / Credit **`2060` Privatkonto** (or **`2050` Annen
      egenkapital**; companies that added `2055` on `/kontoplan/` may use `2055`).
@@ -56,7 +56,7 @@ loan rules under aksjeloven § 8-7).
 
 ### 2. Private withdrawal or deposit in an ENK
 
-1. Open «Betaling» (`https://myntos.no/kontantstrom/`).
+1. Open «Bokfør» (`https://myntos.no/kontantstrom/`).
 2. For money transferred **from** the ENK bank account to your personal account:
    choose «Privatuttak», which books Debit **`2060` Privatkonto** / Credit
    `1920 Bankinnskudd` (0 % VAT).

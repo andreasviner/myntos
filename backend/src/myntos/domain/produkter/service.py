@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.core.clock import utc_now
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE, UNIT_CODES
 from myntos.domain.faktura.models import DEFAULT_UNIT_CODE
+from myntos.domain.ledger import kontoplan
+from myntos.domain.ledger.chart import EXEMPT_SALES_ACCOUNT
 from myntos.domain.ledger.models import Account, AccountType, Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.produkter.errors import (
@@ -111,6 +113,10 @@ async def _validate_sales_account(db: AsyncSession, company: Company, account_nu
             Account.account_number == cleaned,
         )
     )
+    if account is None and cleaned == EXEMPT_SALES_ACCOUNT:
+        account = await kontoplan.ensure_seeded_account(
+            db, company=company, number=EXEMPT_SALES_ACCOUNT
+        )
     if account is None:
         raise InvalidProductError(f"konto {cleaned} finnes ikke i selskapets kontoplan")
     if account.account_type is not AccountType.INNTEKT:

@@ -1,0 +1,444 @@
+.aarsregnskap-page .page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+.aarsregnskap-page .orgnr {
+  margin: 0.25rem 0 0;
+  font-size: 0.92rem;
+}
+.aarsregnskap-page .year-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.aarsregnskap-page .year {
+  font-size: 1.15rem;
+  font-weight: 700;
+  min-width: 3.5rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.aarsregnskap-page .lead {
+  color: var(--muted);
+  max-width: 68ch;
+  margin: 0 0 1rem;
+}
+.aarsregnskap-page .info-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding: 0.8rem 1rem;
+  margin: 0 0 1rem;
+  border-radius: var(--radius);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+.aarsregnskap-page .info-banner[hidden] {
+  display: none;
+}
+.aarsregnskap-page .brreg-submitted-banner {
+  background: var(--accent-soft);
+  color: var(--fg);
+  border: 1px solid var(--accent-line);
+}
+.aarsregnskap-page .missing-year-banner {
+  background: var(--gold-soft);
+  color: var(--fg-strong);
+  border: 1px solid var(--gold-line);
+}
+.aarsregnskap-page .info-banner .banner-text {
+  flex: 1 1 20rem;
+  margin: 0;
+}
+.aarsregnskap-page .info-banner .banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.aarsregnskap-page .findings-box {
+  margin: 0 0 1rem;
+  padding: 0.8rem 1rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+.aarsregnskap-page .findings-box.errors {
+  background: var(--danger-bg);
+  color: var(--fg-strong);
+  border-color: var(--danger-line);
+}
+.aarsregnskap-page .findings-box.notes {
+  background: var(--accent-soft);
+  color: var(--fg);
+  border-color: var(--border);
+}
+.aarsregnskap-page .findings-heading {
+  margin: 0 0 0.4rem;
+  font-family: var(--font);
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.aarsregnskap-page .findings-box.errors .findings-heading {
+  color: var(--negative);
+}
+.aarsregnskap-page .findings-box.notes .findings-heading {
+  color: var(--fg-strong);
+}
+.aarsregnskap-page .findings {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.aarsregnskap-page .findings li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.85rem;
+}
+.aarsregnskap-page .findings .finding-msg {
+  flex: 1 1 18rem;
+}
+.aarsregnskap-page .findings .finding-action {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.aarsregnskap-page .findings .finding-action:hover {
+  opacity: 0.82;
+}
+.aarsregnskap-page .findings .finding-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.aarsregnskap-page .dirty-banner {
+  position: sticky;
+  top: 4.5rem;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding: 0.7rem 1rem;
+  margin: 0 0 1rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--gold);
+  background: var(--gold-soft);
+  color: var(--fg-strong);
+  box-shadow: var(--shadow);
+}
+.aarsregnskap-page .dirty-banner-text {
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.aarsregnskap-page .tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0 0 1.2rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--border);
+}
+.aarsregnskap-page .tab-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  padding: 0.48rem 0.95rem;
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease;
+}
+.aarsregnskap-page .tab-btn:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+.aarsregnskap-page .tab-btn[aria-selected='true'] {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.aarsregnskap-page .tab-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.aarsregnskap-page .draft-save-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.aarsregnskap-page .card {
+  margin-bottom: 1.25rem;
+}
+.aarsregnskap-page .card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.85rem;
+}
+.aarsregnskap-page .card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.aarsregnskap-page .totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem 1.15rem;
+  margin: 0;
+}
+.aarsregnskap-page .totals > div {
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.aarsregnskap-page .totals dt {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.aarsregnskap-page .totals dd {
+  margin: 0.15rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.aarsregnskap-page .totals dd.grand {
+  color: var(--accent);
+  font-size: 1.15rem;
+}
+.aarsregnskap-page .statement-block {
+  margin-top: 1.1rem;
+}
+.aarsregnskap-page .statement-block h3 {
+  margin: 0 0 0.45rem;
+  font-size: 0.98rem;
+}
+.aarsregnskap-page .statement tr.sum-row td {
+  font-weight: 700;
+  border-top: 1px solid var(--border);
+}
+.aarsregnskap-page .statement input.prior-input {
+  width: 7.5rem;
+  text-align: right;
+  padding: 0.2rem 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+.aarsregnskap-page .statement .line-accounts {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-weight: 400;
+  margin-top: 0.1rem;
+}
+.aarsregnskap-page .mapping-table select.mapping-select {
+  width: 100%;
+  min-width: 15rem;
+  padding: 0.25rem 0.45rem;
+  font-size: 0.88rem;
+}
+.aarsregnskap-page .mapping-table tr.mapping-custom td:first-child {
+  font-weight: 600;
+  color: var(--accent);
+}
+.aarsregnskap-page .subform {
+  margin: 0.75rem 0 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.aarsregnskap-page .subform h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.98rem;
+}
+.aarsregnskap-page .form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.85rem;
+  margin-bottom: 0.85rem;
+}
+.aarsregnskap-page .field.full {
+  display: block;
+  margin-bottom: 0.85rem;
+}
+.aarsregnskap-page .field textarea {
+  resize: vertical;
+}
+.aarsregnskap-page .check-grid {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0 1rem;
+}
+.aarsregnskap-page .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  font-size: 0.92rem;
+  margin-bottom: 0.45rem;
+}
+.aarsregnskap-page .check.align-end {
+  align-self: end;
+  padding-bottom: 0.4rem;
+}
+.aarsregnskap-page .sub-details {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.aarsregnskap-page .sub-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 0.75rem;
+}
+.aarsregnskap-page .note-group {
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--border);
+}
+.aarsregnskap-page .note-group:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+.aarsregnskap-page .note-group h3 {
+  margin: 0 0 0.65rem;
+  font-size: 0.98rem;
+}
+.aarsregnskap-page .group-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+}
+.aarsregnskap-page .group-head h3 {
+  margin: 0;
+}
+.aarsregnskap-page #custom-notes-list .custom-note-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0.75rem;
+  margin-bottom: 0.75rem;
+  background: var(--surface-2);
+}
+.aarsregnskap-page #custom-notes-list .custom-note-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+.aarsregnskap-page #custom-notes-list .custom-note-top input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  width: auto;
+}
+.aarsregnskap-page .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+}
+.aarsregnskap-page .filings {
+  display: grid;
+  gap: 0.85rem;
+}
+.aarsregnskap-page .filings .filing-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+  background: var(--surface-2);
+}
+.aarsregnskap-page .filings .filing-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.45rem;
+}
+.aarsregnskap-page .filings .badge {
+  display: inline-block;
+  padding: 0.18rem 0.6rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.aarsregnskap-page .filings .badge[data-tone='ok'] {
+  background: var(--accent-soft);
+  color: var(--positive);
+}
+.aarsregnskap-page .filings .badge[data-tone='warn'] {
+  background: var(--gold-soft);
+  color: var(--fg-strong);
+}
+.aarsregnskap-page .filings .badge[data-tone='err'] {
+  background: var(--danger-bg);
+  color: var(--negative);
+}
+.aarsregnskap-page .filings .filing-meta {
+  font-size: 0.86rem;
+  color: var(--muted);
+  margin: 0.25rem 0 0.6rem;
+}
+.aarsregnskap-page .filings .filing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.aarsregnskap-page .filings .filing-error {
+  color: var(--negative);
+  font-size: 0.86rem;
+  margin: 0.4rem 0;
+}
+.aarsregnskap-page .poll-status {
+  margin: 0 0 0.75rem;
+}
+@media (max-width: 48rem) {
+  .aarsregnskap-page .totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 28rem) {
+  .aarsregnskap-page .totals {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -21,10 +21,15 @@ RUN uv sync --frozen
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
-    PATH="/app/backend/.venv/bin:$PATH"
+    PATH="/app/backend/.venv/bin:$PATH" \
+    # Override in .env or compose when port 8000 is reachable from untrusted RFC 1918 peers.
+    FORWARDED_ALLOW_IPS="127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 
-RUN groupadd --system myntos \
-    && useradd --system --gid myntos --home-dir /app --shell /usr/sbin/nologin myntos
+ARG MYNTOS_UID=1000
+ARG MYNTOS_GID=1000
+
+RUN groupadd --gid "${MYNTOS_GID}" myntos \
+    && useradd --uid "${MYNTOS_UID}" --gid "${MYNTOS_GID}" --home-dir /app --shell /usr/sbin/nologin --no-create-home myntos
 
 WORKDIR /app/backend
 
@@ -47,4 +52,4 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"
 
 ENTRYPOINT ["/usr/local/bin/myntos-entrypoint"]
-CMD ["uvicorn", "myntos.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"]
+CMD ["uvicorn", "myntos.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

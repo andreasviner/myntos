@@ -270,6 +270,35 @@ describe('a thumbnail', () => {
     await expect(api.fetchThumbnail(12, 5)).resolves.toBeNull();
     expect(fetchMock).toHaveBeenCalledOnce();
   });
+
+  it('rejects non-raster Content-Types like SVG or HTML and accepts JPEG/PNG/WebP', async () => {
+    const { api, fetchMock } = await load(storedCompany(12));
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response('<svg onload="alert(1)"/>', {
+          status: 200,
+          headers: { 'Content-Type': 'image/svg+xml' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response('<html>bad</html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([0xff, 0xd8]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg; charset=binary' },
+        }),
+      );
+
+    await expect(api.fetchThumbnail(12, 5)).resolves.toBeNull();
+    await expect(api.fetchThumbnail(12, 5)).resolves.toBeNull();
+    const ok = await api.fetchThumbnail(12, 5);
+    expect(ok).not.toBeNull();
+    expect(ok?.type).toBe('image/jpeg');
+  });
 });
 
 describe('an invoice PDF shown in the page', () => {
@@ -1360,5 +1389,52 @@ describe('purpose-scoped ID-porten and Altinn systembruker API helpers', () => {
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
       email: 'ekte@example.no',
     });
+  });
+
+  it('sends the selected KI level in multipart FormData for readKiFile when provided', async () => {
+    const okPayload = { text: 'Kvittering 199 kr', empty: false, filename: 'k.jpg', char_count: 17 };
+    const { api, fetchMock } = await loadTyped(
+      new Response(JSON.stringify(okPayload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+      new Response(JSON.stringify(okPayload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const file = new File(['img'], 'k.jpg', { type: 'image/jpeg' });
+
+    await api.readKiFile(12, file, 'ultra');
+    const firstBody = fetchMock.mock.calls[0]?.[1]?.body as FormData;
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/companies/12/ki/les');
+    expect(firstBody).toBeInstanceOf(FormData);
+    expect(firstBody.get('level')).toBe('ultra');
+    expect((firstBody.get('file') as File | null)?.name).toBe('k.jpg');
+
+    await api.readKiFile(12, file);
+    const secondBody = fetchMock.mock.calls[1]?.[1]?.body as FormData;
+    expect(secondBody.get('level')).toBeNull();
+  });
+
+  it('enforces inward company scope on streamAiEndpoint SSE responses', async () => {
+    const encoder = new TextEncoder();
+    const ssePayload = `event: forslag\ndata: ${JSON.stringify({ company_id: 99, lines: [] })}\n\n`;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(ssePayload));
+        controller.close();
+      },
+    });
+    const { api } = await loadTyped(
+      new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      }),
+    );
+
+    await expect(api.draftFakturaStreaming(12, 'Konsulenttimer')).rejects.toBeInstanceOf(
+      api.WrongCompanyError,
+    );
   });
 });

@@ -4,12 +4,12 @@
  * For den som har søkt etter et alternativ til programmet de har, og vil vite
  * hva de bytter til og hva de mister. Sidene står eller faller på at de er
  * riktige, så hver pris er hentet fra programmets egen prisside på datoen i
- * `SJEKKET`, med kilden nederst på siden, og alt Myntos ikke gjør ennå står like
- * tydelig som det Myntos gjør. En sammenligning som bare viser fordelene, leses
+ * `SJEKKET`, med kilden nederst på siden, og eventuelle begrensninger i Myntos står like
+ * tydelig som fordelene. En sammenligning som bare viser fordelene, leses
  * som reklame av folk og gjengis feil av KI-assistenter.
  *
- * Det Myntos ikke gjør, er det samme som `notYet` på /funksjoner/. Blir noe av
- * det bygget, endres det her også, ellers sier de to sidene forskjellige ting.
+ * Hold begrensninger og planlagte funksjoner i sync med /funksjoner/, ellers
+ * sier de to sidene forskjellige ting.
  *
  * Konkurrentenes priser endrer seg. Kontroller dem mot kildene og flytt
  * `SJEKKET` når de er sett over; en side med en gammel dato sier selv hvor
@@ -18,11 +18,11 @@
 
 /**
  * ISO-dato for når konkurrentenes priser sist ble kontrollert mot programmenes
- * egne prissider og tilgjengelig dokumentasjon. Alle sju sammenligningene
+ * egne prissider og tilgjengelig dokumentasjon. Alle ni sammenligningene
  * (Fiken, Tripletex, Conta, PowerOffice Go, Visma eAccounting,
- * Gratisregnskap.no og Regnio) ble kontrollert på datoen under.
+ * Gratisregnskap.no, Easypeasy, Regnio og ReAI) ble kontrollert på datoen under.
  */
-export const SJEKKET = '2026-12-14';
+export const SJEKKET = '2026-12-17';
 
 export interface Kilde {
   tekst: string;
@@ -51,7 +51,7 @@ export interface Sammenligning {
   priser: Rad[];
   /** Hva et lite aksjeselskap betaler i året, regnet ut fra radene over. */
   regnestykke: { dem: string; myntos: string };
-  /** Det programmet har som Myntos ikke har ennå. */
+  /** Det programmet har som Myntos ikke har i dag. */
   demForan: string[];
   /** Det som er annerledes i Myntos, utover det som gjelder alle sammenligningene. */
   myntosAnnerledes: string[];
@@ -67,8 +67,10 @@ export interface Sammenligning {
 /** Det som skiller Myntos fra alle programmene her, samlet på ett sted. */
 export const myntosFelles: string[] = [
   'Regnskapet er gratis for alltid, også lønn med a-melding, timer, prosjekter, reiseregning, skattemelding (AS og ENK), aksjonærregisteroppgave, årsregnskap og alt som kommer senere',
+  'Direkte nettbutikk-, betalings- og kassasystemkoblinger (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og signert webhook) er inkludert til 0 kr',
   'Offentlig kildekode: du kan lese hvordan tallene blir til, og drifte Myntos selv',
   'KI-en som leser bilagene, er med uten tillegg, kjører i EØS, lagrer ingenting og kan slås av for hele selskapet',
+  'Innebygd sidehjelp, Kontohjelp og test-verifisert LLM-dokumentasjon (llms.txt, hjelpeartikler og MCP) som gjør at både innebygd KI og ChatGPT, Claude eller Gemini kan programmet i detalj',
   'Hele API-et uten tillegg i prisen, også for ChatGPT, Claude eller en modell du kjører selv',
 ];
 
@@ -90,9 +92,9 @@ export const sammenligninger: Sammenligning[] = [
     navn: 'Fiken',
     tittel: 'Myntos eller Fiken? Pris og funksjoner sammenlignet',
     beskrivelse:
-      'Myntos og Fiken side om side: hva det koster i året, hva Fiken har som Myntos ikke har ennå, og hva som er annerledes. Prisene er fra Fikens egen prisside.',
+      'Myntos og Fiken side om side: hva det koster i året, hva Fiken har som Myntos mangler i dag, og hva som er annerledes. Prisene er fra Fikens egen prisside.',
     ingress:
-      'Fiken og Myntos er laget for de samme selskapene: små bedrifter som fører regnskapet selv. Her er forskjellene, med prisene fra Fikens egen prisside og det Myntos ikke gjør ennå, så du kan velge med åpne øyne.',
+      'Fiken og Myntos er laget for de samme selskapene: små bedrifter som fører regnskapet selv. Her er forskjellene, med prisene fra Fikens egen prisside og en åpen oversikt over begrensninger, så du kan velge med åpne øyne.',
     kortTekst: 'Ett abonnement til 219 kr i måneden, med tillegg for bank, lønn og årsoppgjør.',
     priser: [
       { hva: 'Abonnement', myntos: '0 kr, for alltid', dem: '219 kr/mnd, ingen bindingstid' },
@@ -104,21 +106,34 @@ export const sammenligninger: Sammenligning[] = [
         dem: '1 590 kr/år, med årsregnskap og aksjonærregisteroppgave',
       },
       { hva: 'Skattemelding for enkeltpersonforetak', myntos: '0 kr', dem: '1 290 kr/år' },
-      { hva: 'Bank', myntos: 'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd', dem: 'Bankkobling, 69 kr/mnd' },
+      {
+        hva: 'Bank',
+        myntos: 'camt.053/OCR/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (utgående betaling 2,50 kr, lønn 5,00 kr, utland 0 kr)',
+        dem: 'Bankkobling, 69 kr/mnd',
+      },
       { hva: 'KID på fakturaen', myntos: '0 kr', dem: '69 kr/mnd' },
       { hva: 'EHF (sende og motta)', myntos: 'Inkludert, 0 kr', dem: 'Inkludert' },
       { hva: 'Lønn og a-melding', myntos: 'Inkludert, 0 kr (uansett antall ansatte)', dem: '69 kr per bruker/mnd' },
-      { hva: 'API og egne integrasjoner', myntos: '0 kr, også for KI-assistenter', dem: '99 kr/mnd' },
+      {
+        hva: 'API og egne integrasjoner',
+        myntos: '0 kr: REST-API, KI-assistenter og nettbutikk-/kassekoblinger (Shopify, WooCommerce, Stripe, Vipps, Klarna, Zettle, SumUp)',
+        dem: '99 kr/mnd',
+      },
+      {
+        hva: 'Veiledning og støtte',
+        myntos: 'E-post (kontakt@myntos.no), innebygd sidehjelp og KI-chat, pluss åpen LLM-dokumentasjon (llms.txt og MCP) for ChatGPT, Claude og Gemini (ikke telefonsupport)',
+        dem: 'Egen kundestøtte på e-post og veiledning i programmet',
+      },
     ],
     regnestykke: {
       dem: 'Et aksjeselskap uten ansatte som leverer skattemeldingen fra Fiken, betaler 4 218 kr i året (219 kr × 12 + 1 590 kr), og 5 046 kr med bankkobling. Med en ansatt på lønn kommer 828 kr i året i tillegg. Alle Fikens priser er uten mva.',
       myntos:
-        'I Myntos koster kjerneregnskapet 0 kr (med camt.053/pain.001, lønn, a-melding, timelister, prosjekter, reiseregninger, HR, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling.',
+        'I Myntos koster kjerneregnskapet 0 kr (med camt.053/OCR/pain.001, nettbutikk- og kassekoblinger, lønn, a-melding, timelister, prosjekter, reiseregninger, HR, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling.',
     },
     demForan: [
-      'Direkte bankavtale per bank uten 180-dagers PSD2-samtykke, samt utsendelse av B2C eFaktura',
-      'Egen mobilapp for bilag og timeføring (Myntos er en nettapp som virker i mobilnettleseren)',
-      'Lengre fartstid i markedet og større utvalg ferdige tredjepartsintegrasjoner',
+      'Direkte bankavtale per bank uten 180-dagers PSD2-samtykke, samt B2C eFaktura og AvtaleGiro (begge planlagt tidlig i 2027 i Myntos)',
+      'Egen mobilapp i appbutikkene for bilag og timeføring (Myntos er en nettapp som virker i mobilnettleseren)',
+      'Lengre fartstid i markedet og et bredere utvalg bransjespesifikke tredjepartsintegrasjoner',
     ],
     myntosAnnerledes: [
       'Lønn med a-melding, timelister, prosjekter, reiseregninger, HR og KID på faktura er inkludert til 0 kr, uten månedspris per ansatt eller tilleggspakker',
@@ -130,7 +145,7 @@ export const sammenligninger: Sammenligning[] = [
       'du vil bruke hele API-et eller din egen KI-assistent i regnskapet uten et tillegg i prisen',
     ],
     velgDem: [
-      'du ønsker ferdige integrasjoner mot nettbutikk/kassasystem eller B2C eFaktura ut av boksen',
+      'du ønsker B2C eFaktura, AvtaleGiro eller et bredere utvalg norske bransjeintegrasjoner ut av boksen',
       'du foretrekker en egen mobilapp og et etablert økosystem av tredjepartsintegrasjoner',
     ],
     flytteguide: '/kom-i-gang/fiken/',
@@ -141,9 +156,9 @@ export const sammenligninger: Sammenligning[] = [
     navn: 'Tripletex',
     tittel: 'Myntos eller Tripletex? Pris og funksjoner sammenlignet',
     beskrivelse:
-      'Myntos og Tripletex side om side: pakker, bilagsgrense, årsoppgjør og transaksjonspriser, hva Tripletex har som Myntos ikke har ennå, og hva som er annerledes.',
+      'Myntos og Tripletex side om side: pakker, bilagsgrense, årsoppgjør og transaksjonspriser, hva Tripletex har som Myntos mangler i dag, og forskjellene.',
     ingress:
-      'Tripletex har pakker med lønn, prosjekt, lager og egne bransjeløsninger. Myntos er laget for den lille bedriften som fører regnskapet selv. Her er forskjellene, med prisene fra Tripletex sine egne sider og det Myntos ikke gjør ennå.',
+      'Tripletex har pakker med lønn, prosjekt, lager og egne bransjeløsninger. Myntos er laget for bedrifter som vil ha fullt regnskap til 0 kr. Her er forskjellene, med prisene fra Tripletex sine egne sider og en åpen oversikt over begrensninger.',
     kortTekst: 'Pakker fra 199 til 649 kr i måneden, 500 bilag i året, og pris per transaksjon.',
     priser: [
       {
@@ -168,7 +183,7 @@ export const sammenligninger: Sammenligning[] = [
       },
       {
         hva: 'Bank',
-        myntos: 'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (0 kr per betaling)',
+        myntos: 'camt.053/OCR/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (2,50 kr innenlands, 5,00 kr lønn, 0 kr utland)',
         dem: 'Bankintegrasjon 49 kr/mnd, og 4 kr per betaling fra programmet',
       },
       { hva: 'Innbetaling med KID', myntos: 'KID på fakturaen, 0 kr', dem: '4 kr per innbetaling' },
@@ -180,22 +195,27 @@ export const sammenligninger: Sammenligning[] = [
       },
       {
         hva: 'Integrasjoner',
-        myntos: '0 kr, også for KI-assistenter',
+        myntos: '0 kr: REST-API, KI-assistenter og nettbutikk-/kassekoblinger (Shopify, WooCommerce, Stripe, Vipps, Klarna, Zettle, SumUp)',
         dem: '129 kr/mnd, med i Pro og Komplett',
+      },
+      {
+        hva: 'Veiledning og støtte',
+        myntos: 'E-post (kontakt@myntos.no), innebygd sidehjelp og KI-chat, pluss åpen LLM-dokumentasjon (llms.txt og MCP) for ChatGPT, Claude og Gemini (ikke telefonsupport)',
+        dem: 'Kundeservice på chat, telefon og e-post, samt stort hjelpesenter',
       },
     ],
     regnestykke: {
       dem: 'Et aksjeselskap uten ansatte på Basis, med årsoppgjøret, betaler 3 378 kr i året (199 kr × 12 + 990 kr), og 3 966 kr med bankintegrasjon, før transaksjonspriser, lønn (65 kr per bruker/mnd) og bilag utover 500. Alle Tripletex sine priser er uten mva.',
       myntos:
-        'I Myntos koster det samme 0 kr, inkludert lønn med a-melding, timer, prosjekter, reiseregninger, lager, attestering, skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.',
+        'I Myntos koster kjerneregnskapet 0 kr (inkludert lønn med a-melding, timer, prosjekter, reiseregninger, lager, attestering, nettbutikk- og kassekoblinger, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling (utgående betalinger 2,50 kr innenlands, 5,00 kr lønn, 0 kr utland).',
     },
     demForan: [
-      'Utsendelse av B2C eFaktura, AvtaleGiro og brevpost',
-      'Egen mobilapp for timeføring, utlegg og godkjenning',
+      'Utsendelse av B2C eFaktura og AvtaleGiro (begge planlagt tidlig i 2027 i Myntos) samt fysisk brevpost (planlagt i løpet av 2027)',
+      'Egen mobilapp i appbutikkene for timeføring, utlegg og godkjenning',
       'Spesialiserte bransjeløsninger (f.eks. elektro og VVS) og et stort økosystem av ferdige partnerintegrasjoner',
     ],
     myntosAnnerledes: [
-      'Ingen grense for antall bilag, ingen pris per transaksjon og ingen tillegg per ansatt på lønn',
+      'Ingen grense for antall bilag, 0 kr på EHF og KID-innbetalinger og ingen tillegg per ansatt på lønn (kun 2,50 kr/5,00 kr ved valgfrie direkte PSD2-betalinger)',
       'Lønn med a-melding, timelister, prosjekter, reiseregninger, lager og attestering er med i samme 0 kr-løsning',
     ],
     velgMyntos: [
@@ -220,9 +240,9 @@ export const sammenligninger: Sammenligning[] = [
     navn: 'Conta',
     tittel: 'Myntos eller Conta? Pris og funksjoner sammenlignet',
     beskrivelse:
-      'Myntos og Conta side om side: pakkepriser, EHF, lønn, bank og årsoppgjør, hva Conta har som Myntos ikke har ennå, og hva som er annerledes.',
+      'Myntos og Conta side om side: pakkepriser, EHF, lønn, bank og årsoppgjør, hva Conta har som Myntos mangler i dag, og hva som er annerledes.',
     ingress:
-      'Conta er et populært valg for små bedrifter som vil fakturere og føre regnskap selv. Her er forskjellene mellom Conta og Myntos, med prisene fra Contas egne sider og det Myntos ikke gjør ennå.',
+      'Conta er et populært valg for små bedrifter som vil fakturere og føre regnskap selv. Her er forskjellene mellom Conta og Myntos, med prisene fra Contas egne sider og en åpen oversikt over begrensninger.',
     kortTekst: 'Standard til 209 kr/mnd eller Smart til 339 kr/mnd, med tillegg for bank, lønn og årsoppgjør.',
     priser: [
       { hva: 'Abonnement', myntos: '0 kr, for alltid', dem: 'Standard 209 kr/mnd, Smart 339 kr/mnd (ved årlig fakturering)' },
@@ -233,20 +253,29 @@ export const sammenligninger: Sammenligning[] = [
         dem: '1 499 kr/år (aksjonærregisteroppgave er 0 kr)',
       },
       { hva: 'Skattemelding for ENK', myntos: '0 kr', dem: '1 290 kr/år' },
-      { hva: 'Bank', myntos: 'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd', dem: 'Bankintegrasjon 79 kr/mnd' },
+      {
+        hva: 'Bank',
+        myntos: 'camt.053/OCR/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (utgående betaling 2,50 kr, lønn 5,00 kr, utland 0 kr)',
+        dem: 'Bankintegrasjon 79 kr/mnd',
+      },
       { hva: 'EHF (sende og motta)', myntos: 'Inkludert, 0 kr', dem: 'Fra 3,38 kr/stk i Standard; inkludert i Smart' },
       { hva: 'KID på fakturaen', myntos: '0 kr', dem: 'Inkludert i Smart (ikke i Standard)' },
       { hva: 'Lønn og a-melding', myntos: 'Inkludert, 0 kr (uansett antall ansatte)', dem: '49 kr per ansatt/mnd' },
       { hva: 'Timeregistrering', myntos: 'Inkludert, 0 kr', dem: '79 kr per bruker/mnd' },
+      {
+        hva: 'Veiledning og støtte',
+        myntos: 'E-post (kontakt@myntos.no), innebygd sidehjelp og KI-chat, pluss åpen LLM-dokumentasjon (llms.txt og MCP) for ChatGPT, Claude og Gemini',
+        dem: 'Hjelpesenter og e-post; chat og telefon i Smart-pakken',
+      },
     ],
     regnestykke: {
       dem: 'Et lite aksjeselskap uten ansatte på Conta Standard med årsoppgjør betaler 4 007 kr i året (209 kr × 12 + 1 499 kr), og 4 955 kr med bankintegrasjon. På Smart-pakken med bank og årsoppgjør blir summen 6 515 kr i året, før lønn og timeregistrering. Priser er eks. mva.',
       myntos:
-        'I Myntos koster det samme 0 kr, inkludert EHF, KID, lønn med a-melding, timelister, tilbud, skattemelding for AS og ENK, RF-1086 og årsregnskap (RR-0002).',
+        'I Myntos koster kjerneregnskapet 0 kr (inkludert EHF, KID, lønn med a-melding, timelister, tilbud, nettbutikk- og kassekoblinger, skattemelding for AS og ENK, RF-1086 og årsregnskap RR-0002), eller 588 kr/år eks. mva (KI Start, 49 kr/mnd) hvis du ønsker direkte PSD2-bankkobling.',
     },
     demForan: [
-      'Utsendelse av B2C eFaktura og fysisk brevpost',
-      'Egen mobilapp og chat-/telefonsupport i Smart-pakken',
+      'Utsendelse av B2C eFaktura (planlagt tidlig i 2027 i Myntos) og fysisk brevpost (planlagt i løpet av 2027)',
+      'Egen mobilapp i appbutikkene og chat-/telefonsupport i Smart-pakken',
       'Lang fartstid i det norske småbedriftsmarkedet og stort økosystem av tjenester',
     ],
     myntosAnnerledes: [
@@ -273,7 +302,7 @@ export const sammenligninger: Sammenligning[] = [
     navn: 'PowerOffice Go',
     tittel: 'Myntos eller PowerOffice Go? Pris og funksjoner',
     beskrivelse:
-      'Myntos og PowerOffice Go sammenlignet: månedspris, bilagsgebyr, lønn, bank og årsoppgjør, pluss hva PowerOffice Go har som Myntos ikke har ennå.',
+      'Myntos og PowerOffice Go sammenlignet: månedspris, bilagsgebyr, lønn, bank og årsoppgjør, pluss hva PowerOffice Go har som Myntos mangler i dag.',
     ingress:
       'PowerOffice Go er standardverktøyet hos mange norske regnskapsbyråer og voksende selskaper. Her er forskjellene mot Myntos i prismodell, integrasjoner og årsoppgjør.',
     kortTekst: 'Fra 425 kr/mnd pluss bilagspriser (eller Mikro/Nano-pakker), sterkt byråøkosystem.',
@@ -281,19 +310,27 @@ export const sammenligninger: Sammenligning[] = [
       { hva: 'Grunnpris', myntos: '0 kr, for alltid', dem: 'Ca. 425 kr/mnd + transaksjonspriser (egne Mikro/Nano-pakker for svært små foretak)' },
       { hva: 'Bilag og faktura', myntos: 'Ubegrenset, 0 kr', dem: 'Stykkpris per bilag og faktura i standardplanen' },
       { hva: 'Brukere', myntos: 'Ubegrenset, 0 kr', dem: 'Ubegrenset inkludert' },
-      { hva: 'Bank og AutoPay', myntos: 'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd', dem: 'Direkte bankkobling og AutoPay inkludert' },
+      {
+        hva: 'Bank og AutoPay',
+        myntos: 'camt.053/OCR/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd (2,50 kr innenlands, 5,00 kr lønn, 0 kr utland)',
+        dem: 'Direkte bankkobling og AutoPay inkludert',
+      },
       { hva: 'Lønn og a-melding', myntos: 'Inkludert, 0 kr', dem: 'Tilleggsmodul med fastpris og pris per ansatt/lønnskjøring' },
       {
         hva: 'Årsoppgjør for AS',
         myntos: '0 kr i dag (skattemelding, RF-1086 og RR-0002)',
         dem: 'Innebygd årsoppgjør rulles ut desember 2026 / januar 2027 (RF-1086 for 2026 er 0 kr)',
       },
-      { hva: 'API og KI-agenter', myntos: '0 kr, med OpenAPI 3.1 og MCP', dem: 'Stort partnerøkosystem via integrasjoner' },
+      {
+        hva: 'API og KI-agenter',
+        myntos: '0 kr: OpenAPI 3.1, MCP og nettbutikk-/kassekoblinger (Shopify, WooCommerce, Stripe, Vipps, Klarna, Zettle, SumUp)',
+        dem: 'Stort partnerøkosystem via integrasjoner',
+      },
     ],
     regnestykke: {
       dem: 'Med standardplanen (ca. 425 kr/mnd) betaler et selskap over 5 100 kr i året i fast grunnpris eks. mva, før bilagsgebyrer og lønnsmodul. Mindre foretak på Mikro/Nano-pakker ligger lavere, typisk rundt 1 200–2 500 kr/år med bilagstak.',
       myntos:
-        'I Myntos koster regnskapet, lønn, timelister, byråoversikt og alle lovpålagte innleveringer 0 kr uansett antall bilag og brukere.',
+        'I Myntos koster regnskapet, lønn, timelister, byråoversikt, nettbutikk- og kassekoblinger og alle lovpålagte innleveringer 0 kr uansett antall bilag og brukere (eller 588 kr/år eks. mva med KI Start for direkte PSD2-bankkobling).',
     },
     demForan: [
       'Innebygd AutoPay-remittering med direkte bankavtale og bred støtte for storbedrifter',
@@ -311,7 +348,7 @@ export const sammenligninger: Sammenligning[] = [
     ],
     velgDem: [
       'regnskapsbyrået ditt allerede jobber i PowerOffice Go og forventer samarbeid der',
-      'du trenger AutoPay, ferdige kassasystem-/nettbutikkoblinger eller en moden mobilapp i stor skala',
+      'du trenger AutoPay, bransjespesifikke partnerintegrasjoner eller en moden mobilapp i stor skala',
     ],
     flytteguide: '/kom-i-gang/poweroffice-go/',
     kilder: [
@@ -334,18 +371,22 @@ export const sammenligninger: Sammenligning[] = [
       { hva: 'Bilag', myntos: 'Ubegrenset, 0 kr', dem: '250 bilag/år i Start; ubegrenset i Smart' },
       { hva: 'Brukere', myntos: 'Ubegrenset, 0 kr', dem: 'Ekstra bruker 89 kr/mnd' },
       { hva: 'Årsoppgjør (AS eller ENK)', myntos: '0 kr', dem: '109 kr/mnd som tilleggsmodul (1 308 kr/år)' },
-      { hva: 'Bank og integrasjoner', myntos: 'camt.053/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd', dem: '129 kr/mnd' },
+      {
+        hva: 'Bank og integrasjoner',
+        myntos: 'camt.053/OCR/pain.001 og nettbutikk-/kassekoblinger (0 kr); direkte PSD2 fra 49 kr/mnd',
+        dem: '129 kr/mnd',
+      },
       { hva: 'EHF (sende og motta)', myntos: 'Inkludert, 0 kr', dem: '4 kr per sendt/mottatt EHF' },
       { hva: 'Tilbud, ordre og lager', myntos: 'Inkludert, 0 kr', dem: 'Tilbud/ordre 119 kr/mnd; lager 149 kr/mnd' },
     ],
     regnestykke: {
       dem: 'Et aksjeselskap på Smart (279 kr/mnd) med bankintegrasjon (129 kr/mnd) og årsoppgjør (109 kr/mnd) betaler 6 204 kr i året eks. mva, før ekstra brukere (89 kr/mnd), lønnsslipper og 4 kr per EHF. På Start med 250 bilag og årsoppgjør blir summen 3 216 kr/år uten bankkobling.',
       myntos:
-        'I Myntos koster hele regnskapet med ubegrenset antall brukere og bilag, tilbud, lager, lønn og årsoppgjør 0 kr uten bindingstid.',
+        'I Myntos koster hele regnskapet med ubegrenset antall brukere og bilag, tilbud, lager, lønn, nettbutikk- og kassekoblinger og årsoppgjør 0 kr uten bindingstid (eller 588 kr/år eks. mva med KI Start for direkte PSD2-bankkobling).',
     },
     demForan: [
-      'Utsendelse av B2C eFaktura, AvtaleGiro og brevpost',
-      'Egen mobilapp og bred støtte i Visma/Spiris-økosystemet med mange ferdige partnerintegrasjoner',
+      'Utsendelse av B2C eFaktura og AvtaleGiro (begge planlagt tidlig i 2027 i Myntos) samt fysisk brevpost (planlagt i løpet av 2027)',
+      'Egen mobilapp i appbutikkene og bred støtte i Visma/Spiris-økosystemet med mange ferdige partnerintegrasjoner',
       'Etablert kundestøtte og bred kjennskap blant norske regnskapsførere',
     ],
     myntosAnnerledes: [
@@ -379,26 +420,26 @@ export const sammenligninger: Sammenligning[] = [
     priser: [
       { hva: 'Grunnpakke regnskap', myntos: '0 kr, for alltid', dem: '0 kr i grunnpakken' },
       { hva: 'EHF over Peppol', myntos: '0 kr (sending og mottak)', dem: '0 kr (EDI over Peppol)' },
-      { hva: 'B2C eFaktura, AvtaleGiro, Digipost', myntos: 'Ikke bygget ennå', dem: '5 kr/stk (brevpost 12 kr/stk)' },
+      { hva: 'B2C eFaktura, AvtaleGiro, Digipost', myntos: 'B2C eFaktura og AvtaleGiro tidlig 2027; brevpost i 2027', dem: '5 kr/stk (brevpost 12 kr/stk)' },
       { hva: 'Mva-melding og AS-årsoppgjør', myntos: '0 kr (mva, skattemelding, RF-1086, RR-0002)', dem: '0 kr (mva, AS-skattemelding, RF-1086, RR-0002)' },
       { hva: 'Skattemelding for ENK', myntos: '0 kr, innebygd', dem: 'Ikke tilgjengelig foreløpig' },
       { hva: 'Lønn, a-melding og timelister', myntos: 'Inkludert, 0 kr', dem: 'Ikke tilgjengelig foreløpig' },
-      { hva: 'Bankavstemming', myntos: 'camt.053 og pain.001 (0 kr), pluss direkte PSD2 fra 49 kr/mnd', dem: 'Filbasert bankavstemming (ikke Open Banking)' },
+      { hva: 'Bankavstemming', myntos: 'camt.053, OCR og pain.001 (0 kr), pluss direkte PSD2 fra 49 kr/mnd', dem: 'Filbasert bankavstemming (ikke Open Banking)' },
       { hva: 'Kildekode og API', myntos: 'Offentlig kildekode (selvdrift mulig) og åpent REST-API/MCP', dem: 'Lukket kildekode' },
     ],
     regnestykke: {
       dem: 'For et lite AS uten ansatte som bare sender faktura på e-post eller EHF, er Gratisregnskap.no 0 kr i året. Sender du B2C eFaktura, AvtaleGiro, Digipost eller brev, betaler du 5–12 kr per sending.',
       myntos:
-        'Myntos er også 0 kr i året for både AS og ENK, og dekker i tillegg lønn med a-melding, timelister, prosjekter, reiseregninger og ENK-skattemelding uten tillegg. Valgfrie KI-planer starter på 49 kr/mnd eks. mva for større KI-modeller.',
+        'Myntos er også 0 kr i året for både AS og ENK, og dekker i tillegg lønn med a-melding, timelister, prosjekter, reiseregninger, nettbutikk- og kassekoblinger og ENK-skattemelding uten tillegg. Valgfrie planer starter på 49 kr/mnd eks. mva for større KI-modeller og direkte PSD2-bankkobling.',
     },
     demForan: [
       'Kundestøtte på både telefon og e-post fra norsk leverandør',
-      'Støtte for utsendelse av B2C eFaktura, AvtaleGiro, Digipost og fysisk brevpost',
+      'Støtte for utsendelse av B2C eFaktura og AvtaleGiro (begge planlagt tidlig i 2027 i Myntos), Digipost og fysisk brevpost (planlagt i løpet av 2027)',
       'Drift i norske datasentre (Myntos lagrer data i EU/EØS med KI i Norge og EU)',
     ],
     myntosAnnerledes: [
       'Komplett lønnssystem med a-melding (A02/A03/A07), timelister, prosjekter, reiseregning og HR inkludert til 0 kr',
-      'Skattemelding med næringsspesifikasjon for både ENK og AS til 0 kr',
+      'Skattemelding med næringsspesifikasjon for både ENK og AS, pluss direkte nettbutikk-, betalings- og kassekoblinger (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp og webhook) til 0 kr',
       'Offentlig kildekode (Elastic License 2.0) med mulighet for selvdrift, samt åpent REST-API og MCP for KI-agenter',
     ],
     velgMyntos: [
@@ -438,7 +479,7 @@ export const sammenligninger: Sammenligning[] = [
     regnestykke: {
       dem: 'For et selskap med 300 bilag, 12 bankavstemminger, 60 sendte e-postfakturaer og 1 SAF-T-eksport i året blir forbrukskostnaden i Regnio rundt 940 kr/år etter at startkreditten på 30 kr er brukt (eller 0 kr hvis alt føres 100 % manuelt uten KI, e-postutsendelse og SAF-T).',
       myntos:
-        'I Myntos koster alle 300 bilag med KI «Lite», ubegrenset antall selskaper, filbasert bankavstemming, Peppol EHF, e-postutsendelse, SAF-T-eksport og alle Altinn-innleveringer 0 kr i året.',
+        'I Myntos koster alle 300 bilag med KI «Lite», ubegrenset antall selskaper, filbasert bankavstemming, Peppol EHF, e-postutsendelse, nettbutikk- og kassekoblinger, SAF-T-eksport og alle Altinn-innleveringer 0 kr i året (eller 588 kr/år eks. mva med KI Start for direkte PSD2-bankkobling).',
     },
     demForan: [
       'Egen bransjemodul for klinikker og helseaktører (Regnio Helse med timebestilling, Helfo-oppgjør, terminaloppgjør og behandlerlønn)',
@@ -462,6 +503,103 @@ export const sammenligninger: Sammenligning[] = [
     kilder: [
       { tekst: 'Regnio: priser og forbruksbaserte kreditter', href: 'https://regnio.no/priser' },
       { tekst: 'Regnio: funksjoner og Regnio Helse', href: 'https://regnio.no/' },
+    ],
+  },
+  {
+    slug: 'easypeasy',
+    navn: 'Easypeasy',
+    tittel: 'Myntos eller Easypeasy? Gratis regnskap sammenlignet',
+    beskrivelse:
+      'Myntos og Easypeasy side om side: gratis kjerne mot betalt årsoppgjør (1 290–1 590 kr/år) og Autopilot (249–399 kr/mnd), lønn, EHF, bank og kildekode.',
+    ingress:
+      'Både Myntos og Easypeasy tilbyr et gratis regnskapsprogram uten månedspris for ENK og små AS. Den største forskjellen er hva som koster penger når du skal levere årsoppgjør, kjøre lønn eller bruke KI i hverdagen.',
+    kortTekst:
+      '0 kr i grunnpakke med bankhenting og EHF, men årsoppgjør (1 290–1 590 kr/år) og Autopilot (249–399 kr/mnd) koster ekstra.',
+    priser: [
+      { hva: 'Grunnpakke regnskap', myntos: '0 kr, for alltid', dem: '0 kr/mnd (uten bilags- eller omsetningsgrense)' },
+      { hva: 'Skattemelding og årsoppgjør for AS', myntos: '0 kr (skattemelding, RF-1086 og RR-0002)', dem: '1 590 kr/år' },
+      { hva: 'Skattemelding og årsoppgjør for ENK', myntos: '0 kr (næringsspesifikasjon)', dem: '1 290 kr/år' },
+      { hva: 'EHF over Peppol', myntos: '0 kr (sending og mottak)', dem: '0 kr (inkludert i gratisversjonen)' },
+      { hva: 'Lønn og a-melding', myntos: 'Inkludert, 0 kr (uansett antall ansatte)', dem: 'Ikke lansert ennå (oppført som kommer snart)' },
+      { hva: 'KI-forslag til bokføring', myntos: 'Ubegrenset KI «Lite» (0 kr); valgfrie planer fra 49 kr/mnd', dem: 'Begrenset kvote gratis (ca. 25/år); Autopilot 249 kr/mnd (ENK) eller 399 kr/mnd (AS)' },
+      { hva: 'Bankkobling', myntos: 'camt.053/OCR/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd', dem: 'Automatisk bankhenting inkludert i gratisversjonen' },
+      { hva: 'Kildekode og API / MCP', myntos: 'Offentlig kildekode (selvdrift mulig), REST-API og MCP (0 kr)', dem: 'Lukket kildekode; gratis MCP-integrasjon mot Claude og ChatGPT' },
+    ],
+    regnestykke: {
+      dem: 'Et ENK som leverer årsoppgjør fra Easypeasy betaler 1 290 kr/år (4 278 kr/år med Autopilot). Et AS betaler 1 590 kr/år for årsoppgjør (6 378 kr/år med Autopilot). Alle priser er eks. mva.',
+      myntos:
+        'I Myntos koster kjerneregnskapet, ubegrenset KI «Lite», lønn med a-melding og hele årsoppgjøret for både ENK og AS 0 kr/år (eller 588 kr/år eks. mva med KI Start for direkte PSD2-bankkobling og sterkere KI-modeller).',
+    },
+    demForan: [
+      'Automatisk henting av banktransaksjoner inkludert til 0 kr i grunnpakken (i Myntos krever direkte PSD2-bankkobling en betalt plan fra 49 kr/mnd eks. mva, mens camt.053-fil er 0 kr)',
+      'Svært minimalistisk, oppgavebasert grensesnitt laget spesielt for helt ferske gründere',
+    ],
+    myntosAnnerledes: [
+      'Årsoppgjør og skattemelding for både ENK og AS (inkludert RF-1086 og årsregnskap RR-0002) er 0 kr for alltid, mot 1 290–1 590 kr/år hos Easypeasy',
+      'Komplett lønn med a-melding, feriepenger, skattekort, timelister og HR er ferdig bygget og 0 kr i dag',
+      'Ubegrenset innebygd KI «Lite» i Norge/EØS til 0 kr, og valgfrie KI-planer fra 49 kr/mnd eks. mva (mot 249–399 kr/mnd for Autopilot)',
+      'Offentlig kildekode under Elastic License 2.0 med mulighet for egen drift og fullt REST-API',
+    ],
+    velgMyntos: [
+      'du vil ha 0 kr også på skattemelding, RF-1086 og årsregnskap for ENK eller AS',
+      'du har ansatte eller tar ut lønn til deg selv i eget AS og trenger a-melding til 0 kr',
+      'du vil ha ubegrenset KI-bilagstolkning til 0 kr, offentlig kildekode og flere selskaper på samme konto',
+    ],
+    velgDem: [
+      'du vil ha automatisk bankhenting til 0 kr i hverdagen og ikke har noe imot å betale 1 290–1 590 kr/år for årsoppgjøret',
+      'du ikke trenger lønnsmodul ennå og foretrekker Easypeasys oppgavebaserte grensesnitt',
+    ],
+    flytteguide: '/kom-i-gang/annet-program/',
+    kilder: [
+      { tekst: 'Easypeasy: funksjoner og priser', href: 'https://easypeasy.no/' },
+    ],
+  },
+  {
+    slug: 'reai',
+    navn: 'ReAI',
+    tittel: 'Myntos eller ReAI? Pris og funksjoner sammenlignet',
+    beskrivelse:
+      'Myntos mot ReAI: 0 kr for alltid uansett bilagsmengde mot ReAIs årspris etter antall bilag (500–18 000 kr/år), gratis fakturagenerator, EHF og kildekode.',
+    ingress:
+      'ReAI dukker ofte opp når man søker etter gratis eller rimelig regnskapsprogram i Norge, blant annet med en gratis fakturagenerator på nett og bilagsbaserte årspakker fra 500 kr/år. Her er forskjellene mot Myntos (0 kr uansett antall bilag).',
+    kortTekst:
+      'Årspris etter antall bilag fra 500 kr/år (15 bilag) til 4 500 kr/år (500 bilag), pluss gratis PDF-fakturagenerator uten bokføring.',
+    priser: [
+      { hva: 'Grunnpakke regnskap', myntos: '0 kr, for alltid (ubegrenset antall bilag)', dem: '500 kr/år (inntil 15 bilag), 1 500 kr/år (100 bilag), 3 000 kr/år (300 bilag), 4 500 kr/år (500 bilag)' },
+      { hva: 'Gratis faktura', myntos: 'Full fakturering med bokføring, KID og 0 kr EHF', dem: 'Gratis PDF-fakturagenerator på nett (uten konto, uten bokføring og uten EHF)' },
+      { hva: 'EHF over Peppol', myntos: '0 kr (sending og mottak)', dem: 'Inkludert i betalt årspakke' },
+      { hva: 'Lønn og a-melding', myntos: 'Inkludert, 0 kr', dem: 'Inkludert i betalt årspakke' },
+      { hva: 'Mva, skattemelding og årsoppgjør', myntos: '0 kr direkte via Altinn (AS og ENK)', dem: 'Inkludert i betalt årspakke' },
+      { hva: 'Bankkobling', myntos: 'camt.053/OCR/pain.001 (0 kr) eller direkte PSD2 fra 49 kr/mnd', dem: 'Automatisk bankintegrasjon inkludert i betalt årspakke' },
+      { hva: 'Kildekode og selvdrift', myntos: 'Offentlig kildekode (ELv2) og åpent REST-API (0 kr)', dem: 'Lukket kildekode' },
+    ],
+    regnestykke: {
+      dem: 'Et lite holdingselskap (inntil 15 bilag) betaler 500 kr/år hos ReAI. Et vanlig lite ENK eller AS med 100–300 bilag i året betaler 1 500–3 000 kr/år, og 4 500 kr/år ved opptil 500 bilag (eks. mva).',
+      myntos:
+        'I Myntos koster regnskapet 0 kr i året uansett om du har 15, 300 eller 5 000 bilag, inkludert EHF, lønn, mva og årsoppgjør (eller 588 kr/år eks. mva med KI Start for direkte PSD2-bankkobling).',
+    },
+    demForan: [
+      'Forutsigbar alt-i-ett-pakke basert på bilagsvolum, med bankintegrasjon inkludert i årsprisen fra laveste nivå',
+      'Gratis enkel PDF-fakturagenerator direkte i nettleseren uten innlogging for engangsfakturaer',
+    ],
+    myntosAnnerledes: [
+      'Permanent 0 kr uten bilagsgrense eller trinnvise hopp når bedriften vokser forbi 15, 100 eller 300 bilag',
+      'Full dobbel bokføring, Peppol EHF og Altinn-innleveringer gratis uten prøveperiode',
+      'Offentlig kildekode (Elastic License 2.0), åpent REST-API og valgfri selvdrift',
+    ],
+    velgMyntos: [
+      'du vil ha et helt gratis regnskapsprogram som ikke blir dyrere når bilagstallet øker',
+      'du trenger ekte EHF-fakturering, lønn og årsoppgjør til 0 kr (ikke bare en frittstående PDF-generator)',
+      'du verdsetter offentlig kildekode, lagring i EØS og åpent API',
+    ],
+    velgDem: [
+      'du foretrekker en betalt årspris basert på faste bilagstrinn der direkte bankkobling følger med i samme pakke',
+      'du bare trenger å lage en enkelt PDF-faktura raskt i nettleseren uten konto eller bokføring',
+    ],
+    flytteguide: '/kom-i-gang/annet-program/',
+    kilder: [
+      { tekst: 'ReAI: priser og bilagspakker', href: 'https://reai.no/priser' },
+      { tekst: 'ReAI: gratis fakturagenerator og funksjoner', href: 'https://reai.no/' },
     ],
   },
 ];

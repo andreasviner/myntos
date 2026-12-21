@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 import httpx
@@ -320,6 +321,106 @@ async def update_system(
         raise SystemRegisterError(
             f"Altinn refused the update ({response.status_code}): {response.text[:500]}"
         )
+
+
+def _dedupe_str(values: Iterable[str]) -> list[str]:
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in values:
+        item = raw.strip()
+        if item and item not in seen:
+            seen.add(item)
+            ordered.append(item)
+    return ordered
+
+
+def registered_resources(system_doc: dict[str, Any]) -> tuple[str, ...]:
+    """Extract declared ``urn:altinn:resource`` values from a :func:`get_system` payload."""
+    raw_rights = system_doc.get("rights")
+    if not isinstance(raw_rights, list):
+        return ()
+    found: list[str] = []
+    for entry in raw_rights:
+        if not isinstance(entry, dict):
+            continue
+        resources = entry.get("resource")
+        if not isinstance(resources, list):
+            continue
+        for item in resources:
+            if not isinstance(item, dict):
+                continue
+            if item.get("id") != "urn:altinn:resource":
+                continue
+            value = item.get("value")
+            if isinstance(value, str) and value.strip():
+                found.append(value)
+    return tuple(_dedupe_str(found))
+
+
+async def sync_missing_rights(
+    token: str,
+    *,
+    required_resources: tuple[str, ...],
+    settings: Settings | None = None,
+) -> bool:
+    """Ensure Altinn's live system registration declares all ``required_resources``.
+
+    When new delegable resources are added to :data:`SYSTEM_RESOURCES` in code
+    before ``update_system`` has been run against Altinn's vendor register,
+    customer system-user requests fail with HTTP 400 ``AUTH-00001``. Reading
+    the live registration first and sending an additive-only ``PUT`` (never
+    shrinking existing rights, access packages, client IDs, or redirect URLs)
+    heals that drift automatically without ever creating a brand-new system
+    registration if ``get_system`` returns ``None``.
+
+    Returns ``True`` when the registration was updated and ``False`` when the
+    system does not exist or already declares every requested resource.
+    """
+    settings = settings or get_settings()
+    current = await get_system(token, settings=settings)
+    if current is None:
+        return False
+
+    existing_resources = registered_resources(current)
+    if all(resource in existing_resources for resource in required_resources):
+        return False
+
+    merged_resources = tuple(
+        _dedupe_str((*existing_resources, *SYSTEM_RESOURCES, *required_resources))
+    )
+    existing_packages: list[str] = []
+    raw_packages = current.get("accessPackages")
+    if isinstance(raw_packages, list):
+        for pkg in raw_packages:
+            if isinstance(pkg, dict) and isinstance(pkg.get("urn"), str) and pkg["urn"].strip():
+                existing_packages.append(pkg["urn"])
+    merged_packages = tuple(_dedupe_str((*existing_packages, *SYSTEM_ACCESS_PACKAGES)))
+    visible = bool(current.get("isVisible", True))
+    payload = registration_payload(
+        settings,
+        resources=merged_resources,
+        access_packages=merged_packages,
+        visible=visible,
+    )
+
+    raw_clients = current.get("clientId")
+    if isinstance(raw_clients, list):
+        existing_clients = [c for c in raw_clients if isinstance(c, str) and c.strip()]
+        if existing_clients:
+            payload["clientId"] = _dedupe_str((*existing_clients, *payload["clientId"]))
+
+    raw_redirects = current.get("allowedredirecturls") or current.get("allowedRedirectUrls")
+    if isinstance(raw_redirects, list):
+        existing_redirects = [u for u in raw_redirects if isinstance(u, str) and u.strip()]
+        if existing_redirects:
+            payload["allowedredirecturls"] = _dedupe_str(
+                (*existing_redirects, *payload["allowedredirecturls"])
+            )
+
+    added_count = len(merged_resources) - len(existing_resources)
+    await update_system(token, settings=settings, payload=payload)
+    logger.info("Altinn systemregister synced %d missing right(s)", added_count)
+    return True
 
 
 async def register_system(

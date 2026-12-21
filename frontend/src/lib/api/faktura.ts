@@ -52,7 +52,7 @@ export interface FakturaCatalogue {
    * button that always fails.
    */
   ai_available: boolean;
-  /** The longest text `draftFaktura` and `draftFakturaLines` accept. */
+  /** The longest text `draftFakturaStreaming` accepts. */
   ai_max_chars: number;
   /** Non-null during the first 15 Norwegian business days of a month (§ 5-1-3). */
   previous_month_end_lawful_date?: string | null;
@@ -314,6 +314,8 @@ export interface CreditNotePayload {
 
 export type LogoLayout = 'side_by_side' | 'stacked' | 'compact_name' | 'none';
 
+export type EmailLogoLayout = LogoLayout | 'top_right';
+
 export type PdfStyle = 'standard' | 'moderne' | 'klassisk' | 'minimalistisk' | 'kontrast';
 
 /** One line a model proposed, in the same shape `LinePayload` takes back. */
@@ -397,6 +399,8 @@ export interface FakturaDraft {
   buyer_reference: string | null;
   /** The buyer's purchase order number (BT-13); absent from older backends. */
   order_reference?: string | null;
+  /** Optional free text («Fritekst på fakturaen»); absent from older backends. */
+  note?: string | null;
   lines: DraftedLine[];
   warnings: string[];
   /** The KI level that answered, or null when no model was asked. */
@@ -535,27 +539,6 @@ export const updateInvoiceNumberSeries = (
 
 export const getFakturaCatalogue = (): Promise<FakturaCatalogue> =>
   request<FakturaCatalogue>('/api/v1/faktura/katalog');
-
-/**
- * Turn a sentence about a sale into proposed invoice lines. Stores nothing.
- *
- * The proposal goes into the form, where the user edits it and saves it like
- * any line they typed. See /ki for what the model is and is not asked.
- */
-export const draftFakturaLines = (
-  companyId: number,
-  text: string,
-  level: KiLevel = 'free',
-): Promise<LineDraft> =>
-  json<LineDraft>(`/api/v1/companies/${companyId}/faktura/linjeforslag`, 'POST', { text, level });
-
-/** A proposed buyer, terms and lines for a pasted text. Stores nothing. */
-export const draftFaktura = (
-  companyId: number,
-  text: string,
-  level: KiLevel = 'free',
-): Promise<FakturaDraft> =>
-  json<FakturaDraft>(`/api/v1/companies/${companyId}/faktura/forslag`, 'POST', { text, level });
 
 export const listFaktura = (
   companyId: number,

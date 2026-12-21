@@ -5,7 +5,12 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { safeExternalHttpsUrl, safePortalLinkUrl, tokenFromFragment } from './links';
+import {
+  safeExternalHttpsUrl,
+  safeInternalPath,
+  safePortalLinkUrl,
+  tokenFromFragment,
+} from './links';
 
 describe('tokenFromFragment', () => {
   it('reads the token from the fragment', () => {
@@ -68,5 +73,31 @@ describe('safePortalLinkUrl', () => {
     expect(safePortalLinkUrl('//evil.example/path')).toBeNull();
     expect(safePortalLinkUrl('/\\evil.example/path')).toBeNull();
     expect(safePortalLinkUrl('https://myntos.no/\nfoo')).toBeNull();
+  });
+});
+
+describe('safeInternalPath', () => {
+  it('accepts valid site-relative paths with query and hash', () => {
+    expect(safeInternalPath('/voec-og-importmva/')).toBe('/voec-og-importmva/');
+    expect(safeInternalPath('/llms/help/faktura/ny.md')).toBe('/llms/help/faktura/ny.md');
+    expect(safeInternalPath('/innkommende/?f=1#top')).toBe('/innkommende/?f=1#top');
+  });
+
+  it('normalizes traversal so prefix checks cannot be bypassed', () => {
+    expect(safeInternalPath('/llms/help/../../secret')).toBe('/secret');
+  });
+
+  it('rejects backslash, control-char, protocol-relative, and external URLs', () => {
+    expect(safeInternalPath('/\\evil.example')).toBeNull();
+    expect(safeInternalPath('/\\/evil.example')).toBeNull();
+    expect(safeInternalPath('/\t/evil.example')).toBeNull();
+    expect(safeInternalPath('/\n/evil.example')).toBeNull();
+    expect(safeInternalPath('/\r/evil.example')).toBeNull();
+    expect(safeInternalPath('//evil.example/phish')).toBeNull();
+    expect(safeInternalPath('javascript:alert(1)')).toBeNull();
+    expect(safeInternalPath('https://evil.example/')).toBeNull();
+    expect(safeInternalPath('')).toBeNull();
+    expect(safeInternalPath(null)).toBeNull();
+    expect(safeInternalPath(undefined)).toBeNull();
   });
 });

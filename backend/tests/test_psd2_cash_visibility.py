@@ -490,6 +490,17 @@ def test_likviditet_live_psd2_context_warnings_and_bruk_banksaldo_recalculation(
     assert fb["gl_vs_live_bank_diff"] is None
     assert any("sanntidssaldo" in w.lower() for w in fb["warnings"])
 
+    r_fallback_en = client.get(
+        f"/api/v1/companies/{cid}/likviditet",
+        params={"dager": 30, "bruk_banksaldo": "true"},
+        headers={"Accept-Language": "en"},
+    )
+    assert r_fallback_en.status_code == 200, r_fallback_en.text
+    assert any(
+        "No real-time NOK balance from bank connection (PSD2) is available yet." in w
+        for w in r_fallback_en.json()["warnings"]
+    )
+
     # Now connect an active PSD2 account with booked=35 000, available=30 000 (diff = -15 000 vs GL)
     # and two pending outgoing PSD2 payments (5 000 + 2 500 = 7 500 NOK) + 1 Completed (excluded).
     now = utc_now()
@@ -552,6 +563,21 @@ def test_likviditet_live_psd2_context_warnings_and_bruk_banksaldo_recalculation(
     assert Decimal(d_gl["pending_psd2_payments_total"]) == Decimal("7500.00")
     assert any("avviker fra hovedbokens banksaldo" in w for w in d_gl["warnings"])
     assert any("2 ventende PSD2-betalinger" in w and "7 500,00" in w for w in d_gl["warnings"])
+
+    # English request localizes live PSD2 diff and pending-payment warnings cleanly.
+    r_gl_en = client.get(
+        f"/api/v1/companies/{cid}/likviditet",
+        params={"dager": 30},
+        headers={"X-Myntos-Language": "en"},
+    )
+    assert r_gl_en.status_code == 200, r_gl_en.text
+    d_gl_en = r_gl_en.json()
+    assert any(
+        "Booked bank balance (NOK 35,000.00) differs from general ledger bank balance "
+        "(NOK 50,000.00) by -NOK 15,000.00." in w
+        for w in d_gl_en["warnings"]
+    )
+    assert any("2 pending PSD2 payments totalling NOK 7,500.00" in w for w in d_gl_en["warnings"])
 
     # With bruk_banksaldo=true: starts from live_available_total (30 000), so after the
     # 40 000 supplier invoice the forecast drops to -10 000 (goes_negative=True)!

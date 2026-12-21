@@ -52,15 +52,9 @@ bokkeeping law is a hard constraint, not a feature area.
    sends without an EEA promise and which therefore never carries accounting
    data (ARCHITECTURE.md § What the mail provider sees); a company's own
    agent reading its books with a key the company chose to issue
-   (docs/agents-and-api.md rule 8); an optional per-company custom AI
+   (docs/agents-and-api.md rule 8); and an optional per-company custom AI
    backend explicitly enabled by an owner or administrator under `/utvikler/`
-   after accepting privacy/EEA responsibility (ARCHITECTURE.md § KI); and
-   Google Ads conversion measurement (`PUBLIC_GOOGLE_ADS_ID`, Advanced Consent
-   Mode v2: cookieless `denied` with `ads_data_redaction: true` until visitor
-   consent) strictly on signed-out public marketing/onboarding pages and the
-   zero-accounting `/registrert/` hand-off page, never loaded on signed-in
-   accounting pages and carrying zero accounting or personal data
-   (`frontend/src/lib/siteprefs.ts`).
+   after accepting privacy/EEA responsibility (ARCHITECTURE.md § KI).
 6. **Norwegian Bokmål default with full English opt-in; English for the code.**
    `.astro` templates and comments are written in bokmål (the prerendered HTML
    stays Norwegian for SEO and crawlers); full English (`en`) is layered at
@@ -172,6 +166,17 @@ bokkeeping law is a hard constraint, not a feature area.
     the new work and at least one cohesive neighboring slice into focused
     modules as part of your edit so oversized files shrink naturally over time.
 
+12. **Never silently force values against the user's explicit wishes; ask for
+    clarification first.** When a user's explicit input conflicts with company
+    settings or Norwegian accounting rules (for example, writing 0 % VAT or
+    «ikke mva-registrert» for a VAT-registered company, where legitimate 0 %
+    cases like code `5` exempt sales, code `6` outside the VAT Act, or code
+    `52` export abroad exist, or requesting 25 % VAT on an unregistered
+    company), never silently rewrite their choice into the opposite (such as
+    forcing 25 % when they wrote 0 %). Leave the conflicting field unselected
+    or flagged for confirmation, explain the conflict and lawful options, and
+    let the user decide before saving or posting.
+
 ## Checks before you call something done
 
 ```
@@ -200,4 +205,7 @@ if the file is still uncommitted locally): `alembic upgrade head` skips any
 revision already recorded in `alembic_version`, silently leaving production
 databases without the new columns. Always create a new migration revision
 instead; `python -m myntos.db.verify_schema` checks both live DB schema parity
-and applied-migration immutability.
+and applied-migration immutability. When testing Alembic locally against a
+temporary SQLite database, override `DATABASE_URL="sqlite+aiosqlite:///..."`
+(not `MYNTOS_DATABASE_URL`, which `Settings` ignores and would fall through to
+live Neon in `myntos/.env`).

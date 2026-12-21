@@ -75,10 +75,13 @@ document = await db.scalar(
 )
 ```
 
-There are exactly two `db.get(...)` calls by primary key in the whole backend,
-and both are for a `User`: the session's user (`api/deps.py`) and the owner of
-a mailed token (`domain/identity/email_tokens.py`). Neither is company-scoped.
-Adding one for a company-scoped row is how this wall gets a hole in it.
+Never pass a caller-supplied primary key to `db.get(...)` for any
+company-scoped table — adding one is how this wall gets a hole in it. Every
+`db.get(...)` in the backend is restricted to non-tenant entities (`User`,
+`IdempotencyRecord`, operator-only `StatusIncident`) or internal foreign keys
+dereferenced from an already company-scoped row and cross-checked against
+`company_id` (such as `Journal` in `vouchers.py` and `WebhookEndpoint` in
+`webhooks/service.py`).
 
 ### Deleted companies are behind the wall, and one lookup reaches them
 
@@ -219,7 +222,7 @@ Both halves are fixed, and both are rules now:
 
 1. **No code copies a company's name onto an account.** The adoption is gone
    (see the note where `adopt_name_if_placeholder` used to be, in
-   `domain/identity/service.py`); migrations `c4d7e81f2a90` and `d1a7f2c6b483`
+   `domain/identity/service/`); migrations `c4d7e81f2a90` and `d1a7f2c6b483`
    gave back the names already taken, the second matching case-insensitively
    and ignoring a trailing organisasjonsform.
 2. **No screen shows an account name, and the API does not send one.**
@@ -266,7 +269,7 @@ portals (`timelister.myntos.no` and `ansatt.myntos.no`):
   built exclusively by the optional `myntos-ki` plugin's `employee_chat` module
   (which never imports ledger, voucher, invoice, bank, or colleague queries),
   and confirm-before-creating proposals accept only `registrer_timer`.
-- **Remote MCP isolation**: `tools/list` omits all 7 accounting tools for
+- **Remote MCP isolation**: `tools/list` omits all 11 accounting tools for
   callers without `ledger:read`, exposing only the 8 self-scoped employee and
   timelister tools (`list_my_projects`, `get_my_week`, `log_my_hours`,
   `start_my_clock`, `stop_my_clock`, `get_my_shifts`, `get_my_vacation_balance`,

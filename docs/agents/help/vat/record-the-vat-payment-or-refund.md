@@ -1,6 +1,6 @@
 ---
 title: Record the VAT payment or refund
-description: How a person records in Myntos that the VAT from a sent mva-melding has been paid to Skatteetaten, or that a VAT refund has come in, with «Før betalingen» on the MVA page or by hand on the Betaling page. Use when someone asks how to book the payment of the mva, which category to use for paying the VAT, how to record money back from Skatteetaten, or what «Før betalingen» does.
+description: How a person records in Myntos that the VAT from a sent mva-melding has been paid to Skatteetaten, or that a VAT refund has come in, with «Før betalingen» on the MVA page or by hand on the Bokfør page. Use when someone asks how to book the payment of the mva, which category to use for paying the VAT, how to record money back from Skatteetaten, or what «Før betalingen» does.
 pages: /mva/ /kontantstrom/
 skill: myntos-mva
 ---
@@ -9,7 +9,7 @@ skill: myntos-mva
 
 When the MVA-melding is sent, Myntos moves the termin's VAT onto account 2740,
 which then holds what is owed to (or by) Skatteetaten. Paying it, or receiving
-a refund, is recorded on «Betaling» like any other payment, with a category of
+a refund, is recorded on «Bokfør» like any other payment, with a category of
 its own. It is not a cost and not an income, and it must not go into a new
 melding. The MVA page has a button that fills the form in.
 
@@ -36,7 +36,7 @@ The quick way, from the MVA page:
 1. Open `https://myntos.no/mva/`. On the termin's row, under «Se meldingen»,
    press «Før betalingen» («Før tilbakebetalingen» for a refund). The same
    button is on the sent melding under «Meldinger for terminen».
-2. «Betaling» opens with the form filled in: «Penger ut» (or «Penger inn»),
+2. «Bokfør» opens with the form filled in: «Penger ut» (or «Penger inn»),
    the category, the amount, Skatteetaten as the other party, a description
    with the termin and the KID, and Skatteetaten's receipt attached as the
    bilag. The fields from the melding are marked «Fra mva-meldingen», and the
@@ -46,7 +46,7 @@ The quick way, from the MVA page:
 
 By hand:
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`).
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
 2. In «Registrer en betaling», upload the bank's payment confirmation, or
    click «Ingen bilag? Fyll inn manuelt».
 3. Choose «Penger ut» for a payment to Skatteetaten, or «Penger inn» for a

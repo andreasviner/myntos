@@ -16,8 +16,10 @@ from pypdf import PdfReader
 from myntos.core.config import get_settings
 from myntos.domain.lonn import benefits
 from myntos.domain.lonn.errors import InvalidPayrollDataError
+from myntos.domain.server_errors.recorder import RECORDER
 from tests.conftest import (
     PASSWORD,
+    TEST_ORIGIN,
     agent_header,
     join_company,
     register,
@@ -58,12 +60,14 @@ def test_2026_ekom_and_firmabil_statutory_calculations() -> None:
     with pytest.raises(InvalidPayrollDataError):
         benefits.compute_ekom_monthly_value(Decimal("-1.00"))
 
-    # Year-versioned statutory rate table: 2025 (362 300) vs 2026 (370 300) vs 2027 (provisional).
+    # Year-versioned statutory rate table: 2025/2026 brackets, 2027 two-part, 2028 provisional.
     assert benefits.benefit_rates_for_year(2025).firmabil_bracket == Decimal("362300.00")
     assert benefits.benefit_rates_for_year(2025).provisional is False
     assert benefits.benefit_rates_for_year(2026).firmabil_bracket == Decimal("370300.00")
     assert benefits.benefit_rates_for_year(2026).provisional is False
-    assert benefits.benefit_rates_for_year(2027).provisional is True
+    assert benefits.benefit_rates_for_year(2027).provisional is False
+    assert benefits.benefit_rates_for_year(2027).uses_two_part_firmabil is True
+    assert benefits.benefit_rates_for_year(2028).provisional is True
 
     # Firmabil below 370 300 kr bracket (30 %): 300 000 * 0.30 = 90 000 / 12 = 7 500.00 kr/mo.
     assert benefits.compute_firmabil_annual_value(Decimal("300000.00"), year=2026) == Decimal(
@@ -699,7 +703,7 @@ def test_firmabil_drops_to_75_percent_across_payroll_years_and_preserves_overrid
             == 201
         )
 
-    # Employee 1: standard-rule car registered in 2023, assigned in 2026 (list price 500 000 kr).
+    # Employee 1: standard-rule electric car registered in 2023, assigned in 2026 (500 000 kr).
     car_std = write(
         client,
         "POST",
@@ -710,6 +714,7 @@ def test_firmabil_drops_to_75_percent_across_payroll_years_and_preserves_overrid
             "description": "Firmabil 2023",
             "car_list_price": "500000.00",
             "car_first_reg_year": 2023,
+            "car_fuel_type": "elbil",
             "start_date": "2026-01-01",
         },
     )
@@ -753,11 +758,12 @@ def test_firmabil_drops_to_75_percent_across_payroll_years_and_preserves_overrid
     assert Decimal(str(lines_2026[emp2_id]["taxable_benefits"])) == Decimal("7500.00")
     assert not any("naturalytelser" in w for w in warn_2026)
 
-    # 2027: car is older than 3 years on 1 Jan 2027 (2027 - 2023 = 4 > 3) -> drops to 75 % basis!
-    # 75 % of 500 000 = 375 000 -> (370 300 * 0.30 + 4 700 * 0.20) / 12 = 112 030 / 12 = 9 335.83.
-    # Provisional-rates warning is emitted for 2027 naturalytelser while 2027 payroll runs cleanly.
+    # 2027: car is older than 3 years on 1 Jan 2027 (2027 - 2023 = 4 > 3) -> enacted 2027 two-part
+    # model applies 75 % ONLY to the 20 % list-price component, NOT to the fixed surcharge:
+    # (500 000 * 0.75 * 0.20 + 16 200) / 12 = (75 000 + 16 200) / 12 = 91 200 / 12 = 7 600.00 kr.
+    # 2027 rates are confirmed (no provisional-rates warning).
     lines_2027, warn_2027 = _preview_lines(2027)
-    assert Decimal(str(lines_2027[emp1_id]["taxable_benefits"])) == Decimal("9335.83")
+    assert Decimal(str(lines_2027[emp1_id]["taxable_benefits"])) == Decimal("7600.00")
     assert Decimal(str(lines_2027[emp1_id]["aga_amount"])) < Decimal(
         str(lines_2026[emp1_id]["aga_amount"])
     )
@@ -765,7 +771,7 @@ def test_firmabil_drops_to_75_percent_across_payroll_years_and_preserves_overrid
         str(lines_2026[emp1_id]["forskuddstrekk"])
     )
     assert Decimal(str(lines_2027[emp2_id]["taxable_benefits"])) == Decimal("7500.00")
-    assert any("2027" in w and "naturalytelser" in w for w in warn_2027)
+    assert not any("foreløpige" in w for w in warn_2027)
 
     # 2028 payroll preview refuses explicitly because 2028 AGA/tax rates are not published yet.
     res_2028 = write(
@@ -776,7 +782,7 @@ def test_firmabil_drops_to_75_percent_across_payroll_years_and_preserves_overrid
     )
     assert res_2028.status_code == 422, res_2028.text
 
-    # PATCH with recalculate_value=True and year=2027 computes against 2027, not start_date.year.
+    # PATCH with recalculate_value=True and year=2027 computes against enacted 2027 two-part model.
     recalc = write(
         client,
         "PATCH",
@@ -784,4 +790,235 @@ def test_firmabil_drops_to_75_percent_across_payroll_years_and_preserves_overrid
         json={"recalculate_value": True, "year": 2027},
     )
     assert recalc.status_code == 200, recalc.text
-    assert Decimal(recalc.json()["monthly_taxable_value"]) == Decimal("9335.83")
+    assert Decimal(recalc.json()["monthly_taxable_value"]) == Decimal("7600.00")
+
+
+def test_benefits_deductions_and_pay_codes_return_domain_422_without_error_log(
+    client: TestClient, payroll_pii_key: str
+) -> None:
+    """User-typed mistakes on /lonn/ benefit/deduction/pay-code forms return localized 422s.
+
+    Regression test for myntos#54: submitting ``POST /lonn/naturalytelser`` with an
+    empty ``description`` (or Norwegian decimals / blank dates / invalid years) from
+    the ``novalidate`` form must raise ``InvalidPayrollDataError`` (422 WARNING,
+    localized in ``nb`` and ``en``) instead of ``RequestValidationError`` (ERROR on
+    ``/drift/``). Missing required JSON keys still log ``RequestValidationError``.
+    """
+    session = register(client, email="lonn-ben-val@example.no")
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, orgnr="910000047", name="Naturalytelse Test AS")
+    cid = int(company["id"])
+
+    emp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/lonn/ansatte",
+        json={"full_name": "Kari Naturalytelse", "fnr": TENOR_FNR_1},
+    ).json()
+    emp_id = int(emp["id"])
+
+    benefits_url = f"/api/v1/companies/{cid}/lonn/naturalytelser"
+    deductions_url = f"/api/v1/companies/{cid}/lonn/trekk"
+    paycodes_url = f"/api/v1/companies/{cid}/lonn/lonnsarter"
+    RECORDER.take()
+
+    # 1. Naturalytelser: blank description, blank start_date, bad decimals/years -> domain 422.
+    for bad_payload, expected_nb in (
+        (
+            {
+                "employee_id": emp_id,
+                "benefit_kind": "ekom",
+                "description": "",
+                "start_date": f"{THIS_YEAR}-01-01",
+            },
+            "beskrivelse",
+        ),
+        (
+            {
+                "employee_id": emp_id,
+                "benefit_kind": "ekom",
+                "description": "   ",
+                "start_date": f"{THIS_YEAR}-01-01",
+            },
+            "beskrivelse",
+        ),
+        (
+            {
+                "employee_id": emp_id,
+                "benefit_kind": "ekom",
+                "description": "Mobil",
+                "start_date": "",
+            },
+            "startdato",
+        ),
+        (
+            {
+                "employee_id": emp_id,
+                "benefit_kind": "ekom",
+                "description": "Mobil",
+                "monthly_taxable_value": "366 kr",
+                "start_date": f"{THIS_YEAR}-01-01",
+            },
+            "skattepliktig verdi",
+        ),
+        (
+            {
+                "employee_id": emp_id,
+                "benefit_kind": "firmabil",
+                "description": "Firmabil",
+                "car_list_price": "550 000 kr",
+                "start_date": f"{THIS_YEAR}-01-01",
+            },
+            "listepris",
+        ),
+        (
+            {
+                "employee_id": emp_id,
+                "benefit_kind": "firmabil",
+                "description": "Firmabil",
+                "car_list_price": "550000",
+                "car_first_reg_year": "1920",
+                "start_date": f"{THIS_YEAR}-01-01",
+            },
+            "førstegangsregistreringsår",
+        ),
+        (
+            {
+                "employee_id": emp_id,
+                "benefit_kind": "firmabil",
+                "description": "Firmabil",
+                "car_list_price": "550000",
+                "car_first_reg_year": "ikke-år",
+                "start_date": f"{THIS_YEAR}-01-01",
+            },
+            "førstegangsregistreringsår",
+        ),
+    ):
+        resp = write(client, "POST", benefits_url, json=bad_payload)
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["code"] == "invalid_payroll_data"
+        assert expected_nb in resp.json()["detail"].lower()
+
+    # English clients get localized English detail without triggering I18nLeakError.
+    en_benefit = client.post(
+        benefits_url,
+        json={
+            "employee_id": emp_id,
+            "benefit_kind": "ekom",
+            "description": "",
+            "start_date": f"{THIS_YEAR}-01-01",
+        },
+        headers={"Origin": TEST_ORIGIN, "Accept-Language": "en"},
+    )
+    assert en_benefit.status_code == 422, en_benefit.text
+    assert en_benefit.json()["code"] == "invalid_payroll_data"
+    assert en_benefit.json()["detail"] == "The benefit in kind must have a description."
+
+    # Norwegian formatted decimals are accepted cleanly on POST and PATCH.
+    created_benefit = write(
+        client,
+        "POST",
+        benefits_url,
+        json={
+            "employee_id": emp_id,
+            "benefit_kind": "firmabil",
+            "description": "Firmabil elbil",
+            "car_list_price": "500 000,00",
+            "car_first_reg_year": str(THIS_YEAR),
+            "start_date": f"{THIS_YEAR}-01-01",
+        },
+    )
+    assert created_benefit.status_code == 201, created_benefit.text
+    benefit_id = int(created_benefit.json()["id"])
+    assert Decimal(created_benefit.json()["car_list_price"]) == Decimal("500000.00")
+
+    bad_benefit_patch = write(
+        client,
+        "PATCH",
+        f"{benefits_url}/{benefit_id}",
+        json={"description": ""},
+    )
+    assert bad_benefit_patch.status_code == 422
+    assert bad_benefit_patch.json()["code"] == "invalid_payroll_data"
+
+    ok_benefit_patch = write(
+        client,
+        "PATCH",
+        f"{benefits_url}/{benefit_id}",
+        json={"car_list_price": "300.000,00", "recalculate_value": True},
+    )
+    assert ok_benefit_patch.status_code == 200, ok_benefit_patch.text
+    assert Decimal(ok_benefit_patch.json()["car_list_price"]) == Decimal("300000.00")
+
+    # 2. Deductions: blank creditor_name / bad amounts -> localized domain 422.
+    bad_ded = write(
+        client,
+        "POST",
+        deductions_url,
+        json={
+            "employee_id": emp_id,
+            "deduction_kind": "utleggstrekk",
+            "creditor_name": "",
+            "monthly_amount": "1500",
+            "start_date": f"{THIS_YEAR}-01-01",
+        },
+    )
+    assert bad_ded.status_code == 422, bad_ded.text
+    assert bad_ded.json()["code"] == "invalid_payroll_data"
+
+    en_ded = client.post(
+        deductions_url,
+        json={
+            "employee_id": emp_id,
+            "deduction_kind": "utleggstrekk",
+            "creditor_name": "",
+            "monthly_amount": "1500",
+            "start_date": f"{THIS_YEAR}-01-01",
+        },
+        headers={"Origin": TEST_ORIGIN, "Accept-Language": "en"},
+    )
+    assert en_ded.status_code == 422
+    assert en_ded.json()["detail"] == "Creditor / recipient of the deduction must be specified."
+
+    ok_ded = write(
+        client,
+        "POST",
+        deductions_url,
+        json={
+            "employee_id": emp_id,
+            "deduction_kind": "fagforening",
+            "creditor_name": "Tekna",
+            "monthly_amount": "1 250,50",
+            "start_date": f"{THIS_YEAR}-01-01",
+        },
+    )
+    assert ok_ded.status_code == 201, ok_ded.text
+    assert Decimal(ok_ded.json()["monthly_amount"]) == Decimal("1250.50")
+
+    # 3. Custom pay codes: empty code/name or short gl_account -> localized domain 422.
+    for bad_pc in (
+        {"code": "", "name": "Styre", "category": "styrehonorar", "gl_account": "5330"},
+        {"code": "STYRE", "name": "", "category": "styrehonorar", "gl_account": "5330"},
+        {"code": "STYRE", "name": "Styre", "category": "styrehonorar", "gl_account": "53"},
+    ):
+        resp = write(client, "POST", paycodes_url, json=bad_pc)
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["code"] == "invalid_payroll_data"
+
+    en_pc = client.post(
+        paycodes_url,
+        json={"code": "STYRE", "name": "", "category": "styrehonorar", "gl_account": "5330"},
+        headers={"Origin": TEST_ORIGIN, "Accept-Language": "en"},
+    )
+    assert en_pc.status_code == 422
+    assert en_pc.json()["detail"] == "The pay code must have a name."
+
+    # None of these user form inputs should pollute /drift/.
+    assert RECORDER.take() == []
+
+    # True contract mismatches (missing JSON keys) still hit RequestValidationError -> /drift/.
+    broken_contract = write(client, "POST", benefits_url, json={})
+    assert broken_contract.status_code == 422
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert recorded[0].exception == "fastapi.exceptions.RequestValidationError"

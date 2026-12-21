@@ -17,7 +17,7 @@ import {
   parseOverrideExtraTaxMinPercent,
   parseOverrideTargetTax,
 } from '../lonn';
-import type { LonnPageContext } from './state';
+import { refreshSafely, type LonnPageContext } from './state';
 
 export interface DraftEditorBundle {
   editorForm: HTMLFormElement;
@@ -469,7 +469,7 @@ export function buildDraftEditorForm(
           `Oppdaterte utkastet for ${formatPeriodLabel(updated.year, updated.month)}.`,
           'ok',
         );
-        return ctx.actions.refreshAll();
+        return refreshSafely(ctx);
       })
       .catch((err: unknown) => {
         setStatus(

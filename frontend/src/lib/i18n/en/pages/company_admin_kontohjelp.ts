@@ -15,7 +15,7 @@ const HELP_TOPIC_LABELS: Record<string, string> = {
   'Alle temaer': 'All topics',
   'Kom i gang': 'Get started',
   'Oversikt og frister': 'Overview and deadlines',
-  'Betaling og bilag': 'Payments and vouchers',
+  'Bokfør og bilag': 'Post and vouchers',
   'Reise og kjørebok': 'Travel and mileage log',
   Bilag: 'Vouchers',
   'Regnskap og budsjett': 'Financial reports and budget',
@@ -58,8 +58,10 @@ const ACCOUNT_DESCRIPTIONS: Record<string, string> = {
   'Salgsinntekt, avgiftspliktig høy sats': 'Sales revenue, taxable standard rate (25%)',
   'Salgsinntekt, avgiftspliktig middels sats': 'Sales revenue, taxable reduced rate (15%)',
   'Salgsinntekt, avgiftspliktig lav sats': 'Sales revenue, taxable low rate (12%)',
+  'Salgsinntekt, avgiftsfri (0 % mva)': 'Sales revenue, zero-rated (0% VAT)',
   'Salgsinntekt, utenfor merverdiavgiftsloven': 'Sales revenue, outside the VAT Act',
   'Salgsinntekt, utførsel (avgiftsfri)': 'Sales revenue, exports (zero-rated)',
+  'Salgsinntekt, unntatt merverdiavgift': 'Sales revenue, exempt from VAT (outside VAT Act)',
   'Annen driftsinntekt': 'Other operating income',
   Renteinntekt: 'Interest income',
   Valutagevinst: 'Foreign exchange gain',
@@ -351,8 +353,8 @@ const EXACT: Record<string, string> = {
   '6900 Telefon og internett': '6900 Phone and internet',
 
   // --- APP_PATH_LABELS (with and without trailing arrow) ---
-  'Før under Betaling': 'Record under Payments',
-  'Før under Betaling →': 'Record under Payments →',
+  'Før under Bokfør': 'Record under Post',
+  'Før under Bokfør →': 'Record under Post →',
   'Gå til Faktura': 'Go to Invoices',
   'Gå til Faktura →': 'Go to Invoices →',
   'Gå til Tilbud og ordre': 'Go to Quotes and orders',
@@ -363,8 +365,8 @@ const EXACT: Record<string, string> = {
   'Gå til Timer og prosjekter →': 'Go to Time and projects →',
   'Før leverandørfaktura': 'Record supplier invoice',
   'Før leverandørfaktura →': 'Record supplier invoice →',
-  'Gå til Mottatt': 'Go to Inbox',
-  'Gå til Mottatt →': 'Go to Inbox →',
+  'Gå til Innboks': 'Go to Inbox',
+  'Gå til Innboks →': 'Go to Inbox →',
   'Gå til Bankavstemming': 'Go to Bank reconciliation',
   'Gå til Bankavstemming →': 'Go to Bank reconciliation →',
   'Før under Reise og kjørebok': 'Record under Travel and mileage log',
@@ -440,6 +442,22 @@ const EXACT: Record<string, string> = {
   'Omvendt avgiftsplikt 25 %: kode 86 (med fradragsrett) eller kode 87 (uten).':
     'Reverse-charge VAT 25%: code 86 (with right to deduct) or code 87 (without right to deduct).',
   'Merverdiavgiftsloven § 3-30 og § 11-3': 'VAT Act (Merverdiavgiftsloven) §§ 3-30 and 11-3',
+  'Konsulenttjenester og frilansere fra utlandet':
+    'Consultants and freelancers from abroad',
+  'Fjernleverbare konsulent- og frilanstjenester fra utlandet (f.eks. Storbritannia, EU eller USA) registreres i fakturavalutaen på /leverandorfaktura/ med 6700 og omvendt avgiftsplikt (kode 86 eller 87). Betales med PSD2-utenlandsbetaling, pain.001 eller nettbank med automatisk valutadifferanse på 8060/8160.':
+    'Remotely delivered consulting and freelance services from abroad (e.g. UK, EU, or US) are registered in the invoice currency on /leverandorfaktura/ under 6700 with reverse-charge VAT (code 86 or 87). Pay via PSD2 cross-border FX, pain.001, or online bank with automatic FX gain/loss on 8060/8160.',
+  'Omvendt avgiftsplikt 25 %: kode 86 (med fradragsrett, netto 0 kr) eller kode 87 (uten fradragsrett, eller ikke mva-registrert over 2 000 kr i kvartalet).':
+    'Reverse-charge VAT 25%: code 86 (with right to deduct, NOK 0 net) or code 87 (without right to deduct, or non-VAT-registered over NOK 2,000 per quarter).',
+  'Merverdiavgiftsloven § 3-30, § 11-3 og § 15-6, skatteloven § 6-1':
+    'VAT Act (Merverdiavgiftsloven) §§ 3-30, 11-3, and 15-6, Tax Act (Skatteloven) § 6-1',
+  'Salg og fakturering til kunder i utlandet (eksport)':
+    'Sales and invoicing to foreign customers (export)',
+  'Salg til kunder utenfor Norge føres normalt på 3120 med 0 % eksport-mva (kode 52). På /faktura/ kan du utstede faktura på engelsk og i GBP, EUR eller USD med kurs fra Norges Bank, IBAN/BIC og automatisk 8060/8160 ved innbetaling.':
+    'Sales to customers outside Norway are normally booked to 3120 with 0% export VAT (code 52). On /faktura/ you can issue invoices in English and in GBP, EUR, or USD with Norges Bank exchange rates, IBAN/BIC, and automatic 8060/8160 FX settlement on payment.',
+  'Avgiftsfri utførsel (0 % mva): bruk kode 52 (mval. § 6-21 / § 6-22).':
+    'Zero-rated export (0% VAT): use code 52 (VAT Act §§ 6-21 / 6-22).',
+  'Merverdiavgiftsloven § 6-21 og § 6-22, bokføringsforskriften § 5-1-1 nr. 6':
+    'VAT Act (Merverdiavgiftsloven) §§ 6-21 and 6-22, Bookkeeping Regulations § 5-1-1(6)',
   'Mat og drikke for kunder og forretningsforbindelser er normalt ikke fradragsberettiget og gir aldri mva-fradrag. Før på 7360 med mva-kode 0 og noter deltakere og formål.':
     'Food and drink for clients and business contacts (representasjon) is normally non-deductible for tax and never qualifies for VAT deduction. Post to 7360 with VAT code 0 and record attendees and purpose.',
   'Ingen mva-fradrag (kode 0).': 'No VAT deduction (code 0).',
@@ -499,7 +517,7 @@ const EXACT: Record<string, string> = {
   'Alle temaer (350)': 'All topics (350)',
   'Kom i gang (14)': 'Get started (14)',
   'Oversikt og frister (12)': 'Overview and deadlines (12)',
-  'Betaling og bilag (26)': 'Payments and vouchers (26)',
+  'Bokfør og bilag (26)': 'Post and vouchers (26)',
   'Reise og kjørebok (7)': 'Travel and mileage log (7)',
   'Bilag (6)': 'Vouchers (6)',
   'Regnskap og budsjett (14)': 'Financial reports and budget (14)',
@@ -554,8 +572,8 @@ const EXACT: Record<string, string> = {
     "Share capital (2000), owner's account (2060), loans (2220), accounts payable (2400), VAT (2700–2740)",
   'Klasse 3: Salgsinntekter': 'Class 3: Sales revenue',
   'Klasse 3: Salgs- og driftsinntekter': 'Class 3: Sales and operating revenue',
-  'Salg 25 % (3000), 15 % (3010), 12 % (3020), utenfor mva (3100), eksport (3120)':
-    'Sales 25% VAT (3000), 15% (3010), 12% (3020), outside VAT scope (3100), exports (3120)',
+  'Salg 25 % (3000), 15 % (3010), 12 % (3020), avgiftsfritt (3100), eksport (3120), unntatt mva (3200)':
+    'Sales 25% VAT (3000), 15% (3010), 12% (3020), zero-rated (3100), exports (3120), VAT-exempt (3200)',
   'Klasse 4: Varekostnad': 'Class 4: Cost of goods sold',
   'Varekjøp for videresalg og innsatsvarer i produksjon (4000)':
     'Goods purchased for resale and production inputs (4000)',
@@ -624,6 +642,14 @@ const EXACT: Record<string, string> = {
     'Reverse-charge VAT 25%: use code 86 (with right to deduct) or code 87 (without right to deduct). Non-VAT-registered businesses with purchases over NOK 2,000 per quarter must file a separate reverse-charge VAT return.',
   'Merverdiavgiftsloven § 3-30, § 11-3 og § 15-6':
     'VAT Act (Merverdiavgiftsloven) §§ 3-30, 11-3, and 15-6',
+  'Kjøper selskapet fjernleverbare konsulent-, IT-, design- eller frilanstjenester fra en leverandør i utlandet (for eksempel Storbritannia, EU eller USA), faktureres det uten norsk mva. Registrer leverandørfakturaen i fakturavalutaen (GBP, EUR, USD mfl.) på /leverandorfaktura/ (Norges Bank-kurs hentes automatisk), før på 6700 (eller 6810/7320) og bruk omvendt avgiftsplikt (kode 86 med fradragsrett, kode 87 uten). Betal fra Norge via direkte PSD2-utenlandsbetaling (IBAN og BIC/SWIFT), pain.001 på /betalinger/ eller nettbanken; eventuell valutadifferanse føres automatisk på 8060 eller 8160. Utføres fysisk arbeid i Norge av utenlandsk oppdragstaker, må oppdraget også vurderes for RF-1199 hos Skatteetaten.':
+    'When your company buys remotely delivered consulting, IT, design, or freelance services from a supplier abroad (for example the UK, EU, or US), the bill is invoiced without Norwegian VAT. Register the supplier invoice in its billing currency (GBP, EUR, USD, etc.) on /leverandorfaktura/ (Norges Bank exchange rate is fetched automatically), post to 6700 (or 6810/7320), and apply reverse-charge VAT (code 86 with deduction, code 87 without). Pay from Norway via direct PSD2 cross-border FX (IBAN and BIC/SWIFT), pain.001 on /betalinger/, or your online bank; any FX difference posts automatically to 8060 or 8160. If a foreign contractor performs physical work in Norway, also check RF-1199 reporting with Skatteetaten.',
+  'Omvendt avgiftsplikt 25 %: kode 86 (med fradragsrett, netto 0 kr) eller kode 87 (uten fradragsrett, eller ikke mva-registrert ved kjøp over 2 000 kr i kvartalet).':
+    'Reverse-charge VAT 25%: code 86 (with right to deduct, NOK 0 net) or code 87 (without right to deduct, or non-VAT-registered on purchases over NOK 2,000 per quarter).',
+  'Salg av varer og fjernleverbare tjenester til kunder utenfor Norge (for eksempel Storbritannia, EU eller USA) er normalt avgiftsfri utførsel på konto 3120 med mva-kode 52 (0 % mva). På /faktura/ kan du velge engelsk PDF og e-post, fakturere i GBP, EUR, USD eller annen valuta med automatisk kurs fra Norges Bank, og vise selskapets IBAN og BIC/SWIFT. Valutadifferanse ved innbetaling føres automatisk på 8060 eller 8160, og årsavslutningens valutavurdering (§ 5-9) finnes på /leverandorfaktura/. Merk at Myntos fører regnskap for norske selskaper (NS 4102 og NOK), ikke utenlandskregistrerte selskaper.':
+    'Sales of goods and remotely delivered services to customers outside Norway (for example the UK, EU, or US) are normally zero-rated exports on account 3120 with VAT code 52 (0% VAT). On /faktura/ you can choose English PDF and email, invoice in GBP, EUR, USD, or another currency with automatic Norges Bank exchange rates, and display your company IBAN and BIC/SWIFT. Realized FX differences on payment post automatically to 8060 or 8160, and year-end FX revaluation (§ 5-9) is available on /leverandorfaktura/. Note that Myntos keeps accounts for Norwegian companies (NS 4102 and NOK), not foreign-registered entities.',
+  'Avgiftsfri utførsel (0 % mva): bruk kode 52 (mval. § 6-21 / § 6-22). Faktura i utenlandsk valuta viser lovpålagt mva-omregning i NOK (§ 5-1-1 nr. 6).':
+    'Zero-rated export (0% VAT): use code 52 (VAT Act §§ 6-21 / 6-22). Foreign-currency invoices include the statutory NOK VAT restatement (Bookkeeping Regulations § 5-1-1(6)).',
 
   'Domene, webhotell og e-posttjenester': 'Domain names, web hosting, and email services',
   'Domeneavgifter, webhotell, DNS og e-posttjenester er løpende IT-kostnader på konto 6810. Sjekk om leverandøren er norsk (med norsk mva på fakturaen) eller utenlandsk (omvendt avgiftsplikt kode 86).':
@@ -936,8 +962,8 @@ const EXACT: Record<string, string> = {
 
   'Salgsinntekt (varer og tjenester, med eller uten mva)':
     'Sales revenue (goods and services, with or without VAT)',
-  'Ordinært avgiftspliktig salg i Norge føres på 3000 (25 %, kode 3), 3010 (15 % mat, kode 31) eller 3020 (12 % persontransport/overnatting, kode 33). Er bedriften ikke mva-registrert eller omsetningen er unntatt (for eksempel helse eller undervisning), brukes 3100 (kode 6). Salg til kunder i utlandet (utførsel) føres på 3120 (kode 52). Opprett faktura på /faktura/ for automatisk nummerering, EHF og reskontro.':
-    'Standard taxable sales in Norway go to 3000 (25%, code 3), 3010 (15% food, code 31), or 3020 (12% passenger transport/lodging, code 33). If the business is not VAT-registered or the supply is exempt (e.g. healthcare or education), use 3100 (code 6). Exports to foreign customers go to 3120 (code 52). Issue invoices on /faktura/ for automatic numbering, EHF, and sub-ledger tracking.',
+  'Ordinært avgiftspliktig salg i Norge føres på 3000 (25 %, kode 3), 3010 (15 % mat, kode 31) eller 3020 (12 % persontransport/overnatting, kode 33). Avgiftsfritt salg (0 % mva, f.eks. bøker) og vanlig salg før mva-registrering føres på 3100, mens omsetning unntatt fra mva-loven (f.eks. helse eller undervisning) føres på 3200 (kode 6, teller ikke mot 50 000 kr-grensen). Salg til kunder i utlandet (utførsel) føres på 3120 (kode 52). Opprett faktura på /faktura/ for automatisk nummerering, EHF og reskontro.':
+    'Standard taxable sales in Norway go to 3000 (25%, code 3), 3010 (15% food, code 31), or 3020 (12% passenger transport/lodging, code 33). Zero-rated sales (0% VAT, e.g. books) and ordinary sales before VAT registration go to 3100, while turnover exempt from the VAT Act (e.g. healthcare or education) goes to 3200 (code 6, excluded from the 50,000 NOK threshold). Exports to foreign customers go to 3120 (code 52). Issue invoices on /faktura/ for automatic numbering, EHF, and sub-ledger tracking.',
   'Kode 3 (25 %), kode 31 (15 %), kode 33 (12 %), kode 6 (utenfor mva) eller kode 52 (eksport 0 %).':
     'Code 3 (25%), code 31 (15%), code 33 (12%), code 6 (outside VAT), or code 52 (exports 0%).',
   'Bokføringsforskriften § 5-1, mval. § 3-1, § 5-1 og § 6-21':
@@ -1102,6 +1128,8 @@ const EXACT: Record<string, string> = {
     'Set up linear accounting depreciation vs. declining-balance (saldo) tax depreciation',
   'Manage owned securities and tax formue values':
     'Manage owned securities and wealth tax (formue) values',
+  'Manage owned securities, brokerage accounts (1960), and tax formue values':
+    'Manage owned securities, brokerage accounts (1960), and tax wealth (formue) values',
   'Report AS dividends in Aksjonærregisteroppgaven (RF-1086)':
     'Report AS dividends in the shareholder register statement (RF-1086)',
   'Download annual Sammenstillingsoppgave for employees':
@@ -1269,6 +1297,8 @@ const EXACT: Record<string, string> = {
   'Delete a draft invoice': 'Delete a draft invoice',
   'Download an invoice': 'Download an invoice',
   'Fix an invoice that cannot be issued': 'Fix an invoice that cannot be issued',
+  'Handle cross-border suppliers, freelancers, and foreign customers':
+    'Handle cross-border suppliers, freelancers, and foreign customers',
   'How invoice numbers work': 'How invoice numbers work',
   'Invoice in a foreign currency': 'Invoice in a foreign currency',
   'Issue an invoice': 'Issue an invoice',
@@ -1495,6 +1525,7 @@ const EXACT: Record<string, string> = {
     'Manage bureau AML/KYC, engagement letters, quality checklists and 2FA policy',
   'Read the board list and its access marks': 'Read the board list and its access marks',
   'Register for e-invoicing': 'Register for e-invoicing',
+  'Register for e-invoicing (EHF over Peppol)': 'Register for e-invoicing (EHF over Peppol)',
   'Remove a bank account': 'Remove a bank account',
   'Remove a member': 'Remove a member',
   'Roles and what each may do': 'Roles and what each may do',
@@ -1518,6 +1549,7 @@ const EXACT: Record<string, string> = {
   'Self-host an AI model for Myntos': 'Self-host an AI model for Myntos',
   'Stop an integration key': 'Stop an integration key',
   'Turn off keys for the company': 'Turn off keys for the company',
+  'Use Myntos LLM documentation and AI support': 'Use Myntos LLM documentation and AI support',
   'Use the Myntos API and developer portal': 'Use the Myntos API and developer portal',
   "What an AI's key can never do": "What an AI's key can never do",
   "When an AI's key stops working": "When an AI's key stops working",

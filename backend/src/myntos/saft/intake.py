@@ -41,6 +41,7 @@ import asyncio
 import io
 import json
 import logging
+import re
 import zipfile
 import zlib
 from collections.abc import AsyncIterator, Sequence
@@ -56,6 +57,7 @@ from myntos.saft.models import FileKind, ImportPurpose
 from myntos.storage.working import Stored, WorkingStore
 
 logger = logging.getLogger(__name__)
+_SAFT_NAME_RE = re.compile(r"saf[-_]?t", re.IGNORECASE)
 
 #: The largest upload the import of several years takes, and so the largest
 #: file. Fiken's complete export was 350 MB for one company and nearly 600 MB
@@ -108,6 +110,7 @@ async def keep_saft_files(
     *,
     format_override: str = "auto",
     software_hint: str | None = None,
+    fra_aar: int | None = None,
 ) -> list[KeptFile]:
     """Store every ledger export in ``uploads`` (SAF-T, Tripletex CSV, SIE4, GBAT10, CSV/XLSX)."""
     if not uploads:
@@ -118,6 +121,7 @@ async def keep_saft_files(
     for upload in uploads:
         _check_size(upload, MAX_UPLOAD_BYTES, InvalidSaftFileError)
     kept: list[KeptFile] = []
+    skipped_years: list[int] = []
     try:
         remaining = list(uploads)
         # If the user unpacked Tripletex's «Årsregnskap» ZIP and dropped the
@@ -135,6 +139,15 @@ async def keep_saft_files(
                 kept,
                 format_override=fmt,
                 software_hint=software_hint,
+                fra_aar=fra_aar,
+                skipped_years=skipped_years,
+            )
+        if _read(kept) == 0 and skipped_years and fra_aar is not None:
+            first_y, last_y = min(skipped_years), max(skipped_years)
+            span = str(first_y) if first_y == last_y else f"{first_y}\u2013{last_y}"
+            raise InvalidSaftFileError(
+                f"ingen av SAF-T-filene gjelder fra og med {fra_aar} (filene gjelder {span}). "
+                "Velg et tidligere startår, eller la startår stå tomt"
             )
         _check_count(purpose, _read(kept))
     except Exception:
@@ -211,6 +224,12 @@ def _check_size(
 ) -> None:
     name = upload.filename or "filen"
     if upload.size is not None and upload.size > limit:
+        logger.error(
+            "SAF-T upload rejected: file size exceeded limit (kind=%s, bytes=%d, limit=%d)",
+            "printout" if error is InvalidPrintoutError else "saft",
+            upload.size,
+            limit,
+        )
         if error is InvalidPrintoutError:
             raise error(
                 f"«{name}» er større enn {_size(limit)}. Skriv ut en kortere periode om gangen"
@@ -237,8 +256,14 @@ def _check_count(purpose: ImportPurpose, count: int) -> None:
             f"fører nå. Her er det {count}"
         )
     if count > move.MAX_FILES:
+        logger.error(
+            "SAF-T upload rejected: file count exceeded MAX_FILES (count=%d, limit=%d)",
+            count,
+            move.MAX_FILES,
+        )
         raise InvalidSaftFileError(
-            f"Myntos leser høyst {move.MAX_FILES} SAF-T-filer, en for hvert år"
+            f"Myntos leser høyst {move.MAX_FILES} SAF-T-filer, en for hvert år. "
+            "Velg et startår under «Flere valg» for å hente inn nyere år"
         )
 
 
@@ -275,7 +300,9 @@ async def _bundle_loose_tripletex_csvs(
         if head.startswith((_ZIP, b"%PDF")):
             tagged.append((upload, False, False))
             continue
-        is_ledger = formats.is_tripletex_ledger_csv(head)
+        is_ledger = formats.is_tripletex_ledger_csv(
+            head
+        ) and not formats.is_tripletex_subledger_filename(name)
         is_companion = is_ledger or _is_tripletex_companion_csv(name, head)
         tagged.append((upload, is_ledger, is_companion))
     has_ledger = any(is_ledger for _, is_ledger, _ in tagged)
@@ -317,7 +344,7 @@ def _has_binary_documents(archive: zipfile.ZipFile) -> bool:
     return False
 
 
-_MAX_SNIFF_MEMBERS = 20
+_MAX_SNIFF_MEMBERS = 100
 _MAX_SNIFF_TOTAL_BYTES = 64 * 1024 * 1024
 
 
@@ -350,6 +377,13 @@ def _non_saft_zip_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
         if info.file_size == 0 or info.file_size > _MAX_SNIFF_XLSX_BYTES:
             continue
         if probed >= _MAX_SNIFF_MEMBERS or total_sniffed >= _MAX_SNIFF_TOTAL_BYTES:
+            logger.error(
+                "SAF-T intake truncated: non-SAF-T ZIP sniff cap reached "
+                "(probed=%d, max_members=%d, bytes=%d)",
+                probed,
+                _MAX_SNIFF_MEMBERS,
+                total_sniffed,
+            )
             break
         probed += 1
         try:
@@ -364,11 +398,65 @@ def _non_saft_zip_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
         except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError):
             continue
         total_sniffed += len(sample)
-        if formats.can_parse_as_ledger(sample) is not None:
+        detected_fmt = formats.can_parse_as_ledger(sample)
+        if detected_fmt == "tripletex_csv" and formats.is_tripletex_subledger_filename(name):
+            continue
+        if detected_fmt is not None:
             found.append(info)
             if len(found) > move.MAX_FILES:
                 break
     return found
+
+
+def _before_start_year(span: tuple[int, int] | None, fra_aar: int | None) -> bool:
+    return fra_aar is not None and span is not None and span[0] < fra_aar and span[1] < fra_aar
+
+
+def _filter_saft_members_by_year(
+    archive: zipfile.ZipFile, members: list[zipfile.ZipInfo], fra_aar: int
+) -> tuple[list[zipfile.ZipInfo], list[int]]:
+    selected: list[zipfile.ZipInfo] = []
+    skipped: list[int] = []
+    for info in members:
+        try:
+            with archive.open(info) as member:
+                span = reader.saft_header_year_span(member)
+        except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError):
+            span = None
+        if span is not None and _before_start_year(span, fra_aar):
+            skipped.append(span[0])
+            if span[1] != span[0]:
+                skipped.append(span[1])
+            continue
+        selected.append(info)
+    return selected, skipped
+
+
+def _filter_nested_saft_by_year(
+    archive: zipfile.ZipFile, nested: list[reader.NestedSaftMember], fra_aar: int
+) -> tuple[list[reader.NestedSaftMember], list[int]]:
+    selected: list[reader.NestedSaftMember] = []
+    skipped: list[int] = []
+    for item in nested:
+        try:
+            with reader.open_nested_saft_stream(archive, item) as nested_stream:
+                span = reader.saft_header_year_span(nested_stream)
+        except (
+            InvalidSaftFileError,
+            zipfile.BadZipFile,
+            EOFError,
+            zlib.error,
+            RuntimeError,
+            NotImplementedError,
+        ):
+            span = None
+        if span is not None and _before_start_year(span, fra_aar):
+            skipped.append(span[0])
+            if span[1] != span[0]:
+                skipped.append(span[1])
+            continue
+        selected.append(item)
+    return selected, skipped
 
 
 async def _keep_saft(
@@ -379,6 +467,8 @@ async def _keep_saft(
     *,
     format_override: str = "auto",
     software_hint: str | None = None,
+    fra_aar: int | None = None,
+    skipped_years: list[int] | None = None,
 ) -> None:
     """Store the ledger files of one upload, appending each to ``kept`` as it is stored."""
     name = upload.filename or "saft.xml"
@@ -395,12 +485,23 @@ async def _keep_saft(
             # XML file: must be AuditFile (SAF-T). Camt / EHF / other XML
             # produce their specific Norwegian refusals.
             await asyncio.to_thread(reader.refuse_unless_saft, upload.file, f"«{name}»")
+            if fra_aar is not None:
+                span = await asyncio.to_thread(_sniff_saft_year_span, upload.file)
+                if span is not None and _before_start_year(span, fra_aar):
+                    if skipped_years is not None:
+                        skipped_years.append(span[0])
+                        if span[1] != span[0]:
+                            skipped_years.append(span[1])
+                    return
+            _check_count(purpose, _read(kept) + 1)
             stored, size = await _gzipped_into(store, upload.file, name)
             kept.append(KeptFile(filename=name, key=stored.key, size=size))
             return
         if format_override != "saft":
             sample = await asyncio.to_thread(_peek, upload.file, 65536)
             detected = await asyncio.to_thread(formats.can_parse_as_ledger, sample)
+            if detected == "tripletex_csv" and formats.is_tripletex_subledger_filename(name):
+                detected = None
             explicit_text = format_override in {"tripletex_csv", "sie4", "gbat10", "journal_csv"}
             if detected is not None or explicit_text:
                 _check_size(upload, reader.MAX_UPLOAD_BYTES, InvalidSaftFileError)
@@ -436,12 +537,14 @@ async def _keep_saft(
                 if format_override == "kronel_dump" and dump_meta.source_program != "kronel":
                     raise InvalidSaftFileError(
                         f"«{name}» er en Myntos-dump, ikke en Kronel-dump. "
-                        "Bruk «Importer Myntos-dump» i stedet"
+                        "Bruk «Automatisk gjenkjenning» eller velg «Myntos regnskapsdump (ZIP)» "
+                        "under Eksportformat i stedet"
                     )
                 if format_override == "myntos_dump" and dump_meta.source_program != "myntos":
                     raise InvalidSaftFileError(
                         f"«{name}» er en Kronel-dump, ikke en Myntos-dump. "
-                        "Bruk «Flytt fra Kronel» i stedet"
+                        "Bruk «Automatisk gjenkjenning» eller velg «Kronel regnskapsdump (ZIP)» "
+                        "under Eksportformat i stedet"
                     )
                 _check_count(purpose, _read(kept) + 1)
                 bundle = await asyncio.to_thread(formats.extract_ledger_bundle, archive)
@@ -472,10 +575,19 @@ async def _keep_saft(
         # 1. Standard SAF-T XML(s) directly inside the ZIP (Tripletex, Fiken, etc.)
         members = await asyncio.to_thread(reader.saft_members, archive)
         if members:
+            selected_members = members
+            if fra_aar is not None:
+                selected_members, skipped = await asyncio.to_thread(
+                    _filter_saft_members_by_year, archive, members, fra_aar
+                )
+                if skipped_years is not None:
+                    skipped_years.extend(skipped)
+                if not selected_members:
+                    return
             # Counted before anything is unpacked: a ZIP of a thousand SAF-T files is
-            # refused for being a thousand, not after the first ten are stored.
-            _check_count(purpose, _read(kept) + len(members))
-            for info in members:
+            # refused for being a thousand, not after the first batch is stored.
+            _check_count(purpose, _read(kept) + len(selected_members))
+            for info in selected_members:
                 member_name = info.filename.rsplit("/", 1)[-1]
                 try:
                     member = await asyncio.to_thread(archive.open, info)
@@ -488,6 +600,11 @@ async def _keep_saft(
                     RuntimeError,
                     NotImplementedError,
                 ) as error:
+                    logger.error(
+                        "SAF-T ZIP extraction failed during intake (stage=%s, exc=%s)",
+                        "saft_member",
+                        type(error).__name__,
+                    )
                     raise InvalidSaftFileError(
                         f"«{member_name}» i «{name}» kan ikke pakkes ut. Last ZIP-filen ned på nytt"
                     ) from error
@@ -496,6 +613,9 @@ async def _keep_saft(
                 export_archive.has_documents, archive, members
             ):
                 # After the SAF-T files, so a ZIP refused for them is never copied.
+                # Pass all SAF-T ``members`` (not only ``selected_members``) so a
+                # SAF-T-only ZIP with earlier years skipped by ``fra_aar`` is not
+                # mistaken for an export containing non-SAF-T documents.
                 await asyncio.to_thread(upload.file.seek, 0)
                 stored = await store.save(
                     _pieces(
@@ -513,8 +633,17 @@ async def _keep_saft(
         # 2. One-level nested SAF-T ZIPs (e.g. Visma eAccounting complete export)
         nested = await asyncio.to_thread(reader.nested_saft_members, archive)
         if nested:
-            _check_count(purpose, _read(kept) + len(nested))
-            for item in nested:
+            selected_nested = nested
+            if fra_aar is not None:
+                selected_nested, skipped = await asyncio.to_thread(
+                    _filter_nested_saft_by_year, archive, nested, fra_aar
+                )
+                if skipped_years is not None:
+                    skipped_years.extend(skipped)
+                if not selected_nested:
+                    return
+            _check_count(purpose, _read(kept) + len(selected_nested))
+            for item in selected_nested:
                 try:
                     with reader.open_nested_saft_stream(archive, item) as nested_stream:
                         stored, size = await _gzipped_into(store, nested_stream, item.display_name)
@@ -525,6 +654,11 @@ async def _keep_saft(
                     RuntimeError,
                     NotImplementedError,
                 ) as error:
+                    logger.error(
+                        "SAF-T ZIP extraction failed during intake (stage=%s, exc=%s)",
+                        "nested_saft_member",
+                        type(error).__name__,
+                    )
                     raise InvalidSaftFileError(
                         f"«{item.display_name}» i «{name}» kan ikke pakkes ut. "
                         "Last ZIP-filen ned på nytt"
@@ -616,6 +750,11 @@ async def _keep_saft(
                             RuntimeError,
                             NotImplementedError,
                         ) as error:
+                            logger.error(
+                                "SAF-T ZIP extraction failed during intake (stage=%s, exc=%s)",
+                                "non_saft_ledger_member",
+                                type(error).__name__,
+                            )
                             raise InvalidSaftFileError(
                                 f"«{member_name}» i «{name}» kan ikke pakkes ut. "
                                 "Last ZIP-filen ned på nytt"
@@ -644,6 +783,25 @@ async def _keep_saft(
                     return
 
         reason = reader.without_saft(archive)
+        if _SAFT_NAME_RE.search(name):
+            infos = [
+                info
+                for info in archive.infolist()
+                if not info.is_dir() and "__MACOSX/" not in info.filename
+            ]
+            lower_info_names = {info.filename.lower() for info in infos}
+            xml_infos = [info for info in infos if info.filename.lower().endswith(".xml")]
+            nested_zip_count = sum(1 for info in infos if info.filename.lower().endswith(".zip"))
+            if "xl/workbook.xml" not in lower_info_names and not any(
+                bool(info.flag_bits & 0x1) for info in xml_infos
+            ):
+                logger.error(
+                    "SAF-T-named ZIP archive rejected during intake "
+                    "(members=%d, xml_count=%d, nested_zip_count=%d)",
+                    len(infos),
+                    len(xml_infos),
+                    nested_zip_count,
+                )
         if name.lower().startswith("fiken-"):
             # Fiken's own names: fiken-bilag-…, fiken-dokumenter-…, fiken-lønn-…
             # sit beside fiken-komplett-… on the page the person was on.
@@ -672,6 +830,12 @@ def _sniff_xml_root(source: IO[bytes]) -> tuple[str, str] | None:
     element = reader.document_element(source)
     source.seek(0)
     return element
+
+
+def _sniff_saft_year_span(source: IO[bytes]) -> tuple[int, int] | None:
+    span = reader.saft_header_year_span(source)
+    source.seek(0)
+    return span
 
 
 def _refuse_unless_pdf(source: IO[bytes], name: str) -> None:
@@ -705,6 +869,12 @@ async def _gzipped_into(
             if read > reader.MAX_DOCUMENT_BYTES:
                 # The reader would stop here too, after the copy; a ZIP's
                 # member can unpack to far more than its upload.
+                logger.error(
+                    "SAF-T upload rejected: XML exceeded MAX_DOCUMENT_BYTES during intake "
+                    "(bytes=%d, limit=%d)",
+                    read,
+                    reader.MAX_DOCUMENT_BYTES,
+                )
                 raise InvalidSaftFileError(
                     f"«{name}» er mer enn 1 GB XML, og så mye leser ikke Myntos fra en "
                     "SAF-T-fil. Ta ut SAF-T-filen for en kortere periode"
@@ -728,6 +898,12 @@ async def _pieces(
     while piece := await asyncio.to_thread(source.read, _STEP):
         total += len(piece)
         if max_bytes is not None and total > max_bytes:
+            logger.error(
+                "SAF-T upload rejected: file size exceeded limit (kind=%s, bytes=%d, limit=%d)",
+                "printout" if error_cls is InvalidPrintoutError else "saft",
+                total,
+                max_bytes,
+            )
             if error_cls is InvalidPrintoutError:
                 raise error_cls(
                     f"«{name}» er større enn {_size(max_bytes)}. "

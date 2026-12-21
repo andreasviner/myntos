@@ -66,7 +66,7 @@ On «Lån og utbytte» (`/laan/`), you can register both flexible loans (such as
 | --- | --- | --- |
 | The bank's monthly deduction differs by a few kroner from the schedule | Floating interest rates or day-count conventions vary slightly from bank to bank | Adjust «Avdrag», «Renter (kr)», and «Gebyr (konto 7770)» in «Bokfør neste termin» to match the bank statement before pressing «Bokfør betaling» |
 | Cannot reverse an expansion or capitalized interest event | Repayments already rely on that expanded principal | Reverse the later repayment(s) first, then reverse the expansion or capitalized interest |
-| Cannot reverse a loan voucher from «Betaling» (`/kontantstrom/`) | Loan vouchers live in the dedicated `LAAN` journal so loan balances stay in sync | Always reverse loan entries from «Bokførte hendelser» on `/laan/` |
+| Cannot reverse a loan voucher from «Bokfør» (`/kontantstrom/`) | Loan vouchers live in the dedicated `LAAN` journal so loan balances stay in sync | Always reverse loan entries from «Bokførte hendelser» on `/laan/` |
 
 ## Good to know
 

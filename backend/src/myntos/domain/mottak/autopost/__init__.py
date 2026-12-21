@@ -18,7 +18,6 @@ from .evaluation import (
     _evaluate_ehf_document,
     _evaluate_mail_document,
     _evaluate_parsed_invoice,
-    evaluate_incoming_item,
     preview_incoming_batch,
 )
 from .gates import (
@@ -124,7 +123,6 @@ __all__ = [
     "_validate_tax_code_for_purchase",
     "create_rule",
     "delete_rule",
-    "evaluate_incoming_item",
     "get_rule",
     "get_settings",
     "list_audit_entries",

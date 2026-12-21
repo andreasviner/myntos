@@ -50,6 +50,7 @@ class ClosurePlanResponse(BaseModel):
     # new sign-in through the provider when not.
     requires_password: bool
     recent_login_until: datetime | None
+    is_test: bool = False
 
 
 class CloseRequest(BaseModel):
@@ -92,6 +93,7 @@ def _plan_response(
         live_keys=plan.live_keys,
         requires_password=requires_password,
         recent_login_until=recent_login_until,
+        is_test=plan.is_test,
     )
 
 

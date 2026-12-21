@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
@@ -18,7 +18,11 @@ from myntos.domain.bank.errors import (
     BankMatchMismatchError,
     VoucherAlreadyMatchedError,
 )
-from myntos.domain.bank.models import BankLineVoucherMatch, BankStatementLine
+from myntos.domain.bank.models import (
+    BankLineTransferPair,
+    BankLineVoucherMatch,
+    BankStatementLine,
+)
 from myntos.domain.bank.payment_models import BankVoucherSplitLine
 from myntos.domain.ledger import period_locks
 from myntos.domain.ledger import service as ledger_service
@@ -38,6 +42,7 @@ from myntos.domain.ledger.posting import ZERO
 from ._common import (
     _ORE,
     MATCH_CONFIRMED,
+    MATCH_INTERNAL_TRANSFER,
     MATCH_MULTI_VOUCHER,
     MATCH_SPLIT_VOUCHER,
     MAX_MULTI_VOUCHER_MATCHES,
@@ -144,6 +149,13 @@ async def _link(
         raise VoucherAlreadyMatchedError(
             f"bilag {voucher.transaction_id} er allerede avstemt mot flere banklinjer"
         )
+    transfer_owner = await db.scalar(
+        select(BankLineTransferPair.id).where(BankLineTransferPair.transaction_pk == voucher.id)
+    )
+    if transfer_owner is not None:
+        raise VoucherAlreadyMatchedError(
+            f"bilag {voucher.transaction_id} er allerede avstemt mot en intern overføring"
+        )
     line.transaction_pk = voucher.id
     line.transaction = voucher
     line.match_kind = kind
@@ -217,6 +229,14 @@ async def list_unmatched_bank_vouchers(
         .where(BankVoucherSplitLine.company_id == company.id)
         .scalar_subquery()
     )
+    claimed_transfer = (
+        select(BankLineTransferPair.transaction_pk)
+        .where(
+            BankLineTransferPair.company_id == company.id,
+            BankLineTransferPair.transaction_pk.is_not(None),
+        )
+        .scalar_subquery()
+    )
     query = (
         select(Transaction)
         .join(Journal, Journal.id == Transaction.journal_id)
@@ -228,6 +248,7 @@ async def list_unmatched_bank_vouchers(
             Transaction.id.not_in(claimed),
             Transaction.id.not_in(claimed_multi),
             Transaction.id.not_in(claimed_split),
+            Transaction.id.not_in(claimed_transfer),
         )
         .options(
             selectinload(Transaction.lines).selectinload(TransactionLine.account),
@@ -388,7 +409,14 @@ async def match_multiple_vouchers(
             )
         )
     )
-    already_matched = already_single | already_multi | already_split
+    already_transfer = set(
+        await db.scalars(
+            select(BankLineTransferPair.transaction_pk).where(
+                BankLineTransferPair.transaction_pk.in_(unique_pks)
+            )
+        )
+    )
+    already_matched = already_single | already_multi | already_split | already_transfer
     for voucher in vouchers:
         if voucher.id in already_matched:
             raise VoucherAlreadyMatchedError(
@@ -491,6 +519,36 @@ async def remove_match(db: AsyncSession, *, company: Company, line_pk: int) -> B
                 sibling.match_kind = None
                 sibling.matched_at = None
                 sibling.matched_by_user_id = None
+    if line.match_kind == MATCH_INTERNAL_TRANSFER:
+        pair_row = await db.scalar(
+            select(BankLineTransferPair).where(
+                BankLineTransferPair.company_id == company.id,
+                or_(
+                    BankLineTransferPair.from_line_id == line.id,
+                    BankLineTransferPair.to_line_id == line.id,
+                ),
+            )
+        )
+        if pair_row is not None:
+            paired_ids = [pair_row.from_line_id, pair_row.to_line_id]
+            await db.execute(
+                delete(BankLineTransferPair).where(
+                    BankLineTransferPair.company_id == company.id,
+                    BankLineTransferPair.id == pair_row.id,
+                )
+            )
+            paired_lines = list(
+                await db.scalars(
+                    select(BankStatementLine).where(
+                        BankStatementLine.company_id == company.id,
+                        BankStatementLine.id.in_(paired_ids),
+                    )
+                )
+            )
+            for paired in paired_lines:
+                paired.match_kind = None
+                paired.matched_at = None
+                paired.matched_by_user_id = None
     line.transaction_pk = None
     line.transaction = None
     line.voucher_matches.clear()

@@ -52,7 +52,9 @@ role, and not anything a person or a company has:
   because a typo in an optional setting must not close the books on the next
   restart.
 - **A leaked key can do little, and one thing that reaches somebody.** The
-  routes read, set a feedback item's status, manage public status notices,
+  routes read (including optional feedback screenshots via
+  `GET …/tilbakemeldinger/{number}/skjermbilde`), set a feedback item's status,
+  manage public status notices,
   mark a failure resolved, and, since the owner asked on 2026-12-11, mail a
   thank-you to a feedback item's own `contact_email`
   (`POST …/tilbakemeldinger/{number}/epost`, [feedback.md](feedback.md)). So a
@@ -163,11 +165,17 @@ What the row keeps:
   so *any* `logger.error` / `logger.exception` anywhere in the request call stack
   automatically inherits the route template without having to pass `extra`.
   `OuterErrorLoggingMiddleware` sits outermost as a safety net for crashes in
-  outer middlewares, `domain_error_handler` logs handled 5xx errors **and**
+  outer middlewares (every HTTP middleware in `main.py`, namely
+  `EnglishResponseAuditMiddleware`, `UnhandledErrorMiddleware`, `RequestLanguageMiddleware`,
+  `IdempotencyMiddleware`, `BodySizeLimitMiddleware`, `CORSMiddleware`,
+  `PortalScopedCorsMiddleware`, `SecurityHeadersMiddleware`, and
+  `OuterErrorLoggingMiddleware`, is pure ASGI rather than `BaseHTTPMiddleware` so
+  clean `ClientDisconnect` returns never raise `RuntimeError("No response returned.")`),
+  `domain_error_handler` logs handled 5xx errors **and**
   unexpected write/posting 4xx domain errors escaping read-only `GET`/`HEAD`
   routes (`_UNEXPECTED_ON_READ_ERRORS`: `PostingError`/`TaxRateNotFoundError`,
   `UnknownTaxCodeError`, `UnknownCashFlowTypeError`, `TaxCodeNotAllowedError`,
-  `InactiveAccountError`, plus zero-PII `ERROR` logs when `usable_tax_codes` or
+  `InactiveAccountError`, plus zero-PII `ERROR` logs when `usable_tax_codes_with_rates` or
   cash-flow forecasts encounter a missing standard 2022+ VAT rate on an open
   financial year so broken read pages reach `/drift/` immediately),
   `http_error_handler` logs explicit 5xx `HTTPException`s, and
@@ -187,8 +195,23 @@ What the row keeps:
   `bilag-zip` migration matcher/format anomalies — collapsed unstructured matches,
   unparseable or 0%-matched structured `bilag/<year>/` folders on existing voucher
   years, unrecognized accounting XML root elements, and archive decompression
-  errors) are logged at ERROR with static templates and zero customer content,
-  prompts, or secrets. Handled 4xx refusals and customer-owned custom KI backend
+  errors — and SAF-T ZIP / `<AuditFile>` detection, intake, and background
+  import anomalies — split-part refusals, SAF-T-named ZIPs yielding no
+  recognized export, archive extraction failures, structural `<AuditFile>` and
+  non-SAF-T ledger parse failures, operational limit refusals (`MAX_FILES`,
+  `MAX_UPLOAD_BYTES`, `MAX_DOCUMENT_BYTES`, `MAX_HEAD_BYTES`, `MAX_LINES`,
+  `MAX_TOTAL_LINES`, nested ZIP / sniff caps, active-import cap), missing
+  working-store objects, vendor-format blocking review findings
+  (`flere_mva_koder`, `bilag_i_ubalanse`, `ukjent_konto`, `mva_kode_ukjent`),
+  and unexpected background read/post domain errors) are logged at ERROR with static templates and zero customer content,
+  prompts, or secrets. Likewise, when an English (`lang=en`) API response still
+  carries untranslated Norwegian system prose in `error_messages_en.py` or on
+  allowlisted system fields (`detail`, `error`, `step`, `findings`, `warnings`,
+  `blocking`, `violations`, `validation_issues`, `review.findings`,
+  `result.findings`), `myntos.core.i18n_audit` (`EnglishResponseAuditMiddleware`
+  and `report_untranslated_text`) logs a zero-PII ERROR with a static template
+  and allowlisted finding code only (zero text content, zero overhead on `nb`
+  requests). Handled 4xx refusals and customer-owned custom KI backend
   / outbound webhook failures stay at WARNING so they remain traceable in the
   journal without cluttering `/drift/`.
 
@@ -214,19 +237,23 @@ numbers are left out of that, so a deploy that moves code does not split a
 failure in two; the stored frames are the latest occurrence's, so the line
 numbers shown are the running code's.
 
-### Browser runtime errors (`POST /api/v1/klientfeil`)
+### Browser and mobile runtime errors (`POST /api/v1/klientfeil`)
 
 All three static frontends (`myntos.no`, `timelister.myntos.no`, and
-`ansatt.myntos.no`) install an early inline head buffer plus `lib/clienterrors.ts`
-to capture unhandled JavaScript exceptions, unhandled promise rejections,
-corrupt SSE frames, non-JSON 5xx proxy responses, `WrongCompanyError` tenant-wall
-triggers, and unexpected non-`ApiError` runtime exceptions inside guarded
-`catch` blocks.
+`ansatt.myntos.no`) and the native mobile companion app (`mobile`, sending
+`X-Myntos-Client: mobile_app` without a browser `Origin` header) report
+unhandled JavaScript exceptions, unhandled promise rejections, local file
+upload preparation errors, corrupt SSE frames, non-JSON 5xx proxy responses,
+`WrongCompanyError` tenant-wall triggers, unexpected non-`ApiError` runtime
+exceptions inside guarded `catch` blocks, and untranslated/mixed Norwegian
+prose remaining inside system findings, error, or status containers in English
+UI (`kind: "untranslated_en_ui"`, `exception: "I18nLeakError"`, carrying only
+the sanitized page path and allowlisted slot name such as `i18n.findings`).
 
-- **Same zero-PII boundary as server errors:** the browser strips error messages,
+- **Same zero-PII boundary as server errors:** the client strips error messages,
   query strings, URL hashes, numeric/UUID/token path segments, and all
   extension/third-party stack frames before sending, with `credentials: 'omit'`
-  so session cookies never leave the browser.
+  so session cookies and bearer tokens never accompany error reports.
 - **First-party inline-script ownership (`myntosInline*`):** browser extensions
   and iOS WKWebView user scripts inject inline scripts whose stack URL is the
   page URL (`<page>`) at arbitrary line numbers (not only `:1`). Every
@@ -235,16 +262,17 @@ triggers, and unexpected non-`ApiError` runtime exceptions inside guarded
   errors/rejections whose frames only point at `<page>` without any
   `myntosInline*` frame (while keeping all `/_astro/` and `myntosInline*` errors).
 - **Strict server allowlisting & anti-amplification:** `api/v1/client_errors.py`
-  checks `Origin` against `settings.all_cors_origins`, reads the body manually
-  with a 16 KiB ceiling (so malformed bot traffic never trips
+  checks `Origin` against `settings.all_cors_origins` for web apps (and requires
+  no `Origin` plus `X-Myntos-Client: mobile_app` for `app="mobile"`), reads the
+  body manually with a 16 KiB ceiling (so malformed bot traffic never trips
   `validation_error_handler` and never pollutes `/drift/`), maps an allowlisted
   `kind` enum to a server-owned static `template`, forces `code=None` on every
   frame, applies a global in-memory rate limit (zero IP addresses stored), and
   suppresses `/api/v1/klientfeil` from `uvicorn.access`.
 - **Stored in the same `server_error` table** under `myntos.frontend.web`,
-  `myntos.frontend.timelister`, or `myntos.frontend.ansatt`, displayed on
-  `/drift/` with a browser source badge and source filter (and without the
-  backend `journalctl` command).
+  `myntos.frontend.timelister`, `myntos.frontend.ansatt`, or
+  `myntos.frontend.mobile`, displayed on `/drift/` with a client source badge
+  and source filter (and without the backend `journalctl` command).
 
 The journal still has the whole of it: the message, the values, the request
 line with the client's address. Each failure on the page carries the
@@ -367,7 +395,7 @@ only, zero customer data), so it lands here and in the mail.
 
 `tests/test_server_errors.py` holds what is kept and what is not, grouping,
 reopening, storing after a failed write and the purge.
-`tests/test_operator.py` holds the key: off until set, a session or a company's
+`tests/test_operator_core.py` holds the key: off until set, a session or a company's
 key is not it, the digest is not it, and what the routes may change. The
 recorder is process-wide, so `conftest.an_empty_error_recorder` empties it
 around every test; without that, a failure one test logs on purpose would be

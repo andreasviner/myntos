@@ -2,6 +2,7 @@
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/godkjenning.css';
 ---
 
 {/* Godkjenning: det en KI-agent eller et program med nøkkel har bedt om å få
@@ -30,6 +31,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Det KI-agenter og programmer med nøkkel venter på at du godkjenner."
   width="wide"
 >
+  <div class="godkjenning-page">
   <header class="page-head">
     <div>
       <p class="eyebrow">Godkjenning</p>
@@ -130,6 +132,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </div>
   </dialog>
+  </div>
 </BaseLayout>
 
 <script>
@@ -142,28 +145,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     governmentLoginStartUrl,
     listApprovals,
     type Approval,
-    type ApprovalState,
     type Company,
     type GovernmentLoginStatus,
   } from '../lib/api';
   import {
-    approvalHeading,
-    approvalStateLabel,
+    canAllowMottakMailFuture,
     canAllowPsd2Future,
-    consequence,
     filingPage,
-    isFinal,
     isWaiting,
     needsLogin,
     outcomeBanner,
-    outcomeText,
     pageFor,
     requestFields,
   } from '../lib/approvals';
+  import {
+    localizedConsequence,
+    localizedHeading,
+    localizedOutcomeText,
+    localizedPageLabel,
+    localizedStateLabel,
+  } from '../lib/approvals_i18n';
   import { currentCompany, loadCompanies, showWaitingCount } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, fileSize, isoDate } from '../lib/format';
-  import { isEnglish, t } from '../lib/i18n';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const PENDING_PAGE_LIMIT = 200;
@@ -208,109 +213,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     purposes: [],
   };
 
-  const PAGE_LABELS_EN: Readonly<Record<string, string>> = {
-    'Mva-justeringer': 'VAT adjustments',
-    Skattemelding: 'Tax return',
-    Aksjonærregisteroppgave: 'Shareholder register return',
-    Årsregnskap: 'Annual accounts',
-    'Inngående balanse': 'Opening balance',
-    'Manuelt bilag': 'Manual voucher',
-    Periodisering: 'Accruals',
-    'Lån og utbytte': 'Loans and dividends',
-    'Anlegg og avskrivning': 'Fixed assets and depreciation',
-    'Tidligere regnskapsprogram': 'Previous accounting program',
-    Årsavslutning: 'Year-end closing',
-    'Buskap og lager': 'Livestock and inventory',
-    'Private uttak': 'Private withdrawals',
-    Kontoplanen: 'Chart of accounts',
-    Avdelinger: 'Departments',
-    Betaling: 'Payment',
-    Faktura: 'Invoice',
-    'Kunder og leverandører': 'Customers and suppliers',
-    Bankintegrasjon: 'Bank integration',
-    Betalinger: 'Payments',
-    Likviditetsprognose: 'Cash flow forecast',
-    Bankavstemming: 'Bank reconciliation',
-    MVA: 'VAT',
-    Selskapet: 'Company settings',
-  };
-
-  function localizedPageLabel(nbLabel: string): string {
-    return isEnglish() ? (PAGE_LABELS_EN[nbLabel] ?? nbLabel) : nbLabel;
-  }
-
-  function localizedHeading(approval: Approval): string {
-    if (!isEnglish()) return approvalHeading(approval);
-    if (approval.kind === 'filing') {
-      return `"${approval.key_name}" asks you to ${approval.label}`;
-    }
-    return `"${approval.key_name}" wants to ${approval.label}`;
-  }
-
-  function localizedStateLabel(state: ApprovalState): string {
-    if (!isEnglish()) return approvalStateLabel(state);
-    switch (state) {
-      case 'pending':
-        return 'Awaiting approval';
-      case 'running':
-        return 'Running now';
-      case 'done':
-        return 'Completed';
-      case 'failed':
-        return 'Rejected by Myntos';
-      case 'declined':
-        return 'Declined';
-      case 'withdrawn':
-        return 'Withdrawn by agent';
-      case 'expired':
-        return 'Expired without response';
-      case 'key_stopped':
-        return 'Key stopped';
-    }
-  }
-
-  function localizedConsequence(approval: Approval): string | null {
-    if (!isEnglish()) return consequence(approval);
-    if (approval.kind !== 'request') return null;
-    if (approval.sends_out && approval.needs_id_porten) {
-      return 'When you approve, this is sent to the Norwegian Tax Administration using your own ID-porten login, just as if you pressed the button yourself.';
-    }
-    if (approval.sends_out) {
-      return 'When you approve, this is sent out of Myntos and cannot be recalled.';
-    }
-    if (approval.is_psd2) {
-      return 'When you approve, the key receives access to bank details from PSD2 (Open Banking) for this request.';
-    }
-    if (isFinal(approval)) {
-      return 'This cannot be undone once posted, only corrected with a new entry.';
-    }
-    return null;
-  }
-
-  function localizedOutcomeText(approval: Approval): string {
-    if (!isEnglish()) return outcomeText(approval);
-    if (approval.status === 'done') {
-      const failed = approval.attachments.filter((item) => item.status >= 300);
-      if (failed.length === 0) return 'Completed.';
-      const names = failed.map((item) => `"${item.filename}"`).join(', ');
-      return `Completed, but ${names} did not reach the voucher archive. Attach manually under Payment.`;
-    }
-    if (approval.status === 'failed') {
-      const result = approval.result;
-      const detail =
-        typeof result === 'object' &&
-        result !== null &&
-        typeof (result as { detail?: unknown }).detail === 'string'
-          ? (result as { detail: string }).detail
-          : null;
-      return detail === null ? 'Myntos rejected it.' : `Myntos rejected it: ${detail}`;
-    }
-    if (approval.status === 'running') {
-      return 'It was started, but we do not know whether it finished. Check the books before asking again.';
-    }
-    return localizedStateLabel(approval.status);
-  }
-
   function clearOutcome(): void {
     show(outcomeBox, false);
     outcomeTitle.textContent = '';
@@ -323,21 +225,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * Viser utfallet av en godkjenning over ventelisten slik at boksen blir
    * stående også etter at refresh() flytter kortet ned til Avgjort.
    */
-  function showOutcome(done: Approval, options: { enabledPsd2Future?: boolean } = {}): void {
+  function showOutcome(
+    done: Approval,
+    options: { enabledPsd2Future?: boolean; enabledMottakMailFuture?: boolean } = {},
+  ): void {
     const banner = outcomeBanner(done, options);
     outcomeBox.dataset.tone = banner.tone;
     outcomeTitle.textContent = localizedHeading(done);
     const baseMessage = localizedOutcomeText(done);
-    outcomeMessage.textContent =
-      options.enabledPsd2Future === true && done.status === 'done'
-        ? t(
-            banner.message,
-            `${baseMessage} Direct PSD2 bank access is now enabled for this key until you turn it off under Settings → Access.`,
-          )
-        : baseMessage;
+    const enabledPsd2 = options.enabledPsd2Future === true && done.status === 'done';
+    const enabledMottakMail = options.enabledMottakMailFuture === true && done.status === 'done';
+    if (enabledPsd2) {
+      outcomeMessage.textContent = t(
+        banner.message,
+        `${baseMessage} Direct PSD2 bank access is now enabled for this key until you turn it off under Settings → Access.`,
+      );
+    } else if (enabledMottakMail) {
+      outcomeMessage.textContent = t(
+        banner.message,
+        `${baseMessage} Direct Inbox email read access is now enabled for this key until you turn it off under Settings → Access.`,
+      );
+    } else {
+      outcomeMessage.textContent = baseMessage;
+    }
     if (banner.link !== null) {
       outcomeLinkAnchor.href = banner.link.href;
-      if (options.enabledPsd2Future === true && done.status === 'done') {
+      if (enabledPsd2 || enabledMottakMail) {
         outcomeLinkAnchor.textContent = t('Administrer tilgang', 'Manage access');
       } else {
         const page = pageFor(done.path);
@@ -486,9 +399,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
     card.append(meta);
 
-    if (approval.is_psd2) {
+    if (approval.is_psd2 || approval.is_mottak_mail) {
       const badgeRow = node('p', 'psd2-merke-rad');
-      badgeRow.append(node('span', 'psd2-merke', t('PSD2-bankopplysninger', 'PSD2 bank data')));
+      if (approval.is_psd2) {
+        badgeRow.append(node('span', 'psd2-merke', t('PSD2-bankopplysninger', 'PSD2 bank data')));
+      }
+      if (approval.is_mottak_mail) {
+        badgeRow.append(node('span', 'psd2-merke', t('E-postmottak (Innboks)', 'Email inbox (Inbox)')));
+      }
       card.append(badgeRow);
     }
 
@@ -553,12 +471,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     } else if (approval.is_own) {
       const approve = node('button', 'btn btn-primary', t('Godkjenn', 'Approve'));
       approve.type = 'button';
-      const allowFutureBtn = canAllowPsd2Future(approval)
-        ? node('button', 'btn btn-soft', t('Godkjenn og tillat fremover', 'Approve and allow going forward'))
-        : null;
+      const allowPsd2 = canAllowPsd2Future(approval);
+      const allowMottakMail = canAllowMottakMailFuture(approval);
+      const allowFutureBtn =
+        allowPsd2 || allowMottakMail
+          ? node(
+              'button',
+              'btn btn-soft',
+              t('Godkjenn og tillat fremover', 'Approve and allow going forward'),
+            )
+          : null;
       if (allowFutureBtn !== null) allowFutureBtn.type = 'button';
 
-      const executeApprove = (allowPsd2Future: boolean): void => {
+      const executeApprove = (
+        opts: { allowPsd2Future?: boolean; allowMottakMailFuture?: boolean } = {},
+      ): void => {
         approve.disabled = true;
         if (allowFutureBtn !== null) allowFutureBtn.disabled = true;
         approve.textContent = t('Utfører …', 'Executing …');
@@ -566,10 +493,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         // Filene kortet viste. Agenten kan legge til en mens kortet står åpent,
         // og ja-et gjelder det som sto på skjermen.
         const shownFiles = approval.files.map((file) => file.id);
-        void approveRequest(company.id, approval.id, shownFiles, { allowPsd2Future })
+        void approveRequest(company.id, approval.id, shownFiles, opts)
           .then(async (done) => {
             approve.textContent = localizedStateLabel(done.status);
-            showOutcome(done, { enabledPsd2Future: allowPsd2Future });
+            showOutcome(done, {
+              enabledPsd2Future: opts.allowPsd2Future,
+              enabledMottakMailFuture: opts.allowMottakMailFuture,
+            });
             // Oppdatering av listen skjer etter at forespørselen alt er kjørt,
             // så en feil her må ikke melde at godkjenningen mislyktes.
             try {
@@ -616,15 +546,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       approve.addEventListener('click', () => {
         if (approval.is_psd2) {
-          openPsd2WarningDialog(approval, false, executeApprove);
+          openPsd2WarningDialog(approval, false, (f) => executeApprove({ allowPsd2Future: f }));
         } else {
-          executeApprove(false);
+          executeApprove();
         }
       });
       actions.append(approve);
       if (allowFutureBtn !== null) {
         allowFutureBtn.addEventListener('click', () => {
-          openPsd2WarningDialog(approval, true, executeApprove);
+          if (allowPsd2) {
+            openPsd2WarningDialog(approval, true, (f) => executeApprove({ allowPsd2Future: f }));
+          } else {
+            executeApprove({ allowMottakMailFuture: true });
+          }
         });
         actions.append(allowFutureBtn);
       }
@@ -863,259 +797,3 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   });
 </script>
-
-<style>
-  .page-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1rem;
-  }
-  .page-head h1 {
-    margin: 0;
-    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
-  }
-  .orgnr {
-    margin: 0.2rem 0 0;
-  }
-  .eyebrow {
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    font-size: 0.78rem;
-    font-weight: 700;
-    color: var(--muted);
-    margin: 0 0 0.4rem;
-  }
-  .utfall-boks {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.85rem 1rem;
-    margin-bottom: 1.4rem;
-  }
-  .utfall-tekst {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .utfall-tittel {
-    margin: 0 0 0.25rem;
-    font-weight: 700;
-  }
-  .utfall-melding {
-    margin: 0;
-  }
-  .utfall-lenke {
-    margin: 0.45rem 0 0;
-  }
-  .utfall-lenke a {
-    color: inherit;
-    font-weight: 600;
-    text-decoration: underline;
-  }
-  .utfall-lukk {
-    flex-shrink: 0;
-    background: none;
-    border: none;
-    padding: 0.1rem 0.2rem;
-    font: inherit;
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: inherit;
-    text-decoration: underline;
-    cursor: pointer;
-    opacity: 0.85;
-  }
-  .utfall-lukk:hover {
-    opacity: 1;
-  }
-  .liste {
-    display: grid;
-    gap: 1rem;
-    margin-bottom: 2rem;
-  }
-  .list-pager {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    margin: -1.15rem 0 2rem;
-    padding-top: 0.65rem;
-    border-top: 1px solid var(--border);
-    font-size: 0.88rem;
-  }
-  .liste :global(.foresporsel h3) {
-    margin: 0 0 0.3rem;
-  }
-  .liste :global(.meta) {
-    margin: 0 0 0.6rem;
-    color: var(--muted);
-    font-size: 0.9rem;
-  }
-  .liste :global(.endelig) {
-    margin: 0 0 0.6rem;
-    font-weight: 600;
-  }
-  .liste :global(.gjelder) {
-    margin: 0 0 0.8rem;
-    overflow-wrap: anywhere;
-  }
-  .liste :global(.gjelder p) {
-    margin: 0;
-  }
-  .liste :global(.gjelder-hva) {
-    color: var(--muted);
-    font-size: 0.78rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-  .liste :global(.notat) {
-    margin: 0 0 0.8rem;
-    padding: 0.5rem 0.8rem;
-    border-left: 3px solid var(--border-strong);
-    background: var(--surface-2);
-    overflow-wrap: anywhere;
-  }
-  .liste :global(.notat-hvem) {
-    color: var(--muted);
-    font-weight: 600;
-  }
-  .liste :global(.filer) {
-    margin: 0 0 0.8rem;
-    padding-left: 1.2rem;
-  }
-  .liste :global(.detaljer) {
-    margin: 0 0 1rem;
-  }
-  .liste :global(.detaljer summary) {
-    cursor: pointer;
-    color: var(--muted);
-  }
-  .liste :global(.felt) {
-    display: grid;
-    grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
-    gap: 0.3rem 1rem;
-    margin: 0.6rem 0 0;
-    font-size: 0.9rem;
-  }
-  .liste :global(.felt dt) {
-    color: var(--muted);
-    font-family: var(--font-numeric);
-  }
-  .liste :global(.felt dd) {
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
-  .liste :global(.felt dd.blokk) {
-    white-space: pre-wrap;
-    font-family: var(--font-numeric);
-  }
-  .liste :global(.knapper) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.6rem;
-  }
-  .liste :global(.avvis) {
-    display: grid;
-    gap: 0.5rem;
-    margin-top: 0.8rem;
-    max-width: 32rem;
-  }
-  .liste :global(.avgjort) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-    gap: 0.4rem 1rem;
-    padding: 0.6rem 0;
-    border-top: 1px solid var(--border);
-    font-size: 0.92rem;
-  }
-  .liste :global(.avgjort-dato) {
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .liste :global(.utfall-failed),
-  .liste :global(.utfall-running) {
-    font-weight: 600;
-    color: var(--danger);
-  }
-  .liste :global(.psd2-merke-rad) {
-    margin: 0 0 0.6rem;
-  }
-  .liste :global(.psd2-merke) {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.18rem 0.65rem;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--gold-line);
-    background: var(--gold-soft);
-    color: var(--gold-ink);
-    font-size: 0.8rem;
-    font-weight: 600;
-  }
-  .godkjenn-dialog {
-    width: min(36rem, calc(100vw - 2rem));
-    max-height: calc(100vh - 2rem);
-    padding: 1.4rem 1.5rem 1.5rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: inherit;
-    overflow-y: auto;
-  }
-  .godkjenn-dialog::backdrop {
-    background: rgb(0 0 0 / 0.45);
-  }
-  .godkjenn-dialog-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 0.9rem;
-  }
-  .godkjenn-dialog-head h3 {
-    margin: 0;
-  }
-  .godkjenn-dialog-lukk {
-    flex: none;
-    border: 0;
-    background: none;
-    color: var(--muted);
-    font-size: 1.5rem;
-    line-height: 1;
-    cursor: pointer;
-  }
-  .psd2-advarsel-boks {
-    padding: 0.95rem 1.05rem;
-    margin-bottom: 1rem;
-    border: 1px solid var(--gold-line);
-    border-radius: var(--radius-small);
-    background: var(--gold-soft);
-    color: var(--fg-strong);
-  }
-  .psd2-advarsel-boks p {
-    margin: 0;
-  }
-  .psd2-advarsel-boks p + p {
-    margin-top: 0.6rem;
-  }
-  .psd2-nokkel-linje {
-    font-size: 0.92rem;
-    color: var(--gold-ink);
-  }
-  .godkjenn-dialog-knapper {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem;
-    margin-top: 1rem;
-  }
-  @media (max-width: 40rem) {
-    .liste :global(.avgjort) {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-</style>

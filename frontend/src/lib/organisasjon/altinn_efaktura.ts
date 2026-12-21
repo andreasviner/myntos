@@ -10,7 +10,7 @@ import { t } from '../i18n';
 import { safeExternalHttpsUrl } from '../links';
 import { askClaimedAnyway } from '../ownership';
 import { ehfQuotaSentence, receivingSentence, standingSentence } from '../peppol';
-import { setActiveCompany } from '../session';
+import { isTestCompany, setActiveCompany } from '../session';
 import { type OrgContext } from './state';
 
 export function createAltinnEfaktura(ctx: OrgContext) {
@@ -137,7 +137,7 @@ export function createAltinnEfaktura(ctx: OrgContext) {
   }
 
   async function showAltinn(company: Company): Promise<void> {
-    if (company.orgnr === null) {
+    if (company.orgnr === null || isTestCompany(company)) {
       ctx.state.altinnSvar = null;
       altinnRessursKildeKey = null;
       ctx.state.altinnSettled = true;
@@ -523,7 +523,7 @@ export function createAltinnEfaktura(ctx: OrgContext) {
   const efakturaStatus = el<HTMLParagraphElement>('#efaktura-status');
 
   async function showEfaktura(company: Company): Promise<void> {
-    if (company.orgnr === null) {
+    if (company.orgnr === null || isTestCompany(company)) {
       ctx.state.efakturaSettled = true;
       ctx.state.efakturaTilgjengelig = false;
       ctx.actions.syncOrgTabs();

@@ -51,8 +51,10 @@ the ledger is changed.
 
 1. Open «Bankavstemming» (`https://myntos.no/bank/`). Check that the right
    company is shown in the page heading.
-2. In the box «Importer kontoutskrift», under «Fil fra nettbanken (camt.053
-   eller CSV)», choose or drag the `.xml` file downloaded from online banking.
+2. Open «Importer kontoutskrift» (it starts collapsed when PSD2 is connected
+   and lines already exist, and open otherwise). Under «Fil fra nettbanken
+   (camt.053 eller CSV)», choose or drag the `.xml` file downloaded from online
+   banking.
 3. Press «Importer».
 4. The page answers «Importert: 12 nye bevegelser.» (with «…, 3 fantes fra
    før.» when some already existed). The movements appear under «Bevegelser på
@@ -62,8 +64,8 @@ the ledger is changed.
 
 1. Open «Bankavstemming» (`https://myntos.no/bank/`) and verify the company
    name in the page heading.
-2. In «Importer kontoutskrift», under «Fil fra nettbanken (camt.053 eller
-   CSV)», choose or drag your `.csv` file from online banking.
+2. Open «Importer kontoutskrift» if collapsed, and under «Fil fra nettbanken
+   (camt.053 eller CSV)», choose or drag your `.csv` file from online banking.
 3. Myntos reads the file automatically (supporting DNB, SpareBank 1, Nordea,
    Sbanken, Handelsbanken, Folio, Danske Bank, Bulder, Revolut, Wise, and
    generic CSVs) and opens «Forhåndsvisning av CSV» directly below the upload
@@ -103,10 +105,11 @@ the ledger is changed.
   balances for «Avstemming». CSV files without a balance column show «–» in the
   balance columns of «Importerte kontoutskrifter» so «Avstemming» never reports
   a false zero-balance discrepancy.
-- On movements synced via PSD2, press «Bankdetaljer» to inspect extended bank
-  metadata from ZTL. If a movement matches a completed PSD2 payment initiated
-  from Myntos (tagged «Betalt via PSD2»), press «Bokfør PSD2-betaling» to post
-  the settlement voucher and link the bank line in one click.
+- On movements synced via PSD2, open «Flere valg» (or directly on reconciled
+  lines) and press «Bankdetaljer» to inspect extended bank metadata from ZTL. If
+  a movement matches a completed PSD2 payment initiated from Myntos (tagged
+  «Betalt via PSD2»), press «Bokfør PSD2-betaling» to post the settlement
+  voucher and link the bank line in one click.
 - If an AI with a key imports for the person, the import may wait for their
   approval under «Godkjenning» first:
   [Approve what an AI asks](https://myntos.no/llms/help/ai/approve-what-an-ai-asks.md).

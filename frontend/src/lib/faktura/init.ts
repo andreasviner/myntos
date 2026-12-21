@@ -11,6 +11,7 @@ import {
 } from '../api';
 import { getOpenBankingOverview, syncAllOpenBankingAccounts } from '../api_bank_payments';
 import { parseActionHashId } from '../autopost';
+import { invoiceEligibleBankAccounts } from '../bank_account_kinds';
 import { formatSyncAllSummary, hasSyncablePsd2Account } from '../bank_payments';
 import { currentCompany, loadCompanies } from '../company';
 import { el, setStatus, show } from '../dom';
@@ -44,6 +45,7 @@ import {
   invoiceVatActive,
   rateFor,
   recalculate,
+  renumber,
   renderProductPickers,
   sellableTaxOptions,
   syncDocumentDiscountUI,
@@ -60,11 +62,13 @@ import {
   renderSeriesKidSummary,
   selectKonto,
   selectedBankAccount,
+  syncAutoKidForPaymentContext,
 } from './bank_kid';
 import {
   addPartyOption,
   bindCustomerEvents,
   closeBuyerResults,
+  lookupBuyerOrgnr,
   registerBuyer,
   updateAdvancedSummary,
   updateBuyerContext,
@@ -76,8 +80,10 @@ import {
   discard,
   linesAreBlank,
   loadIntoForm,
+  openDraftReview,
   requestProposal,
   resetForm,
+  save,
   syncPrevMonthShortcut,
   updateCopyPrevious,
 } from './draft';
@@ -150,6 +156,8 @@ import {
   activateTab,
   bindSettingsLogoEvents,
   createSettingsWidgets,
+  openSettingsAccordion,
+  paintSettingsSummaryLogoAndStyle,
   refreshLogo,
   refreshNumberSeries,
   selectedFormPdfStyle,
@@ -157,10 +165,15 @@ import {
   syncAdvancedDefaultStyleAction,
 } from './settings_logo';
 import {
+  applyRecurringAiDraft,
   bindRecurringEvents,
+  isRecurringSetupReady,
   populateRecurringParties,
   refreshRecurring,
+  requestRecurringAiProposal,
   resetRecurringForm,
+  syncRecurringGateUI,
+  syncRecurringSettingsUI,
 } from './recurring';
 
 export function initFakturaPage(): void {
@@ -194,6 +207,8 @@ export function initFakturaPage(): void {
     kontoPayload: (...args) => kontoPayload(ctx, ...args),
     linesAreBlank: (...args) => linesAreBlank(ctx, ...args),
     loadIntoForm: (...args) => loadIntoForm(ctx, ...args),
+    lookupBuyerOrgnr: (...args) => lookupBuyerOrgnr(ctx, ...args),
+    openDraftReview: (...args) => openDraftReview(ctx, ...args),
     openAttachments: (...args) => openAttachments(ctx, ...args),
     openCredit: (...args) => openCredit(ctx, ...args),
     openDetail: (...args) => openDetail(ctx, ...args),
@@ -206,6 +221,7 @@ export function initFakturaPage(): void {
     populateRecurringParties: (...args) => populateRecurringParties(ctx, ...args),
     rateFor: (...args) => rateFor(ctx, ...args),
     recalculate: (...args) => recalculate(ctx, ...args),
+    renumber: (...args) => renumber(ctx, ...args),
     refresh: (...args) => refresh(ctx, ...args),
     refreshAfterPayment: (...args) => refreshAfterPayment(ctx, ...args),
     refreshKidPreview: (...args) => refreshKidPreview(ctx, ...args),
@@ -229,6 +245,7 @@ export function initFakturaPage(): void {
     requestProposal: (...args) => requestProposal(ctx, ...args),
     resetForm: (...args) => resetForm(ctx, ...args),
     resetRecurringForm: (...args) => resetRecurringForm(ctx, ...args),
+    saveDraft: (...args) => save(ctx, ...args),
     selectKonto: (...args) => selectKonto(ctx, ...args),
     selectedBankAccount: (...args) => selectedBankAccount(ctx, ...args),
     selectedFormPdfStyle: (...args) => selectedFormPdfStyle(ctx, ...args),
@@ -237,6 +254,7 @@ export function initFakturaPage(): void {
     setFormPdfStyle: (...args) => setFormPdfStyle(ctx, ...args),
     showStep: (...args) => showStep(ctx, ...args),
     syncAdvancedDefaultStyleAction: (...args) => syncAdvancedDefaultStyleAction(ctx, ...args),
+    syncAutoKidForPaymentContext: (...args) => syncAutoKidForPaymentContext(ctx, ...args),
     syncDocumentDiscountUI: (...args) => syncDocumentDiscountUI(ctx, ...args),
     syncFxUI: (...args) => syncFxUI(ctx, ...args),
     syncInvoiceVatState: (...args) => syncInvoiceVatState(ctx, ...args),
@@ -359,11 +377,6 @@ export function initFakturaPage(): void {
       // kreditnota.
       el('#company-name').textContent = ctx.state.company.name;
 
-      ctx.state.catalogue = await getFakturaCatalogue();
-      ctx.state.parties = (await listParties(ctx.state.company.id)).filter((p) => p.party_type === 'kunde');
-      for (const party of ctx.state.parties) ctx.actions.addPartyOption(party);
-      el<HTMLTextAreaElement>('#fill-text').maxLength = ctx.state.catalogue.ai_max_chars;
-
       // Spurt om selskapet, ikke om kontoen som eier det. Tilgang er en rad per
       // person per selskap, så en kollega invitert til bare dette selskapet har
       // ingen rolle i kontoen, og fikk «Du har lesetilgang» som «Eier»
@@ -372,13 +385,20 @@ export function initFakturaPage(): void {
       ctx.state.mayRegister = canInCompany(ctx.state.company, 'organization:manage');
       show(el('#readonly'), !ctx.state.mayWrite);
 
-      try {
-        ctx.state.peppol = await getPeppol(ctx.state.company.id);
-      } catch {
-        // Without the answer nothing is offered, and the page works as it did
-        // before there was an access point: the PDF is how the invoice goes.
-        ctx.state.peppol = null;
-      }
+      const [catalogue, allParties, peppol, activeProducts] = await Promise.all([
+        getFakturaCatalogue(),
+        listParties(ctx.state.company.id),
+        getPeppol(ctx.state.company.id).catch(() => null),
+        listProducts(ctx.state.company.id, { activeOnly: true }).catch(() => []),
+      ]);
+      ctx.state.catalogue = catalogue;
+      ctx.state.parties = allParties.filter((p) => p.party_type === 'kunde');
+      for (const party of ctx.state.parties) ctx.actions.addPartyOption(party);
+      ctx.state.peppol = peppol;
+      ctx.state.activeProducts = activeProducts;
+      el<HTMLTextAreaElement>('#fill-text').maxLength = ctx.state.catalogue.ai_max_chars;
+      const recurringFillText = document.querySelector<HTMLTextAreaElement>('#recurring-fill-text');
+      if (recurringFillText) recurringFillText.maxLength = ctx.state.catalogue.ai_max_chars;
 
       // Fullfør bekreftelse og e-fakturaoppsett hvis brukeren nettopp kom
       // tilbake fra ID-porten.
@@ -495,31 +515,40 @@ export function initFakturaPage(): void {
           ...(kontoLink ? [kontoLink, document.createTextNode('.')] : []),
         );
       }
-      show(el('#konto-missing'), ctx.state.mayWrite && ctx.state.company.bank_accounts.length === 0);
+      show(
+        el('#konto-missing'),
+        ctx.state.mayWrite && invoiceEligibleBankAccounts(ctx.state.company.bank_accounts).length === 0,
+      );
       ctx.actions.renderKontoer();
       ctx.actions.renderSeriesKidSummary();
+      paintSettingsSummaryLogoAndStyle(ctx);
       // The model is offered only where it can be used at all: a deployment
       // without a key has opted out, a company that turned KI off on /ki has
       // opted out for this set of books, and a viewer has nothing to draft.
       ctx.state.kiOffered = ctx.state.mayWrite && ctx.state.catalogue.ai_available && ctx.state.company.ki_enabled;
       show(el('#fill-card'), ctx.state.kiOffered);
+      const recurringFillCard = document.querySelector<HTMLDetailsElement>('#recurring-fill-card');
+      if (recurringFillCard) show(recurringFillCard, ctx.state.kiOffered);
       // Hvilke nivåer selskapet har nå. Ikke ventet på: boksene virker på
       // «Lite» til svaret kommer, og nivåvalget vises når det er kommet.
       if (ctx.state.kiOffered) void ctx.widgets.ki.refresh();
 
-      // The list first, so "copy the previous invoice" knows whether there is
-      // one before the form is drawn.
-      ctx.state.activeProducts = await listProducts(ctx.state.company.id, { activeOnly: true }).catch(() => []);
       ctx.actions.renderProductPickers();
       ctx.actions.populateRecurringParties();
+      syncRecurringSettingsUI(ctx);
+      syncRecurringGateUI(ctx);
       ctx.widgets.settingsPdfStylePicker.sync({
         companyId: ctx.state.company.id,
         style: ctx.state.company.invoice_pdf_style,
         writable: ctx.state.mayWrite,
       });
+      ctx.widgets.settingsEmailStylePicker.sync({
+        companyId: ctx.state.company.id,
+        style: ctx.state.company.invoice_email_style ?? ctx.state.company.invoice_pdf_style,
+        logoLayout: ctx.state.company.email_logo_layout ?? ctx.state.company.logo_layout,
+        writable: ctx.state.mayWrite,
+      });
       ctx.widgets.advancedStylePreview.syncVisibility(true);
-      await Promise.all([ctx.actions.refresh(), ctx.actions.refreshRecurring(), ctx.actions.refreshLogo(), ctx.actions.refreshNumberSeries()]);
-      void ctx.actions.refreshPending();
       if (ctx.state.mayWrite) {
         const targetCompanyId = ctx.state.company.id;
         void getOpenBankingOverview(targetCompanyId)
@@ -535,19 +564,65 @@ export function initFakturaPage(): void {
         show(ctx.dom.bankSyncWrap, false);
       }
       const handoff = consumeKiHandoff('faktura_fyll', ctx.state.company.id);
+      const recurringHandoff =
+        handoff === null ? consumeKiHandoff('fast_faktura_fyll', ctx.state.company.id) : null;
       const wantsHandoff = handoff !== null && ctx.state.mayWrite;
+      const wantsRecurringHandoff = recurringHandoff !== null && ctx.state.mayWrite;
       show(el('#tab-ny'), ctx.state.mayWrite);
       show(el('#list-empty-actions'), ctx.state.mayWrite);
       if (ctx.state.mayWrite) {
-        await ctx.actions.refreshKidPreview();
         ctx.actions.resetForm();
         ctx.actions.resetRecurringForm();
+        void ctx.actions.refreshKidPreview().catch(() => {});
       } else {
         ctx.actions.showStep('form');
       }
       // «Ny faktura» er første fane og åpen som standard for brukere med
-      // skrivetilgang; lesere lander direkte på «Fakturaer».
-      ctx.actions.activateTab(ctx.state.mayWrite ? 'ny' : 'fakturaer');
+      // skrivetilgang; lesere lander direkte på «Fakturaer». Sett riktig fane
+      // før innholdet vises for å unngå blink på dype lenker (#faste, #innstillinger-faste).
+      const initialHash = window.location.hash;
+      const initialTab =
+        wantsHandoff
+          ? 'ny'
+          : wantsRecurringHandoff || initialHash === '#faste'
+            ? 'faste'
+            : initialHash === '#fakturaer'
+              ? 'fakturaer'
+              : initialHash === '#logo' ||
+                  initialHash === '#innstillinger' ||
+                  initialHash === '#innstillinger-vanlige' ||
+                  initialHash === '#innstillinger-faste' ||
+                  initialHash === '#oppsett-faste' ||
+                  initialHash === '#firmalogo' ||
+                  initialHash === '#nummerserie' ||
+                  initialHash === '#kid' ||
+                  initialHash === '#utseende' ||
+                  initialHash === '#epost-utseende'
+                ? 'logo'
+                : initialHash === '#ny'
+                  ? 'ny'
+                  : ctx.state.mayWrite
+                    ? 'ny'
+                    : 'fakturaer';
+      ctx.actions.activateTab(initialTab);
+
+      // Hent fakturalisten, faste fakturaer, logo og nummerserie i bakgrunnen uten å
+      // blokkere «Ny faktura», «Faste fakturaer» eller «Innstillinger» bak «Henter fakturaer …».
+      // Start refresh() før #content vises slik at «Henter fakturaer …» står klar
+      // inne i Fakturaer-fanen fra første bilde.
+      void ctx.actions.refresh().catch((listError: unknown) => {
+        setStatus(
+          ctx.dom.pageStatus,
+          listError instanceof ApiError
+            ? listError.message
+            : t('Vi fikk ikke hentet fakturaene.', 'Could not load the invoices.'),
+        );
+      });
+      void ctx.actions.refreshRecurring().catch(() => {});
+      void ctx.actions.refreshLogo().catch(() => {});
+      void ctx.actions.refreshNumberSeries().catch(() => {});
+      void ctx.actions.refreshPending();
+
       el('#loading').hidden = true;
       el('#content').hidden = false;
 
@@ -556,14 +631,28 @@ export function initFakturaPage(): void {
         if (
           hash === '#logo' ||
           hash === '#innstillinger' ||
+          hash === '#innstillinger-vanlige' ||
+          hash === '#innstillinger-faste' ||
+          hash === '#oppsett-faste' ||
+          hash === '#firmalogo' ||
           hash === '#nummerserie' ||
-          hash === '#utseende'
+          hash === '#kid' ||
+          hash === '#utseende' ||
+          hash === '#epost-utseende'
         ) {
           ctx.actions.activateTab('logo');
           if (hash === '#nummerserie') {
-            el('#nummerserie').scrollIntoView({ behavior: 'auto', block: 'start' });
+            openSettingsAccordion('nummerserie');
+          } else if (hash === '#kid') {
+            openSettingsAccordion('kid');
+          } else if (hash === '#firmalogo') {
+            openSettingsAccordion('firmalogo');
           } else if (hash === '#utseende') {
-            el('#utseende').scrollIntoView({ behavior: 'auto', block: 'start' });
+            openSettingsAccordion('utseende');
+          } else if (hash === '#epost-utseende') {
+            openSettingsAccordion('epost-utseende');
+          } else if (hash === '#innstillinger-faste' || hash === '#oppsett-faste') {
+            openSettingsAccordion('oppsett-faste');
           }
           return;
         }
@@ -615,6 +704,32 @@ export function initFakturaPage(): void {
         fillText.value = handoff.text.slice(0, limit);
         el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
         if (ctx.state.kiOffered) void ctx.actions.requestProposal(handoff.level);
+      } else if (wantsRecurringHandoff && recurringHandoff !== null) {
+        ctx.actions.activateTab('faste');
+        if (!isRecurringSetupReady(ctx.state.company)) {
+          ctx.state.pendingRecurringHandoff = recurringHandoff;
+          syncRecurringGateUI(ctx);
+        } else if (recurringHandoff.fast_faktura !== null) {
+          applyRecurringAiDraft(ctx, recurringHandoff.fast_faktura, {
+            promptText: recurringHandoff.prompt,
+          });
+        } else if (recurringHandoff.prompt) {
+          show(el('#recurring-form-card'), ctx.state.mayWrite);
+          const recurringFillCard = document.querySelector<HTMLDetailsElement>(
+            '#recurring-fill-card',
+          );
+          if (recurringFillCard) {
+            show(recurringFillCard, ctx.state.kiOffered);
+            recurringFillCard.open = true;
+          }
+          const fillText = document.querySelector<HTMLTextAreaElement>('#recurring-fill-text');
+          if (fillText) {
+            const limit = fillText.maxLength > 0 ? fillText.maxLength : 2000;
+            fillText.value = recurringHandoff.prompt.slice(0, limit);
+          }
+          el('#recurring-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+          if (ctx.state.kiOffered) void requestRecurringAiProposal(ctx, recurringHandoff.level);
+        }
       } else if (window.location.hash !== '') {
         await applyHashTarget();
       }

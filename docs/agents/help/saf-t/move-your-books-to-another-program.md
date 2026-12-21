@@ -33,7 +33,8 @@ alongside every year's SAF-T file.
    portable non-SAF-T archive with all bilag PDFs, images, invoice PDFs, CSV
    reports, and JSON, go to «Regnskapsdump (PDF, bilder og data)» and press
    «Last ned regnskapsdump (ZIP)». Kronel reads this ZIP directly under «Flytt
-   fra Myntos», and Myntos reads it back under «Importer Myntos-dump».
+   fra Myntos», and Myntos auto-detects and imports it under «Hent regnskapet
+   fra et annet program».
 3. For everything with SAF-T included (all SAF-T years, bilag, issued invoices,
    bank statements, and archived filings), scroll to «Komplett eksport» and
    press «Last ned alt (ZIP)».

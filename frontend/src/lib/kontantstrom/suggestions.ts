@@ -7,6 +7,7 @@ import {
   directionMismatchMessage,
 } from '../cashflow-form';
 import { el } from '../dom';
+import { safeInternalPath } from '../links';
 import { SOURCE_LABEL, currentDirection, type KontantstromContext } from './state';
 
 export interface SuggestionsController {
@@ -230,41 +231,84 @@ export function createSuggestions(ctx: KontantstromContext): SuggestionsControll
     // empty and no way to tell whether that was the model's considered opinion
     // or the model never having been asked. Only mentioned where it could have
     // made a difference: a document the parser read in full needs no excuse.
-    const notes = suggestion.warnings.filter(
-      (warning) =>
-        ctx.duplicateGroups.length === 0 || !isDuplicateWarningLine(warning, ctx.duplicateMatches),
-    );
     const missingBilagFlagged =
       ctx.chosen.length === 0 && Boolean(suggestion.bilag_required || suggestion.bilag_warning);
+    const invalidAttachedBilag =
+      ctx.chosen.length > 0 && Boolean(suggestion.bilag_required || suggestion.bilag_warning);
     const bilagWarningText = suggestion.bilag_warning?.trim() || DEFAULT_MISSING_BILAG_MESSAGE;
-    if (missingBilagFlagged && !notes.includes(bilagWarningText)) {
+    const structuredNotes = (suggestion.notes ?? []).filter(
+      (note) =>
+        ctx.duplicateGroups.length === 0 ||
+        !isDuplicateWarningLine(note.body, ctx.duplicateMatches),
+    );
+    const hasStructured = structuredNotes.length > 0;
+    const notes = hasStructured
+      ? []
+      : suggestion.warnings.filter(
+          (warning) =>
+            ctx.duplicateGroups.length === 0 ||
+            !isDuplicateWarningLine(warning, ctx.duplicateMatches),
+        );
+    if (!hasStructured && missingBilagFlagged && !notes.includes(bilagWarningText)) {
       notes.unshift(bilagWarningText);
     }
     if (!suggestion.ki_used && suggestion.type_code === null) {
-      notes.push(
+      const noKiText =
         ctx.chosen.length > 0
           ? 'KI er ikke brukt på dette bilaget, så feltene er fylt ut av vår egen lesing av ' +
-              'PDF-en. Er KI slått av for selskapet, kan du slå det på igjen under KI.'
+            'PDF-en. Er KI slått av for selskapet, kan du slå det på igjen under KI.'
           : 'KI er ikke brukt på denne føringen. Er KI slått av for selskapet, kan du slå det ' +
-              'på igjen under KI, eller fylle ut feltene selv.',
-      );
+            'på igjen under KI, eller fylle ut feltene selv.';
+      if (hasStructured) {
+        structuredNotes.push({
+          code: 'ki_disabled',
+          severity: 'info',
+          title: 'KI er ikke brukt',
+          body: noKiText,
+        });
+      } else {
+        notes.push(noKiText);
+      }
     }
-    for (const warning of notes) {
-      const item = document.createElement('li');
-      item.textContent = warning;
-      ctx.warningList.append(item);
+    if (hasStructured) {
+      for (const note of structuredNotes) {
+        const item = document.createElement('li');
+        const strong = document.createElement('strong');
+        strong.textContent = `${note.title}: `;
+        item.append(strong, document.createTextNode(note.body));
+        const safeHref = safeInternalPath(note.link_href);
+        if (safeHref !== null) {
+          const link = document.createElement('a');
+          link.href = safeHref;
+          link.textContent = ` ${note.link_label ?? 'Les mer'} →`;
+          item.append(link);
+        }
+        ctx.warningList.append(item);
+      }
+    } else {
+      for (const warning of notes) {
+        const item = document.createElement('li');
+        item.textContent = warning;
+        ctx.warningList.append(item);
+      }
+    }
+    const anyDanger =
+      missingBilagFlagged ||
+      invalidAttachedBilag ||
+      structuredNotes.some((note) => note.severity === 'danger');
+    if (anyDanger) {
+      ctx.warningList.dataset.severity = 'danger';
+    } else {
+      delete ctx.warningList.dataset.severity;
     }
     if (missingBilagFlagged) {
-      ctx.warningList.dataset.severity = 'danger';
       const warningKey = `${suggestion.reading_id ?? ''}:${bilagWarningText}`;
       if (warningKey !== ctx.lastWarnedReadingKey) {
         ctx.lastWarnedReadingKey = warningKey;
         openMissingBilagDialog(bilagWarningText, 'info');
       }
-    } else {
-      delete ctx.warningList.dataset.severity;
     }
-    ctx.warningList.hidden = notes.length === 0;
+    ctx.warningList.hidden = hasStructured ? structuredNotes.length === 0 : notes.length === 0;
   }
 
   /**

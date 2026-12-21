@@ -401,3 +401,50 @@ def test_stats_compute_average_bug_report_and_error_resolution_times(
     assert res["bug_reports_avg_resolve_seconds"] == pytest.approx(10800.0)
     assert res["errors_resolved"] == 1
     assert res["errors_avg_resolve_seconds"] == pytest.approx(1800.0)
+
+
+def test_operator_fetches_attached_feedback_screenshot(
+    client: TestClient, operator_key: str
+) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    sent = write(
+        client,
+        "POST",
+        "/api/v1/tilbakemeldinger",
+        json={"kind": "bug", "text": "Knappen i mottaket ga feilmelding ved lagring."},
+    )
+    assert sent.status_code == 201, sent.text
+    reference = sent.json()["reference"]
+    number = sent.json()["number"]
+
+    listed_before = client.get(FEEDBACK, headers=_as(operator_key)).json()
+    assert listed_before[0]["has_screenshot"] is False
+    assert (
+        client.get(f"{FEEDBACK}/{number}/skjermbilde", headers=_as(operator_key)).status_code == 404
+    )
+
+    buf = BytesIO()
+    Image.new("RGB", (40, 30), color=(40, 80, 120)).save(buf, format="PNG")
+    uploaded = write(
+        client,
+        "PUT",
+        f"/api/v1/tilbakemeldinger/{reference}/skjermbilde",
+        files={"file": ("feil.png", buf.getvalue(), "image/png")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+
+    listed_after = client.get(FEEDBACK, headers=_as(operator_key)).json()
+    assert listed_after[0]["has_screenshot"] is True
+
+    # Unauthorized without operator key.
+    assert client.get(f"{FEEDBACK}/{number}/skjermbilde").status_code == 401
+
+    resp = client.get(f"{FEEDBACK}/{number}/skjermbilde", headers=_as(operator_key))
+    assert resp.status_code == 200
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert resp.headers["cache-control"] == "no-store"
+    assert resp.headers["content-type"] in {"image/png", "image/jpeg"}
+    assert len(resp.content) > 0

@@ -10,6 +10,7 @@ from datetime import (
 )
 from decimal import Decimal
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +25,7 @@ from myntos.domain.bank import (
 )
 from myntos.domain.bank.errors import (
     BankStatementConflictError,
+    BankStatementError,
     InvalidOpenBankingRequestError,
     OpenBankingConsentRequiredError,
     UnknownStatementAccountError,
@@ -40,9 +42,7 @@ from myntos.domain.bank.payment_models import (
     BankConsent,
 )
 from myntos.domain.bank.service import (
-    _assert_same,
     _cut,
-    _held_lines,
 )
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.errors import LedgerError
@@ -141,7 +141,8 @@ async def _bank_constraints_for_consent(
             country = cc
     try:
         banks = await client.list_supported_banks(country)
-    except Exception:
+    except (BankStatementError, httpx.HTTPError):
+        logger.debug("Could not load ZTL bank constraints for consent %s", consent.id)
         return None, None
     bank = next((b for b in banks if b.bic == consent.bic.upper()), None)
     if bank is None:
@@ -276,7 +277,7 @@ async def sync_connected_account_transactions(
         acct.available_balance = available_balance
         acct.balance_currency = balance_currency
         acct.balance_fetched_at = utc_now()
-    except Exception:
+    except (BankStatementError, httpx.HTTPError):
         logger.warning("Balance refresh during AIS sync failed for connected account %s", acct.id)
 
     skipped_unbooked = 0
@@ -292,8 +293,8 @@ async def sync_connected_account_transactions(
     parsed_entries = list(open_banking.provider_transactions_to_parsed_entries(provider_txs))
 
     # Convert foreign-currency entries to NOK via Norges Bank (same rule as camt.053).
+    rates: dict[tuple[str, date], Decimal] = {}
     if any(e.currency != camt.NOK for e in parsed_entries):
-        rates: dict[tuple[str, date], Decimal] = {}
         converted_entries: list[camt.ParsedEntry] = []
         for parsed_entry in parsed_entries:
             if parsed_entry.currency == camt.NOK:
@@ -332,32 +333,19 @@ async def sync_connected_account_transactions(
             )
         parsed_entries = converted_entries
 
-    keys = camt.dedup_keys(parsed_entries)
-    held = await _held_lines(db, company_ba.id, keys)
-    claimed: dict[str, camt.ParsedEntry] = {}
-    planned_rows: list[tuple[str, camt.ParsedEntry, bool]] = []
-    for key, parsed_entry in zip(keys, parsed_entries, strict=True):
-        prev = held.get(key)
-        earlier = claimed.get(key)
-        if prev is not None:
-            _assert_same(key, parsed_entry, prev.booking_date, prev.amount, prev.direction)
-            # Repair legacy rows whose ZTL ``enc!!`` transactionId was truncated
-            # to 128 chars before bank_statement_line.bank_reference became Text.
-            full_ref = _cut(parsed_entry.bank_reference, MAX_BANK_REFERENCE_LENGTH)
-            if (
-                full_ref
-                and prev.bank_reference
-                and len(full_ref) > len(prev.bank_reference)
-                and full_ref.startswith(prev.bank_reference)
-            ):
-                prev.bank_reference = full_ref
-        elif earlier is not None:
-            _assert_same(key, parsed_entry, earlier.booking_date, earlier.amount, earlier.direction)
-        known = prev is not None or earlier is not None
-        if not known:
-            claimed[key] = parsed_entry
-        planned_rows.append((key, parsed_entry, known))
-
+    plan = await bank_service.plan_bank_lines(
+        db,
+        company_id=company.id,
+        bank_account_id=company_ba.id,
+        entries=parsed_entries,
+        source="ztl-v2",
+        skip_semantic_matches=True,
+        mutate_existing=True,
+        heal_duplicates=True,
+        sync_from_date=effective_from,
+        sync_to_date=effective_to,
+    )
+    planned_rows = [(row.dedup_key, row.entry, row.known) for row in plan.rows]
     lines_new = sum(1 for _, _, known in planned_rows if not known)
     lines_known = sum(1 for _, _, known in planned_rows if known)
 
@@ -432,11 +420,33 @@ async def sync_connected_account_transactions(
         db.add(archived)
         await db.flush()
 
-        closing_bal = (booked_balance if booked_balance is not None else ZERO).quantize(ORE)
         net_delta = sum(
             (e.amount if e.direction == CashFlowDirection.INN else -e.amount)
             for e in parsed_entries
         )
+        has_verified_balance = booked_balance is not None
+        closing_bal = ZERO
+        if booked_balance is not None:
+            bal_ccy = (balance_currency or acct.currency or camt.NOK).upper()
+            if bal_ccy == camt.NOK:
+                closing_bal = booked_balance.quantize(ORE)
+            else:
+                bal_rate_key = (bal_ccy, effective_to)
+                if bal_rate_key not in rates:
+                    try:
+                        quoted = await norgesbank.rate_for(bal_ccy, on=effective_to)
+                        rates[bal_rate_key] = quoted.kroner_per_unit
+                    except norgesbank.RateUnavailableError:
+                        logger.warning(
+                            "Norges Bank FX rate unavailable for balance currency %s on %s "
+                            "(connected account %s); omitting verified NOK closing balance",
+                            bal_ccy,
+                            effective_to.isoformat(),
+                            acct.id,
+                        )
+                        has_verified_balance = False
+                if has_verified_balance:
+                    closing_bal = (booked_balance * rates[bal_rate_key]).quantize(ORE)
         opening_bal = (closing_bal - net_delta).quantize(ORE)
 
         statement = BankStatement(
@@ -449,7 +459,7 @@ async def sync_connected_account_transactions(
             to_date=effective_to,
             opening_balance=opening_bal,
             closing_balance=closing_bal,
-            has_verified_balance=booked_balance is not None,
+            has_verified_balance=has_verified_balance,
             lines_new=lines_new,
             lines_known=lines_known,
         )
@@ -598,6 +608,32 @@ async def sync_all_company_accounts(
     )
     ba_by_number = {ba.account: ba for ba in company_bas}
 
+    # If multiple active consents cover the same CompanyBankAccount (e.g. early
+    # renewal or double connection), sync only the newest/strongest active
+    # connected account so we never burn 2x PSD2 quota or mix consent-scoped IDs.
+    preferred_by_ba: dict[int, tuple[tuple[int, int], int]] = {}
+    for acct in accounts:
+        consent = acct.consent
+        if (
+            consent is None
+            or not consent.external_consent_id
+            or consent.status not in ACTIVE_CONSENT_STATUSES
+        ):
+            continue
+        resolved_ba = acct.company_bank_account
+        if resolved_ba is None:
+            bban_norm = _normalise_bban(acct.bban) or _normalise_bban(acct.iban)
+            if bban_norm:
+                resolved_ba = ba_by_number.get(bban_norm)
+        if resolved_ba is None:
+            continue
+        status_rank = 2 if consent.status == "aktiv" else 1
+        priority = (status_rank, acct.id)
+        current_best = preferred_by_ba.get(resolved_ba.id)
+        if current_best is None or priority > current_best[0]:
+            preferred_by_ba[resolved_ba.id] = (priority, acct.id)
+    preferred_acct_ids_by_ba = {ba_id: aid for ba_id, (_, aid) in preferred_by_ba.items()}
+
     results: list[SyncAllAccountItem] = []
     synced_statement_ids: list[int] = []
     accounts_synced = 0
@@ -660,6 +696,21 @@ async def sync_all_company_accounts(
             continue
 
         ba_id = company_ba.id
+        if preferred_acct_ids_by_ba.get(ba_id) != acct_id:
+            accounts_skipped += 1
+            results.append(
+                SyncAllAccountItem(
+                    connected_account_id=acct_id,
+                    company_bank_account_id=ba_id,
+                    account_name=acct_name,
+                    account_number=acct_number,
+                    status="skipped",
+                    error_code="superseded_connected_account",
+                    error_detail="Kontoen dekkes allerede av et nyere aktivt banksamtykke.",
+                )
+            )
+            continue
+
         if (
             stale_cutoff is not None
             and acct.last_synced_at is not None

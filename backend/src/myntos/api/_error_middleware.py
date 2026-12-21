@@ -106,8 +106,8 @@ class UnhandledErrorMiddleware:
 class OuterErrorLoggingMiddleware:
     """Outermost pure ASGI safety net that logs failures escaping outer middlewares.
 
-    ``security_headers_middleware``, ``CORSMiddleware``, ``BodySizeLimitMiddleware``,
-    ``idempotency_middleware``, and ``request_language_middleware`` sit outside
+    ``SecurityHeadersMiddleware``, ``CORSMiddleware``, ``BodySizeLimitMiddleware``,
+    ``IdempotencyMiddleware``, and ``RequestLanguageMiddleware`` sit outside
     :class:`UnhandledErrorMiddleware`. Any exception they raise would otherwise
     reach Starlette's ``ServerErrorMiddleware`` and log only to ``uvicorn.error``,
     bypassing ``myntos.*`` and ``/drift/``. Exceptions already logged by

@@ -32,6 +32,8 @@ from myntos.auth.idporten.client import is_configured as idporten_is_configured
 from myntos.auth.idporten.vault import is_configured as vault_is_configured
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.core.error_messages_en import localize_text
+from myntos.core.i18n import current_language
 from myntos.core.urls import safe_https_url
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.arsoppgjor.findings import Finding
@@ -185,6 +187,20 @@ def _doc_resp(doc: AarsregnskapFilingDocument) -> FilingDocumentResponse:
     )
 
 
+def _localize_issue_dicts(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    raw = list(items or [])
+    if current_language() != "en":
+        return raw
+    localized: list[dict[str, Any]] = []
+    for item in raw:
+        msg = item.get("message")
+        if isinstance(msg, str):
+            localized.append({**item, "message": localize_text(msg)})
+        else:
+            localized.append(dict(item))
+    return localized
+
+
 def _filing_resp(
     filing: AarsregnskapFiling, *, current_hash: str | None = None
 ) -> AarsregnskapFilingResponse:
@@ -204,14 +220,14 @@ def _filing_resp(
         sum_egenkapital=filing.sum_egenkapital,
         fastsettelsedato=filing.fastsettelsedato,
         bekreftende_representant=filing.bekreftende_representant,
-        validation_issues=list(filing.validation_issues or []),
-        findings=list(filing.findings or []),
+        validation_issues=_localize_issue_dicts(filing.validation_issues),
+        findings=_localize_issue_dicts(filing.findings),
         signed_by_name=filing.signed_by_name,
         created_at=filing.created_at,
         locked_at=filing.locked_at,
         signed_at=filing.signed_at,
         receipt_received_at=filing.receipt_received_at,
-        error=filing.error,
+        error=localize_text(filing.error) if filing.error else None,
         documents=[_doc_resp(d) for d in filing.documents],
     )
 
@@ -390,7 +406,11 @@ async def _overview_response(
             egendefinerte_noter=list(n.egendefinerte_noter),
         ),
         findings=[
-            FindingResponse(severity=f.severity.value, code=f.code, message=f.message)
+            FindingResponse(
+                severity=f.severity.value,
+                code=f.code,
+                message=localize_text(f.message),
+            )
             for f in computed.findings
         ],
         blocked=computed.blocked,
@@ -427,7 +447,7 @@ def _require_ready_and_confirmed(
     if computed.blocked:
         first_err = next((f.message for f in computed.findings if f.severity.value == "feil"), "")
         raise AarsregnskapNotReadyError(
-            f"Årsregnskapet har feil som må rettes før innsending: {first_err}"
+            f"Årsregnskapet har feil som må rettes før innsending: {localize_text(first_err)}"
         )
     if computed.aarsresultat != aarsresultat or computed.sum_eiendeler != sum_eiendeler:
         raise AarsregnskapChangedError(

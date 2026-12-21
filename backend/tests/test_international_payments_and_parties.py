@@ -415,3 +415,35 @@ def test_pain001_supplier_item_bic_country_and_manual_international_payment(
         },
     )
     assert member_override.status_code == 403
+
+
+def test_ztl_domestic_payload_unwraps_norwegian_iban_to_bban_for_kid_payments() -> None:
+    """Domestic NOK ZTL payloads convert a Norwegian IBAN to 11-digit BBAN so OCR/KID works."""
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from myntos.integrations.ztl_service import PaymentLineInput
+    from myntos.integrations.ztl_service.payments import _build_domestic_payload
+
+    company = SimpleNamespace(name="Test AS", orgnr="910000004")
+    consent = SimpleNamespace(bic="DNBANOKK")
+    source_acct = SimpleNamespace(bban="15062033158", iban=None, currency="NOK")
+    item = PaymentLineInput(
+        creditor_name="Leverandør AS",
+        creditor_account=VALID_NORWEGIAN_IBAN,
+        amount=Decimal("1250.00"),
+        currency="NOK",
+        due_date=date(2026, 12, 20),
+        kid="5200546959",
+        creditor_country="NO",
+    )
+
+    payload = _build_domestic_payload(
+        company=company,  # type: ignore[arg-type]
+        consent=consent,  # type: ignore[arg-type]
+        source_acct=source_acct,  # type: ignore[arg-type]
+        item=item,
+        end_to_end_id="e2e-test-1",
+    )
+    assert payload["to"]["account"] == {"type": "bban", "bban": "86011117947"}
+    assert payload["remittanceInformation"] == {"type": "ocr", "value": "5200546959"}

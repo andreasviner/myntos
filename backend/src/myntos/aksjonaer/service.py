@@ -30,6 +30,7 @@ from myntos.aksjonaer.codes import (
     validate_share_class_code,
     validate_shareholder_orgnr,
 )
+from myntos.aksjonaer.compute import has_opening_balance
 from myntos.aksjonaer.errors import (
     AksjonaerDocumentNotFoundError,
     AksjonaerFilingNotFoundError,
@@ -545,6 +546,14 @@ async def create_event(
         raise InvalidAksjonaerDataError("ukjent hendelsestype for aksjeeierboken") from err
     sc = await get_share_class(db, company, share_class_id)
     cleaned_details = _clean_event_details(details)
+    if (
+        sc.opening_year is not None
+        and event_date <= date(sc.opening_year, 12, 31)
+        and not has_opening_balance(sc)
+    ):
+        # An all-zero opening snapshot carries no balances to anchor, so clear
+        # the stale opening_year cutoff when an earlier event is recorded.
+        sc.opening_year = None
 
     # Verify every referenced shareholder belongs to this company.
     for item in lines:

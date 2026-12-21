@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import join_company, register, write
+from tests.conftest import agent_header, join_company, register, write
 from tests.test_cashflow_api import OTHER_ORGNR, create_company, record, signed_in_company
 
 
@@ -206,3 +206,94 @@ def test_a_viewer_may_read_parties_but_not_add_them(client: TestClient) -> None:
 
     assert client.get(f"/api/v1/companies/{company['id']}/parties").status_code == 200
     assert add_party(client, company["id"]).status_code == 403
+
+
+def test_party_orgnr_accepts_spaced_and_norwegian_vat_formats(client: TestClient) -> None:
+    company = signed_in_company(client)
+
+    spaced = add_party(client, company["id"], name="Mellomrom AS", orgnr="910 000 039")
+    assert spaced.status_code == 201, spaced.text
+    assert spaced.json()["orgnr"] == "910000039"
+
+    vat_wrapped = add_party(client, company["id"], name="MVA-format AS", orgnr="NO 910 000 012 MVA")
+    assert vat_wrapped.status_code == 201, vat_wrapped.text
+    assert vat_wrapped.json()["orgnr"] == "910000012"
+
+
+def test_agent_key_cannot_redirect_customer_on_active_auto_send_recurring_invoice(
+    client: TestClient,
+) -> None:
+    """Write-scoped agent keys cannot mutate a customer on active auto_send recurring billing."""
+    from tests.test_faktura_api import signed_in_company as faktura_signed_in_company
+
+    company = faktura_signed_in_company(client)
+    cid = company["id"]
+    setup = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{cid}/faste-fakturaer/oppsett",
+        json={
+            "email": "faktura@selger.no",
+            "recurring_default_channel": "epost",
+            "complete_recurring_setup": True,
+        },
+    )
+    assert setup.status_code == 200, setup.text
+    customer = add_party(
+        client, cid, party_type="kunde", name="Fast Kunde AS", orgnr="910000039"
+    ).json()
+    other_customer = add_party(
+        client, cid, party_type="kunde", name="Vanlig Kunde AS", orgnr="910000012"
+    ).json()
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faste-fakturaer",
+        json={
+            "party_id": customer["id"],
+            "title": "Fast avtale",
+            "interval": "maanedlig",
+            "next_issue_date": "2026-12-01",
+            "payment_terms_days": 14,
+            "automation_mode": "auto_send",
+            "delivery_channel": "epost",
+            "recipient_email": "kunde@example.no",
+            "lines": [
+                {
+                    "description": "Abonnement",
+                    "quantity": "1",
+                    "unit_price": "1000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    key_headers = agent_header(client, cid, scopes=("read", "write"))
+
+    # Editing a customer linked to an active auto_send recurring invoice is refused for agent keys.
+    blocked = client.patch(
+        f"/api/v1/companies/{cid}/parties/{customer['id']}",
+        json={"name": "Fast Kunde AS", "orgnr": "910000012"},
+        headers=key_headers,
+    )
+    assert blocked.status_code == 422, blocked.text
+    assert blocked.json()["code"] == "invalid_recurring_invoice"
+
+    # Unrelated customers remain editable by a write-scoped agent key.
+    allowed_other = client.patch(
+        f"/api/v1/companies/{cid}/parties/{other_customer['id']}",
+        json={"name": "Vanlig Kunde Oppdatert AS", "orgnr": "910000012"},
+        headers=key_headers,
+    )
+    assert allowed_other.status_code == 200, allowed_other.text
+
+    # Signed-in humans can still edit the customer directly.
+    allowed_human = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/parties/{customer['id']}",
+        json={"name": "Fast Kunde Oppdatert AS", "orgnr": "910000039"},
+    )
+    assert allowed_human.status_code == 200, allowed_human.text

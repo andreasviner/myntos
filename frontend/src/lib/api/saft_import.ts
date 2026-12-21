@@ -5,6 +5,7 @@ import {
   API_BASE_URL,
   ApiError,
   assertCompanyScope,
+  json,
   messageFrom,
   request,
   WrongCompanyError,
@@ -71,7 +72,7 @@ export const fullExportUrl = (companyId: number): string =>
 /**
  * Portable non-SAF-T Regnskapsdump ZIP (all vouchers, bilag PDFs/images,
  * invoice PDFs/EHF, CSV reports, and machine-readable JSON) readable directly
- * by Kronel («Flytt fra Myntos») and Myntos («Importer Myntos-dump»).
+ * by Kronel («Flytt fra Myntos») and Myntos (auto-detected on /tidligere-program/).
  */
 export const dumpExportUrl = (companyId: number, year?: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/eksport/dump${year === undefined ? '' : `?aar=${year}`}`;
@@ -102,36 +103,6 @@ export interface SaftFileSource {
   company_name: string;
   start_date: string;
   end_date: string;
-}
-
-export interface SaftVoucherImport {
-  company_id: number;
-  source: SaftFileSource;
-  year: number;
-  /** The last day brought over: `til`, or the file's last voucher. */
-  through: string;
-  vouchers: number;
-  lines: number;
-  first_date: string | null;
-  last_date: string | null;
-  already_imported: number;
-  /** Vouchers dated after `through`, left for later. */
-  later: number;
-  months: { month: number; vouchers: number; total: string }[];
-  accounts_to_add: SaftAccountToAdd[];
-  parties_to_add: SaftPartyToAdd[];
-  findings: YearFinding[];
-  postable: boolean;
-}
-
-export interface ImportedVouchers {
-  company_id: number;
-  posted: number;
-  journal: string;
-  first_voucher_no: string;
-  last_voucher_no: string;
-  first_date: string;
-  last_date: string;
 }
 
 export interface SaftComparison {
@@ -174,51 +145,11 @@ export interface SaftComparison {
 
 const saftPath = (companyId: number): string => `/api/v1/companies/${companyId}/saft`;
 
-function saftForm(file: File, til: string | null): FormData {
-  const form = new FormData();
-  form.append('file', file);
-  if (til !== null && til !== '') form.append('til', til);
-  return form;
-}
-
-/** What bringing the year's vouchers over from `file` would post. Nothing is posted or kept. */
-export const reviewSaftVouchers = (
-  companyId: number,
-  file: File,
-  til: string | null,
-): Promise<SaftVoucherImport> =>
-  request<SaftVoucherImport>(`${saftPath(companyId)}/bilag/kontroll`, {
-    method: 'POST',
-    body: saftForm(file, til),
-  });
-
-/** Posts the year's vouchers from `file`, all of them or none. */
-export const postSaftVouchers = (
-  companyId: number,
-  file: File,
-  til: string | null,
-): Promise<ImportedVouchers> =>
-  request<ImportedVouchers>(`${saftPath(companyId)}/bilag`, {
-    method: 'POST',
-    body: saftForm(file, til),
-  });
-
-/** The old program's books against Myntos's, from a fresh SAF-T file. Nothing is kept. */
-export const compareWithSaft = (
-  companyId: number,
-  file: File,
-  til: string | null,
-): Promise<SaftComparison> =>
-  request<SaftComparison>(`${saftPath(companyId)}/sammenligning`, {
-    method: 'POST',
-    body: saftForm(file, til),
-  });
-
 // --- The previous program's files, read on the server ---------------------------------
 //
 // Uploaded once, then read, compared and posted by the server, which the page
 // polls. Nothing needs the page to stay open after the upload: see
-// backend/src/myntos/saft/jobs.py for why that replaced the calls above.
+// backend/src/myntos/saft/jobs.py.
 
 export type SaftImportStatus = 'reading' | 'ready' | 'posting' | 'posted' | 'failed';
 
@@ -256,6 +187,37 @@ export interface SaftDimensionToAdd {
   description: string;
 }
 
+export interface SaftSourceAccount {
+  source_id: string;
+  description: string;
+  opening_balance: string;
+  closing_balance: string;
+  line_count: number;
+  default_target: string | null;
+  target_number: string;
+  target_description: string;
+  target_exists: boolean;
+  is_bank_account: boolean;
+  bank_account_number: string | null;
+  collision_group: string | null;
+  auto_split: boolean;
+  locked_reason: 'reskontro' | 'mva' | 'landbruk_dimensjon' | null;
+}
+
+export interface SaftAccountMappingEntry {
+  target_number: string;
+  description: string | null;
+  is_bank_account: boolean | null;
+  auto_split?: boolean;
+}
+
+export interface SaftAccountMappingUpdateItem {
+  source_id: string;
+  target_number: string;
+  description?: string | null;
+  is_bank_account?: boolean | null;
+}
+
 export interface SaftMoveReview {
   kind: 'import';
   postable: boolean;
@@ -278,6 +240,9 @@ export interface SaftMoveReview {
   findings: SaftImportFinding[];
   /** The old program's complete exports in the upload, whose documents are kept on the yes. */
   archives: SaftArchive[];
+  source_accounts?: SaftSourceAccount[];
+  account_mappings?: Record<string, SaftAccountMappingEntry>;
+  unused_source_accounts?: number;
 }
 
 /**
@@ -317,6 +282,7 @@ export interface SaftImport {
   id: number;
   purpose: 'import' | 'sammenligning';
   status: SaftImportStatus;
+  fra_aar?: number | null;
   til: string | null;
   created_at: string;
   updated_at: string;
@@ -416,30 +382,6 @@ export interface DetectImportResponse {
   routes: Record<string, number>;
 }
 
-export interface SupportedProgramInfo {
-  slug: string;
-  name: string;
-  region: string;
-  recommended_format: string;
-  supported_formats: string[];
-  has_complete_export: boolean;
-  export_guide: string;
-}
-
-export interface SupportedFormatInfo {
-  code: string;
-  label: string;
-  extensions: string[];
-  target_route: string;
-  description: string;
-}
-
-export interface SupportedFormatsCatalogue {
-  company_id: number;
-  programs: SupportedProgramInfo[];
-  formats: SupportedFormatInfo[];
-}
-
 const importPath = (companyId: number): string => `${saftPath(companyId)}/innlesing`;
 
 /**
@@ -458,11 +400,6 @@ export function detectImportFiles(
   });
 }
 
-/** Catalogue of all supported accounting programs and export formats. */
-export function getImportFormats(companyId: number): Promise<SupportedFormatsCatalogue> {
-  return request<SupportedFormatsCatalogue>(`/api/v1/companies/${companyId}/import/formater`);
-}
-
 /**
  * Uploads accounting export files (SAF-T, Tripletex CSV dump, SIE4, GBAT10, Hovedbok CSV/Excel)
  * to be read on the server, reporting how much has gone up.
@@ -471,6 +408,7 @@ export function uploadSaftFiles(
   companyId: number,
   files: File[],
   options: {
+    fraAar?: number | null;
     til?: string | null;
     compare?: boolean;
     format?: LedgerFormatOverride;
@@ -480,6 +418,7 @@ export function uploadSaftFiles(
 ): Promise<SaftImport> {
   const form = new FormData();
   for (const file of files) form.append('files', file);
+  if (options.fraAar != null) form.append('fra_aar', String(options.fraAar));
   if (options.til) form.append('til', options.til);
   if (options.compare) form.append('sammenlign', 'true');
   if (options.format && options.format !== 'auto') form.append('format', options.format);
@@ -583,6 +522,14 @@ export const getSaftImport = (companyId: number, importId: number): Promise<Saft
 /** Starts posting what the review showed. The server does it; poll the import. */
 export const postSaftImport = (companyId: number, importId: number): Promise<SaftImport> =>
   request<SaftImport>(`${importPath(companyId)}/${importId}/foring`, { method: 'POST' });
+
+/** Replaces staged account mappings on a ready import and refreshes its review. */
+export const updateSaftAccountMappings = (
+  companyId: number,
+  importId: number,
+  mappings: SaftAccountMappingUpdateItem[],
+): Promise<SaftImport> =>
+  json<SaftImport>(`${importPath(companyId)}/${importId}/kontokobling`, 'PUT', { mappings });
 
 export const discardSaftImport = (companyId: number, importId: number): Promise<void> =>
   request<void>(`${importPath(companyId)}/${importId}`, { method: 'DELETE' });

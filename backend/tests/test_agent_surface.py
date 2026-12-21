@@ -39,6 +39,7 @@ from myntos.api.deps import (
     INTEGRATION_EXTENSION,
     KEY_APPROVAL_LABEL_EXTENSION,
     KEY_ID_PORTEN_EXTENSION,
+    KEY_MOTTAK_MAIL_EXTENSION,
     KEY_PREVIEW_EXTENSION,
     KEY_PSD2_EXTENSION,
     KEY_SCOPE_EXTENSION,
@@ -161,6 +162,11 @@ _KI_MAIL_MANAGEMENT = (
     "may query: an admin privacy and security boundary, never open to agent or integration keys "
     "(rule 5)."
 )
+_MOTTAK_MAIL_AI = (
+    "Browser-session only on-demand KI re-analysis of Mottatt email documents; external agents "
+    "read cached suggestions or download attachments through GET .../mottak/epost* once approved "
+    "on /godkjenning/."
+)
 
 # Routes supplied by optional in-process plugins (such as Myntos KI) that are
 # closed to agent keys when that plugin is installed.
@@ -182,6 +188,8 @@ _PLUGIN_NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/epost-tilkobling/microsoft/callback": _KI_MAIL_MANAGEMENT,
     "POST /api/v1/companies/{company_id}/ki/betaling": _KI_PURCHASE,
     "GET /api/v1/companies/{company_id}/ki/betaling/{reference}": _KI_PURCHASE,
+    "POST /api/v1/companies/{company_id}/mottak/epost/{mail_id}/analyser": _MOTTAK_MAIL_AI,
+    "POST /api/v1/companies/{company_id}/mottak/epost/{mail_id}/analyser/strom": _MOTTAK_MAIL_AI,
     "GET /api/v1/drift/ki-sporsmal": _OPERATOR,
     "PUT /api/v1/drift/ki-sporsmal/{number}/status": _OPERATOR,
     "POST /api/v1/drift/ki-sporsmal/klassifiser": _OPERATOR,
@@ -213,8 +221,14 @@ _PLUGIN_SKILL_ROUTES: frozenset[str] = frozenset(
         "POST /api/v1/companies/{company_id}/cashflow/forslag",
         "POST /api/v1/companies/{company_id}/cashflow/forslag/strom",
         "POST /api/v1/companies/{company_id}/cashflow/forslag/{reading_id}/svar",
+        "POST /api/v1/companies/{company_id}/cashflow/forslag/{reading_id}/svar/strom",
         "POST /api/v1/companies/{company_id}/faktura/forslag",
+        "POST /api/v1/companies/{company_id}/faktura/forslag/strom",
         "POST /api/v1/companies/{company_id}/faktura/linjeforslag",
+        "POST /api/v1/companies/{company_id}/faktura/linjeforslag/strom",
+        "POST /api/v1/companies/{company_id}/faste-fakturaer/forslag",
+        "POST /api/v1/companies/{company_id}/bank/ki-forslag",
+        "POST /api/v1/companies/{company_id}/faste-fakturaer/forslag/strom",
         "DELETE /api/v1/companies/{company_id}/ki/samtaler/{thread_id}",
         "GET /api/v1/companies/{company_id}/ki",
         "GET /api/v1/companies/{company_id}/ki/fakturaer",
@@ -299,6 +313,17 @@ _OPEN_BANKING_HUMAN = (
     "cancelling real bank payments and payroll move money or bind the company legally: "
     "strictly human-only under rule 5, never callable by agent or integration keys."
 )
+_COMMERCE_CONNECTOR_HUMAN = (
+    "Creating, editing, pausing, testing, rotating webhook secrets for, starting OAuth "
+    "for, or deleting third-party webshop/payment/POS connectors handles external secrets "
+    "and opt-in auto-posting permissions: strictly human-only under rule 5, never callable "
+    "by agent or integration keys."
+)
+_COMMERCE_CONNECTOR_WEBHOOK = (
+    "Inbound server-to-server webhook endpoint for connected third-party webshops, payment "
+    "providers, and POS systems authenticated per connection via provider/HMAC signatures; "
+    "never callable by user sessions or company API keys."
+)
 
 # Routes no key may ever call, so no skill teaches them, each with its reason.
 # Every route is here or declares a key scope (myntos.api.deps.KEY_READ and its
@@ -370,6 +395,8 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /.well-known/oauth-protected-resource/api/v1/mcp": _OAUTH_MCP,
     "GET /.well-known/oauth-authorization-server": _OAUTH_MCP,
     "GET /.well-known/oauth-authorization-server/api/v1/mcp": _OAUTH_MCP,
+    "GET /.well-known/openid-configuration": _OAUTH_MCP,
+    "GET /.well-known/openai-apps-challenge": _OAUTH_MCP,
     "GET /authorize": _OAUTH_MCP,
     "POST /api/v1/oauth/register": _OAUTH_MCP,
     "GET /api/v1/oauth/clients": _OAUTH_MCP,
@@ -452,6 +479,7 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/companies/{company_id}/agent-keys": _ACCESS,
     "DELETE /api/v1/companies/{company_id}/agent-keys/{key_id}": _ACCESS,
     "PUT /api/v1/companies/{company_id}/agent-keys/{key_id}/psd2": _ACCESS,
+    "PUT /api/v1/companies/{company_id}/agent-keys/{key_id}/mottak-epost": _ACCESS,
     "PUT /api/v1/companies/{company_id}/agent-access": _ACCESS,
     "GET /api/v1/companies/{company_id}/integrasjonsnokler": _ACCESS,
     "POST /api/v1/companies/{company_id}/integrasjonsnokler": _ACCESS,
@@ -520,6 +548,19 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/skatt/idporten/start": _GOVERNMENT,
     "GET /api/v1/skatt/status": _GOVERNMENT,
     "POST /api/v1/klientfeil": _CLIENT_ERRORS,
+    "POST /api/v1/companies/{company_id}/koblinger": _COMMERCE_CONNECTOR_HUMAN,
+    "PATCH /api/v1/companies/{company_id}/koblinger/{connection_id}": _COMMERCE_CONNECTOR_HUMAN,
+    "DELETE /api/v1/companies/{company_id}/koblinger/{connection_id}": _COMMERCE_CONNECTOR_HUMAN,
+    "POST /api/v1/companies/{company_id}/koblinger/{connection_id}/test": (
+        _COMMERCE_CONNECTOR_HUMAN
+    ),
+    "POST /api/v1/companies/{company_id}/koblinger/{connection_id}/roter-webhook": (
+        _COMMERCE_CONNECTOR_HUMAN
+    ),
+    "POST /api/v1/companies/{company_id}/koblinger/oauth/{provider}/start": (
+        _COMMERCE_CONNECTOR_HUMAN
+    ),
+    "GET /api/v1/koblinger/oauth/callback": _COMMERCE_CONNECTOR_HUMAN,
 }
 
 # Internal operator (/drift/*) and server-to-server inbound webhook routes that
@@ -529,10 +570,12 @@ _HIDDEN_INTERNAL_ROUTES: dict[str, str] = {
     "POST /api/v1/webhooks/ztl": _ZTL_WEBHOOK,
     "POST /api/v1/webhooks/inbound-email": _INBOUND_EMAIL_WEBHOOK,
     "POST /api/v1/webhooks/ademico": _ADEMICO_WEBHOOK,
+    "POST /api/v1/webhooks/koblinger/{public_id}": _COMMERCE_CONNECTOR_WEBHOOK,
     "GET /api/v1/drift/feil": _OPERATOR,
     "PUT /api/v1/drift/feil/{number}/status": _OPERATOR,
     "GET /api/v1/drift/statistikk": _OPERATOR,
     "GET /api/v1/drift/tilbakemeldinger": _OPERATOR,
+    "GET /api/v1/drift/tilbakemeldinger/{number}/skjermbilde": _OPERATOR,
     "PUT /api/v1/drift/tilbakemeldinger/{number}/status": _OPERATOR,
     "POST /api/v1/drift/tilbakemeldinger/{number}/epost": _OPERATOR,
     "GET /api/v1/drift/status/hendelser": _OPERATOR,
@@ -958,6 +1001,20 @@ def test_every_psd2_route_says_what_it_asks() -> None:
     )
 
 
+def test_every_mottak_mail_route_says_what_it_asks() -> None:
+    """Every Mottatt email-read route waiting on /godkjenning/ must carry a bokmål label."""
+    unlabelled = sorted(
+        op
+        for op, operation in _schema_operations().items()
+        if operation.get(KEY_MOTTAK_MAIL_EXTENSION) is True
+        and not str(operation.get(KEY_APPROVAL_LABEL_EXTENSION) or "").strip()
+    )
+    assert not unlabelled, (
+        "These Mottatt email-read routes hold for human approval on /godkjenning/ but have no "
+        f"bokmål label. Declare them with key_mottak_mail_read('…'): {unlabelled}"
+    )
+
+
 # --- Rule 14: every page has its help ---------------------------------------------
 
 # Pages no help article explains, each with the reason. A page a person uses
@@ -991,10 +1048,6 @@ _PAGES_WITHOUT_HELP: dict[str, str] = {
     "/regnskapsprogram/": (
         "Public overview of Myntos by Norwegian company type (AS, ENK, holding), "
         "read rather than used."
-    ),
-    "/registrert/": (
-        "Transient post-signup redirect hand-off for OAuth/BankID conversion measurement; "
-        "immediately sends the browser to `/` with nothing for a user to do."
     ),
     "/sammenlign/": "Myntos compared with other programs, read rather than used.",
     "/personvern/": "The privacy statement, read rather than used.",

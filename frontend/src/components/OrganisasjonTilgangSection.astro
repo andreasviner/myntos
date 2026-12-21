@@ -1,0 +1,468 @@
+---
+import { DEFAULT_MODE, MODES, RIGHTS } from '../lib/agentkeys';
+  const chatgptAppUrl = (import.meta.env.PUBLIC_CHATGPT_APP_URL ?? '').trim();
+---
+
+{/* --- Tilgang til dette regnskapet -------------------------------------
+
+    Medlemmene og invitasjonene hører til selskapet over, ikke til
+    kontoen. Det er den endringen som gjør «hjelp meg med denne ene
+    klienten» mulig å si: før fikk den man inviterte hvert selskap på
+    kontoen på én gang, og skjemaet som ga dem det sto under kontoen, der
+    ingenting sa fra om det.
+
+    Rett under Selskapet, foran registeroppslaget: å invitere en kollega
+    er en av de to tingene noen faktisk gjør på denne siden, og den lå
+    tidligere under en tabell man bare leser. */}
+<section id="tilgang" role="tabpanel" aria-labelledby="tab-tilgang" hidden>
+  <h2>Tilgang</h2>
+
+  <div class="card">
+    <div class="org-kort-head">
+      <h3 id="medlemmer-tittel">Medlemmer</h3>
+      {/* «Inviter en KI» står ved siden av «Inviter en kollega», fordi en
+          nøkkel er tilgang til regnskapet på samme måte som et
+          medlemskap, bare for et program i stedet for en person. Den
+          åpner et vindu: første gang med det man må vite før nøkler slås
+          på, deretter rett på skjemaet. Se docs/agents-and-api.md. */}
+      <div class="org-knapperad">
+        <button type="button" class="btn btn-ghost btn-small" id="agent-vis" hidden>
+          Inviter en KI
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" id="invite-vis" hidden>
+          Inviter en kollega
+        </button>
+      </div>
+    </div>
+    <div class="table-scroll">
+      <table class="data org-medlemmer">
+        <thead>
+          <tr>
+            <th>Navn</th>
+            <th>E-post</th>
+            <th>Rolle</th>
+            {/* Hvem som har vist hvem de er. Ikke det samme som å være
+                logget inn: en ID-porten-innlogging varer en time, mens
+                det den viste står. Det er denne koblingen som gjør at
+                styrelisten lenger nede kan si «bekreftet» og ikke bare
+                «trolig». */}
+            <th>ID-porten</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="members"></tbody>
+      </table>
+    </div>
+
+    <div id="invite" hidden>
+      <p class="status" id="invite-status" hidden></p>
+      <form id="invite-form" class="org-form">
+        {/* Står bare når invitasjonen ble startet fra en rad i styret.
+            Da har man allerede pekt på en person, og skjemaet skal si
+            hvem, og ikke be om det på nytt. */}
+        <p class="org-invite-for" id="invite-for" hidden></p>
+        <label class="field">
+          <span>E-postadresse</span>
+          <input type="email" name="email" required autocomplete="off" />
+          <span class="field-hint">
+            Vi sender en e-post med lenken hit. Invitasjonen gjelder bare denne adressen, og
+            en videresendt lenke er ikke en billett inn.
+          </span>
+        </label>
+        {/* Navnet spørres det ikke om. Det er en merkelapp og ingen
+            kontroll (invitasjonen gjelder adressen, og det er den man må
+            logge inn med), så et tomt felt over «Send invitasjon» ba om
+            noe man ikke behøver å vite for å invitere en kollega, og
+            gjorde en handling på to sekunder til et skjema.
+
+            Feltet står likevel, skjult, fordi «Inviter» i styret fra
+            Enhetsregisteret fyller det: da har registeret oppgitt navnet,
+            det står i klartekst i #invite-for over, og det er navnet som
+            lar styrelisten si «Invitert» om nettopp den raden. Se
+            docs/register-access.md. */}
+        <input type="hidden" name="full_name" />
+        <label class="field">
+          <span>Rolle</span>
+          <select name="role" id="invite-role-select">
+            <option value="ansatt">
+              Ansatt: kun timelister og ansattportal (intet innsyn i regnskap eller regnskaps-KI)
+            </option>
+            <option value="viewer">Leser: ser regnskapet, kan ikke føre</option>
+            <option value="revisor">
+              Revisor: kan lese regnskapet, eksportere SAF-T og se hendelsesloggen
+            </option>
+            <option value="member" selected>Medlem: kan føre bilag</option>
+            <option value="admin">Administrator: kan også styre selskaper og medlemmer</option>
+            <option value="owner">Eier: kan alt, inkludert abonnement</option>
+          </select>
+        </label>
+        <label class="field" id="invite-portal-wrap" hidden>
+          <span>Startportal i invitasjonslenken</span>
+          <select name="portal">
+            <option value="timelister" selected>timelister.myntos.no (Timelister)</option>
+            <option value="ansatt">ansatt.myntos.no (Ansattportal)</option>
+          </select>
+        </label>
+        <div class="org-knapperad org-form-knapper">
+          <button class="btn btn-primary" type="submit" id="invite-submit">
+            Send invitasjon
+          </button>
+          <button class="btn btn-ghost" type="button" id="invite-avbryt">Avbryt</button>
+        </div>
+      </form>
+
+      {/* Etter hver invitasjon, også når e-posten gikk. Den var skjult da,
+          fordi en sendt e-post så ut til å ligge i innboksen allerede. Det
+          gjorde den ikke: Cloudflare svarer «i kø» før søppelpostfilteret
+          har lest meldingen, og i oktober 2026 avviste det tre
+          invitasjoner som siden hadde meldt «sendt». Lenken vises bare
+          denne gangen, så den som skjuler den, tar fra avsenderen den
+          eneste veien videre. */}
+      <div class="org-lenke" id="invite-link-box" hidden>
+        <p class="card-hint" id="invite-link-ikke-sendt" hidden>
+          <strong>Vi fikk ikke sendt e-posten.</strong> Kopier lenken og send den selv. Den
+          vises bare denne ene gangen, for vi lagrer bare et hash av den.
+        </p>
+        <p class="card-hint" id="invite-link-sendt" hidden>
+          Vi kan ikke se om e-posten kommer fram. Kommer den ikke, kopierer du lenken og
+          sender den selv. Den vises bare denne ene gangen, for vi lagrer bare et hash av den.
+        </p>
+        <div class="org-kopirad">
+          <input type="text" id="invite-link" readonly />
+          <button class="btn btn-ghost" type="button" id="copy-link">Kopier</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="invitations-card" hidden>
+    <h3>Ventende invitasjoner</h3>
+    <div class="table-scroll">
+      <table class="data org-invitasjoner">
+        <thead>
+          <tr>
+            <th>Hvem</th>
+            <th>Rolle</th>
+            {/* Den første tingen man lurer på om en invitasjon man ikke
+                kjenner igjen. */}
+            <th>Sendt av</th>
+            <th>Utløper</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="invitations"></tbody>
+      </table>
+    </div>
+  </div>
+
+  {/* --- KI-agenter og API-nøkler ---------------------------------------
+
+      Nøklene står her, under medlemmene, og ikke på KI-siden: KI-siden
+      handler om hva Myntos selv sender til Løynd, og dette er det
+      motsatte, at selskapets eget verktøy henter regnskapet. Det samme
+      for en KI-assistent og for et skript noen har skrevet mot API-et:
+      en nøkkel er en nøkkel. Unntaket er en eiers integrasjonsnøkkel for
+      en server, som sender fakturaer uten å spørre og derfor har sin
+      egen seksjon, Integrasjoner, under (regel 15).
+
+      Kortet står bare når nøkler er slått på. Før det er det ingenting å
+      liste, og det man må lese før man slår dem på, står i vinduet
+      «Inviter en KI» åpner, ikke på siden hver gang. */}
+  <div class="card org-agent" id="agenter" hidden>
+    <div class="org-kort-head">
+      <h3 id="agent-tittel">KI-agenter og API-nøkler</h3>
+    </div>
+    <p class="status" id="agent-status" hidden></p>
+    {/* Direkte MCP / OAuth 2.1-tilkobling for ChatGPT, Claude, Gemini og Cursor. */}
+    <div class="org-mcp-box" id="agent-mcp-box">
+      <div class="org-mcp-copy">
+        <strong>Koble til ChatGPT, Claude eller Gemini med MCP</strong>
+        <p class="field-hint">
+          Lim inn MCP-adressen i ChatGPT, Claude, Gemini eller Cursor for automatisk OAuth
+          2.1-innlogging. Ingen nøkkel havner i samtalen, og alt følger dine rettigheter og
+          godkjenninger.
+        </p>
+      </div>
+      <div class="org-mcp-actions">
+        <code class="org-mcp-url" id="agent-mcp-url">https://api.myntos.no/api/v1/mcp</code>
+        <button type="button" class="btn btn-soft btn-small" id="agent-mcp-kopier">
+          Kopier MCP-lenke
+        </button>
+        {
+          chatgptAppUrl && (
+            <a
+              class="btn btn-primary btn-small"
+              href={chatgptAppUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Åpne i ChatGPT ↗
+            </a>
+          )
+        }
+        <a class="btn btn-ghost btn-small" href="/utvikler/#ekstern-mcp">MCP-oppsett</a>
+      </div>
+    </div>
+    {/* Det agentene venter på, med lenke dit det avgjøres. */}
+    <p class="org-agent-venter" id="agent-venter" hidden>
+      <a href="/godkjenning/" id="agent-venter-lenke"></a>
+    </p>
+    <p class="card-hint" id="agent-tom" hidden>
+      Ingen nøkler ennå. Trykk «Inviter en KI» for å lage en.
+    </p>
+    <div class="table-scroll" id="agent-tabell" hidden>
+      <table class="data org-agenter">
+        <thead>
+          <tr>
+            <th>Nøkkel</th>
+            <th>Får gjøre</th>
+            <th id="agent-hvem-kol">Laget av</th>
+            <th>Sist brukt</th>
+            <th>Status</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="agent-nokler"></tbody>
+      </table>
+    </div>
+
+    {/* Nøklene og KI-siden svarer på to forskjellige spørsmål (se over),
+        men begge heter KI, og den som leter etter KI-planen eller
+        bryteren for Myntos sin egen KI, ender ofte her. Lenken sier
+        forskjellen og viser veien. */}
+    <p class="card-hint">
+      Nøklene er for selskapets egne verktøy. Myntos sin egen KI, den som leser bilagene, er
+      noe annet: <a href="/ki/about/">Les mer om KI i Myntos</a>.
+    </p>
+
+    {/* Å slå av er trygt, men det stopper hver nøkkel for godt, og
+        agentene til alle i selskapet slutter å virke. Derfor et trinn
+        som sier det, ikke en knapp som bare gjør det. */}
+    <div class="org-agent-av" id="agent-av-trinn" hidden>
+      <button class="btn-link" type="button" id="agent-av-vis">
+        Slå av nøkler for selskapet
+      </button>
+      <div id="agent-av-bekreft" hidden>
+        <p class="card-hint">
+          Alle nøklene stopper med en gang, også kollegenes, og de kan ikke slås på igjen.
+          Det de venter på godkjenning for, blir aldri utført. Agentene må få nye nøkler hvis
+          dere slår det på senere.
+        </p>
+        <div class="org-knapperad">
+          <button class="btn btn-primary" type="button" id="agent-av">Slå av</button>
+          <button class="btn btn-ghost" type="button" id="agent-av-avbryt">Avbryt</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {/* --- Vinduet «Inviter en KI» ------------------------------------------
+
+      Et <dialog> med showModal(): fokus holdes inne, Escape lukker, og
+      resten av siden er utilgjengelig så lenge det står. Fire tilstander,
+      én synlig om gangen:
+
+      - samtykke: nøkler er av, og man kan slå dem på. Det regel 8 krever
+        at noen har lest: hva agenten ser, at modellen bak den bestemmer
+        hvor dataene havner, og at det er selskapets eget ansvar.
+      - av-spor: nøkler er av, og man kan ikke slå dem på.
+      - skjema: navn og rettigheter.
+      - ny: teksten som limes inn, vist én gang.
+
+      Rettighetene er tegnet her og ikke i skriptet, fra RIGHTS og MODES i
+      lib/agentkeys.ts, så ordene på skjermen og ordene som testes er de
+      samme. */}
+  <dialog class="org-dialog" id="agent-dialog" aria-labelledby="agent-dialog-tittel">
+    <div class="org-dialog-head">
+      <h3 id="agent-dialog-tittel">Inviter en KI eller et program</h3>
+      <button type="button" class="org-dialog-lukk" id="agent-lukk" aria-label="Lukk">
+        ×
+      </button>
+    </div>
+    <p class="status" id="agent-dialog-status" hidden></p>
+
+    <div id="agent-samtykke" hidden>
+      <p class="card-hint">
+        Med en nøkkel kan din egen KI-assistent, for eksempel ChatGPT, Claude eller en modell du
+        kjører selv, lese og føre i regnskapet for deg. Den samme nøkkelen lar et program eller
+        et skript du eller en utvikler har laget, koble seg til Myntos.
+        <span id="agent-av-tekst">Nøkler er slått av for dette selskapet.</span>
+      </p>
+      <p class="org-agent-ingress">Før du slår det på:</p>
+      <ul class="org-agent-punkter">
+        <li>
+          Agenten kan lese hele regnskapet, også opplysninger om kunder, leverandører og
+          ansatte.
+        </li>
+        <li>
+          Modellen bak agenten bestemmer hvor opplysningene havner. En modell du kjører selv,
+          holder dem hos deg. ChatGPT og Claude sender dem til OpenAI og Anthropic, gjerne utenfor
+          EØS. Myntos sjekker ikke hvilken modell som brukes, så valget og ansvaret er
+          selskapets.
+        </li>
+        <li>
+          Du velger for hver nøkkel hva den får gjøre selv, og hva den må spørre deg om først.
+          Det den spør om, godkjenner eller avviser du under Godkjenning.
+        </li>
+        <li>
+          Alt en nøkkel vil sende ut av Myntos, som mva-meldingen og skattemeldingen til
+          Skatteetaten, venter på at du godkjenner det, hver gang, og går med din egen
+          ID-porten-innlogging. Ingen nøkkel kan flytte penger, endre kontonummer eller
+          bestemme hvem som har tilgang, uansett hva den får lov til.
+        </li>
+      </ul>
+      {/* Punktet om hvor modellen sender opplysningene gjelder agentens
+          modell. Uten denne linjen er det lett å lese det som et svar
+          om Myntos sin egen KI, som er en annen og har sin egen side. */}
+      <p class="card-hint">
+        Myntos sin egen KI, den som leser bilagene, er noe annet:
+        <a href="/ki/about/">Les mer om KI i Myntos</a>.
+      </p>
+      <label class="org-agent-check">
+        <input type="checkbox" id="agent-forstaar" />
+        <span id="agent-forstaar-tekst">Jeg har lest dette og vil slå på nøkler.</span>
+      </label>
+      <div class="org-knapperad">
+        <button type="button" class="btn btn-primary" id="agent-paa" disabled>
+          Slå på nøkler
+        </button>
+        <button type="button" class="btn btn-ghost" data-agent-lukk>Avbryt</button>
+      </div>
+    </div>
+
+    <div id="agent-av-spor" hidden>
+      <p class="card-hint">
+        Nøkler for KI-agenter og API er slått av for dette selskapet. Bare en eier eller
+        administrator kan slå dem på. Spør en av dem.
+      </p>
+      <button type="button" class="btn btn-ghost" data-agent-lukk>Lukk</button>
+    </div>
+
+    <div id="agent-advarsel" hidden>
+      <div class="org-agent-advarsel-boks">
+        <p class="org-agent-advarsel-tittel">Viktig om personvern for eksterne KI-modeller</p>
+        <p>
+          De fleste KI-selskaper lagrer og trener på data du deler med dem, noe som kan gjøre
+          opplysningene til offentlig kunnskap.
+        </p>
+        <p>
+          Våre egne innebygde KI-modeller lagrer eller trener aldri på dataene dine, men vi
+          kan ikke love det samme for eksterne modeller du inviterer selv. Bruk skjer på eget
+          ansvar.
+        </p>
+      </div>
+      <div class="org-knapperad">
+        <button type="button" class="btn btn-primary" data-agent-lukk>Greit, avbryt</button>
+        <button type="button" class="btn btn-soft" id="agent-advarsel-fortsett">
+          Fortsett
+        </button>
+        <button type="button" class="btn btn-ghost" id="agent-advarsel-ikke-vis">
+          Fortsett og ikke vis igjen
+        </button>
+      </div>
+    </div>
+
+    <form id="agent-form" class="org-agent-skjema" novalidate hidden>
+      <div class="org-mcp-hint">
+        <p class="field-hint">
+          <strong>Bruker du ChatGPT, Claude, Gemini eller Cursor?</strong> Bruk MCP-adressen
+          <code id="agent-dialog-mcp-url">https://api.myntos.no/api/v1/mcp</code> for automatisk
+          OAuth 2.1-innlogging, eller lag en engangsnøkkel under for andre agenter og skript.
+        </p>
+        <button type="button" class="btn btn-ghost btn-small" id="agent-dialog-mcp-kopier">
+          Kopier MCP-lenke
+        </button>
+      </div>
+      <label class="field">
+        <span>Navn på nøkkelen</span>
+        <input type="text" name="name" maxlength="64" autocomplete="off" />
+        <span class="field-hint">
+          Det du vil kjenne den igjen på, for eksempel «Claude på jobb-PC» eller «Fakturaskript».
+          Navnet står ved hvert bilag den fører.
+        </span>
+      </label>
+
+      {/* Bare når det er et valg. En leser kan bare gi en nøkkel som
+          leser, og da er det ingenting å spørre om. */}
+      <fieldset class="org-agent-rettigheter" id="agent-rettigheter" hidden>
+        <legend>Hva skal den få gjøre?</legend>
+        <div class="org-agent-rett">
+          <div>
+            <strong>Lese</strong>
+            <span class="field-hint">
+              Ser regnskapet og antall i Innboks. Bankdetaljer (PSD2) og innholdet i e-post i Innboks krever egen godkjenning.
+            </span>
+          </div>
+          <span class="org-agent-fast">Alltid</span>
+        </div>
+        <div class="org-agent-rett">
+          <div>
+            <strong>Bankdata fra PSD2</strong>
+            <span class="field-hint">
+              Forespørsler om bankdetaljer fra PSD2 sendes til Godkjenning først.
+            </span>
+          </div>
+          <span class="org-agent-fast">Godkjenning</span>
+        </div>
+        {
+          RIGHTS.map((right) => (
+            <div class="org-agent-rett">
+              <div>
+                <strong>{right.label}</strong>
+                <span class="field-hint">{right.hint}</span>
+              </div>
+              <div class="org-agent-valg" role="radiogroup" aria-label={right.label}>
+                {MODES.map((mode) => (
+                  <label>
+                    <input
+                      type="radio"
+                      name={right.scope}
+                      value={mode.value}
+                      checked={mode.value === DEFAULT_MODE}
+                    />
+                    <span>{mode.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))
+        }
+        <div class="org-agent-rett">
+          <div>
+            <strong>Sende til Skatteetaten</strong>
+            <span class="field-hint">
+              Kontrollen og innsendingen av mva-meldingen og skattemeldingen. En nøkkel som får
+              bokføre kan be om det, og det venter alltid på at du godkjenner det med din egen
+              ID-porten-innlogging.
+            </span>
+          </div>
+          <span class="org-agent-fast">Aldri selv</span>
+        </div>
+      </fieldset>
+      <p class="card-hint" id="agent-bare-lese" hidden>
+        Rollen din lar deg bare lese regnskapet, så nøkkelen kan bare lese.
+      </p>
+
+      <div class="org-knapperad org-form-knapper">
+        <button class="btn btn-primary" type="submit" id="agent-lag">Lag nøkkelen</button>
+        <button class="btn btn-ghost" type="button" data-agent-lukk>Avbryt</button>
+      </div>
+    </form>
+
+    {/* Vises én gang. Bare et hash av nøkkelen lagres, så den kan ikke
+        vises igjen, og det skal den heller ikke: den virker bare én gang
+        uansett. */}
+    <div id="agent-ny" hidden>
+      <p class="card-hint">
+        <strong>Kopier teksten og lim den inn i samtalen med agenten, eller gi den til
+        programmet.</strong> Nøkkelen vises bare nå. Den virker en gang: agenten bytter den
+        ut med en gang, og etter det kan ingen bruke kopien. Den må brukes innen et døgn.
+      </p>
+      <div class="org-kopirad">
+        <textarea id="agent-lim" rows="3" readonly></textarea>
+        <button class="btn btn-ghost" type="button" id="agent-kopier">Kopier</button>
+      </div>
+      <button class="btn btn-primary" type="button" data-agent-lukk>Ferdig</button>
+    </div>
+  </dialog>
+</section>

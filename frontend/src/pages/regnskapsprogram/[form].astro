@@ -1,6 +1,6 @@
 ---
 import Mascot from '../../components/Mascot.astro';
-import { selskapsformer, type SelskapsformSide } from '../../data/selskapsformer';
+import { selskapsformer, SJEKKET, type SelskapsformSide } from '../../data/selskapsformer';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 
 /**
@@ -46,7 +46,13 @@ const schema = [
 ];
 ---
 
-<BaseLayout title={`${form.tittel} | Myntos`} description={form.beskrivelse} width="wide" schema={schema}>
+<BaseLayout
+  title={`${form.tittel} | Myntos`}
+  description={form.beskrivelse}
+  width="wide"
+  schema={schema}
+  dateModified={SJEKKET}
+>
   <nav class="crumbs" aria-label="Brødsmuler">
     <a href="/regnskapsprogram/">Regnskapsprogram</a>
     <span aria-hidden="true">/</span>
@@ -55,8 +61,8 @@ const schema = [
 
   <div class="head page-banner">
     <div class="page-banner-copy">
-      <p class="pill">{form.kortNavn} · 0 kr for alltid</p>
       <h1>{form.overskrift}</h1>
+      <p class="page-meta">{form.kortNavn} · 0 kr for alltid</p>
       <p class="lead">{form.ingress}</p>
       <div class="hero-actions">
         <a class="btn btn-primary btn-large" href="/registrer/" data-auth-only="ut">Kom i gang gratis</a>
@@ -115,7 +121,7 @@ const schema = [
       <h2 class="card-title">Verdt å vite før du bytter</h2>
       <p class="card-hint">{form.begrensningTekst}</p>
       <p class="card-link">
-        <a href="/funksjoner/#ikke-enna">Se hele listen over hva som ikke er bygget ennå →</a>
+        <a href="/funksjoner/">Se hele funksjonsoversikten →</a>
       </p>
     </section>
   </div>
@@ -141,7 +147,7 @@ const schema = [
         </a>
       ))
     }
-    <a class="chip" href="/gratis-regnskapsprogram/">Alle gratis regnskapsprogrammer i Norge</a>
+    <a class="chip" href="/gratis-regnskapsprogram/">Beste gratis regnskapsprogram (2027)</a>
   </div>
 
   <div class="cta cta-banner card">
@@ -181,6 +187,24 @@ const schema = [
   }
   .head .page-banner-copy {
     max-width: 45rem;
+  }
+  @media (width < 36rem) {
+    .head.page-banner {
+      grid-template-columns: 1fr;
+    }
+    .head .page-banner-art {
+      display: none;
+    }
+    .head h1 {
+      font-size: clamp(1.7rem, 7.2vw, 2.2rem);
+      overflow-wrap: break-word;
+    }
+  }
+  .page-meta {
+    margin: 0.45rem 0 0;
+    font-size: 0.88rem;
+    font-weight: 560;
+    color: var(--muted);
   }
   .hero-actions {
     display: flex;
@@ -222,6 +246,7 @@ const schema = [
     margin-top: 0.85rem;
   }
   .krav-table th[scope='row'] {
+    font-size: 0.94rem;
     font-weight: 650;
     color: var(--fg-strong);
     text-transform: none;
@@ -301,6 +326,8 @@ const schema = [
     margin: 0.65rem 0 0;
     color: var(--muted);
     line-height: 1.6;
+    max-width: 58ch;
+    text-wrap: pretty;
   }
   .andre {
     display: flex;

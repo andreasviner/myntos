@@ -3,9 +3,13 @@ import type { TimeEntry, TimeProject } from './api';
 import {
   budgetProgress,
   computeRebillPreview,
+  computeTimerKpis,
   filterProjects,
   filterTimeEntries,
+  formatDuration,
+  formatEntryDuration,
   formatHours,
+  parseDurationInput,
   summarizePortfolio,
 } from './timer';
 
@@ -34,6 +38,11 @@ const sampleProject = (overrides: Partial<TimeProject> = {}): TimeProject => ({
     budget_hours_remaining: '10.00',
     unbilled_entry_count: 2,
     unbilled_expense_count: 1,
+    total_duration_seconds: 36000,
+    total_duration_display: '10 t 00 min',
+    billable_duration_seconds: 28800,
+    unbilled_duration_seconds: 19800,
+    billed_duration_seconds: 9000,
   },
   ...overrides,
 });
@@ -48,6 +57,9 @@ const sampleEntry = (overrides: Partial<TimeEntry> = {}): TimeEntry => ({
   user_name: 'Kari',
   worked_on: '2026-11-10',
   hours: '3.50',
+  duration_seconds: 12600,
+  duration_minutes: 210,
+  duration_display: '3 t 30 min',
   hourly_rate: '1250.00',
   amount: '4375.00',
   billable: true,
@@ -59,6 +71,103 @@ const sampleEntry = (overrides: Partial<TimeEntry> = {}): TimeEntry => ({
   ...overrides,
 });
 
+describe('parseDurationInput', () => {
+  it('parses H:MM and HH:MM inputs into exact minutes and seconds', () => {
+    expect(parseDurationInput('1:20', 'nb')).toEqual({
+      ok: true,
+      kind: 'hhmm',
+      durationMinutes: 80,
+      durationSeconds: 4800,
+      display: '1 t 20 min',
+    });
+    expect(parseDurationInput('0:45', 'en')).toEqual({
+      ok: true,
+      kind: 'hhmm',
+      durationMinutes: 45,
+      durationSeconds: 2700,
+      display: '0 h 45 min',
+    });
+    expect(parseDurationInput('7:30', 'nb')).toEqual({
+      ok: true,
+      kind: 'hhmm',
+      durationMinutes: 450,
+      durationSeconds: 27000,
+      display: '7 t 30 min',
+    });
+    expect(parseDurationInput('24:00', 'nb')).toEqual({
+      ok: true,
+      kind: 'hhmm',
+      durationMinutes: 1440,
+      durationSeconds: 86400,
+      display: '24 t 00 min',
+    });
+  });
+
+  it('parses decimal hours with comma or dot', () => {
+    expect(parseDurationInput('7,5', 'nb')).toEqual({
+      ok: true,
+      kind: 'decimal',
+      hours: '7.50',
+      durationSeconds: 27000,
+      display: '7 t 30 min',
+    });
+    expect(parseDurationInput('1.25', 'en')).toEqual({
+      ok: true,
+      kind: 'decimal',
+      hours: '1.25',
+      durationSeconds: 4500,
+      display: '1 h 15 min',
+    });
+    expect(parseDurationInput('1,33', 'nb')).toEqual({
+      ok: true,
+      kind: 'decimal',
+      hours: '1.33',
+      durationSeconds: 4788,
+      display: '1,33 t',
+    });
+  });
+
+  it('rejects invalid HH:MM and out-of-range or over-precise decimals', () => {
+    expect(parseDurationInput('')).toEqual({ ok: false, reason: 'empty' });
+    expect(parseDurationInput('1:60')).toEqual({ ok: false, reason: 'minutes_range' });
+    expect(parseDurationInput('0:00')).toEqual({ ok: false, reason: 'range' });
+    expect(parseDurationInput('24:01')).toEqual({ ok: false, reason: 'range' });
+    expect(parseDurationInput('-1:00')).toEqual({ ok: false, reason: 'format' });
+    expect(parseDurationInput('1:5')).toEqual({ ok: false, reason: 'format' });
+    expect(parseDurationInput('0')).toEqual({ ok: false, reason: 'range' });
+    expect(parseDurationInput('-2.5')).toEqual({ ok: false, reason: 'range' });
+    expect(parseDurationInput('24.01')).toEqual({ ok: false, reason: 'range' });
+    expect(parseDurationInput('1.333')).toEqual({ ok: false, reason: 'too_many_decimals' });
+    expect(parseDurationInput('abc')).toEqual({ ok: false, reason: 'format' });
+  });
+});
+
+describe('formatDuration', () => {
+  it('formats whole-minute durations in Norwegian and English', () => {
+    expect(formatDuration(0, 'nb')).toBe('0 t 00 min');
+    expect(formatDuration(0, 'en')).toBe('0 h 00 min');
+    expect(formatDuration(4800, 'nb')).toBe('1 t 20 min');
+    expect(formatDuration(4800, 'en')).toBe('1 h 20 min');
+    expect(formatDuration(14400, 'nb')).toBe('4 t 00 min');
+    expect(formatDuration(14400, 'en')).toBe('4 h 00 min');
+  });
+
+  it('falls back to clean 2-decimal hours when seconds are not whole minutes', () => {
+    expect(formatDuration(4788, 'nb')).toBe('1,33 t');
+    expect(formatDuration(4788, 'en')).toBe('1.33 h');
+    expect(formatDuration(10, 'nb')).toBe('0,01 t');
+  });
+
+  it('formats TimeEntry using duration_seconds with hours fallback', () => {
+    expect(formatEntryDuration(sampleEntry({ hours: '1.33', duration_seconds: 4800 }), 'nb')).toBe(
+      '1 t 20 min',
+    );
+    expect(
+      formatEntryDuration({ hours: '1.50', duration_seconds: undefined }, 'en'),
+    ).toBe('1 h 30 min');
+  });
+});
+
 describe('budgetProgress', () => {
   it('computes percentage and remaining hours within budget', () => {
     const progress = budgetProgress('15.00', '20.00');
@@ -67,6 +176,16 @@ describe('budgetProgress', () => {
       clampedPercent: 75,
       overBudget: false,
       remaining: 5,
+    });
+  });
+
+  it('uses exact seconds when provided so three 1:20 entries equal 100 % of a 4-hour budget', () => {
+    const progress = budgetProgress('3.99', '4.00', 14400);
+    expect(progress).toEqual({
+      percent: 100,
+      clampedPercent: 100,
+      overBudget: false,
+      remaining: 0,
     });
   });
 
@@ -123,8 +242,8 @@ describe('filterProjects and filterTimeEntries', () => {
   });
 });
 
-describe('summarizePortfolio', () => {
-  it('aggregates exact totals across multiple projects', () => {
+describe('summarizePortfolio / computeTimerKpis', () => {
+  it('aggregates exact totals and exact duration seconds across multiple projects', () => {
     const totals = summarizePortfolio([
       sampleProject({ id: 1, active: true }),
       sampleProject({
@@ -141,14 +260,46 @@ describe('summarizePortfolio', () => {
           budget_hours_remaining: null,
           unbilled_entry_count: 1,
           unbilled_expense_count: 0,
+          total_duration_seconds: 14400,
+          unbilled_duration_seconds: 8100,
+          billed_duration_seconds: 6300,
         },
       }),
     ]);
     expect(totals).toEqual({
       activeProjects: 1,
       unbilledHours: '7.75',
+      unbilledDurationSeconds: 27900,
       unbilledAmount: '10275.00',
       billedHours: '4.25',
+      billedDurationSeconds: 15300,
     });
+    expect(formatDuration(totals.unbilledDurationSeconds, 'nb')).toBe('7 t 45 min');
+    expect(formatDuration(totals.billedDurationSeconds, 'nb')).toBe('4 t 15 min');
+    expect(computeTimerKpis).toBe(summarizePortfolio);
+  });
+
+  it('accumulates three 1:20 entries to exactly 4 t 00 min', () => {
+    const proj = sampleProject({
+      summary: {
+        total_hours: '4.00',
+        billable_hours: '4.00',
+        unbilled_hours: '4.00',
+        billed_hours: '0.00',
+        unbilled_hours_amount: '4800.00',
+        unbilled_expenses_total: '0.00',
+        unbilled_amount: '4800.00',
+        budget_hours_remaining: '16.00',
+        unbilled_entry_count: 3,
+        unbilled_expense_count: 0,
+        total_duration_seconds: 14400,
+        total_duration_display: '4 t 00 min',
+        billable_duration_seconds: 14400,
+        unbilled_duration_seconds: 14400,
+        billed_duration_seconds: 0,
+      },
+    });
+    const kpis = computeTimerKpis([proj]);
+    expect(formatDuration(kpis.unbilledDurationSeconds, 'nb')).toBe('4 t 00 min');
   });
 });

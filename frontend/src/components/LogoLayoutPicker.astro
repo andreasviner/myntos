@@ -5,19 +5,33 @@ interface Props {
   embedded?: boolean;
   /** Optional heading rendered above the layout cards when embedded inside another settings panel. */
   heading?: string;
+  /** Optional subtitle hint rendered beside/below the heading. */
+  hint?: string;
   /** Optional hash link (e.g. `#selskap-logo`) to jump to the logo upload section. */
   editLogoHref?: string;
   /** Render a dedicated «Vis eksempel» button that opens the 4-layout logo preview modal. */
   showPreview?: boolean;
+  /** Surface context for option descriptions ('pdf' or 'email'). */
+  context?: 'pdf' | 'email';
 }
 
 const {
   idPrefix,
   embedded = false,
   heading,
+  hint = 'Plassering av firmalogo og selskapsnavn på nye fakturaer, tilbud, pakksedler og purringer.',
   editLogoHref,
   showPreview = true,
+  context = 'pdf',
 } = Astro.props;
+const compactNameCopy =
+  context === 'email'
+    ? 'Bare logo øverst, navn i signaturen.'
+    : 'Bare logo øverst, navn i bunntekst.';
+const noLogoCopy =
+  context === 'email'
+    ? 'Kun selskapsnavnet i e-postene.'
+    : 'Kun selskapsnavnet på PDF-ene.';
 const groupName = `${idPrefix}-layout`;
 const Wrapper = embedded ? 'div' : 'details';
 ---
@@ -59,12 +73,10 @@ const Wrapper = embedded ? 'div' : 'details';
       <legend class="visually-hidden">{heading ?? 'Utforming på PDF-toppen'}</legend>
       <div class="logo-layout-head">
         {heading && <span class="logo-layout-heading">{heading}</span>}
-        <span class="logo-layout-hint">
-          Plassering av firmalogo og selskapsnavn på nye fakturaer, tilbud, pakksedler og purringer.
-        </span>
+        <span class="logo-layout-hint">{hint}</span>
       </div>
 
-      <div class="logo-layout-grid">
+      <div class={context === 'email' ? 'logo-layout-grid logo-layout-grid--five' : 'logo-layout-grid'}>
         <label class="logo-layout-option">
           <div class="logo-layout-paper" aria-hidden="true">
             <div class="paper-masthead-row">
@@ -127,10 +139,39 @@ const Wrapper = embedded ? 'div' : 'details';
             />
             <span class="logo-layout-copy">
               <strong>Kun logo øverst</strong>
-              <span>Bare logo øverst, navn i bunntekst.</span>
+              <span>{compactNameCopy}</span>
             </span>
           </div>
         </label>
+
+        {
+          context === 'email' && (
+            <label class="logo-layout-option">
+              <div class="logo-layout-paper" aria-hidden="true">
+                <div class="paper-top-right-row">
+                  <div class="paper-top-right-text">
+                    <strong class="paper-name-large" data-logo-preview-name data-no-translate></strong>
+                    <span class="paper-meta" data-logo-preview-meta data-no-translate></span>
+                  </div>
+                  <span class="paper-logo paper-logo-corner" data-logo-preview-slot></span>
+                </div>
+              </div>
+              <div class="logo-layout-choice">
+                <input
+                  type="radio"
+                  name={groupName}
+                  value="top_right"
+                  id={`${idPrefix}-layout-top-right`}
+                  data-logo-layout
+                />
+                <span class="logo-layout-copy">
+                  <strong>Logo øverst til høyre</strong>
+                  <span>Tekst som uten logo, med logoen øverst til høyre.</span>
+                </span>
+              </div>
+            </label>
+          )
+        }
 
         <label class="logo-layout-option">
           <div class="logo-layout-paper" aria-hidden="true">
@@ -147,7 +188,7 @@ const Wrapper = embedded ? 'div' : 'details';
             />
             <span class="logo-layout-copy">
               <strong>Ingen logo</strong>
-              <span>Kun selskapsnavnet på PDF-ene.</span>
+              <span>{noLogoCopy}</span>
             </span>
           </div>
         </label>
@@ -305,6 +346,9 @@ const Wrapper = embedded ? 'div' : 'details';
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.55rem;
   }
+  .logo-layout-grid--five {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
   .logo-layout-option {
     display: flex;
     flex-direction: column;
@@ -361,12 +405,34 @@ const Wrapper = embedded ? 'div' : 'details';
     gap: 0.2rem;
     min-width: 0;
   }
+  .paper-top-right-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.35rem;
+    min-width: 0;
+    flex: 1;
+  }
+  .paper-top-right-text {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.25rem;
+    min-width: 0;
+    flex: 1;
+    align-self: stretch;
+  }
   .paper-logo {
     display: inline-flex;
     align-items: center;
     flex: 0 0 auto;
     max-width: 2.6rem;
     height: 1.15rem;
+  }
+  .paper-logo-corner {
+    max-width: 2.2rem;
+    height: 1.15rem;
+    justify-content: flex-end;
   }
   .paper-logo-only {
     max-width: 4.2rem;
@@ -451,18 +517,26 @@ const Wrapper = embedded ? 'div' : 'details';
       transition: none;
     }
   }
+  @container (max-width: 52rem) {
+    .logo-layout-grid--five {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
   @container (max-width: 42rem) {
-    .logo-layout-grid {
+    .logo-layout-grid,
+    .logo-layout-grid--five {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
   @container (max-width: 22rem) {
-    .logo-layout-grid {
+    .logo-layout-grid,
+    .logo-layout-grid--five {
       grid-template-columns: minmax(0, 1fr);
     }
   }
   @media (max-width: 640px) {
-    .logo-layout-grid {
+    .logo-layout-grid,
+    .logo-layout-grid--five {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }

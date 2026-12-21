@@ -11,7 +11,8 @@ logo, Norwegian Excel-friendly CSV reports, and machine-readable JSON files in
 ``data/`` alongside ``README.txt`` and ``manifest.json`` with SHA-256 checksums.
 
 The format is shared with sister program **Kronel** (``source_program="kronel"``)
-so companies can back up, restore into Myntos («Importer Myntos-dump»), or move
+so companies can back up, restore into Myntos (auto-detected under
+«Hent regnskapet fra et annet program»), or move
 to Kronel («Flytt fra Myntos») with every bilag PDF and image attached directly
 to its voucher. Every query filters strictly on ``company.id``
 (docs/company-isolation.md).

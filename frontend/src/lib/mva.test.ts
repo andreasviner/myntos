@@ -111,10 +111,10 @@ describe('MVA reconciliation helpers', () => {
     ).toBe('Sammenlignet med 3 tidligere terminer. Saldo på 2740 Oppgjørskonto mva: 0.00 kr.');
   });
 
-  it('links unbooked Mottatt findings to /innkommende/ and leaves others plain', () => {
+  it('links unbooked Innboks findings to /innkommende/ and leaves others plain', () => {
     expect(reconciliationActionLink({ kode: 'ubokforte_innkommende_fakturaer' })).toEqual({
       href: '/innkommende/',
-      label: 'Åpne Mottatt',
+      label: 'Åpne Innboks',
     });
     expect(reconciliationActionLink({ kode: 'avvik_utgaaende_konto' })).toBeNull();
   });

@@ -182,6 +182,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
    */
   function beginEdit(entry: CashFlowEntry): void {
     hidePostedReceipt();
+    ctx.actions.hideCompactCard();
     ctx.editing = entry;
     fillFromEntry(entry);
     ctx.editingNote.textContent =
@@ -251,6 +252,8 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
 
   el<HTMLButtonElement>('#cancel-edit-button').addEventListener('click', () => {
     endEdit();
+    ctx.compactEditorOpened = false;
+    ctx.actions.hideCompactCard();
     ctx.actions.closeSplit();
     ctx.form.reset();
     ctx.actions.clearFile();
@@ -265,11 +268,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
   el<HTMLButtonElement>('#manual-entry').addEventListener('click', () => {
     hidePostedReceipt();
     ctx.actions.hideDirectionConfirm();
-    ctx.actions.revealFields();
-    // Straight to the first thing there is to decide. Without this the fields
-    // appear below the fold on a laptop and the button looks like it did
-    // nothing at all.
-    ctx.typeSelect.focus();
+    ctx.actions.openCompactEditor(true);
   });
 
   async function refresh(freshId?: number): Promise<void> {
@@ -354,6 +353,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
       }
     }
     ctx.actions.syncAiFillButton();
+    ctx.actions.refreshCompactCard();
   });
 
   /** Knappen sier hva den venter på, så et trykk aldri ser ut som et heng. */
@@ -361,12 +361,14 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
     ctx.submit.disabled = true;
     ctx.submit.setAttribute('aria-busy', 'true');
     ctx.submit.textContent = text;
+    ctx.actions.setCompactBusy(text);
   }
 
   function idle(): void {
     ctx.submit.disabled = false;
     ctx.submit.removeAttribute('aria-busy');
     syncFormLabels();
+    ctx.actions.setCompactBusy(null);
   }
 
   function submitForm(): void {
@@ -507,6 +509,8 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
         // bilag, i stedet for at feltene bare tømmes nederst på skjermen.
         ctx.formFields.hidden = true;
         ctx.manualRow.hidden = false;
+        ctx.compactEditorOpened = false;
+        ctx.actions.hideCompactCard();
         syncFormLabels();
         // Ledig før registeret er hentet: betalingen er ført, og neste bilag
         // skal ikke vente på at listen tegnes. Ikke i en `finally` heller, som

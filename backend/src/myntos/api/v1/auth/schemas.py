@@ -38,6 +38,9 @@ class UserResponse(BaseModel):
     # Whether the user chose "Don't show again" on the per-payment PSD2
     # transaction fee confirmation popup (never bypasses the fee agreement gate).
     hide_psd2_payment_fee_confirm: bool = False
+    # Whether the user prefers selecting a ledger account number directly when
+    # booking incoming documents under Mottatt (/innkommende/).
+    mottak_direct_account: bool = False
 
 
 class MembershipResponse(BaseModel):

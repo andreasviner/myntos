@@ -34,6 +34,7 @@ from myntos.domain.ledger.posting import (
     ORE,
     ZERO,
 )
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations import ztl
 
 from ._common import (
@@ -60,6 +61,18 @@ async def evaluate_plan_access(
     subscription from the deployment's plan plugin is required because ZTL
     charges per onboarded company.
     """
+    if getattr(company, "is_test", False):
+        return PlanAccessInfo(
+            allowed=False,
+            paid_plan_required=False,
+            plan_code=None,
+            plan_label=None,
+            message=(
+                "Automatisk bankkobling (PSD2) er ikke tilgjengelig i et testforetak. "
+                "Du kan fortsatt importere kontoutskrift manuelt (CSV eller camt.053) "
+                "for å teste bankavstemming."
+            ),
+        )
     settings = get_settings()
     required = settings.ztl_paid_plan_required
     ref_now = as_utc(now or utc_now())
@@ -97,7 +110,8 @@ async def evaluate_plan_access(
 async def require_plan_access(
     db: AsyncSession, *, company: Company, now: datetime | None = None
 ) -> PlanAccessInfo:
-    """Raise :class:`OpenBankingPlanRequiredError` (403) when PSD2 is gated on this plan."""
+    """Raise ``TestCompanyForbiddenError`` (409) or ``OpenBankingPlanRequiredError`` (403)."""
+    require_non_test_company(company, feature="Automatisk bankkobling (PSD2)")
     access = await evaluate_plan_access(db, company=company, now=now)
     if not access.allowed:
         raise OpenBankingPlanRequiredError(
@@ -266,6 +280,7 @@ async def accept_payment_fee_agreement(
         )
     cleaned_email = _normalise_billing_email(billing_email)
 
+    require_non_test_company(company, feature="PSD2-betalinger via bankkobling")
     settings = get_settings()
     ref_now = as_utc(now or utc_now())
     agreement = await db.scalar(
@@ -323,6 +338,7 @@ async def revoke_payment_fee_agreement(
 
 async def require_payment_fee_agreement(db: AsyncSession, *, company: Company) -> None:
     """Raise :class:`OpenBankingFeeAgreementRequiredError` (403) unless fee consent is active."""
+    require_non_test_company(company, feature="PSD2-betalinger via bankkobling")
     settings = get_settings()
     if not settings.ztl_fee_agreement_required:
         return

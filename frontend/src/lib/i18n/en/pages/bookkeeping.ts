@@ -114,8 +114,8 @@ const DETECT_SUMMARY_EXACT_EN: Readonly<Record<string, string>> = {
     'The PDF file is larger than 200 MB. Print a shorter period at a time.',
   'PDF-filen kunne ikke leses. Kontroller at den ikke er passordbeskyttet eller skadet.':
     'The PDF file could not be read. Check that it is not password-protected or corrupted.',
-  'Dette er en vanlig PDF, ikke en bilagsutskrift fra Tripletex. Enkeltfakturaer og kvitteringer lastes opp under Innkommende eller direkte på bilaget.':
-    'This is a regular PDF, not a voucher printout from Tripletex. Individual invoices and receipts are uploaded under Inbox or directly on the voucher.',
+  'Dette er en vanlig PDF, ikke en samlet bilagsutskrift fra Tripletex. Enkeltvedlegg kan legges rett på hvert bilag under Bilag (eller Innkommende for nye fakturaer). Har du mange PDF-er fra det gamle programmet, kan du samle dem i en ZIP-fil og slippe ZIP-en her.':
+    'This is a regular PDF, not a combined voucher printout from Tripletex. Individual attachments can be added directly on each voucher under Vouchers (or Inbox for new invoices). If you have many PDFs from your previous program, place them in a ZIP archive and drop the ZIP here.',
   'Excel-filen er større enn 50 MB. Eksporter ett år om gangen eller bruk SAF-T.':
     'The Excel file is larger than 50 MB. Export one year at a time or use SAF-T.',
   'Regnearket har ingen regnskapsdata som Myntos gjenkjenner.':
@@ -625,7 +625,7 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^(.+) \(deaktivert\)$/,
     replace: '$1 (disabled)',
   },
-  // Derived cash-flow helper notes (refunds & credit notes from backend/src/myntos/domain/ledger/cashflow.py)
+  // Derived cash-flow helper notes (refunds & credit notes from backend/src/myntos/domain/ledger/cashflow/)
   {
     pattern:
       /^Penger tilbake på noe som ble ført som «(.+)»\. Beløpet føres mot samme konto \((\d+)\), så kostnaden går ned\.( Fradraget for inngående mva reverseres i samme føring\.)?$/,
@@ -1319,6 +1319,26 @@ const PATTERNS: readonly PatternRule[] = [
   },
 
   // --- /tidligere-program/ ---
+  {
+    pattern: /^Slå alle sammen på (\d{4})$/,
+    replace: 'Merge all onto $1',
+  },
+  {
+    pattern: /^Andre underkontoer som slås sammen \((\d+)\)$/,
+    replace: 'Other sub-accounts being merged ($1)',
+  },
+  {
+    pattern: /^Alle kontoer i filen \((\d+)\)$/,
+    replace: 'All accounts in the file ($1)',
+  },
+  {
+    pattern: /^Endre kontokobling for (.+)$/,
+    replace: 'Change account mapping for $1',
+  },
+  {
+    pattern: /^([\d\s\u00a0]+) ubrukte standardkontoer i filen vises ikke\.$/,
+    replace: '$1 unused standard accounts in the file are hidden.',
+  },
   {
     pattern: /^Før ([\d\s\u00a0]+) bilag$/,
     replace: 'Post $1 vouchers',
@@ -2891,8 +2911,8 @@ const EXACT: Record<string, string> = {
   // =========================================================================
   'Hent regnskapet fra et annet program | Myntos':
     'Import your books from another program | Myntos',
-  'Slipp eksportfilene fra ditt forrige regnskapsprogram her: SAF-T, Tripletex Årsregnskap (ZIP/CSV), SIE4, GBAT10, Excel/CSV eller bilagsarkiv. Myntos gjenkjenner formatet automatisk og viser alt før noe føres.':
-    'Drop export files from your previous accounting program here: SAF-T, Tripletex Annual Accounts (ZIP/CSV), SIE4, GBAT10, Excel/CSV, or a voucher archive. Myntos detects the format automatically and shows everything before anything is posted.',
+  'Slipp eksportfilene fra ditt forrige regnskapsprogram her: SAF-T, Kronel- eller Myntos-dump, Tripletex Årsregnskap (ZIP/CSV), SIE4, GBAT10, Excel/CSV eller bilagsarkiv. Myntos gjenkjenner formatet automatisk og viser alt før noe føres.':
+    'Drop export files from your previous accounting program here: SAF-T, Kronel or Myntos dump, Tripletex Annual Accounts (ZIP/CSV), SIE4, GBAT10, Excel/CSV, or a voucher archive. Myntos detects the format automatically and shows everything before anything is posted.',
   'Programmet du kommer fra': 'Program you are moving from',
   'Velg program': 'Select program',
   '24SevenOffice / Finago': '24SevenOffice / Finago',
@@ -2917,8 +2937,8 @@ const EXACT: Record<string, string> = {
   'Last opp regnskapsfilene': 'Upload accounting files',
   'Slipp eksportfiler fra det gamle programmet her':
     'Drop export files from your previous program here',
-  'Dra filene hit, eller trykk for å velge. SAF-T (XML/ZIP), Tripletex Årsregnskap (ZIP/CSV), SIE4 (.se/.si), GBAT10, hovedbok/saldobalanse/lister (CSV/Excel) eller bilagsarkiv (ZIP/PDF).':
-    'Drag files here, or click to select. SAF-T (XML/ZIP), Tripletex Annual Accounts (ZIP/CSV), SIE4 (.se/.si), GBAT10, general ledger/trial balance/lists (CSV/Excel), or voucher archive (ZIP/PDF).',
+  'Dra filene hit, eller trykk for å velge. SAF-T v1.30/v1.40 (XML/ZIP), Kronel- eller Myntos-dump (ZIP), Tripletex Årsregnskap (ZIP/CSV), SIE4 (.se/.si), GBAT10, hovedbok/saldobalanse/lister (CSV/Excel), bilagsarkiv (ZIP) eller Tripletex bilagsutskrift (PDF).':
+    'Drag files here, or click to select. SAF-T v1.30/v1.40 (XML/ZIP), Kronel or Myntos dump (ZIP), Tripletex Annual Accounts (ZIP/CSV), SIE4 (.se/.si), GBAT10, general ledger/trial balance/lists (CSV/Excel), voucher archive (ZIP), or Tripletex voucher printout (PDF).',
   'Gjenkjenner filformat og program …': 'Detecting file format and program …',
   'Flere valg': 'More options',
   Eksportformat: 'Export format',
@@ -2931,6 +2951,10 @@ const EXACT: Record<string, string> = {
   'Hovedbok / bilagsjournal (Excel .xlsx)': 'General ledger / voucher journal (Excel .xlsx)',
   'Myntos oppdager formatet automatisk. Overstyr bare dersom du vil tvinge et bestemt format.':
     'Myntos detects the format automatically. Only override if you want to force a specific format.',
+  'Fra og med år (valgfritt)': 'From year (optional)',
+  'F.eks. 2022': 'E.g. 2022',
+  'Tomt for alle år i filene. Hopper over tidligere år, for eksempel i komplett eksport fra Fiken, og henter inngående balanse fra dette året.':
+    'Leave blank for all years in the files. Skips earlier years, for example in a complete export from Fiken, and takes the opening balance from this year.',
   'Til og med (valgfritt)': 'Through date (optional)',
   'Tomt for alt i filene. Har du allerede ført bilag i Myntos i år, velg dagen før det første av dem.':
     'Leave blank to import everything in the files. If you have already posted vouchers in Myntos this year, choose the day before the first one.',
@@ -2941,8 +2965,8 @@ const EXACT: Record<string, string> = {
     'SAF-T (XML/ZIP), SIE4, general ledger/trial balance (CSV/Excel), and voucher archive (ZIP).',
   'SAF-T (XML/ZIP), GBAT10, hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).':
     'SAF-T (XML/ZIP), GBAT10, general ledger/trial balance (CSV/Excel), and voucher archive (ZIP).',
-  'SAF-T (ZIP), hovedbok/saldobalanse (CSV/Excel), kontakt-/produktlister og bilagsarkiv (ZIP).':
-    'SAF-T (ZIP), general ledger/trial balance (CSV/Excel), contact/product lists, and voucher archive (ZIP).',
+  'SAF-T v1.30/v1.40 (ZIP/XML), hovedbok/saldobalanse (CSV/Excel), kontakt-/produktlister og bilagsarkiv (ZIP).':
+    'SAF-T v1.30/v1.40 (ZIP/XML), general ledger/trial balance (CSV/Excel), contact/product lists, and voucher archive (ZIP).',
   'SAF-T (ZIP/XML fra Importsentral), hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).':
     'SAF-T (ZIP/XML from Import Centre), general ledger/trial balance (CSV/Excel), and voucher archive (ZIP).',
   'SAF-T (ZIP/XML), GBAT10, hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).':
@@ -3021,12 +3045,12 @@ const EXACT: Record<string, string> = {
     'The vouchers have already been imported, so only the documents will be archived. Archived documents cannot be deleted: the Norwegian Bookkeeping Act requires documentation to be retained for five years after the financial year.',
   'Bilagene er hentet fra før, så bare dokumentene tas vare på. Det som tas vare på, kan':
     'The vouchers have already been imported, so only the documents will be archived. What is archived cannot',
-  'Bilagene står i journalen «Bilag fra tidligere regnskapsprogram». De vises under Bilag, ikke under Betaling, og teller i saldoene, mva-meldingen og årsoppgjøret.':
-    'The vouchers are stored in the "Vouchers from previous accounting program" journal. They appear under Vouchers, not under Payments, and are included in balances, VAT returns, and year-end closing.',
+  'Bilagene står i journalen «Bilag fra tidligere regnskapsprogram». De vises under Bilag, ikke under Bokfør, og teller i saldoene, mva-meldingen og årsoppgjøret.':
+    'The vouchers are stored in the "Vouchers from previous accounting program" journal. They appear under Vouchers, not under Post, and are included in balances, VAT returns, and year-end closing.',
   'Bilagene står i journalen «Bilag fra tidligere regnskapsprogram». De vises under Bilag,':
     'The vouchers are stored in the "Vouchers from previous accounting program" journal. They appear under Vouchers,',
-  'ikke under Betaling, og teller i saldoene, mva-meldingen og årsoppgjøret.':
-    'not under Payments, and are included in balances, VAT returns, and year-end closing.',
+  'ikke under Bokfør, og teller i saldoene, mva-meldingen og årsoppgjøret.':
+    'not under Post, and are included in balances, VAT returns, and year-end closing.',
   'Dette blir ført': 'What will be posted',
   'Dette legges i bilagsarkivet': 'What will be added to the voucher archive',
   'Dokumentene fra eksporten': 'Documents from the export',
@@ -3173,19 +3197,6 @@ const EXACT: Record<string, string> = {
 
   // /tidligere-program/: Portable regnskapsdump (Kronel & Myntos)
   'Myntos (regnskapsdump)': 'Myntos (accounting dump)',
-  'Fra søsterprogrammet uten KI': 'From our AI-free sister program',
-  'Flytt fra Kronel': 'Move from Kronel',
-  'Last opp en regnskapsdump (': 'Upload an accounting dump (',
-  ') fra Kronel. Kontoplan, parter, produkter, bilag og alle bilagsbilder og PDF-er hentes inn samlet, helt uten SAF-T.':
-    ') from Kronel. Chart of accounts, parties, products, vouchers, and all receipt images and PDFs are imported together, completely without SAF-T.',
-  'Kronel regnskapsdump (.zip)': 'Kronel accounting dump (.zip)',
-  'Les inn fra Kronel': 'Import from Kronel',
-  'Gjenopprett eller flytt mellom selskaper': 'Restore or move between companies',
-  'Importer Myntos-dump': 'Import Myntos dump',
-  ') eksportert fra Myntos under SAF-T. Alle bilag, vedlegg (PDF og bilder), produkter og fakturaer leses inn og vises før noe føres.':
-    ') exported from Myntos under SAF-T. All vouchers, attachments (PDFs and images), products, and invoices are read and previewed before anything is posted.',
-  'Myntos regnskapsdump (.zip)': 'Myntos accounting dump (.zip)',
-  'Les inn Myntos-dump': 'Import Myntos dump',
   'Kronel regnskapsdump (ZIP)': 'Kronel accounting dump (ZIP)',
   'Myntos regnskapsdump (ZIP)': 'Myntos accounting dump (ZIP)',
   'Støttede programmer og eksportformater (20 regnskapsprogrammer)':
@@ -3194,12 +3205,6 @@ const EXACT: Record<string, string> = {
     'Accounting dump (ZIP with PDFs, images, invoices, and ledger data) or SAF-T (ZIP/XML).',
   'Myntos regnskapsdump (ZIP med PDF-er, bilder, fakturaer, produkter og regnskapsdata).':
     'Myntos accounting dump (ZIP with PDFs, images, invoices, products, and ledger data).',
-  'Velg en Kronel regnskapsdump (.zip) først.': 'Choose a Kronel accounting dump (.zip) first.',
-  'Velg en Myntos regnskapsdump (.zip) først.': 'Choose a Myntos accounting dump (.zip) first.',
-  'Velg en regnskapsdump som ZIP-fil (.zip).': 'Choose an accounting dump as a ZIP file (.zip).',
-  'Lastet opp. Myntos leser regnskapsdumpen nå.':
-    'Uploaded. Myntos is reading the accounting dump now.',
-  'Vi fikk ikke lastet opp regnskapsdumpen.': 'Could not upload the accounting dump.',
   'bilagsvedlegg legges rett på bilagene': 'voucher attachments will be bound directly onto vouchers',
   'produkter i dumpen': 'products in the dump',
   'PDF-er og kvitteringsbilder': 'PDFs and receipt images',
@@ -3398,7 +3403,7 @@ const EXACT: Record<string, string> = {
     'SAF-T (XML/ZIP), SIE4 (.se/.si), GBAT10, general ledger/trial balance (CSV/Excel), lists, and voucher ZIP.',
   'det gamle programmet': 'your previous program',
 
-  // --- /kontantstrom/ Cash-flow category helper notes (backend/src/myntos/domain/ledger/cashflow.py) ---
+  // --- /kontantstrom/ Cash-flow category helper notes (backend/src/myntos/domain/ledger/cashflow/) ---
   'Vanlig avgiftspliktig salg av varer og tjenester.':
     'Standard taxable sales of goods and services.',
   'Næringsmidler, og vann og avløp fra 1. juli 2025.':
@@ -3568,8 +3573,8 @@ const EXACT: Record<string, string> = {
     'Loan agreements, contracts, leases, and other papers belonging to the books, kept in one place. File a document under a customer, a loan, or a contract to find it there as well.',
   'Henter dokumentarkivet …': 'Loading document archive …',
   'Last opp dokument': 'Upload document',
-  'Kvitteringer og fakturaer for en betaling hører hjemme på bilaget under Betaling. Der oppbevares de i fem år og kan ikke slettes.':
-    'Receipts and invoices for a payment belong on the voucher under Payments. There they are kept for five years and cannot be deleted.',
+  'Kvitteringer og fakturaer for en betaling hører hjemme på bilaget under Bokfør. Der oppbevares de i fem år og kan ikke slettes.':
+    'Receipts and invoices for a payment belong on the voucher under Post. There they are kept for five years and cannot be deleted.',
   'Velg filer, eller dra dem hit': 'Choose files, or drop them here',
   'PDF, bilde, Word, Excel eller OpenDocument, inntil 25 MB per fil':
     'PDF, image, Word, Excel, or OpenDocument, up to 25 MB per file',
@@ -3597,9 +3602,66 @@ const EXACT: Record<string, string> = {
     'To avoid false alerts on Deadlines and duplicate reporting, you can fetch A07 from Skatteetaten, upload an a-melding PDF, or mark filed months under A-melding.',
   'Gå til A-melding og avstemming →': 'Go to A-melding and reconciliation →',
   'Åpne Bankavstemming →': 'Open Bank reconciliation →',
-  'Åpne Mottatt →': 'Open Received →',
+  'Åpne Innboks →': 'Open Inbox →',
   'Åpne Mva-melding →': 'Open VAT return →',
   'Åpne A-melding →': 'Open A-melding →',
+
+  // --- /tidligere-program/ pre-posting account mapping & multi-bank split ---
+  'Bankkontoer i filen': 'Bank accounts in the file',
+  'Filen har flere bankkontoer under samme hovedkonto. Myntos skiller dem til egne bankkontoer så saldo og bilag holdes adskilt.':
+    'The file contains multiple bank accounts under the same main account. Myntos separates them into dedicated bank accounts so balances and vouchers stay separate.',
+  'Bankkontoene føres samlet på samme bankkonto. Du kan skille dem ut som egne bankkontoer under.':
+    'The bank accounts are posted together on the same bank account. You can split them into separate bank accounts below.',
+  'Slå bankkontoer sammen': 'Merge bank accounts',
+  'Skill ut som egne kontoer': 'Split into separate accounts',
+  'Slå sammen til standard': 'Merge to defaults',
+  Filkonto: 'File account',
+  '→ Myntos': '→ Myntos',
+  Eksisterende: 'Existing',
+  'Ny konto': 'New account',
+  'Ny bankkonto': 'New bank account',
+  Endret: 'Changed',
+  'Låst · Reskontro': 'Locked · Subledger',
+  'Låst · Mva': 'Locked · VAT',
+  'Låst · Landbruk': 'Locked · Agriculture',
+  '(IB)': '(OB)',
+  'Disse underkontoene slås som standard sammen på samme firesifrede konto. Du kan skille dem ut til egne kontoer om du ønsker.':
+    'These sub-accounts merge onto the same four-digit account by default. You can split them into separate accounts if you wish.',
+  'Søk på kontonummer eller navn': 'Search by account number or name',
+  'Filtrer kontoer': 'Filter accounts',
+  'Ingen kontoer passer søket.': 'No accounts match your search.',
+  '1 ubrukt standardkonto i filen vises ikke.': '1 unused standard account in the file is hidden.',
+  'Du har ulagrede endringer i kontokoblingen.': 'You have unsaved changes to the account mapping.',
+  'Oppdater gjennomgang': 'Update review',
+  'Avbryt endringer': 'Discard changes',
+  'Vi fikk ikke oppdatert kontokoblingen.': 'Could not update the account mapping.',
+  'Målkonto (4 sifre)': 'Target account (4 digits)',
+  'Eksisterende konto:': 'Existing account:',
+  Bruk: 'Apply',
+  Tilbakestill: 'Reset',
+  'Lagre endringer i kontokoblingen før du fører regnskapet.':
+    'Save your account mapping changes before posting the books.',
+  'Flere bankkontoer i regnskapet?': 'Multiple bank accounts in your books?',
+  'Vil du hente kontoutskrifter eller bruke automatisk bankkobling på de nye bankkontoene, legger du inn kontonumrene under Selskapet og kobler dem til riktig regnskapskonto før du åpner Bank.':
+    'If you want to import bank statements or use automatic bank feeds for the new bank accounts, add the account numbers under Company and link them to the right ledger account before opening Bank.',
+  'Legg til bankkontoer under Selskapet →': 'Add bank accounts under Company →',
+  'Åpne Bank →': 'Open Bank →',
+  'Reskontrokontoer kan ikke flyttes til en annen konto.':
+    'Subledger accounts cannot be moved to another account.',
+  'Mva-kontoer kan ikke flyttes til en annen konto.':
+    'VAT accounts cannot be moved to another account.',
+  'Landbrukskontoer med avdeling eller produkt er låst til sin hovedkonto.':
+    'Farm accounts with department or product dimensions are locked to their main account.',
+  'Kontonummeret må ha fire sifre mellom 1000 og 8999.':
+    'The account number must be four digits between 1000 and 8999.',
+  'Balansekontoer (klasse 1–2) og resultatkontoer (klasse 3–8) kan ikke blandes.':
+    'Balance sheet accounts (class 1–2) and profit & loss accounts (class 3–8) cannot be mixed.',
+  'Kontoen er deaktivert i kontoplanen. Aktiver den under Kontoplan eller velg et annet nummer.':
+    'This account is deactivated in the chart of accounts. Reactivate it under Chart of accounts or choose another number.',
+  'Denne kontoen er reservert i Myntos og kan ikke merkes som bankkonto.':
+    'This account is reserved in Myntos and cannot be marked as a bank account.',
+  'Bare kontoer i klasse 1 eller 2 kan merkes som bankkonto.':
+    'Only accounts in class 1 or 2 can be marked as a bank account.',
 };
 
 const bundle: TranslationBundle = {

@@ -163,6 +163,14 @@ class AgentKey(Base):
     # history, and payment statuses) until disabled. False by default so every
     # PSD2 read routes through /godkjenning/ first.
     psd2_read_allowed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Whether the key's person explicitly enabled ongoing direct reading of
+    # received Mottatt email documents and Søppelpost (untrusted external email
+    # senders, subjects, excerpts, and attachments) until disabled. False by
+    # default so reading email content routes through /godkjenning/ first while
+    # pure counts (/mottak/antall) stay available without approval.
+    mottak_mail_read_allowed: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
 
     user: Mapped[User] = relationship()
 
@@ -263,6 +271,10 @@ class AgentApproval(Base):
     # triggering the mandatory external-AI warning and optional "allow for the
     # future" confirmation on /godkjenning/.
     is_psd2: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # True when this waiting request reads Mottatt email documents or Søppelpost
+    # (untrusted external mail content), offering an optional "allow for the
+    # future" toggle on /godkjenning/.
+    is_mottak_mail: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     label: Mapped[str] = mapped_column(String(255))
     note: Mapped[str | None] = mapped_column(Text)
 

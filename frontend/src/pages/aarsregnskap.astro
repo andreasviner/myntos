@@ -2,6 +2,7 @@
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/aarsregnskap.css';
 ---
 
 <BaseLayout
@@ -9,6 +10,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Sett opp resultatregnskap, balanse, lovpålagte noter og protokoller for aksjeselskapet, og send årsregnskapet (RR-0002) direkte til Regnskapsregisteret via Altinn 3."
   width="wide"
 >
+  <div class="aarsregnskap-page">
   <header class="page-head">
     <div>
       <p class="eyebrow">Årsregnskap til Regnskapsregisteret (RR-0002)</p>
@@ -52,8 +54,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div class="info-banner missing-year-banner" id="missing-year-banner" role="status" hidden></div>
 
     {/* Feil som stopper innsendingen vises øverst, med merknader rett under. */}
-    <ul class="findings errors" id="errors" hidden></ul>
-    <ul class="findings notes" id="notes" hidden></ul>
+    <section class="findings-box errors" id="errors-box" hidden>
+      <h2 class="findings-heading">Må rettes før innsending av årsregnskapet</h2>
+      <ul class="findings" id="errors"></ul>
+    </section>
+    <section class="findings-box notes" id="notes-box" hidden>
+      <h2 class="findings-heading">Merknader til kontroll</h2>
+      <ul class="findings" id="notes"></ul>
+    </section>
 
     {/* Ulagrede endringer: alltid synlig på tvers av fanene når utkastet er endret. */}
     <div class="dirty-banner" id="dirty-banner" role="status" hidden>
@@ -660,434 +668,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </section>
     </div>
   </div>
+  </div>
 </BaseLayout>
-
-<style>
-  .page-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 1rem;
-    flex-wrap: wrap;
-    margin-bottom: 1rem;
-  }
-  .orgnr {
-    margin: 0.25rem 0 0;
-    font-size: 0.92rem;
-  }
-  .year-nav {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .year {
-    font-size: 1.15rem;
-    font-weight: 700;
-    min-width: 3.5rem;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-  }
-  .lead {
-    color: var(--muted);
-    max-width: 68ch;
-    margin: 0 0 1rem;
-  }
-  .info-banner {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem 1rem;
-    padding: 0.8rem 1rem;
-    margin: 0 0 1rem;
-    border-radius: var(--radius);
-    font-size: 0.92rem;
-    line-height: 1.45;
-  }
-  .info-banner[hidden] {
-    display: none;
-  }
-  .brreg-submitted-banner {
-    background: var(--accent-soft);
-    color: var(--fg);
-    border: 1px solid var(--accent-line);
-  }
-  .missing-year-banner {
-    background: var(--gold-soft);
-    color: var(--fg-strong);
-    border: 1px solid var(--gold-line);
-  }
-  .info-banner :global(.banner-text) {
-    flex: 1 1 20rem;
-    margin: 0;
-  }
-  .info-banner :global(.banner-actions) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .findings {
-    list-style: none;
-    padding: 0.85rem 1rem;
-    margin: 0 0 1rem;
-    border-radius: var(--radius);
-    display: grid;
-    gap: 0.5rem;
-    font-size: 0.92rem;
-  }
-  .findings :global(li) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.35rem 0.85rem;
-  }
-  .findings :global(.finding-msg) {
-    flex: 1 1 18rem;
-  }
-  .findings :global(.finding-action) {
-    background: none;
-    border: none;
-    padding: 0;
-    font: inherit;
-    font-size: 0.88rem;
-    font-weight: 600;
-    color: inherit;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .findings :global(.finding-action:hover) {
-    opacity: 0.82;
-  }
-  .findings :global(.finding-action:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-    border-radius: 3px;
-  }
-  .findings.errors {
-    background: var(--danger-bg);
-    color: var(--negative);
-    border: 1px solid var(--negative);
-  }
-  .findings.notes {
-    background: var(--accent-soft);
-    color: var(--fg);
-    border: 1px solid var(--border);
-  }
-  .dirty-banner {
-    position: sticky;
-    top: 4.5rem;
-    z-index: 20;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem 1rem;
-    padding: 0.7rem 1rem;
-    margin: 0 0 1rem;
-    border-radius: var(--radius-small);
-    border: 1px solid var(--gold);
-    background: var(--gold-soft);
-    color: var(--fg-strong);
-    box-shadow: var(--shadow);
-  }
-  .dirty-banner-text {
-    font-size: 0.92rem;
-    font-weight: 600;
-  }
-  .tabs-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-    margin: 0 0 1.2rem;
-    padding-bottom: 0.65rem;
-    border-bottom: 1px solid var(--border);
-  }
-  .tab-btn {
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--fg);
-    padding: 0.48rem 0.95rem;
-    border-radius: var(--radius-pill);
-    font: inherit;
-    font-size: 0.9rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition:
-      background-color 130ms ease,
-      border-color 130ms ease,
-      color 130ms ease;
-  }
-  .tab-btn:hover {
-    background: var(--surface-2);
-    border-color: var(--border-strong);
-  }
-  .tab-btn[aria-selected='true'] {
-    background: var(--accent);
-    color: var(--accent-fg);
-    border-color: var(--accent);
-  }
-  .tab-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .draft-save-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem 1rem;
-    padding: 1rem 1.25rem;
-    margin-bottom: 1.25rem;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow);
-  }
-  .card {
-    margin-bottom: 1.25rem;
-  }
-  .card-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 0.75rem;
-    flex-wrap: wrap;
-    margin-bottom: 0.85rem;
-  }
-  .card-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-  .totals {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.85rem 1.15rem;
-    margin: 0;
-  }
-  .totals > div {
-    padding: 0.7rem 0.9rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-  }
-  .totals dt {
-    font-size: 0.82rem;
-    color: var(--muted);
-  }
-  .totals dd {
-    margin: 0.15rem 0 0;
-    font-size: 1.05rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-  .totals dd.grand {
-    color: var(--accent);
-    font-size: 1.15rem;
-  }
-  .statement-block {
-    margin-top: 1.1rem;
-  }
-  .statement-block h3 {
-    margin: 0 0 0.45rem;
-    font-size: 0.98rem;
-  }
-  .statement :global(tr.sum-row td) {
-    font-weight: 700;
-    border-top: 1px solid var(--border);
-  }
-  .statement :global(input.prior-input) {
-    width: 7.5rem;
-    text-align: right;
-    padding: 0.2rem 0.4rem;
-    font-variant-numeric: tabular-nums;
-  }
-  .statement :global(.line-accounts) {
-    display: block;
-    font-size: 0.78rem;
-    color: var(--muted);
-    font-weight: 400;
-    margin-top: 0.1rem;
-  }
-  .mapping-table :global(select.mapping-select) {
-    width: 100%;
-    min-width: 15rem;
-    padding: 0.25rem 0.45rem;
-    font-size: 0.88rem;
-  }
-  .mapping-table :global(tr.mapping-custom td:first-child) {
-    font-weight: 600;
-    color: var(--accent);
-  }
-  .subform {
-    margin: 0.75rem 0 1rem;
-    padding: 0.9rem 1rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-  }
-  .subform h3 {
-    margin: 0 0 0.35rem;
-    font-size: 0.98rem;
-  }
-  .form-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-    gap: 0.85rem;
-    margin-bottom: 0.85rem;
-  }
-  .field.full {
-    display: block;
-    margin-bottom: 0.85rem;
-  }
-  .field textarea {
-    resize: vertical;
-  }
-  .check-grid {
-    display: grid;
-    gap: 0.5rem;
-    margin: 0.75rem 0 1rem;
-  }
-  .check {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.55rem;
-    font-size: 0.92rem;
-    margin-bottom: 0.45rem;
-  }
-  .check.align-end {
-    align-self: end;
-    padding-bottom: 0.4rem;
-  }
-  .sub-details {
-    margin-top: 0.75rem;
-    padding-top: 0.75rem;
-    border-top: 1px solid var(--border);
-  }
-  .sub-details summary {
-    cursor: pointer;
-    font-weight: 600;
-    margin-bottom: 0.75rem;
-  }
-  .note-group {
-    padding: 0.85rem 0;
-    border-top: 1px solid var(--border);
-  }
-  .note-group:first-of-type {
-    border-top: none;
-    padding-top: 0;
-  }
-  .note-group h3 {
-    margin: 0 0 0.65rem;
-    font-size: 0.98rem;
-  }
-  .group-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.65rem;
-  }
-  .group-head h3 {
-    margin: 0;
-  }
-  #custom-notes-list :global(.custom-note-item) {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    padding: 0.75rem;
-    margin-bottom: 0.75rem;
-    background: var(--surface-2);
-  }
-  #custom-notes-list :global(.custom-note-top) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: center;
-    margin-bottom: 0.5rem;
-  }
-  #custom-notes-list :global(.custom-note-top input) {
-    flex: 1 1 12rem;
-    min-width: 0;
-    width: auto;
-  }
-  .form-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.65rem;
-    margin-top: 0.85rem;
-  }
-  .filings {
-    display: grid;
-    gap: 0.85rem;
-  }
-  .filings :global(.filing-card) {
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 0.9rem 1rem;
-    background: var(--surface-2);
-  }
-  .filings :global(.filing-head) {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.65rem;
-    flex-wrap: wrap;
-    margin-bottom: 0.45rem;
-  }
-  .filings :global(.badge) {
-    display: inline-block;
-    padding: 0.18rem 0.6rem;
-    border-radius: var(--radius-pill);
-    font-size: 0.78rem;
-    font-weight: 700;
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .filings :global(.badge[data-tone='ok']) {
-    background: var(--accent-soft);
-    color: var(--positive);
-  }
-  .filings :global(.badge[data-tone='warn']) {
-    background: var(--gold-soft);
-    color: var(--fg-strong);
-  }
-  .filings :global(.badge[data-tone='err']) {
-    background: var(--danger-bg);
-    color: var(--negative);
-  }
-  .filings :global(.filing-meta) {
-    font-size: 0.86rem;
-    color: var(--muted);
-    margin: 0.25rem 0 0.6rem;
-  }
-  .filings :global(.filing-actions) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
-  }
-  .filings :global(.filing-error) {
-    color: var(--negative);
-    font-size: 0.86rem;
-    margin: 0.4rem 0;
-  }
-  .poll-status {
-    margin: 0 0 0.75rem;
-  }
-  @media (max-width: 48rem) {
-    .totals {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  @media (max-width: 28rem) {
-    .totals {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-</style>
 
 <script>
   import {
@@ -1810,8 +1392,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         notes += 1;
       }
     }
-    show(errList, errs > 0);
-    show(noteList, notes > 0);
+    show(el('#errors-box'), errs > 0);
+    show(el('#notes-box'), notes > 0);
   }
 
   function renderFilings(data: AarsregnskapOverview): void {

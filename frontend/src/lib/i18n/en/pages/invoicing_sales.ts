@@ -123,6 +123,8 @@ function translateFillPart(part: string): string {
       return 'the reference';
     case 'bestillingsnummeret':
       return 'the PO number';
+    case 'friteksten':
+      return 'the free text';
     case 'en linje':
       return 'one line';
     default:
@@ -249,8 +251,8 @@ const EXACT: Record<string, string> = {
   // =========================================================================
   // /autopost/: Automatic posting & supplier/EHF line rules
   // =========================================================================
-  'Mottatt og automatisering': 'Inbox and automation',
-  'Styr valgfri automatisk bokføring av mottatte EHF- og e-postfakturaer. Med leverandør- og EHF-linjeregler kan ulike varelinjer på samme EHF-faktura konteres på ulike kontoer, mva-koder og avdelinger. Fakturaer som feiler sikkerhetskontrollene holdes alltid tilbake i Mottatt med tydelig norsk forklaring.':
+  'Innboks og automatisering': 'Inbox and automation',
+  'Styr valgfri automatisk bokføring av mottatte EHF- og e-postfakturaer. Med leverandør- og EHF-linjeregler kan ulike varelinjer på samme EHF-faktura konteres på ulike kontoer, mva-koder og avdelinger. Fakturaer som feiler sikkerhetskontrollene holdes alltid tilbake i Innboks med tydelig norsk forklaring.':
     'Manage optional automatic posting of received EHF and email invoices. With supplier and EHF line rules, different line items on the same EHF invoice can be coded to different accounts, VAT codes, and departments. Invoices that fail safety checks are always held back in Inbox with a clear explanation.',
   'Henter regler og forhåndsvisning …': 'Loading rules and preview …',
   'Automatisk bokføring og sikkerhetsgrenser': 'Automatic posting and safety limits',
@@ -286,7 +288,7 @@ const EXACT: Record<string, string> = {
   ': anbefalt standard slik at forfall, KID og flere EHF-konteringslinjer følges i Leverandørfakturaer.':
     ': recommended default so due dates, KID references, and multiple EHF coding lines are tracked in Supplier invoices.',
   'Forhåndsvis mottatte fakturaer': 'Preview received invoices',
-  'Viser nøyaktig hvordan hver ubehandlet faktura i Mottatt vil bli kontert, eller hvorfor den holdes tilbake for manuell gjennomgang.':
+  'Viser nøyaktig hvordan hver ubehandlet faktura i Innboks vil bli kontert, eller hvorfor den holdes tilbake for manuell gjennomgang.':
     'Shows exactly how each unprocessed invoice in Inbox will be coded, or why it is held back for manual review.',
   'Filtrer kilde i forhåndsvisning': 'Filter source in preview',
   'Alle kanaler': 'All channels',
@@ -298,7 +300,7 @@ const EXACT: Record<string, string> = {
   'Holdes tilbake: 0': 'Held back: 0',
   '«Kjør nå» er deaktivert fordi automatisk bokføring er slått av over. Du kan likevel teste alle leverandør- og EHF-linjeregler i forhåndsvisningen nedenfor.':
     '"Run now" is disabled because automatic posting is turned off above. You can still test all supplier and EHF line rules in the preview below.',
-  'Ingen ubehandlede fakturaer i Mottatt akkurat nå.':
+  'Ingen ubehandlede fakturaer i Innboks akkurat nå.':
     'No unprocessed invoices in Inbox right now.',
   'Leverandør og faktura': 'Supplier and invoice',
   'Foreslått kontering (per linje)': 'Suggested coding (per line)',
@@ -347,17 +349,22 @@ const EXACT: Record<string, string> = {
   // =========================================================================
   Salgsdokument: 'Sales document',
   Produkter: 'Products',
-  'Skriv og send fakturaer som e-faktura (EHF) eller PDF, kontrollert mot bokføringsforskriften § 5-1.':
-    'Create and send invoices as e-invoices (Peppol EHF 3.0) or PDF, validated against Norwegian Bookkeeping Regulation § 5-1.',
-  'Om nummerering og retting av fakturaer': 'About invoice numbering and corrections',
+  'Regler for fakturering': 'Invoicing rules',
+  'Om fakturakrav, nummerering og kreditnota':
+    'About invoice requirements, numbering, and credit notes',
+  'Fakturaer og kreditnotaer sendes som e-faktura (EHF) eller PDF og kontrolleres mot kravene i bokføringsforskriften § 5-1.':
+    'Invoices and credit notes are sent as e-invoices (Peppol EHF) or PDF and validated against Norwegian Bookkeeping Regulation § 5-1.',
   'Fakturaen får først et nummer når den utstedes. Et utkast kan endres og slettes fritt, mens en utstedt faktura bare kan rettes med kreditnota, slik bokføringsforskriften § 5-2-7 krever.':
     'An invoice only receives a number when it is issued. A draft can be edited and deleted freely, whereas an issued invoice can only be corrected with a credit note, as required by Bookkeeping Regulation § 5-2-7.',
+  'Les mer i ordboken om': 'Read more in the glossary about',
+  kreditnota: 'credit notes',
+  'EHF og Peppol': 'EHF and Peppol',
   'Selskapet har ikke noe kontonummer, så ingen faktura kan utstedes. Den ville sagt hva kunden skylder, men ikke hvor det skal betales.':
     'The company has no bank account number, so no invoice can be issued. It would state what the customer owes, but not where to pay.',
-  'Legg det inn under Organisasjon': 'Add it under Organisation',
+  'Legg det inn under Innstillinger for selskapet': 'Add it under Company settings',
   'Selskapet er ikke registrert i Merverdiavgiftsregisteret, så linjene settes til «Ikke mva-registrert» og fakturaen viser ingen merverdiavgift.':
     'The company is not registered in the VAT Register, so lines are set to "Not VAT-registered" and the invoice shows no VAT.',
-  'Endre det under Organisasjon': 'Change it under Organisation',
+  'Endre det under Innstillinger for selskapet': 'Change it under Company settings',
   'når registreringen er på plass.': 'once registration is in place.',
   'Henter fakturaer …': 'Loading invoices …',
   Fakturaseksjoner: 'Invoice sections',
@@ -381,8 +388,8 @@ const EXACT: Record<string, string> = {
     'An owner or administrator must activate e-invoicing under Company settings → E-invoicing before the company can issue invoices to other businesses.',
   'Slå på mottak av e-faktura (EHF)': 'Turn on receiving e-invoices (EHF)',
   'Aktiver sending og mottak av e-faktura (EHF)': 'Activate sending and receiving of e-invoices (EHF)',
-  'Sending av e-faktura er allerede aktivt. Slå på mottak for å få leverandørfakturaer rett inn her under Mottatt, klart for 2027.':
-    'E-invoice sending is already active. Turn on receiving so supplier invoices arrive straight here in Received, ready for 2027.',
+  'Sending av e-faktura er allerede aktivt. Slå på mottak for å få leverandørfakturaer rett inn her under Innboks, klart for 2027.':
+    'E-invoice sending is already active. Turn on receiving so supplier invoices arrive straight here in Inbox, ready for 2027.',
   'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Slå på både sending og mottak nå, så kommer leverandørfakturaer rett inn her.':
     'From 1 January 2027, invoices to other businesses must be sent as e-invoices (EHF). Turn on both sending and receiving now so supplier invoices arrive straight here.',
   'Eierskapet ble ikke bekreftet. Du kan prøve igjen når du vil aktivere e-faktura.':
@@ -617,8 +624,128 @@ const EXACT: Record<string, string> = {
   'Registrer utbetaling / refusjon': 'Record payout / refund',
   'Om e-faktura': 'About e-invoicing',
   'Faste fakturaer og abonnement': 'Recurring invoices and subscriptions',
-  'Opprett maler for faste fakturaer (månedlig, kvartalsvis, halvårlig eller årlig). Generering lager alltid vanlige fakturautkast som du ser over før utstedelse og sending.':
-    'Create templates for recurring invoices (monthly, quarterly, semi-annually, or annually). Generation always creates regular invoice drafts for you to review before issuing and sending.',
+  'Sett opp maler for månedlig, kvartalsvis, halvårlig eller årlig fakturering. Velg om Myntos skal lage utkast eller utstede og sende automatisk via EHF og e-post, og forhåndsvis både faktura-PDF og e-post før du skrur på automatikk.':
+    'Set up templates for monthly, quarterly, semi-annual, or annual invoicing. Choose whether Myntos should create drafts or issue and deliver automatically via EHF and email, and preview both the invoice PDF and email before enabling automation.',
+  Utsending: 'Delivery',
+  Utsendingshistorikk: 'Execution history',
+  'Lukk historikk': 'Close history',
+  Utført: 'Executed',
+  Utløst: 'Triggered',
+  'Ingen utkast eller utsendelser er kjørt for denne malen ennå.':
+    'No drafts or sends have been executed for this template yet.',
+  'Forhåndsvisning av fast faktura': 'Recurring invoice preview',
+  'Velg visning i forhåndsvisningen': 'Choose preview view',
+  'E-post og utsendelse': 'Email and delivery',
+  'Last ned eksempel-PDF': 'Download sample PDF',
+  'Rediger mal': 'Edit template',
+  'Kommende utsendelser': 'Upcoming sends',
+  'Forhåndsvisningen bruker neste fakturanummer som eksempel, uten å reservere nummer eller sende noe.':
+    'The preview uses the next invoice number as an example without reserving a number or sending anything.',
+  'Forhåndsvisning av fast faktura som PDF': 'Recurring invoice PDF preview',
+  'E-faktura (EHF over Peppol)': 'E-invoice (EHF over Peppol)',
+  'E-post til kunden': 'Email to the customer',
+  'Svar til': 'Reply-To',
+  'Kundelenke med lesebekreftelse inkludert': 'Customer share link with read receipt included',
+  'Utsending og automatisering': 'Delivery and automation',
+  'Manuelt utkast': 'Manual draft',
+  'Du oppretter selv utkast når du vil, og ser over før utstedelse.':
+    'You generate a draft whenever you want and review it before issuing.',
+  'Automatisk utkast': 'Automatic draft',
+  'Myntos lager et ferdig utkast på fakturadatoen som du utsteder selv.':
+    'Myntos creates a ready draft on the invoice date for you to issue yourself.',
+  'Utsted og send automatisk': 'Issue and send automatically',
+  'Utsteder, bokfører og sender automatisk fra kl. 07:00 på fakturadatoen.':
+    'Issues, posts to the ledger, and delivers automatically from 07:00 on the invoice date.',
+  Leveringsmåte: 'Delivery method',
+  'Automatisk (EHF hvis kunden kan ta imot, ellers e-post)':
+    'Automatic (EHF if the customer can receive it, otherwise email)',
+  'Kun e-faktura (EHF over Peppol)': 'E-invoice only (EHF over Peppol)',
+  'Kun e-post (PDF-vedlegg fra EØS-posttjener)': 'Email only (PDF attachment via EEA mail server)',
+  'Både EHF og e-post (sende kopi på e-post)': 'Both EHF and email (send email copy)',
+  'Kun utsted og bokfør (sendes ikke ut)': 'Issue and post only (do not deliver)',
+  'Mottakerens e-post': 'Recipient email',
+  'Fra kontaktpersoner:': 'From contacts:',
+  'Tilpass e-postmelding': 'Customize email message',
+  Standardmelding: 'Default message',
+  'Emne på e-post': 'Email subject',
+  'La stå tomt for standardemne (Faktura … fra …)':
+    'Leave blank for default subject (Invoice … from …)',
+  'Melding i e-posten': 'Email message',
+  'Valgfri melding over fakturadetaljene. Du kan bruke plassholdere som {periode} og {forfall}.':
+    'Optional message above the invoice summary. You can use placeholders like {period} and {due_date}.',
+  'Sett inn plassholder:': 'Insert placeholder:',
+  '{periode}': '{period}',
+  '{måned}': '{month}',
+  '{år}': '{year}',
+  '{kvartal}': '{quarter}',
+  '{forfall}': '{due_date}',
+  'Inkluder sikker kundelenke for visning i nettleser (med lesebekreftelse)':
+    'Include secure customer share link for viewing in the browser (with read receipt)',
+  'Sett inn dynamisk periode:': 'Insert dynamic period:',
+  'Valgfri melding eller fast spesifikasjon som kopieres til hver faktura. Eksempel: Gjelder {periode}.':
+    'Optional note or specification copied to each invoice. Example: Covers {period}.',
+  'F.eks. Ola Nordmann eller avdeling': 'E.g. Jane Doe or department',
+  Prosjektreferanse: 'Project reference',
+  'Valgfritt prosjekt eller avtalenummer': 'Optional project or contract number',
+  'Sett inn i linjebeskrivelse:': 'Insert into line description:',
+  'Se over og forhåndsvis': 'Review and preview',
+  'Lagre direkte': 'Save directly',
+  'Velg kunde å forhåndsvise': 'Choose customer to preview',
+  'Steg i oppsett av fast faktura': 'Steps in recurring invoice setup',
+  'Plan og utsending': 'Schedule and delivery',
+  Fakturaoppsett: 'Invoice setup',
+  'Navn på oppsettet': 'Setup name',
+  'F.eks. Månedlig driftsavtale eller medlemskontingent':
+    'E.g. Monthly retainer or membership fee',
+  'Myntos lager ferdig utkast på fakturadatoen som du ser over og godkjenner før utstedelse.':
+    'Myntos prepares a draft on the invoice date for you to review and approve before issuing.',
+  'Send automatisk': 'Send automatically',
+  'Utsteder, bokfører og sender fakturaen automatisk fra kl. 07:00 på fakturadatoen.':
+    'Issues, posts to the ledger, and delivers the invoice automatically from 07:00 on the invoice date.',
+  'Neste: Velg kunder →': 'Next: Choose customers →',
+  'Legg til minst en kunde som skal få denne faste fakturaen. Du kan velge flere kunder fra kunderegisteret eller opprette nye kunder direkte her.':
+    'Add at least one customer to receive this recurring invoice. You can select multiple customers from your register or add new customers manually right here.',
+  'Velg kunde fra kunderegisteret': 'Select customer from register',
+  'Legg til kunde': 'Add customer',
+  '+ Ny kunde manuelt': '+ New customer manually',
+  'Legg til ny kunde': 'Add new customer',
+  'F.eks. Eksempel AS eller Ola Nordmann': 'E.g. Example Ltd or Jane Doe',
+  '9 sifre for bedrift': '9 digits for business',
+  'E-post for faktura': 'Invoice email',
+  'Storgata 1': 'Main Street 1',
+  'Lagre og legg til kunde': 'Save and add customer',
+  'Valgte kunder': 'Selected customers',
+  'Ingen kunder lagt til ennå. Velg en kunde over eller legg til en ny kunde manuelt.':
+    'No customers added yet. Pick a customer above or add a new customer manually.',
+  '← Tilbake til plan': '← Back to schedule',
+  'Neste: Fakturaoppsett →': 'Next: Invoice setup →',
+  '← Tilbake til kunder': '← Back to customers',
+  '+ Ny fast faktura': '+ New recurring invoice',
+  'Ingen faste fakturaer ennå. Opprett din første faste faktura for å komme i gang.':
+    'No recurring invoices yet. Create your first recurring invoice to get started.',
+  'Gi oppsettet et navn, velg intervall og hvordan fakturaene skal sendes.':
+    'Give the setup a name, choose the interval, and pick how invoices should be delivered.',
+  'Legg til minst en kunde som skal få denne faste fakturaen. Du kan velge fra kunderegisteret eller opprette nye kunder manuelt.':
+    'Add at least one customer to receive this recurring invoice. You can pick from your customer register or create new customers manually.',
+  'Fyll ut linjene og eventuelle tilpasninger, og forhåndsvis fakturaen før du lagrer.':
+    'Fill in the lines and any customizations, and preview the invoice before saving.',
+  'Navn, intervall og utsending': 'Name, interval, and delivery',
+  'Fortsett til kunder →': 'Continue to customers →',
+  'Ingen valgt ennå': 'None selected yet',
+  'Fortsett til fakturaoppsett →': 'Continue to invoice setup →',
+  'Linjer og tilpasninger': 'Lines and settings',
+  'Sett opp med KI': 'Set up with AI',
+  'Beskriv avtalen eller lim inn en e-post, så fyller KI ut alt og merker det som mangler':
+    'Describe the agreement or paste an email, and AI will fill in everything and mark what is missing',
+  'Beskriv den faste fakturaen eller lim inn avtaletekst':
+    'Describe the recurring invoice or paste contract text',
+  'F.eks. Send 5 000 kr + mva månedlig for driftsavtale til Eksempel AS, send automatisk på e-post fra 1. januar':
+    'E.g. Send 5,000 NOK + VAT monthly for retainer to Example Ltd, send automatically by email from January 1',
+  'Fyll ut oppsettet': 'Fill in setup',
+  'KI fyller inn det du beskriver og merker felt som ikke er oppgitt, slik at du kan se over alt før du lagrer.':
+    'AI fills in what you describe and marks any fields that were not stated so you can review everything before saving.',
+  'Status for KI-utfylling': 'AI prefill status',
+  'KI fylte ut oppsettet': 'AI filled in the setup',
   'Opprett forfalte utkast': 'Generate due drafts',
   Intervall: 'Interval',
   'Neste dato': 'Next date',
@@ -747,6 +874,8 @@ const EXACT: Record<string, string> = {
   'Kun godkjente avsendere': 'Approved senders only',
   ': avviser automatisk e-post fra alle andre enn selskapets egne brukere og listen under.':
     ': automatically rejects emails from everyone except the company\'s own users and the list below.',
+  ': avviser e-post med vedlegg fra ukjente avsendere. E-post uten PDF- eller bildevedlegg legges i Søppelpost i 30 dager, så du kan kontrollere og godkjenne nye avsendere.':
+    ': rejects emails with attachments from unknown senders. Emails without a PDF or image attachment are placed in Spam for 30 days so you can review and approve new senders.',
   'Egne brukere (alltid godkjent)': 'Own users (always approved)',
   'Godkjente eksterne avsendere og domener': 'Approved external senders and domains',
   'Skriv inn en full e-postadresse (': 'Enter a full email address (',
@@ -758,17 +887,20 @@ const EXACT: Record<string, string> = {
   'Kun e-postfaktura': 'Email invoices only',
   'E-post og opplastet': 'Email and uploads',
   'Last opp bilag': 'Upload documents',
-  'Slipp kvitteringer eller fakturaer her (PDF eller bilde, opptil 10 filer). De legger seg i Mottatt og kan kobles direkte mot banken eller bokføres herfra.':
+  'Slipp kvitteringer eller fakturaer her (PDF eller bilde, opptil 10 filer). De legger seg i Innboks og kan kobles direkte mot banken eller bokføres herfra.':
     'Drop receipts or invoices here (PDF or image, up to 10 files). They land in Inbox and can be matched straight against the bank or booked from here.',
   'Last opp kvitteringer eller fakturaer': 'Upload receipts or invoices',
   'Statusfilter for mottatte dokumenter': 'Status filter for received documents',
+  'Søppelpost slettes automatisk etter 30 dager': 'Spam is deleted automatically after 30 days',
+  'E-poster uten PDF- eller bildevedlegg fra ukjente eller ubekreftede avsendere konverteres til PDF og legges her. Åpne en e-post for å godkjenne avsenderen for fremtiden eller flytte den til Innboks.':
+    'Emails without a PDF or image attachment from unknown or unverified senders are converted to PDF and placed here. Open an email to approve the sender for the future or move it to Inbox.',
   'Leverandør / Emne': 'Supplier / Subject',
   'Beløp / Fil': 'Amount / File',
   'Ingen mottatte dokumenter i denne visningen.': 'No received documents in this view.',
   'Gå til E-fakturainnstillinger →': 'Go to E-invoice settings →',
   'Neste ubehandlede': 'Next unprocessed',
   'Henter faktura …': 'Loading invoice …',
-  '← Tilbake til mottatt': '← Back to inbox',
+  '← Tilbake til innboks': '← Back to inbox',
   'Last ned EHF (XML)': 'Download EHF (XML)',
   Beløpssammendrag: 'Amount summary',
   'Behandling av e-faktura': 'E-invoice processing',
@@ -785,6 +917,17 @@ const EXACT: Record<string, string> = {
   'Ubetalt leverandørfaktura (konto 2400)': 'Unpaid supplier invoice (account 2400)',
   'Allerede betalt (bank eller kontant)': 'Already paid (bank or cash)',
   'Hva gjaldt fakturaen?': 'What was the invoice for?',
+  'Velg konto direkte': 'Pick account directly',
+  'Søk kontonr. eller navn, f.eks. 6600': 'Search account no. or name, e.g. 6600',
+  'Vis kontoer i kontoplanen': 'Show chart of accounts',
+  'Kontoer i kontoplanen': 'Accounts in chart of accounts',
+  'Flere detaljer': 'More details',
+  'Betalingsdetaljer (KID og kontonummer)': 'Payment details (KID and bank account)',
+  'Inntektskonto: føres som innbetaling (debet bank/kontant, kredit konto).':
+    'Income account: posted as incoming payment (debit bank/cash, credit account).',
+  '+ Ny leverandør': '+ New supplier',
+  'Hent fra Brreg': 'Look up in Brreg',
+  'Treff i Enhetsregisteret': 'Matches in Brønnøysundregistrene',
   'Beløp i NOK (inkl. mva)': 'Amount in NOK (incl. VAT)',
   'Beløp i NOK (valgfritt)': 'Amount in NOK (optional)',
   'Valutakurs (valgfritt)': 'Exchange rate (optional)',
@@ -800,8 +943,44 @@ const EXACT: Record<string, string> = {
     'Link to supplier automatically (create if not found)',
   'Bokfør som ubetalt leverandørfaktura': 'Post as unpaid supplier invoice',
   'Avsender og sikkerhet': 'Sender and security',
+  Avsender: 'Sender',
+  'Vis tekniske detaljer': 'Show technical details',
+  'Last ned original (.eml)': 'Download original (.eml)',
+  'Automatisk KI-lesing av mottatte bilag': 'Automatic AI reading of received documents',
+  'Les nye mottatte e-poster og opplastinger automatisk med KI (gjelder ikke Søppelpost)':
+    'Automatically read new received emails and uploads with AI (excludes Spam)',
+  'KI-nivå for automatisk lesing': 'AI level for automatic reading',
+  'Lite (0 kr, anbefalt)': 'Lite (0 NOK, recommended)',
+  Medium: 'Medium',
+  Smart: 'Smart',
+  Ultra: 'Ultra',
+  'Bekreft avsender for fremtiden': 'Confirm sender for the future',
   'Godkjenn avsender': 'Approve sender',
   'Godkjenn hele domenet': 'Approve entire domain',
+  'Konvertert fra e-posttekst': 'Converted from email body',
+  'Mulig duplikat': 'Possible duplicate',
+  'Identisk fil (samme filinnhold) finnes allerede i Innboks eller på et bokført bilag.':
+    'An identical file (same file content) already exists in Inbox or on a posted voucher.',
+  'Samme e-postinnhold er mottatt tidligere de siste 30 dagene.':
+    'The same email content was received earlier within the last 30 days.',
+  'Samme leverandør og fakturanummer finnes allerede i Innboks.':
+    'The same supplier and invoice number already exist in Inbox.',
+  'Samme leverandør, beløp og dato finnes allerede i Innboks.':
+    'The same supplier, amount, and date already exist in Inbox.',
+  'Åpne matchende mottatt dokument': 'Open matching received document',
+  'Se bokført bilag': 'View posted voucher',
+  'Avvis duplikat': 'Dismiss duplicate',
+  'Kapasitet og midlertidig masseimport': 'Capacity and temporary bulk import',
+  'Masseimport aktiv': 'Bulk import active',
+  'Slå på 24 t masseimport (uten timegrense)': 'Enable 24 h bulk import (no hourly limit)',
+  'Flere e-poster fra ukjent avsender venter i Søppelpost':
+    'Multiple emails from an unknown sender are waiting in Spam',
+  'E-posten hadde ikke PDF- eller bildevedlegg, så selve e-posten er lagret som PDF. Kontroller at selger, hva som er kjøpt og eventuell mva fremgår før du bokfører.':
+    'The email did not include a PDF or image attachment, so the email body itself has been saved as a PDF. Verify the seller, what was purchased, and any VAT before posting.',
+  'Denne e-posten uten PDF- eller bildevedlegg kom fra en ukjent eller ubekreftet avsender og ligger i karantene før den slettes automatisk etter 30 dager.':
+    'This email without a PDF or image attachment came from an unknown or unverified sender and is quarantined before automatic deletion after 30 days.',
+  'Godkjenn avsender og flytt til Innboks': 'Approve sender and move to Inbox',
+  'Flytt til Innboks': 'Move to Inbox',
   'Åpne vedlegg': 'Open attachment',
   'Forhåndsvisning av mottatt vedlegg': 'Preview of received attachment',
   'Nettleseren kunne ikke vise PDF-en direkte. Bruk «Åpne vedlegg» eller «Last ned» over.':
@@ -813,6 +992,16 @@ const EXACT: Record<string, string> = {
   'Du har lesetilgang for dette selskapet og kan se og laste ned vedlegget, men ikke bokføre eller avvise fakturaen.':
     'You have read-only access for this company and can view and download the attachment, but not post or reject the invoice.',
   'Les vedlegg med KI': 'Read attachment with AI',
+  'Avsender og vedlegg': 'Sender and attachment',
+  'Last ned original e-post (.eml)': 'Download original email (.eml)',
+  '.eml': '.eml',
+  'Tekniske detaljer': 'Technical details',
+  'PDF generert fra e-post': 'PDF generated from email',
+  'Kontroller at selger, vare og eventuell mva fremgår.':
+    'Check that seller, purchased item, and any VAT are shown.',
+  'Nettleseren kunne ikke vise PDF-en direkte. Bruk «Åpne» eller «Last ned» over.':
+    'Your browser could not display the PDF inline. Use "Open" or "Download" above.',
+  'KI-analyse av vedlegg': 'AI attachment analysis',
   'KID / betalingsreferanse (valgfritt)': 'KID / payment reference (optional)',
   'Leverandørens kontonummer (valgfritt)': 'Supplier bank account number (optional)',
 
@@ -852,6 +1041,7 @@ const EXACT: Record<string, string> = {
   'La valutakurs stå tom for å hente Norges Banks midkurs automatisk på fakturadatoen, eller oppgi kursen manuelt. Bilaget bokføres i NOK med valutainformasjon for SAF-T.':
     'Leave exchange rate blank to fetch Norges Bank\'s mid-rate automatically on the invoice date, or enter the rate manually. The voucher is posted in NOK with currency details for SAF-T.',
   'Opprett leverandør': 'Create supplier',
+  'Adresse og land (valgfritt)': 'Address and country (optional)',
   Leverandørnavn: 'Supplier name',
   'Organisasjonsnummer (valgfritt)': 'Organisation number (optional)',
   '9 siffer': '9 digits',
@@ -1146,8 +1336,6 @@ const EXACT: Record<string, string> = {
   'PDF-en er lagret sammen med bilaget.': 'The PDF has been saved with the voucher.',
   'PDF-en og EHF-filen er lagret sammen med bilaget.':
     'The PDF and EHF file have been saved with the voucher.',
-  'En eier eller administrator må aktivere e-faktura én gang under Organisasjon → E-faktura før selskapet kan utstede fakturaer til andre bedrifter.':
-    'An owner or administrator must activate e-invoicing once under Organisation → E-invoicing before the company can issue invoices to other businesses.',
   'Fakturaen lagres likevel med kjøperen slik du skrev den.':
     'The invoice will still be saved with the buyer as you entered it.',
   'Fakturarabatt må være et gyldig tall.': 'Invoice discount must be a valid number.',
@@ -1726,7 +1914,7 @@ const EXACT: Record<string, string> = {
   'Fikk ikke hentet e-fakturaen.': 'Could not load the e-invoice.',
   'Fikk ikke hentet e-postfakturaen.': 'Could not load the email invoice.',
   'Fikk ikke lagret godkjent avsender.': 'Could not save approved sender.',
-  '1 ubehandlet faktura i Mottatt': '1 unprocessed invoice in Inbox',
+  '1 ubehandlet faktura i Innboks': '1 unprocessed invoice in Inbox',
   'Registrer kreditnota': 'Record credit note',
   'Legg ved bilag': 'Attach voucher',
   'Reverser avregning': 'Reverse offset',
@@ -1795,6 +1983,72 @@ const EXACT: Record<string, string> = {
   'Dokumentnr.': 'Document no.',
   t: 'h',
   mnd: 'mo',
+  'Design på e-post og faktura': 'Email and invoice design',
+  'Velg design på e-post og faktura': 'Choose email and invoice design',
+  'Svaradresse mangler. Kundene kan ikke svare direkte på e-posten før du legger inn selskapets e-postadresse.':
+    'Reply-to address is missing. Customers cannot reply directly to this email until you add your company email address.',
+  'Selskapets svaradresse': 'Company reply-to address',
+  'Lagre svaradresse': 'Save reply-to address',
+  'Be en administrator eller eier legge inn e-postadresse under Selskapsinnstillinger.':
+    'Ask an administrator or owner to add an email address under Company settings.',
+  'Forhåndsvisning av e-post': 'Email preview',
+  'Svaradresse (Svar til) mangler for selskapet': 'Reply-to address is missing for the company',
+  'Uten selskaps-e-post kan ikke kundene svare direkte på faktura-e-posten, og e-posten merkes med at den ikke kan besvares.':
+    'Without a company email address, customers cannot reply directly to the invoice email, and the email is marked as no-reply.',
+  'Blindkopi til egen e-post': 'Blind copy to your own email',
+  'Bruk selskapets e-post': 'Use company email',
+  'f.eks. regnskap@firma.no': 'e.g. accounting@company.com',
+  'Send en skjult kopi (BCC) til din egen innboks ved hver e-postutsending, slik at du ser e-posten kunden får.':
+    'Send a hidden copy (BCC) to your own inbox on every email dispatch so you see the email your customer receives.',
+  Blindkopi: 'Blind copy (BCC)',
+  'Klargjør siden …': 'Preparing page …',
+  'Fullfør oppsettet før du bruker faste fakturaer': 'Complete setup before using recurring invoices',
+  'Før du oppretter og sender faste fakturaer må selskapet ha bankkonto, svaradresse (Svar til) og standard utsendingsvalg på plass under Innstillinger.':
+    'Before creating and sending recurring invoices, the company must have a bank account, reply-to email, and default delivery settings configured under Settings.',
+  'KI-utkastet ditt venter og åpnes automatisk så snart oppsettet er lagret.':
+    'Your AI draft is waiting and will open automatically once setup is saved.',
+  'Gå til oppsett under Innstillinger →': 'Go to setup under Settings →',
+  'Be en eier eller administrator fullføre oppsettet under Faktura → Innstillinger.':
+    'Ask an owner or administrator to complete setup under Invoices → Settings.',
+  'Svaradresse (Svar til) mangler for selskapet.': 'Reply-to address is missing for the company.',
+  'Legg inn under Innstillinger →': 'Add under Settings →',
+  'Endre i Innstillinger': 'Change in Settings',
+  'Overstyr blindkopi (BCC) for denne malen': 'Override blind copy (BCC) for this template',
+  'La stå tomt for å bruke standard fra Innstillinger':
+    'Leave blank to use the default from Settings',
+  'Vanlige fakturaer': 'Standard invoices',
+  'Fakturanummerering, KID, firmalogo og standard PDF-utseende for utgående fakturaer.':
+    'Invoice numbering, KID, company logo, and default PDF style for outgoing invoices.',
+  'Allerede utstedte dokumenter endres ikke, og løpenummeret kan bare flyttes fremover (bokføringsforskriften § 5-1-3).':
+    'Already issued documents are not changed, and the sequence number can only move forward (Bookkeeping Regulation § 5-1-3).',
+  'Vises på fakturaer, tilbud, purringer og i selskapsvelgeren.':
+    'Shown on invoices, quotes, reminders, and in the company switcher.',
+  'Samme innstilling ligger under': 'The same setting is available under',
+  'Selskapet → Tilpasning': 'The company → Customisation',
+  'Oppsett, svaradresse, blindkopi og e-postutseende for faste fakturaer og abonnement.':
+    'Setup, reply-to email, blind copy, and email style for recurring invoices and subscriptions.',
+  'Oppsett for faste fakturaer': 'Recurring invoice setup',
+  'Svaradresse, standard blindkopi (BCC) og leveringsmåte for automatiske utsendelser.':
+    'Reply-to email, default blind copy (BCC), and delivery method for automatic dispatches.',
+  'Brukes for alle automatiske fakturautsendelser og abonnement. Når oppsettet er lagret kan du opprette og sende faste fakturaer under fanen Faste fakturaer.':
+    'Used for all automatic invoice dispatches and subscriptions. Once saved, you can create and send recurring invoices under the Recurring invoices tab.',
+  'Ikke satt opp': 'Not set up',
+  'Selskapet må ha minst en bankkonto registrert før du kan aktivere faste fakturaer.':
+    'The company must have at least one registered bank account before you can enable recurring invoices.',
+  'Bare eiere og administratorer kan endre selskapsinnstillinger for faste fakturaer.':
+    'Only owners and administrators can change company settings for recurring invoices.',
+  'Svaradresse (Svar til)': 'Reply-to email (Reply-To)',
+  'Kundene svarer til denne adressen når faktura sendes på e-post fra Myntos.':
+    'Customers reply to this address when invoices are emailed from Myntos.',
+  'Standard blindkopi (BCC)': 'Default blind copy (BCC)',
+  'Bruk svaradressen': 'Use reply-to address',
+  'Send en skjult kopi til egen innboks ved hver e-postutsending. Kan overstyres per mal.':
+    'Send a hidden copy to your own inbox on every email dispatch. Can be overridden per template.',
+  'Standard leveringsmåte': 'Default delivery method',
+  'Forhåndsvelges når du oppretter en ny fast faktura med automatisk utsending.':
+    'Pre-selected when you create a new recurring invoice with automatic sending.',
+  'Lagre og aktiver faste fakturaer': 'Save and enable recurring invoices',
+  'Gå til Faste fakturaer →': 'Go to Recurring invoices →',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -2741,7 +2995,7 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Open next unprocessed: $1',
   },
   {
-    pattern: /^(\d+) ubehandlede fakturaer i Mottatt$/,
+    pattern: /^(\d+) ubehandlede fakturaer i Innboks$/,
     replace: '$1 unprocessed invoices in Inbox',
   },
   {

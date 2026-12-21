@@ -55,7 +55,7 @@ import enum
 from dataclasses import dataclass
 from datetime import date
 
-from myntos.core.holidays import next_norwegian_business_day, shift_to_norwegian_business_day
+from myntos.core.holidays import shift_to_norwegian_business_day
 
 
 class Kind(enum.StrEnum):
@@ -81,22 +81,11 @@ def a_melding_deadline_with_shift(year: int, month: int) -> tuple[date, date | N
     return shift_to_norwegian_business_day(date(next_year, next_month, 5))
 
 
-def a_melding_deadline(year: int, month: int) -> date:
-    """Statutory A-melding deadline: 5th of the following month, shifted to business day."""
-    next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
-    return next_norwegian_business_day(date(next_year, next_month, 5))
-
-
 def sammenstillingsoppgave_deadline_with_shift(
     year: int,
 ) -> tuple[date, date | None, str | None]:
     """Statutory Sammenstillingsoppgave deadline (1 February) with shift metadata."""
     return shift_to_norwegian_business_day(date(year + 1, 2, 1))
-
-
-def sammenstillingsoppgave_deadline(year: int) -> date:
-    """Statutory Sammenstillingsoppgave deadline: 1 February of ``year + 1``."""
-    return next_norwegian_business_day(date(year + 1, 2, 1))
 
 
 def mva_omvendt_avgiftsplikt_deadlines(year: int) -> list[tuple[int, date]]:

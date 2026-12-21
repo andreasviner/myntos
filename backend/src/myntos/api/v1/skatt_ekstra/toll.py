@@ -29,6 +29,7 @@ from myntos.api.v1.skatt_ekstra.schemas import (
 )
 from myntos.core.clock import as_utc
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.skatt_ekstra import toll
 from myntos.domain.skatt_ekstra.models import CustomsDeclaration
 
@@ -146,7 +147,7 @@ async def import_customs_declarations(
     or ``default_mva_code`` is not in 81-85. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    raw = await file.read()
+    raw = await file.read(toll.MAX_CUSTOMS_ZIP_TOTAL_BYTES + 1)
     result = await toll.import_declarations(
         db,
         company=context.company,
@@ -303,6 +304,7 @@ async def pull_customs_from_altinn(
     Correspondence API fails. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Henting av tolldeklarasjoner fra Altinn")
     body = payload or PullCustomsFromAltinnRequest()
     result = await toll.pull_declarations_from_altinn(
         db,

@@ -1,6 +1,6 @@
 ---
 title: See every voucher in the books
-description: How a person sees every posted voucher (bilag) in Myntos on the Bilag page, whatever made it (payments, invoices, VAT settlements, the opening balance, vouchers brought over from Tripletex or another program, manual vouchers, the year-end), opens one to see its lines, and narrows the list by month, where it came from, account, text or whether it has a document. Use when someone cannot find their vouchers or the documents brought over with them, asks whether an import from the old program came over, or wants to look a voucher up.
+description: How a person sees every posted voucher (bilag) in Myntos on the Bilag page, whatever made it (payments, invoices, VAT settlements, the opening balance, vouchers brought over from Tripletex, Conta, Fiken or another program, manual vouchers, the year-end), opens one to see its lines, attaches PDF or image documentation directly onto any posted voucher (including imported prior-year vouchers) with «Legg ved bilag», and narrows the list by month, where it came from, account, text or whether it has a document. Use when someone cannot find their vouchers, wants to attach a PDF or receipt to an imported or posted voucher, asks whether an import from the old program came over, or wants to look a voucher up.
 pages: /bilag/
 skill: myntos-bilag
 ---
@@ -8,23 +8,28 @@ skill: myntos-bilag
 # See every voucher in the books
 
 «Bilag» lists every voucher posted in the books for a year, newest first, no
-matter what made it. «Betaling» shows only the payments registered in Myntos,
+matter what made it. «Bokfør» shows only the payments registered in Myntos,
 so this is the page for everything else too: the opening balance, the vouchers
 brought over from the previous accounting program, manual vouchers and the
-year-end. It only shows; a posted voucher is never changed or deleted
-(bokføringsloven), and a correction is made where the voucher was made.
+year-end. Posted accounting lines are never changed or deleted
+(bokføringsloven), and a correction is made where the voucher was made, while
+missing documentation (PDFs or photos) can be attached directly onto any
+non-reversed voucher here (append-only archive under bokføringsloven § 13).
 
 ## They might ask
 
 - «Jeg har importert fra Tripletex, men finner ikke bilagene»
+- «Kan jeg legge til vedlegg (PDF) på et gammelt eller importert bilag?»
 - «Hvor ser jeg alle bilagene?»
 - «Hva står på bilag 2026-240?»
 - «Jeg har lagt vedleggene fra Tripletex i arkivet, men ser dem ikke»
 - "Where can I see all the entries in Myntos?"
+- "Can I attach a PDF receipt to an imported voucher from 2024?"
 
 ## Before they start
 
-Any role, «Leser» included.
+Any role, «Leser» included, can read vouchers. Attaching a file with «Legg ved
+bilag» needs the role «Medlem», «Administrator» or «Eier».
 
 ## Steps
 
@@ -48,7 +53,17 @@ Any role, «Leser» included.
    open the voucher's lines: account, text, customer or supplier, VAT code,
    avdeling, debit and credit, the documents as links that open the file, and
    who registered it.
-6. «Vis flere» loads the next 100, further back in time. A year brought over
+6. To attach a PDF or image (PNG, JPEG, WebP, GIF, HEIC, up to 25 MB per file)
+   directly to a posted voucher (including imported vouchers from earlier years
+   such as 2024 or 2025), open the voucher by pressing its voucher number and
+   press **«Legg ved bilag»**. You can select one or several files at once.
+7. If you attached the wrong file by mistake, press **«Fjern»** next to the
+   file and confirm. The file is hidden from the voucher and excluded from
+   duplicate-file warnings and KI reading, while kept untouched in the five-year
+   audit trail under bokføringsloven § 13. Any removed files on a voucher can be
+   inspected anytime under **«Vis 1 fjernet vedlegg»** (or **«Vis … fjernede
+   vedlegg»**).
+8. «Vis flere» loads the next 100, further back in time. A year brought over
    is often several hundred vouchers: one from early in the year is pages
    down. Choose «Måned», or tick «Bare bilag med dokument» to find the
    documents.
@@ -58,6 +73,12 @@ Any role, «Leser» included.
 - A struck-through row has been reversed; the reversal is its own row.
 - The choices stay in the page's address, so the view can be bookmarked or
   shared with a colleague who has access to the same books.
+- To upload many historical PDFs from another program at once (for example from
+  Conta), pack them into a single `.zip` archive and drop the ZIP on
+  «Hent regnskapet fra et annet program» (`/tidligere-program/`): Myntos matches
+  filenames carrying voucher numbers automatically and archives the rest under
+  «Dokumenter fra eksporten». Single ordinary PDFs are not uploaded there: use
+  «Legg ved bilag» on the voucher here instead.
 - To see the money in and out of the bank with the balance:
   [See what went in and out of the bank](https://myntos.no/llms/help/vouchers/see-what-went-in-and-out-of-the-bank.md).
 - A voucher brought over from Tripletex has its receipt or invoice here once

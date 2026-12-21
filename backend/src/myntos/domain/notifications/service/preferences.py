@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.bank.payment_models import BankConsent
 from myntos.domain.identity.access import Permission, has_permission
@@ -171,46 +172,22 @@ async def get_preferences(
     )
 
 
-async def update_preferences(
-    db: AsyncSession,
-    user: User,
+def _apply_preference_updates(
+    prefs: NotificationPreference,
     *,
-    enabled: bool | None = None,
-    incoming_invoices: bool | None = None,
-    deadlines: bool | None = None,
-    unpaid_invoices: bool | None = None,
-    supplier_due_reminders: bool | None = None,
-    approvals: bool | None = None,
-    mva_threshold: bool | None = None,
-    time_sensitive_enabled: bool | None = None,
-    supplier_due_hours: list[int] | None = None,
-    deadline_stages: list[str] | None = None,
-    unpaid_invoice_stages: list[str] | None = None,
-    muted_company_ids: list[int] | None = None,
-    settings: Settings | None = None,
-) -> PreferencesSnapshot:
-    """Partially update this user's push notification preferences and company mutes."""
-    # Validate custom cadence lists up front before creating/mutating any DB row.
-    serialized_due_hours = (
-        serialize_supplier_due_hours(supplier_due_hours) if supplier_due_hours is not None else None
-    )
-    serialized_deadline_stages = (
-        serialize_deadline_stages(deadline_stages) if deadline_stages is not None else None
-    )
-    serialized_unpaid_stages = (
-        serialize_unpaid_invoice_stages(unpaid_invoice_stages)
-        if unpaid_invoice_stages is not None
-        else None
-    )
-
-    prefs = await db.scalar(
-        select(NotificationPreference).where(NotificationPreference.user_id == user.id)
-    )
-    now = utc_now()
-    if prefs is None:
-        prefs = NotificationPreference(user_id=user.id, updated_at=now)
-        db.add(prefs)
-
+    enabled: bool | None,
+    incoming_invoices: bool | None,
+    deadlines: bool | None,
+    unpaid_invoices: bool | None,
+    supplier_due_reminders: bool | None,
+    approvals: bool | None,
+    mva_threshold: bool | None,
+    time_sensitive_enabled: bool | None,
+    serialized_due_hours: str | None,
+    serialized_deadline_stages: str | None,
+    serialized_unpaid_stages: str | None,
+    now: datetime,
+) -> None:
     if enabled is not None:
         prefs.enabled = enabled
     if incoming_invoices is not None:
@@ -235,13 +212,181 @@ async def update_preferences(
         prefs.unpaid_invoice_stages = serialized_unpaid_stages
     prefs.updated_at = now
 
+
+# Avoid turning repeated identical device registrations into a PostgreSQL
+# write/row-lock hotspot: only bump ``last_seen_at`` once every five minutes
+# when no token or device metadata changed (same principle as ``auth.sessions``).
+_DEVICE_LAST_SEEN_REFRESH = timedelta(minutes=5)
+
+
+def _device_tokens_changed(
+    device: PushDevice,
+    *,
+    expo_push_token: str | None,
+    native_push_token: str | None,
+) -> bool:
+    if expo_push_token is not None and device.expo_push_token != expo_push_token:
+        return True
+    return native_push_token is not None and device.native_push_token != native_push_token
+
+
+def _device_needs_update(
+    device: PushDevice,
+    *,
+    platform: PushPlatform,
+    device_name: str,
+    expo_push_token: str | None,
+    native_push_token: str | None,
+    apns_environment: ApnsEnvironment,
+    app_version: str | None,
+    now: datetime,
+) -> bool:
+    if _device_tokens_changed(
+        device,
+        expo_push_token=expo_push_token,
+        native_push_token=native_push_token,
+    ):
+        return True
+    if (
+        device.platform != platform.value
+        or device.device_name != device_name
+        or device.apns_environment != apns_environment.value
+        or device.app_version != app_version
+        or not device.is_active
+    ):
+        return True
+    return (now - as_utc(device.last_seen_at)) >= _DEVICE_LAST_SEEN_REFRESH
+
+
+def _apply_device_update(
+    device: PushDevice,
+    *,
+    platform: PushPlatform,
+    device_name: str,
+    expo_push_token: str | None,
+    native_push_token: str | None,
+    apns_environment: ApnsEnvironment,
+    app_version: str | None,
+    now: datetime,
+) -> None:
+    device.platform = platform.value
+    device.device_name = device_name
+    if expo_push_token is not None:
+        device.expo_push_token = expo_push_token
+    if native_push_token is not None:
+        device.native_push_token = native_push_token
+    device.apns_environment = apns_environment.value
+    device.app_version = app_version
+    device.is_active = True
+    device.last_seen_at = now
+    device.updated_at = now
+
+
+async def update_preferences(
+    db: AsyncSession,
+    user: User,
+    *,
+    enabled: bool | None = None,
+    incoming_invoices: bool | None = None,
+    deadlines: bool | None = None,
+    unpaid_invoices: bool | None = None,
+    supplier_due_reminders: bool | None = None,
+    approvals: bool | None = None,
+    mva_threshold: bool | None = None,
+    time_sensitive_enabled: bool | None = None,
+    supplier_due_hours: list[int] | None = None,
+    deadline_stages: list[str] | None = None,
+    unpaid_invoice_stages: list[str] | None = None,
+    muted_company_ids: list[int] | None = None,
+    settings: Settings | None = None,
+) -> PreferencesSnapshot:
+    """Partially update this user's push notification preferences and company mutes."""
+    # Validate custom cadence lists and company memberships up front before mutating any DB row.
+    serialized_due_hours = (
+        serialize_supplier_due_hours(supplier_due_hours) if supplier_due_hours is not None else None
+    )
+    serialized_deadline_stages = (
+        serialize_deadline_stages(deadline_stages) if deadline_stages is not None else None
+    )
+    serialized_unpaid_stages = (
+        serialize_unpaid_invoice_stages(unpaid_invoice_stages)
+        if unpaid_invoice_stages is not None
+        else None
+    )
+    requested_mutes: set[int] | None = None
     if muted_company_ids is not None:
-        requested = {int(cid) for cid in muted_company_ids}
+        requested_mutes = {int(cid) for cid in muted_company_ids}
         member_ids = await _active_member_company_ids(db, user.id)
-        if not requested.issubset(member_ids):
+        if not requested_mutes.issubset(member_ids):
             # Same 404 semantics as company-scoped routes so foreign IDs cannot be probed.
             raise PushCompanyNotFoundError("Fant ikke selskapet.")
 
+    now = utc_now()
+    prefs = await db.scalar(
+        select(NotificationPreference).where(NotificationPreference.user_id == user.id)
+    )
+    if prefs is None:
+        candidate = NotificationPreference(user_id=user.id, updated_at=now)
+        _apply_preference_updates(
+            candidate,
+            enabled=enabled,
+            incoming_invoices=incoming_invoices,
+            deadlines=deadlines,
+            unpaid_invoices=unpaid_invoices,
+            supplier_due_reminders=supplier_due_reminders,
+            approvals=approvals,
+            mva_threshold=mva_threshold,
+            time_sensitive_enabled=time_sensitive_enabled,
+            serialized_due_hours=serialized_due_hours,
+            serialized_deadline_stages=serialized_deadline_stages,
+            serialized_unpaid_stages=serialized_unpaid_stages,
+            now=now,
+        )
+        try:
+            async with db.begin_nested():
+                db.add(candidate)
+                await db.flush()
+        except IntegrityError:
+            # Concurrent first-time PATCH raced on uq_notification_preference_user;
+            # reload the winning row and merge only this request's fields onto it.
+            prefs = await db.scalar(
+                select(NotificationPreference).where(NotificationPreference.user_id == user.id)
+            )
+            if prefs is None:
+                raise
+            _apply_preference_updates(
+                prefs,
+                enabled=enabled,
+                incoming_invoices=incoming_invoices,
+                deadlines=deadlines,
+                unpaid_invoices=unpaid_invoices,
+                supplier_due_reminders=supplier_due_reminders,
+                approvals=approvals,
+                mva_threshold=mva_threshold,
+                time_sensitive_enabled=time_sensitive_enabled,
+                serialized_due_hours=serialized_due_hours,
+                serialized_deadline_stages=serialized_deadline_stages,
+                serialized_unpaid_stages=serialized_unpaid_stages,
+                now=now,
+            )
+    else:
+        _apply_preference_updates(
+            prefs,
+            enabled=enabled,
+            incoming_invoices=incoming_invoices,
+            deadlines=deadlines,
+            unpaid_invoices=unpaid_invoices,
+            supplier_due_reminders=supplier_due_reminders,
+            approvals=approvals,
+            mva_threshold=mva_threshold,
+            time_sensitive_enabled=time_sensitive_enabled,
+            serialized_due_hours=serialized_due_hours,
+            serialized_deadline_stages=serialized_deadline_stages,
+            serialized_unpaid_stages=serialized_unpaid_stages,
+            now=now,
+        )
+
+    if requested_mutes is not None:
         existing = {
             int(cid)
             for cid in await db.scalars(
@@ -250,8 +395,8 @@ async def update_preferences(
                 )
             )
         }
-        to_remove = existing - requested
-        to_add = requested - existing
+        to_remove = existing - requested_mutes
+        to_add = requested_mutes - existing
         if to_remove:
             await db.execute(
                 delete(NotificationCompanyMute).where(
@@ -260,7 +405,19 @@ async def update_preferences(
                 )
             )
         for cid in sorted(to_add):
-            db.add(NotificationCompanyMute(user_id=user.id, company_id=cid, created_at=now))
+            try:
+                async with db.begin_nested():
+                    db.add(NotificationCompanyMute(user_id=user.id, company_id=cid, created_at=now))
+                    await db.flush()
+            except IntegrityError:
+                already = await db.scalar(
+                    select(NotificationCompanyMute.id).where(
+                        NotificationCompanyMute.user_id == user.id,
+                        NotificationCompanyMute.company_id == cid,
+                    )
+                )
+                if already is None:
+                    raise
 
     await db.flush()
     return await get_preferences(db, user, settings=settings)
@@ -296,28 +453,74 @@ async def register_device(
     clean_version = (app_version or "").strip()[:32] or None
     now = utc_now()
 
-    # Clear stale bindings on *other* accounts holding the same physical device token.
     token_filters = []
     if expo is not None:
         token_filters.append(PushDevice.expo_push_token == expo)
     if native is not None:
         token_filters.append(PushDevice.native_push_token == native)
-    if token_filters:
+
+    detached_foreign = False
+
+    async def _detach_foreign_tokens() -> None:
+        nonlocal detached_foreign
+        if detached_foreign or not token_filters:
+            return
         await db.execute(
             delete(PushDevice).where(
                 PushDevice.user_id != user.id,
                 or_(*token_filters),
             )
         )
+        detached_foreign = True
 
-    device = await db.scalar(
-        select(PushDevice).where(
-            PushDevice.user_id == user.id,
-            PushDevice.installation_id == install,
+    attempt = 0
+    while True:
+        device = await db.scalar(
+            select(PushDevice).where(
+                PushDevice.user_id == user.id,
+                PushDevice.installation_id == install,
+            )
         )
-    )
-    if device is None:
-        device = PushDevice(
+        if device is not None:
+            if not _device_needs_update(
+                device,
+                platform=platform,
+                device_name=clean_name,
+                expo_push_token=expo,
+                native_push_token=native,
+                apns_environment=apns_environment,
+                app_version=clean_version,
+                now=now,
+            ):
+                # Identical active registration within the 5-minute refresh
+                # window: return without dirtying the row or acquiring a
+                # PostgreSQL row lock.
+                return device
+            if not device.is_active or _device_tokens_changed(
+                device,
+                expo_push_token=expo,
+                native_push_token=native,
+            ):
+                await _detach_foreign_tokens()
+            _apply_device_update(
+                device,
+                platform=platform,
+                device_name=clean_name,
+                expo_push_token=expo,
+                native_push_token=native,
+                apns_environment=apns_environment,
+                app_version=clean_version,
+                now=now,
+            )
+            await db.flush()
+            return device
+
+        # Clear stale bindings on *other* accounts holding the same physical
+        # device token before inserting a new installation row (outside the
+        # savepoint so a concurrent-insert retry preserves the detachment).
+        await _detach_foreign_tokens()
+
+        candidate = PushDevice(
             user_id=user.id,
             installation_id=install,
             platform=platform.value,
@@ -331,22 +534,20 @@ async def register_device(
             created_at=now,
             updated_at=now,
         )
-        db.add(device)
-    else:
-        device.platform = platform.value
-        device.device_name = clean_name
-        if expo is not None:
-            device.expo_push_token = expo
-        if native is not None:
-            device.native_push_token = native
-        device.apns_environment = apns_environment.value
-        device.app_version = clean_version
-        device.is_active = True
-        device.last_seen_at = now
-        device.updated_at = now
-
-    await db.flush()
-    return device
+        try:
+            async with db.begin_nested():
+                db.add(candidate)
+                await db.flush()
+            return candidate
+        except IntegrityError:
+            # Concurrent PUT /account/notifications/devices calls race on
+            # uq_push_device_user_install when the same installation registers
+            # in parallel (e.g. launch + push-token rotation listener or retry
+            # bursts). Savepoint rollback preserves the outer token-detachment
+            # DELETE; the next iteration loads and updates the winning row.
+            if attempt >= 2:
+                raise
+            attempt += 1
 
 
 async def list_devices(db: AsyncSession, user: User) -> list[PushDevice]:

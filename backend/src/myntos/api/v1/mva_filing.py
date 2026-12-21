@@ -26,6 +26,7 @@ from myntos.domain.identity.models import User
 from myntos.domain.ledger.errors import LedgerError
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import PostingError
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.mva import melding as melding_module
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import service
@@ -603,6 +604,7 @@ async def fetch_feedback(
     ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Tilbakemelding fra Altinn på MVA-melding")
     filing = await service.get_filing(db, context.company, filing_id)
     if not FilingStatus(filing.status).is_filed or filing.altinn_instance_id is None:
         raise FilingNotSubmittableError(

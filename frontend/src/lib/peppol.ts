@@ -105,7 +105,7 @@ export function setupOutcomeSentence(outcome: {
   if (outcome.canReceive) {
     return (
       `${prefix}${prefix ? 'e' : 'E'}-faktura (EHF) er aktivert for både sending og mottak. ` +
-      'Leverandørfakturaer kommer nå rett inn under Mottatt.'
+      'Leverandørfakturaer kommer nå rett inn under Innboks.'
     );
   }
   if (outcome.receivingConflictFallback) {
@@ -227,10 +227,11 @@ export function sendingSentence(sending: EhfSending): string {
   return 'EHF-en er sendt. Vi venter på kvittering fra kundens system.';
 }
 
-/** Status label for an incoming EHF document in the inbox. */
-export function incomingStatusLabel(status: IncomingEhfStatus): string {
+/** Status label for an incoming EHF or email document in the inbox. */
+export function incomingStatusLabel(status: IncomingEhfStatus | 'spam'): string {
   if (status === 'bokfort') return 'Bokført';
   if (status === 'avvist') return 'Avvist';
+  if (status === 'spam') return 'Søppelpost';
   return 'Ny';
 }
 
@@ -351,7 +352,7 @@ export function receivingSentence(standing: PeppolStanding): string | null {
   if (standing.can_receive) {
     return (
       'Mottak av e-faktura er slått på. Leverandørfakturaer sendt til selskapets ' +
-      'organisasjonsnummer kommer inn under Mottatt av seg selv, som regel med en gang og ' +
+      'organisasjonsnummer kommer inn under Innboks av seg selv, som regel med en gang og ' +
       'ellers innen et kvarter.'
     );
   }

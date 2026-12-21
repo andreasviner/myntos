@@ -70,14 +70,15 @@ from myntos.domain.ledger.models import (
 from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.periods import Termin, termin_for
 from myntos.saft.errors import SaftWrongYearError
+from myntos.saft.mapping import load_company_mappings
 from myntos.saft.opening_import import check_company, match_party, target_account
 from myntos.saft.reader import PartyKind, SaftEntries
 from myntos.saft.voucher_import import (
     ImportSource,
     account_map,
-    normalize_standard_tax_code,
+    is_placeholder_tax_code,
     parts_by_date,
-    split_code,
+    resolve_tax_code,
     vat_as_kept,
 )
 
@@ -207,7 +208,11 @@ async def compare(
     through = min(til, last) if til is not None else last
 
     standing = (await opening.state(db, company=company)).standing
-    moved = account_map(standing, balances.accounts)
+    saved_mappings = await load_company_mappings(db, company)
+    moved = {
+        **account_map(standing, balances.accounts),
+        **{src: choice.target_number for src, choice in saved_mappings.items()},
+    }
     vat_accounts = await _vat_accounts(db, company, year)
     vat_accounts |= {
         number
@@ -248,9 +253,12 @@ async def compare(
             # Fiken's VAT read as the import posts it: read raw, a sale's VAT is a
             # deduction, every base is 0 and a reverse charge nets to nothing.
             for tax in vat_as_kept(line, file_codes).taxes:
-                stripped, spesifikasjon = split_code(tax.code)
-                code = normalize_standard_tax_code(file_codes.get(tax.code) or stripped)
-                if code in NON_REPORTABLE_STANDARD_TAX_CODES:
+                code, spesifikasjon, mapped_to_na = resolve_tax_code(tax.code, file_codes)
+                if code in NON_REPORTABLE_STANDARD_TAX_CODES or (
+                    tax.debit_tax == tax.credit_tax == ZERO
+                    and tax.percentage == ZERO
+                    and (mapped_to_na or is_placeholder_tax_code(code))
+                ):
                     continue
                 totals = file_vat[(termin_for(termin, on).index, code, spesifikasjon)]
                 totals[0] += abs(tax.base) if line.amount >= ZERO else -abs(tax.base)

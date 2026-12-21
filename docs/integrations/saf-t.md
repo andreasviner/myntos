@@ -148,7 +148,7 @@ pairs did not exist: `lonnskostnad` for `loennskostnad`, a post 4000 that is
 4005, seven cost posts the list does not have, and `NA` on every balance-sheet
 account although the list has a post for each. The XSD accepts all of that,
 since it declares the category as a string. Corrected in
-`domain/ledger/chart.py` and, for rows already seeded, by migration
+`domain/ledger/chart/` and, for rows already seeded, by migration
 `b7d40e2c9a15`, which rewrites only rows still holding the old seed's exact pair.
 `tests/test_saft_export.py` now checks every seeded pair against the vendored
 list, so this cannot drift back. Two choices in there are judgement, not lookup:
@@ -214,7 +214,7 @@ hardening:
    `TaxCode`'s `TaxRate` rows to periods overlapping the exported financial
    year so expired prior-year rates do not emit duplicate `<TaxCode>` elements.
 4. **Standard `Journal/Type` & `COUNT_JOURNAL_TYPE`:** `COUNT_JOURNAL_TYPE` in
-   `domain/ledger/chart.py` was shortened from `"beholdning"` (10 chars, > XSD
+   `domain/ledger/chart/` was shortened from `"beholdning"` (10 chars, > XSD
    `SAFcodeType` max 9) to `"telling"`, and `saft.service` maps internal
    journal types onto Skatteetaten's standard codes (`AR`, `AP`, `A`, `GL`).
 5. **Reverse-charge VAT (`81`–`92`) `TaxInformation`:** Myntos internally keeps
@@ -334,7 +334,8 @@ the existing `POST …/inngaende-balanse`. Nothing is stored, the file included.
 
 | Module | Does |
 | --- | --- |
-| `saft.reader` | Pure. `read`: the header and the balances, and nothing after: parsing stops where `GeneralLedgerEntries` starts, so a year of vouchers costs nothing, and at most 64 MB is read before that. `read_entries`: the vouchers too, each `Transaction` built as a small tree, converted and dropped, at most 1 GB of XML and 300 000 lines; the file's own `NumberOfEntries` and `TotalDebit` are checked against what was read, so a download cut short is refused rather than read as a shorter year. Expat with every DTD refused, as `domain/bank/camt.py` does. A ZIP is opened (one XML, or the `_1_n` part; for the vouchers, a file in several parts is refused) |
+| `saft.reader` | Pure package (`types`, `archives`, `parser`). `read`: the header and the balances, and nothing after: parsing stops where `GeneralLedgerEntries` starts, so a year of vouchers costs nothing, and at most 64 MB is read before that. `read_entries`: the vouchers too, each `Transaction` built as a small tree, converted and dropped, at most 1 GB of XML and 300 000 lines; the file's own `NumberOfEntries` and `TotalDebit` are checked against what was read, so a download cut short is refused rather than read as a shorter year. Expat with every DTD refused, as `domain/bank/camt.py` does. Also parses structured `<Header><Company><BankAccount>` entries (`BankAccountNumber`/`IBANNumber`, `BankAccountName`, `GeneralLedgerAccountID`) into `SaftBalances.bank_account_details` (`SourceBankAccount`). A ZIP is opened (one XML, or part 1 of a genuinely split `_1_n` set with `1 <= part <= total <= 50`; for the vouchers, a file in several parts is refused, while non-split suffixes such as Conta's `_<orgnr>_<yyyymmddhhmmss>.xml`, `_1_1.xml`, and year/month ranges are never mistaken for split parts) |
+| `saft.mapping` | Single source of truth for source-to-target account mapping across opening import, voucher import, server moves, and parallel-run comparisons: default four-digit resolution, statutory locks (`reskontro`, `mva`, `landbruk_dimensjon`), automatic multi-bank sub-account split proposals (`propose_bank_splits`), synchronous validation (`validate_account_mappings`), `SourceAccountSummary` building, and durable per-company `saft_account_mapping` persistence |
 | `saft.opening_import` | What the balances become in these books, with findings |
 | `saft.voucher_import` | The year's vouchers as vouchers of the `IMPORT` journal: the review, and the post |
 | `saft.compare` | The old program's year so far against Myntos's, per account, party and VAT term |
@@ -543,8 +544,9 @@ is what each became:
 | Route | Key | Does |
 | --- | --- | --- |
 | `POST …/saft/innlesing` | `KEY_PREVIEW`, `ledger:write` (`ledger:read` with `sammenlign=true`) | Upload one file per year, or a ZIP with them (Fiken's complete export), 2 GB in all; or one to compare; 202, read in the background |
-| `GET …/saft/innlesing`, `GET …/saft/innlesing/{import_id}` | `KEY_READ` | The imports, their progress, the review, the result |
-| `POST …/saft/innlesing/{import_id}/foring` | `key_post`, `ledger:write` (+ `ledger:chart` when accounts are added) | Post it, all or nothing; 202 |
+| `GET …/saft/innlesing`, `GET …/saft/innlesing/{import_id}` | `KEY_READ` | The imports, their progress, the review (including `source_accounts`, `account_mappings`, `unused_source_accounts`), the result |
+| `PUT …/saft/innlesing/{import_id}/kontokobling` | `KEY_PREVIEW`, `ledger:write` | Validate and replace staged source-to-target account mappings on a `ready` import without re-uploading files; 202, refreshes review in the background |
+| `POST …/saft/innlesing/{import_id}/foring` | `key_post`, `ledger:write` (+ `ledger:chart` when accounts are added) | Post it, all or nothing (and persist confirmed mappings to `saft_account_mapping`); 202 |
 | `DELETE …/saft/innlesing/{import_id}` | `key_write` | Throw away one not posted |
 | `GET …/saft/dokumenter`, `GET …/saft/dokumenter/{document_id}` | `KEY_READ`, `ledger:read` | The documents kept from an old program's complete export, by path with `sok`; one as a download |
 
@@ -917,7 +919,7 @@ account, party, VAT, and immutability invariants apply identically.
   in `bilag-zip`.
 - **Hardened `bilag-zip` voucher matching & EHF XML archiving (2026-12-14):**
   Because `bilag_attachment` is append-only (bokføringsloven § 13), `_match_vouchers`
-  in `domain/skatt_ekstra/migrering.py` resolves structured voucher paths first
+  in `domain/skatt_ekstra/migrering/` resolves structured voucher paths first
   (Fiken's `bilag/<year>/<nr>-...`, `bilag/<year>/<nr>/...`, and Myntos dumps
   `bilag/<year>/<tx_id>_...` — authoritative per year, never falling through when
   a voucher is missing), never matches filenames inside non-voucher folders
@@ -931,6 +933,127 @@ account, party, VAT, and immutability invariants apply identically.
   EHF/UBL XML documents (`Invoice`, `CreditNote`, `StandardBusinessDocument`,
   `Reminder`, DTD-safe) are archived byte-for-byte in `ImportedDocument` instead
   of being refused as unsupported.
-- **`POST /companies/{id}/saft/innlesing`** accepts optional `format` (`auto`,
-  `saft`, `tripletex_csv`, `sie4`, `gbat10`, `journal_csv`, `journal_xlsx`) and
-  `program` fields alongside up to 200 uploaded files.
+- **`POST /companies/{id}/saft/innlesing`** accepts optional `fra_aar` (start
+  year `1900–2100`, skipping earlier years during both SAF-T intake via
+  `<Header>` sniffing and `move.order_files` for multi-year dumps/tabular
+  exports, persisted on `saft_import.fra_aar`), `til`, `format` (`auto`,
+  `saft`, `tripletex_csv`, `sie4`, `gbat10`, `journal_csv`, `journal_xlsx`),
+  and `program` fields alongside up to 200 uploaded files and **100 years** per
+  import (`move.MAX_FILES = 100`, `_MAX_NESTED_ZIPS = 100`,
+  `_MAX_SNIFF_MEMBERS = 100`), bounded by a cumulative **`1 000 000`-line**
+  transaction budget (`move.MAX_TOTAL_LINES = 1_000_000`). **Year-by-year
+  streaming (2026-12-17):** `saft/jobs/ledger_worker.py` inspects stored SAF-T
+  XML files with header-only `reader.read_balances_xml`, then `saft/move/`
+  streams each year's vouchers on demand via `SourceFile.load()`, adds missing
+  accounts/parties/dimensions per year, flushes and expunges posted
+  `Transaction`/`TransactionLine`/`TransactionLineAnalysis` ORM rows in
+  `voucher_import/poster.py`, discards the year's parsed objects before loading
+  the next year, and extends proven pre-2022 VAT rates afterward via
+  `ledger_service.extend_observed_tax_rates` — keeping memory flat across
+  multi-decade imports while preserving one atomic database transaction. When
+  `fra_aar` filters SAF-T members in a ZIP, `export_archive.has_documents`
+  still receives all SAF-T members so skipped annual XMLs are never mistaken
+  for archive documents, and `regnskap_dump` resets P&L classes `3–8` to zero
+  per year so imports starting at a later `fra_aar` open cleanly.
+- **Pre-import account mapping & multi-bank sub-account auto-splitting (built 2026-12-17):**
+  Programs such as Fiken export multiple bank accounts under the same four-digit
+  NS 4102 prefix with colon suffixes (`1920:01` Nordea, `1920:02` DNB).
+  Truncating unconditionally to four digits silently collapsed every bank onto
+  `1920` and turned inter-bank transfers into self-canceling `1920 ↔ 1920`
+  postings. The unified mapping engine (`saft/mapping.py`) and migration
+  `d0b1c2d3e450` (`saft_import.account_mappings` JSON/JSONB + durable table
+  `saft_account_mapping`) resolve this end-to-end across opening balances,
+  vouchers, subsequent years, and parallel-run comparisons:
+  - **Structured header bank accounts:** `saft.reader.parser._balances` extracts
+    `<Header><Company><BankAccount>` `BankAccountNumber`/`IBANNumber`,
+    `BankAccountName`, and `GeneralLedgerAccountID` into
+    `SaftBalances.bank_account_details` (`SourceBankAccount`), preserving
+    `bank_accounts` for backward compatibility.
+  - **Automatic multi-bank split (`propose_bank_splits`):** when 2+ active
+    non-locked bank sub-accounts share a base in `{"1920", "1950", "1960"}` (or
+    are linked by `Header/Company/BankAccount/GeneralLedgerAccountID` in
+    classes 1–2), Myntos keeps the primary sub-account on the base (preferring
+    an already-linked `CompanyBankAccount.ledger_account_number`, then
+    `CompanyBankAccount.is_primary`, exact 4-digit ID, operating-account names
+    like *driftskonto*/*brukskonto*, then ascending `source_id`) and allocates
+    free four-digit slots (`1921..1929`, `1960..1989`; `1951..1959` for `1950`;
+    `1961..1989` for `1960`) marked `is_bank_account = True` with cleaned
+    descriptions and `merknad("bankkontoer_fordelt")`. A single bank
+    sub-account (e.g. only `1920:01`) stays cleanly on `1920` with no split.
+    Non-bank colliding sub-accounts default to merging onto their four-digit
+    account with `merknad("kontoer_slatt_sammen")` (also emitted on voucher-only
+    zero-opening imports) and can be split before posting.
+  - **Pre-posting override route & guardrails:** `PUT /companies/{id}/saft/innlesing/{import_id}/kontokobling`
+    (`KEY_PREVIEW`, `ledger:write`) validates mappings synchronously
+    (`validate_account_mappings`, 422 `invalid_account_mapping`) before
+    re-running the rolled-back review on the already-stored files (202
+    `status: reading`). Guardrails enforce four-digit NS 4102 numbers (classes
+    1–8), no cross-mapping between balance sheet (classes 1–2) and P&L (classes
+    3–8), active existing targets only, `is_bank_account=True` only on classes
+    1–2 non-reserved accounts, and statutory locks for `reskontro`
+    (`1500`/`2400`), `mva` (`270x`/`271x`/`2740`), and Tripletex farm NIBIO
+    codes (`landbruk_dimensjon`). Passing `{"mappings": []}` stores `{}` on
+    `SaftImport.account_mappings`, explicitly overriding auto-split back to
+    four-digit defaults (`1920`).
+  - **Atomic persistence & comparison/year-2 inheritance:** inside
+    `ledger_worker._post_books`, posting locks to the exact mappings reviewed
+    (`job.account_mappings` if set, else `review["account_mappings"]`) and calls
+    `save_company_mappings` in the same DB transaction before commit.
+    `saft.compare` and subsequent `move.apply` runs load `saft_account_mapping`
+    scoped by `company_id` (taking precedence over standing `IB` description
+    heuristics), so parallel-run comparisons (`POST .../saft/sammenligning` and
+    `sammenlign=true`) and year-2 uploads route `1920:02` identically even when
+    year 1 opened at zero. Importing never creates `CompanyBankAccount` rows
+    (agents-and-api.md Rule 5).
+- **Hardened SAF-T ZIP split-part detection & zero-PII anomaly logging (2026-12-16, expanded 2026-12-17):**
+  The legacy `_(\d+)_(\d+)\.xml$` regex mistook Conta's timestamped XML inside
+  `SAFT-01.01.YYYY-31.12.YYYY-v1.40.zip` (`…_<orgnr>_<yyyymmddhhmmss>.xml`) for
+  a file split into `20261216112507` parts, and `_1_\d+\.xml$` mistook two
+  unsplit `_1_1.xml` annual files in one ZIP for a 2-part split file.
+  `saft.reader.split_saft_part` now enforces unpadded 1–2 digit part numbers
+  (`1 <= part <= total <= 50`, `total > 1`) with sibling-set checking and a
+  lone `<year>_<m1>_<m2>.xml` month-range guard. Split-part refusals,
+  SAF-T-named ZIPs yielding no recognized export during `/import/gjenkjenn` or
+  `/saft/innlesing`, ZIP extraction errors, structural `<AuditFile>` parse
+  failures, operational limit refusals (`MAX_FILES`, `MAX_UPLOAD_BYTES`,
+  `MAX_DOCUMENT_BYTES`, `MAX_HEAD_BYTES`, `MAX_LINES`, `MAX_TOTAL_LINES`,
+  nested ZIP / sniff caps, active-import cap), non-SAF-T ledger parse failures,
+  missing working-store objects, vendor-format blocking review findings
+  (`flere_mva_koder`, `bilag_i_ubalanse`, `ukjent_konto`, `mva_kode_ukjent`),
+  and unexpected background read/post domain errors now log zero-PII `ERROR`
+  records (static templates, counts/codes only) so real export limits and
+  vendor quirks surface immediately in `/drift/` and trigger the operator mail
+  ping, while routine user mistakes (`SaftWrongCompanyError`, PDF in SAF-T box,
+  empty upload, `fra_aar` out of range, user-state review blockers) stay quiet.
+- **Non-SAF-T intake/worker parity & English job-error localization (2026-12-19):**
+  `ledger_worker._inspect_stored` recognizes UTF-16 LE/BE XML (matching Expat
+  sniffing in `detect` and `intake`) so UTF-16 SAF-T XML files never fall
+  through into `parse_non_saft_ledger`. `journal_tabular.has_parseable_journal_rows`
+  is shared by `pick_journal_sheet`, `can_parse_as_ledger`, and `detect_file`
+  so non-GL spreadsheets or empty leading Excel tabs are skipped rather than
+  accepted as `202` and failing asynchronously, while section-grouped Hovedbok
+  rows, NBSP-separated accounts, and timestamped Norwegian/slash dates parse
+  cleanly; standalone Tripletex subledger CSVs (`Kundespesifikasjon`,
+  `Leverandørspesifikasjon`, `Ansattspesifikasjon`) are likewise excluded from
+  primary ledger routing. Non-SAF-T parse failures log static zero-PII
+  `(format_hint, payload_kind, reason)` tokens, and `core/findings_en/saft_errors.py`
+  plus recursive wrapper localization in `core/error_messages_en.py` translate
+  all SAF-T, non-SAF-T, printout, and `«filename»: ...` / `Ingenting ble ført: ...`
+  background job errors cleanly in English across `/saft/innlesing` and
+  `/saft/vedlegg`.
+- **SAF-T `StandardTaxCode="NA"` placeholder & tabular VAT column normalization (2026-12-19):**
+  Per Skatteetaten's SAF-T v1.30/v1.40 XSD, `<StandardTaxCode>NA</StandardTaxCode>`
+  marks internal codes without a standard mapping. `saft.voucher_import.vat.resolve_tax_code`
+  (shared by `vat.py`, `planner.py`, `compare.py`, and `move/setup.py`) and
+  `saft.reader.parser._tax_codes` ensure `NA`/placeholder entries never
+  overwrite real `TaxTable` mappings or shadow standard codes already in
+  `<TaxCode>`, match `TaxTable` case-insensitively, and drop unmapped `0 %` /
+  `0.00 kr` `NA` codes cleanly while continuing to block `-K` compensation
+  codes and unknown codes carrying non-zero VAT. For non-SAF-T tabular imports
+  (`saft.formats.vat`, `journal_tabular`, `tripletex_csv`, `gbat10`),
+  `normalize_vat_code` and `resolve_tabular_vat_code` normalize code-plus-label
+  strings (`"3 - Utgående mva 25%"`), Excel `.0` numbers, dash/`Ingen`/`0%`
+  placeholders, percentages (`"15%"` → `31`/`11`, never code `15`), Fiken enums,
+  and ambiguous `"MVA"` columns that actually hold monetary VAT amounts, and
+  `ledger_worker` emits a companion zero-PII `WARNING` with static source/program
+  and VAT-code shape tokens whenever a vendor-format blocker fires.

@@ -51,6 +51,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from weakref import WeakKeyDictionary
 
 from sqlalchemy.exc import IntegrityError
@@ -59,6 +60,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from myntos import ext
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.core.schedule import seconds_until_aligned_tick
+from myntos.db.session import retry_first_read_on_disconnect
 from myntos.domain.notifications import service as notifications_service
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.models import TransmissionStatus
@@ -226,7 +229,14 @@ async def _store_received(
     async with sessions() as db:
         # Before the inbox lookup and before downloading anything, so a
         # document seen again (pushed twice, then swept) costs one query.
-        if await peppol_service.incoming_exists(db, transmission_id=incoming.transmission_id):
+        if await retry_first_read_on_disconnect(
+            db,
+            partial(
+                peppol_service.incoming_exists,
+                db,
+                transmission_id=incoming.transmission_id,
+            ),
+        ):
             return _Received.ALREADY, None
         orgnr = ademico.parse_norwegian_orgnr(incoming.receiver)
         if orgnr is None:
@@ -250,7 +260,10 @@ async def _store_received(
 
     async with sessions() as db:
         # Asked again: receiving may have been switched off during the download.
-        company = await peppol_service.find_receiving_company(db, orgnr=orgnr)
+        company = await retry_first_read_on_disconnect(
+            db,
+            partial(peppol_service.find_receiving_company, db, orgnr=orgnr),
+        )
         if company is None or company.id != company_id:
             return _Received.NO_INBOX, None
         delivery_ids: list[int] = []
@@ -325,8 +338,13 @@ async def _apply_delivery(
 ) -> int | None:
     """Record where a send stands; the company's id if that changed, else ``None``."""
     async with sessions() as db:
-        transmission = await peppol_service.find_transmission_by_remote_id(
-            db, remote_document_id=transmission_id
+        transmission = await retry_first_read_on_disconnect(
+            db,
+            partial(
+                peppol_service.find_transmission_by_remote_id,
+                db,
+                remote_document_id=transmission_id,
+            ),
         )
         if transmission is None:
             # Sent outside Myntos or unknown to this database.
@@ -347,8 +365,13 @@ async def _apply_delivery(
 
 async def _is_our_send(sessions: async_sessionmaker[AsyncSession], transmission_id: str) -> bool:
     async with sessions() as db:
-        found = await peppol_service.find_transmission_by_remote_id(
-            db, remote_document_id=transmission_id
+        found = await retry_first_read_on_disconnect(
+            db,
+            partial(
+                peppol_service.find_transmission_by_remote_id,
+                db,
+                remote_document_id=transmission_id,
+            ),
         )
     return found is not None
 
@@ -620,11 +643,15 @@ async def _sweep_pending(sessions: async_sessionmaker[AsyncSession], tally: _Tal
     """Ask Ademico about every send still pending that a push should have settled."""
     now = utc_now()
     async with sessions() as db:
-        pending = await peppol_service.pending_transmission_ids(
+        pending = await retry_first_read_on_disconnect(
             db,
-            sent_after=now - _PENDING_WINDOW,
-            sent_before=now - _PENDING_SETTLE,
-            limit=_MAX_PENDING_CHECKS,
+            partial(
+                peppol_service.pending_transmission_ids,
+                db,
+                sent_after=now - _PENDING_WINDOW,
+                sent_before=now - _PENDING_SETTLE,
+                limit=_MAX_PENDING_CHECKS,
+            ),
         )
     for transmission_id in pending:
         try:
@@ -768,7 +795,7 @@ async def sweep_regularly(sessions: async_sessionmaker[AsyncSession]) -> None:
         if interval <= 0:
             return
         await sweep_and_report(sessions)
-        await asyncio.sleep(interval)
+        await asyncio.sleep(seconds_until_aligned_tick(interval))
 
 
 # --- Telling Ademico where to push -------------------------------------------------

@@ -19,6 +19,7 @@ import type {
   KiRouteDecision,
   KontantstromPrefill,
   ManueltBilagPrefill,
+  RecurringFakturaDraft,
   TilbudPrefill,
 } from './api';
 import { isKiLevel } from './kiinput';
@@ -43,6 +44,14 @@ export type KiHandoff =
       createdAt: number;
     }
   | { kind: 'faktura_fyll'; companyId: number; text: string; level: KiLevel; createdAt: number }
+  | {
+      kind: 'fast_faktura_fyll';
+      companyId: number;
+      fast_faktura: RecurringFakturaDraft | null;
+      prompt?: string;
+      level: KiLevel;
+      createdAt: number;
+    }
   | { kind: 'tilbud_fyll'; companyId: number; tilbud: TilbudPrefill; createdAt: number }
   | {
       kind: 'kontantstrom_fyll';
@@ -106,6 +115,17 @@ export function describeRouteSuggestion(
       usesHandoff: true,
     };
   }
+  if (decision.kind === 'fast_faktura_fyll') {
+    return {
+      title,
+      message: en
+        ? 'I can open Recurring invoices with the setup prefilled and mark any missing fields for you. Nothing is saved or sent until you review.'
+        : 'Jeg kan åpne Faste fakturaer med oppsettet forhåndsutfylt og merke feltene som mangler. Ingenting lagres eller sendes før du ser over.',
+      actionLabel: en ? 'Open Recurring invoices →' : 'Åpne Faste fakturaer →',
+      href: '/faktura/#faste',
+      usesHandoff: true,
+    };
+  }
   if (decision.kind === 'tilbud_fyll') {
     const isOrder = decision.tilbud?.quote_kind === 'ordrebekreftelse';
     const buyer = decision.tilbud?.buyer_name?.trim() ?? '';
@@ -124,9 +144,9 @@ export function describeRouteSuggestion(
     return {
       title,
       message: en
-        ? 'I can open Payments & receipts with the payment prefilled for review. Nothing is posted until you save.'
-        : 'Jeg kan åpne Betaling og bilag med betalingen forhåndsutfylt for gjennomgang. Ingenting bokføres før du lagrer.',
-      actionLabel: en ? 'Open Payments and prefill →' : 'Åpne Betaling og fyll ut →',
+        ? 'I can open Post with the payment prefilled for review. Nothing is posted until you save.'
+        : 'Jeg kan åpne Bokfør med betalingen forhåndsutfylt for gjennomgang. Ingenting bokføres før du lagrer.',
+      actionLabel: en ? 'Open Post and prefill →' : 'Åpne Bokfør og fyll ut →',
       href,
       usesHandoff: true,
     };
@@ -209,6 +229,20 @@ export function buildKiHandoff(
       createdAt: now,
     };
   }
+  if (decision.kind === 'fast_faktura_fyll') {
+    const promptText = decision.prompt?.trim() ?? '';
+    const draft = decision.fast_faktura ?? null;
+    if (draft !== null || promptText !== '') {
+      return {
+        kind: 'fast_faktura_fyll',
+        companyId,
+        fast_faktura: draft,
+        ...(promptText !== '' ? { prompt: promptText } : {}),
+        level,
+        createdAt: now,
+      };
+    }
+  }
   if (decision.kind === 'tilbud_fyll' && decision.tilbud !== null) {
     return {
       kind: 'tilbud_fyll',
@@ -236,21 +270,22 @@ export function buildKiHandoff(
   return null;
 }
 
-/** Build a `ki_chat` handoff so the user can send a routed prompt in `/ki/`. */
-export function buildContinueInChatHandoff(
+/** Build a `fast_faktura_fyll` handoff from a validated recurring prefill (e.g. from `/ki/` chat). */
+export function buildRecurringPrefillHandoff(
   companyId: number,
-  prompt: string,
-  chosenLevel: KiLevel,
+  draft: RecurringFakturaDraft,
+  prompt?: string,
+  chosenLevel: KiLevel = 'free',
   now: number = Date.now(),
 ): KiHandoff | null {
   if (!Number.isInteger(companyId) || companyId <= 0) return null;
-  const trimmed = prompt.trim();
-  if (trimmed === '') return null;
   const level: KiLevel = isKiLevel(chosenLevel) ? chosenLevel : 'free';
+  const trimmed = prompt?.trim() ?? '';
   return {
-    kind: 'ki_chat',
+    kind: 'fast_faktura_fyll',
     companyId,
-    prompt: trimmed,
+    fast_faktura: draft,
+    ...(trimmed !== '' ? { prompt: trimmed } : {}),
     level,
     createdAt: now,
   };

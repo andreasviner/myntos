@@ -163,9 +163,9 @@ def render(kind: str, content: bytes) -> bytes:
 
 def _main() -> int:
     """Read the original on stdin, write the copy on stdout."""
-    import resource
+    from myntos.core.media_subprocess import apply_media_worker_limits
 
-    resource.setrlimit(resource.RLIMIT_AS, (_CHILD_ADDRESS_SPACE, _CHILD_ADDRESS_SPACE))
+    apply_media_worker_limits(_CHILD_ADDRESS_SPACE)
     if len(sys.argv) != 2 or sys.argv[1] not in _KINDS:
         return 2
     try:
@@ -183,6 +183,8 @@ def _main() -> int:
 
 async def _isolated(kind: str, content: bytes) -> bytes:
     """Run :func:`render` in a child process and return what it wrote."""
+    from myntos.core.media_subprocess import safe_media_subprocess_env
+
     async with _limiter():
         process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -196,6 +198,7 @@ async def _isolated(kind: str, content: bytes) -> bytes:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=safe_media_subprocess_env(),
         )
         try:
             stdout, stderr = await asyncio.wait_for(

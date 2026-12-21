@@ -34,8 +34,9 @@ from myntos.domain.faktura.models import (
 )
 from myntos.domain.faktura.service import LineInput as FakturaLineInput
 from myntos.domain.faktura.totals import DocumentTotals
+from myntos.domain.ledger import kontoplan, posting
 from myntos.domain.ledger import parties as party_service
-from myntos.domain.ledger import posting
+from myntos.domain.ledger.chart import EXEMPT_SALES_ACCOUNT
 from myntos.domain.ledger.country import validate_country_code
 from myntos.domain.ledger.errors import InvalidCountryCodeError
 from myntos.domain.ledger.models import Account, AccountType, Company, Party, PartyType, TaxCode
@@ -235,6 +236,10 @@ async def _validate_income_account(db: AsyncSession, company: Company, account_n
     account = await db.scalar(
         select(Account).where(Account.company_id == company.id, Account.account_number == cleaned)
     )
+    if account is None and cleaned == EXEMPT_SALES_ACCOUNT:
+        account = await kontoplan.ensure_seeded_account(
+            db, company=company, number=EXEMPT_SALES_ACCOUNT
+        )
     if account is None:
         raise InvalidQuoteError(f"salgskonto {cleaned} finnes ikke i selskapets kontoplan")
     if account.account_type is not AccountType.INNTEKT:

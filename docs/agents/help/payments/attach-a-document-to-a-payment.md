@@ -1,6 +1,6 @@
 ---
 title: Attach a receipt to a payment already registered
-description: How a person adds the bilag (receipt, invoice, photo) to a payment that was registered without one, with «Legg ved bilag» in the register on the Betaling page in Myntos, and how to find the payments still missing one («… føringer mangler bilag»). Use when someone asks how to add a receipt afterwards, attach a document to an existing payment, or which payments lack documentation.
+description: How a person adds the bilag (receipt, invoice, photo) to a payment that was registered without one, with «Legg ved bilag» in the register on the Bokfør page in Myntos, and how to find the payments still missing one («… føringer mangler bilag»). Use when someone asks how to add a receipt afterwards, attach a document to an existing payment, or which payments lack documentation.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -10,9 +10,10 @@ skill: myntos-kontantstrom
 Norwegian bookkeeping law (bokføringsloven § 10) requires every payment to be
 documented by a bilag. A payment registered without one, because the receipt
 came later or the upload failed, gets its bilag from the register on the
-«Betaling» page. The archive is append-only: a file attached can never be
-removed again, because the law requires the bilag to be kept for five years.
-Check that it is the right file first.
+«Bokfør» page. The archive is append-only (bokføringsloven § 13), so stored
+files are never permanently destroyed, but if the wrong file is uploaded by
+mistake you can remove it from the voucher with «Fjern» while preserving the
+audit trail.
 
 ## They might ask
 
@@ -28,7 +29,7 @@ Check that it is the right file first.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`).
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
 2. In the «Oversikt» card beside the form, a yellow line says how many
    payments lack a bilag, for example «3 føringer mangler bilag. Legg ved
    PDF-en i registeret under.» No line means none are missing.
@@ -51,13 +52,22 @@ Check that it is the right file first.
 
 ## Good to know
 
-- «Legg ved bilag» is offered only on a payment with no file at all. The page
-  cannot add a second file to a payment that already has one.
+- «Legg ved bilag» on «Bokfør» is offered on a payment with no file at all.
+  To add an additional file to a payment that already has one, or to attach a
+  PDF/photo to any other posted voucher (such as an imported voucher from a
+  previous program, a manual voucher, or an earlier year), open «Bilag»
+  (`/bilag/`), click the voucher number, and press «Legg ved bilag»:
+  [See every voucher in the books](https://myntos.no/llms/help/vouchers/see-every-voucher.md).
 - A payment that was corrected with «Rediger» keeps its file on the original
   entry, folded under the corrected one. It counts as documented and is not
   in the «mangler bilag» count.
 - A reversed payment needs no bilag of its own and shows no «Legg ved bilag».
-- Files cannot be removed or replaced after they are attached, by anyone.
+- If you attached the wrong file by mistake, click «Vis info» on the payment
+  and press **«Fjern»** next to the file (or open the voucher on «Bilag» and
+  press «Fjern» there). The file is hidden from the voucher, duplicate warnings
+  and KI reading, while kept untouched in the five-year audit trail under
+  **«Vis 1 fjernet vedlegg»** (bokføringsloven § 13). If it was the only file on
+  the payment, «Legg ved bilag» appears again so you can attach the right one.
 
 ## Related
 

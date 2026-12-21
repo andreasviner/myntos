@@ -116,7 +116,7 @@ def test_first_login_creates_account_and_organization(
     state = _start(client)
     callback = _callback(client, code="auth-code", state=state)
     assert callback.status_code == 303
-    assert callback.headers["location"] == "https://app.example/registrert/#ny-konto=google"
+    assert callback.headers["location"] == "https://app.example/nytt-selskap/"
 
     body = client.get("/api/v1/auth/me").json()
     assert body["user"]["email"] == "kari@gmail.com"
@@ -144,8 +144,7 @@ def test_second_login_reuses_the_same_account(client: TestClient, provider: Stub
         full_name="Kari Nordmann",
     )
     second = _callback(client, code="code-2", state=_start(client))
-    # Returning sign-ins never carry `#ny-konto=`, so conversions are never
-    # double-counted when an existing user signs back in.
+    # Returning sign-ins go straight to the overview instead of company setup.
     assert second.headers["location"] == "https://app.example/"
 
     body = client.get("/api/v1/auth/me").json()
@@ -397,7 +396,7 @@ def test_absolute_redirect_is_discarded(
     """
     state = _start(client, "google", redirect_to=hostile)
     callback = _callback(client, code="auth-code", state=state)
-    assert callback.headers["location"] == "https://app.example/registrert/#ny-konto=google"
+    assert callback.headers["location"] == "https://app.example/nytt-selskap/"
 
 
 def test_federated_signin_does_not_need_an_origin_header(

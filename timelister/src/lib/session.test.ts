@@ -123,4 +123,41 @@ describe('requirePortalContext (timelister)', () => {
       verified: false,
     });
   });
+
+  it('clearPortalSessionState scrubs company, logos, pending invite, and auth dataset', async () => {
+    const local = setupStorage({
+      'myntos.timelister.company': JSON.stringify({ id: 9, name: 'Test AS', verified: true }),
+      'myntos_hide_agent_invite_warning:42': '1',
+      'myntos.theme': 'dark',
+    });
+    const sess = setupStorage({
+      'myntos.logo.9': '{"v":"1","d":"data:image/png;base64,AA=="}',
+      'myntos.pending-invite': 'tok-xyz',
+      unrelated: 'keep',
+    });
+    const dataset: Record<string, string> = { auth: 'inn' };
+    vi.stubGlobal('window', {
+      localStorage: local.storage,
+      sessionStorage: sess.storage,
+    });
+    vi.stubGlobal('document', {
+      documentElement: { dataset },
+    });
+    vi.resetModules();
+
+    const { clearPortalSessionState } = await import('./session');
+    clearPortalSessionState({ keepPendingInvite: true });
+    expect(local.map.has('myntos.timelister.company')).toBe(false);
+    expect(local.map.has('myntos_hide_agent_invite_warning:42')).toBe(false);
+    expect(local.map.get('myntos.theme')).toBe('dark');
+    expect(sess.map.has('myntos.logo.9')).toBe(false);
+    expect(sess.map.get('myntos.pending-invite')).toBe('tok-xyz');
+    expect(dataset.auth).toBeUndefined();
+
+    dataset.auth = 'inn';
+    clearPortalSessionState();
+    expect(sess.map.has('myntos.pending-invite')).toBe(false);
+    expect(sess.map.get('unrelated')).toBe('keep');
+    expect(dataset.auth).toBeUndefined();
+  });
 });

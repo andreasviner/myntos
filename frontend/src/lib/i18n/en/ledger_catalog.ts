@@ -110,19 +110,21 @@ export const SPECIAL_VOUCHER_LABELS_EN: TranslationDict = {
   Valutavurdering: 'Currency revaluation',
 };
 
-/** Base and agriculture cash-flow category labels (`backend/src/myntos/domain/ledger/cashflow.py`). */
+/** Base and agriculture cash-flow category labels (`backend/src/myntos/domain/ledger/cashflow/`). */
 export const CASH_FLOW_LABELS_EN: TranslationDict = {
   // Base income
   'Salg med 25 % mva': 'Sales with 25% VAT',
   'Salg med 15 % mva': 'Sales with 15% VAT',
   'Salg med 12 % mva': 'Sales with 12% VAT',
   'Salg uten mva': 'Sales without VAT',
+  'Salg unntatt mva (utenfor mva-loven)': 'VAT-exempt sales (outside VAT Act)',
   'Salg til utlandet (utførsel)': 'Export sales (abroad)',
   'Salg av driftsmiddel': 'Sale of fixed asset',
   'Annen inntekt': 'Other income',
   Renteinntekt: 'Interest income',
   Valutagevinst: 'Foreign exchange gain',
   'Utbetaling av mva-melding fra Skatteetaten': 'VAT return refund from Skatteetaten',
+  'Kundefordring (innbetaling, konto 1500)': 'Accounts receivable (incoming payment, account 1500)',
   'Nytt lån': 'New loan',
   'Innskudd fra eier': 'Owner capital contribution',
 
@@ -148,6 +150,7 @@ export const CASH_FLOW_LABELS_EN: TranslationDict = {
   Valutatap: 'Foreign exchange loss',
   'Avdrag på lån': 'Loan principal repayment',
   'Betaling av kredittkort': 'Credit card bill payment',
+  'Leverandørgjeld (betaling, konto 2400)': 'Accounts payable (payment, account 2400)',
   'Oppgjør av mva-melding til Skatteetaten': 'VAT return payment to Skatteetaten',
   'Utbetalt skyldig nettolønn': 'Net salary liability payment',
   'Innbetalt forskuddstrekk': 'Withholding tax payment',
@@ -388,8 +391,10 @@ export const ACCOUNT_DESCRIPTIONS_EN: TranslationDict = {
   'Salg av ull og skinn (25 %)': 'Sale of wool and hides (25%)',
   'Leiekjøring og maskinarbeid (25 %)': 'Contract machinery work (25%)',
   'Salg av tømmer, ved og annet skogsvirke (25 %)': 'Sale of timber, firewood, and forestry (25%)',
+  'Salgsinntekt, avgiftsfri (0 % mva)': 'Sales revenue, zero-rated (0% VAT)',
   'Salgsinntekt, utenfor merverdiavgiftsloven': 'Sales revenue, outside the VAT Act',
   'Salgsinntekt, utførsel (avgiftsfri)': 'Sales revenue, export (zero-rated)',
+  'Salgsinntekt, unntatt merverdiavgift': 'Sales revenue, exempt from VAT (outside VAT Act)',
   'Uttak av planteprodukter til privat bruk': 'Withdrawal of crop produce for private use',
   'Uttak av slakt til privat bruk': 'Withdrawal of meat for private use',
   'Uttak av melk, egg og andre husdyrprodukter til privat bruk':
@@ -566,6 +571,12 @@ export const DOMAIN_STATUS_AND_LABELS_EN: TranslationDict = {
   // Country optgroups (`lib/countries.ts`)
   'Vanligste land': 'Most common countries',
   'Alle land': 'All countries',
+
+  // Subledger settlement category notes (used dynamically on /bank/ and /kontantstrom/)
+  'Innbetaling fra en kunde som gjør opp en åpen kundefordring på konto 1500 uten mva, for eksempel fra inngående balanse. Velg kunden slik at kundereskontroen går i null. For fakturaer utstedt i Myntos fører du innbetalingen mot fakturaen i stedet.':
+    'Incoming payment from a customer that settles an open receivable on account 1500 without VAT, for example from an opening balance. Select the customer so the customer subledger zeroes out. For invoices issued in Myntos, post the payment against the invoice instead.',
+  'Betaling til en leverandør som gjør opp åpen leverandørgjeld på konto 2400 uten mva, for eksempel fra inngående balanse. Velg leverandøren slik at leverandørreskontroen går i null. For leverandørfakturaer registrert i Myntos fører du betalingen mot leverandørfakturaen i stedet.':
+    'Outgoing payment to a supplier that settles open accounts payable on account 2400 without VAT, for example from an opening balance. Select the supplier so the supplier subledger zeroes out. For supplier invoices recorded in Myntos, post the payment against the supplier invoice instead.',
 };
 
 export const LEDGER_CATALOG_EXACT: TranslationDict = {

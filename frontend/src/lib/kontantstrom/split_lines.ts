@@ -21,6 +21,13 @@ import {
 /** Feltene som bare gjelder én linje, og som skjules mens bilaget er delt opp. */
 const SINGLE_ONLY = ['#direction-group', '#type-field', '#amount-field', '#tax-field'];
 
+/** Balansekontoer for reskontrooppgjør (1500/2400): alltid uten mva og låst til egen konto. */
+const SUBLEDGER_SETTLEMENT_ACCOUNTS = new Set(['1500', '2400']);
+
+function isSubledgerEntry(entry: CashFlowType | undefined): boolean {
+  return entry !== undefined && SUBLEDGER_SETTLEMENT_ACCOUNTS.has(entry.account_number);
+}
+
 export interface SplitLinesController {
   syncPaymentMethodGuard(): void;
   syncReverseChargeHint(): void;
@@ -39,15 +46,17 @@ export interface SplitLinesController {
 
 export function createSplitLines(ctx: KontantstromContext): SplitLinesController {
   function syncPaymentMethodGuard(): void {
-    const isCardSettlement = ctx.typeSelect.value === 'kredittkort_oppgjor';
+    const disallowsCard =
+      ctx.typeSelect.value === 'kredittkort_oppgjor' ||
+      ctx.typeSelect.value === 'kundefordring_oppgjor';
     const cardOpt = ctx.paymentMethodSelect.querySelector<HTMLOptionElement>(
       'option[value="kredittkort"]',
     );
     if (cardOpt !== null) {
-      cardOpt.disabled = isCardSettlement;
-      cardOpt.hidden = isCardSettlement;
+      cardOpt.disabled = disallowsCard;
+      cardOpt.hidden = disallowsCard;
     }
-    if (isCardSettlement && ctx.paymentMethodSelect.value === 'kredittkort') {
+    if (disallowsCard && ctx.paymentMethodSelect.value === 'kredittkort') {
       ctx.paymentMethodSelect.value = 'bank';
     }
   }
@@ -191,6 +200,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
       text.textContent = dimension.description;
       const select = document.createElement('select');
       select.className = 'dimension-select';
+      select.dataset.dimensionId = String(dimension.id);
       select.setAttribute('aria-label', `${dimension.description}${suffix}`);
       select.append(option('', 'Ingen'));
       for (const value of dimension.values) {
@@ -268,7 +278,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
 
     const fillLineAccounts = (entry: CashFlowType | undefined): void => {
       account.replaceChildren();
-      if (entry === undefined || entry.account_type == null) {
+      if (entry === undefined || entry.account_type == null || isSubledgerEntry(entry)) {
         accountLabel.hidden = true;
         return;
       }
@@ -315,7 +325,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
     type.addEventListener('change', () => {
       const chosen = ctx.catalogue.types.find((entry) => entry.code === type.value);
       if (chosen !== undefined) tax.value = chosen.default_tax_code;
-      narrowTaxSelect(tax, chosen?.books_as ?? null);
+      narrowTaxSelect(tax, chosen?.books_as ?? null, isSubledgerEntry(chosen));
       note.textContent = chosen?.note ?? '';
       note.hidden = chosen === undefined;
       // En konto personen valgte for en annen type gjelder ikke denne.
@@ -331,7 +341,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
       note.hidden = chosen === undefined;
       amount.value = values.gross_amount;
       if (values.tax_code !== null) tax.value = values.tax_code;
-      narrowTaxSelect(tax, chosen?.books_as ?? null);
+      narrowTaxSelect(tax, chosen?.books_as ?? null, isSubledgerEntry(chosen));
       fillLineAccounts(chosen);
       if (
         values.account_number &&
@@ -401,6 +411,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
    */
   function openSplit(lines?: LineValues[]): void {
     ctx.splitting = true;
+    ctx.actions.hideCompactCard();
     ctx.lineList.replaceChildren();
     if (lines !== undefined && lines.length > 0) {
       for (const line of lines) addLine(line);
@@ -530,7 +541,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
     const entry = selectedType(ctx);
     ctx.typeNote.textContent = entry?.note ?? '';
     if (entry !== undefined) ctx.taxSelect.value = entry.default_tax_code;
-    narrowTaxSelect(ctx.taxSelect, entry?.books_as ?? null);
+    narrowTaxSelect(ctx.taxSelect, entry?.books_as ?? null, isSubledgerEntry(entry));
     fillAccounts(entry);
     syncPaymentMethodGuard();
     syncPartialVatVisibility();
@@ -543,7 +554,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
    */
   function fillAccounts(entry: CashFlowType | undefined): void {
     ctx.accountSelect.replaceChildren();
-    if (entry === undefined || entry.account_type == null) {
+    if (entry === undefined || entry.account_type == null || isSubledgerEntry(entry)) {
       show(el('#account-field'), false);
       return;
     }

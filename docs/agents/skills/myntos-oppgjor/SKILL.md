@@ -113,7 +113,7 @@ JSON body (amounts as decimal strings):
 
 Notes on fields:
 
-- `sales_lines`: each line gives `tax_code` (`"3"`, `"31"`, `"33"`, `"5"`, `"6"`, `"0"`), positive `gross_amount` (including VAT), and optional `income_account` (defaults to `"3000"` or `"3100"`).
+- `sales_lines`: each line gives `tax_code` (`"3"`, `"31"`, `"33"`, `"5"`, `"6"`, `"0"`), positive `gross_amount` (including VAT), and optional `income_account` (defaults to `"3000"`, `"3100"`, or `"3200"` for exempt code `"6"`).
 - `payment_lines`: each line gives `method` (`"kontant"` -> `"1900"`, `"bankkort"` -> `"1580"`, `"vipps"` -> `"1580"`, `"gavekort"` -> `"2900"`, `"annet"` -> `"1580"`), positive `amount`, and optional `account_number` (allowed accounts: `"1580"`, `"1900"`, `"1920"`, `"2900"`).
 - `allow_variance` (default `true`): if `total_payments != total_sales_gross`, books shortage (`variance < 0`) to Debit `7790` or overage (`variance > 0`) to Credit `3900` (both VAT code `"0"`). If `abs(variance) > variance_tolerance` (default `"100.00"`), you must supply a non-empty `variance_reason` from the person. Set `allow_variance: false` to refuse any non-zero difference.
 

@@ -543,12 +543,6 @@ export const listPeriodisering = (
   return request<AccrualListResponse>(`/api/v1/companies/${companyId}/periodisering${query}`);
 };
 
-export const getPeriodisering = (
-  companyId: number,
-  scheduleId: number,
-): Promise<AccrualSchedule> =>
-  request<AccrualSchedule>(`/api/v1/companies/${companyId}/periodisering/${scheduleId}`);
-
 export const createPeriodisering = (
   companyId: number,
   payload: AccrualCreatePayload,

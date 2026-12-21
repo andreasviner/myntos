@@ -56,7 +56,7 @@ The «Lån og utbytte» page (`https://myntos.no/laan/`) has two tabs: «Lån og
 ### Record and pay out AS dividends
 
 1. Switch to the «Utbytte (AS)» tab (`https://myntos.no/laan/#utbytte`).
-2. If the company is an ENK, the page explains that sole proprietorships do not use `8920`/`2800` and links to «Før privatuttak under Betaling» (`/kontantstrom/`) and «Uttak av egne gårdsprodukter (landbruk)» (`/private-uttak/`).
+2. If the company is an ENK, the page explains that sole proprietorships do not use `8920`/`2800` and links to «Før privatuttak under Bokfør» (`/kontantstrom/`) and «Uttak av egne gårdsprodukter (landbruk)» (`/private-uttak/`).
 3. For an AS, under «Nytt utbyttevedtak (AS)», fill in «Regnskapsår», «Vedtaksdato», «Type utbytte» («Ordinært utbytte», «Tilleggsutbytte» or «Ekstraordinært utbytte»), «Samlet utbyttebeløp (kr)» and optional «Notat / generalforsamlingsprotokoll (valgfritt)», then click «Registrer utbyttevedtak». An unposted draft can be removed with «Slett utkast».
 4. On the dividend card under «Utbyttevedtak og utbetalinger», click «Bokfør avsetning (8920/2800)», verify «Bokføringsdato» (defaults to `31.12` of the fiscal year for ordinary dividend, or the resolution date for tilleggsutbytte/ekstraordinært), and click «Bekreft avsetning».
 5. When paying out all or part of the dividend from the bank, click «Bokfør utbetaling (2800/1920)», confirm «Utbetalingsdato», «Beløp (kr)» (defaults to remaining unpaid balance) and «Betalingskonto» (`1920`), and click «Bekreft utbetaling». Partial payouts change the status to «Delvis utbetalt» until «Gjenstående ubetalt» reaches 0,00 kr («Utbetalt»).
@@ -66,7 +66,7 @@ The «Lån og utbytte» page (`https://myntos.no/laan/`) has two tabs: «Lån og
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Utbytte gjelder aksjeselskap (AS)» | The company is registered as an ENK | Use «Før privatuttak under Betaling» against `2060 Privatkonto` |
+| «Utbytte gjelder aksjeselskap (AS)» | The company is registered as an ENK | Use «Før privatuttak under Bokfør» against `2060 Privatkonto` |
 | «Begrunnelsen må være minst 10 tegn.» | Bokføringsforskriften § 5-12 requires a documented reason for reversals | Write a short sentence explaining why the voucher is being reversed |
 | Cannot reverse an expansion or capitalized interest event | Active principal repayments rely on that added balance | Reverse the repayment event(s) first, then reverse the expansion or capitalized interest |
 | Period or year locked error when booking or reversing | The target month is locked or the financial year is closed | Unlock the month on «Perioder og logg» (`/perioder/`) or reopen the year on «Årsavslutning» (`/arsavslutning/`) if årsregnskapet is not adopted |
@@ -74,7 +74,7 @@ The «Lån og utbytte» page (`https://myntos.no/laan/`) has two tabs: «Lån og
 
 ## Good to know
 
-- Loan and dividend vouchers live in the `LAAN` journal and cannot be reversed from «Betaling»; always reverse them on «Lån og utbytte» so loan balances and dividend statuses stay accurate.
+- Loan and dividend vouchers live in the `LAAN` journal and cannot be reversed from «Bokfør»; always reverse them on «Lån og utbytte» so loan balances and dividend statuses stay accurate.
 - Account `8159` («Annen rentekostnad») automatically maps to Skatteetaten's SAF-T post `8150` («Annen rentekostnad») rather than `8159` («Annen garantikostnad»), so interest on shareholder loans reports cleanly in Næringsspesifikasjon.
 - For short-term shareholder loans expected to be repaid within 12 months, you can choose `2915` («Kortsiktig gjeld til eiere og styremedlemmer», mapped to SAF-T `2910`) instead of long-term `2255`.
 - Booking an AS ordinary dividend provision on `8920` before running «Årsavslutning» is handled cleanly: the year-end closing keeps `8920` as an equity disposition and transfers only the remaining profit to `8960`/`2050`.

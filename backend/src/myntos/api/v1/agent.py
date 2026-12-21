@@ -16,10 +16,12 @@ The rules are in docs/agents-and-api.md; the mechanism in
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
+from urllib.parse import parse_qsl
 
-from fastapi import APIRouter, BackgroundTasks, Request, status
-from pydantic import BaseModel, Field, field_validator
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from myntos import ext
 from myntos.api.deps import (
@@ -32,7 +34,7 @@ from myntos.api.deps import (
     OutgoingMail,
 )
 from myntos.api.v1.companies import CompanyResponse, _company_response_with_counts
-from myntos.auth import agent_keys
+from myntos.auth import agent_keys, rate_limit
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.mail import Mail, Mailer
@@ -101,7 +103,11 @@ class TokenResponse(BaseModel):
     company_name: str
 
 
-@router.post("/agent/token", openapi_extra=NO_KEY_NEEDED)
+@router.post(
+    "/agent/token",
+    openapi_extra=NO_KEY_NEEDED,
+    dependencies=[Depends(rate_limit.check_token_endpoint_rate_limit)],
+)
 async def exchange_token(
     payload: TokenRequest,
     request: Request,
@@ -199,7 +205,7 @@ async def exchange_token(
                 )
             raise agent_keys.reused_error()
         pair = outcome
-    return TokenResponse(
+    response = TokenResponse(
         access_token=pair.access_token,
         expires_in=_seconds_until(pair.access_expires_at),
         refresh_token=pair.refresh_token,
@@ -209,16 +215,57 @@ async def exchange_token(
         company_id=pair.company.id,
         company_name=pair.company.name,
     )
+    # Commit before returning so immediate Bearer calls never race with BackgroundTasks mail.
+    await db.commit()
+    return response
 
 
 class RevokeRequest(BaseModel):
     token: str = Field(min_length=1, max_length=512)
 
 
-@router.post("/agent/revoke", status_code=status.HTTP_204_NO_CONTENT, openapi_extra=NO_KEY_NEEDED)
-async def revoke_token(payload: RevokeRequest, db: DbSession) -> None:
+async def _parse_revoke_request(request: Request) -> RevokeRequest:
+    """Parse JSON or RFC 7009 ``application/x-www-form-urlencoded`` revocation payloads."""
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    data: dict[str, Any]
+    if content_type == "application/x-www-form-urlencoded":
+        raw_bytes = await request.body()
+        try:
+            raw_text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise RequestValidationError(
+                [{"loc": ("body",), "msg": "invalid UTF-8 body", "type": "value_error"}]
+            ) from exc
+        data = dict(parse_qsl(raw_text, keep_blank_values=False))
+    else:
+        try:
+            parsed_json = await request.json()
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise RequestValidationError(
+                [{"loc": ("body",), "msg": "invalid JSON body", "type": "json_invalid"}]
+            ) from exc
+        if not isinstance(parsed_json, dict):
+            raise RequestValidationError(
+                [{"loc": ("body",), "msg": "JSON object expected", "type": "dict_type"}]
+            )
+        data = dict(parsed_json)
+    try:
+        return RevokeRequest.model_validate(data)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
+
+
+@router.post(
+    "/agent/revoke",
+    status_code=status.HTTP_204_NO_CONTENT,
+    openapi_extra=NO_KEY_NEEDED,
+    dependencies=[Depends(rate_limit.check_token_endpoint_rate_limit)],
+)
+async def revoke_token(request: Request, db: DbSession) -> None:
     """Stop the key a token belongs to. Any of its tokens will do.
 
+    Accepts both JSON (``{"token": "..."}``) and RFC 7009
+    ``application/x-www-form-urlencoded`` (``token=...&token_type_hint=...``).
     For an agent that suspects a leak: a token pasted somewhere it should not
     be, a refresh that answered something unexpected, a person who says "stop".
     Send any credential of the key (connection key, refresh token or access
@@ -229,7 +276,9 @@ async def revoke_token(payload: RevokeRequest, db: DbSession) -> None:
     used to test which tokens are real. Afterwards, tell the person, and ask
     for a new key if they want to go on.
     """
+    payload = await _parse_revoke_request(request)
     await agent_keys.stop_by_token(db, payload.token.strip())
+    await db.commit()
 
 
 class CompanyFeaturesResponse(BaseModel):
@@ -242,6 +291,10 @@ class CompanyFeaturesResponse(BaseModel):
     )
     custom_ki_backend: bool = Field(
         description="Whether the company uses its own configured KI backend."
+    )
+    is_test: bool = Field(
+        default=False,
+        description="Whether this is a practice test company (external filings and sends blocked).",
     )
 
 
@@ -258,6 +311,9 @@ class AgentSelfResponse(BaseModel):
     # Whether this key may fetch Open Banking / PSD2 bank details directly
     # without waiting for per-request approval on /godkjenning/.
     psd2_read_allowed: bool = False
+    # Whether this key may read Mottatt email / Søppelpost contents and files
+    # directly without waiting for per-request approval on /godkjenning/.
+    mottak_mail_read_allowed: bool = False
     company_id: int
     company_name: str
     orgnr: str | None
@@ -318,6 +374,7 @@ async def who_am_i(caller: CurrentCaller, db: DbSession) -> AgentSelfResponse:
         scopes=sorted(scope.value for scope in key.scope_set),
         approval_scopes=sorted(scope.value for scope in key.approval_scope_set),
         psd2_read_allowed=bool(key.psd2_read_allowed),
+        mottak_mail_read_allowed=bool(key.mottak_mail_read_allowed),
         company_id=company.id,
         company_name=company.name,
         orgnr=company.orgnr,
@@ -330,6 +387,7 @@ async def who_am_i(caller: CurrentCaller, db: DbSession) -> AgentSelfResponse:
             landbruk=bool(company.landbruk) if can_read_books else False,
             ki_enabled=bool(company.ki_enabled),
             custom_ki_backend=has_custom_ki,
+            is_test=bool(getattr(company, "is_test", False)),
         ),
         expires_at=agent_keys.year_end(key),
     )
@@ -348,6 +406,9 @@ class AgentKeyResponse(BaseModel):
     # Whether this key has ongoing permission to fetch Open Banking / PSD2
     # bank details without per-request approval on /godkjenning/.
     psd2_read_allowed: bool = False
+    # Whether this key has ongoing permission to read Mottatt email /
+    # Søppelpost contents and attachments without per-request approval.
+    mottak_mail_read_allowed: bool = False
     # waiting: made, not yet taken into use. active: in use. stopped: revoked,
     # by a person or by Myntos (revoked_reason says which). expired: past a
     # deadline nobody had to act on.
@@ -378,6 +439,7 @@ def _key_response(key: AgentKey, *, user_id: int) -> AgentKeyResponse:
         scopes=sorted(scope.value for scope in key.scope_set),
         approval_scopes=sorted(scope.value for scope in key.approval_scope_set),
         psd2_read_allowed=bool(key.psd2_read_allowed),
+        mottak_mail_read_allowed=bool(key.mottak_mail_read_allowed),
         state=agent_keys.key_state(key, now=utc_now()),
         person_name=key.user.full_name,
         is_own=key.user_id == user_id,
@@ -497,11 +559,14 @@ async def create_agent_key(
             ),
         )
     issued.key.user = user
-    return IssuedAgentKeyResponse(
+    response = IssuedAgentKeyResponse(
         company_id=context.company.id,
         key=_key_response(issued.key, user_id=user.id),
         connection_key=issued.connection_key,
     )
+    # Commit before returning so immediate key exchange never races with BackgroundTasks mail.
+    await db.commit()
+    return response
 
 
 @router.delete(
@@ -522,6 +587,7 @@ async def stop_agent_key(
     ):
         raise AgentKeyNotFoundError("fant ingen slik nøkkel")
     agent_keys.stop_key(key, AgentKeyStop.PERSON)
+    await db.commit()
 
 
 class AgentKeyPsd2Request(BaseModel):
@@ -570,6 +636,60 @@ async def set_agent_key_psd2_access(
                 "nøkkelen er stoppet eller utløpt, så direkte banktilgang kan ikke slås på"
             )
     key.psd2_read_allowed = payload.allowed
+    await db.flush()
+    return _key_response(key, user_id=user.id)
+
+
+class AgentKeyMottakMailRequest(BaseModel):
+    """Enable or disable ongoing direct Mottatt email reading for one agent key."""
+
+    allowed: bool
+
+
+@router.put("/companies/{company_id}/agent-keys/{key_id}/mottak-epost")
+async def set_agent_key_mottak_mail_access(
+    key_id: int,
+    payload: AgentKeyMottakMailRequest,
+    request: Request,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> AgentKeyResponse:
+    """Turn ongoing direct Mottatt email / Søppelpost reading on or off for one agent key.
+
+    Off by default on every newly created key so Mottatt email contents and
+    Søppelpost wait on /godkjenning/ (while count endpoints like
+    ``GET …/mottak/antall`` work without approval). Turning it **off**
+    (``allowed=false``) is allowed for the key's owner or anyone with
+    ``member:manage`` and immediately causes future email reads from this key
+    to wait on /godkjenning/ again. Turning it **on** (``allowed=true``) is
+    restricted to the key's own owner on a live key with ``ledger:read``
+    (403 ``not_your_agent`` for colleagues; 400 ``agent_key_stopped`` for a
+    stopped or expired key).
+
+    Closed to API keys (403 ``not_for_agent_keys``, rule 5).
+    """
+    if is_portal_origin(request):
+        raise PermissionDeniedError(
+            "direkte lesetilgang til e-post i Innboks for agentnøkler må administreres i Myntos, "
+            "ikke fra ansatt- eller timelisteportalen."
+        )
+    key = await agent_keys.get_key(db, company_id=context.company.id, key_id=key_id)
+    if key.user_id != user.id and not has_permission(
+        context.membership.role, Permission.MEMBER_MANAGE
+    ):
+        raise AgentKeyNotFoundError("fant ingen slik nøkkel")
+    if payload.allowed:
+        if key.user_id != user.id:
+            raise NotYourAgentError(
+                "bare den som laget nøkkelen kan gi direkte lesetilgang til e-post i Innboks"
+            )
+        require_permission(context.membership.role, Permission.LEDGER_READ)
+        if agent_keys.key_state(key, now=utc_now()) not in {"waiting", "active"}:
+            raise AgentKeyStoppedError(
+                "nøkkelen er stoppet eller utløpt, så direkte e-postlesing kan ikke slås på"
+            )
+    key.mottak_mail_read_allowed = payload.allowed
     await db.flush()
     return _key_response(key, user_id=user.id)
 

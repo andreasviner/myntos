@@ -35,21 +35,26 @@ bottom.
    - «15 % (næringsmidler)»: food and drink.
    - «12 % (persontransport, overnatting)»: passenger transport, hotels,
      cinema, museums and sports events.
-   - «0 % (avgiftsfritt salg)»: sales exempt under chapter 6 of the VAT act,
-     such as books and newspapers.
-   - «Unntatt merverdiavgift»: outside the VAT act, such as health care,
-     education and financial services.
-   - «Utførsel til utlandet»: export.
-   - «Ikke mva-registrert»: for a business that is not VAT registered.
+   - «0 % (avgiftsfritt salg)»: sales zero-rated under chapter 6 of the VAT act,
+     such as books and newspapers (account `3100`; counts toward the 50 000 kr
+     registration threshold).
+   - «Unntatt merverdiavgift»: outside the VAT act (chapter 3), such as health
+     care, education, culture and financial services (account `3200`; does not
+     count toward the 50 000 kr threshold).
+   - «Utførsel til utlandet»: export (account `3120`; counts toward the
+     50 000 kr threshold).
+   - «Ikke mva-registrert»: for a business that is not VAT registered (account
+     `3100`; counts toward the 50 000 kr threshold). Businesses with mixed
+     activity also see «Unntatt mva (utenfor mva-loven)» to post exempt chapter
+     3 lines to account `3200` without counting toward 50 000 kr.
 4. Check «Merverdiavgift» and «Å betale» under the lines.
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| Only «Ikke mva-registrert» in the list, and a note that the company is not registered in Merverdiavgiftsregisteret | The company is not VAT registered, so it may not charge VAT | If it has become registered, change it on the company page: [Set the VAT registration](https://myntos.no/llms/help/company-and-access/set-vat-registration.md) |
-| «omsetning utenfor merverdiavgiftsloven kan ikke stå på samme faktura som avgiftspliktig omsetning. Skriv to fakturaer» | «Unntatt merverdiavgift» is mixed with lines that carry VAT | Write two invoices, one for each |
-| «selskapet er ikke registrert i Merverdiavgiftsregisteret og kan ikke oppgi merverdiavgift på salgsdokumentet» | A line has a VAT rate, but the company is not registered | Use «Ikke mva-registrert» |
+| Only 0 % options («Ikke mva-registrert» and «Unntatt mva (utenfor mva-loven)») in the list, and a note that the company is not registered in Merverdiavgiftsregisteret | The company is not VAT registered, so it may not charge VAT | Keep «Ikke mva-registrert» for ordinary sales or pick «Unntatt mva (utenfor mva-loven)» for exempt chapter 3 sales. If registered, update the company page: [Set the VAT registration](https://myntos.no/llms/help/company-and-access/set-vat-registration.md) |
+| «selskapet er ikke registrert i Merverdiavgiftsregisteret og kan ikke oppgi merverdiavgift på salgsdokumentet» | A line has a VAT rate, but the company is not registered | Use «Ikke mva-registrert» (or «Unntatt mva (utenfor mva-loven)» for exempt chapter 3 sales) |
 
 ## Good to know
 

@@ -15,7 +15,7 @@ import type {
 } from '../api';
 import { detailHeading, detailStatusTone, paymentAccountLabel } from '../faktura-detail';
 import type { FakturaSortColumn } from '../faktura-filter';
-import { isoDate, kroner } from '../format';
+import { formatExchangeRateValue, isoDate, kroner } from '../format';
 import { isEnglish, t } from '../i18n';
 import {
   ACTIVATE_BOTH_LABEL,
@@ -277,16 +277,71 @@ export function localizedRatePercent(rateFraction: string): string {
 }
 
 export function formatDecimal(raw: string): string {
-  return isEnglish() ? raw.replace(',', '.') : raw.replace('.', ',');
+  return formatExchangeRateValue(raw);
 }
 
 /**
  * The catalogue's code for "ikke mva-registrert". See
- * backend/src/myntos/domain/faktura/catalogue.py. The only one a company
- * outside Merverdiavgiftsregisteret may sell under, and the backend restricts
- * a model's proposals to it for the same reason.
+ * backend/src/myntos/domain/faktura/catalogue.py. Unregistered businesses post
+ * taxable/zero-rated sales with code ``0`` on account ``3100`` (counting toward
+ * the 50 000 kr threshold) and VAT-exempt kap. 3 sales with code ``0`` on
+ * account ``3200`` (excluded from the threshold).
  */
 export const NO_VAT_CODE = '0';
+
+/** NS 4102 sales account for turnover outside the VAT Act (kap. 3 unntatt). */
+export const EXEMPT_SALES_ACCOUNT = '3200';
+
+/**
+ * UI-only ``<select name="tax_code">`` value representing a VAT-exempt (kap. 3)
+ * line on an unregistered business invoice. Serializes to ``tax_code: "0"`` and
+ * ``income_account_number: "3200"`` so it stays compliant with mval § 15-14,
+ * avoids code-6 conflicts on quarterly reverse-charge returns, and is excluded
+ * from the 50 000 kr rolling threshold.
+ */
+export const UNREGISTERED_EXEMPT_VALUE = '0:3200';
+
+export function isExemptSalesAccount(accountNumber: string | null | undefined): boolean {
+  if (!accountNumber) return false;
+  const trimmed = accountNumber.trim();
+  return trimmed >= '3200' && trimmed < '3300';
+}
+
+export function selectValueForLine(
+  vatActive: boolean,
+  isBusiness: boolean,
+  preset?: { tax_code?: string; income_account_number?: string | null },
+  fallback = NO_VAT_CODE,
+): string {
+  if (!vatActive) {
+    if (
+      isBusiness &&
+      (preset?.tax_code === '6' || isExemptSalesAccount(preset?.income_account_number))
+    ) {
+      return UNREGISTERED_EXEMPT_VALUE;
+    }
+    if (preset?.tax_code && preset.tax_code !== '6') return preset.tax_code;
+    return NO_VAT_CODE;
+  }
+  return preset?.tax_code ?? fallback;
+}
+
+export function parseTaxSelectValue(
+  rawSelectValue: string,
+  existingIncomeAccount?: string | null,
+): { tax_code: string; income_account_number: string | null } {
+  const existing = existingIncomeAccount?.trim() || null;
+  if (rawSelectValue === UNREGISTERED_EXEMPT_VALUE) {
+    return {
+      tax_code: NO_VAT_CODE,
+      income_account_number: isExemptSalesAccount(existing) ? existing : EXEMPT_SALES_ACCOUNT,
+    };
+  }
+  if (rawSelectValue === NO_VAT_CODE && isExemptSalesAccount(existing)) {
+    return { tax_code: NO_VAT_CODE, income_account_number: null };
+  }
+  return { tax_code: rawSelectValue, income_account_number: existing };
+}
 
 export function formatMoney(amount: string, currency = 'NOK'): string {
   const code = (currency || 'NOK').toUpperCase();

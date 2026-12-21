@@ -19,8 +19,10 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.clock import utc_now
 from myntos.domain.bilag import derived
 from myntos.domain.bilag.errors import (
+    AttachmentAlreadyRemovedError,
     AttachmentNotFoundError,
     DocumentTooLargeError,
     NoThumbnailError,
@@ -33,6 +35,7 @@ from myntos.domain.bilag.models import (
     Attachment,
     sniff_content_type,
 )
+from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company, Journal, Transaction
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError, StorageError
 from myntos.storage.keys import thumbnail_key
@@ -145,24 +148,69 @@ async def attach_document(
 
 
 async def list_attachments(
-    db: AsyncSession, *, company: Company, voucher_pks: list[int]
+    db: AsyncSession,
+    *,
+    company: Company,
+    voucher_pks: list[int],
+    include_removed: bool = False,
 ) -> dict[int, list[Attachment]]:
-    """Documents per voucher, for the given vouchers."""
+    """Documents per voucher, for the given vouchers.
+
+    By default returns only active attachments (``removed_at IS NULL``). Pass
+    ``include_removed=True`` when building audit views that also surface
+    soft-unlinked attachments.
+    """
     if not voucher_pks:
         return {}
-    rows = await db.scalars(
+    stmt = (
         select(Attachment)
         .where(Attachment.company_id == company.id, Attachment.transaction_pk.in_(voucher_pks))
         .order_by(Attachment.id)
     )
+    if not include_removed:
+        stmt = stmt.where(Attachment.removed_at.is_(None))
+    rows = await db.scalars(stmt)
     grouped: dict[int, list[Attachment]] = {}
     for attachment in rows:
         grouped.setdefault(attachment.transaction_pk, []).append(attachment)
     return grouped
 
 
+def split_active_and_removed(
+    attachments: Sequence[Attachment] | None,
+) -> tuple[list[Attachment], list[Attachment]]:
+    """Partition voucher attachments into active and audit-trailed removed lists."""
+    active: list[Attachment] = []
+    removed: list[Attachment] = []
+    for attachment in attachments or ():
+        if attachment.removed_at is None:
+            active.append(attachment)
+        else:
+            removed.append(attachment)
+    return active, removed
+
+
+async def actor_names(db: AsyncSession, user_ids: Sequence[int | None]) -> dict[int, str]:
+    """Resolve ``{user_id: full_name}`` for user ids already taken off this company's rows.
+
+    Safe without a company filter for the same reason as
+    :func:`myntos.domain.ledger.service._author_names`: the ids come strictly
+    from this company's own ``bilag_attachment`` rows, never from caller input,
+    and include tombstoned users who recorded the audit event.
+    """
+    ids = {uid for uid in user_ids if uid is not None}
+    if not ids:
+        return {}
+    rows = await db.execute(select(User.id, User.full_name).where(User.id.in_(ids)))
+    return {int(uid): str(name) for uid, name in rows}
+
+
 async def get_attachment(db: AsyncSession, *, company: Company, attachment_id: int) -> Attachment:
-    """One document belonging to ``company``, or :class:`AttachmentNotFoundError`."""
+    """One document belonging to ``company``, or :class:`AttachmentNotFoundError`.
+
+    Includes soft-removed documents so auditors and users inspecting the audit
+    history can still download the preserved original bytes.
+    """
     attachment = await db.scalar(
         select(Attachment).where(
             Attachment.id == attachment_id, Attachment.company_id == company.id
@@ -170,6 +218,31 @@ async def get_attachment(db: AsyncSession, *, company: Company, attachment_id: i
     )
     if attachment is None:
         raise AttachmentNotFoundError("finner ikke dokumentet")
+    return attachment
+
+
+async def remove_attachment(
+    db: AsyncSession,
+    *,
+    company: Company,
+    attachment_id: int,
+    removed_by_user_id: int | None,
+    reason: str | None = None,
+) -> Attachment:
+    """Mark a mistakenly attached document as removed without deleting its bytes.
+
+    The row in ``bilag_attachment`` and the object in storage stay untouched for
+    five-year retention under bokføringsloven § 13, while ``removed_at`` hides
+    the file from active voucher views, duplicate checks and AI reading.
+    """
+    attachment = await get_attachment(db, company=company, attachment_id=attachment_id)
+    if attachment.removed_at is not None:
+        raise AttachmentAlreadyRemovedError("dokumentet er allerede fjernet fra bilaget")
+    cleaned_reason = (reason or "").strip()[:255] or None
+    attachment.removed_at = utc_now()
+    attachment.removed_by_user_id = removed_by_user_id
+    attachment.removed_reason = cleaned_reason
+    await db.flush()
     return attachment
 
 
@@ -269,6 +342,7 @@ async def find_duplicate_attachments(
             .where(
                 Attachment.company_id == company.id,
                 Journal.company_id == company.id,
+                Attachment.removed_at.is_(None),
                 Attachment.sha256.in_(normalised),
                 Transaction.reverses_transaction_pk.is_(None),
             )

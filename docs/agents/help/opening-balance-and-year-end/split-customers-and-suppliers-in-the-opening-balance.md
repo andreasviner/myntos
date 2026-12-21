@@ -65,6 +65,20 @@ a customer, or none does.
   not say who owes what.
 - The invoices themselves are not recreated in Myntos; only the amounts owed
   are carried over.
+- When a customer later pays an open 1500 receivable from the opening balance
+  or a SAF-T import, settle it directly on «Bankavstemming»
+  (`https://myntos.no/bank/`) with **«Før som nytt bilag»**: choose
+  **«Kundefordring (innbetaling, konto 1500)»** and select the customer under
+  **«Kunde (konto 1500)»** (customers with open balances appear at the top, and
+  VAT is locked to code `0`). Myntos posts **Debet 1920** and **Kredit 1500**
+  with that customer and zeroes out the open receivable in the customer
+  subledger (`kundereskontro`). For a supplier payable on 2400, choose
+  **«Leverandørgjeld (betaling, konto 2400)»** and select the supplier under
+  **«Leverandør (konto 2400)»** (**Debet 2400 / Kredit 1920**, no VAT). The
+  same two categories are also available under «Bokfør» (`/kontantstrom/`),
+  and «Manuelt bilag» (`https://myntos.no/manuelt-bilag/`) remains available
+  for custom multi-account adjustments. Never book an opening-balance
+  receivable or payable as a new sale or purchase.
 
 ## Related
 

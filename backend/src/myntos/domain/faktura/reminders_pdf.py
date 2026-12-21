@@ -27,6 +27,7 @@ from myntos.domain.faktura.pdf import (
 )
 from myntos.domain.faktura.vat import percent
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.test_company import is_test_document_number
 
 if TYPE_CHECKING:
     from myntos.domain.faktura.logo import LogoImage
@@ -120,11 +121,20 @@ def render_reminder(
     note: str | None = None,
     language: Language | None = None,
     logo: LogoImage | None = None,
+    is_test: bool = False,
 ) -> bytes:
     """Render one payment reminder, purring, or inkassovarsel as A4 PDF (nb or en)."""
     lang: Language = language or normalize_language(getattr(document, "language", "nb"))
     en = lang == "en"
+    test_doc = is_test or is_test_document_number(document.document_number)
     page = _Page()
+    if test_doc:
+        page.diagonal_watermark("TEST")
+        page.test_banner(
+            "TEST DOCUMENT - NOT A VALID PAYMENT DEMAND (TEST COMPANY)"
+            if en
+            else "TESTDOKUMENT - IKKE ET GYLDIG BETALINGSKRAV (TESTFORETAK)"
+        )
     top = PAGE_HEIGHT - MARGIN
     right = PAGE_WIDTH - MARGIN
     content_width = PAGE_WIDTH - 2 * MARGIN

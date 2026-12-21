@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  analyzeExistingKids,
   buildKidPreview,
   describeKidRule,
   effectiveKidLength,
@@ -231,5 +232,58 @@ describe('kid preview and OCR helpers', () => {
     expect(fixed10Guide.hint).toContain('KID 1 lengde = 10');
     expect(fixed10Guide.warning).toContain('1–9');
     expect(fixed10Guide.warning).not.toContain('—');
+  });
+
+  it('detects existing OCR KID length and modulus from pasted old KIDs', () => {
+    // 8-digit MOD10 KID (e.g. from Fiken / another system).
+    const base8 = '0001043';
+    const kid8Mod10 = base8 + mod10CheckDigit(base8);
+    expect(mod11CheckDigit(base8)).not.toBe(kid8Mod10.slice(-1));
+    const res8 = analyzeExistingKids(kid8Mod10);
+    expect(res8.status).toBe('matched');
+    expect(res8.detectedModulus).toBe('mod10');
+    expect(res8.suggested).toEqual({ format: 'unik', length: 8, modulus: 'mod10' });
+    expect(res8.summary).toContain('8 siffer');
+    expect(res8.summary).toContain('Modulus 10');
+    expect(res8.summary).not.toContain('—');
+
+    // Short 7-digit MOD11 KID switches format from unik (min 8) to faktura (min 4).
+    const base7 = '100421';
+    const mod11Digit = mod11CheckDigit(base7);
+    expect(mod11Digit).not.toBeNull();
+    expect(mod10CheckDigit(base7)).not.toBe(mod11Digit);
+    const kid7Mod11 = base7 + mod11Digit!;
+    const res7 = analyzeExistingKids(kid7Mod11, 'unik');
+    expect(res7.status).toBe('matched');
+    expect(res7.detectedModulus).toBe('mod11');
+    expect(res7.suggested).toEqual({ format: 'faktura', length: 7, modulus: 'mod11' });
+    expect(res7.summary).toContain('7 siffer');
+    expect(res7.summary).toContain('Modulus 11');
+    expect(res7.summary).toContain('Kun fakturanummer');
+
+    // Single KID whose check digit satisfies both MOD10 and MOD11 stays ambiguous
+    // rather than guessing, and a second sample resolves it cleanly.
+    const bothBase = '0001042';
+    expect(mod10CheckDigit(bothBase)).toBe(mod11CheckDigit(bothBase));
+    const bothKid = bothBase + mod10CheckDigit(bothBase);
+    const ambig = analyzeExistingKids(bothKid);
+    expect(ambig.status).toBe('ambiguous');
+    expect(ambig.detectedModulus).toBeNull();
+    expect(ambig.suggested).toBeNull();
+    expect(ambig.summary).not.toContain('én');
+
+    const resolved = analyzeExistingKids(`${bothKid} ${kid8Mod10}`);
+    expect(resolved.status).toBe('matched');
+    expect(resolved.detectedModulus).toBe('mod10');
+    expect(resolved.lengths).toEqual([8]);
+
+    // Invalid check digit is rejected clearly.
+    const wrongDigit = String((Number(kid8Mod10.slice(-1)) + 3) % 10);
+    const bad = analyzeExistingKids(base8 + wrongDigit);
+    expect(bad.status).toBe('invalid');
+    expect(bad.suggested).toBeNull();
+
+    // Empty input resets cleanly.
+    expect(analyzeExistingKids('   ').status).toBe('empty');
   });
 });

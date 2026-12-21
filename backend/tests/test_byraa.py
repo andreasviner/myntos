@@ -7,12 +7,13 @@ voucher review comments, agent key scopes, and strict cross-company 404 isolatio
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from myntos.core.clock import oslo_today
 from myntos.domain.byraa import models as byraa_models  # noqa: F401 - register tables
 from tests.conftest import (
     TEST_ORIGIN,
@@ -139,7 +140,7 @@ def test_aml_kyc_lifecycle_and_status_computation(byraa_client: TestClient) -> N
         json={
             "beneficial_owners_verified": True,
             "beneficial_owners_summary": "Kari Nordmann eier 100 % direkte",
-            "next_review_due": (date.today() + timedelta(days=365)).isoformat(),
+            "next_review_due": (oslo_today() + timedelta(days=365)).isoformat(),
         },
     )
     assert r2.status_code == 200, r2.text
@@ -165,7 +166,7 @@ def test_aml_kyc_lifecycle_and_status_computation(byraa_client: TestClient) -> N
         byraa_client,
         "PATCH",
         f"/api/v1/companies/{company_id}/byraa/aml/{check_id}",
-        json={"next_review_due": (date.today() - timedelta(days=1)).isoformat()},
+        json={"next_review_due": (oslo_today() - timedelta(days=1)).isoformat()},
     )
     assert r4.status_code == 200
     status4 = byraa_client.get(f"/api/v1/companies/{company_id}/byraa/aml").json()

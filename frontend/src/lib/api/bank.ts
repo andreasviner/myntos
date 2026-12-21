@@ -1,3 +1,9 @@
+import type {
+  BankRefundHint,
+  InternalTransferSuggestion,
+  ReconciledTransferPair,
+  SmartBankSuggestion,
+} from './bank_triage';
 import type { Direction } from './cashflow';
 import { API_BASE_URL, json, request } from './core';
 import type { PaymentState } from './faktura';
@@ -166,7 +172,7 @@ export interface BankLine {
   additional_info: string | null;
   voucher_id: number | null;
   voucher_no: string | null;
-  match_kind: 'bekreftet' | 'opprettet' | 'flere_bilag' | null;
+  match_kind: 'bekreftet' | 'opprettet' | 'flere_bilag' | 'splittet_bilag' | 'overforing' | null;
   matched_at: string | null;
   /** Any matched voucher has been reversed since; the line is no longer explained. */
   voucher_reversed: boolean;
@@ -189,6 +195,16 @@ export interface BankLine {
   incoming_mail_suggestions: IncomingMailSuggestion[];
   /** First matching active bank rule when no voucher or invoice match already won. */
   rule_suggestion: BankRuleSuggestion | null;
+  /** Detected internal transfer pair across two of the company's own bank accounts. */
+  internal_transfer_suggestion?: InternalTransferSuggestion | null;
+  /** Partner-account metadata when this line is reconciled as an internal transfer. */
+  transfer_pair?: ReconciledTransferPair | null;
+  /** Built-in deterministic suggestion for routine bank/card fees or bank interest. */
+  smart_suggestion?: SmartBankSuggestion | null;
+  /** Advisory link to a likely same-account card refund or original purchase. */
+  refund_hint?: BankRefundHint | null;
+  /** Total bank lines grouped into this voucher when ``match_kind === 'splittet_bilag'``. */
+  split_line_count?: number | null;
   /** Provenance when this bank line matches a PSD2 payment initiated in Myntos. */
   psd2_payment?: LinePsd2Payment | null;
   /** Connected PSD2 account ID when extended entry details can be fetched for this line. */
@@ -235,18 +251,6 @@ export interface StarterBankRulesResult {
   created: BankRule[];
   skipped: number;
   rules: BankRule[];
-}
-
-export interface BankRuleLineProposal {
-  line_id: number;
-  company_id: number;
-  booking_date: string;
-  amount: string;
-  direction: Direction;
-  counterparty_name: string | null;
-  remittance: string | null;
-  additional_info: string | null;
-  rule_suggestion: BankRuleSuggestion;
 }
 
 export interface CreateBankRulePayload {
@@ -352,6 +356,11 @@ export interface IncomingMailSuggestion {
   hint_vendor: string | null;
   hint_invoice_number: string | null;
   hint_kid: string | null;
+  hint_currency?: string | null;
+  hint_foreign_amount?: string | null;
+  suggested_type_code?: string | null;
+  suggested_tax_code?: string | null;
+  suggested_description?: string | null;
   score: number;
   confidence: 'sterk' | 'mulig';
   reasons: string[];
@@ -629,10 +638,6 @@ export const deleteBankRule = (companyId: number, ruleId: number): Promise<void>
     method: 'DELETE',
   });
 
-/** List unmatched bank lines with an active bank rule proposal. */
-export const listBankRuleProposals = (companyId: number): Promise<BankRuleLineProposal[]> =>
-  request<BankRuleLineProposal[]>(`/api/v1/companies/${companyId}/bank/regler/forslag`);
-
 /** Post one bank line using its matching (or explicitly chosen) bank rule. */
 export const applyBankRuleToLine = (
   companyId: number,
@@ -711,4 +716,5 @@ export const createCompositeFromBankLine = (
     payload,
   );
 
+export * from './bank_triage';
 export * from './oppgjor';

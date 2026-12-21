@@ -19,6 +19,7 @@ from myntos.domain.ledger.models import (
     TaxCode,
     Transaction,
     TransactionLine,
+    TransactionLineAnalysis,
 )
 from myntos.saft.errors import InvalidVoucherImportError
 from myntos.saft.reader import SaftEntries
@@ -94,6 +95,9 @@ async def post(
         if ym not in seen_months:
             seen_months.add(ym)
             await period_locks.require_period_open(db, company=company, on=voucher.on)
+    posted_txs: list[Transaction] = []
+    posted_lines: list[TransactionLine] = []
+    posted_analyses: list[TransactionLineAnalysis] = []
     for voucher in planned.vouchers:
         transaction = Transaction(
             journal_id=journal.id,
@@ -107,12 +111,27 @@ async def post(
             source_document_id=voucher.document,
             created_by_user_id=created_by_user_id,
         )
-        transaction.lines = [
-            _line(line, accounts, parties, tax_codes, values) for line in voucher.lines
-        ]
+        tx_lines = [_line(line, accounts, parties, tax_codes, values) for line in voucher.lines]
+        transaction.lines = tx_lines
         posting.post(transaction)
         db.add(transaction)
+        posted_txs.append(transaction)
+        posted_lines.extend(tx_lines)
+        for tx_line in tx_lines:
+            posted_analyses.extend(tx_line.analysis)
     await db.flush()
+    # Release flushed voucher ORM rows from the session identity map immediately
+    # so multi-year streamed moves stay flat in memory across 10-100 years while
+    # the enclosing database transaction remains atomic.
+    for allocation in posted_analyses:
+        if allocation in db:
+            db.expunge(allocation)
+    for tx_line in posted_lines:
+        if tx_line in db:
+            db.expunge(tx_line)
+    for transaction in posted_txs:
+        if transaction in db:
+            db.expunge(transaction)
     return ImportedVouchers(
         posted=len(planned.vouchers),
         first_voucher_no=planned.vouchers[0].voucher_no,

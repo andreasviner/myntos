@@ -6,7 +6,7 @@
  * who reported it had answered, and was asked the same question again. Now a
  * question is answered right under it: with a button when it names its own
  * answers, and in a line of its own when it does not. The answer goes to the
- * server as a follow-up (`answerSuggestion`), and an answered question is not
+ * server as a follow-up (`answerSuggestionStreaming`), and an answered question is not
  * shown again.
  *
  * One question at a time. For a while every question stood on screen at once,

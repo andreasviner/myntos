@@ -1,0 +1,395 @@
+/* Scoped styles for /selvhosting/ (extracted from selvhosting.astro for modularity). */
+
+.selfhost-page .selfhost-hero {
+  margin-bottom: 1.5rem;
+}
+
+.selfhost-page .selfhost-hero h1 {
+  text-wrap: balance;
+}
+
+.selfhost-page .hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 1.15rem;
+}
+
+.selfhost-page .scope-section,
+.selfhost-page .tutorial-section,
+.selfhost-page .mcp-section,
+.selfhost-page .integrations-section,
+.selfhost-page .ops-section {
+  padding-top: 2rem;
+  margin-top: 2rem;
+  border-top: 1px solid var(--border);
+}
+
+.selfhost-page .scope-section {
+  margin-top: 0.5rem;
+}
+
+.selfhost-page .sh-section > h2,
+.selfhost-page .mcp-grid h2 {
+  margin: 0 0 0.45rem;
+  text-wrap: balance;
+}
+
+.selfhost-page .section-lead {
+  margin: 0 0 1.35rem;
+  color: var(--muted);
+  max-width: 58ch;
+  text-wrap: pretty;
+}
+
+.selfhost-page .scope-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.1rem;
+}
+
+.selfhost-page .scope-pane {
+  padding: 1.25rem 1.35rem;
+}
+
+.selfhost-page .scope-pane--included {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.selfhost-page .scope-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-bottom: 0.75rem;
+}
+
+.selfhost-page .scope-pane-head h3 {
+  margin: 0;
+  font-size: 1.02rem;
+}
+
+.selfhost-page .scope-icon {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: 0 0 auto;
+}
+
+.selfhost-page .scope-icon--ok {
+  color: var(--accent);
+}
+
+.selfhost-page .scope-icon--muted {
+  color: var(--muted);
+}
+
+.selfhost-page .scope-list {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: grid;
+  gap: 0.6rem;
+  font-size: 0.94rem;
+  line-height: 1.55;
+}
+
+.selfhost-page .scope-list li {
+  text-wrap: pretty;
+}
+
+.selfhost-page .setup-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.selfhost-page .tab-btn {
+  appearance: none;
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  padding: 0.58rem 0.95rem;
+  min-height: 44px;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.selfhost-page .tab-btn:hover {
+  background: var(--surface-2);
+}
+
+.selfhost-page .tab-btn[aria-selected='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.selfhost-page .prereq-line {
+  margin: 0 0 1.35rem;
+  padding: 0.8rem 1rem;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.93rem;
+  color: var(--fg);
+  max-width: 66ch;
+  text-wrap: pretty;
+}
+
+.selfhost-page .tutorial-steps {
+  list-style: none;
+  counter-reset: sh-step;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1.5rem;
+}
+
+.selfhost-page .tutorial-step {
+  counter-increment: sh-step;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.selfhost-page .tutorial-step::before {
+  content: counter(sh-step);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.86rem;
+  font-weight: 700;
+  margin-top: 0.1rem;
+}
+
+.selfhost-page .step-body h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1.04rem;
+}
+
+.selfhost-page .step-body p {
+  margin: 0 0 0.75rem;
+  color: var(--muted);
+  max-width: 60ch;
+  font-size: 0.95rem;
+  text-wrap: pretty;
+}
+
+.selfhost-page .step-note {
+  margin-top: 0.9rem !important;
+}
+
+.selfhost-page .code-box {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.selfhost-page .code-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0.75rem;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.selfhost-page .code-box pre {
+  margin: 0;
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  font-family: var(--font-numeric);
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--fg-strong);
+}
+
+.selfhost-page .code-caption {
+  margin: 0;
+  padding: 0.65rem 1rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.selfhost-page .mcp-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
+  gap: 1.75rem;
+  align-items: start;
+}
+
+.selfhost-page .compact-steps {
+  margin: 0 0 1.2rem;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.55rem;
+  font-size: 0.95rem;
+  max-width: 56ch;
+}
+
+.selfhost-page .compact-steps li {
+  text-wrap: pretty;
+}
+
+.selfhost-page .actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.selfhost-page .integrations-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0.25rem 1rem;
+}
+
+.selfhost-page .integrations-table {
+  width: 100%;
+}
+
+.selfhost-page .integrations-table code {
+  overflow-wrap: anywhere;
+}
+
+.selfhost-page .drift-tip {
+  margin-top: 1.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 1.25rem;
+  align-items: center;
+}
+
+.selfhost-page .drift-tip h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.selfhost-page .drift-tip p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.93rem;
+  max-width: 56ch;
+  text-wrap: pretty;
+}
+
+.selfhost-page .legal-notice {
+  margin: 0.5rem 0 1.4rem;
+  padding: 0.95rem 1.15rem;
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  border: 1px solid var(--gold-line);
+  color: var(--gold-ink);
+  font-size: 0.94rem;
+}
+
+.selfhost-page .legal-notice p {
+  margin: 0;
+  max-width: 62ch;
+  text-wrap: pretty;
+}
+
+.selfhost-page .ops-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.selfhost-page .ops-grid h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1.02rem;
+}
+
+.selfhost-page .ops-grid p {
+  margin: 0 0 0.85rem;
+  color: var(--muted);
+  font-size: 0.94rem;
+  max-width: 54ch;
+  text-wrap: pretty;
+}
+
+.selfhost-page .cta-banner {
+  margin-top: 2.25rem;
+}
+
+.selfhost-page .cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+@media (max-width: 56rem) {
+  .selfhost-page .scope-grid,
+  .selfhost-page .mcp-grid,
+  .selfhost-page .drift-tip,
+  .selfhost-page .ops-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 44rem) {
+  .selfhost-page .integrations-wrap {
+    padding: 0.15rem 0.95rem;
+  }
+
+  .selfhost-page .integrations-table thead {
+    display: none;
+  }
+
+  .selfhost-page .integrations-table tbody,
+  .selfhost-page .integrations-table tr,
+  .selfhost-page .integrations-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .selfhost-page .integrations-table tr {
+    padding: 0.85rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .selfhost-page .integrations-table tr:last-child {
+    border-bottom: 0;
+  }
+
+  .selfhost-page .integrations-table td {
+    padding: 0.15rem 0;
+    border: 0;
+  }
+
+  .selfhost-page .integrations-table td:last-child {
+    margin-top: 0.2rem;
+    font-size: 0.86rem;
+  }
+}
+
+@media (max-width: 36rem) {
+  .selfhost-page .tutorial-step {
+    grid-template-columns: 1fr;
+    gap: 0.45rem;
+  }
+}

@@ -1072,14 +1072,14 @@ async def post_count(
     correct: bool = False,
     created_by_user_id: int | None = None,
 ) -> FarmCount:
-    """Store the count and post its voucher; with ``correct`` replace the standing one.
-
-    The review runs again here on what is posted. A count that changes nothing
-    (the same herd at the same values) is stored without a voucher.
-    """
+    """Store the count and post its voucher under a FinancialYear lock (``correct`` replaces)."""
+    await db.execute(
+        select(FinancialYear.id)
+        .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
+        .with_for_update()
+    )
     checked = await review(db, company=company, year=year, lines=lines)
-    problems = blocking(checked.findings)
-    if problems:
+    if problems := blocking(checked.findings):
         raise InvalidCountError("tellingen kan ikke føres slik den er. Se funnene", problems)
     fiscal = await _financial_year(db, company, year)
     assert fiscal is not None  # noqa: S101 - the review refuses a year Myntos does not keep

@@ -828,10 +828,7 @@ function scanScriptAst(code, fileLabel, lineOffset, bundle) {
           node.arguments.length >= 1
         ) {
           onSink(node.arguments[0], `${fnName}()`, false);
-        } else if (
-          (fnName === 'createLoaderElement' || fnName === 'createMascotElement') &&
-          node.arguments.length >= 1
-        ) {
+        } else if (fnName === 'createLoaderElement' && node.arguments.length >= 1) {
           const opt = unwrapExpr(node.arguments[0]);
           if (ts.isObjectLiteralExpression(opt)) {
             for (const prop of opt.properties) {

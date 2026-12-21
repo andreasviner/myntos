@@ -203,7 +203,7 @@ async def book_incoming_ehf_from_line(
 @router.post(
     "/companies/{company_id}/bank/linjer/{line_id}/mottak/{mail_id}",
     status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_post("bokføre mottatt bilag fra en banklinje"),
+    openapi_extra=key_post("bokføre mottatt bilag fra en banklinje", mottak_mail=True),
 )
 async def book_incoming_mail_from_line(
     line_id: int,

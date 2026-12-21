@@ -15,6 +15,7 @@ import { canInCompany, loadSession, redirectToLogin } from '../session';
 import { fillTaxSelect, narrowTaxSelect } from '../taxcodes';
 import { createAiReading } from './ai_reading';
 import { createBulkImport } from './bulk_import';
+import { createCompactBookingCard } from './compact_card';
 import { createFileDuplicates } from './duplicates';
 import { createFormSubmit } from './form_submit';
 import { createPartyCombobox } from './parties';
@@ -36,6 +37,7 @@ export function initKontantstromPage(): void {
   const formSubmit = createFormSubmit(ctx);
   const prefill = createPrefill(ctx);
   const bulkImport = createBulkImport(ctx);
+  const compactCard = createCompactBookingCard(ctx);
 
   Object.assign(ctx.actions, {
     syncPaymentMethodGuard: splitLines.syncPaymentMethodGuard,
@@ -100,6 +102,12 @@ export function initKontantstromPage(): void {
     submitForm: formSubmit.submitForm,
 
     setBulkPanelOpen: bulkImport.setBulkPanelOpen,
+
+    syncCompactCard: compactCard.syncAfterSuggestion,
+    refreshCompactCard: compactCard.refresh,
+    openCompactEditor: compactCard.openFullEditor,
+    hideCompactCard: compactCard.hide,
+    setCompactBusy: compactCard.setBusy,
   });
 
   void loadSession().then(async (session) => {

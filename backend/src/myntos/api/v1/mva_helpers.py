@@ -25,6 +25,7 @@ from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.mva import elsewhere, service
 from myntos.domain.mva import melding as melding_module
 from myntos.domain.mva import naering as naering_module
@@ -464,6 +465,17 @@ def _blockers(
                 ),
             )
         )
+    if getattr(company, "is_test", False):
+        blockers.append(
+            BlockerResponse(
+                code="test_company_forbidden",
+                message=(
+                    "Test companies cannot submit VAT returns to Skatteetaten or Altinn."
+                    if en
+                    else "Testforetak kan ikke sende inn mva-melding til Altinn eller Skatteetaten."
+                ),
+            )
+        )
     if melding is None:
         blockers.append(
             BlockerResponse(
@@ -486,6 +498,7 @@ def _require_fileable(
     *,
     category: Meldingskategori = Meldingskategori.ALMINNELIG,
 ) -> str:
+    require_non_test_company(company, feature="Innsending og kontroll av MVA-melding")
     orgnr = require_company_orgnr(company, feature="MVA-melding")
     if (
         not vatstatus.was_registered_during(company, termin.start, termin.end)

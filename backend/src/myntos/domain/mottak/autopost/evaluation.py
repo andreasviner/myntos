@@ -26,7 +26,6 @@ from myntos.domain.mottak.autopost_models import (
     AutopostSourceKind,
     SupplierCodingRule,
 )
-from myntos.domain.mottak.errors import MailDocumentNotFoundError
 from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
 from myntos.domain.mottak.service import SenderTrust
 from myntos.domain.mva.codes import CodeKind, kind_of
@@ -418,79 +417,6 @@ async def _evaluate_parsed_invoice(
     )
 
 
-async def evaluate_incoming_item(
-    db: AsyncSession,
-    storage: DocumentStorage | None,
-    *,
-    company: Company,
-    source_kind: AutopostSourceKind,
-    source_id: int,
-    settings: AutopostSettings | None = None,
-    rules: Sequence[SupplierCodingRule] | None = None,
-    brreg_lookup_fn: parter_warnings.LookupFn | None = None,
-    ki_ask_fn: KiAskFn | None = None,
-) -> IncomingEvaluation:
-    """Read-only evaluation of one unbooked EHF or email invoice against rules & safety gates."""
-    eff_settings = settings or await get_settings(db, company=company)
-    eff_rules = (
-        list(rules)
-        if rules is not None
-        else await list_rules(db, company=company, active_only=True)
-    )
-    valid_accounts, valid_tax_codes, active_dim_ids = await _load_valid_purchase_accounts_and_tax(
-        db, company
-    )
-
-    if source_kind is AutopostSourceKind.EHF:
-        ehf_doc = await db.scalar(
-            select(PeppolIncomingDocument).where(
-                PeppolIncomingDocument.id == source_id,
-                PeppolIncomingDocument.company_id == company.id,
-            )
-        )
-        if ehf_doc is None:
-            raise MailDocumentNotFoundError("finner ikke den innkommende e-fakturaen")
-        return await _evaluate_ehf_document(
-            db,
-            company=company,
-            settings=eff_settings,
-            rules=eff_rules,
-            valid_accounts=valid_accounts,
-            valid_tax_codes=valid_tax_codes,
-            active_dim_ids=active_dim_ids,
-            ehf_doc=ehf_doc,
-            brreg_lookup_fn=brreg_lookup_fn,
-            ki_ask_fn=ki_ask_fn,
-        )
-
-    mail_doc = await db.scalar(
-        select(IncomingMailDocument).where(
-            IncomingMailDocument.id == source_id,
-            IncomingMailDocument.company_id == company.id,
-        )
-    )
-    if mail_doc is None:
-        raise MailDocumentNotFoundError("finner ikke e-postfakturaen")
-    member_emails = await mottak_service.verified_member_emails(db, company_id=company.id)
-    inbox = await mottak_service.ensure_inbox_address(db, company=company)
-    allowed_senders = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
-    return await _evaluate_mail_document(
-        db,
-        storage,
-        company=company,
-        settings=eff_settings,
-        rules=eff_rules,
-        valid_accounts=valid_accounts,
-        valid_tax_codes=valid_tax_codes,
-        active_dim_ids=active_dim_ids,
-        mail_doc=mail_doc,
-        member_emails=member_emails,
-        allowed_senders=allowed_senders,
-        brreg_lookup_fn=brreg_lookup_fn,
-        ki_ask_fn=ki_ask_fn,
-    )
-
-
 async def _evaluate_ehf_document(
     db: AsyncSession,
     *,
@@ -679,6 +605,7 @@ async def preview_incoming_batch(
     *,
     company: Company,
     source_kind: AutopostSourceKind | None = None,
+    include_email: bool = True,
     brreg_lookup_fn: parter_warnings.LookupFn | None = None,
     ki_ask_fn: KiAskFn | None = None,
 ) -> AutopostPreviewBatch:
@@ -721,7 +648,7 @@ async def preview_incoming_batch(
                 )
             )
 
-    if source_kind in (None, AutopostSourceKind.EPOST):
+    if include_email and source_kind in (None, AutopostSourceKind.EPOST):
         mail_docs = list(
             await db.scalars(
                 select(IncomingMailDocument)
@@ -735,8 +662,11 @@ async def preview_incoming_batch(
         )
         if mail_docs:
             member_emails = await mottak_service.verified_member_emails(db, company_id=company.id)
-            inbox = await mottak_service.ensure_inbox_address(db, company=company)
-            allowed_senders = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
+            if getattr(company, "is_test", False):
+                allowed_senders: list[str] = []
+            else:
+                inbox = await mottak_service.ensure_inbox_address(db, company=company)
+                allowed_senders = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
             for mail_doc in mail_docs:
                 items.append(
                     await _evaluate_mail_document(

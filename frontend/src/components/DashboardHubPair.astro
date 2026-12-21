@@ -1,0 +1,106 @@
+---
+/**
+ * Two-column workbench hub right below the KPI strip on `/`:
+ * - Left: «Trenger handling» unified action queue (inbox, PSD2 approvals/bookings,
+ *   unmatched bank lines, overdue invoices/bills, filed-unpaid VAT, imminent deadlines).
+ * - Right: adaptive «Bank i sanntid» (when PSD2 is connected) or «Bank og kasse»
+ *   (booked GL accounts + real cash after VAT when no live bank integration exists).
+ *
+ * Rendered inside `<template id="dashboard-view">` so crawlers never index it.
+ * Styles live in `src/styles/dashboard-hub.css` (imported after BaseLayout).
+ */
+
+const ACTION_SKELETON_ROWS = 3;
+const ACCOUNT_SKELETON_ROWS = 2;
+---
+
+<div class="overview-pair dash-hub" id="overview-hub">
+  <section
+    class="card overview-card dash-hub-card dash-hub-actions-card"
+    id="hub-actions-card"
+    aria-labelledby="hub-actions-heading"
+  >
+    <div class="overview-card-head dash-hub-head">
+      <div class="dash-hub-title-row">
+        <h2 class="card-title" id="hub-actions-heading">Trenger handling</h2>
+        <span class="dash-hub-badge" id="hub-actions-badge" hidden></span>
+      </div>
+    </div>
+
+    <ul class="dash-action-list" id="hub-actions-list">
+      {
+        Array.from({ length: ACTION_SKELETON_ROWS }, () => (
+          <li class="dash-action-skeleton" data-skeleton-row>
+            <span class="skeleton" style="--skeleton-width: 14rem" />
+            <span class="skeleton" style="--skeleton-width: 4.5rem" />
+          </li>
+        ))
+      }
+    </ul>
+
+    <div class="dash-actions-empty" id="hub-actions-empty" hidden>
+      <div class="dash-actions-empty-lead">
+        <span class="dash-actions-ok-mark" aria-hidden="true">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M3.5 8.5 6.5 11.5 12.5 5" />
+          </svg>
+        </span>
+        <div>
+          <p class="dash-actions-empty-title" id="hub-actions-empty-title">
+            Ingen ventende oppgaver
+          </p>
+          <p class="dash-actions-empty-hint" id="hub-actions-empty-hint"></p>
+        </div>
+      </div>
+    </div>
+
+    <div class="dash-hub-foot" id="hub-actions-footer" hidden></div>
+  </section>
+
+  <section
+    class="card overview-card dash-hub-card dash-hub-bank-card"
+    id="hub-bank-card"
+    aria-labelledby="hub-bank-heading"
+  >
+    <div class="overview-card-head dash-hub-head">
+      <div class="overview-card-head-copy">
+        <h2 class="card-title" id="hub-bank-heading">Bank og kasse</h2>
+        <p class="card-hint dash-hub-bank-sub" id="hub-bank-summary">
+          <span class="skeleton" data-skeleton-row style="--skeleton-width: 9rem"></span>
+        </p>
+      </div>
+      <div class="dash-hub-bank-actions">
+        <button type="button" class="btn btn-soft btn-small" id="psd2-sync-btn" hidden>
+          Synkroniser
+        </button>
+        <a class="overview-card-link" id="hub-bank-link" href="/bank/">Bankavstemming →</a>
+      </div>
+    </div>
+
+    <p class="status dash-hub-status" id="psd2-live-status" role="status" hidden></p>
+
+    <ul class="dash-acct-list" id="hub-accounts-list">
+      {
+        Array.from({ length: ACCOUNT_SKELETON_ROWS }, () => (
+          <li class="dash-acct-skeleton" data-skeleton-row>
+            <span class="skeleton" style="--skeleton-width: 9.5rem" />
+            <span class="skeleton" style="--skeleton-width: 6.5rem" />
+          </li>
+        ))
+      }
+    </ul>
+
+    <dl class="dash-hub-metrics" id="hub-bank-metrics" hidden></dl>
+
+    <div class="dash-hub-foot" id="hub-bank-footer" hidden></div>
+  </section>
+</div>

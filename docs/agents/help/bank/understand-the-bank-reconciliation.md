@@ -35,36 +35,64 @@ it never changes what has been entered.
    link «Bankavstemming» (`https://myntos.no/bank/`).
 2. Under «Bevegelser på kontoen», «Vis» chooses what is listed: «Ikke
    avstemt» (the default: what still needs attention), «Avstemt» or «Alle».
-   The newest movements come first.
-3. Each line shows who paid or was paid (or the bank's text, or «Uten tekst
-   fra banken»), the date the bank booked it, the payment message and any KID
-   (a Norwegian payment reference), and the amount, with + for money in and
-   − for money out.
-4. Under a line that is not reconciled, Myntos lists matching items:
+   When unmatched lines exist, a quick-filter bar («Alle», «Klar til 1-klikk»,
+   «Overføringer», «Gebyr og renter», «Trenger bilag») and batch action strip
+   let you clear routine items first, and each row shows a compact bank-account
+   badge when the company has more than one bank account. The 10 newest
+   movements are shown first; press «Vis flere» (or «Vis alle») at the bottom
+   of the list to expand more, or use the search and date filters.
+3. Each line shows the date the bank booked it, who paid or was paid (or the
+   payment text directly when the bank stamps the company's own name as
+   counterparty, or «Uten tekst fra banken»), any message and KID, and the
+   amount, with + for money in and − for money out.
+4. Under a line that is not reconciled, Myntos lists matching items when any
+   are found:
    - Existing posted vouchers: «Trolig: bilag 2026-0004, …» (likely) or
      «Mulig: …» (possible), with reasons such as «Samme beløp og retning»,
      «Samme dato», «Navnet i banken stemmer med bilaget», «Teksten i banken går
      igjen i bilaget», and «KID-en står i beskrivelsen».
    - Open customer or supplier invoices matching KID, amount, or supplier name.
-   - Unhandled incoming EHF invoices or receipts waiting in «Mottatt»: «Trolig
-     mottatt EHF …» / «Trolig bilag i Mottatt …», with «Åpne PDF» / «Åpne
-     vedlegg», optional «Les med KI», and one-step «Bokfør og avstem» that
-     posts the voucher, archives the receipt, and reconciles the line at once.
-   - «Ingen ført betaling har samme beløp i nærheten av datoen.» means nothing
-     in the books or Mottatt fits yet. You can still press «Før som nytt bilag»,
-     drop a receipt or pick an open document from «Mottatt», and press «Før og
-     avstem».
+   - Unhandled incoming EHF invoices or receipts waiting in «Innboks»: «Trolig
+     mottatt EHF …» / «Trolig bilag i Innboks …», with «Åpne PDF» / «Åpne
+     vedlegg» and «Bokfør og avstem» (which opens the inline category/VAT form
+     with optional «Les med KI» and posts the voucher, archives the receipt,
+     and reconciles the line at once). When more than one Innboks match exists,
+     extra candidates fold under «Vis … flere forslag fra Innboks».
+   - Internal transfers between two of the company's own bank accounts:
+     «Intern overføring» with «Avstem overføring» (and «Avstem alle (…)» in the
+     top action strip). When the two accounts map to different GL accounts
+     (e.g. `1920` and `1921`), Myntos posts one balanced transfer voucher and
+     reconciles both lines; when both share the same GL account, both lines are
+     paired directly with zero ledger clutter.
+   - Routine bank/card fees and bank interest: «Bankgebyr» / «Renteinntekt» /
+     «Rentekostnad» with «Bokfør» per line or «Bokfør alle (…)» in the top
+     strip, which automatically groups same-day fees on the same account into
+     one combined voucher (no separate receipt required).
+   - Same-account card refund hints («Mulig refusjon av kjøp …» / «Mulig
+     refundert …») when an exact opposite-amount merchant refund appears within
+     45 days.
+   - Optional KI triage (when KI is enabled): press «Foreslå … med KI» in the
+     top strip to get «KI-forslag» cards for remaining unexplained lines with
+     «Krever kvittering» / «Uten vedlegg» badges and «Bruk forslag» to prefill
+     the booking form.
+   - When no suggestion strip appears under a line, nothing in the books or
+     Innboks fits automatically yet. Press «Før som nytt bilag» to book it
+     directly (optionally dropping a receipt or picking an open document from
+     «Innboks»), or open «Flere valg» for multi-invoice allocation, composite
+     splitting, manual voucher linking, or «Bankdetaljer».
    What to do next:
    [Match a bank line to a voucher](https://myntos.no/llms/help/bank/match-a-bank-line-to-a-voucher.md)
    or
    [Post a voucher for a bank line](https://myntos.no/llms/help/bank/post-a-voucher-for-a-bank-line.md).
-5. A reconciled line says «Avstemt mot bilag 2026-0004» (someone confirmed an
-   existing voucher) or «Ført fra denne linjen som bilag 2026-0004» (the
-   voucher was entered from the bank line).
-6. «Importerte kontoutskrifter» at the bottom lists each imported statement:
-   «Konto», «Periode», the bank's opening and closing balance («Inngående»,
-   «Utgående»), «Nye linjer» («12 av 15» when 3 were already imported), and
-   «Fil», the original file.
+5. A reconciled line shows the badge «Avstemt mot bilag 2026-0004» (someone
+   confirmed an existing voucher), «Ført fra denne linjen som bilag 2026-0004»
+   (the voucher was entered from the bank line), «Ført samlet i bilag 2026-0004
+   (3 linjer)» (grouped fees or split voucher), or «Intern overføring» (paired
+   transfer between two of the company's own accounts).
+6. Open the collapsible «Importerte kontoutskrifter» section at the bottom to
+   list each imported statement: «Konto», «Periode», the bank's opening and
+   closing balance («Inngående», «Utgående»), «Nye linjer» («12 av 15» when 3
+   were already imported), and «Fil», the original file.
 
 ## If something stops them
 

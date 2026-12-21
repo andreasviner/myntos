@@ -177,3 +177,67 @@ def validate_bic(value: str) -> str:
             "(for eksempel DNBANOKK eller DNBANOKKXXX)"
         )
     return cleaned
+
+
+_EXTERNAL_REF_RE = re.compile(r"^[A-Za-z0-9._/\- ]{1,64}$")
+_IBAN_PREFIX_RE = re.compile(r"^[A-Z]{2}\d{2}")
+
+
+def validate_external_account(
+    value: str,
+    *,
+    account_kind: str,
+    iban: str | None = None,
+    label: str | None = None,
+    fallback_code: str | None = None,
+) -> tuple[str, str | None]:
+    """Validate and normalise a non-Norwegian bank, brokerage, or other cash account.
+
+    Returns ``(stored_account_ref, normalised_iban)``.
+
+    - For ``utenlandsk_bank``: accepts an ISO 13616 IBAN (in ``iban`` or directly
+      in ``account``, checked with mod-97) or a clean foreign account number/reference.
+    - For ``aksjemegler`` (e.g. Nordnet, DNB Markets, Pareto, IBKR) and ``annet``
+      (e.g. PayPal, Wise, client deposit): accepts a depot/account number (1..64
+      characters) or falls back to ``fallback_code`` (the auto-allocated ``1960``-
+      series GL account number) when a descriptive ``label`` is provided.
+    """
+    raw_value = value.strip()
+    raw_iban = (iban or "").strip()
+    normalised_iban = validate_iban(raw_iban) if raw_iban else None
+
+    if account_kind == "utenlandsk_bank":
+        if not raw_value:
+            if normalised_iban is not None:
+                return normalised_iban, normalised_iban
+            raise InvalidBankAccountError("utenlandsk bankkonto må ha et IBAN eller kontonummer")
+        compact = _SEPARATORS.sub("", raw_value).upper()
+        if _IBAN_PREFIX_RE.match(compact) and len(compact) >= 15:
+            checked_iban = validate_iban(compact)
+            return checked_iban, normalised_iban or checked_iban
+        if not _EXTERNAL_REF_RE.match(raw_value) or len(compact) < 3:
+            raise InvalidBankAccountError(
+                "kontonummeret for utenlandsk bankkonto må være et gyldig IBAN eller "
+                "et kontonummer på minst 3 tegn"
+            )
+        return raw_value[:64], normalised_iban
+
+    # aksjemegler / annet
+    if not raw_value:
+        if (label or "").strip() and fallback_code:
+            return fallback_code, normalised_iban
+        raise InvalidBankAccountError(
+            "oppgi enten et kontonummer/depotnummer eller et navn på kontoen "
+            "(for eksempel «Nordnet Aksje- og fondskonto»)"
+        )
+    compact = _SEPARATORS.sub("", raw_value)
+    if len(compact) == 11 and compact.isdigit():
+        # Preserve clean 11-digit formatting when a broker provides a Norwegian
+        # BBAN deposit account (such as Nordnet's deposit account).
+        return compact, normalised_iban
+    if not _EXTERNAL_REF_RE.match(raw_value):
+        raise InvalidBankAccountError(
+            "kontonummer/referanse kan bare inneholde bokstaver, sifre, punktum, "
+            "bindestrek, skråstrek og mellomrom (maks 64 tegn)"
+        )
+    return raw_value[:64], normalised_iban

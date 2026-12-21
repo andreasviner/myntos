@@ -32,6 +32,7 @@ const schema = [
   description="Slik beskytter Myntos regnskapsdata, bilag og lønn med AES-256-GCM i hvile, TLS 1.3 med PQC (X25519MLKEM768) i transport og lagring i Norge og EØS."
   width="wide"
   schema={schema}
+  dateModified="2026-12-18"
 >
   <header class="page-banner sec-hero">
     <div class="page-banner-copy">
@@ -42,7 +43,8 @@ const schema = [
         kryptering beskytter mot ved et eventuelt datainnbrudd.
       </p>
       <p class="actions">
-        <a class="btn btn-primary" href="/status/">Se driftsstatus</a>
+        <a class="btn btn-primary" href="/kvantesikkerhet/">Kvantesikkerhet (PQC)</a>
+        <a class="btn btn-ghost" href="/status/">Se driftsstatus</a>
         <a class="btn btn-ghost" href="/personvern/">Personvernerklæring</a>
         <a class="btn btn-ghost" href="/databehandleravtale/">Databehandleravtale</a>
       </p>
@@ -132,9 +134,9 @@ const schema = [
             <td>Databasedump, SQL-eksponering og uautorisert lesing av personnumre</td>
           </tr>
           <tr>
-            <td><strong>Ansattes kontonummer, adresser, sykefraværsnotater og skatte-/MVA-/årsregnskaps-XML</strong></td>
-            <td>AES-256-GCM med kolonnebundet AAD i databasen</td>
-            <td>Lekkasje av sensitive personopplysninger, kontonumre og innsendte skatteopplysninger fra databasen</td>
+            <td><strong>Ansattes kontonummer, adresser, sykefraværsnotater, tredjepartsnøkler og skatte-/MVA-/årsregnskaps-XML</strong></td>
+            <td>AES-256-GCM med kolonnebundet AAD i databasen (fail-closed for API-nøkler, OAuth-tokens og webhook-hemmeligheter til nettbutikk, betaling og kasse)</td>
+            <td>Lekkasje av sensitive personopplysninger, kontonumre, tilgangsnøkler til eksterne tjenester og innsendte skatteopplysninger fra databasen</td>
           </tr>
           <tr>
             <td><strong>Passord, API-nøkler og økter</strong></td>
@@ -218,7 +220,7 @@ const schema = [
           <tr>
             <td><strong>Innebygd KI (valgfritt)</strong></td>
             <td>Norge og EU/EØS</td>
-            <td>Avslått som standard; ingen trening på kundedata og ingen lagring av prompter</td>
+            <td>Kan slås helt av per selskap; ingen trening på kundedata og ingen lagring av prompter</td>
           </tr>
         </tbody>
       </table>
@@ -237,6 +239,8 @@ const schema = [
         72 timer.
       </p>
       <p class="sec-footer-links">
+        <a href="/kvantesikkerhet/">Kvantesikkerhet (PQC)</a>
+        ·
         <a href="https://github.com/andreasviner/myntos/blob/main/SECURITY.md" rel="noopener">
           Les sikkerhetspolicyen (SECURITY.md)
         </a>

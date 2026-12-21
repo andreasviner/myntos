@@ -51,7 +51,7 @@ FIFO), supplier purchase orders with printable PDFs and goods receipt
    **Innkjøpsordre** PDF and «Marker sendt» once sent to the supplier.
 3. When goods arrive, press «Registrer varemottak», check the received
    quantities and unit costs, and press «Bekreft varemottak». Myntos updates
-   order status («Delvis mottatt» or «Mottatt») and creates `Varemottak` stock
+   order status («Delvis mottatt» or «Innboks») and creates `Varemottak` stock
    movements automatically.
 
 ## Steps: run stocktaking (varetelling) and post 1460 / 4300

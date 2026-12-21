@@ -329,6 +329,26 @@ def test_blank_rename_empty_grouping_and_short_suggestion_return_domain_422_with
     assert short_suggest.status_code == 422
     assert short_suggest.json()["code"] == "invalid_account_number"
 
+    # Missing or wrongly named query parameter (e.g. ?q=8070) must return a
+    # localized domain 422 rather than a Pydantic RequestValidationError logged
+    # at ERROR on /drift/.
+    missing_suggest = client.get(f"/api/v1/companies/{company['id']}/kontoplan/forslag")
+    assert missing_suggest.status_code == 422
+    assert missing_suggest.json()["code"] == "invalid_account_number"
+    assert "nummer" in missing_suggest.json()["detail"]
+
+    wrong_param_suggest_en = client.get(
+        f"/api/v1/companies/{company['id']}/kontoplan/forslag",
+        params={"q": "8070"},
+        headers={"Accept-Language": "en"},
+    )
+    assert wrong_param_suggest_en.status_code == 422
+    assert wrong_param_suggest_en.json()["code"] == "invalid_account_number"
+    assert (
+        wrong_param_suggest_en.json()["detail"]
+        == "Provide a four-digit account number in the 'nummer' query parameter, as in NS 4102."
+    )
+
     assert RECORDER.take() == []
 
 

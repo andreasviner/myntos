@@ -831,3 +831,31 @@ def test_all_five_pdf_styles_render_valid_distinct_pdfs_with_logo_and_notes() ->
 
     # Every preset produces genuinely distinct PDF output.
     assert len(set(rendered_by_style.values())) == len(PdfStyle)
+
+
+def test_draft_pdf_renders_diagonal_utkast_or_draft_watermark_and_issued_omits_it() -> None:
+    """Draft PDFs carry a prominent diagonal UTKAST/DRAFT watermark; issued PDFs never do."""
+    draft_nb_streams = content_streams(pdf.render(make_document()))
+    assert b"(UTKAST) Tj" in draft_nb_streams
+    assert b"0.7071 0.7071 -0.7071 0.7071" in draft_nb_streams
+
+    draft_en_streams = content_streams(pdf.render(make_document(language="en")))
+    assert b"(DRAFT) Tj" in draft_en_streams
+    assert b"(UTKAST) Tj" not in draft_en_streams
+
+    # Multi-page drafts repeat the watermark on every page.
+    long_note = "\n".join(f"Linje {idx}: tekst for utkast." for idx in range(1, 90))
+    multi_draft_raw = pdf.render(make_document(note=long_note))
+    page_count = int(re.search(rb"/Count (\d+)", multi_draft_raw).group(1))  # type: ignore[union-attr]
+    assert page_count >= 2
+    assert content_streams(multi_draft_raw).count(b"(UTKAST) Tj") == page_count
+
+    # Issued documents and sample style previews never carry the draft watermark.
+    issued_streams = content_streams(pdf.render(issued()))
+    assert b"(UTKAST) Tj" not in issued_streams
+    assert b"(DRAFT) Tj" not in issued_streams
+
+    # Test-company drafts keep TESTFAKTURA rather than stacking two watermarks.
+    test_draft_streams = content_streams(pdf.render(make_document(), is_test=True))
+    assert b"(TESTFAKTURA) Tj" in test_draft_streams
+    assert b"(UTKAST) Tj" not in test_draft_streams

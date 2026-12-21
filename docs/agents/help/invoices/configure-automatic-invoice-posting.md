@@ -7,7 +7,7 @@ skill: myntos-autopost
 
 # Configure automatic invoice posting and EHF line coding
 
-Myntos can automatically code and book incoming supplier invoices from «Mottatt»
+Myntos can automatically code and book incoming supplier invoices from «Innboks»
 (`/innkommende/`) onto account 2400 (Leverandørgjeld), including splitting
 individual lines on the same EHF invoice across different NS 4102 accounts, VAT
 codes, and dimensions. Automatic posting is **strictly opt-in** («Av
@@ -47,7 +47,7 @@ codes, and dimensions. Automatic posting is **strictly opt-in** («Av
    - Press **Legg til regel**.
 3. **Test in the live preview** under **Forhåndsvis mottatte fakturaer**:
    - Even while automatic posting is off, the table shows every unbooked EHF and
-     email invoice from Mottatt, its per-line coding, confidence score, and
+     email invoice from Innboks, its per-line coding, confidence score, and
      whether it is «Klar til bokføring» or «Holdes tilbake» (with every
      concrete Norwegian hold reason listed).
 4. **Opt in when satisfied** under **Automatisk bokføring og
@@ -69,14 +69,14 @@ codes, and dimensions. Automatic posting is **strictly opt-in** («Av
 | --- | --- | --- |
 | «Kjør nå» is disabled and «Av (standard)» shows | Automatic posting is opt-in and still switched off | Have an «Administrator» or «Eier» tick «Slå på automatisk bokføring av mottatte fakturaer» and press «Lagre innstillinger» |
 | «Holdes tilbake» with «Perioden YYYY-MM er låst under Periodelås» | The invoice date falls inside a locked accounting month | Review or unlock the month under Periodelås (`/perioder/`) or book manually |
-| «Holdes tilbake» with «Mulig duplikat» | An identical supplier + invoice number or amount + date is already booked | Check «Leverandørfakturaer» and dismiss the duplicate in «Mottatt» (`/innkommende/`) if already entered |
+| «Holdes tilbake» with «Mulig duplikat» | An identical supplier + invoice number or amount + date is already booked | Check «Leverandørfakturaer» and dismiss the duplicate in «Innboks» (`/innkommende/`) if already entered |
 | «Holdes tilbake» with «Leverandøren er ikke registrert i Merverdiavgiftsregisteret» | Rule claims input VAT deduction from a supplier not registered in MVA-registeret (merverdiavgiftsloven § 8-1) | Verify the invoice manually; do not deduct VAT charged by an unregistered supplier |
 | «KI er slått av for dette selskapet» | Global KI is switched off under `/organisasjon/#ki` | Deterministic supplier and EHF line rules still work; enable KI if you want Løynd fallback for unmatched lines |
 
 ## Good to know
 
 - Automatic posting never deletes or hides held invoices: every held document
-  stays untouched in «Mottatt» (`/innkommende/`) for manual review.
+  stays untouched in «Innboks» (`/innkommende/`) for manual review.
 - Every posted voucher is immutable and files the EHF PDF (or email attachment)
   into the append-only bilag archive automatically.
 - If KI fallback is enabled («Krev leverandørregel» unticked and company KI

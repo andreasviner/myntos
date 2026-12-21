@@ -726,6 +726,11 @@ def test_mottak_unbooked_counts_track_ehf_and_email_lifecycle(
         "total": 0,
         "ehf": 0,
         "epost": 0,
+        "spam": 0,
+        "epost_totalt": 0,
+        "epost_bokfort": 0,
+        "epost_avvist": 0,
+        "epost_mulige_duplikater": 0,
     }
     listed = client.get("/api/v1/companies").json()
     assert listed[0]["unbooked_incoming_count"] == 0
@@ -744,15 +749,29 @@ def test_mottak_unbooked_counts_track_ehf_and_email_lifecycle(
         "total": 2,
         "ehf": 1,
         "epost": 1,
+        "spam": 0,
+        "epost_totalt": 1,
+        "epost_bokfort": 0,
+        "epost_avvist": 0,
+        "epost_mulige_duplikater": 0,
     }
     assert client.get("/api/v1/companies").json()[0]["unbooked_incoming_count"] == 2
     assert client.get(f"/api/v1/companies/{cid}").json()["unbooked_incoming_count"] == 2
 
-    # Agent key with read scope can read /mottak/antall
+    # Agent key with read scope can read /mottak/antall without approval
     headers = agent_header(client, cid, scopes=("read",))
     key_resp = client.get(f"/api/v1/companies/{cid}/mottak/antall", headers=headers)
     assert key_resp.status_code == 200, key_resp.text
-    assert key_resp.json() == {"total": 2, "ehf": 1, "epost": 1}
+    assert key_resp.json() == {
+        "total": 2,
+        "ehf": 1,
+        "epost": 1,
+        "spam": 0,
+        "epost_totalt": 1,
+        "epost_bokfort": 0,
+        "epost_avvist": 0,
+        "epost_mulige_duplikater": 0,
+    }
 
     # Dismissing the EHF drops ehf to 0 and total to 1
     dismissed = write(client, "POST", f"/api/v1/companies/{cid}/peppol/innkommende/{ehf_id}/avvis")
@@ -761,6 +780,11 @@ def test_mottak_unbooked_counts_track_ehf_and_email_lifecycle(
         "total": 1,
         "ehf": 0,
         "epost": 1,
+        "spam": 0,
+        "epost_totalt": 1,
+        "epost_bokfort": 0,
+        "epost_avvist": 0,
+        "epost_mulige_duplikater": 0,
     }
     assert client.get("/api/v1/companies").json()[0]["unbooked_incoming_count"] == 1
 
@@ -773,9 +797,14 @@ def test_mottak_unbooked_counts_track_ehf_and_email_lifecycle(
         "total": 2,
         "ehf": 1,
         "epost": 1,
+        "spam": 0,
+        "epost_totalt": 1,
+        "epost_bokfort": 0,
+        "epost_avvist": 0,
+        "epost_mulige_duplikater": 0,
     }
 
-    # Booking the email invoice drops epost to 0 and total to 1
+    # Booking the email invoice drops epost to 0 and total to 1 while epost_bokfort becomes 1
     booked = write(
         client,
         "POST",
@@ -791,5 +820,123 @@ def test_mottak_unbooked_counts_track_ehf_and_email_lifecycle(
         "total": 1,
         "ehf": 1,
         "epost": 0,
+        "spam": 0,
+        "epost_totalt": 1,
+        "epost_bokfort": 1,
+        "epost_avvist": 0,
+        "epost_mulige_duplikater": 0,
     }
     assert client.get("/api/v1/companies").json()[0]["unbooked_incoming_count"] == 1
+
+
+def test_forwarded_email_with_zero_width_padding_falls_back_to_readable_html_excerpt() -> None:
+    """Zero-width Unicode preheader padding in text/plain never produces a blank body_excerpt."""
+    from email.message import EmailMessage
+
+    from myntos.domain.mottak import parser as mottak_parser
+
+    msg = EmailMessage()
+    msg["From"] = "Andreas Lindeman <andreas@example.no>"
+    msg["To"] = "firma@myntos.no"
+    msg["Subject"] = "Fwd: Your initial payment has been received (37023772501041854)"
+    msg.set_content(
+        "---------- Forwarded message ---------\n"
+        "From: Alibaba <credit@notice.alibaba.com>\n"
+        "Date: Mon, 30 Nov 2026 02:34:39 -0800 (PST)\n"
+        "Subject: Your initial payment has been received (37023772501041854)\n"
+        "To: andreas@example.no\n" + ("\u200c\u034f\u00a0\n" * 60)
+    )
+    msg.add_alternative(
+        "<html><body><p>Your initial payment has been received. "
+        "Total USD 3,427.00.</p></body></html>",
+        subtype="html",
+    )
+
+    parsed = mottak_parser.parse_inbound_email(msg.as_bytes(), envelope_from="andreas@example.no")
+    assert parsed.body_excerpt is not None
+    assert "\u200c" not in parsed.body_excerpt
+    assert "\u034f" not in parsed.body_excerpt
+    assert "Total USD 3,427.00" in parsed.body_excerpt
+
+
+@pytest.mark.asyncio
+async def test_mottak_auto_analysis_serializes_per_company_and_caps_global_concurrency(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Overlapping upload bursts run 1/company, <=2 globally, without idle DB sessions."""
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    from myntos import ext
+    from myntos.domain.mottak import auto_ki
+
+    active_total = 0
+    peak_total = 0
+    active_by_company: dict[int, int] = {}
+    peak_by_company: dict[int, int] = {}
+    active_sessions = 0
+    peak_sessions = 0
+
+    class _FakeDb:
+        async def commit(self) -> None:
+            return None
+
+    @asynccontextmanager
+    async def _fake_sessions() -> Any:
+        nonlocal active_sessions, peak_sessions
+        active_sessions += 1
+        peak_sessions = max(peak_sessions, active_sessions)
+        try:
+            yield _FakeDb()
+        finally:
+            active_sessions -= 1
+
+    async def _fake_analyze(
+        _db: Any, _storage: Any, *, company_id: int, mail_id: int, level: str | None = None
+    ) -> bool:
+        del mail_id, level
+        nonlocal active_total, peak_total
+        active_total += 1
+        peak_total = max(peak_total, active_total)
+        active_by_company[company_id] = active_by_company.get(company_id, 0) + 1
+        peak_by_company[company_id] = max(
+            peak_by_company.get(company_id, 0), active_by_company[company_id]
+        )
+        try:
+            await asyncio.sleep(0.02)
+            return True
+        finally:
+            active_total -= 1
+            active_by_company[company_id] -= 1
+
+    monkeypatch.setattr(ext, "analyze_mottak_document", _fake_analyze)
+
+    # Simulate 6 rapid single-file upload bursts for company 1 plus concurrent
+    # uploads for companies 2 and 3.
+    await asyncio.gather(
+        *(
+            auto_ki._run_auto_analysis_batch(
+                _fake_sessions,  # type: ignore[arg-type]
+                object(),  # type: ignore[arg-type]
+                company_id=cid,
+                mail_ids=(mid,),
+            )
+            for cid, mid in [
+                (1, 101),
+                (1, 102),
+                (1, 103),
+                (1, 104),
+                (1, 105),
+                (1, 106),
+                (2, 201),
+                (2, 202),
+                (3, 301),
+            ]
+        )
+    )
+
+    assert peak_by_company[1] == 1
+    assert peak_by_company[2] == 1
+    assert peak_by_company[3] == 1
+    assert peak_total <= auto_ki._AUTO_ANALYSIS_CONCURRENCY
+    assert peak_sessions <= auto_ki._AUTO_ANALYSIS_CONCURRENCY

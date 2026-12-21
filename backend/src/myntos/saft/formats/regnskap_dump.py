@@ -22,7 +22,6 @@ Reads accounting dumps exported by **Kronel** (``source_program="kronel"``) or
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import io
 import json
@@ -34,22 +33,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from pathlib import PurePosixPath
-from typing import Any, BinaryIO, Literal
+from typing import Any, Literal
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-from myntos.domain.bilag import service as bilag_service
-from myntos.domain.bilag.errors import DocumentTooLargeError, UnsupportedDocumentError
-from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, Attachment, VoucherExplanation
-from myntos.domain.ledger.chart import IMPORT_JOURNAL_ID
-from myntos.domain.ledger.models import Company, Journal, Transaction
-from myntos.domain.produkter.models import Product
-from myntos.saft import archive as export_archive
 from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.formats.common import ZERO, clean_orgnr, parse_amount, parse_date
-from myntos.saft.models import ImportedDocument
 from myntos.saft.reader import (
     AnalysisRecord,
     PartyKind,
@@ -63,8 +50,6 @@ from myntos.saft.reader import (
     SourceTax,
     SourceTransaction,
 )
-from myntos.storage.base import DocumentStorage, StorageError
-from myntos.storage.working import WorkingStore
 
 logger = logging.getLogger(__name__)
 
@@ -340,10 +325,14 @@ def _check_expected_source(manifest: DumpManifest, expected_source: DumpSource |
         return
     if expected_source == "kronel":
         raise InvalidSaftFileError(
-            "filen er en Myntos-dump, ikke en Kronel-dump. Bruk «Importer Myntos-dump» i stedet"
+            "filen er en Myntos-dump, ikke en Kronel-dump. "
+            "Bruk «Automatisk gjenkjenning» eller velg «Myntos regnskapsdump (ZIP)» "
+            "under Eksportformat i stedet"
         )
     raise InvalidSaftFileError(
-        "filen er en Kronel-dump, ikke en Myntos-dump. Bruk «Flytt fra Kronel» i stedet"
+        "filen er en Kronel-dump, ikke en Myntos-dump. "
+        "Bruk «Automatisk gjenkjenning» eller velg «Kronel regnskapsdump (ZIP)» "
+        "under Eksportformat i stedet"
     )
 
 
@@ -563,6 +552,12 @@ def parse_regnskap_dump_zip(
         tax_codes_seen: dict[str, str] = {}
 
         for fy in contiguous_years:
+            # Profit & loss accounts (classes 3-8) open at zero each financial year;
+            # balance-sheet accounts (classes 1-2) carry forward so importing from a
+            # later ``fra_aar`` starts with accurate opening balances.
+            for anum in list(running_acc_balance):
+                if anum[:1] not in ("1", "2"):
+                    running_acc_balance[anum] = ZERO
             year_vouchers = move_vouchers_by_year.get(fy, [])
             used_tx_ids: set[str] = set()
             source_txs: list[SourceTransaction] = []
@@ -586,6 +581,8 @@ def parse_regnskap_dump_zip(
                 v_type = str(v.get("voucher_type") or "").strip() or None
 
                 src_lines: list[SourceLine] = []
+                voucher_acc_deltas: dict[str, Decimal] = {}
+                voucher_party_deltas: dict[tuple[PartyKind, str, str], Decimal] = {}
                 raw_lines = v.get("lines") or []
                 for idx, ln in enumerate(raw_lines, start=1):
                     if not isinstance(ln, dict):
@@ -605,7 +602,7 @@ def parse_regnskap_dump_zip(
                     if amt == ZERO:
                         continue
 
-                    running_acc_balance[anum] = running_acc_balance.get(anum, ZERO) + amt
+                    voucher_acc_deltas[anum] = voucher_acc_deltas.get(anum, ZERO) + amt
 
                     # Party resolution
                     p_kind: PartyKind | None = None
@@ -625,8 +622,8 @@ def parse_regnskap_dump_zip(
                         elif l_pkey in party_key_lookup:
                             p_kind, p_id = party_key_lookup[l_pkey]
                     if p_kind is not None and p_id is not None:
-                        running_party_balance[(p_kind, p_id, anum)] = (
-                            running_party_balance.get((p_kind, p_id, anum), ZERO) + amt
+                        voucher_party_deltas[(p_kind, p_id, anum)] = (
+                            voucher_party_deltas.get((p_kind, p_id, anum), ZERO) + amt
                         )
 
                     # VAT on non-VAT basis lines only
@@ -725,6 +722,14 @@ def parse_regnskap_dump_zip(
                     )
 
                 if len(src_lines) >= 2 and sum((x.amount for x in src_lines), ZERO) == ZERO:
+                    for anum_key, delta in voucher_acc_deltas.items():
+                        running_acc_balance[anum_key] = (
+                            running_acc_balance.get(anum_key, ZERO) + delta
+                        )
+                    for party_key, delta in voucher_party_deltas.items():
+                        running_party_balance[party_key] = (
+                            running_party_balance.get(party_key, ZERO) + delta
+                        )
                     source_txs.append(
                         SourceTransaction(
                             transaction_id=tx_id,
@@ -797,429 +802,3 @@ def parse_regnskap_dump_zip(
             results.append(SaftEntries(balances=balances, transactions=tuple(source_txs)))
 
         return results
-
-
-# ---------------------------------------------------------------------------
-# Review & post-commit artifact restoration (voucher attachments + products + archive)
-# ---------------------------------------------------------------------------
-
-
-def _collect_voucher_attachment_targets(
-    archive: zipfile.ZipFile,
-    members: dict[str, zipfile.ZipInfo],
-    manifest: DumpManifest,
-) -> tuple[dict[str, list[tuple[str, str]]], dict[str, str], set[str]]:
-    """Map ``source_document_id`` -> ``[(arc_path, display_name)]`` and explanations."""
-    vouchers_raw = _read_json_member(archive, members, "data/bilag.json")
-    invoices_raw = _read_json_member(archive, members, "data/fakturaer.json") or []
-    if not isinstance(vouchers_raw, list):
-        return {}, {}, set()
-
-    invoice_pdf_by_vkey: dict[str, str] = {}
-    if isinstance(invoices_raw, list):
-        for inv in invoices_raw:
-            if not isinstance(inv, dict):
-                continue
-            vk = str(inv.get("voucher_key") or "").strip()
-            pdf_p = _norm_member(str(inv.get("pdf_path") or ""))
-            if vk and pdf_p and pdf_p in members and vk not in invoice_pdf_by_vkey:
-                invoice_pdf_by_vkey[vk] = pdf_p
-
-    sorted_v = _sorted_vouchers(vouchers_raw)
-    by_year: dict[int, list[dict[str, Any]]] = {}
-    for v in sorted_v:
-        v_date = parse_date(str(v.get("posting_date") or v.get("voucher_date") or ""))
-        if v_date is None:
-            continue
-        j_code = str(v.get("journal_code") or "DIV").strip().upper()
-        if j_code == "IB":
-            continue
-        raw_fy = _safe_int(v.get("fiscal_year"), 0)
-        fy = raw_fy if 1900 <= raw_fy <= 2100 else v_date.year
-        by_year.setdefault(fy, []).append(v)
-
-    attachments_by_doc_id: dict[str, list[tuple[str, str]]] = {}
-    explanations_by_doc_id: dict[str, str] = {}
-    attached_arc_paths: set[str] = set()
-
-    for fy, year_vouchers in sorted(by_year.items()):
-        used_tx_ids: set[str] = set()
-        for seq, v in enumerate(year_vouchers, start=1):
-            vkey = str(v.get("voucher_key") or f"{fy}-{seq}")
-            tx_id = _short_tx_id(vkey, fy, seq, used_tx_ids)
-            doc_id = _expected_source_document_id(manifest.source_program_name, tx_id, fy)
-
-            expl = str(v.get("explanation") or "").strip()
-            if expl:
-                explanations_by_doc_id[doc_id] = expl
-
-            targets: list[tuple[str, str]] = []
-            for att in v.get("attachments") or []:
-                if not isinstance(att, dict):
-                    continue
-                arc = _norm_member(str(att.get("archive_path") or ""))
-                if arc and arc in members:
-                    fname = str(att.get("filename") or PurePosixPath(arc).name)
-                    targets.append((arc, fname))
-                    attached_arc_paths.add(arc)
-
-            if not targets and vkey in invoice_pdf_by_vkey:
-                inv_pdf = invoice_pdf_by_vkey[vkey]
-                targets.append((inv_pdf, PurePosixPath(inv_pdf).name))
-
-            if targets:
-                attachments_by_doc_id[doc_id] = targets
-
-    return attachments_by_doc_id, explanations_by_doc_id, attached_arc_paths
-
-
-def _should_skip_archive_member(path: str, attached_bilag_paths: set[str]) -> bool:
-    if path == "manifest.json" or path.startswith("data/"):
-        return True
-    return path in attached_bilag_paths
-
-
-def review_dump_archive(working: WorkingStore, key: str, file_name: str) -> dict[str, Any] | None:
-    """Build the archive review dict if ``key`` is a ``regnskap-dump`` ZIP, else return None."""
-    with working.open_seekable(key) as raw:
-        try:
-            with zipfile.ZipFile(raw) as archive:
-                manifest = inspect_regnskap_dump_zip(archive)
-                if manifest is None:
-                    return None
-                members = _index_members(archive)
-                att_map, _, attached_paths = _collect_voucher_attachment_targets(
-                    archive, members, manifest
-                )
-                voucher_att_count = sum(len(items) for items in att_map.values())
-                all_entries = export_archive.entries(archive)
-                remaining = [
-                    entry
-                    for entry in all_entries
-                    if not _should_skip_archive_member(entry.path, attached_paths)
-                ]
-                base = export_archive.review(file_name, remaining)
-                base["dump_source"] = manifest.source_program
-                base["voucher_attachments"] = voucher_att_count
-                base["attached"] = None
-                base["already_attached"] = None
-                base["products_count"] = manifest.product_count
-                base["products_added"] = None
-                return base
-        except zipfile.BadZipFile as error:
-            raise InvalidSaftFileError(
-                f"kopien av «{file_name}» hos Myntos kan ikke leses. Last den opp på nytt"
-            ) from error
-
-
-async def restore_dump_artifacts(
-    sessions: async_sessionmaker[AsyncSession],
-    storage: DocumentStorage,
-    working: WorkingStore,
-    *,
-    key: str,
-    file_name: str,
-    company_id: int,
-    import_pk: int,
-    software: str | None,
-    user_id: int | None,
-    progress: Progress,
-) -> dict[str, Any] | None:
-    """Restore bilag attachments onto posted vouchers, products, and remaining documents.
-
-    Returns ``None`` if ``key`` is not a ``regnskap-dump`` archive so the caller
-    falls back to standard :func:`myntos.saft.archive.keep`.
-    """
-    source: BinaryIO = await asyncio.to_thread(working.open_seekable, key)
-    try:
-        try:
-            archive = await asyncio.to_thread(zipfile.ZipFile, source)
-        except zipfile.BadZipFile as error:
-            raise InvalidSaftFileError(
-                f"kopien av «{file_name}» hos Myntos kan ikke leses. Last den opp på nytt"
-            ) from error
-
-        manifest = await asyncio.to_thread(inspect_regnskap_dump_zip, archive)
-        if manifest is None:
-            return None
-
-        members = await asyncio.to_thread(_index_members, archive)
-        att_map, expl_map, attached_paths = await asyncio.to_thread(
-            _collect_voucher_attachment_targets, archive, members, manifest
-        )
-        products_raw = await asyncio.to_thread(
-            _read_json_member, archive, members, "data/produkter.json"
-        )
-        all_entries = await asyncio.to_thread(export_archive.entries, archive)
-        remaining_entries = [
-            entry
-            for entry in all_entries
-            if not _should_skip_archive_member(entry.path, attached_paths)
-        ]
-
-        result = export_archive.review(file_name, remaining_entries)
-        result["dump_source"] = manifest.source_program
-        total_voucher_atts = sum(len(v) for v in att_map.values())
-        result["voucher_attachments"] = total_voucher_atts
-        result["products_count"] = manifest.product_count
-
-        to_keep = [entry for entry in remaining_entries if entry.skip is None]
-        total_work = total_voucher_atts + len(to_keep)
-        done_work = 0
-        attached_count = 0
-        already_attached = 0
-        products_added = 0
-
-        # Step 1: Attach bilag PDFs/images directly to imported vouchers + explanations + products
-        async with sessions() as db:
-            company = await db.scalar(select(Company).where(Company.id == company_id))
-            if company is None:
-                raise InvalidSaftFileError("finner ikke selskapet innlesingen gjelder")
-
-            tx_rows = list(
-                await db.scalars(
-                    select(Transaction)
-                    .join(Journal, Journal.id == Transaction.journal_id)
-                    .where(
-                        Journal.company_id == company_id,
-                        Journal.journal_id == IMPORT_JOURNAL_ID,
-                        Transaction.source_document_id.is_not(None),
-                    )
-                )
-            )
-            txs_by_doc_id: dict[str, list[Transaction]] = {}
-            for tx in tx_rows:
-                if tx.source_document_id:
-                    txs_by_doc_id.setdefault(tx.source_document_id, []).append(tx)
-
-            existing_att_shas: dict[int, set[str]] = {}
-            if tx_rows:
-                tx_pks = [tx.id for tx in tx_rows]
-                for tx_pk, sha in (
-                    await db.execute(
-                        select(Attachment.transaction_pk, Attachment.sha256).where(
-                            Attachment.company_id == company_id,
-                            Attachment.transaction_pk.in_(tx_pks),
-                        )
-                    )
-                ).tuples():
-                    existing_att_shas.setdefault(tx_pk, set()).add(sha)
-
-                existing_expl_pks = set(
-                    await db.scalars(
-                        select(VoucherExplanation.transaction_pk).where(
-                            VoucherExplanation.company_id == company_id,
-                            VoucherExplanation.transaction_pk.in_(tx_pks),
-                        )
-                    )
-                )
-            else:
-                existing_expl_pks = set()
-
-            # Restore § 5-12 explanations
-            for doc_id, expl_text in expl_map.items():
-                for tx in txs_by_doc_id.get(doc_id, []):
-                    if tx.id not in existing_expl_pks:
-                        db.add(
-                            VoucherExplanation(
-                                company_id=company_id,
-                                transaction_pk=tx.id,
-                                text=expl_text[:2000],
-                                created_by_user_id=user_id,
-                            )
-                        )
-                        existing_expl_pks.add(tx.id)
-
-            # Attach every PDF/image directly onto its matching imported voucher(s)
-            for doc_id, targets in att_map.items():
-                matched_txs = txs_by_doc_id.get(doc_id, [])
-                for arc_path, disp_name in targets:
-                    if done_work % _BATCH == 0:
-                        await db.commit()
-                        await progress(done_work, max(total_work, 1))
-                    done_work += 1
-                    if not matched_txs:
-                        continue
-                    info = members.get(arc_path)
-                    if (
-                        info is None
-                        or info.flag_bits & 0x1
-                        or info.file_size > MAX_ATTACHMENT_BYTES
-                    ):
-                        continue
-                    try:
-                        with archive.open(info) as member:
-                            content = await asyncio.to_thread(member.read, MAX_ATTACHMENT_BYTES + 1)
-                    except (
-                        zipfile.BadZipFile,
-                        EOFError,
-                        zlib.error,
-                        RuntimeError,
-                        NotImplementedError,
-                    ):
-                        continue
-                    if not content or len(content) > MAX_ATTACHMENT_BYTES:
-                        continue
-                    digest = hashlib.sha256(content).hexdigest()
-                    for tx in matched_txs:
-                        tx_shas = existing_att_shas.setdefault(tx.id, set())
-                        if digest in tx_shas:
-                            already_attached += 1
-                            continue
-                        try:
-                            await bilag_service.attach_document(
-                                db,
-                                storage,
-                                company=company,
-                                transaction=tx,
-                                content=content,
-                                filename=disp_name,
-                                uploaded_by_user_id=user_id,
-                            )
-                        except (UnsupportedDocumentError, DocumentTooLargeError):
-                            continue
-                        except StorageError:
-                            await db.commit()
-                            raise
-                        tx_shas.add(digest)
-                        attached_count += 1
-                    del content
-
-            # Restore products idempotently
-            if isinstance(products_raw, list):
-                existing_pnums = set(
-                    await db.scalars(
-                        select(Product.product_number).where(Product.company_id == company_id)
-                    )
-                )
-                for pr in products_raw:
-                    if not isinstance(pr, dict):
-                        continue
-                    pnum = str(pr.get("code") or "").strip()[:64]
-                    pname = str(pr.get("name") or "").strip()[:255]
-                    if not pnum or not pname or pnum in existing_pnums:
-                        continue
-                    unit_price = max(ZERO, _parse_dec(pr.get("unit_price")))
-                    cost_raw = _parse_opt_dec(pr.get("cost_price"))
-                    cost_price = (
-                        max(ZERO, cost_raw.quantize(Decimal("0.01")))
-                        if cost_raw is not None
-                        else None
-                    )
-                    db.add(
-                        Product(
-                            company_id=company_id,
-                            product_number=pnum,
-                            name=pname,
-                            description=str(pr.get("description") or "").strip() or None,
-                            unit=str(pr.get("unit") or "stk").strip()[:16] or "stk",
-                            unit_price=unit_price,
-                            cost_price=cost_price,
-                            tax_code=(
-                                "0"
-                                if company.is_private
-                                else (str(pr.get("vat_code") or "3").strip()[:16] or "3")
-                            ),
-                            sales_account_number=(
-                                str(pr.get("sales_account") or "3000").strip()[:32] or "3000"
-                            ),
-                            active=bool(pr.get("is_active", True)),
-                        )
-                    )
-                    existing_pnums.add(pnum)
-                    products_added += 1
-
-            await db.commit()
-
-        # Step 2: Archive remaining documents (invoices, reports, bank, payslips, filings)
-        kept = 0
-        already = 0
-        kept_bytes = 0
-        broken: list[export_archive.Entry] = []
-        async with sessions() as db:
-            there = {
-                (path, digest)
-                for path, digest in (
-                    await db.execute(
-                        select(ImportedDocument.path, ImportedDocument.sha256).where(
-                            ImportedDocument.company_id == company_id
-                        )
-                    )
-                ).tuples()
-            }
-            for entry in to_keep:
-                if done_work % _BATCH == 0:
-                    await db.commit()
-                    await progress(done_work, max(total_work, 1))
-                done_work += 1
-                try:
-                    content = await asyncio.to_thread(
-                        export_archive._read_member, archive, entry.info
-                    )
-                except export_archive._BrokenMemberError:
-                    broken.append(
-                        export_archive.Entry(
-                            info=entry.info, path=entry.path, skip=export_archive.Skip.BROKEN
-                        )
-                    )
-                    continue
-                kept_bytes += len(content)
-                if kept_bytes > export_archive.MAX_EXPORT_BYTES:
-                    await db.commit()
-                    raise InvalidSaftFileError(
-                        "eksportfilen pakker ut mer enn 8 GB dokumenter og ble stoppet av "
-                        "sikkerhetshensyn"
-                    )
-                digest = hashlib.sha256(content).hexdigest()
-                if (entry.path, digest) in there:
-                    already += 1
-                    continue
-                ctype = export_archive.content_type_of(content)
-                fname = bilag_service.sanitise_filename(entry.path, content_type=ctype)
-                try:
-                    stored_key = await storage.save(
-                        content=content, filename=fname, content_type=ctype
-                    )
-                except StorageError:
-                    await db.commit()
-                    raise
-                db.add(
-                    ImportedDocument(
-                        company_id=company_id,
-                        import_id=import_pk,
-                        software=software or manifest.source_program_name,
-                        export_name=file_name[:255],
-                        path=entry.path,
-                        filename=fname,
-                        content_type=ctype,
-                        byte_size=len(content),
-                        sha256=digest,
-                        storage_key=stored_key,
-                        kept_by_user_id=user_id,
-                    )
-                )
-                there.add((entry.path, digest))
-                kept += 1
-                del content
-            await db.commit()
-
-        await progress(max(total_work, 1), max(total_work, 1))
-    finally:
-        await asyncio.to_thread(source.close)
-
-    if broken:
-        listed = result["skipped"]
-        room = max(0, export_archive._LISTED - len(listed))
-        listed.extend(
-            {"path": entry.path, "reason": export_archive.Skip.BROKEN.value}
-            for entry in broken[:room]
-        )
-        result["skipped_count"] += len(broken)
-        result["documents"] -= len(broken)
-        result["bytes"] -= sum(entry.info.file_size for entry in broken)
-    result["kept"] = kept
-    result["already_kept"] = already
-    result["attached"] = attached_count
-    result["already_attached"] = already_attached
-    result["products_added"] = products_added
-    return result

@@ -87,9 +87,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </ul>
 
       <ul class="skjer" id="skjer-slettes" hidden>
-        <li>
+        <li id="skjer-slettes-tom">
           Ingenting er ført i regnskapet, så det er ingenting å oppbevare. Selskapet slettes med en
           gang og kan ikke hentes tilbake.
+        </li>
+        <li id="skjer-slettes-test" hidden>
+          Dette er et testforetak. Alle testbilag, testfakturaer og opplastede vedlegg slettes med
+          en gang uten fem års oppbevaringsplikt, og kan ikke hentes tilbake.
         </li>
       </ul>
 
@@ -150,6 +154,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <p id="ferdig-slettet" hidden>
       <span data-company-name></span> er slettet. Det var ingenting ført i regnskapet, så ingenting
       er tatt vare på.
+    </p>
+    <p id="ferdig-slettet-test" hidden>
+      <span data-company-name></span> er slettet. Alle testdata er fjernet med en gang.
     </p>
     <div class="handlinger">
       <a class="btn btn-primary" href="/">Til oversikten</a>
@@ -292,7 +299,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     link.className = 'btn btn-ghost btn-small';
     link.href = `/saft/?aar=${year}`;
     link.target = '_blank';
-    link.rel = 'noopener';
+    link.rel = 'noopener noreferrer';
     link.textContent = `Last ned SAF-T for ${year}`;
     item.append(label, link);
     return item;
@@ -339,6 +346,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function render(current: ClosurePlan): void {
     plan = current;
     const kept = current.outcome === 'kept';
+    const isTest = current.is_test === true || company.is_test === true;
     const saft = asksForSaft(current);
     show(el('#saft'), saft);
     el<HTMLAnchorElement>('#last-ned-komplett').href = fullExportUrl(company.id);
@@ -347,6 +355,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#skjer-nr'), saft);
     show(el('#skjer-beholdes'), kept);
     show(el('#skjer-slettes'), !kept);
+    show(el('#skjer-slettes-tom'), !kept && !isTest);
+    show(el('#skjer-slettes-test'), !kept && isTest);
     paintRetain();
 
     const members = el('#skjer-medlemmer');
@@ -382,9 +392,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     for (const node of document.querySelectorAll<HTMLElement>('[data-company-name]')) {
       node.textContent = company.name;
     }
+    const isTest = plan?.is_test === true || company.is_test === true;
     show(el('#steg'), false);
     show(el('#ferdig-beholdes'), outcome === 'kept');
-    show(el('#ferdig-slettet'), outcome === 'deleted');
+    show(el('#ferdig-slettet'), outcome === 'deleted' && !isTest);
+    show(el('#ferdig-slettet-test'), outcome === 'deleted' && isTest);
     show(el('#ferdig'), true);
   }
 

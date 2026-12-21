@@ -17,7 +17,7 @@ any authenticated ``POST``, ``PUT`` or ``PATCH`` activates this mechanism:
      :class:`IdempotencyConflictError` (409 ``idempotency_conflict``).
    - Live in-flight record with matching hash -> raises
      :class:`IdempotencyInProgressError` (409 ``idempotency_in_progress``).
-2. :func:`idempotency_middleware` captures the response after the route's own
+2. :class:`IdempotencyMiddleware` captures the response after the route's own
    database session commits:
    - ``200 <= status_code < 300`` and body <= 2 MiB -> stores the exact status,
      content-type, optional ``Location``, and bytes, marking ``completed``.
@@ -31,18 +31,19 @@ so one-time secrets cannot be replayed out of the idempotency table.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 
-from fastapi import Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi import Request
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.identity.errors import (
@@ -76,7 +77,9 @@ _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH"})
 _FORBIDDEN_PREFIXES = (
     "/api/v1/auth/",
     "/api/v1/oauth/",
+    "/api/v1/mcp",
     "/api/v1/idporten/",
+    "/api/v1/skatt/idporten/",
     "/api/v1/agent/token",
     "/api/v1/agent/revoke",
     "/api/v1/account/totp",
@@ -94,6 +97,8 @@ _FORBIDDEN_SUFFIXES = (
     "/integrasjonsnokler",
     "/webhooks",
     "/roter",
+    "/roter-webhook",
+    "/koblinger",
     "/kalender",
     "/delingslenker",
     "/utsendelse/epost/send",
@@ -101,6 +106,7 @@ _FORBIDDEN_SUFFIXES = (
     "/send-again",
     "/ki/backend",
 )
+_FORBIDDEN_SEGMENTS = ("/koblinger/oauth/",)
 
 
 @dataclass(frozen=True)
@@ -138,9 +144,17 @@ def _session_factory(request: Request) -> async_sessionmaker[AsyncSession]:
     return factory
 
 
-def _is_forbidden_path(path: str) -> bool:
+def is_forbidden_path(path: str) -> bool:
+    """Return whether ``path`` must never cache responses in ``idempotency_record``."""
     normalized = path.rstrip("/")
-    return normalized.startswith(_FORBIDDEN_PREFIXES) or normalized.endswith(_FORBIDDEN_SUFFIXES)
+    return (
+        normalized.startswith(_FORBIDDEN_PREFIXES)
+        or normalized.endswith(_FORBIDDEN_SUFFIXES)
+        or any(segment in normalized for segment in _FORBIDDEN_SEGMENTS)
+    )
+
+
+_is_forbidden_path = is_forbidden_path
 
 
 def _validate_header(raw: str) -> str:
@@ -187,7 +201,7 @@ async def claim_or_replay(
     key = _validate_header(raw_key)
     path = request.url.path
     content_type = (request.headers.get("content-type") or "").lower()
-    if content_type.startswith("multipart/") or _is_forbidden_path(path):
+    if content_type.startswith("multipart/") or is_forbidden_path(path):
         raise IdempotencyNotSupportedError(
             "Idempotency-Key støttes ikke for filopplastinger eller "
             "endepunkter som utsteder hemmeligheter."
@@ -299,123 +313,128 @@ async def _complete_claim(
         logger.exception("Could not persist idempotency result %d", pending.record_id)
 
 
-async def idempotency_middleware(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]]
-) -> Response:
-    """Persist 2xx responses for claimed ``Idempotency-Key`` requests and clean up errors."""
-    try:
-        response = await call_next(request)
-    except BaseException:
-        pending = getattr(request.state, "idempotency_pending", None)
-        if isinstance(pending, PendingIdempotency):
-            import asyncio
+def _pending_from_scope(scope: Scope) -> PendingIdempotency | None:
+    state = scope.get("state")
+    if not isinstance(state, dict):
+        return None
+    pending = state.get("idempotency_pending")
+    return pending if isinstance(pending, PendingIdempotency) else None
 
-            await asyncio.shield(_delete_claim(pending))
-        raise
 
-    pending = getattr(request.state, "idempotency_pending", None)
-    if not isinstance(pending, PendingIdempotency):
-        return response
+class IdempotencyMiddleware:
+    """Pure ASGI middleware persisting 2xx responses for claimed ``Idempotency-Key`` writes.
 
-    if not (200 <= response.status_code < 300):
-        await _delete_claim(pending)
-        return response
+    Replaces Starlette's ``BaseHTTPMiddleware`` so non-idempotent requests pay
+    zero buffering/task-group overhead and clean ``ClientDisconnect`` returns
+    never fail with ``RuntimeError("No response returned.")``.
+    """
 
-    content_type = response.headers.get("content-type")
-    if content_type and "text/event-stream" in content_type.lower():
-        # Streaming SSE responses (e.g. KI chat) are never buffered for replay.
-        await _delete_claim(pending)
-        return response
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
 
-    try:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        buffering = False
+        passthrough = False
+        too_large = False
+        body_complete = False
+        start_message: Message | None = None
+        status_code = 0
+        content_type: str | None = None
+        location: str | None = None
         chunks: list[bytes] = []
         total = 0
-        too_large = False
-        body_iterator = getattr(response, "body_iterator", None)
-        if body_iterator is not None:
-            it = body_iterator.__aiter__()
-            async for chunk in it:
-                piece = chunk if isinstance(chunk, bytes) else bytes(chunk)
+
+        async def _flush_buffered() -> None:
+            nonlocal buffering, passthrough, too_large
+            too_large = True
+            buffering = False
+            passthrough = True
+            if start_message is not None:
+                await send(start_message)
+            for buffered in chunks:
+                await send({"type": "http.response.body", "body": buffered, "more_body": True})
+            chunks.clear()
+
+        async def wrapped_send(message: Message) -> None:
+            nonlocal buffering, passthrough, body_complete
+            nonlocal start_message, status_code, content_type, location, total
+
+            msg_type = message["type"]
+            if msg_type == "http.response.start":
+                pending_now = _pending_from_scope(scope)
+                if pending_now is None:
+                    passthrough = True
+                    await send(message)
+                    return
+                status_code = int(message["status"])
+                resp_headers = Headers(raw=message.get("headers", ()))
+                content_type = resp_headers.get("content-type")
+                location = resp_headers.get("location")
+                if not (200 <= status_code < 300) or (
+                    content_type is not None and "text/event-stream" in content_type.lower()
+                ):
+                    passthrough = True
+                    await send(message)
+                    return
+                buffering = True
+                start_message = message
+                return
+
+            if msg_type == "http.response.body":
+                if not buffering or passthrough:
+                    await send(message)
+                    return
+                raw_chunk = message.get("body", b"")
+                piece = raw_chunk if isinstance(raw_chunk, bytes) else bytes(raw_chunk)
+                more_body = bool(message.get("more_body", False))
+                if total + len(piece) > MAX_CACHED_BODY_BYTES:
+                    await _flush_buffered()
+                    await send(
+                        {"type": "http.response.body", "body": piece, "more_body": more_body}
+                    )
+                    return
                 total += len(piece)
-                chunks.append(piece)
-                if total > MAX_CACHED_BODY_BYTES:
-                    too_large = True
-                    break
-            if too_large:
-                await _delete_claim(pending)
+                if piece:
+                    chunks.append(piece)
+                if not more_body:
+                    body_complete = True
+                return
 
-                async def _passthrough() -> AsyncIterator[bytes]:
-                    for buffered in chunks:
-                        yield buffered
-                    chunks.clear()
-                    async for rest in it:
-                        yield rest if isinstance(rest, bytes) else bytes(rest)
+            if buffering:
+                await _flush_buffered()
+            await send(message)
 
-                streamed = StreamingResponse(
-                    _passthrough(),
-                    status_code=response.status_code,
-                    background=response.background,
-                )
-                existing_lower = {k.decode("latin-1").lower() for k, _ in streamed.raw_headers}
-                for k, v in response.raw_headers:
-                    name = k.decode("latin-1").lower()
-                    if name == "content-length":
-                        continue
-                    if name == "content-type" and "content-type" in existing_lower:
-                        continue
-                    streamed.raw_headers.append((k, v))
-                return streamed
-            raw_body = b"".join(chunks)
-        else:
-            raw_body = bytes(getattr(response, "body", b""))
-            too_large = len(raw_body) > MAX_CACHED_BODY_BYTES
-    except BaseException:
-        # Post-header commit / background / streaming error or cancellation
-        # surfaced through body_iterator: release the claim so the key is not
-        # wedged for 2 minutes.
-        import asyncio
+        try:
+            await self.app(scope, receive, wrapped_send)
+        except BaseException:
+            pending = _pending_from_scope(scope)
+            if pending is not None:
+                await asyncio.shield(_delete_claim(pending))
+            raise
 
-        await asyncio.shield(_delete_claim(pending))
-        raise
+        pending = _pending_from_scope(scope)
+        if pending is None:
+            return
 
-    if too_large:
-        await _delete_claim(pending)
-    else:
+        if not body_complete or too_large or start_message is None:
+            await _delete_claim(pending)
+            return
+
+        raw_body = b"".join(chunks)
+        chunks.clear()
         await _complete_claim(
             pending,
-            status_code=response.status_code,
+            status_code=status_code,
             content_type=content_type,
-            location=response.headers.get("location"),
+            location=location,
             body=raw_body,
         )
-
-    # Rebuild the response with the buffered bytes, preserving every header/cookie
-    # verbatim without duplicating Content-Length or Content-Type.
-    rebuilt = Response(
-        content=raw_body,
-        status_code=response.status_code,
-        background=response.background,
-    )
-    existing_lower = {k.decode("latin-1").lower() for k, _ in rebuilt.raw_headers}
-    for k, v in response.raw_headers:
-        name = k.decode("latin-1").lower()
-        if name == "content-length":
-            continue
-        if name == "content-type" and "content-type" in existing_lower:
-            continue
-        rebuilt.raw_headers.append((k, v))
-    return rebuilt
-
-
-async def purge_for_actor(
-    db: AsyncSession, *, actor_key: str, company_scope: int | None = None
-) -> int:
-    """Drop cached idempotency responses when a member's access or role changes."""
-    stmt = delete(IdempotencyRecord).where(IdempotencyRecord.actor_key == actor_key)
-    if company_scope is not None:
-        stmt = stmt.where(IdempotencyRecord.company_scope == company_scope)
-    result = await db.execute(stmt.execution_options(synchronize_session=False))
-    return int(getattr(result, "rowcount", 0) or 0)
+        await send(start_message)
+        await send({"type": "http.response.body", "body": raw_body, "more_body": False})
 
 
 async def purge_for_user(

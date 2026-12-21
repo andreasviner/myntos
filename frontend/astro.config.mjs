@@ -10,7 +10,12 @@ import { SJEKKET as FLYTTING_SJEKKET } from './src/data/flytting.ts';
 import { SJEKKET as GRATIS_SJEKKET } from './src/data/gratisRegnskap.ts';
 import { SJEKKET as KALKULATOR_SJEKKET } from './src/data/kalkulatorer.ts';
 import { SJEKKET as SAMMENLIGN_SJEKKET } from './src/data/sammenligning.ts';
+import { SJEKKET as SELSKAPSFORMER_SJEKKET } from './src/data/selskapsformer.ts';
 import { isIndexable } from './src/lib/indexing.ts';
+
+const KID_OCR_SJEKKET = '2026-12-13';
+const VOEC_SJEKKET = '2026-12-17';
+const LLMS_DOCS_SJEKKET = '2026-12-21';
 
 /**
  * Verifiable `lastmod` dates for pages backed by a dated primary-source table.
@@ -22,9 +27,13 @@ import { isIndexable } from './src/lib/indexing.ts';
 function verifiedLastmod(pathname) {
   if (pathname === '/gratis-regnskapsprogram/') return GRATIS_SJEKKET;
   if (pathname.startsWith('/kalkulator/')) return KALKULATOR_SJEKKET;
+  if (pathname.startsWith('/regnskapsprogram/')) return SELSKAPSFORMER_SJEKKET;
   if (pathname.startsWith('/sammenlign/')) return SAMMENLIGN_SJEKKET;
   if (pathname.startsWith('/kom-i-gang/')) return FLYTTING_SJEKKET;
   if (pathname === '/bankpriser/') return BANKPRISER_SJEKKET;
+  if (pathname === '/kid-og-ocr/') return KID_OCR_SJEKKET;
+  if (pathname === '/voec-og-importmva/') return VOEC_SJEKKET;
+  if (pathname === '/llms/') return LLMS_DOCS_SJEKKET;
   return undefined;
 }
 

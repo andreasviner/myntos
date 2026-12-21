@@ -100,6 +100,25 @@ class AttachmentResponse(BaseModel):
     sha256: str
 
 
+class RemoveAttachmentRequest(BaseModel):
+    """Optional note explaining why a mistakenly uploaded document was removed."""
+
+    reason: str | None = Field(default=None, max_length=255)
+
+
+class RemovedAttachmentResponse(BaseModel):
+    """A document marked removed from a voucher, kept in the § 13 audit trail."""
+
+    id: int
+    filename: str
+    content_type: str
+    byte_size: int
+    sha256: str
+    removed_at: datetime
+    removed_by_name: str | None = None
+    removed_reason: str | None = None
+
+
 class DuplicateDocumentCheckRequest(BaseModel):
     """SHA-256 digests of files a user or agent is about to upload as bilag."""
 
@@ -193,6 +212,9 @@ class CashFlowResponse(BaseModel):
     # the entry came from an agent or an integration rather than this page.
     created_via: str | None = None
     attachments: list[AttachmentResponse]
+    #: Documents previously attached to this voucher and marked removed while
+    #: remaining archived for bokføringsloven § 13 audit traceability.
+    removed_attachments: list[RemovedAttachmentResponse] = []
     #: The lines of a composite entry, whose ``type_code`` is ``sammensatt``.
     #: Empty for an ordinary entry. On a composite entry ``tax_code`` is null
     #: (each line has its own) and ``vat_amount`` is the VAT that moved with
@@ -260,6 +282,11 @@ class CreateCashFlowRequest(BaseModel):
     # VAT-free addition or deduction line (code 0).
     vat_amount: Decimal | None = Field(default=None, ge=0)
     payment_method: PaymentMethod = PaymentMethod.BANK
+    # Optional GL payment account (e.g. "1960" for a broker/foreign account or
+    # "1921" for a savings account) when payment_method is "bank". Must exist
+    # in the company's chart of accounts, be active, and be marked as a bank
+    # account (1920, 1900, or is_bank_account=True).
+    payment_account_number: str | None = Field(default=None, max_length=32)
     # Optional: plenty of payments have no counterparty worth registering, and
     # demanding one makes people invent placeholder suppliers.
     party_id: int | None = None
@@ -295,6 +322,11 @@ class CreateCompositeRequest(BaseModel):
     description: str = Field(min_length=1, max_length=255)
     lines: list[CompositeLineRequest] = Field(min_length=2, max_length=MAX_COMPOSITE_PARTS)
     payment_method: PaymentMethod = PaymentMethod.BANK
+    # Optional GL payment account (e.g. "1960" for a broker/foreign account or
+    # "1921" for a savings account) when payment_method is "bank". Must exist
+    # in the company's chart of accounts, be active, and be marked as a bank
+    # account (1920, 1900, or is_bank_account=True).
+    payment_account_number: str | None = Field(default=None, max_length=32)
     party_id: int | None = None
 
 

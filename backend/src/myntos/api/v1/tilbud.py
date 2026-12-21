@@ -21,7 +21,7 @@ from myntos.core.clock import as_utc
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura.models import DEFAULT_LANGUAGE, MAX_INVOICE_NOTE_LENGTH
 from myntos.domain.faktura.totals import totals as faktura_totals
-from myntos.domain.faktura.vat import percent
+from myntos.domain.faktura.vat import clean_decimal, percent
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.tilbud import pdf as tilbud_pdf
 from myntos.domain.tilbud import service as tilbud_service
@@ -190,10 +190,10 @@ def _line_response(line: QuoteLine) -> QuoteLineResponse:
         line_no=line.line_no,
         product_id=line.product_id,
         description=line.description,
-        quantity=line.quantity,
+        quantity=clean_decimal(line.quantity),
         unit=line.unit,
         unit_price=line.unit_price,
-        discount_percent=line.discount_percent,
+        discount_percent=clean_decimal(line.discount_percent),
         tax_code=line.tax_code,
         tax_rate_percent=percent(line.tax_rate),
         income_account_number=line.income_account_number,

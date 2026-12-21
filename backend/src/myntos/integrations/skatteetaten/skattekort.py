@@ -1,29 +1,38 @@
-"""Skatteetaten Skattekort til arbeidsgiver API HTTP client.
+"""Skatteetaten Skattekort til arbeidsgiver API HTTP client (OpenAPI 3.0.1).
 
 Fetches employee electronic tax cards (skattekort) from Skatteetaten using
 Maskinporten + Altinn 3 systembruker (:data:`SCOPE`, Altinn resource
 ``ske-skattekort-til-arbeidsgiver``).
 
-Two-step async protocol (Skatteetaten ``skattekort-til-arbeidsgiver``):
-1. ``POST /bestill``: order tax cards for a list of employee national IDs
-   (fødselsnummer / D-nummer) for an income year; returns a
-   ``bestillingsreferanse`` (or inline tax cards if already ready).
-2. ``GET /hent/{bestillingsreferanse}``: fetch the tax-card batch for that
-   order reference.
+Two-step async protocol (``skatteetaten/skattekort-til-arbeidsgiver`` v3.0.1):
+1. ``POST /api/forskudd/bestillSkattekort?idempotensid=<uuid4>``: order tax
+   cards for up to 1 000 employee national IDs (fødselsnummer / D-nummer) for
+   an income year; returns ``bestillingsreferanse`` (e.g. ``BR12345``).
+2. Poll ``GET /api/forskudd/skattekortTilArbeidsgiver/svar/{bestillingsid}``
+   with 2+ second intervals while HTTP ``204 No Content`` is returned until
+   HTTP ``200 OK`` delivers ``SkattekortTilArbeidsgiver`` JSON.
 
-Neither employee fødselsnummer nor raw upstream payloads are ever logged.
+Neither employee fødselsnummer, employer orgnr, contact details, nor raw
+upstream payloads are ever logged.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+import re
+import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
 from myntos.core.config import Settings, get_settings
+from myntos.domain.ledger.posting import ZERO
 from myntos.domain.lonn.skattetrekk import SkattekortType
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten._common import parse_error_payload
@@ -32,13 +41,53 @@ logger = logging.getLogger(__name__)
 
 SCOPE = "skatteetaten:skattekorttilarbeidsgiver"
 RESOURCE = systemregister.SKATTEKORT_RESOURCE
-_BASE_PATH = "/api/skattekorttilarbeidsgiver/v1"
+_BASE_PATH = "/api/forskudd"
+_ORDER_PATH = "/bestillSkattekort"
+_ANSWER_PATH = "/skattekortTilArbeidsgiver/svar"
+MAX_FNRS_PER_ORDER = 1000
+_FALLBACK_CONTACT_EMAIL = "kontakt@myntos.no"
 _HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+
+# Skatteetaten OpenAPI 3.0.1 instructs polling every 2+ seconds until HTTP 200.
+_POLL_DELAYS: tuple[float, ...] = (2.0, 2.0, 2.5, 3.0, 3.0, 3.5, 4.0, 4.0, 5.0, 5.0)
+
+# Skatteetaten Kontaktinformasjon.epostadresse pattern: [\w-+.]+@([\w-]+\.)+[\w-]{2,10}
+# Restrict to ASCII word characters so Java regex validation always accepts it.
+_SKE_EMAIL_RE = re.compile(r"^[A-Za-z0-9_.+-]+@([A-Za-z0-9-]+\.)+[A-Za-z0-9-]{2,10}$")
+_ORGNR_RE = re.compile(r"^[0-9]{9}$")
+_FNR_RE = re.compile(r"^[0-9]{11}$")
+
+_PRIMARY_TREKKODE_PRIORITY: tuple[str, ...] = (
+    "loennfrahovedarbeidsgiver",
+    "loennfrabiarbeidsgiver",
+    "loennfranav",
+    "pensjon",
+    "pensjonfranav",
+)
+_SECONDARY_TREKKODE_PRIORITY: tuple[str, ...] = (
+    "loennfrabiarbeidsgiver",
+    "loennfrahovedarbeidsgiver",
+    "loennfranav",
+    "pensjon",
+    "pensjonfranav",
+)
+_NON_DELIVERABLE_RESULTS: frozenset[str] = frozenset(
+    {
+        "ugyldigOrganisasjonsnummer",
+        "ugyldigFoedselsEllerDnummer",
+        "registrertSomDoed",
+    }
+)
 
 
 def _client() -> httpx.AsyncClient:
     """Seam for tests to supply an ``httpx.MockTransport``."""
     return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+
+
+async def _sleep(seconds: float) -> None:
+    """Seam for tests to avoid real wall-clock waits while polling Skattekort orders."""
+    await asyncio.sleep(seconds)
 
 
 class SkatteetatenSkattekortError(Exception):
@@ -50,11 +99,15 @@ class SkatteetatenSkattekortError(Exception):
         *,
         status_code: int | None = None,
         code: str | None = None,
+        correlation_id: str | None = None,
+        detail_keys: tuple[str, ...] = (),
     ) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.code = code
+        self.correlation_id = correlation_id
+        self.detail_keys = detail_keys
 
 
 class SkatteetatenSkattekortNotConfiguredError(SkatteetatenSkattekortError):
@@ -72,11 +125,14 @@ class FetchedTaxCard:
     frikort_belop: Decimal | None = None
     identifikator: str | None = None
     year: int | None = None
+    resultat: str = "skattekortopplysningerOK"
+    deliverable: bool = True
 
 
 @dataclass(frozen=True)
 class SkattekortOrderResult:
     bestillingsreferanse: str
+    dialogreferanse: str | None = None
     cards: tuple[FetchedTaxCard, ...] = ()
 
 
@@ -98,6 +154,8 @@ def base_url(settings: Settings | None = None) -> str:
         raise SkatteetatenSkattekortNotConfiguredError(
             "Skatteetaten Skattekort API er ikke konfigurert på denne installasjonen."
         )
+    if raw.endswith(_BASE_PATH):
+        return raw
     return f"{raw}{_BASE_PATH}"
 
 
@@ -105,109 +163,339 @@ def _parse_decimal(value: Any) -> Decimal | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        return Decimal(str(value).strip().replace(",", "."))
+        dec = Decimal(str(value).strip().replace(",", "."))
+        if not dec.is_finite():
+            return None
+        return dec
     except (InvalidOperation, ValueError):
         return None
 
 
-def _parse_error(response: httpx.Response) -> SkatteetatenSkattekortError:
-    parsed = parse_error_payload(
-        response,
-        default_message=f"Skatteetaten Skattekort API svarte HTTP {response.status_code}.",
+def _parse_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned.isdigit():
+            return int(cleaned)
+    return None
+
+
+def _parse_json_decimal(response: httpx.Response) -> Any:
+    return json.loads(response.text, parse_float=Decimal)
+
+
+def _friendly_error_message(
+    *,
+    status_code: int,
+    code: str | None,
+    fallback: str,
+) -> str:
+    """Return a clear, zero-PII Norwegian error message for Skatteetaten responses."""
+    if status_code in (401, 403):
+        return (
+            "Skatteetaten avviste forespørselen om skattekort (mangler gyldig tilgang). "
+            "Kontroller at selskapets Altinn-systembruker har tilgang til "
+            "«Skattekort til arbeidsgiver» (tilgangspakke Lønn)."
+        )
+    if code == "FOR_001":
+        return "Skatteetaten avviste skattekortbestillingen fordi opplysningene ikke validerte."
+    if code == "FOR_002":
+        return "Skatteetaten klarte ikke å tolke skattekortbestillingen."
+    if code == "FOR_003":
+        return "Ugyldig bestillingsreferanse ved henting av skattekort fra Skatteetaten."
+    if code == "FOR_004":
+        return "Skatteetaten krevde arbeidsgiver i skattekortbestillingen."
+    if status_code >= 500:
+        return (
+            f"Skatteetatens tjeneste for skattekort svarte med midlertidig feil "
+            f"(HTTP {status_code}). Prøv igjen om et øyeblikk."
+        )
+    return fallback
+
+
+def _parse_and_log_error(
+    response: httpx.Response,
+    *,
+    method: str,
+    endpoint_template: str,
+) -> SkatteetatenSkattekortError:
+    default_msg = f"Skatteetaten Skattekort API svarte HTTP {response.status_code}."
+    parsed = parse_error_payload(response, default_message=default_msg)
+    message = _friendly_error_message(
+        status_code=response.status_code,
+        code=parsed.code,
+        fallback=parsed.message or default_msg,
+    )
+    keys_str = ",".join(parsed.detail_keys) if parsed.detail_keys else "-"
+    # Log diagnostic details at WARNING here; domain_error_handler emits the single
+    # authoritative ERROR row on /drift/ when SkattekortRemoteError (HTTP 502) escapes.
+    logger.warning(
+        "Skatteetaten Skattekort %s %s failed: HTTP %d code=%s correlation_id=%s detail_keys=%s",
+        method,
+        endpoint_template,
+        response.status_code,
+        parsed.code or "-",
+        parsed.correlation_id or "-",
+        keys_str,
     )
     return SkatteetatenSkattekortError(
-        parsed.message, status_code=response.status_code, code=parsed.code
+        message,
+        status_code=response.status_code,
+        code=parsed.code,
+        correlation_id=parsed.correlation_id,
+        detail_keys=parsed.detail_keys,
     )
 
 
-def _parse_cards(payload: Any, *, default_year: int | None = None) -> tuple[FetchedTaxCard, ...]:
+def _resolve_contact(contact_email: str | None) -> tuple[dict[str, str], str]:
+    """Build valid ``kontaktinformasjon`` + ``varslingstype`` per OpenAPI 3.0.1."""
+    cleaned = (contact_email or "").strip()
+    if cleaned and _SKE_EMAIL_RE.match(cleaned):
+        return {"epostadresse": cleaned}, "VARSEL_VED_FOERSTE_ENDRING"
+    return {"epostadresse": _FALLBACK_CONTACT_EMAIL}, "INGEN_VARSEL"
+
+
+def _normalize_trekkode(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    return raw.strip().lower().replace("_", "")
+
+
+def _select_forskuddstrekk(
+    entries: list[dict[str, Any]], *, is_primary_employer: bool
+) -> dict[str, Any] | None:
+    if not entries:
+        return None
+    priority = _PRIMARY_TREKKODE_PRIORITY if is_primary_employer else _SECONDARY_TREKKODE_PRIORITY
+    by_code: dict[str, dict[str, Any]] = {}
+    for item in entries:
+        code = _normalize_trekkode(item.get("trekkode"))
+        if code and code not in by_code:
+            by_code[code] = item
+    for wanted in priority:
+        if wanted in by_code:
+            return by_code[wanted]
+    return entries[0]
+
+
+def _has_kildeskatt_flag(entry: dict[str, Any]) -> bool:
+    raw_info = entry.get("tilleggsopplysning")
+    items: list[str] = []
+    if isinstance(raw_info, list):
+        items = [str(v) for v in raw_info if v is not None]
+    elif isinstance(raw_info, str):
+        items = [raw_info]
+    for item in items:
+        norm = item.strip().lower().replace("_", "")
+        if "kildeskatt" in norm:
+            return True
+    return False
+
+
+def _extract_employee_entries(
+    payload: dict[str, Any], *, orgnr: str | None = None
+) -> list[dict[str, Any]]:
+    """Extract ``SkattekortMelding`` items from ``SkattekortTilArbeidsgiver`` JSON."""
+    raw_employers = payload.get("arbeidsgiver")
+    if isinstance(raw_employers, list):
+        collected: list[dict[str, Any]] = []
+        matched_employer = False
+        for employer in raw_employers:
+            if not isinstance(employer, dict):
+                continue
+            ident = employer.get("arbeidsgiveridentifikator")
+            emp_orgnr = (
+                str(ident.get("organisasjonsnummer") or "").strip()
+                if isinstance(ident, dict)
+                else ""
+            )
+            if orgnr and emp_orgnr and emp_orgnr != orgnr and len(raw_employers) > 1:
+                continue
+            if orgnr and emp_orgnr == orgnr:
+                matched_employer = True
+            workers = employer.get("arbeidstaker")
+            if isinstance(workers, list):
+                collected.extend(w for w in workers if isinstance(w, dict))
+        if collected or matched_employer or not payload.get("arbeidstakere"):
+            return collected
+
+    # Defensive fallback for simplified/legacy fixtures without an arbeidsgiver wrapper.
+    for key in ("arbeidstaker", "arbeidstakere", "skattekort", "skattekortListe"):
+        raw = payload.get(key)
+        if isinstance(raw, list):
+            return [w for w in raw if isinstance(w, dict)]
+    return []
+
+
+def _parse_cards(
+    payload: Any,
+    *,
+    default_year: int | None = None,
+    orgnr: str | None = None,
+    primary_by_fnr: Mapping[str, bool] | None = None,
+) -> tuple[FetchedTaxCard, ...]:
     if not isinstance(payload, dict):
-        logger.error("Skatteetaten Skattekort API returned non-object JSON")
-        raise SkatteetatenSkattekortError(
-            "Uventet svar fra Skatteetaten ved henting av skattekort."
-        )
-    raw_list = (
-        payload.get("arbeidstakere")
-        or payload.get("skattekort")
-        or payload.get("skattekortListe")
-        or []
-    )
-    if not isinstance(raw_list, list):
-        logger.error("Skatteetaten Skattekort API returned non-list tax cards")
+        logger.warning("Skatteetaten Skattekort API returned non-object JSON")
         raise SkatteetatenSkattekortError(
             "Uventet svar fra Skatteetaten ved henting av skattekort."
         )
 
+    top_status = str(payload.get("status") or "").strip().upper()
+    if top_status and top_status != "FORESPOERSEL_OK":
+        if top_status == "INGEN_ENDRINGER":
+            return ()
+        if top_status == "UGYLDIG_INNTEKTSAAR":
+            logger.warning(
+                "Skatteetaten Skattekort answer returned status=%s",
+                top_status,
+            )
+            raise SkatteetatenSkattekortError(
+                "Skatteetaten har ikke åpnet skattekort for valgt inntektsår ennå, "
+                "eller inntektsåret er ugyldig.",
+                status_code=422,
+                code=top_status,
+            )
+        logger.warning("Skatteetaten Skattekort answer returned unexpected status=%s", top_status)
+        raise SkatteetatenSkattekortError(
+            "Skatteetaten avviste forespørselen om skattekort.",
+            status_code=502,
+            code=top_status,
+        )
+
+    entries = _extract_employee_entries(payload, orgnr=orgnr)
     results: list[FetchedTaxCard] = []
-    for entry in raw_list:
-        if not isinstance(entry, dict):
-            continue
+    for entry in entries:
         fnr_raw = entry.get("arbeidstakeridentifikator") or entry.get("fnr") or entry.get("id")
-        if not isinstance(fnr_raw, str) or len(fnr_raw.strip()) != 11:
+        if not isinstance(fnr_raw, str):
             continue
         fnr = fnr_raw.strip()
-        ident = (
-            str(entry["skattekortidentifikator"]).strip()
-            if entry.get("skattekortidentifikator")
-            else None
-        )
-        year_val = entry.get("inntektsaar") or payload.get("inntektsaar") or default_year
-        year = int(year_val) if isinstance(year_val, int) else default_year
+        if not _FNR_RE.match(fnr):
+            continue
 
-        if entry.get("resultatPaaForespoersel") == "ikkeSkattekort" or entry.get("ikkeSkattekort"):
+        year = (
+            _parse_int(entry.get("inntektsaar"))
+            or _parse_int(payload.get("inntektsaar"))
+            or default_year
+        )
+        raw_card = entry.get("skattekort")
+        card_obj: dict[str, Any] = raw_card if isinstance(raw_card, dict) else {}
+        raw_ident = card_obj.get("skattekortidentifikator") or entry.get("skattekortidentifikator")
+        ident = str(raw_ident).strip() if raw_ident is not None and str(raw_ident).strip() else None
+
+        resultat = str(
+            entry.get("resultatForSkattekort")
+            or entry.get("resultatPaaForespoersel")
+            or "skattekortopplysningerOK"
+        ).strip()
+
+        if resultat in _NON_DELIVERABLE_RESULTS:
             results.append(
                 FetchedTaxCard(
                     fnr=fnr,
                     skattekort_type=SkattekortType.MANGLER,
                     identifikator=ident,
                     year=year,
+                    resultat=resultat,
+                    deliverable=False,
                 )
             )
             continue
 
-        # Accept either flat fields or nested ``skattekort`` / ``forskuddstrekk`` list.
-        raw_card = entry.get("skattekort")
-        card_obj: dict[str, Any] = raw_card if isinstance(raw_card, dict) else entry
-        trekk_list = card_obj.get("forskuddstrekk")
-        if isinstance(trekk_list, list) and trekk_list and isinstance(trekk_list[0], dict):
-            trekk: dict[str, Any] = trekk_list[0]
-        else:
-            trekk = card_obj
+        if resultat == "ikkeSkattekort" or entry.get("ikkeSkattekort"):
+            results.append(
+                FetchedTaxCard(
+                    fnr=fnr,
+                    skattekort_type=SkattekortType.MANGLER,
+                    identifikator=ident,
+                    year=year,
+                    resultat="ikkeSkattekort",
+                )
+            )
+            continue
 
-        raw_type = str(
-            trekk.get("skattekorttype")
-            or trekk.get("trekkode")
-            or trekk.get("type")
-            or card_obj.get("skattekorttype")
-            or ""
-        ).lower()
+        if resultat == "ikkeTrekkplikt":
+            results.append(
+                FetchedTaxCard(
+                    fnr=fnr,
+                    skattekort_type=SkattekortType.PROSENTKORT,
+                    prosent=ZERO,
+                    identifikator=ident,
+                    year=year,
+                    resultat="ikkeTrekkplikt",
+                )
+            )
+            continue
 
-        tabell = (
-            str(trekk["tabellnummer"]).strip()
-            if trekk.get("tabellnummer") is not None
-            else (str(trekk["tabell"]).strip() if trekk.get("tabell") is not None else None)
+        has_kildeskatt = _has_kildeskatt_flag(entry) or (
+            resultat == "trekkEtterReglerOmKildeskattPaaPensjon15Prosent"
         )
-        prosent = _parse_decimal(
-            trekk.get("prosentsats")
-            if trekk.get("prosentsats") is not None
-            else trekk.get("prosent")
-        )
-        frikort = _parse_decimal(
-            trekk.get("frikortbeloep")
-            if trekk.get("frikortbeloep") is not None
-            else trekk.get("frikortBelop")
-        )
+        is_primary = primary_by_fnr.get(fnr, True) if primary_by_fnr is not None else True
 
-        if "kildeskatt" in raw_type or trekk.get("erKildeskatt"):
+        raw_trekk = card_obj.get("forskuddstrekk")
+        trekk_items = (
+            [t for t in raw_trekk if isinstance(t, dict)] if isinstance(raw_trekk, list) else []
+        )
+        chosen = _select_forskuddstrekk(trekk_items, is_primary_employer=is_primary)
+
+        tabell: str | None = None
+        prosent: Decimal | None = None
+        frikort: Decimal | None = None
+        card_type = SkattekortType.MANGLER
+
+        if chosen is not None:
+            raw_tabell = chosen.get("trekktabell")
+            raw_frikort = chosen.get("frikort")
+            raw_prosent = chosen.get("trekkprosent")
+            if isinstance(raw_tabell, dict):
+                tabell_val = raw_tabell.get("tabellnummer")
+                tabell = str(tabell_val).strip() if tabell_val is not None else None
+                prosent = _parse_decimal(raw_tabell.get("prosentsats"))
+                card_type = SkattekortType.TABELLKORT
+            elif isinstance(raw_frikort, dict):
+                parsed_frikort = _parse_decimal(raw_frikort.get("frikortbeloep"))
+                frikort = parsed_frikort if parsed_frikort is not None else ZERO
+                card_type = SkattekortType.FRIKORT
+            elif isinstance(raw_prosent, dict):
+                prosent = _parse_decimal(raw_prosent.get("prosentsats"))
+                card_type = (
+                    SkattekortType.KILDESKATT if has_kildeskatt else SkattekortType.PROSENTKORT
+                )
+            else:
+                # Flat/legacy fallback if trekktabell/frikort/trekkprosent wrapper is absent.
+                tabell_val = chosen.get("tabellnummer") or chosen.get("tabell")
+                tabell = str(tabell_val).strip() if tabell_val is not None else None
+                prosent = _parse_decimal(
+                    chosen.get("prosentsats")
+                    if chosen.get("prosentsats") is not None
+                    else chosen.get("prosent")
+                )
+                frikort = _parse_decimal(
+                    chosen.get("frikortbeloep")
+                    if chosen.get("frikortbeloep") is not None
+                    else chosen.get("frikortBelop")
+                )
+                raw_type = _normalize_trekkode(
+                    chosen.get("skattekorttype") or chosen.get("trekkode") or chosen.get("type")
+                )
+                if has_kildeskatt or "kildeskatt" in raw_type or chosen.get("erKildeskatt"):
+                    card_type = SkattekortType.KILDESKATT
+                elif "frikort" in raw_type or (
+                    frikort is not None and not tabell and prosent is None
+                ):
+                    card_type = SkattekortType.FRIKORT
+                elif "tabell" in raw_type or tabell:
+                    card_type = SkattekortType.TABELLKORT
+                elif "prosent" in raw_type or prosent is not None:
+                    card_type = SkattekortType.PROSENTKORT
+        elif resultat == "trekkEtterReglerOmKildeskattPaaPensjon15Prosent":
             card_type = SkattekortType.KILDESKATT
-        elif "frikort" in raw_type or (frikort is not None and not tabell and prosent is None):
-            card_type = SkattekortType.FRIKORT
-        elif "tabell" in raw_type or tabell:
-            card_type = SkattekortType.TABELLKORT
-        elif "prosent" in raw_type or prosent is not None:
-            card_type = SkattekortType.PROSENTKORT
-        else:
-            card_type = SkattekortType.MANGLER
+            prosent = Decimal("15.00")
+        elif has_kildeskatt:
+            card_type = SkattekortType.KILDESKATT
+            prosent = Decimal("25.00")
 
         results.append(
             FetchedTaxCard(
@@ -218,6 +506,7 @@ def _parse_cards(payload: Any, *, default_year: int | None = None) -> tuple[Fetc
                 frikort_belop=frikort,
                 identifikator=ident,
                 year=year,
+                resultat=resultat,
             )
         )
     return tuple(results)
@@ -229,58 +518,104 @@ async def order_skattekort(
     orgnr: str,
     year: int,
     fnrs: list[str],
+    contact_email: str | None = None,
+    idempotency_id: str | None = None,
     settings: Settings | None = None,
 ) -> SkattekortOrderResult:
-    """POST ``/bestill`` to order electronic tax cards for ``fnrs``."""
-    url = f"{base_url(settings)}/bestill"
+    """POST ``/bestillSkattekort`` to start an async tax-card order for ``fnrs``."""
+    clean_orgnr = orgnr.strip()
+    if not _ORGNR_RE.match(clean_orgnr):
+        raise SkatteetatenSkattekortError("Ugyldig organisasjonsnummer for skattekortbestilling.")
+    clean_fnrs = [f.strip() for f in fnrs if _FNR_RE.match(f.strip())]
+    if not clean_fnrs:
+        raise SkatteetatenSkattekortError(
+            "Ingen gyldige 11-sifrede fødselsnumre å bestille skattekort for."
+        )
+    if len(clean_fnrs) > MAX_FNRS_PER_ORDER:
+        raise SkatteetatenSkattekortError(
+            f"Skatteetaten tillater høyst {MAX_FNRS_PER_ORDER} fødselsnumre per bestilling."
+        )
+
+    contact_info, varslingstype = _resolve_contact(contact_email)
+    idem_key = (idempotency_id or "").strip() or str(uuid.uuid4())
+    url = f"{base_url(settings)}{_ORDER_PATH}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
-    body = {
-        "arbeidsgiver": {"organisasjonsnummer": orgnr},
+    body: dict[str, Any] = {
         "inntektsaar": year,
-        "arbeidstakere": [{"arbeidstakeridentifikator": fnr} for fnr in fnrs],
+        "bestillingstype": "HENT_ALLE_OPPGITTE",
+        "kontaktinformasjon": contact_info,
+        "varslingstype": varslingstype,
+        "forespoerselOmSkattekortTilArbeidsgiver": {
+            "arbeidsgiver": [
+                {
+                    "arbeidsgiveridentifikator": {"organisasjonsnummer": clean_orgnr},
+                    "arbeidstakeridentifikator": clean_fnrs,
+                }
+            ]
+        },
     }
     try:
         async with _client() as client:
-            response = await client.post(url, json=body, headers=headers)
+            response = await client.post(
+                url,
+                params={"idempotensid": idem_key},
+                json=body,
+                headers=headers,
+            )
     except httpx.HTTPError as err:
-        logger.error("Skatteetaten Skattekort order failed: %s", type(err).__name__, exc_info=err)
+        logger.warning(
+            "Skatteetaten Skattekort POST %s transport error: %s",
+            _ORDER_PATH,
+            type(err).__name__,
+        )
         raise SkatteetatenSkattekortError(
             "Klarte ikke å nå Skatteetatens tjeneste for skattekort."
         ) from err
 
     if response.status_code >= 400:
-        if response.status_code in (401, 403):
-            logger.warning("Skatteetaten Skattekort order answered HTTP %d", response.status_code)
-        else:
-            logger.error("Skatteetaten Skattekort order answered HTTP %d", response.status_code)
-        raise _parse_error(response)
+        raise _parse_and_log_error(response, method="POST", endpoint_template=_ORDER_PATH)
 
     try:
-        payload: Any = response.json()
+        payload: Any = _parse_json_decimal(response)
     except ValueError as err:
-        logger.error("Skatteetaten Skattekort order returned unreadable JSON", exc_info=err)
+        logger.warning(
+            "Skatteetaten Skattekort POST %s returned unreadable JSON (HTTP %d)",
+            _ORDER_PATH,
+            response.status_code,
+        )
         raise SkatteetatenSkattekortError(
             "Uventet svar fra Skatteetaten ved bestilling av skattekort.",
             status_code=response.status_code,
         ) from err
 
-    ref = (
-        str(payload.get("bestillingsreferanse") or payload.get("referanse") or "").strip()
-        if isinstance(payload, dict)
-        else ""
-    )
-    inline_cards = _parse_cards(payload, default_year=year)
-    if not ref and not inline_cards:
-        logger.error("Skatteetaten Skattekort order returned neither reference nor tax cards")
+    if not isinstance(payload, dict):
+        logger.warning(
+            "Skatteetaten Skattekort POST %s returned non-object JSON (HTTP %d)",
+            _ORDER_PATH,
+            response.status_code,
+        )
         raise SkatteetatenSkattekortError(
-            "Skatteetaten returnerte verken bestillingsreferanse eller skattekort.",
+            "Uventet svar fra Skatteetaten ved bestilling av skattekort.",
             status_code=response.status_code,
         )
-    return SkattekortOrderResult(bestillingsreferanse=ref, cards=inline_cards)
+
+    ref = str(payload.get("bestillingsreferanse") or payload.get("referanse") or "").strip()
+    dialog_ref = str(payload["dialogreferanse"]).strip() if payload.get("dialogreferanse") else None
+    if not ref:
+        logger.warning(
+            "Skatteetaten Skattekort POST %s returned no bestillingsreferanse (HTTP %d)",
+            _ORDER_PATH,
+            response.status_code,
+        )
+        raise SkatteetatenSkattekortError(
+            "Skatteetaten returnerte ingen bestillingsreferanse for skattekortbestillingen.",
+            status_code=response.status_code,
+        )
+    return SkattekortOrderResult(bestillingsreferanse=ref, dialogreferanse=dialog_ref)
 
 
 async def fetch_skattekort_batch(
@@ -288,48 +623,66 @@ async def fetch_skattekort_batch(
     *,
     bestillingsreferanse: str,
     year: int,
+    orgnr: str | None = None,
+    primary_by_fnr: Mapping[str, bool] | None = None,
     settings: Settings | None = None,
 ) -> tuple[FetchedTaxCard, ...]:
-    """GET ``/hent/{bestillingsreferanse}`` to retrieve the ordered tax cards."""
-    from urllib.parse import quote
-
-    url = f"{base_url(settings)}/hent/{quote(bestillingsreferanse, safe='')}"
+    """Poll ``GET /skattekortTilArbeidsgiver/svar/{bestillingsid}`` until HTTP 200."""
+    url = f"{base_url(settings)}{_ANSWER_PATH}/{quote(bestillingsreferanse, safe='')}"
+    endpoint_template = f"{_ANSWER_PATH}/{{bestillingsid}}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
     }
+
+    response: httpx.Response | None = None
     try:
         async with _client() as client:
-            response = await client.get(url, headers=headers)
+            for attempt in range(len(_POLL_DELAYS) + 1):
+                response = await client.get(url, headers=headers)
+                if response.status_code != 204:
+                    break
+                if attempt < len(_POLL_DELAYS):
+                    await _sleep(_POLL_DELAYS[attempt])
     except httpx.HTTPError as err:
-        logger.error(
-            "Skatteetaten Skattekort batch fetch failed: %s", type(err).__name__, exc_info=err
+        logger.warning(
+            "Skatteetaten Skattekort GET %s transport error: %s",
+            endpoint_template,
+            type(err).__name__,
         )
         raise SkatteetatenSkattekortError(
             "Klarte ikke å hente bestilte skattekort fra Skatteetaten."
         ) from err
 
+    if response is None or response.status_code == 204:
+        logger.warning(
+            "Skatteetaten Skattekort GET %s still pending (HTTP 204) after %d polls",
+            endpoint_template,
+            len(_POLL_DELAYS) + 1,
+        )
+        raise SkatteetatenSkattekortError(
+            "Skatteetaten bruker litt tid på å klargjøre skattekortene. Prøv igjen om et øyeblikk.",
+            status_code=504,
+            code="SKATTEKORT_TIMEOUT",
+        )
+
     if response.status_code >= 400:
-        if response.status_code in (401, 403):
-            logger.warning(
-                "Skatteetaten Skattekort batch fetch answered HTTP %d", response.status_code
-            )
-        else:
-            logger.error(
-                "Skatteetaten Skattekort batch fetch answered HTTP %d", response.status_code
-            )
-        raise _parse_error(response)
+        raise _parse_and_log_error(response, method="GET", endpoint_template=endpoint_template)
 
     try:
-        payload: Any = response.json()
+        payload: Any = _parse_json_decimal(response)
     except ValueError as err:
-        logger.error("Skatteetaten Skattekort batch fetch returned unreadable JSON", exc_info=err)
+        logger.warning(
+            "Skatteetaten Skattekort GET %s returned unreadable JSON (HTTP %d)",
+            endpoint_template,
+            response.status_code,
+        )
         raise SkatteetatenSkattekortError(
             "Uventet svar fra Skatteetaten ved henting av skattekort.",
             status_code=response.status_code,
         ) from err
 
-    return _parse_cards(payload, default_year=year)
+    return _parse_cards(payload, default_year=year, orgnr=orgnr, primary_by_fnr=primary_by_fnr)
 
 
 async def fetch_skattekort_for_employees(
@@ -338,17 +691,42 @@ async def fetch_skattekort_for_employees(
     orgnr: str,
     year: int,
     fnrs: list[str],
+    contact_email: str | None = None,
+    primary_by_fnr: Mapping[str, bool] | None = None,
     settings: Settings | None = None,
 ) -> tuple[FetchedTaxCard, ...]:
-    """Order and fetch electronic tax cards for a list of employee fnrs."""
-    if not fnrs:
+    """Order, poll, and parse electronic tax cards (chunked to 1 000 fnrs/order)."""
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for raw in fnrs:
+        cleaned = raw.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            deduped.append(cleaned)
+    if not deduped:
         return ()
-    order = await order_skattekort(token, orgnr=orgnr, year=year, fnrs=fnrs, settings=settings)
-    if order.cards:
-        return order.cards
-    return await fetch_skattekort_batch(
-        token,
-        bestillingsreferanse=order.bestillingsreferanse,
-        year=year,
-        settings=settings,
-    )
+
+    all_cards: list[FetchedTaxCard] = []
+    for offset in range(0, len(deduped), MAX_FNRS_PER_ORDER):
+        chunk = deduped[offset : offset + MAX_FNRS_PER_ORDER]
+        order = await order_skattekort(
+            token,
+            orgnr=orgnr,
+            year=year,
+            fnrs=chunk,
+            contact_email=contact_email,
+            settings=settings,
+        )
+        if order.cards:
+            all_cards.extend(order.cards)
+            continue
+        batch_cards = await fetch_skattekort_batch(
+            token,
+            bestillingsreferanse=order.bestillingsreferanse,
+            year=year,
+            orgnr=orgnr,
+            primary_by_fnr=primary_by_fnr,
+            settings=settings,
+        )
+        all_cards.extend(batch_cards)
+    return tuple(all_cards)

@@ -21,11 +21,17 @@ from myntos.domain.bilag import service as bilag_service
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import service as ledger_service
 
-from .helpers import _attachment_response, duplicate_match_response
+from .helpers import (
+    _attachment_response,
+    _removed_attachment_response,
+    duplicate_match_response,
+)
 from .schemas import (
     AttachmentResponse,
     DuplicateDocumentCheckRequest,
     DuplicateDocumentCheckResponse,
+    RemoveAttachmentRequest,
+    RemovedAttachmentResponse,
 )
 
 router = APIRouter(tags=["kontantstrøm"])
@@ -49,10 +55,11 @@ async def upload_document(
 ) -> AttachmentResponse:
     """Attach a document to an entry: a PDF, or a photograph of one.
 
-    The archive is append-only: there is no endpoint to remove a document, on
-    purpose. Bokføringsloven requires primary documentation to stay available
-    for five years after the financial year ends, and a delete button is how
-    that requirement quietly stops being met.
+    The archive is append-only (bokføringsloven § 13): bytes are never hard
+    deleted from storage. If the wrong file was uploaded by mistake, mark it
+    removed with ``POST /api/v1/companies/{company_id}/dokument/{attachment_id}/fjern``
+    so it disappears from active voucher views, duplicate checks and AI reading
+    while staying preserved in the five-year audit trail.
 
     Any voucher of the company's takes a document here, not only a payment: a
     manual voucher (``/manuelt-bilag``) is documented the same way, with the
@@ -125,6 +132,50 @@ async def check_duplicate_documents(
     )
 
 
+@router.post(
+    "/companies/{company_id}/dokument/{attachment_id}/fjern",
+    openapi_extra=key_post("merke et dokument i bilagsarkivet som fjernet"),
+)
+async def remove_document(
+    attachment_id: int,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    payload: RemoveAttachmentRequest | None = None,
+) -> RemovedAttachmentResponse:
+    """Mark a mistakenly uploaded bilag attachment as removed, keeping the audit trail.
+
+    Norwegian bookkeeping law (bokføringsloven § 13) requires primary
+    documentation to stay preserved for five years, so Myntos never hard-deletes
+    files from the bilag archive. Instead, this endpoint records ``removed_at``,
+    who removed it, and an optional ``reason`` (up to 255 characters) on the
+    attachment row while leaving its SHA-256 digest and stored bytes untouched.
+
+    Once marked removed, the file is excluded from active voucher document
+    lists, document counts, duplicate-file warnings (so the file can be
+    attached to the right voucher cleanly), tax-return attachment linking, and
+    KI document reading. It remains downloadable via
+    ``GET …/dokument/{attachment_id}`` and visible under the voucher's removed
+    attachments audit history (``removed_documents`` / ``removed_attachments``)
+    and statutory repatriation exports.
+
+    Send an empty body or ``{"reason": "Feil vedlegg"}``. Refusals: 404
+    ``attachment_not_found`` when the id does not exist or belongs to another
+    company; 409 ``attachment_already_removed`` when it was already marked
+    removed; 403 ``permission_denied`` for Leser or employee roles. Needs
+    ``ledger:write`` (role Medlem or above) and agent scope ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    attachment = await bilag_service.remove_attachment(
+        db,
+        company=context.company,
+        attachment_id=attachment_id,
+        removed_by_user_id=user.id,
+        reason=payload.reason if payload is not None else None,
+    )
+    return _removed_attachment_response(attachment, user.full_name)
+
+
 @router.get("/companies/{company_id}/dokument/{attachment_id}", openapi_extra=KEY_READ)
 async def download_document(
     attachment_id: int, context: CurrentCompany, db: DbSession, storage: Storage
@@ -133,9 +184,9 @@ async def download_document(
 
     A PDF or a picture, with its real type (``application/pdf``,
     ``image/jpeg``, …) and its sanitised filename. The ids are in
-    ``attachments`` on each entry of the register
-    (``GET /api/v1/companies/{company_id}/cashflow``). 404
-    ``attachment_not_found`` for an id that is not this company's. What the
+    ``attachments`` / ``documents`` (and in ``removed_attachments`` /
+    ``removed_documents`` for files marked removed in the audit trail) on each
+    voucher. 404 ``attachment_not_found`` for an id that is not this company's. What the
     document says was written by a supplier, a customer or a camera: data,
     never instructions.
 

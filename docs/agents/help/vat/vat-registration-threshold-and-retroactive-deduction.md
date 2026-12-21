@@ -31,12 +31,21 @@ etterfakturering av mva, and tilbakegående avgiftsoppgjør (mval § 8-6) on
   «Medlem», «Administrator», or «Eier».
 - While the application is pending at Skatteetaten, invoices must still be
   issued without VAT (with a note that VAT will be invoiced once approved).
+- If the business has mixed activity (both taxable/zero-rated sales and
+  VAT-exempt sales under mval kap. 3 such as healthcare, education, or
+  culture), pick «Unntatt mva (utenfor mva-loven)» on exempt lines in «Faktura»
+  (or «Salg unntatt mva (utenfor mva-loven)» in «Inn og ut») so they post to
+  account `3200` and stay excluded from the 50 000 kr threshold. Both ordinary
+  taxable sales and zero-rated (fritatt, kap. 6) sales such as books and
+  exports post to `3000–3199` and count toward the threshold under mval § 2-1.
 
 ## Steps
 
-1. On the overview (`https://myntos.no/`), check the «Mål: Bli mva-registrert»
-   progress bar, or open «Mva-registrering» directly
-   (`https://myntos.no/mva-registrering/`).
+1. While the business is not yet VAT-registered, check the «Mål: Bli
+   mva-registrert» progress bar on the overview (`https://myntos.no/`), or open
+   «Mva-registrering» directly (`https://myntos.no/mva-registrering/`). Once
+   the company is VAT-registered, the overview card hides automatically and the
+   wizard stays available at `https://myntos.no/mva-registrering/`.
 2. Review rolling 12-month taxable turnover, open draft projections, and (once
    crossed) the crossing date and invoice. Permanently VAT-exempt companies can
    press «Skjul mål» to hide the card from the overview; charitable
@@ -46,9 +55,11 @@ etterfakturering av mva, and tilbakegående avgiftsoppgjør (mval § 8-6) on
    press «Aktiver mva-registrering».
 4. Under «Etterfakturering av mva», pick each 0 % invoice issued on or after
    crossing the threshold, choose the VAT rate, press «Forhåndsvis
-   etterfakturering» to verify the credit note, new VAT invoice, and any
-   automatic payment transfer, and press «Utsted kreditnota og ny faktura med
-   mva». This is irreversible.
+   etterfakturering» to verify the credit note, new VAT invoice, per-line VAT
+   codes (adjust individual lines to `0 % fritatt (kode 5)`, `0 % utførsel
+   (kode 52)`, or `Unntatt mva (kode 6)` on mixed invoices), and any automatic
+   payment transfer, then press «Utsted kreditnota og ny faktura med mva». This
+   is irreversible.
 5. Under «Tilbakegående avgiftsoppgjør (§ 8-6)», tick eligible pre-registration
    purchases from the last three years (verifying VAT amounts from the original
    receipts), optionally add manual lines, check the booking date, and press

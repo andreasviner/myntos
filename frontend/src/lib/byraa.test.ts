@@ -101,6 +101,7 @@ describe('OAuth 2.1 + PKCE and MCP helpers', () => {
       expect(claude.value.redirectUri).toBe('https://claude.ai/api/mcp/auth_callback');
       expect(claude.value.requestedScopes).toEqual(['read']);
       expect(claude.value.state).toBe('st99');
+      expect(claude.value.resource).toBe('https://api.myntos.no/api/v1/mcp');
     }
 
     const badResponseType = parseOAuthQueryParams(
@@ -109,10 +110,54 @@ describe('OAuth 2.1 + PKCE and MCP helpers', () => {
     expect(badResponseType.ok).toBe(false);
   });
 
-  it('builds safe OAuth callback URLs and parses redirect URI lists', () => {
+  it('builds safe OAuth callback URLs with RFC 9207 iss and parses redirect URI lists', () => {
     expect(
       buildOAuthCallbackUrl('http://localhost:8765/callback', { code: 'abc', state: 's1' }),
     ).toBe('http://localhost:8765/callback?code=abc&state=s1');
+
+    // RFC 9207: success callback with state and URL-encoded iss
+    expect(
+      buildOAuthCallbackUrl('http://localhost:8765/callback', {
+        code: 'abc',
+        state: 's1',
+        iss: 'https://api.myntos.no',
+      }),
+    ).toBe(
+      'http://localhost:8765/callback?code=abc&state=s1&iss=https%3A%2F%2Fapi.myntos.no',
+    );
+
+    // RFC 9207: success callback without state, preserving existing redirect_uri query params
+    const withExisting = buildOAuthCallbackUrl(
+      'https://app.example/callback?flow=mcp&mode=pkce',
+      { code: 'xyz', state: null, iss: 'https://api.myntos.no' },
+    );
+    const parsedSuccess = new URL(withExisting);
+    expect(parsedSuccess.searchParams.get('flow')).toBe('mcp');
+    expect(parsedSuccess.searchParams.get('mode')).toBe('pkce');
+    expect(parsedSuccess.searchParams.get('code')).toBe('xyz');
+    expect(parsedSuccess.searchParams.has('state')).toBe(false);
+    expect(parsedSuccess.searchParams.get('iss')).toBe('https://api.myntos.no');
+    expect(withExisting).toContain('iss=https%3A%2F%2Fapi.myntos.no');
+
+    // RFC 9207: error (access_denied) callbacks include iss with and without state
+    expect(
+      buildOAuthCallbackUrl('http://localhost:8765/callback', {
+        error: 'access_denied',
+        state: 's2',
+        iss: 'https://api.myntos.no',
+      }),
+    ).toBe(
+      'http://localhost:8765/callback?error=access_denied&state=s2&iss=https%3A%2F%2Fapi.myntos.no',
+    );
+    expect(
+      buildOAuthCallbackUrl('http://localhost:8765/callback?existing=1', {
+        error: 'access_denied',
+        state: null,
+        iss: 'https://api.myntos.no',
+      }),
+    ).toBe(
+      'http://localhost:8765/callback?existing=1&error=access_denied&iss=https%3A%2F%2Fapi.myntos.no',
+    );
 
     expect(
       parseRedirectUriLines('https://app.example/cb\nhttp://localhost:8765/cb, https://app.example/cb'),

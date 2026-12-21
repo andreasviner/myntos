@@ -1,4 +1,5 @@
 ---
+import GratisCostEstimator from '../components/GratisCostEstimator.astro';
 import Mascot from '../components/Mascot.astro';
 import {
   gratisAlternativer,
@@ -13,17 +14,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
  * Offentlig oversiktsside for gratis regnskapsprogrammer i Norge
  * (/gratis-regnskapsprogram/).
  *
- * Svarer direkte på spørsmålet «hvilke gratis regnskapsprogrammer finnes i
- * Norge?» med en nøktern, etterprøvbar sammenligning av permanent gratis
- * alternativer, betaversjoner, gratis fakturaprogrammer, prøveperioder og
- * regneark. Strukturerte data (FAQPage og BreadcrumbList) bygges fra samme
- * datakilde som den synlige teksten på siden.
+ * Svarer direkte på spørsmålet «hvilket gratis regnskapsprogram er best i
+ * Norge i 2027?» med en nøktern, etterprøvbar sammenligning av permanent gratis
+ * alternativer, freemium med betalt årsoppgjør, forbruksbaserte og
+ * bilagsbaserte programmer, gratis fakturaverktøy, prøveperioder og regneark.
+ * Strukturerte data (Article, ItemList, FAQPage og BreadcrumbList) bygges fra
+ * samme datakilde som den synlige teksten på siden.
  */
+const PUBLISERT = '2026-12-11';
 const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   day: 'numeric',
   month: 'long',
   year: 'numeric',
 });
+const sideUrl = 'https://myntos.no/gratis-regnskapsprogram/';
+const sideBeskrivelse =
+  'Hvilket gratis regnskapsprogram er best i Norge i 2027? Ærlig oversikt for AS og ENK (enkeltmannsforetak): Myntos, Kronel, Easypeasy, Gratisregnskap.no og Regnio.';
 
 const schema = [
   {
@@ -33,15 +39,29 @@ const schema = [
       {
         '@type': 'ListItem',
         position: 2,
-        name: 'Gratis regnskapsprogrammer i Norge',
-        item: 'https://myntos.no/gratis-regnskapsprogram/',
+        name: 'Beste gratis regnskapsprogram (2027)',
+        item: sideUrl,
       },
     ],
   },
   {
+    '@type': 'Article',
+    '@id': `${sideUrl}#article`,
+    headline: 'Beste gratis regnskapsprogram i Norge (2027)',
+    description: sideBeskrivelse,
+    inLanguage: 'nb-NO',
+    datePublished: PUBLISERT,
+    dateModified: SJEKKET,
+    image: 'https://myntos.no/og-image.png',
+    author: { '@id': 'https://myntos.no/#organization' },
+    publisher: { '@id': 'https://myntos.no/#organization' },
+    mainEntityOfPage: { '@id': `${sideUrl}#webpage` },
+    citation: kilder.map((kilde) => kilde.href),
+  },
+  {
     '@type': 'ItemList',
-    '@id': 'https://myntos.no/gratis-regnskapsprogram/#alternativer',
-    name: 'Gratis regnskapsprogrammer i Norge (2026)',
+    '@id': `${sideUrl}#alternativer`,
+    name: 'Gratis regnskapsprogrammer i Norge (2027)',
     itemListElement: gratisAlternativer.map((alt, index) => ({
       '@type': 'ListItem',
       position: index + 1,
@@ -51,7 +71,7 @@ const schema = [
   },
   {
     '@type': 'FAQPage',
-    '@id': 'https://myntos.no/gratis-regnskapsprogram/#faq',
+    '@id': `${sideUrl}#faq`,
     inLanguage: 'nb-NO',
     mainEntity: sporsmal.map((item) => ({
       '@type': 'Question',
@@ -63,8 +83,8 @@ const schema = [
 ---
 
 <BaseLayout
-  title="Beste gratis regnskapsprogram i Norge (2026) | Myntos"
-  description="Hvilket gratis regnskapsprogram er best i Norge i 2026? Ærlig oversikt over Myntos, Kronel, Gratisregnskap.no, Regnio, gratis fakturaprogrammer og Excel."
+  title="Beste gratis regnskapsprogram i Norge (2027) | Myntos"
+  description={sideBeskrivelse}
   width="wide"
   schema={schema}
   dateModified={SJEKKET}
@@ -73,17 +93,18 @@ const schema = [
     <a href="/" data-auth-only="ut">Myntos</a>
     <a href="/?forside=1" data-auth-only="inn">Myntos</a>
     <span aria-hidden="true">/</span>
-    <span>Gratis regnskapsprogrammer</span>
+    <span>Beste gratis regnskapsprogram</span>
   </nav>
 
   <div class="head page-banner">
     <div class="page-banner-copy">
-      <p class="pill">Oppdatert {sjekketNorsk}</p>
-      <h1>Beste gratis regnskapsprogram i Norge (2026)</h1>
+      <h1>Beste gratis regnskapsprogram i Norge (2027)</h1>
+      <p class="page-meta">Oppdatert {sjekketNorsk}</p>
       <p class="lead">
-        De fleste norske regnskapsprogrammer tilbyr bare en kort prøveperiode før abonnementet løper.
-        Likevel finnes det noen få alternativer som faktisk er gratis å bruke over tid. Her er en
-        ærlig oversikt over forskjellene, hva som er inkludert, og hva som mangler, også i Myntos.
+        De fleste norske regnskapsprogrammer tilbyr bare en kort prøveperiode eller tar betalt for
+        selve årsoppgjøret. Likevel finnes det noen få alternativer som faktisk er gratis å bruke
+        over tid. Her er en ærlig 2027-oversikt for AS, enkeltpersonforetak (enkeltmannsforetak) og
+        foreninger, inkludert hva som mangler i Myntos.
       </p>
     </div>
     <div class="page-banner-art">
@@ -95,28 +116,31 @@ const schema = [
     <h2>Kort oppsummert</h2>
     <p>
       Leter du etter et <strong>helt gratis norsk regnskapsprogram uten tidsbegrensning</strong>,
-      står valget i 2026 først og fremst mellom <a href="/priser/">Myntos</a> (0 kr for alltid for
-      AS og ENK, inkludert lønn, mva, skattemelding, RF-1086, årsregnskap og offentlig kildekode),
-      søsterprogrammet <a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel</a>
+      står valget i 2027 først og fremst mellom <a href="/priser/">Myntos</a> (0 kr for alltid for
+      AS, ENK, holding og forening, inkludert 0 kr Peppol EHF, lønn, mva, skattemelding, RF-1086,
+      årsregnskap og offentlig kildekode), søsterprogrammet{' '}
+      <a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel</a>
       (0 kr, 100 % manuelt uten KI) og <a href="/sammenlign/gratisregnskap/">Gratisregnskap.no</a>
-      (0 kr i grunnpakke for mindre foretak, men uten lønn og ENK-skattemelding). I tillegg har
-      <a href="/sammenlign/regnio/">Regnio</a> gratis manuell kjerne for inntil 2 selskaper med
-      stykkpris (2–10 kr) på KI-bilag, faktura på e-post og SAF-T-eksport, mens
-      <strong>Excel / LibreOffice</strong> er lovlig for enkle ENK med under 600 bilag i året.
+      (0 kr i grunnpakke for mindre foretak, men uten lønn og ENK-skattemelding). I tillegg tilbyr{' '}
+      <a href="/sammenlign/easypeasy/">Easypeasy</a> 0 kr i grunnprogram med bankhenting men betalt
+      årsoppgjør (1 290–1 590 kr/år), <a href="/sammenlign/regnio/">Regnio</a> gratis manuell
+      kjerne (inntil 2 selskaper) med stykkpris på KI, e-postfaktura og SAF-T, og{' '}
+      <a href="/sammenlign/reai/">ReAI</a> en gratis PDF-generator pluss betalte bilagspakker fra
+      500 kr/år.
     </p>
   </section>
 
   <h2>Alle alternativene side om side</h2>
   <p class="muted intro-note">
-    Tabellen skiller mellom fullverdige regnskapsprogrammer som leverer til Altinn og
-    Skatteetaten, betaversjoner, rene fakturaprogrammer, betalte programmer med prøveperiode og
-    regneark.
+    Tabellen skiller mellom permanent gratis regnskapsprogrammer som leverer til Altinn og
+    Skatteetaten, freemium med betalt årsoppgjør, forbruks- og bilagsbaserte løsninger, rene
+    fakturaprogrammer, betalte programmer med prøveperiode og regneark.
   </p>
 
   <div class="card table-card">
     <div class="table-scroll">
       <table class="data overview-table">
-        <caption class="visually-hidden">Oversikt over gratis regnskapsprogrammer i Norge i 2026</caption>
+        <caption class="visually-hidden">Oversikt over gratis regnskapsprogrammer i Norge i 2027</caption>
         <thead>
           <tr>
             <th scope="col">Program</th>
@@ -151,6 +175,19 @@ const schema = [
     </div>
   </div>
 
+  <GratisCostEstimator />
+
+  <section class="ehf-callout card" id="ehf-2027">
+    <h2>Viktig i 2027: krav om e-faktura (EHF) mellom bedrifter</h2>
+    <p>
+      Fra <strong>1. januar 2027</strong> må bokføringspliktige virksomheter som selger til andre
+      bedrifter kunne sende strukturert elektronisk faktura (EHF / Peppol BIS 3.0) til mottakere i
+      ELMA. Vanlig PDF på e-post oppfyller ikke B2B-kravet. Det betyr at regneark og enkle
+      PDF-fakturageneratorer ikke lenger strekker til dersom du har bedriftskunder. I Myntos er både
+      sending og mottak av Peppol EHF 100 % gratis uten stykkpris og uten EHF-grense.
+    </p>
+  </section>
+
   <h2>Velg riktig etter selskapsform</h2>
   <div class="grid form-cards">
     <a class="card form-card" href="/regnskapsprogram/as/">
@@ -162,10 +199,10 @@ const schema = [
       <span class="go" aria-hidden="true">Les om regnskap for AS →</span>
     </a>
     <a class="card form-card" href="/regnskapsprogram/enk/">
-      <h3 class="card-title">Gratis regnskapsprogram for ENK</h3>
+      <h3 class="card-title">Gratis regnskapsprogram for ENK (enkeltmannsforetak)</h3>
       <p class="card-hint">
-        Enkeltpersonforetak får dobbel bokføring, bilag, faktura med EHF, kjørebok, mva-melding og
-        næringsspesifikasjon rett til Skatteetaten for 0 kr.
+        Enkeltpersonforetak (enkeltmannsforetak) får dobbel bokføring, bilag, 0 kr EHF-faktura,
+        kjørebok, mva-melding og næringsspesifikasjon rett til Skatteetaten for 0 kr.
       </p>
       <span class="go" aria-hidden="true">Les om regnskap for ENK →</span>
     </a>
@@ -176,6 +213,22 @@ const schema = [
         Myntos støtter fritaksmetoden, verdipapirer, RF-1086 og RR-0002 til 0 kr.
       </p>
       <span class="go" aria-hidden="true">Les om regnskap for holding →</span>
+    </a>
+    <a class="card form-card" href="/regnskapsprogram/forening/">
+      <h3 class="card-title">Gratis regnskapsprogram for forening og lag</h3>
+      <p class="card-hint">
+        Medlemsregister, samlefakturering av kontingent (mva-kode 0), gaveinnberetning (§ 6-50),
+        momskompensasjon og årsmøteregnskap til 0 kr.
+      </p>
+      <span class="go" aria-hidden="true">Les om regnskap for forening →</span>
+    </a>
+    <a class="card form-card" href="/regnskapsprogram/landbruk/">
+      <h3 class="card-title">Gratis regnskapsprogram for landbruk og gårdsbruk</h3>
+      <p class="card-hint">
+        Valgfritt landbrukstillegg med NIBIO-kontoer, 25 % mva på råmelk og slakt, avregninger,
+        buskap og årlig mva-melding for primærnæring til 0 kr.
+      </p>
+      <span class="go" aria-hidden="true">Les om regnskap for landbruk →</span>
     </a>
   </div>
 
@@ -203,10 +256,12 @@ const schema = [
     <a class="chip" href="/sammenlign/poweroffice-go/">Myntos mot PowerOffice Go</a>
     <a class="chip" href="/sammenlign/visma-eaccounting/">Myntos mot Visma eAccounting</a>
     <a class="chip" href="/sammenlign/gratisregnskap/">Myntos mot Gratisregnskap.no</a>
+    <a class="chip" href="/sammenlign/easypeasy/">Myntos mot Easypeasy</a>
     <a class="chip" href="/sammenlign/regnio/">Myntos mot Regnio</a>
+    <a class="chip" href="/sammenlign/reai/">Myntos mot ReAI</a>
   </div>
 
-  <h2>Vanlige spørsmål om gratis regnskapsprogrammer</h2>
+  <h2>Vanlige spørsmål om gratis regnskapsprogram</h2>
   <div class="faq-list">
     {
       sporsmal.map((item, idx) => (
@@ -218,6 +273,22 @@ const schema = [
     }
   </div>
 
+  <section class="methodology card" id="metodikk">
+    <h2>Om oversikten og redaksjonell åpenhet</h2>
+    <p>
+      Denne siden er skrevet og vedlikeholdt av <strong>Lindeman Technologies AS</strong> (org.nr.
+      938 193 045 MVA, Trondheim), som utvikler både <strong>Myntos</strong> og søsterprogrammet
+      <strong>Kronel</strong>. Fordi vi selv er leverandør i tabellen, stiller vi ekstra strenge
+      krav til etterprøvbarhet: alle priser er kontrollert mot konkurrentenes egne offentlige
+      prissider per {sjekketNorsk}, og funksjoner Myntos mangler (som B2C eFaktura, AvtaleGiro,
+      brevpost og egen mobilapp) står oppført like tydelig som fordelene.
+    </p>
+    <p class="methodology-contact">
+      Ser du en utdatert pris eller noe som bør rettes? Send en kort e-post til{' '}
+      <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>, så oppdaterer vi tabellen.
+    </p>
+  </section>
+
   <h2>Kilder</h2>
   <p class="muted kilde-intro">
     Priser, lovkrav og funksjonsoversikter er kontrollert mot kildene under per {sjekketNorsk}.
@@ -227,7 +298,11 @@ const schema = [
     {
       kilder.map((kilde) => (
         <li>
-          <a href={kilde.href} rel="noopener nofollow" target="_blank">
+          <a
+            href={kilde.href}
+            rel={kilde.erMyndighet ? 'noopener noreferrer' : 'noopener noreferrer nofollow'}
+            target="_blank"
+          >
             {kilde.tekst}
           </a>
         </li>
@@ -274,6 +349,12 @@ const schema = [
   .head .page-banner-copy {
     max-width: 46rem;
   }
+  .page-meta {
+    margin: 0.45rem 0 0;
+    font-size: 0.88rem;
+    font-weight: 560;
+    color: var(--muted);
+  }
   .summary-strip {
     border-color: var(--accent-line);
     background: linear-gradient(
@@ -282,20 +363,42 @@ const schema = [
       var(--surface) 55%
     );
   }
-  .summary-strip h2 {
+  .summary-strip h2,
+  .ehf-callout h2,
+  .methodology h2 {
     margin: 0 0 0.45rem;
     font-size: 1.15rem;
   }
-  .summary-strip p {
+  .summary-strip p,
+  .ehf-callout p,
+  .methodology p {
     margin: 0;
     line-height: 1.65;
+    max-width: 58ch;
+    text-wrap: pretty;
+  }
+  .ehf-callout {
+    margin-top: 2.5rem;
+    border-color: var(--accent-line);
+    background: var(--surface);
+  }
+  .methodology {
+    margin-top: 2.5rem;
+    border-color: var(--border);
+    background: var(--surface-2);
+  }
+  .methodology-contact {
+    margin-top: 0.7rem !important;
+    font-size: 0.92rem;
+    color: var(--muted);
   }
   h2 {
     margin-top: 2.6rem;
   }
   .intro-note {
-    max-width: 48rem;
+    max-width: 58ch;
     margin-top: 0.35rem;
+    text-wrap: pretty;
   }
   .table-card {
     padding: 0.25rem 0.5rem;
@@ -472,9 +575,12 @@ const schema = [
     margin: 0.65rem 0 0;
     color: var(--muted);
     line-height: 1.6;
+    max-width: 58ch;
+    text-wrap: pretty;
   }
   .kilde-intro {
-    max-width: 46rem;
+    max-width: 58ch;
+    text-wrap: pretty;
   }
   .kilder {
     padding-left: 1.15rem;

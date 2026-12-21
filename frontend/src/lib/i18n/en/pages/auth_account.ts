@@ -460,6 +460,11 @@ const bundle: TranslationBundle = {
       'Choose which language Myntos uses for the interface, emails, error messages, and AI chat. Your choice is saved to your account and follows you across devices and portals.',
     'Språk i Myntos': 'Language in Myntos',
     'Språkinnstillingen er lagret.': 'Language preference saved.',
+    'Bokføring i Innboks': 'Booking in Inbox',
+    'Som standard velger du fra en forenklet kategoriliste når du bokfører under Innboks. Slår du på dette, velger du i stedet kontonummer direkte fra kontoplanen. Valget følger kontoen din på tvers av selskaper og kan også byttes rett i skjemaet under Innboks.':
+      'By default, you choose from a simplified category list when booking under Inbox. Turning this on lets you pick an account number directly from the chart of accounts instead. The preference follows your account across companies and can also be switched inline under Inbox.',
+    'Velg kontonummer direkte når jeg bokfører i Innboks':
+      'Pick account numbers directly when booking in Inbox',
     'Tofaktorautentisering (2FA)': 'Two-factor authentication (2FA)',
     'Henter tofaktorstatus …': 'Loading two-factor status …',
     'Kontoen logger inn med BankID, som allerede krever tofaktorinnlogging. Tofaktorautentisering med engangskode gjelder bare kontoer med passord.':
@@ -697,6 +702,15 @@ const bundle: TranslationBundle = {
       'An owner or administrator must enable access under',
     'Innstillinger for selskapet → Tilgang': 'Company settings → Access',
     'før OAuth-koden kan utstedes.': 'before an OAuth code can be issued.',
+    'Som eier eller administrator kan du slå på tilgangen direkte her før du godkjenner klienten (valg og personvernansvar for eksterne KI-modeller som ChatGPT, Claude og Gemini ligger hos selskapet).':
+      'As an owner or administrator, you can enable access directly here before approving the client (choice and privacy responsibility for external AI models such as ChatGPT, Claude, and Gemini rest with the company).',
+    'Jeg har forstått at ekstern KI selv bestemmer hvor data sendes, og vil slå på KI-tilgang.':
+      'I understand that external AI decides where data is sent, and want to enable AI access.',
+    'Slå på KI-tilgang for selskapet': 'Enable AI access for this company',
+    'Slår på …': 'Enabling …',
+    'KI-tilgang er slått på. Du kan nå godkjenne klienten.':
+      'AI access is enabled. You can now approve the client.',
+    'Kunne ikke slå på KI-tilgang.': 'Could not enable AI access.',
     'Tilganger som gis': 'Permissions granted',
     'Lese (read)': 'Read (read)',
     '– lese regnskap, bilag, fakturaer, rapporter og frister':
@@ -729,8 +743,8 @@ const bundle: TranslationBundle = {
     'Ugyldig eller for kort PKCE code_challenge.': 'Invalid or too short PKCE code_challenge.',
 
     // --- /registrer/ ---
-    'Kontoen din hører til en organisasjon. Kollegaer inviteres inn i den samme.':
-      'Your account belongs to an organisation. Colleagues are invited into the same one.',
+    'Gratis for alltid. Opprett kontoen din først, så setter du opp selskapet på neste steg.':
+      'Free forever. Create your account first, then set up your company on the next step.',
     'Har du konto allerede?': 'Already have an account?',
     'Invitasjonen gjelder denne adressen.': 'This invitation is for this address.',
     'En konto du oppretter med BankID, logger bare inn med BankID. Du kan bytte til e-post og passord senere, under «Din konto».':
@@ -741,12 +755,6 @@ const bundle: TranslationBundle = {
       'Complete the security check before creating an account.',
     'Vil du legge til et nytt selskap på den samme kontoen, gjør du det uten å opprette en ny bruker.':
       'If you want to add a new company to the same account, do so without creating a new user.',
-
-    // --- /registrert/ ---
-    'Konto opprettet | Myntos': 'Account created | Myntos',
-    'Kontoen din er opprettet': 'Your account has been created',
-    'Sender deg videre til Myntos …': 'Redirecting you to Myntos …',
-    'Gå til Myntos': 'Go to Myntos',
 
     // --- /konto/ dynamic re-authentication prompts ---
     'Skriv inn passordet ditt for å fortsette.': 'Enter your password to continue.',

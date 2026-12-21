@@ -53,6 +53,7 @@ article.
 - **What to keep** (the guide's «Ta vare på dette»): the SAF-T export (ZIP)
   per financial year; uploaded bilag and attachments; invoices sent from
   Conta, as PDF.
+- **SAF-T versions:** Myntos supports both **SAF-T v1.30 and v1.40** (ZIP or XML).
 - **Myntos brings the books over from the SAF-T files, earlier years too.** On
   «Hent regnskapet fra et annet program», upload one file per year, as far
   back as they want the books in Myntos, and the running year's file up to
@@ -61,8 +62,19 @@ article.
   file and every year's vouchers, under Conta's own voucher numbers. In a
   parallel run, a fresh file later shows whether the two agree:
   [Bring your books over from the previous program's SAF-T files](https://myntos.no/llms/help/opening-balance-and-year-end/bring-your-books-over-from-saf-t-files.md).
-  The documents behind the vouchers (the PDFs) are not in SAF-T and stay in
-  Conta's archive.
+  The documents behind the vouchers (the PDFs) are not in SAF-T and are
+  downloaded separately from Conta. To bring them into Myntos, either:
+  - **One voucher at a time:** open «Bilag» (`/bilag/`), choose the year, click
+    the voucher number to open its details, and press **«Legg ved bilag»** to
+    attach PDFs or images directly onto that voucher (works for earlier years
+    such as 2024 and 2025 too).
+  - **Many PDFs in one upload:** put the downloaded PDFs into a `.zip` file and
+    drop the ZIP onto «Hent regnskapet fra et annet program»
+    (`/tidligere-program/`). Myntos detects it as a bilagsarkiv, matches
+    filenames carrying voucher numbers onto the corresponding vouchers, and
+    archives the rest under «Dokumenter fra eksporten». Single ordinary PDFs
+    cannot be dropped directly on `/tidligere-program/` (PDF there is reserved
+    for Tripletex's combined voucher printout).
 
 ## Related
 

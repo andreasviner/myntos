@@ -1,163 +1,119 @@
-"""Securities register (verdipapirer) and annual tax-wealth (formuesverdi) routes.
-
-``GET    /companies/{id}/verdipapirer``
-    List every owned security (shares, funds, bonds) and aggregate cost,
-    dividends received, and realized gains/losses.
-``POST   /companies/{id}/verdipapirer``
-    Register an owned security.
-``PATCH  /companies/{id}/verdipapirer/{security_id}`` / ``DELETE``
-    Update or delete an owned security.
-``GET    /companies/{id}/verdipapirer/formue``
-    List annual tax-wealth (formue) valuations for real estate, shares, or
-    other assets whose tax value differs from book value.
-``POST   /companies/{id}/verdipapirer/formue``
-    Register a tax-wealth valuation for a tax year.
-``PATCH  /companies/{id}/verdipapirer/formue/{valuation_id}`` / ``DELETE``
-    Update or delete a tax-wealth valuation.
-"""
+"""Securities register (verdipapirer), VERD ledger posting, broker transfers, and formue routes."""
 
 from __future__ import annotations
 
-from datetime import date, datetime
-from decimal import Decimal
+from collections.abc import Sequence
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Response, status
-from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
     KEY_READ,
     CurrentCompany,
     CurrentUser,
     DbSession,
+    key_post,
     key_write,
 )
+from myntos.api.v1.verdipapirer_formue import router as _formue_router
+from myntos.api.v1.verdipapirer_schemas import (
+    AccountTransferItemResponse,
+    AccountTransferPayload,
+    AccountTransferPostedResponse,
+    BrokerAccountBalanceResponse,
+    FritaksmetodenOverviewResponse,
+    OwnedSecurityResponse,
+    SecuritiesListResponse,
+    SecuritiesOverviewResponse,
+    SecurityCreatePayload,
+    SecurityDividendPayload,
+    SecurityEventPostedResponse,
+    SecurityGlReconciliationResponse,
+    SecurityPatchPayload,
+    SecurityPurchasePayload,
+    SecurityReversalPayload,
+    SecuritySalePayload,
+    SecurityTransactionResponse,
+    SecurityValuationPayload,
+)
+from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.chart import BANK_FEE_ACCOUNT, VERDIPAPIR_JOURNAL_ID
+from myntos.domain.ledger.lookups import voucher_numbers_by_id as _voucher_numbers
+from myntos.domain.ledger.models import Company
 from myntos.domain.verdipapirer import service
-from myntos.domain.verdipapirer.models import FormueValuation, OwnedSecurity
+from myntos.domain.verdipapirer.models import (
+    OwnedSecurity,
+    SecurityTransaction,
+)
 
 router = APIRouter(tags=["verdipapirer"])
+router.include_router(_formue_router)
 _ZERO = Decimal("0.00")
+_UNIT_QUANT = Decimal("0.0001")
 
 
-# --- Shapes ------------------------------------------------------------------------
+# --- Response builders -------------------------------------------------------------
 
 
-class SecurityCreatePayload(BaseModel):
-    security_type: str = Field(min_length=1, max_length=32)
-    name: str = Field(min_length=1, max_length=255)
-    orgnr: str | None = Field(default=None, max_length=16)
-    isin: str | None = Field(default=None, max_length=32)
-    country_code: str = Field(default="NO", min_length=2, max_length=2)
-    quantity: Decimal = Field(default=Decimal("0"))
-    acquisition_cost: Decimal = Field(default=_ZERO)
-    account_code: str = Field(default="1350", min_length=1, max_length=32)
-    fritaksmetoden_eligible: bool = True
-    acquired_on: date | None = None
-    disposed_on: date | None = None
-    realized_gain_loss: Decimal = Field(default=_ZERO)
-    dividends_received: Decimal = Field(default=_ZERO)
-    note: str | None = Field(default=None, max_length=1000)
+def _event_response(
+    ev: SecurityTransaction, voucher_nos: dict[int, str]
+) -> SecurityTransactionResponse:
+    return SecurityTransactionResponse(
+        id=ev.id,
+        security_id=ev.security_id,
+        event_type=ev.event_type,
+        event_date=ev.event_date,
+        quantity=ev.quantity,
+        price_per_unit=ev.price_per_unit,
+        gross_amount=ev.gross_amount,
+        fee_amount=ev.fee_amount,
+        withholding_tax=ev.withholding_tax,
+        cost_basis_delta=ev.cost_basis_delta,
+        book_value_adjustment_delta=ev.book_value_adjustment_delta,
+        realized_gain_loss=ev.realized_gain_loss,
+        payment_account_number=ev.payment_account_number,
+        counter_account_number=ev.counter_account_number,
+        transaction_id=ev.transaction_pk,
+        voucher_no=voucher_nos.get(ev.transaction_pk) if ev.transaction_pk is not None else None,
+        reversal_transaction_id=ev.reversal_transaction_pk,
+        reversal_voucher_no=(
+            voucher_nos.get(ev.reversal_transaction_pk)
+            if ev.reversal_transaction_pk is not None
+            else None
+        ),
+        reversed=ev.reversal_transaction_pk is not None,
+        note=ev.note,
+        created_at=ev.created_at,
+    )
 
 
-class SecurityPatchPayload(BaseModel):
-    security_type: str | None = Field(default=None, min_length=1, max_length=32)
-    name: str | None = Field(default=None, min_length=1, max_length=255)
-    orgnr: str | None = Field(default=None, max_length=16)
-    isin: str | None = Field(default=None, max_length=32)
-    country_code: str | None = Field(default=None, min_length=2, max_length=2)
-    quantity: Decimal | None = None
-    acquisition_cost: Decimal | None = None
-    account_code: str | None = Field(default=None, min_length=1, max_length=32)
-    fritaksmetoden_eligible: bool | None = None
-    acquired_on: date | None = None
-    disposed_on: date | None = None
-    realized_gain_loss: Decimal | None = None
-    dividends_received: Decimal | None = None
-    note: str | None = Field(default=None, max_length=1000)
+async def _collect_voucher_nos(
+    db: DbSession, company: Company, securities: Sequence[OwnedSecurity]
+) -> dict[int, str]:
+    tx_ids: set[int] = set()
+    for sec in securities:
+        for ev in sec.__dict__.get("transactions") or ():
+            if ev.transaction_pk is not None:
+                tx_ids.add(ev.transaction_pk)
+            if ev.reversal_transaction_pk is not None:
+                tx_ids.add(ev.reversal_transaction_pk)
+    if not tx_ids:
+        return {}
+    return await _voucher_numbers(db, company, tx_ids)
 
 
-class OwnedSecurityResponse(BaseModel):
-    id: int
-    company_id: int
-    security_type: str
-    name: str
-    orgnr: str | None
-    isin: str | None
-    country_code: str
-    quantity: Decimal
-    acquisition_cost: Decimal
-    account_code: str
-    fritaksmetoden_eligible: bool
-    acquired_on: date | None
-    disposed_on: date | None
-    realized_gain_loss: Decimal
-    dividends_received: Decimal
-    note: str | None
-    created_at: datetime
-    updated_at: datetime
-
-
-class SecuritiesListResponse(BaseModel):
-    company_id: int
-    securities: list[OwnedSecurityResponse]
-    total_acquisition_cost: Decimal
-    total_dividends_received: Decimal
-    total_realized_gain_loss: Decimal
-
-
-class FormueCreatePayload(BaseModel):
-    tax_year: int = Field(ge=2000, le=2100)
-    asset_kind: str = Field(min_length=1, max_length=32)
-    security_id: int | None = None
-    fixed_asset_id: int | None = None
-    label: str = Field(min_length=1, max_length=255)
-    kommune_nr: str | None = Field(default=None, max_length=4)
-    gnr_bnr: str | None = Field(default=None, max_length=64)
-    book_value: Decimal = Field(default=_ZERO)
-    formue_value: Decimal
-    note: str | None = Field(default=None, max_length=1000)
-
-
-class FormuePatchPayload(BaseModel):
-    tax_year: int | None = Field(default=None, ge=2000, le=2100)
-    asset_kind: str | None = Field(default=None, min_length=1, max_length=32)
-    security_id: int | None = None
-    fixed_asset_id: int | None = None
-    label: str | None = Field(default=None, min_length=1, max_length=255)
-    kommune_nr: str | None = Field(default=None, max_length=4)
-    gnr_bnr: str | None = Field(default=None, max_length=64)
-    book_value: Decimal | None = None
-    formue_value: Decimal | None = None
-    note: str | None = Field(default=None, max_length=1000)
-
-
-class FormueValuationResponse(BaseModel):
-    id: int
-    company_id: int
-    tax_year: int
-    asset_kind: str
-    security_id: int | None
-    fixed_asset_id: int | None
-    label: str
-    kommune_nr: str | None
-    gnr_bnr: str | None
-    book_value: Decimal
-    formue_value: Decimal
-    note: str | None
-    created_at: datetime
-    updated_at: datetime
-
-
-class FormueValuationListResponse(BaseModel):
-    company_id: int
-    tax_year: int | None
-    valuations: list[FormueValuationResponse]
-    total_book_value: Decimal
-    total_formue_value: Decimal
-
-
-def _security_response(row: OwnedSecurity) -> OwnedSecurityResponse:
+def _security_response(
+    row: OwnedSecurity, voucher_nos: dict[int, str] | None = None
+) -> OwnedSecurityResponse:
+    vmap = voucher_nos or {}
+    txs = row.__dict__.get("transactions") or []
+    avg_cost = (
+        (row.acquisition_cost / row.quantity).quantize(_UNIT_QUANT, rounding=ROUND_HALF_UP)
+        if row.quantity > Decimal("0")
+        else None
+    )
     return OwnedSecurityResponse(
         id=row.id,
         company_id=row.company_id,
@@ -169,6 +125,10 @@ def _security_response(row: OwnedSecurity) -> OwnedSecurityResponse:
         quantity=row.quantity,
         acquisition_cost=row.acquisition_cost,
         account_code=row.account_code,
+        broker_account_number=row.broker_account_number,
+        book_value_adjustment=row.book_value_adjustment,
+        book_value=row.book_value,
+        average_cost_per_unit=avg_cost,
         fritaksmetoden_eligible=row.fritaksmetoden_eligible,
         acquired_on=row.acquired_on,
         disposed_on=row.disposed_on,
@@ -177,51 +137,264 @@ def _security_response(row: OwnedSecurity) -> OwnedSecurityResponse:
         note=row.note,
         created_at=row.created_at,
         updated_at=row.updated_at,
+        transactions=[_event_response(ev, vmap) for ev in txs],
     )
 
 
-def _valuation_response(row: FormueValuation) -> FormueValuationResponse:
-    return FormueValuationResponse(
-        id=row.id,
-        company_id=row.company_id,
-        tax_year=row.tax_year,
-        asset_kind=row.asset_kind,
-        security_id=row.security_id,
-        fixed_asset_id=row.fixed_asset_id,
-        label=row.label,
-        kommune_nr=row.kommune_nr,
-        gnr_bnr=row.gnr_bnr,
-        book_value=row.book_value,
-        formue_value=row.formue_value,
-        note=row.note,
-        created_at=row.created_at,
-        updated_at=row.updated_at,
+# --- Overview & broker-account transfers -------------------------------------------
+
+
+@router.get("/companies/{company_id}/verdipapirer/oversikt", openapi_extra=KEY_READ)
+async def securities_overview(
+    context: CurrentCompany,
+    db: DbSession,
+    aar: Annotated[int | None, Query(ge=2000, le=2100)] = None,
+) -> SecuritiesOverviewResponse:
+    """Consolidated securities & broker-account (1960) overview for one income year.
+
+    Returns live GL balances for every bank, brokerage (1960, 1961, ...), and
+    foreign cash account, GL-vs-register reconciliation per securities balance
+    account (1350, 1810, 1360, etc.), year-specific AS fritaksmetoden permanent
+    differences, and recent inter-account transfers in journal ``VERD``.
+
+    Needs ``ledger:read``; a key needs ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    year = aar or faktura_payments.today_in_norway().year
+    ov = await service.get_securities_overview(db, company=context.company, year=year)
+    return SecuritiesOverviewResponse(
+        company_id=ov.company_id,
+        year=ov.year,
+        as_of=ov.as_of,
+        broker_accounts=[
+            BrokerAccountBalanceResponse(
+                bank_account_id=item.bank_account_id,
+                account_kind=item.account_kind,
+                account=item.account,
+                label=item.label,
+                currency=item.currency,
+                ledger_account_number=item.ledger_account_number,
+                ledger_account_description=item.ledger_account_description,
+                gl_balance=item.gl_balance,
+            )
+            for item in ov.broker_accounts
+        ],
+        gl_reconciliation=[
+            SecurityGlReconciliationResponse(
+                account_number=r.account_number,
+                description=r.description,
+                register_book_value=r.register_book_value,
+                gl_balance=r.gl_balance,
+                difference=r.difference,
+                status=r.status,
+            )
+            for r in ov.gl_reconciliation
+        ],
+        year_fritaksmetoden=FritaksmetodenOverviewResponse(
+            exempt_dividends=ov.year_fritaksmetoden.exempt_dividends,
+            taxable_three_percent=ov.year_fritaksmetoden.taxable_three_percent,
+            exempt_realized_gain=ov.year_fritaksmetoden.exempt_realized_gain,
+            non_deductible_realized_loss=ov.year_fritaksmetoden.non_deductible_realized_loss,
+            security_count=ov.year_fritaksmetoden.security_count,
+        ),
+        recent_transfers=[
+            AccountTransferItemResponse(
+                voucher_id=t.voucher_id,
+                voucher_no=t.voucher_no,
+                occurred_on=t.occurred_on,
+                from_account=t.from_account,
+                from_account_description=t.from_account_description,
+                to_account=t.to_account,
+                to_account_description=t.to_account_description,
+                amount=t.amount,
+                fee_amount=t.fee_amount,
+                description=t.description,
+                reversed=t.reversed,
+                reversal_voucher_no=t.reversal_voucher_no,
+                created_at=t.created_at,
+            )
+            for t in ov.recent_transfers
+        ],
     )
 
 
-# --- OwnedSecurity endpoints -------------------------------------------------------
+@router.post(
+    "/companies/{company_id}/verdipapirer/overforing",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("føre en overføring mellom bank- og meglerkonto"),
+)
+async def post_account_transfer(
+    payload: AccountTransferPayload,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> AccountTransferPostedResponse:
+    """Post an internal transfer between bank and broker/foreign accounts (e.g. 1920 <-> 1960).
+
+    Posts an immutable voucher in journal ``VERD``: Debit ``to_account`` (plus
+    optional ``fee_amount`` to ``7770 Bank- og kortgebyr``) and Credit
+    ``from_account``. Both accounts must be active bank or broker accounts
+    (``1920``, ``1900``, or marked ``is_bank_account`` such as ``1960``).
+
+    Refusals: 404 ``account_not_found``; 409 ``inactive_account``,
+    ``period_locked``, or ``closed_financial_year``; 422
+    ``invalid_owned_security``. Needs ``ledger:write``; a key needs ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    tx = await service.record_account_transfer(
+        db,
+        company=context.company,
+        data=service.AccountTransferInput(
+            occurred_on=payload.occurred_on,
+            from_account=payload.from_account,
+            to_account=payload.to_account,
+            amount=payload.amount,
+            fee_amount=payload.fee_amount,
+            description=payload.description,
+        ),
+        created_by_user_id=user.id,
+    )
+    return AccountTransferPostedResponse(
+        company_id=context.company.id,
+        journal=VERDIPAPIR_JOURNAL_ID,
+        voucher_id=tx.id,
+        voucher_no=tx.transaction_id,
+        occurred_on=tx.transaction_date,
+        from_account=payload.from_account.strip(),
+        to_account=payload.to_account.strip(),
+        amount=payload.amount.quantize(Decimal("0.01")),
+        fee_amount=payload.fee_amount.quantize(Decimal("0.01")),
+        description=tx.description,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/verdipapirer/overforinger/{voucher_id}/reverser",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("reversere en kontooverføring"),
+)
+async def reverse_account_transfer(
+    voucher_id: int,
+    payload: SecurityReversalPayload,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> AccountTransferPostedResponse:
+    """Reverse a posted bank-to-broker transfer in journal ``VERD`` with a written reason.
+
+    Posts a linked reversal voucher preserving the immutable audit trail.
+    Requires a written ``explanation`` of at least 10 characters.
+
+    Refusals: 404 ``voucher_not_found`` or ``security_transaction_not_found``;
+    409 ``security_state``, ``period_locked``, or ``closed_financial_year``;
+    422 ``invalid_owned_security``. Needs ``ledger:write``; a key needs ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    rev = await service.reverse_account_transfer(
+        db,
+        company=context.company,
+        voucher_id=voucher_id,
+        explanation=payload.explanation,
+        reversed_by_user_id=user.id,
+    )
+    # In the reversal voucher, the original destination account is credited and
+    # the original source account is debited (with any fee line credited).
+    orig_from = next((ln for ln in rev.lines if ln.debit > _ZERO), None)
+    orig_fee = next(
+        (
+            ln
+            for ln in rev.lines
+            if ln.credit > _ZERO and ln.account.account_number == BANK_FEE_ACCOUNT
+        ),
+        None,
+    )
+    orig_to = next(
+        (
+            ln
+            for ln in rev.lines
+            if ln.credit > _ZERO and ln.account.account_number != BANK_FEE_ACCOUNT
+        ),
+        None,
+    )
+    return AccountTransferPostedResponse(
+        company_id=context.company.id,
+        journal=VERDIPAPIR_JOURNAL_ID,
+        voucher_id=rev.id,
+        voucher_no=rev.transaction_id,
+        occurred_on=rev.transaction_date,
+        from_account=orig_from.account.account_number if orig_from is not None else "",
+        to_account=orig_to.account.account_number if orig_to is not None else "",
+        amount=orig_to.credit.quantize(Decimal("0.01")) if orig_to is not None else _ZERO,
+        fee_amount=orig_fee.credit.quantize(Decimal("0.01")) if orig_fee is not None else _ZERO,
+        description=rev.description,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/verdipapirer/hendelser/{event_id}/reverser",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("reversere en verdipapirhendelse"),
+)
+async def reverse_security_event(
+    event_id: int,
+    payload: SecurityReversalPayload,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> SecurityEventPostedResponse:
+    """Reverse a posted buy, sell, dividend, or fair-value event with a written reason.
+
+    Posts an immutable linked reversal voucher in ``VERD`` and safely restores
+    the security's quantity, cost basis, book-value adjustment, dividends, or
+    realized gain/loss. Refuses reversing a purchase if later unreversed sales
+    rely on those shares.
+
+    Refusals: 404 ``security_transaction_not_found``; 409 ``security_state``,
+    ``period_locked``, or ``closed_financial_year``; 422
+    ``invalid_owned_security``. Needs ``ledger:write``; a key needs ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    sec, ev, rev = await service.reverse_security_transaction(
+        db,
+        company=context.company,
+        event_id=event_id,
+        explanation=payload.explanation,
+        reversed_by_user_id=user.id,
+    )
+    vmap = await _collect_voucher_nos(db, context.company, [sec])
+    vmap[rev.id] = rev.transaction_id
+    return SecurityEventPostedResponse(
+        company_id=context.company.id,
+        journal=VERDIPAPIR_JOURNAL_ID,
+        voucher_id=rev.id,
+        voucher_no=rev.transaction_id,
+        event=_event_response(ev, vmap),
+        security=_security_response(sec, vmap),
+    )
+
+
+# --- OwnedSecurity CRUD & ledger-posting endpoints ---------------------------------
 
 
 @router.get("/companies/{company_id}/verdipapirer", openapi_extra=KEY_READ)
 async def list_securities(context: CurrentCompany, db: DbSession) -> SecuritiesListResponse:
-    """List the company's owned securities (verdipapirer: shares, fund units, bonds).
+    """List the company's owned securities together with posted transaction history.
 
-    Returns every registered holding together with totals for historical
-    acquisition cost (kostpris), dividends received, and realized gains/losses.
-    For an aksjeselskap (AS), holdings with ``fritaksmetoden_eligible`` true
-    automatically generate fritaksmetoden permanent differences (skatteloven
-    § 2-38) in ``GET /companies/{company_id}/skattemelding``: 100 % dividend
-    reversal plus the 3 % taxable share (sjablongregelen), and reversal of
-    exempt realized gains or non-deductible realized losses.
+    Returns every registered holding, its historical cost basis (kostpris),
+    accounting book value (kostpris + verdiendringer), average cost per unit,
+    preferred broker cash account (e.g. 1960), posted VERD transactions, and
+    aggregate totals.
 
     Needs ``ledger:read``; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     rows = await service.list_securities(db, company=context.company)
+    vmap = await _collect_voucher_nos(db, context.company, rows)
     return SecuritiesListResponse(
         company_id=context.company.id,
-        securities=[_security_response(r) for r in rows],
+        securities=[_security_response(r, vmap) for r in rows],
         total_acquisition_cost=sum((r.acquisition_cost for r in rows), _ZERO),
+        total_book_value=sum((r.book_value for r in rows), _ZERO),
         total_dividends_received=sum((r.dividends_received for r in rows), _ZERO),
         total_realized_gain_loss=sum((r.realized_gain_loss for r in rows), _ZERO),
     )
@@ -242,14 +415,13 @@ async def create_security(
 
     ``security_type`` is one of ``aksje_norsk``, ``aksje_utenlandsk``,
     ``aksjefond``, ``rentefond``, ``obligasjon``, or ``annet``.
-    ``fritaksmetoden_eligible`` marks holdings covered by the Norwegian
-    exemption method (skatteloven § 2-38, AS only). ``account_code`` is the
-    NS 4102 balance-sheet account (typically ``1350`` for long-term shares or
-    ``1810`` for current market-based shares).
+    ``account_code`` is the NS 4102 balance-sheet account (``1350`` for
+    long-term shares, ``1810`` for market-based current shares/funds, ``1360``
+    or ``1830`` for bonds). ``broker_account_number`` optionally links a
+    default brokerage or bank GL account (e.g. ``1960`` for Nordnet).
 
-    Refusals: 422 ``invalid_owned_security`` for invalid type, orgnr, ISIN,
-    country code, negative cost/quantity/dividends, or disposal before
-    acquisition. Needs ``ledger:write``; a key needs ``write``.
+    Refusals: 422 ``invalid_owned_security``. Needs ``ledger:write``; a key
+    needs ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     row = await service.create_security(
@@ -264,6 +436,8 @@ async def create_security(
             quantity=payload.quantity,
             acquisition_cost=payload.acquisition_cost,
             account_code=payload.account_code,
+            broker_account_number=payload.broker_account_number,
+            book_value_adjustment=payload.book_value_adjustment,
             fritaksmetoden_eligible=payload.fritaksmetoden_eligible,
             acquired_on=payload.acquired_on,
             disposed_on=payload.disposed_on,
@@ -316,6 +490,12 @@ async def update_security(
         account_code=payload.account_code
         if "account_code" in sent and payload.account_code is not None
         else existing.account_code,
+        broker_account_number=payload.broker_account_number
+        if "broker_account_number" in sent
+        else existing.broker_account_number,
+        book_value_adjustment=payload.book_value_adjustment
+        if "book_value_adjustment" in sent and payload.book_value_adjustment is not None
+        else existing.book_value_adjustment,
         fritaksmetoden_eligible=payload.fritaksmetoden_eligible
         if "fritaksmetoden_eligible" in sent and payload.fritaksmetoden_eligible is not None
         else existing.fritaksmetoden_eligible,
@@ -332,7 +512,8 @@ async def update_security(
     row = await service.update_security(
         db, company=context.company, security_id=security_id, data=merged
     )
-    return _security_response(row)
+    vmap = await _collect_voucher_nos(db, context.company, [row])
+    return _security_response(row, vmap)
 
 
 @router.delete(
@@ -341,157 +522,218 @@ async def update_security(
     openapi_extra=key_write("slette et verdipapir"),
 )
 async def delete_security(security_id: int, context: CurrentCompany, db: DbSession) -> Response:
-    """Delete a security from the company's register.
+    """Delete a security from the company's register when it has no posted VERD vouchers.
 
-    Any formue valuations that linked to it remain stored with ``security_id``
-    cleared so historical tax-year wealth records are preserved.
+    Refuses deletion with 409 ``security_state`` once accounting vouchers have
+    been posted against the holding (bokføringsloven § 13); reverse posted
+    events instead.
 
-    Refusals: 404 ``owned_security_not_found``. Needs ``ledger:write``; a key
-    needs ``write``.
+    Refusals: 404 ``owned_security_not_found``; 409 ``security_state``.
+    Needs ``ledger:write``; a key needs ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     await service.delete_security(db, company=context.company, security_id=security_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-# --- FormueValuation endpoints -----------------------------------------------------
-
-
-@router.get("/companies/{company_id}/verdipapirer/formue", openapi_extra=KEY_READ)
-async def list_formue_valuations(
-    context: CurrentCompany,
-    db: DbSession,
-    tax_year: Annotated[int | None, Query(ge=2000, le=2100)] = None,
-) -> FormueValuationListResponse:
-    """List registered tax-wealth (formuesverdi) valuations for real estate, shares, or other.
-
-    In Norwegian tax returns, real estate (fast eiendom) and shares/fund units
-    (aksjer og verdipapirfond) are valued for formue at their skattemessig
-    formuesverdi rather than accounting book value. Values registered here for
-    a ``tax_year`` are picked up automatically by ``GET /companies/{company_id}/skattemelding``
-    and included in ``formueOgGjeld`` instead of leaving real estate and shares
-    out of the skattemelding.
-
-    Needs ``ledger:read``; a key needs ``read``.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    rows = await service.list_formue_valuations(db, company=context.company, tax_year=tax_year)
-    return FormueValuationListResponse(
-        company_id=context.company.id,
-        tax_year=tax_year,
-        valuations=[_valuation_response(r) for r in rows],
-        total_book_value=sum((r.book_value for r in rows), _ZERO),
-        total_formue_value=sum((r.formue_value for r in rows), _ZERO),
-    )
-
-
 @router.post(
-    "/companies/{company_id}/verdipapirer/formue",
+    "/companies/{company_id}/verdipapirer/{security_id}/kjop",
     status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_write("registrere en skattemessig formuesverdi"),
+    openapi_extra=key_post("bokføre kjøp av verdipapir"),
 )
-async def create_formue_valuation(
-    payload: FormueCreatePayload,
+async def post_security_purchase(
+    security_id: int,
+    payload: SecurityPurchasePayload,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
-) -> FormueValuationResponse:
-    """Register a tax-wealth valuation (skattemessig formuesverdi) for a tax year.
+) -> SecurityEventPostedResponse:
+    """Book a purchase of shares, fund units, or bonds directly into journal ``VERD``.
 
-    ``asset_kind`` is ``eiendom`` (real estate, with optional ``kommune_nr``
-    and ``gnr_bnr``), ``verdipapir`` (shares/funds, optionally linked to
-    ``security_id``), or ``annet``. ``formue_value`` is the skattemessig
-    formuesverdi before verdsettingsrabatt, kept distinct from ``book_value``.
+    Capitalizes brokerage commission (``fee_amount``, kurtasje) into acquisition
+    cost (regnskapsloven § 5-4 / skatteloven § 10-32): Debit the security's
+    balance-sheet account (e.g. ``1350`` or ``1810``) for ``gross_amount +
+    fee_amount`` and Credit ``payment_account`` (defaults to the security's
+    broker account such as ``1960`` or ``1920``). Updates quantity and cost
+    basis atomically.
 
-    Refusals: 404 ``owned_security_not_found`` or ``fixed_asset_not_found`` if
-    a linked id does not belong to this company; 422
-    ``invalid_formue_valuation``. Needs ``ledger:write``; a key needs ``write``.
+    Refusals: 404 ``owned_security_not_found`` or ``account_not_found``; 409
+    ``inactive_account``, ``period_locked``, or ``closed_financial_year``; 422
+    ``invalid_owned_security``. Needs ``ledger:write``; a key needs ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    row = await service.create_formue_valuation(
+    sec, ev, tx = await service.record_security_purchase(
         db,
         company=context.company,
-        data=service.FormueValuationInput(
-            tax_year=payload.tax_year,
-            asset_kind=payload.asset_kind,
-            label=payload.label,
-            formue_value=payload.formue_value,
-            book_value=payload.book_value,
-            security_id=payload.security_id,
-            fixed_asset_id=payload.fixed_asset_id,
-            kommune_nr=payload.kommune_nr,
-            gnr_bnr=payload.gnr_bnr,
+        security_id=security_id,
+        data=service.SecurityPurchaseInput(
+            event_date=payload.event_date,
+            quantity=payload.quantity,
+            gross_amount=payload.gross_amount,
+            fee_amount=payload.fee_amount,
+            payment_account=payload.payment_account,
             note=payload.note,
         ),
         created_by_user_id=user.id,
     )
-    return _valuation_response(row)
+    vmap = await _collect_voucher_nos(db, context.company, [sec])
+    vmap[tx.id] = tx.transaction_id
+    return SecurityEventPostedResponse(
+        company_id=context.company.id,
+        journal=VERDIPAPIR_JOURNAL_ID,
+        voucher_id=tx.id,
+        voucher_no=tx.transaction_id,
+        event=_event_response(ev, vmap),
+        security=_security_response(sec, vmap),
+    )
 
 
-@router.patch(
-    "/companies/{company_id}/verdipapirer/formue/{valuation_id}",
-    openapi_extra=key_write("oppdatere en skattemessig formuesverdi"),
+@router.post(
+    "/companies/{company_id}/verdipapirer/{security_id}/salg",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("bokføre salg av verdipapir"),
 )
-async def update_formue_valuation(
-    valuation_id: int,
-    payload: FormuePatchPayload,
+async def post_security_sale(
+    security_id: int,
+    payload: SecuritySalePayload,
     context: CurrentCompany,
+    user: CurrentUser,
     db: DbSession,
-) -> FormueValuationResponse:
-    """Update a registered tax-wealth valuation (skattemessig formuesverdi).
+) -> SecurityEventPostedResponse:
+    """Book a partial or full sale of an owned security with automatic FIFO or average cost.
 
-    Only fields present in the request body are updated.
+    Computes the cost basis released (default ``fifo`` per skatteloven § 10-36,
+    or ``snitt`` for weighted average), deducts ``fee_amount`` (kurtasje) from
+    gross proceeds, debits ``payment_account`` (e.g. ``1960`` or ``1920``),
+    credits the security's balance-sheet account (``1350``/``1810``), and posts
+    realized gain (Cr ``8074``/``8079``) or loss (Dr ``8174``/``8179``).
 
-    Refusals: 404 ``formue_valuation_not_found`` (or linked security/asset not
-    found); 422 ``invalid_formue_valuation``. Needs ``ledger:write``; a key
-    needs ``write``.
+    Refusals: 404 ``owned_security_not_found`` or ``account_not_found``; 409
+    ``inactive_account``, ``period_locked``, or ``closed_financial_year``; 422
+    ``invalid_owned_security``. Needs ``ledger:write``; a key needs ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    existing = await service.get_formue_valuation(
-        db, company=context.company, valuation_id=valuation_id
+    sec, ev, tx = await service.record_security_sale(
+        db,
+        company=context.company,
+        security_id=security_id,
+        data=service.SecuritySaleInput(
+            event_date=payload.event_date,
+            quantity=payload.quantity,
+            gross_amount=payload.gross_amount,
+            fee_amount=payload.fee_amount,
+            payment_account=payload.payment_account,
+            cost_method=payload.cost_method,
+            note=payload.note,
+        ),
+        created_by_user_id=user.id,
     )
-    sent = payload.model_fields_set
-    merged = service.FormueValuationInput(
-        tax_year=payload.tax_year
-        if "tax_year" in sent and payload.tax_year is not None
-        else existing.tax_year,
-        asset_kind=payload.asset_kind
-        if "asset_kind" in sent and payload.asset_kind is not None
-        else existing.asset_kind,
-        security_id=payload.security_id if "security_id" in sent else existing.security_id,
-        fixed_asset_id=payload.fixed_asset_id
-        if "fixed_asset_id" in sent
-        else existing.fixed_asset_id,
-        label=payload.label if "label" in sent and payload.label is not None else existing.label,
-        kommune_nr=payload.kommune_nr if "kommune_nr" in sent else existing.kommune_nr,
-        gnr_bnr=payload.gnr_bnr if "gnr_bnr" in sent else existing.gnr_bnr,
-        book_value=payload.book_value
-        if "book_value" in sent and payload.book_value is not None
-        else existing.book_value,
-        formue_value=payload.formue_value
-        if "formue_value" in sent and payload.formue_value is not None
-        else existing.formue_value,
-        note=payload.note if "note" in sent else existing.note,
+    vmap = await _collect_voucher_nos(db, context.company, [sec])
+    vmap[tx.id] = tx.transaction_id
+    return SecurityEventPostedResponse(
+        company_id=context.company.id,
+        journal=VERDIPAPIR_JOURNAL_ID,
+        voucher_id=tx.id,
+        voucher_no=tx.transaction_id,
+        event=_event_response(ev, vmap),
+        security=_security_response(sec, vmap),
     )
-    row = await service.update_formue_valuation(
-        db, company=context.company, valuation_id=valuation_id, data=merged
-    )
-    return _valuation_response(row)
 
 
-@router.delete(
-    "/companies/{company_id}/verdipapirer/formue/{valuation_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    openapi_extra=key_write("slette en skattemessig formuesverdi"),
+@router.post(
+    "/companies/{company_id}/verdipapirer/{security_id}/utbytte",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("bokføre mottatt utbytte"),
 )
-async def delete_formue_valuation(
-    valuation_id: int, context: CurrentCompany, db: DbSession
-) -> Response:
-    """Delete a registered tax-wealth valuation.
+async def post_security_dividend(
+    security_id: int,
+    payload: SecurityDividendPayload,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> SecurityEventPostedResponse:
+    """Book a received dividend or bond interest distribution into journal ``VERD``.
 
-    Refusals: 404 ``formue_valuation_not_found``. Needs ``ledger:write``; a
-    key needs ``write``.
+    Debits ``payment_account`` (e.g. ``1960`` Nordnet or ``1920``) for
+    ``gross_amount - withholding_tax``, optionally debits ``8179`` for foreign
+    withholding tax (kildeskatt), and credits ``8090`` (or ``8050`` for bond
+    funds/bonds) for ``gross_amount``. Automatically feeds into AS
+    fritaksmetoden permanent differences for ``event_date.year``.
+
+    Refusals: 404 ``owned_security_not_found`` or ``account_not_found``; 409
+    ``inactive_account``, ``period_locked``, or ``closed_financial_year``; 422
+    ``invalid_owned_security``. Needs ``ledger:write``; a key needs ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    await service.delete_formue_valuation(db, company=context.company, valuation_id=valuation_id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    sec, ev, tx = await service.record_security_dividend(
+        db,
+        company=context.company,
+        security_id=security_id,
+        data=service.SecurityDividendInput(
+            event_date=payload.event_date,
+            gross_amount=payload.gross_amount,
+            withholding_tax=payload.withholding_tax,
+            payment_account=payload.payment_account,
+            income_account=payload.income_account,
+            note=payload.note,
+        ),
+        created_by_user_id=user.id,
+    )
+    vmap = await _collect_voucher_nos(db, context.company, [sec])
+    vmap[tx.id] = tx.transaction_id
+    return SecurityEventPostedResponse(
+        company_id=context.company.id,
+        journal=VERDIPAPIR_JOURNAL_ID,
+        voucher_id=tx.id,
+        voucher_no=tx.transaction_id,
+        event=_event_response(ev, vmap),
+        security=_security_response(sec, vmap),
+    )
+
+
+@router.post(
+    "/companies/{company_id}/verdipapirer/{security_id}/verdiendring",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("bokføre verdiendring på verdipapir"),
+)
+async def post_security_valuation(
+    security_id: int,
+    payload: SecurityValuationPayload,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> SecurityEventPostedResponse:
+    """Book a year-end fair-value adjustment or write-down (nedskrivning / verdiendring).
+
+    Posts the difference between ``new_book_value`` and the holding's current
+    book value against ``8115`` (13xx write-down), ``8100`` (18xx fair-value
+    decrease), or ``8080`` (fair-value increase / write-down reversal), while
+    keeping tax acquisition cost (inngangsverdi) unchanged. Enforces the
+    regnskapsloven § 5-3 historical cost ceiling on ``13xx`` fixed assets.
+
+    Refusals: 404 ``owned_security_not_found`` or ``account_not_found``; 409
+    ``inactive_account``, ``period_locked``, or ``closed_financial_year``; 422
+    ``invalid_owned_security``. Needs ``ledger:write``; a key needs ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    sec, ev, tx = await service.record_security_valuation(
+        db,
+        company=context.company,
+        security_id=security_id,
+        data=service.SecurityValuationInput(
+            event_date=payload.event_date,
+            new_book_value=payload.new_book_value,
+            note=payload.note,
+        ),
+        created_by_user_id=user.id,
+    )
+    vmap = await _collect_voucher_nos(db, context.company, [sec])
+    vmap[tx.id] = tx.transaction_id
+    return SecurityEventPostedResponse(
+        company_id=context.company.id,
+        journal=VERDIPAPIR_JOURNAL_ID,
+        voucher_id=tx.id,
+        voucher_no=tx.transaction_id,
+        event=_event_response(ev, vmap),
+        security=_security_response(sec, vmap),
+    )

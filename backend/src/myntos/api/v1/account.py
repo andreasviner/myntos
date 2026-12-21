@@ -120,17 +120,19 @@ async def update_preferences(
     user: CurrentUser,
     db: DbSession,
 ) -> AccountPreferencesResponse:
-    """Update the signed-in person's account preferences, such as preferred language or warnings.
+    """Update the signed-in person's account preferences (language, booking mode).
 
     Saves ``preferred_language`` (``"nb"`` for Norwegian Bokmål or ``"en"`` for
-    English), ``hide_agent_invite_warning``, and ``hide_psd2_payment_fee_confirm``
-    on the user's account so the web app, employee portal, timesheets portal,
-    account emails, and AI responses follow the chosen settings across devices.
-    Browser sessions only; closed to API keys (403 ``not_for_agent_keys``).
+    English), ``hide_agent_invite_warning``, ``hide_psd2_payment_fee_confirm``,
+    and ``mottak_direct_account`` on the user's account so the web app,
+    employee portal, timesheets portal, account emails, and AI responses follow
+    the chosen settings across devices. Browser sessions only; closed to API
+    keys (403 ``not_for_agent_keys``).
     """
     if is_portal_origin(request) and (
         payload.hide_agent_invite_warning is not None
         or payload.hide_psd2_payment_fee_confirm is not None
+        or payload.mottak_direct_account is not None
     ):
         raise PermissionDeniedError(
             "sikkerhets- og varselinnstillinger må endres i Myntos, "
@@ -142,11 +144,14 @@ async def update_preferences(
         user.hide_agent_invite_warning = payload.hide_agent_invite_warning
     if payload.hide_psd2_payment_fee_confirm is not None:
         user.hide_psd2_payment_fee_confirm = payload.hide_psd2_payment_fee_confirm
+    if payload.mottak_direct_account is not None:
+        user.mottak_direct_account = payload.mottak_direct_account
     await db.flush()
     return AccountPreferencesResponse(
         preferred_language=normalize_language(user.preferred_language),
         hide_agent_invite_warning=bool(user.hide_agent_invite_warning),
         hide_psd2_payment_fee_confirm=bool(user.hide_psd2_payment_fee_confirm),
+        mottak_direct_account=bool(user.mottak_direct_account),
     )
 
 
@@ -190,6 +195,7 @@ async def end_session(
     revoke_session(target)
     if target.id == session.id:
         clear_session_cookie(response)
+    await db.commit()
 
 
 @router.post("/sessions/revoke-others", status_code=status.HTTP_204_NO_CONTENT)
@@ -201,6 +207,7 @@ async def end_other_sessions(user: CurrentUser, session: CurrentSession, db: DbS
     is the sign-out button followed by this one.
     """
     await revoke_all_sessions(db, user.id, except_session_id=session.id)
+    await db.commit()
 
 
 @router.get("/identities")
@@ -260,6 +267,7 @@ async def switch_to_email(
     if not post.configured:
         raise EmailDeliveryUnavailableError("denne installasjonen sender ikke e-post")
     link = await email_tokens.request_switch_to_email(db, user)
+    await db.commit()
     settings = get_settings()
     delivery = await post.send(
         switch_to_email_mail(
@@ -323,7 +331,9 @@ async def update_unconfirmed_email(
             background.add_task(
                 _send_quietly, post, verification_message(link), context="verification"
             )
-    return await build_user_response(db, updated)
+    body = await build_user_response(db, updated)
+    await db.commit()
+    return body
 
 
 @router.get("/erasure")
@@ -472,6 +482,7 @@ async def totp_confirm(
         event_nb="tofaktorautentisering (TOTP) ble slått på",
         event_en="two-factor authentication (TOTP) was enabled",
     )
+    await db.commit()
     return TotpRecoveryCodesResponse(recovery_codes=codes)
 
 
@@ -500,6 +511,7 @@ async def totp_regenerate_recovery_codes(
         event_nb="nye gjenopprettingskoder for tofaktorautentisering ble laget",
         event_en="new two-factor recovery codes were generated",
     )
+    await db.commit()
     return TotpRecoveryCodesResponse(recovery_codes=codes)
 
 
@@ -529,6 +541,7 @@ async def totp_disable(
         event_nb="tofaktorautentisering (TOTP) ble slått av",
         event_en="two-factor authentication (TOTP) was disabled",
     )
+    await db.commit()
 
 
 # --- Mobile biometric devices (Face ID / Android Biometrics) --------------------
@@ -605,7 +618,7 @@ async def enroll_biometric_device(
         event_nb=f"ny mobilenhet med biometri («{device.device_name}») ble lagt til",
         event_en=f"a new biometric mobile device ('{device.device_name}') was enrolled",
     )
-    return BiometricDeviceEnrollResponse(
+    response = BiometricDeviceEnrollResponse(
         id=device.id,
         device_name=device.device_name,
         platform=device.platform,
@@ -613,6 +626,8 @@ async def enroll_biometric_device(
         last_used_at=as_utc(device.last_used_at) if device.last_used_at else None,
         device_key_id=enrolled.device_key_id,
     )
+    await db.commit()
+    return response
 
 
 @router.delete("/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -640,6 +655,7 @@ async def revoke_biometric_device(
         event_nb="en mobilenhet med biometri ble fjernet",
         event_en="a biometric mobile device was revoked",
     )
+    await db.commit()
 
 
 @router.post("/devices/revoke-all", status_code=status.HTTP_204_NO_CONTENT)
@@ -653,3 +669,4 @@ async def revoke_all_biometric_devices(
     only; closed to API keys.
     """
     await biometric_service.revoke_all_devices(db, user.id)
+    await db.commit()

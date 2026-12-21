@@ -1,6 +1,6 @@
 ---
 title: Record a payment from a receipt
-description: How a person registers an expense or income on the Betaling page in Myntos by uploading the receipt, invoice, photo or screenshots, letting the form fill itself in, checking it and pressing «Registrer utgift» (or «Registrer inntekt» for money in). Use when someone asks how to bokføre a receipt, record an expense or income, or "føre" a payment in Myntos.
+description: How a person registers an expense or income on the Bokfør page in Myntos by uploading the receipt, invoice, photo or screenshots, letting the form fill itself in, checking it and pressing «Registrer utgift» (or «Registrer inntekt» for money in). Use when someone asks how to bokføre a receipt, record an expense or income, or "føre" a payment in Myntos.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -8,7 +8,7 @@ skill: myntos-kontantstrom
 # Record a payment from a receipt
 
 Every payment that goes in or out of the company's bank account or cash box is
-registered on the «Betaling» page, with the bilag (the receipt, invoice or
+registered on the «Bokfør» page, with the bilag (the receipt, invoice or
 screenshots that document it). The person uploads the bilag first, Myntos
 reads it and fills in the form, and the person checks the form and registers.
 A registered payment is posted at once and can never be edited or deleted
@@ -36,7 +36,7 @@ counts.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`). The
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`). The
    page is headed «Inn og ut», and the form on the left «Registrer en
    utgift» (or «Registrer en inntekt» when «Inntekt» / «Penger inn» is chosen),
    with a compact «Utgift | Inntekt» toggle in the top-right corner of the card
@@ -70,10 +70,18 @@ counts.
    so you can re-run KI if you later edit the description, add files, or change
    «KI-nivå». The description is written into the box as it is read unless you
    typed your own.
-5. Check every field. A small tag next to a field says where its value came
-   from: «Fra bilaget» (printed on the bilag), «Foreslått av KI» (Myntos's AI
-   chose it; check it carefully) or «Regnet om» (converted from another
-   currency). The fields:
+5. When KI has filled in direction, category, date and amount, Myntos shows a
+   compact confirmation card first («Myntos KI leste bilaget» / «Lest fra
+   bilaget») with counterparty, date, payment method, amount, «Konto», «MVA»,
+   clickable «Bilag» preview, and any active dimensions (such as «Prosjekt»,
+   with inline «Legg til») so everything fits on one screen even on a phone.
+   - If everything looks right, press **«Bekreft og bokfør»** directly.
+   - Press **«Rediger»** (or if anything was left blank, the full form opens
+     automatically) to inspect or change any field (press **«Tilbake til
+     kompakt visning»** to return to the compact card). In the full form, a
+     small tag next to each field says where its value came from: «Fra bilaget»
+     (printed on the bilag), «Foreslått av KI» (Myntos's AI chose it; check it
+     carefully) or «Regnet om» (converted from another currency). The fields:
    - «Penger inn» or «Penger ut».
    - «Hva gjaldt det?»: what the payment was for. The line under it explains
      what the choice assumes. See
@@ -128,8 +136,10 @@ counts.
 - A registered payment cannot be edited or deleted. A wrong detail is fixed
   with «Rediger» and a payment that should not be there with «Reverser»; both
   keep the original in the books.
-- Files attached cannot be removed either. The law requires the bilag to be
-  kept for five years, so attach only what documents this payment.
+- Stored bilag files are never hard-deleted (bokføringsloven § 13 requires five
+  years of retention). If the wrong file was attached by mistake, open
+  «Vis info» (or open the voucher under «Bilag») and press **«Fjern»** next to
+  the file to hide it from the voucher while preserving it in the audit trail.
 - The uploaded files are not stored until «Registrer utgift» (or «Registrer
   inntekt») is pressed.
   Removing a file with «Fjern», or leaving the page, leaves nothing behind.
@@ -147,6 +157,7 @@ counts.
 
 ## Related
 
+- [What a receipt or invoice (bilag) must legally show](https://myntos.no/llms/help/payments/what-a-legal-receipt-must-show.md)
 - [Take a photo of a receipt](https://myntos.no/llms/help/payments/photograph-a-receipt.md)
 - [Record a payment in a foreign currency](https://myntos.no/llms/help/payments/record-a-payment-in-a-foreign-currency.md)
 - [Correct a payment](https://myntos.no/llms/help/payments/correct-a-payment.md)

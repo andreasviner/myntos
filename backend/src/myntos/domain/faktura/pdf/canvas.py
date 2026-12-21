@@ -165,6 +165,45 @@ class _Page:
             % (_number(width), _number(height), _number(x), _number(y), name.encode("ascii"))
         )
 
+    def test_banner(self, label: str) -> None:
+        """Draw a full-width top ochre warning strip marking a test-company PDF."""
+        bar_h = 20.0
+        bar_y = PAGE_HEIGHT - bar_h
+        self.rect(0, bar_y, PAGE_WIDTH, bar_h, fill_rgb=(0.984, 0.949, 0.859))
+        self.line(0, bar_y, PAGE_WIDTH, width=0.75, rgb=(0.82, 0.64, 0.24))
+        w = text_width(label, 8.0, bold=True)
+        x = max(MARGIN, (PAGE_WIDTH - w) / 2.0)
+        self.text(x, bar_y + 6.5, label, size=8.0, bold=True, rgb=(0.48, 0.33, 0.02))
+
+    def diagonal_watermark(
+        self,
+        label: str,
+        *,
+        size: float = 38.0,
+        rgb: _Rgb = (0.92, 0.88, 0.80),
+    ) -> None:
+        """Prepend a light 45-degree diagonal watermark centered behind page content."""
+        # 45-degree rotation matrix (cos 45 = sin 45 ~= 0.7071). Center the
+        # rotated text bounding box (w x 0.72*size) at the optical page center
+        # (slightly above geometric midpoint so it clears the bottom totals block
+        # and is immediately visible in scrolled preview dialogs).
+        w = text_width(label, size, bold=True)
+        h = size * 0.72
+        cos45 = 0.7071
+        x = (PAGE_WIDTH / 2.0) - (cos45 * w / 2.0) + (cos45 * h / 2.0)
+        y = (PAGE_HEIGHT * 0.54) - (cos45 * w / 2.0) - (cos45 * h / 2.0)
+        op = b"q %s %s %s rg BT /%s %s Tf 0.7071 0.7071 -0.7071 0.7071 %s %s Tm %s Tj ET Q" % (
+            _number(rgb[0]),
+            _number(rgb[1]),
+            _number(rgb[2]),
+            BOLD.encode("ascii"),
+            _number(size),
+            _number(x),
+            _number(y),
+            _pdf_string(label),
+        )
+        self.operators.insert(0, op)
+
     def render(self) -> bytes:
         return b"\n".join(self.operators)
 
@@ -298,24 +337,28 @@ def masthead(
     return top - row_h - 18
 
 
-def _build_pdf(pages: list[_Page], *, logo: LogoImage | None = None, serif: bool = False) -> bytes:
-    """Assemble pages (and optional logo Image XObject) into a PDF file.
+def _build_pdf(
+    pages: list[_Page],
+    *,
+    logo: LogoImage | None = None,
+    serif: bool = False,
+    extra_images: Iterable[tuple[str, bytes, int, int]] = (),
+) -> bytes:
+    """Assemble pages (and optional JPEG Image XObjects) into a PDF file.
 
     Object numbering is fixed: 1 catalog, 2 page tree, 3 and 4 the two fonts,
-    optionally 5 for the logo Image XObject, then a (page, contents) pair per
-    page. Fixing it keeps xref construction a single pass.
+    followed by any Image XObjects (optional ``logo`` as ``Im1`` plus any
+    ``extra_images`` tuples ``(name, jpeg_bytes, width_px, height_px)``), then a
+    (page, contents) pair per page. Fixing it keeps xref construction a single
+    pass.
     """
     logo = _pdf_logo(logo)
     objects: dict[int, bytes] = {}
-    first_page_id = 6 if logo is not None else 5
-    page_ids = [first_page_id + index * 2 for index in range(len(pages))]
 
     regular_font = b"/Times-Roman" if serif else b"/Helvetica"
     bold_font = b"/Times-Bold" if serif else b"/Helvetica-Bold"
 
     objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
-    kids = b" ".join(b"%d 0 R" % page_id for page_id in page_ids)
-    objects[2] = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, len(pages))
     objects[3] = (
         b"<< /Type /Font /Subtype /Type1 /BaseFont %s /Encoding /WinAnsiEncoding >>" % regular_font
     )
@@ -323,15 +366,29 @@ def _build_pdf(pages: list[_Page], *, logo: LogoImage | None = None, serif: bool
         b"<< /Type /Font /Subtype /Type1 /BaseFont %s /Encoding /WinAnsiEncoding >>" % bold_font
     )
 
-    xobject_clause = b""
+    image_entries: list[tuple[str, bytes, int, int]] = []
     if logo is not None:
-        objects[5] = (
+        image_entries.append(("Im1", logo.jpeg_bytes, logo.width_px, logo.height_px))
+    image_entries.extend(extra_images)
+
+    next_id = 5
+    xobject_refs: list[bytes] = []
+    for img_name, jpeg_bytes, width_px, height_px in image_entries:
+        obj_id = next_id
+        next_id += 1
+        objects[obj_id] = (
             b"<< /Type /XObject /Subtype /Image /Width %d /Height %d "
             b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode "
             b"/Length %d >>\nstream\n%s\nendstream"
-            % (logo.width_px, logo.height_px, len(logo.jpeg_bytes), logo.jpeg_bytes)
+            % (width_px, height_px, len(jpeg_bytes), jpeg_bytes)
         )
-        xobject_clause = b" /XObject << /Im1 5 0 R >>"
+        xobject_refs.append(b"/%s %d 0 R" % (img_name.encode("ascii"), obj_id))
+    xobject_clause = b" /XObject << %s >>" % b" ".join(xobject_refs) if xobject_refs else b""
+
+    first_page_id = next_id
+    page_ids = [first_page_id + index * 2 for index in range(len(pages))]
+    kids = b" ".join(b"%d 0 R" % page_id for page_id in page_ids)
+    objects[2] = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, len(pages))
 
     for index, page in enumerate(pages):
         page_id = page_ids[index]

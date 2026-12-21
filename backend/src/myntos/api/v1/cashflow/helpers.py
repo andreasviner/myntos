@@ -52,6 +52,7 @@ from .schemas import (
     CashFlowResponse,
     CreateCompositeRequest,
     DuplicateDocumentMatchResponse,
+    RemovedAttachmentResponse,
 )
 
 _OSLO = ZoneInfo("Europe/Oslo")
@@ -131,6 +132,23 @@ def _attachment_response(attachment: Attachment) -> AttachmentResponse:
     )
 
 
+def _removed_attachment_response(
+    attachment: Attachment, removed_by_name: str | None = None
+) -> RemovedAttachmentResponse:
+    if attachment.removed_at is None:
+        raise ValueError("Cannot build RemovedAttachmentResponse for an active attachment")
+    return RemovedAttachmentResponse(
+        id=attachment.id,
+        filename=attachment.filename,
+        content_type=attachment.content_type,
+        byte_size=attachment.byte_size,
+        sha256=attachment.sha256,
+        removed_at=attachment.removed_at,
+        removed_by_name=removed_by_name,
+        removed_reason=attachment.removed_reason,
+    )
+
+
 def duplicate_match_response(
     match: bilag_service.DuplicateAttachmentMatch,
 ) -> DuplicateDocumentMatchResponse:
@@ -149,8 +167,13 @@ def duplicate_match_response(
 
 
 def _cash_flow_response(
-    view: CashFlowView, attachments: list[Attachment] | None = None
+    view: CashFlowView,
+    attachments: list[Attachment] | None = None,
+    *,
+    removed_attachments: list[Attachment] | None = None,
+    removed_by_names: dict[int, str] | None = None,
 ) -> CashFlowResponse:
+    names = removed_by_names or {}
     return CashFlowResponse(
         id=view.id,
         voucher_no=view.voucher_no,
@@ -175,6 +198,13 @@ def _cash_flow_response(
         created_by_name=view.created_by_name,
         created_via=view.created_via,
         attachments=[_attachment_response(a) for a in attachments or []],
+        removed_attachments=[
+            _removed_attachment_response(
+                a,
+                names.get(a.removed_by_user_id) if a.removed_by_user_id is not None else None,
+            )
+            for a in removed_attachments or []
+        ],
         parts=[_part_response(part) for part in view.parts],
         dimension_value_ids=list(view.dimension_value_ids),
     )

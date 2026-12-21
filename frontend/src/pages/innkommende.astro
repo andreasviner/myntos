@@ -1,13 +1,19 @@
 ---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/compact-cards.css';
+import '../styles/innkommende.css';
+import '../styles/innkommende-detail.css';
+import '../styles/innkommende-booking.css';
 import ClaimedDialog from '../components/ClaimedDialog.astro';
+import InnkommendeCompactCard from '../components/InnkommendeCompactCard.astro';
 import KiLevelPicker from '../components/KiLevelPicker.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
-import BaseLayout from '../layouts/BaseLayout.astro';
+import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
 ---
 
 {/*
-  Mottatt: samlet innboks for e-faktura (EHF) og bilag mottatt
+  Innboks: samlet innboks for e-faktura (EHF) og bilag mottatt
   på selskapets egen @myntos.no-adresse.
 
   Viser alltid kilden (EHF eller E-post) med tydelig bryter for å filtrere på
@@ -20,13 +26,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   og Tilbake + Neste ubehandlede øverst til høyre.
 */}
 <BaseLayout
-  title="Mottatt | Myntos"
+  title="Innboks | Myntos"
   description="Se, kontroller avsender og bokfør leverandørfakturaer mottatt som e-faktura (EHF) eller på selskapets @myntos.no-adresse."
   width="wide"
 >
+  <div class="innkommende-page">
   <header class="page-head" id="inbox-header">
     <div>
-      <p class="eyebrow">Mottatt</p>
+      <p class="eyebrow">Innboks</p>
       <h1 data-session-company></h1>
       <p class="muted orgnr" id="orgnr"></p>
     </div>
@@ -130,8 +137,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <label class="radio-row">
             <input type="radio" name="sender-policy" value="kun_godkjente" />
             <span>
-              <strong>Kun godkjente avsendere</strong>: avviser automatisk e-post fra alle andre
-              enn selskapets egne brukere og listen under.
+              <strong>Kun godkjente avsendere</strong>: avviser e-post med vedlegg fra ukjente
+              avsendere. E-post uten PDF- eller bildevedlegg legges i Søppelpost i 30 dager, så du
+              kan kontrollere og godkjenne nye avsendere.
             </span>
           </label>
         </fieldset>
@@ -162,6 +170,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <p class="muted small-note" id="allowlist-empty">Ingen eksterne avsendere lagt til ennå.</p>
         </div>
 
+        <div class="trusted-block bulk-import-block">
+          <p class="field-label">Kapasitet og midlertidig masseimport</p>
+          <p class="field-hint" id="bulk-import-info"></p>
+          <div class="bulk-import-row">
+            <span class="badge" id="bulk-import-badge" data-tone="warn" hidden>Masseimport aktiv</span>
+            <p class="bulk-import-detail" id="bulk-import-detail" hidden></p>
+            <button type="button" class="btn btn-ghost btn-small" id="bulk-import-toggle-btn">
+              Slå på 24 t masseimport (uten timegrense)
+            </button>
+          </div>
+        </div>
+
+        <div class="trusted-block auto-ki-block">
+          <p class="field-label">Automatisk KI-lesing av mottatte bilag</p>
+          <label class="checkbox-row" for="mail-auto-ki-enabled">
+            <input type="checkbox" id="mail-auto-ki-enabled" checked />
+            <span>Les nye mottatte e-poster og opplastinger automatisk med KI (gjelder ikke Søppelpost)</span>
+          </label>
+          <div class="auto-ki-level-row" id="mail-auto-ki-level-wrap">
+            <label for="mail-auto-ki-level">KI-nivå for automatisk lesing</label>
+            <select id="mail-auto-ki-level">
+              <option value="free">Lite (0 kr, anbefalt)</option>
+              <option value="medium">Medium</option>
+              <option value="thinking">Smart</option>
+              <option value="ultra">Ultra</option>
+            </select>
+          </div>
+          <p class="field-hint" id="mail-auto-ki-hint"></p>
+        </div>
+
         <p class="status" id="mail-settings-status" role="status" hidden></p>
 
         <div class="form-actions">
@@ -178,7 +216,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <span class="mail-bar-label">Last opp bilag</span>
           <p class="upload-bar-hint">
             Slipp kvitteringer eller fakturaer her (PDF eller bilde, opptil 10 filer). De legger
-            seg i Mottatt og kan kobles direkte mot banken eller bokføres herfra.
+            seg i Innboks og kan kobles direkte mot banken eller bokføres herfra.
           </p>
         </div>
         <div class="upload-bar-actions">
@@ -198,7 +236,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
 
     <div class="toolbar">
-      <div class="source-switch" role="radiogroup" aria-label="Velg kilde for mottatte fakturaer">
+      <div
+        class="source-switch"
+        id="inbox-source-switch"
+        role="radiogroup"
+        aria-label="Velg kilde for mottatte fakturaer"
+      >
         <button
           type="button"
           class="switch-option"
@@ -229,11 +272,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
 
       <div class="filter-bar" role="tablist" aria-label="Statusfilter for mottatte dokumenter">
-        <button type="button" class="btn btn-small btn-primary" data-filter="ny">Nye</button>
-        <button type="button" class="btn btn-small btn-ghost" data-filter="bokfort">Bokført</button>
-        <button type="button" class="btn btn-small btn-ghost" data-filter="avvist">Avvist</button>
-        <button type="button" class="btn btn-small btn-ghost" data-filter="alle">Alle</button>
+        <button type="button" class="btn btn-small btn-primary" role="tab" aria-selected="true" data-filter="ny">Nye</button>
+        <button type="button" class="btn btn-small btn-ghost" role="tab" aria-selected="false" data-filter="bokfort">Bokført</button>
+        <button type="button" class="btn btn-small btn-ghost" role="tab" aria-selected="false" data-filter="avvist">Avvist</button>
+        <button type="button" class="btn btn-small btn-ghost" role="tab" aria-selected="false" data-filter="alle">Alle</button>
+        <button type="button" class="btn btn-small btn-ghost spam-tab-btn" role="tab" aria-selected="false" data-filter="spam">
+          <span>Søppelpost</span>
+          <span class="spam-tab-count" id="spam-tab-count" hidden>0</span>
+        </button>
       </div>
+    </div>
+
+    <div class="spam-banner" id="spam-banner" role="note" hidden>
+      <p class="spam-banner-title">Søppelpost slettes automatisk etter 30 dager</p>
+      <p class="spam-banner-text">
+        E-poster uten PDF- eller bildevedlegg fra ukjente eller ubekreftede avsendere konverteres
+        til PDF og legges her. Åpne en e-post for å godkjenne avsenderen for fremtiden eller flytte
+        den til Innboks.
+      </p>
+    </div>
+
+    <div class="spam-cluster-banner" id="spam-cluster-banner" role="note" hidden>
+      <p class="spam-banner-title">Flere e-poster fra ukjent avsender venter i Søppelpost</p>
+      <ul class="spam-cluster-list" id="spam-cluster-list"></ul>
+      <p class="status" id="spam-cluster-status" role="status" hidden></p>
     </div>
 
     <div class="inbox-filter-bar" role="search" aria-label="Filtrer mottatte dokumenter">
@@ -341,7 +403,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div class="card detail-error-card">
         <p class="status" id="fs-error-text" role="status"></p>
         <div class="form-actions">
-          <button type="button" class="btn btn-ghost" data-close-detail>← Tilbake til mottatt</button>
+          <button type="button" class="btn btn-ghost" data-close-detail>← Tilbake til innboks</button>
         </div>
       </div>
     </div>
@@ -355,10 +417,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <p class="eyebrow detail-sheet-eyebrow" id="detail-kind"></p>
             </div>
             <div class="detail-downloads">
-              <a class="btn btn-ghost btn-small" id="detail-pdf" href="#" target="_blank" rel="noopener">
+              <a class="btn btn-ghost btn-small" id="detail-pdf" href="#" target="_blank" rel="noopener noreferrer">
                 Last ned PDF
               </a>
-              <a class="btn btn-ghost btn-small" id="detail-xml" href="#" target="_blank" rel="noopener">
+              <a class="btn btn-ghost btn-small" id="detail-xml" href="#" target="_blank" rel="noopener noreferrer">
                 Last ned EHF (XML)
               </a>
             </div>
@@ -410,7 +472,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
 
       <aside class="detail-action-col" aria-label="Behandling av e-faktura">
-        <div class="card detail-action-card">
+        <InnkommendeCompactCard prefix="ehf" />
+        <div class="card detail-action-card" id="ehf-action-card">
           <div class="fs-state-panel" id="detail-booked-box" hidden>
             <div class="booked-box">
               <span class="badge" data-status="bokfort">Bokført</span>
@@ -436,7 +499,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 Neste ubehandlede →
               </button>
               <button type="button" class="btn btn-ghost" data-close-detail>
-                ← Tilbake til mottatt
+                ← Tilbake til innboks
               </button>
             </div>
           </div>
@@ -458,7 +521,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 Neste ubehandlede →
               </button>
               <button type="button" class="btn btn-ghost" data-close-detail>
-                ← Tilbake til mottatt
+                ← Tilbake til innboks
               </button>
             </div>
           </div>
@@ -473,6 +536,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
 
           <form id="book-form" class="detail-action-form" novalidate hidden>
+            <p class="compact-return-row" id="ehf-compact-return-row" hidden>
+              <button type="button" class="btn-link" id="ehf-compact-return">
+                Tilbake til kompakt visning
+              </button>
+            </p>
             <h2 class="fs-form-title">Bokfør som bilag</h2>
             <p class="card-hint" id="book-currency-hint" hidden></p>
 
@@ -484,17 +552,56 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               </select>
             </label>
 
-            <div class="form-row">
-              <label class="field" for="book-type">
-                <span>Hva gjaldt fakturaen?</span>
-                <select id="book-type" required></select>
-              </label>
-              <label class="field" for="book-tax">
-                <span>Mva-kode</span>
-                <select id="book-tax"></select>
-              </label>
+            <div class="field account-or-type-field">
+              <div class="field-head-row">
+                <label for="book-type" id="book-type-label">Hva gjaldt fakturaen?</label>
+                <button
+                  type="button"
+                  class="field-inline-action"
+                  id="book-account-mode-btn"
+                >
+                  Velg konto direkte
+                </button>
+              </div>
+              <select id="book-type" required></select>
+              <div class="account-combo" id="book-account-wrap" hidden>
+                <input
+                  type="text"
+                  id="book-account-input"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded="false"
+                  aria-controls="book-account-list"
+                  placeholder="Søk kontonr. eller navn, f.eks. 6600"
+                  autocomplete="off"
+                />
+                <button
+                  type="button"
+                  class="account-combo-toggle"
+                  id="book-account-toggle"
+                  aria-label="Vis kontoer i kontoplanen"
+                  aria-expanded="false"
+                  tabindex="-1"
+                >
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+                    <path
+                      d="M4 6l4 4 4-4"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </button>
+                <ul
+                  class="account-combo-list"
+                  id="book-account-list"
+                  role="listbox"
+                  aria-label="Kontoer i kontoplanen"
+                  hidden
+                ></ul>
+              </div>
             </div>
-            <p class="field-hint tax-reverse-hint" id="ehf-tax-reverse-hint" hidden></p>
 
             <div class="form-row">
               <label class="field" for="book-date">
@@ -507,53 +614,67 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               </label>
             </div>
 
-            <div class="form-row" id="book-ap-row">
-              <label class="field" for="book-due-date">
+            <div class="form-row form-row-pair">
+              <label class="field" for="book-tax">
+                <span>Mva-kode</span>
+                <select id="book-tax"></select>
+              </label>
+              <label class="field" for="book-due-date" id="book-due-date-wrap">
                 <span>Forfallsdato</span>
                 <input type="date" id="book-due-date" />
               </label>
-              <label class="field" for="book-kid">
-                <span>KID / betalingsreferanse</span>
-                <input type="text" id="book-kid" maxlength="64" />
+              <label class="field" for="book-method" id="book-method-wrap" hidden>
+                <span>Betalt via</span>
+                <select id="book-method">
+                  <option value="bank">Bank (1920)</option>
+                  <option value="kontant">Kontant (1900)</option>
+                </select>
               </label>
             </div>
-
-            <div class="form-row" id="book-fx-row" hidden>
-              <label class="field" for="book-exchange-rate">
-                <span>Valutakurs (valgfritt)</span>
-                <input
-                  type="text"
-                  id="book-exchange-rate"
-                  inputmode="decimal"
-                  autocomplete="off"
-                  placeholder="Hentes automatisk fra Norges Bank"
-                />
-              </label>
-              <label class="field" for="book-exchange-rate-date">
-                <span>Kursdato (valgfritt)</span>
-                <input type="date" id="book-exchange-rate-date" />
-              </label>
-            </div>
-
-            <label class="field" for="book-method" id="book-method-wrap" hidden>
-              <span>Betalt via</span>
-              <select id="book-method">
-                <option value="bank">Bank (1920)</option>
-                <option value="kontant">Kontant (1900)</option>
-              </select>
-            </label>
+            <p class="field-hint tax-reverse-hint" id="ehf-tax-reverse-hint" hidden></p>
 
             <label class="field" for="book-desc">
               <span>Beskrivelse</span>
               <input type="text" id="book-desc" maxlength="255" required />
             </label>
 
-            <label class="checkbox-row" for="book-supplier" id="book-supplier-wrap">
-              <input type="checkbox" id="book-supplier" checked />
-              <span>Knytt til leverandør automatisk (opprett hvis den ikke finnes)</span>
-            </label>
+            <details class="form-more-details" id="book-more-details">
+              <summary>
+                <span>Flere detaljer</span>
+                <span class="form-more-badge" id="book-more-badge" hidden></span>
+              </summary>
+              <div class="form-more-body">
+                <label class="field" for="book-kid" id="book-kid-wrap">
+                  <span>KID / betalingsreferanse</span>
+                  <input type="text" id="book-kid" maxlength="64" />
+                </label>
+
+                <div class="form-row" id="book-fx-row" hidden>
+                  <label class="field" for="book-exchange-rate">
+                    <span>Valutakurs (valgfritt)</span>
+                    <input
+                      type="text"
+                      id="book-exchange-rate"
+                      inputmode="decimal"
+                      autocomplete="off"
+                      placeholder="Hentes automatisk fra Norges Bank"
+                    />
+                  </label>
+                  <label class="field" for="book-exchange-rate-date">
+                    <span>Kursdato (valgfritt)</span>
+                    <input type="date" id="book-exchange-rate-date" />
+                  </label>
+                </div>
+
+                <label class="checkbox-row" for="book-supplier" id="book-supplier-wrap" hidden>
+                  <input type="checkbox" id="book-supplier" checked />
+                  <span>Knytt til leverandør automatisk (opprett hvis den ikke finnes)</span>
+                </label>
+              </div>
+            </details>
 
             <div class="detail-action-footer">
+              <p class="posting-preview" id="book-posting-preview" hidden></p>
               <p class="status" id="detail-status" role="status" hidden></p>
               <button
                 type="button"
@@ -580,38 +701,115 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     {/* --- Arbeidsflate for E-postfaktura --- */}
     <div class="detail-split" id="mail-detail-card" hidden>
       <div class="detail-doc-col">
-        <section class="security-box" id="mail-security-box" data-tone="muted">
-          <div class="security-head">
-            <h2>Avsender og sikkerhet</h2>
-            <span class="badge trust-badge" id="mail-trust-badge"></span>
-          </div>
-          <dl class="security-meta" id="mail-security-meta"></dl>
-          <div class="auth-row" id="mail-auth-row"></div>
-          <ul class="warning-list" id="mail-warnings" hidden></ul>
-          <div class="approve-sender-row" id="mail-approve-row" hidden>
-            <button type="button" class="btn btn-ghost btn-small" id="approve-sender-btn">
-              Godkjenn avsender
-            </button>
-            <button type="button" class="btn btn-ghost btn-small" id="approve-domain-btn">
-              Godkjenn hele domenet
-            </button>
-          </div>
-          <p class="status" id="mail-security-status" role="status" hidden></p>
-        </section>
-
-        <div class="card detail-sheet">
-          <div class="detail-head">
-            <div>
-              <p class="eyebrow detail-sheet-eyebrow">Vedlegg</p>
-              <p class="muted fs-doc-meta" id="mail-detail-file-meta"></p>
+        <section class="mail-meta-bar" id="mail-security-box" data-tone="muted" aria-label="Avsender og vedlegg">
+          <div class="mail-meta-bar-row">
+            <div class="mail-meta-left">
+              <div class="sender-primary" id="mail-sender-primary"></div>
+              <span class="badge trust-badge" id="mail-trust-badge"></span>
+              <span class="mail-meta-date" id="mail-meta-date"></span>
             </div>
-            <div class="detail-downloads">
+            <div class="mail-meta-actions">
               <button type="button" class="btn btn-ghost btn-small" id="mail-open-file-btn">
-                Åpne vedlegg
+                Åpne
               </button>
               <a class="btn btn-ghost btn-small" id="mail-download-link" href="#" download>
                 Last ned
               </a>
+              <a
+                class="btn btn-ghost btn-small"
+                id="mail-download-eml-link"
+                href="#"
+                download
+                title="Last ned original e-post (.eml)"
+                hidden
+              >
+                .eml
+              </a>
+            </div>
+          </div>
+          <p class="sender-summary" id="mail-sender-summary" hidden></p>
+          <ul class="warning-list" id="mail-warnings" hidden></ul>
+          <div class="approve-sender-callout" id="mail-approve-row" hidden>
+            <p class="approve-sender-title" id="mail-approve-title">Bekreft avsender for fremtiden</p>
+            <p class="approve-sender-copy" id="mail-approve-copy"></p>
+            <div class="approve-sender-actions">
+              <button type="button" class="btn btn-soft btn-small" id="approve-sender-btn">
+                Godkjenn avsender
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="approve-domain-btn">
+                Godkjenn hele domenet
+              </button>
+            </div>
+          </div>
+          <details class="security-tech-details" id="mail-tech-details">
+            <summary>Tekniske detaljer</summary>
+            <div class="security-tech-body">
+              <dl class="security-meta" id="mail-security-meta"></dl>
+              <div class="auth-row" id="mail-auth-row"></div>
+            </div>
+          </details>
+          <p class="status" id="mail-security-status" role="status" hidden></p>
+        </section>
+
+        <div class="card detail-sheet mail-doc-sheet">
+          <div class="body-pdf-strip" id="mail-body-pdf-note" hidden>
+            <svg
+              class="body-pdf-icon"
+              viewBox="0 0 18 18"
+              width="15"
+              height="15"
+              fill="none"
+              aria-hidden="true"
+            >
+              <rect
+                x="2.2"
+                y="3.6"
+                width="13.6"
+                height="10.8"
+                rx="2"
+                stroke="currentColor"
+                stroke-width="1.5"
+              />
+              <path
+                d="m3.3 5 5.7 4.4L14.7 5"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <strong class="body-pdf-label">PDF generert fra e-post</strong>
+            <span class="body-pdf-text">Kontroller at selger, vare og eventuell mva fremgår.</span>
+          </div>
+
+          <div class="duplicate-banner" id="mail-duplicate-banner" role="note" hidden>
+            <span class="badge" data-tone="warn">Mulig duplikat</span>
+            <p class="duplicate-banner-text" id="mail-duplicate-text"></p>
+            <div class="duplicate-banner-actions">
+              <button
+                type="button"
+                class="btn btn-ghost btn-small"
+                id="mail-duplicate-open-mail-btn"
+                hidden
+              >
+                Åpne matchende mottatt dokument
+              </button>
+              <a
+                class="btn btn-ghost btn-small"
+                id="mail-duplicate-voucher-link"
+                href="/bilag/"
+                hidden
+              >
+                Se bokført bilag
+              </a>
+              <button
+                type="button"
+                class="btn btn-dismiss btn-small"
+                id="mail-duplicate-dismiss-btn"
+                hidden
+              >
+                Avvis duplikat
+              </button>
             </div>
           </div>
 
@@ -623,7 +821,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               hidden
             ></iframe>
             <p class="card-hint" id="mail-preview-pdf-fallback" hidden>
-              Nettleseren kunne ikke vise PDF-en direkte. Bruk «Åpne vedlegg» eller «Last ned» over.
+              Nettleseren kunne ikke vise PDF-en direkte. Bruk «Åpne» eller «Last ned» over.
             </p>
           </div>
 
@@ -635,7 +833,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
 
       <aside class="detail-action-col" aria-label="Behandling av e-postfaktura">
-        <div class="card detail-action-card">
+        <InnkommendeCompactCard prefix="mail" />
+        <div class="card detail-action-card" id="mail-action-card">
           <div class="fs-state-panel" id="mail-booked-box" hidden>
             <div class="booked-box">
               <span class="badge" data-status="bokfort">Bokført</span>
@@ -661,7 +860,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 Neste ubehandlede →
               </button>
               <button type="button" class="btn btn-ghost" data-close-detail>
-                ← Tilbake til mottatt
+                ← Tilbake til innboks
               </button>
             </div>
           </div>
@@ -683,7 +882,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 Neste ubehandlede →
               </button>
               <button type="button" class="btn btn-ghost" data-close-detail>
-                ← Tilbake til mottatt
+                ← Tilbake til innboks
+              </button>
+            </div>
+          </div>
+
+          <div class="fs-state-panel" id="mail-spam-box" hidden>
+            <div class="spam-action-box">
+              <span class="badge" data-status="spam">Søppelpost</span>
+              <p class="fs-state-lead" id="mail-spam-text">
+                Denne e-posten uten PDF- eller bildevedlegg kom fra en ukjent eller ubekreftet
+                avsender og ligger i karantene før den slettes automatisk etter 30 dager.
+              </p>
+              <p class="spam-action-meta" id="mail-spam-expiry"></p>
+              <div class="spam-action-buttons">
+                <button type="button" class="btn btn-primary" id="mail-spam-approve-btn" hidden>
+                  Godkjenn avsender og flytt til Innboks
+                </button>
+                <button type="button" class="btn btn-soft" id="mail-spam-rescue-btn">
+                  Flytt til Innboks
+                </button>
+              </div>
+            </div>
+            <p class="status" id="mail-spam-status" role="status" hidden></p>
+            <div class="fs-next-actions">
+              <button type="button" class="btn btn-ghost" data-close-detail>
+                ← Tilbake til innboks
               </button>
             </div>
           </div>
@@ -698,16 +922,60 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
 
           <form id="mail-book-form" class="detail-action-form" novalidate hidden>
-            <div class="book-form-head">
-              <h2 class="fs-form-title">Bokfør som bilag</h2>
-              <button type="button" class="btn btn-ghost btn-small" id="mail-ki-btn" hidden>
-                Les vedlegg med KI
+            <p class="compact-return-row" id="mail-compact-return-row" hidden>
+              <button type="button" class="btn-link" id="mail-compact-return">
+                Tilbake til kompakt visning
               </button>
-            </div>
-            <div class="mail-ki-picker">
-              <KiLevelPicker id="innkommende-vedlegg" />
-            </div>
-            <p class="card-hint" id="mail-ki-hint" hidden></p>
+            </p>
+            <h2 class="fs-form-title">Bokfør som bilag</h2>
+
+            <section class="mail-ki-surface" id="mail-ki-section" aria-label="KI-analyse av vedlegg" hidden>
+              <div class="mail-ki-head">
+                <div class="mail-ki-head-left" id="mail-ki-head-left">
+                  <span class="mail-ki-title">
+                    <svg
+                      viewBox="0 0 20 20"
+                      width="15"
+                      height="15"
+                      fill="none"
+                      aria-hidden="true"
+                      class="mail-ki-title-icon"
+                    >
+                      <path
+                        d="M10 2.5 11.7 7.1 16.3 8.8 11.7 10.5 10 15.1 8.3 10.5 3.7 8.8 8.3 7.1 10 2.5Z"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                        stroke-linejoin="round"
+                      />
+                    </svg>
+                    KI-analyse
+                  </span>
+                  <button
+                    type="button"
+                    class="mail-ki-level-toggle"
+                    id="mail-ki-level-toggle"
+                    aria-expanded="false"
+                    aria-controls="mail-ki-picker-panel"
+                  >
+                    Velg KI-nivå
+                  </button>
+                </div>
+                <button type="button" class="btn btn-soft btn-small" id="mail-ki-btn">
+                  Les vedlegg med KI
+                </button>
+              </div>
+              <div
+                class="mail-ki-thinking"
+                id="mail-ki-thinking"
+                role="status"
+                aria-live="polite"
+                hidden
+              ></div>
+              <div class="mail-ki-output" id="mail-ki-output" aria-live="polite" hidden></div>
+              <div class="mail-ki-picker" id="mail-ki-picker-panel" hidden>
+                <KiLevelPicker id="innkommende-vedlegg" />
+              </div>
+            </section>
 
             <label class="field" for="mail-book-mode">
               <span>Hvordan skal den bokføres?</span>
@@ -717,17 +985,59 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               </select>
             </label>
 
-            <div class="form-row">
-              <label class="field" for="mail-book-type">
-                <span>Hva gjaldt fakturaen?</span>
-                <select id="mail-book-type" required></select>
-              </label>
-              <label class="field" for="mail-book-tax">
-                <span>Mva-kode</span>
-                <select id="mail-book-tax"></select>
-              </label>
+            <div class="field account-or-type-field">
+              <div class="field-head-row">
+                <label for="mail-book-type" id="mail-book-type-label">Hva gjaldt fakturaen?</label>
+                <button
+                  type="button"
+                  class="field-inline-action"
+                  id="mail-account-mode-btn"
+                >
+                  Velg konto direkte
+                </button>
+              </div>
+              <select id="mail-book-type" required></select>
+              <div class="account-combo" id="mail-book-account-wrap" hidden>
+                <input
+                  type="text"
+                  id="mail-book-account-input"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded="false"
+                  aria-controls="mail-book-account-list"
+                  placeholder="Søk kontonr. eller navn, f.eks. 6600"
+                  autocomplete="off"
+                />
+                <button
+                  type="button"
+                  class="account-combo-toggle"
+                  id="mail-book-account-toggle"
+                  aria-label="Vis kontoer i kontoplanen"
+                  aria-expanded="false"
+                  tabindex="-1"
+                >
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+                    <path
+                      d="M4 6l4 4 4-4"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </button>
+                <ul
+                  class="account-combo-list"
+                  id="mail-book-account-list"
+                  role="listbox"
+                  aria-label="Kontoer i kontoplanen"
+                  hidden
+                ></ul>
+              </div>
             </div>
-            <p class="field-hint tax-reverse-hint" id="mail-tax-reverse-hint" hidden></p>
+            <p class="field-hint direct-account-income-note" id="mail-account-income-note" hidden>
+              Inntektskonto: føres som innbetaling (debet bank/kontant, kredit konto).
+            </p>
 
             <div class="form-row">
               <label class="field" for="mail-book-date">
@@ -740,30 +1050,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               </label>
             </div>
 
-            <div id="mail-ap-fields" hidden>
-              <div class="form-row">
-                <label class="field" for="mail-book-invoice-number">
-                  <span>Fakturanummer</span>
-                  <input type="text" id="mail-book-invoice-number" maxlength="128" />
-                </label>
-                <label class="field" for="mail-book-due-date">
-                  <span>Forfallsdato</span>
-                  <input type="date" id="mail-book-due-date" />
-                </label>
-              </div>
-              <div class="form-row">
-                <label class="field" for="mail-book-kid">
-                  <span>KID / betalingsreferanse (valgfritt)</span>
-                  <input type="text" id="mail-book-kid" maxlength="64" />
-                </label>
-                <label class="field" for="mail-book-bank-account">
-                  <span>Leverandørens kontonummer (valgfritt)</span>
-                  <input type="text" id="mail-book-bank-account" maxlength="32" inputmode="numeric" />
-                </label>
-              </div>
-            </div>
-
-            <div class="form-row">
+            <div class="form-row form-row-pair">
+              <label class="field" for="mail-book-tax">
+                <span>Mva-kode</span>
+                <select id="mail-book-tax"></select>
+              </label>
               <label class="field" for="mail-book-method" id="mail-book-method-wrap">
                 <span>Betalt via</span>
                 <select id="mail-book-method">
@@ -771,18 +1062,62 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   <option value="kontant">Kontant (1900)</option>
                 </select>
               </label>
-              <label class="field" for="mail-book-party">
-                <span id="mail-book-party-label">Leverandør (valgfritt)</span>
-                <select id="mail-book-party"></select>
+              <label class="field" for="mail-book-due-date" id="mail-due-date-wrap" hidden>
+                <span>Forfallsdato</span>
+                <input type="date" id="mail-book-due-date" />
               </label>
             </div>
+            <p class="field-hint tax-reverse-hint" id="mail-tax-reverse-hint" hidden></p>
+
+            <label class="field" for="mail-book-invoice-number" id="mail-invoice-number-wrap" hidden>
+              <span>Fakturanummer</span>
+              <input type="text" id="mail-book-invoice-number" maxlength="128" />
+            </label>
+
+            <div class="field mail-supplier-field">
+              <div class="field-head-row">
+                <label for="mail-book-party" id="mail-book-party-label">Leverandør (valgfritt)</label>
+                <button
+                  type="button"
+                  class="field-inline-action"
+                  id="mail-new-supplier-toggle"
+                  aria-expanded="false"
+                  aria-controls="mail-new-supplier-panel"
+                >
+                  + Ny leverandør
+                </button>
+              </div>
+              <select id="mail-book-party"></select>
+            </div>
+
+            <QuickSupplierPanel idPrefix="mail-" />
 
             <label class="field" for="mail-book-desc">
               <span>Beskrivelse</span>
               <input type="text" id="mail-book-desc" maxlength="255" required />
             </label>
 
+            <details class="form-more-details" id="mail-more-details" hidden>
+              <summary>
+                <span>Betalingsdetaljer (KID og kontonummer)</span>
+                <span class="form-more-badge" id="mail-more-badge" hidden></span>
+              </summary>
+              <div class="form-more-body">
+                <div class="form-row">
+                  <label class="field" for="mail-book-kid">
+                    <span>KID / betalingsreferanse (valgfritt)</span>
+                    <input type="text" id="mail-book-kid" maxlength="64" />
+                  </label>
+                  <label class="field" for="mail-book-bank-account">
+                    <span>Leverandørens kontonummer (valgfritt)</span>
+                    <input type="text" id="mail-book-bank-account" maxlength="32" inputmode="numeric" />
+                  </label>
+                </div>
+              </div>
+            </details>
+
             <div class="detail-action-footer">
+              <p class="posting-preview" id="mail-posting-preview" hidden></p>
               <p class="status" id="mail-detail-status" role="status" hidden></p>
               <button
                 type="button"
@@ -807,1041 +1142,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
   </section>
   <ClaimedDialog />
+  </div>
 </BaseLayout>
-
-<style>
-  .ehf-receiving-card {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1rem;
-    border-color: var(--accent-line);
-    background: var(--surface);
-  }
-  .ehf-receiving-copy {
-    flex: 1 1 22rem;
-    display: grid;
-    gap: 0.35rem;
-  }
-  .ehf-receiving-copy h2 {
-    margin: 0;
-    font-size: 1.02rem;
-  }
-  .ehf-receiving-copy .card-hint,
-  .ehf-receiving-copy .status {
-    margin: 0;
-  }
-  .ehf-receiving-conflict {
-    margin: 0.25rem 0 0;
-    padding: 0.6rem 0.75rem;
-    border: 1px solid var(--gold-line);
-    border-radius: var(--radius-small);
-    background: var(--gold-soft);
-    color: var(--gold-ink);
-    font-size: 0.85rem;
-    line-height: 1.45;
-  }
-  .ehf-receiving-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: center;
-  }
-  :global(html.mottatt-detail-open main.page) {
-    padding-block: 0.85rem 2.5rem;
-  }
-
-  .page-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 0.75rem 1rem;
-    margin-bottom: 0.8rem;
-  }
-  .page-head h1 {
-    margin: 0;
-    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
-  }
-  .head-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .btn-count-pill {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 1.35rem;
-    padding: 0.04rem 0.42rem;
-    border-radius: 999px;
-    font-size: 0.78rem;
-    font-variant-numeric: tabular-nums;
-    background: color-mix(in srgb, currentColor 18%, transparent);
-  }
-  .ehf-settings-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-  }
-  .ehf-head-badge {
-    font-size: 0.72rem;
-    padding: 0.08rem 0.48rem;
-    line-height: 1.35;
-  }
-  .ehf-head-badge[data-tone='ok'],
-  .mail-bar .badge[data-tone='ok'] {
-    background: var(--accent-soft);
-    color: var(--positive);
-  }
-  .ehf-head-badge[data-tone='warn'],
-  .mail-bar .badge[data-tone='warn'] {
-    background: var(--gold-soft);
-    color: var(--fg);
-  }
-  .ehf-head-badge[data-tone='muted'],
-  .mail-bar .badge[data-tone='muted'] {
-    background: var(--surface-3);
-    color: var(--muted);
-  }
-  .orgnr {
-    margin: 0.2rem 0 0;
-  }
-  .eyebrow {
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    font-size: 0.78rem;
-    font-weight: 700;
-    color: var(--muted);
-    margin: 0 0 0.35rem;
-  }
-  .mail-bar {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    padding: 0.45rem 0.75rem;
-    margin-bottom: 0.85rem;
-  }
-  .mail-bar-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.4rem 0.75rem;
-  }
-  .mail-bar-main {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem 0.5rem;
-    min-width: 0;
-  }
-  .mail-bar-label {
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    font-size: 0.74rem;
-    font-weight: 700;
-    color: var(--muted);
-    white-space: nowrap;
-  }
-  .inbox-address {
-    font-size: 0.86rem;
-    font-weight: 650;
-    padding: 0.14rem 0.5rem;
-    border-radius: calc(var(--radius-small) - 3px);
-    background: var(--accent-soft);
-    color: var(--fg);
-    word-break: break-all;
-  }
-  .btn-tiny {
-    padding: 0.2rem 0.58rem;
-    font-size: 0.8rem;
-    line-height: 1.35;
-  }
-  .mail-bar-hint {
-    font-size: 0.82rem;
-    color: var(--muted);
-  }
-  .mail-bar-actions {
-    display: flex;
-    align-items: center;
-  }
-  .mail-bar-notice {
-    margin: 0.5rem 0 0;
-  }
-  .upload-bar:not([hidden]) {
-    background: var(--surface);
-    border: 1px dashed var(--border-strong);
-    border-radius: var(--radius-small);
-    padding: 0.6rem 0.85rem;
-    margin-bottom: 0.85rem;
-    transition:
-      border-color 0.15s ease,
-      background-color 0.15s ease;
-  }
-  .upload-bar:not([hidden]):hover,
-  .upload-bar:not([hidden]):focus-within,
-  .upload-bar[data-dragging='true'] {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-  }
-  .upload-bar-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.55rem 0.85rem;
-  }
-  .upload-bar-copy {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.35rem 0.65rem;
-    min-width: 0;
-    flex: 1 1 18rem;
-  }
-  .upload-bar-hint {
-    margin: 0;
-    font-size: 0.85rem;
-    color: var(--muted);
-  }
-  .upload-bar-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .upload-bar-status:not([hidden]) {
-    margin: 0.5rem 0 0;
-  }
-  @media (max-width: 720px) {
-    #mottak-upload-btn {
-      min-height: 2.75rem;
-      width: 100%;
-    }
-    .upload-bar-actions {
-      width: 100%;
-    }
-  }
-  .efaktura-footnote {
-    margin: 1rem 0 0;
-    font-size: 0.86rem;
-    color: var(--muted);
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem 0.6rem;
-  }
-  .notice {
-    margin: 0 0 0.75rem;
-    padding: 0.75rem 1rem;
-    border-radius: var(--radius-small);
-    background: var(--gold-soft);
-    color: var(--fg);
-  }
-  .notice-compact {
-    margin: 0.25rem 0;
-    padding: 0.5rem 0.7rem;
-    font-size: 0.86rem;
-  }
-  .mail-settings {
-    margin-top: 0.65rem;
-    padding-top: 0.75rem;
-    border-top: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    gap: 0.8rem;
-  }
-  .policy-group {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    padding: 0.75rem;
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-  .policy-group legend {
-    font-weight: 600;
-    font-size: 0.9rem;
-    padding: 0 0.35rem;
-  }
-  .radio-row {
-    display: flex;
-    gap: 0.55rem;
-    align-items: flex-start;
-    font-size: 0.92rem;
-    cursor: pointer;
-  }
-  .radio-row input {
-    margin-top: 0.25rem;
-  }
-  .trusted-block {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-  }
-  .field-label {
-    font-weight: 600;
-    font-size: 0.88rem;
-    margin: 0;
-  }
-  .field-hint {
-    font-size: 0.84rem;
-    color: var(--muted);
-    margin: 0;
-  }
-  .small-note {
-    font-size: 0.85rem;
-    margin: 0;
-  }
-  .allowlist-add {
-    display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-  .allowlist-add input {
-    flex: 1 1 13rem;
-  }
-  .chip-list {
-    list-style: none;
-    padding: 0;
-    margin: 0.2rem 0 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
-  .chip-list :global(li) {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.2rem 0.55rem;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    font-size: 0.84rem;
-    background: var(--bg);
-  }
-  .chip-list :global(.chip-remove) {
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    font-size: 1rem;
-    line-height: 1;
-    padding: 0 0.1rem;
-  }
-  .chip-list :global(.chip-remove:hover) {
-    color: var(--fg);
-  }
-
-  .toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem 1rem;
-    margin-bottom: 1rem;
-  }
-  .source-switch {
-    display: inline-flex;
-    flex-wrap: wrap;
-    padding: 0.25rem;
-    border-radius: var(--radius-small);
-    border: 1px solid var(--border);
-    background: var(--surface, var(--bg));
-    gap: 0.25rem;
-  }
-  .switch-option {
-    appearance: none;
-    border: 0;
-    background: transparent;
-    color: var(--fg);
-    font: inherit;
-    font-size: 0.92rem;
-    font-weight: 600;
-    padding: 0.45rem 0.85rem;
-    border-radius: calc(var(--radius-small) - 2px);
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    transition: background-color 120ms ease, color 120ms ease;
-  }
-  .switch-option:hover {
-    background: var(--accent-soft);
-  }
-  .switch-option[aria-checked='true'] {
-    background: var(--accent);
-    color: var(--accent-fg, #fff);
-  }
-  .switch-count {
-    font-size: 0.78rem;
-    font-variant-numeric: tabular-nums;
-    padding: 0.05rem 0.4rem;
-    border-radius: 999px;
-    background: color-mix(in srgb, currentColor 12%, transparent);
-  }
-  .switch-option[aria-checked='true'] .switch-count {
-    background: color-mix(in srgb, currentColor 18%, transparent);
-  }
-  .filter-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-  .inbox-filter-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 0.6rem 0.75rem;
-    margin-bottom: 1rem;
-  }
-  .inbox-filter-bar .field {
-    margin-bottom: 0;
-  }
-  .inbox-filter-search {
-    flex: 1 1 16rem;
-    min-width: 12rem;
-  }
-  .inbox-filter-date {
-    flex: 0 1 10.5rem;
-  }
-  .inbox-filter-reset {
-    margin-bottom: 0.1rem;
-  }
-  .list-pager:not([hidden]) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    margin-top: 0.85rem;
-    padding-top: 0.65rem;
-    border-top: 1px solid var(--border);
-    font-size: 0.88rem;
-  }
-  .tax-reverse-hint {
-    margin: 0 0 0.5rem;
-    padding: 0.5rem 0.7rem;
-    border-radius: var(--radius-small);
-    border: 1px solid var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--fg);
-  }
-
-  /* --- Full-width inbox list ----------------------------------------------- */
-  .inbox-list-wrap {
-    display: block;
-  }
-  .num {
-    text-align: right;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-  .inbox-table :global(td.col-nowrap) {
-    white-space: nowrap;
-  }
-  #incoming-rows :global(tr) {
-    cursor: pointer;
-    transition: background-color 110ms ease;
-  }
-  #incoming-rows :global(tr:hover) {
-    background: var(--surface-2);
-  }
-  #incoming-rows :global(tr:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-  }
-  #incoming-rows :global(tr[data-selected='true']) {
-    background: var(--accent-soft);
-  }
-  #incoming-rows :global(.num) {
-    text-align: right;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-  #incoming-rows :global(.sender-cell) {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    align-items: flex-start;
-  }
-  #incoming-rows :global(.sender-line) {
-    font-size: 0.88rem;
-    word-break: break-word;
-  }
-
-  /* Shared source/status/tone badges (used in both table and fullscreen overlay) */
-  :global(.source-badge[data-source='ehf']) {
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  :global(.source-badge[data-source='epost']) {
-    background: var(--gold-soft);
-    color: var(--fg);
-  }
-  :global(.source-badge[data-source='opplasting']) {
-    background: var(--accent-soft);
-    color: var(--fg-strong);
-  }
-  :global(.badge[data-status='bokfort']) {
-    background: var(--accent-soft);
-    color: var(--positive);
-  }
-  :global(.badge[data-status='avvist']) {
-    background: var(--surface-3);
-    color: var(--muted);
-  }
-  :global(.badge[data-status='ny']) {
-    background: var(--surface-2);
-    color: var(--fg);
-  }
-  .inbox-list-wrap :global(.badge[data-tone='ok']),
-  .detail-view :global(.badge[data-tone='ok']) {
-    background: var(--accent-soft);
-    color: var(--positive);
-  }
-  .inbox-list-wrap :global(.badge[data-tone='warn']),
-  .detail-view :global(.badge[data-tone='warn']) {
-    background: var(--gold-soft);
-    color: var(--fg);
-  }
-  .inbox-list-wrap :global(.badge[data-tone='danger']),
-  .detail-view :global(.badge[data-tone='danger']) {
-    background: var(--danger-bg);
-    color: var(--danger);
-  }
-  .inbox-list-wrap :global(.badge[data-tone='muted']),
-  .detail-view :global(.badge[data-tone='muted']) {
-    color: var(--muted);
-  }
-
-  /* --- Full-width invoice workspace (keeps Myntos top nav visible) --------- */
-  .detail-view[hidden],
-  .detail-view :global([hidden]) {
-    display: none !important;
-  }
-
-  .detail-topbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem 1.25rem;
-    padding-bottom: 0.7rem;
-    margin-bottom: 0.85rem;
-    border-bottom: 1px solid var(--border);
-  }
-  .detail-topbar-left {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem 0.95rem;
-    min-width: 0;
-    flex: 1 1 20rem;
-  }
-  .detail-topbar-badges {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    flex-shrink: 0;
-  }
-  .detail-topbar-heading {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.08rem;
-  }
-  .detail-topbar-title {
-    margin: 0;
-    font-size: clamp(1.18rem, 1.02rem + 0.55vw, 1.45rem);
-    line-height: 1.2;
-    word-break: break-word;
-  }
-  .detail-topbar-subtitle {
-    margin: 0;
-    font-size: 0.84rem;
-  }
-  .detail-topbar-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    flex-shrink: 0;
-  }
-  .fs-nav-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    white-space: nowrap;
-  }
-  .fs-next-count {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 1.3rem;
-    padding: 0.02rem 0.38rem;
-    border-radius: 999px;
-    font-size: 0.76rem;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    background: color-mix(in srgb, currentColor 15%, transparent);
-  }
-
-  .detail-loading,
-  .detail-error {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 2.5rem 1rem;
-  }
-  .detail-error-card {
-    max-width: 32rem;
-    width: 100%;
-  }
-
-  /* Two-column split: left = invoice info/preview, right = sticky booking + Bokfør/Avvis */
-  .detail-split {
-    display: grid;
-    grid-template-columns: minmax(0, 1.08fr) minmax(26rem, 0.92fr);
-    gap: 1.15rem;
-    align-items: start;
-  }
-  .detail-doc-col {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.9rem;
-  }
-  .detail-sheet {
-    padding: 1.05rem 1.3rem;
-  }
-  .detail-sheet-eyebrow {
-    margin: 0;
-  }
-  .fs-doc-meta {
-    margin: 0.2rem 0 0;
-    font-size: 0.88rem;
-  }
-
-  .fs-amount-strip {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem 1.5rem;
-    margin: 0 0 0.85rem;
-    padding: 0.75rem 1.05rem;
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-  }
-  .fs-amount-primary {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-  }
-  .fs-amount-label {
-    font-size: 0.75rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--muted);
-  }
-  .fs-amount-value {
-    font-size: clamp(1.38rem, 1.15rem + 0.8vw, 1.78rem);
-    line-height: 1.15;
-    font-weight: 750;
-    font-variant-numeric: tabular-nums;
-    color: var(--fg);
-  }
-  .fs-amount-secondary {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.65rem 1.5rem;
-  }
-  .fs-amount-secondary > div {
-    display: flex;
-    flex-direction: column;
-    gap: 0.08rem;
-  }
-  .fs-amount-subvalue {
-    font-size: 0.98rem;
-    font-weight: 650;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .fs-lines-section {
-    margin-top: 0.85rem;
-  }
-  .fs-lines-section h2,
-  .fs-attachments-section h2 {
-    margin: 0 0 0.4rem;
-    font-size: 0.92rem;
-  }
-  .fs-attachments-section {
-    margin-top: 0.9rem;
-  }
-  .ehf-attachment-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-  }
-  .ehf-attachment-list :global(li) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem 0.75rem;
-    padding: 0.5rem 0.7rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-  }
-  .ehf-attachment-list :global(.ehf-att-info) {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-    min-width: 0;
-  }
-  .ehf-attachment-list :global(.ehf-att-head) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.88rem;
-  }
-  .ehf-attachment-list :global(.ehf-att-meta) {
-    font-size: 0.8rem;
-    color: var(--muted);
-  }
-  .meta-note {
-    margin: 0.75rem 0 0;
-    padding: 0.6rem 0.85rem;
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    font-size: 0.86rem;
-    white-space: pre-wrap;
-  }
-
-  /* Right column: sticky booking form + prominent Bokfør / Avvis buttons */
-  .detail-action-col {
-    min-width: 0;
-    position: sticky;
-    top: 4.5rem;
-  }
-  .detail-action-card {
-    padding: 0.95rem 1.2rem;
-  }
-  .detail-action-form :global(.field) {
-    gap: 0.2rem;
-    margin-bottom: 0.42rem;
-  }
-  .detail-action-form :global(.field > span) {
-    font-size: 0.83rem;
-  }
-  .detail-action-form :global(input:not([type='checkbox']):not([type='radio'])),
-  .detail-action-form :global(select) {
-    padding: 0.42rem 0.68rem;
-    font-size: 0.92rem;
-    min-height: 2.2rem;
-  }
-  .fs-form-title {
-    margin: 0 0 0.55rem;
-    font-size: 1.04rem;
-  }
-  .detail-action-footer {
-    margin-top: 0.55rem;
-    padding-top: 0.65rem;
-    border-top: 1px solid var(--border);
-  }
-  .detail-action-footer .status {
-    margin: 0 0 0.65rem;
-  }
-  .fs-btn-pay-now {
-    width: 100%;
-    justify-content: center;
-    padding: 0.65rem 1rem;
-    font-size: 0.94rem;
-    margin-bottom: 0.55rem;
-  }
-  .fs-decision-actions {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 0.6rem;
-  }
-  .fs-btn-approve {
-    flex: 1 1 auto;
-    justify-content: center;
-    padding: 0.62rem 1rem;
-    font-size: 0.93rem;
-    white-space: nowrap;
-  }
-  .btn-dismiss {
-    background: var(--surface);
-    border-color: var(--danger-line);
-    color: var(--danger);
-    padding: 0.62rem 1.05rem;
-    font-size: 0.93rem;
-  }
-  .btn-dismiss:hover:not(:disabled) {
-    background: var(--danger-bg);
-    border-color: var(--danger);
-  }
-  .fs-btn-dismiss {
-    flex: 0 0 auto;
-    min-width: 5.5rem;
-    justify-content: center;
-    white-space: nowrap;
-  }
-
-  .fs-state-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-  .fs-state-lead {
-    margin: 0.5rem 0 0;
-    font-size: 0.95rem;
-    line-height: 1.5;
-  }
-  .fs-next-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem;
-  }
-
-  .detail-head {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.65rem;
-    margin-bottom: 0.9rem;
-  }
-  .detail-downloads {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: center;
-  }
-  .meta-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-    gap: 0.65rem 1rem;
-    margin: 0;
-    padding: 0.8rem 0.95rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-  }
-  #detail-meta :global(dt),
-  .security-meta :global(dt) {
-    font-size: 0.78rem;
-    color: var(--muted);
-  }
-  #detail-meta :global(dd),
-  .security-meta :global(dd) {
-    margin: 0.15rem 0 0;
-    font-weight: 600;
-    word-break: break-word;
-  }
-  #detail-meta :global(dd) {
-    font-variant-numeric: tabular-nums;
-  }
-  #detail-lines :global(.num) {
-    text-align: right;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .security-box {
-    margin: 0;
-    padding: 0.9rem 1.1rem;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    display: flex;
-    flex-direction: column;
-    gap: 0.65rem;
-  }
-  .security-box[data-tone='ok'] {
-    border-color: var(--positive);
-    background: var(--accent-soft);
-  }
-  .security-box[data-tone='warn'] {
-    border-color: var(--gold, #b58900);
-    background: var(--gold-soft);
-  }
-  .security-box[data-tone='danger'] {
-    border-color: var(--danger-line);
-    background: var(--danger-bg);
-  }
-  .security-head {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .security-head h2 {
-    margin: 0;
-    font-size: 0.98rem;
-  }
-  .security-meta {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-    gap: 0.55rem 0.9rem;
-    margin: 0;
-  }
-  .auth-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
-  .warning-list {
-    margin: 0;
-    padding-left: 1.2rem;
-    font-size: 0.9rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-  .approve-sender-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    padding-top: 0.25rem;
-  }
-  .mail-excerpt {
-    margin-top: 1rem;
-  }
-  .mail-excerpt pre {
-    margin: 0.35rem 0 0;
-    padding: 0.7rem 0.85rem;
-    border-radius: var(--radius-small);
-    border: 1px solid var(--border);
-    white-space: pre-wrap;
-    word-break: break-word;
-    font-family: inherit;
-    font-size: 0.88rem;
-    max-height: 12rem;
-    overflow: auto;
-  }
-  .mail-preview {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    overflow: hidden;
-    background: var(--bg);
-  }
-  .mail-preview :global(img) {
-    display: block;
-    max-width: 100%;
-    max-height: min(62vh, 42rem);
-    margin: 0 auto;
-    object-fit: contain;
-  }
-  .mail-preview iframe {
-    display: block;
-    width: 100%;
-    height: min(62vh, 42rem);
-    border: 0;
-  }
-  .mail-preview .card-hint {
-    margin: 0.75rem 1rem;
-  }
-
-  .booked-box {
-    padding: 1rem 1.15rem;
-    border-radius: var(--radius-small);
-    background: var(--accent-soft);
-    border: 1px solid var(--accent-line);
-  }
-  .dismissed-box {
-    padding: 1rem 1.15rem;
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-  }
-
-  .book-form-head {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.5rem;
-  }
-  .book-form-head h2 {
-    margin: 0;
-  }
-  .mail-ki-picker :global(.ki-picker > .ki-level) {
-    margin-top: 0;
-  }
-  .mail-ki-picker :global(.ki-input-hint:not([hidden])) {
-    margin-bottom: 0.75rem;
-  }
-  .form-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 0.75rem;
-  }
-  .form-row:has(> [hidden]) {
-    grid-template-columns: 1fr;
-  }
-  .checkbox-row {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    margin: 0.4rem 0 0;
-  }
-  .form-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem;
-    margin-top: 0.9rem;
-  }
-
-  @media (max-width: 980px) {
-    .detail-split {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .detail-action-col {
-      position: static;
-    }
-  }
-
-  @media (max-width: 640px) {
-    .detail-topbar-actions {
-      width: 100%;
-      justify-content: flex-end;
-    }
-    .form-row {
-      grid-template-columns: 1fr;
-    }
-    .fs-decision-actions {
-      flex-wrap: wrap;
-    }
-    .fs-btn-approve {
-      white-space: normal;
-    }
-    .detail-sheet,
-    .detail-action-card {
-      padding: 1.1rem;
-    }
-  }
-</style>
 
 <script>
   import {
     ApiError,
-    bookIncomingEhf,
+    addApprovedEmailSender,
     bookIncomingMail,
-    dismissIncomingEhf,
     dismissIncomingMail,
     fetchIncomingMailBlob,
     getCompanyCatalogue,
@@ -1851,18 +1159,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getIncomingMail,
     getPeppol,
     getSupplierInvoice,
-    incomingEhfAttachmentUrl,
     incomingEhfPdfUrl,
     incomingEhfXmlUrl,
+    incomingMailEmlUrl,
     incomingMailFileUrl,
-    interpretDocument,
     listIncomingEhf,
     listIncomingMail,
     listParties,
-    reopenIncomingEhf,
     reopenIncomingMail,
-    updateInboundEmailSettings,
-    uploadMottakFiles,
     type CashFlowType,
     type Company,
     type CompanyCatalogue,
@@ -1873,53 +1177,91 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type IncomingEhfSummary,
     type IncomingMailDetail,
     type IncomingMailSummary,
+    type MailDocumentStatus,
     type Party,
     type PeppolStanding,
-    type SenderPolicy,
-    type SupplierInvoice,
+    type User,
   } from '../lib/api';
   import { currentCompany, loadCompanies, showIncomingCount } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import {
-    activateCompanyEhf,
     checkCompanyExternalReceiving,
     completeConfirmAndActivateEhf,
-    startConfirmAndActivateEhf,
   } from '../lib/ehf-setup';
-  import { companyOrgnrLabel, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import { LANG_EVENT, t, translateText } from '../lib/i18n';
   import { mountKiInputs } from '../lib/kiinput';
   import {
-    authResultBadge,
     countOtherUnreadItems,
     extractSenderDomainRule,
     findNextUnreadItem,
     formatByteSize,
-    formatSenderDisplay,
     mergeInboxItems,
     parseDetailTarget,
+    parseInboxFilter,
     parseSourceFilter,
-    senderPolicyLabel,
-    trustBadge,
+    spamDaysRemaining,
+    type InboxStatusFilter,
     type SourceFilter,
     type UnifiedInboxItem,
   } from '../lib/mottak';
   import {
-    ACTIVATE_BOTH_LABEL,
-    ACTIVATE_SEND_ONLY_LABEL,
-    CONFIRM_AND_ENABLE_RECEIVING_LABEL,
-    ENABLE_RECEIVING_LABEL,
+    booksAsForDirectAccount,
+    defaultTaxCodeForDirectAccount,
+    eligibleDirectAccounts,
+    isMottakDirectAccountEnabled,
+    matchingCategoryForAccount,
+    mountMottakAccountPicker,
+    readRecentDirectAccounts,
+    rememberRecentDirectAccount,
+    saveMottakDirectAccountPreference,
+    type CatalogueAccount,
+    type MottakAccountPickerController,
+  } from '../lib/mottak_account_picker';
+  import { formatPostingPreview } from '../lib/mottak_posting_preview';
+  import {
+    buildMottakCompactSnapshot,
+    createMottakCompactController,
+  } from '../lib/mottak_compact_card';
+  import {
+    applyMailAiSuggestion,
+    clearMailKiThinking,
+    runMailKiAnalysis,
+    type MailKiThinkingController,
+  } from '../lib/mottak_ai_panel';
+  import {
+    renderInboxTableRows,
+    wireEhfReceivingActivation,
+    wireMottakInboxControls,
+  } from '../lib/mottak_inbox_controls';
+  import {
+    mountMottakQuickSupplier,
+    queryQuickSupplierRefs,
+    type MottakQuickSupplierController,
+  } from '../lib/mottak_quick_supplier';
+  import {
+    renderAllowlistChips,
+    renderDuplicateBanner,
+    renderEhfChannelStatus,
+    renderEhfDocumentSheet,
+    renderEmailChannelBar,
+    renderMailSecurityPanel,
+    renderSpamClusterBanner,
+  } from '../lib/mottak_render';
+  import {
     clearPendingEhfSetup,
-    externalReceivingConflictHint,
     incomingStatusLabel,
     needsReceivingNudge,
     setupOutcomeSentence,
     takePendingEhfSetup,
-    type EhfSetupMode,
     type ExternalReceivingState,
   } from '../lib/peppol';
   import { canPreviewPdfInline } from '../lib/chatpdf';
   import { parseOre } from '../lib/meldinger';
+  import {
+    supplierInvoiceToPsd2Summary,
+    wireEhfDetailActions,
+  } from '../lib/mottak_ehf_actions';
   import {
     confirmPsd2PaymentEntry,
     estimatePsd2TargetFee,
@@ -1928,10 +1270,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     loadPsd2PaymentReadiness,
     openPsd2PayDialog,
     type Psd2PaymentReadiness,
-    type Psd2SupplierInvoiceSummary,
   } from '../lib/psd2_pay_flow';
   import { callbackErrorMessage } from '../lib/providers';
-  import { unitLabelForCode } from '../lib/produkter';
   import {
     canInCompany,
     isSandboxOrgnr,
@@ -1950,15 +1290,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const mailDetailStatus = el<HTMLParagraphElement>('#mail-detail-status');
   const mailBookedStatus = el<HTMLParagraphElement>('#mail-booked-status');
   const mailReopenStatus = el<HTMLParagraphElement>('#mail-reopen-status');
+  const mailSpamStatus = el<HTMLParagraphElement>('#mail-spam-status');
   const mailSecurityStatus = el<HTMLParagraphElement>('#mail-security-status');
   const mailSettingsStatus = el<HTMLParagraphElement>('#mail-settings-status');
+  const spamClusterStatus = el<HTMLParagraphElement>('#spam-cluster-status');
   const rowsBody = el<HTMLTableSectionElement>('#incoming-rows');
   const ehfTypeSelect = el<HTMLSelectElement>('#book-type');
   const ehfTaxSelect = el<HTMLSelectElement>('#book-tax');
   const ehfTaxReverseHint = el<HTMLParagraphElement>('#ehf-tax-reverse-hint');
+  const ehfTypeLabel = el<HTMLLabelElement>('#book-type-label');
+  const ehfAccountModeBtn = el<HTMLButtonElement>('#book-account-mode-btn');
+  const ehfAccountWrap = el<HTMLDivElement>('#book-account-wrap');
+  const ehfPostingPreview = el<HTMLParagraphElement>('#book-posting-preview');
+  const ehfMoreDetails = el<HTMLDetailsElement>('#book-more-details');
+  const ehfMoreBadge = el<HTMLSpanElement>('#book-more-badge');
   const mailTypeSelect = el<HTMLSelectElement>('#mail-book-type');
   const mailTaxSelect = el<HTMLSelectElement>('#mail-book-tax');
   const mailTaxReverseHint = el<HTMLParagraphElement>('#mail-tax-reverse-hint');
+  const mailTypeLabel = el<HTMLLabelElement>('#mail-book-type-label');
+  const mailAccountModeBtn = el<HTMLButtonElement>('#mail-account-mode-btn');
+  const mailAccountWrap = el<HTMLDivElement>('#mail-book-account-wrap');
+  const mailAccountIncomeNote = el<HTMLParagraphElement>('#mail-account-income-note');
+  const mailPostingPreview = el<HTMLParagraphElement>('#mail-posting-preview');
+  const mailMoreDetails = el<HTMLDetailsElement>('#mail-more-details');
+  const mailMoreBadge = el<HTMLSpanElement>('#mail-more-badge');
+  const mailKiHeadLeft = el<HTMLDivElement>('#mail-ki-head-left');
+  const mailKiLevelToggle = el<HTMLButtonElement>('#mail-ki-level-toggle');
+  const mailKiPickerPanel = el<HTMLDivElement>('#mail-ki-picker-panel');
   const mailPartySelect = el<HTMLSelectElement>('#mail-book-party');
   const inboxHeader = el<HTMLElement>('#inbox-header');
   const inboxBody = el<HTMLElement>('#inbox-body');
@@ -1971,12 +1329,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const inboxPagerInfo = el<HTMLSpanElement>('#inbox-pager-info');
   const inboxMoreBtn = el<HTMLButtonElement>('#inbox-more-btn');
 
+  let currentUser: User | null = null;
+  let directAccountMode = false;
+  let ehfAccountPicker: MottakAccountPickerController | null = null;
+  let mailAccountPicker: MottakAccountPickerController | null = null;
+  let mailQuickSupplier: MottakQuickSupplierController | null = null;
+  let ehfTaxUserPicked = false;
+  let mailTaxUserPicked = false;
   let selskap: Company | null = null;
   let catalogue: CompanyCatalogue | null = null;
   let suppliers: Party[] = [];
   let peppolStanding: PeppolStanding | null = null;
   let externalReceiving: ExternalReceivingState = 'unknown';
   let emailSettings: InboundEmailSettings | null = null;
+  let activeMailThinking: MailKiThinkingController | null = null;
   let draftAllowlist: string[] = [];
   let psd2Readiness: Psd2PaymentReadiness = {
     ready: false,
@@ -1999,24 +1365,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
   }
 
-  function supplierInvoiceToPsd2Summary(invoice: SupplierInvoice): Psd2SupplierInvoiceSummary {
-    return {
-      id: invoice.id,
-      invoice_number: invoice.invoice_number,
-      supplier_name: invoice.supplier_name,
-      amount: invoice.outstanding,
-      currency: invoice.currency,
-      due_date: invoice.due_date,
-      payment_reference: invoice.payment_reference,
-      supplier_bank_account: invoice.supplier_bank_account,
-      country: invoice.supplier_country ?? null,
-    };
-  }
-
   let activeSource: SourceFilter = parseSourceFilter(
     new URLSearchParams(window.location.search).get('kilde'),
   );
-  let activeFilter: IncomingEhfStatus | 'alle' = 'ny';
+  let activeFilter: InboxStatusFilter = parseInboxFilter(
+    new URLSearchParams(window.location.search).get('status'),
+  );
+
+  function formatSpamCountdown(spamExpiresAt: string | null | undefined): string {
+    const days = spamDaysRemaining(spamExpiresAt);
+    if (days === null) {
+      return t('Slettes automatisk etter 30 dager', 'Deleted automatically after 30 days');
+    }
+    if (days <= 1) {
+      return t('Slettes innen 1 dag', 'Deleted within 1 day');
+    }
+    return t(`Slettes om ${days} dager`, `Deleted in ${days} days`);
+  }
+
+  function updateSpamTabCount(): void {
+    const count = emailSettings?.spam_count ?? 0;
+    const badge = el('#spam-tab-count');
+    badge.textContent = count > 99 ? '99+' : String(count);
+    show(badge, count > 0);
+  }
 
   let ehfItems: IncomingEhfSummary[] = [];
   let mailItems: IncomingMailSummary[] = [];
@@ -2036,7 +1408,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let lastUnreadIndex = 0;
   let detailRequestSeq = 0;
   let currentPreviewUrl: string | null = null;
-  let currentPreviewBlob: Blob | null = null;
 
   type HistorySyncMode = 'push' | 'replace' | 'none';
 
@@ -2180,7 +1551,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       URL.revokeObjectURL(currentPreviewUrl);
       currentPreviewUrl = null;
     }
-    currentPreviewBlob = null;
     const imgSlot = el('#mail-preview-img-slot');
     imgSlot.replaceChildren();
     el<HTMLIFrameElement>('#mail-preview-pdf').removeAttribute('src');
@@ -2200,6 +1570,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     clearStatus(mailDetailStatus);
     clearStatus(mailBookedStatus);
     clearStatus(mailReopenStatus);
+    clearStatus(mailSpamStatus);
     clearStatus(mailSecurityStatus);
   }
 
@@ -2209,6 +1580,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     selectedKey = null;
     selectedEhf = null;
     selectedMail = null;
+    ehfAccountPicker?.close();
+    mailAccountPicker?.close();
+    mailQuickSupplier?.reset();
+    activeMailThinking = clearMailKiThinking(activeMailThinking);
     revokePreview();
     show(el('#fs-loading'), false);
     show(el('#fs-error'), false);
@@ -2261,165 +1636,85 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function drawChannelCards(): void {
     const company = activeCompany();
     const mayManage = canInCompany(company, 'organization:manage');
-
-    // --- E-faktura status in header button + actionable receiving card when off ---
-    const ehfBadge = el('#ehf-status-badge');
-    const ehfLink = el<HTMLAnchorElement>('#ehf-settings-link');
-    const ehfFootnote = el('#ehf-footnote');
-    const ehfFootnoteText = el('#ehf-footnote-text');
-    const ehfFootnoteLink = el('#ehf-footnote-link');
-    const receivingCard = el('#ehf-receiving-card');
-    const showReceivingCard = needsReceivingNudge(peppolStanding, {
-      isSandbox: isSandboxOrgnr(company.orgnr),
-      canManage: mayManage,
+    renderEhfChannelStatus(peppolStanding, {
+      companyOrgnr: company.orgnr,
+      mayManage,
+      externalReceiving,
     });
-    show(receivingCard, showReceivingCard);
-
-    if (showReceivingCard && peppolStanding !== null) {
-      const taken = externalReceiving === 'taken';
-      const confirmed = peppolStanding.company_confirmed;
-      const canSend = peppolStanding.can_send;
-      el('#ehf-receiving-title').textContent = canSend
-        ? t('Slå på mottak av e-faktura (EHF)', 'Turn on e-invoice (EHF) receiving')
-        : t('Aktiver sending og mottak av e-faktura (EHF)', 'Enable e-invoice (EHF) sending and receiving');
-      el('#ehf-receiving-text').textContent = canSend
-        ? t(
-            'Sending av e-faktura er allerede aktivt. Slå på mottak for å få leverandørfakturaer rett inn her under Mottatt, klart for 2027.',
-            'E-invoice sending is already active. Turn on receiving to get supplier invoices straight into Inbox here, ready for 2027.',
-          )
-        : t(
-            'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Slå på både sending og mottak nå, så kommer leverandørfakturaer rett inn her.',
-            'From 1 January 2027, invoices to other businesses must be sent as e-invoices (EHF). Turn on both sending and receiving now so supplier invoices arrive straight in here.',
-          );
-      el('#ehf-receiving-conflict').textContent = taken
-        ? translateText(externalReceivingConflictHint())
-        : '';
-      show(el('#ehf-receiving-conflict'), taken);
-      const enableBtn = el<HTMLButtonElement>('#ehf-receiving-enable');
-      if (!confirmed) {
-        enableBtn.textContent = translateText(CONFIRM_AND_ENABLE_RECEIVING_LABEL);
-      } else {
-        enableBtn.textContent = translateText(canSend ? ENABLE_RECEIVING_LABEL : ACTIVATE_BOTH_LABEL);
-      }
-      const sendOnlyBtn = el<HTMLButtonElement>('#ehf-receiving-send-only');
-      sendOnlyBtn.textContent = translateText(ACTIVATE_SEND_ONLY_LABEL);
-      show(sendOnlyBtn, !canSend && taken);
-    }
-
-    if (!peppolStanding || !peppolStanding.available) {
-      ehfBadge.textContent = t('Av', 'Off');
-      ehfBadge.dataset.tone = 'muted';
-      show(ehfBadge, true);
-      ehfLink.title = t(
-        'E-faktura er ikke satt opp i denne installasjonen av Myntos.',
-        'E-invoicing is not configured in this Myntos installation.',
-      );
-      ehfFootnoteText.textContent = t(
-        'Mottak av e-faktura er ikke satt opp i denne installasjonen av Myntos.',
-        'E-invoice receiving is not configured in this Myntos installation.',
-      );
-      show(ehfFootnoteLink, false);
-      show(ehfFootnote, true);
-    } else if (peppolStanding.can_receive) {
-      ehfBadge.textContent = t('På', 'On');
-      ehfBadge.dataset.tone = 'ok';
-      show(ehfBadge, true);
-      ehfLink.title = t(
-        'Mottak av e-faktura (EHF) er aktivt. Administrer under E-fakturainnstillinger.',
-        'E-invoice (EHF) receiving is active. Manage under E-invoice settings.',
-      );
-      show(ehfFootnote, false);
-    } else if (peppolStanding.can_send) {
-      ehfBadge.textContent = t('Kun sending', 'Sending only');
-      ehfBadge.dataset.tone = 'warn';
-      show(ehfBadge, true);
-      ehfLink.title = t(
-        'Sending av e-faktura er på, mottak er av.',
-        'E-invoice sending is on, receiving is off.',
-      );
-      ehfFootnoteText.textContent = t(
-        'Mottak av e-faktura er slått av (kun sending er aktivert).',
-        'E-invoice receiving is turned off (only sending is enabled).',
-      );
-      show(ehfFootnoteLink, true);
-      show(ehfFootnote, !showReceivingCard);
-    } else {
-      ehfBadge.textContent = t('Av', 'Off');
-      ehfBadge.dataset.tone = 'muted';
-      show(ehfBadge, true);
-      ehfLink.title = t(
-        'Mottak av e-faktura er ikke slått på ennå.',
-        'E-invoice receiving is not turned on yet.',
-      );
-      ehfFootnoteText.textContent = t(
-        'Mottak av e-faktura er ikke slått på ennå.',
-        'E-invoice receiving is not turned on yet.',
-      );
-      show(ehfFootnoteLink, true);
-      show(ehfFootnote, !showReceivingCard);
-    }
 
     // --- Compact email bar ---
     if (emailSettings !== null) {
-      el('#mail-address').textContent = emailSettings.address;
-      const mailBadge = el('#mail-channel-badge');
-      if (!emailSettings.available) {
-        mailBadge.textContent = t('Reservert', 'Reserved');
-        mailBadge.dataset.tone = 'muted';
-        el('#mail-channel-hint').textContent = t('Ikke aktivert ennå', 'Not enabled yet');
-      } else if (!emailSettings.enabled) {
-        mailBadge.textContent = t('Avskrudd', 'Turned off');
-        mailBadge.dataset.tone = 'muted';
-        el('#mail-channel-hint').textContent = t('Nye e-poster avvises', 'New emails are rejected');
-      } else if (emailSettings.sender_policy === 'kun_godkjente') {
-        mailBadge.textContent = t('Kun godkjente', 'Approved only');
-        mailBadge.dataset.tone = 'ok';
-        el('#mail-channel-hint').textContent = t('Send PDF eller bilde hit', 'Send PDF or image here');
-      } else {
-        mailBadge.textContent = t('Aktiv', 'Active');
-        mailBadge.dataset.tone = 'ok';
-        el('#mail-channel-hint').textContent = t('Send PDF eller bilde hit', 'Send PDF or image here');
-      }
-      show(el('#mail-not-configured'), !emailSettings.available);
-      show(el('#mail-settings-toggle-wrap'), mayManage);
-
-      el<HTMLInputElement>('#mail-enabled').checked = emailSettings.enabled;
-      for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="sender-policy"]')) {
-        radio.checked = radio.value === emailSettings.sender_policy;
-      }
-      const memberList = el('#member-emails-list');
-      memberList.replaceChildren();
-      for (const addr of emailSettings.member_emails) {
-        const li = document.createElement('li');
-        li.textContent = addr;
-        memberList.append(li);
-      }
-      show(el('#member-emails-block'), emailSettings.member_emails.length > 0);
+      renderEmailChannelBar(emailSettings, { mayManage, kiEnabled: company.ki_enabled });
+      updateSpamTabCount();
       draftAllowlist = [...emailSettings.allowed_senders];
       drawAllowlistChips();
+      drawSpamClusterBanner();
+    }
+  }
+
+  function drawSpamClusterBanner(): void {
+    const company = selskap;
+    renderSpamClusterBanner(emailSettings, {
+      mayManage: company !== null && canInCompany(company, 'organization:manage'),
+      isSpamView: activeFilter === 'spam',
+      onApproveSender: (sender, triggerBtn) => {
+        void approveSenderFromClusterBanner(sender, triggerBtn);
+      },
+      onShowSpam: () => {
+        activeFilter = 'spam';
+        const url = new URL(window.location.href);
+        url.searchParams.set('status', 'spam');
+        window.history.replaceState({}, '', url.toString());
+        drawSwitchAndFilterButtons();
+        void refreshList(false);
+      },
+    });
+  }
+
+  async function approveSenderFromClusterBanner(
+    sender: string,
+    triggerBtn: HTMLButtonElement,
+  ): Promise<void> {
+    triggerBtn.disabled = true;
+    clearStatus(spamClusterStatus);
+    try {
+      const res = await addApprovedEmailSender(activeCompany().id, {
+        sender,
+        move_spam_to_inbox: true,
+      });
+      emailSettings = res.settings;
+      drawChannelCards();
+      await refreshList(false);
+      setStatus(
+        pageStatus,
+        res.rescued_from_spam === 1
+          ? t(
+              `Godkjente ${res.sender} og flyttet 1 e-post fra Søppelpost til Innboks.`,
+              `Approved ${res.sender} and moved 1 email from Spam to Inbox.`,
+            )
+          : t(
+              `Godkjente ${res.sender} og flyttet ${res.rescued_from_spam} e-poster fra Søppelpost til Innboks.`,
+              `Approved ${res.sender} and moved ${res.rescued_from_spam} emails from Spam to Inbox.`,
+            ),
+        'ok',
+      );
+    } catch (error) {
+      setStatus(
+        spamClusterStatus,
+        error instanceof ApiError
+          ? error.message
+          : t('Fikk ikke godkjent avsenderen.', 'Could not approve the sender.'),
+      );
+    } finally {
+      triggerBtn.disabled = false;
     }
   }
 
   function drawAllowlistChips(): void {
-    const list = el('#allowlist-chips');
-    list.replaceChildren();
-    show(el('#allowlist-empty'), draftAllowlist.length === 0);
-    for (const entry of draftAllowlist) {
-      const li = document.createElement('li');
-      const span = document.createElement('span');
-      span.textContent = entry;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'chip-remove';
-      btn.setAttribute('aria-label', t(`Fjern ${entry}`, `Remove ${entry}`));
-      btn.textContent = '×';
-      btn.addEventListener('click', () => {
-        draftAllowlist = draftAllowlist.filter((item) => item !== entry);
-        drawAllowlistChips();
-      });
-      li.append(span, btn);
-      list.append(li);
-    }
+    renderAllowlistChips(draftAllowlist, (entry) => {
+      draftAllowlist = draftAllowlist.filter((item) => item !== entry);
+      drawAllowlistChips();
+    });
   }
 
   function hasActiveListFilters(): boolean {
@@ -2429,6 +1724,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function hasMoreForActiveSource(): boolean {
+    if (activeFilter === 'spam') return mailHasMore;
     if (activeSource === 'ehf') return ehfHasMore;
     if (activeSource === 'epost') return mailHasMore;
     return ehfHasMore || mailHasMore;
@@ -2446,6 +1742,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function drawSwitchAndFilterButtons(): void {
+    const isSpamView = activeFilter === 'spam';
+    show(el('#inbox-source-switch'), !isSpamView);
+    show(el('#spam-banner'), isSpamView);
+    drawSpamClusterBanner();
+
     const ehfTotal = ehfItems.length;
     const mailTotal = mailItems.length;
     el('#count-alle').textContent = `${ehfTotal + mailTotal}${ehfHasMore || mailHasMore ? '+' : ''}`;
@@ -2460,31 +1761,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const active = btn.dataset.filter === activeFilter;
       btn.classList.toggle('btn-primary', active);
       btn.classList.toggle('btn-ghost', !active);
+      btn.setAttribute('aria-selected', String(active));
     }
+    updateSpamTabCount();
   }
 
   function drawList(): void {
     drawSwitchAndFilterButtons();
-    const visible = mergeInboxItems(ehfItems, mailItems, activeSource);
+    const visible =
+      activeFilter === 'spam'
+        ? mergeInboxItems([], mailItems, 'epost')
+        : mergeInboxItems(ehfItems, mailItems, activeSource);
     rowsBody.replaceChildren();
     el('#incoming-empty-text').textContent = hasActiveListFilters()
       ? t(
           'Ingen mottatte dokumenter passer med valgt filter.',
           'No received documents match the selected filter.',
         )
-      : t(
-          'Ingen mottatte dokumenter i denne visningen.',
-          'No received documents in this view.',
-        );
+      : activeFilter === 'spam'
+        ? t('Ingen e-poster i søppelpost.', 'No emails in spam.')
+        : t(
+            'Ingen mottatte dokumenter i denne visningen.',
+            'No received documents in this view.',
+          );
     show(el('#incoming-empty'), visible.length === 0);
     updateInboxPager(visible.length);
 
-    for (const item of visible) {
-      const tr = document.createElement('tr');
-      tr.dataset.key = item.key;
-      tr.dataset.selected = String(selectedKey === item.key);
-      tr.tabIndex = 0;
-      const openItem = () => {
+    renderInboxTableRows({
+      rowsBody,
+      visible,
+      selectedKey,
+      formatSpamCountdown,
+      onOpenItem: (item) => {
         const mode: HistorySyncMode = isDetailOpen() ? 'replace' : 'push';
         if (item.source === 'ehf') {
           void openEhfDetail(
@@ -2498,96 +1806,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         } else {
           void openMailDetail(item.id, mode, item.mail.subject || item.mail.filename);
         }
-      };
-      tr.addEventListener('click', openItem);
-      tr.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          openItem();
-        }
-      });
-
-      const sourceCell = document.createElement('td');
-      sourceCell.className = 'col-nowrap';
-      const sourceBadge = document.createElement('span');
-      sourceBadge.className = 'badge source-badge';
-      if (item.source === 'ehf') {
-        sourceBadge.dataset.source = 'ehf';
-        sourceBadge.textContent = 'EHF';
-      } else if (item.mail.source_kind === 'opplasting') {
-        sourceBadge.dataset.source = 'opplasting';
-        sourceBadge.textContent = t('Opplastet', 'Uploaded');
-      } else {
-        sourceBadge.dataset.source = 'epost';
-        sourceBadge.textContent = t('E-post', 'Email');
-      }
-      sourceCell.append(sourceBadge);
-
-      const dateCell = document.createElement('td');
-      dateCell.className = 'col-nowrap';
-      const mainCell = document.createElement('td');
-      const senderCell = document.createElement('td');
-      senderCell.className = 'sender-cell';
-      const amountCell = document.createElement('td');
-      amountCell.className = 'num';
-      const statusCell = document.createElement('td');
-      statusCell.className = 'col-nowrap';
-      const statusBadge = document.createElement('span');
-      statusBadge.className = 'badge';
-
-      if (item.source === 'ehf') {
-        const ehf = item.ehf;
-        dateCell.textContent = ehf.issue_date
-          ? isoDate(ehf.issue_date)
-          : isoDate(ehf.received_at.slice(0, 10));
-        mainCell.textContent = t(
-          `${ehf.seller_name} · nr. ${ehf.invoice_number}`,
-          `${ehf.seller_name} · no. ${ehf.invoice_number}`,
-        );
-
-        const senderLine = document.createElement('span');
-        senderLine.className = 'sender-line muted';
-        senderLine.textContent = ehf.seller_orgnr
-          ? t(`Org.nr. ${orgnummer(ehf.seller_orgnr)}`, `Org. no. ${orgnummer(ehf.seller_orgnr)}`)
-          : ehf.seller_peppol_id;
-        senderCell.append(senderLine);
-
-        amountCell.textContent = formatMoney(ehf.gross_amount, ehf.currency);
-        statusBadge.dataset.status = ehf.status;
-        statusBadge.textContent = translateText(incomingStatusLabel(ehf.status));
-      } else {
-        const mail = item.mail;
-        dateCell.textContent = isoDate(mail.hint_date ?? mail.received_at.slice(0, 10));
-        const baseTitle = mail.subject || mail.filename;
-        mainCell.textContent =
-          mail.hint_vendor && !baseTitle.toLowerCase().includes(mail.hint_vendor.toLowerCase())
-            ? `${mail.hint_vendor} · ${baseTitle}`
-            : baseTitle;
-
-        const senderLine = document.createElement('span');
-        senderLine.className = 'sender-line';
-        senderLine.textContent =
-          mail.source_kind === 'opplasting'
-            ? mail.sender_name || mail.sender_email
-            : mail.sender_email;
-        const trust = trustBadge(mail.sender_trust);
-        const tBadge = document.createElement('span');
-        tBadge.className = 'badge';
-        tBadge.dataset.tone = trust.tone;
-        tBadge.textContent = translateText(trust.shortLabel);
-        senderCell.append(senderLine, tBadge);
-
-        amountCell.textContent = mail.hint_gross_amount
-          ? formatMoney(mail.hint_gross_amount, 'NOK')
-          : formatByteSize(mail.byte_size);
-        statusBadge.dataset.status = mail.status;
-        statusBadge.textContent = translateText(incomingStatusLabel(mail.status));
-      }
-
-      statusCell.append(statusBadge);
-      tr.append(sourceCell, dateCell, mainCell, senderCell, amountCell, statusCell);
-      rowsBody.append(tr);
-    }
+      },
+    });
   }
 
   function populateTypeSelect(select: HTMLSelectElement, kind: 'faktura' | 'kreditnota'): void {
@@ -2647,7 +1867,249 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     else if (taxSel === mailTaxSelect) syncMailReverseChargeHint();
   }
 
-  function populateSupplierSelect(): void {
+  function syncMailIncomeNote(): void {
+    const asAp = el<HTMLSelectElement>('#mail-book-mode').value === 'supplier_invoice';
+    const picked = directAccountMode ? (mailAccountPicker?.getSelectedAccount() ?? null) : null;
+    show(mailAccountIncomeNote, !asAp && picked !== null && picked.account_type === 'inntekt');
+  }
+
+  function applyDirectAccountSelection(
+    target: 'ehf' | 'mail',
+    account: CatalogueAccount | null,
+    opts?: { preserveTax?: boolean },
+  ): void {
+    if (catalogue === null) return;
+    const taxSel = target === 'ehf' ? ehfTaxSelect : mailTaxSelect;
+    const userPicked = target === 'ehf' ? ehfTaxUserPicked : mailTaxUserPicked;
+    const isCreditNote = target === 'ehf' && selectedEhf?.document_type === 'kreditnota';
+    if (account === null) {
+      narrowTaxSelect(taxSel, 'ut');
+    } else {
+      const side = booksAsForDirectAccount(account);
+      const prevValue = taxSel.value;
+      narrowTaxSelect(taxSel, side);
+      const currentOption = [...taxSel.options].find((o) => o.value === prevValue);
+      const prevStillValid = currentOption !== undefined && !currentOption.hidden;
+      if (!opts?.preserveTax && (!userPicked || !prevStillValid)) {
+        taxSel.value = defaultTaxCodeForDirectAccount(account, catalogue, { isCreditNote });
+      } else if (!prevStillValid) {
+        taxSel.value = defaultTaxCodeForDirectAccount(account, catalogue, { isCreditNote });
+      }
+    }
+    if (target === 'ehf') {
+      syncEhfReverseChargeHint();
+    } else {
+      syncMailReverseChargeHint();
+      syncMailIncomeNote();
+    }
+  }
+
+  function syncDirectAccountModeUi(): void {
+    const toggleLabel = directAccountMode
+      ? t('Bruk kategori', 'Use category')
+      : t('Velg konto direkte', 'Choose account directly');
+
+    ehfTypeLabel.textContent = directAccountMode
+      ? t('Kontonummer', 'Account number')
+      : t('Hva gjaldt fakturaen?', 'What was the invoice for?');
+    ehfTypeLabel.htmlFor = directAccountMode ? 'book-account-input' : 'book-type';
+    ehfAccountModeBtn.textContent = toggleLabel;
+    show(ehfTypeSelect, !directAccountMode);
+    ehfTypeSelect.required = !directAccountMode;
+    show(ehfAccountWrap, directAccountMode);
+
+    mailTypeLabel.textContent = directAccountMode
+      ? t('Kontonummer', 'Account number')
+      : t('Hva gjaldt fakturaen?', 'What was the invoice for?');
+    mailTypeLabel.htmlFor = directAccountMode ? 'mail-book-account-input' : 'mail-book-type';
+    mailAccountModeBtn.textContent = toggleLabel;
+    show(mailTypeSelect, !directAccountMode);
+    mailTypeSelect.required = !directAccountMode;
+    show(mailAccountWrap, directAccountMode);
+
+    if (!directAccountMode) {
+      ehfAccountPicker?.close();
+      mailAccountPicker?.close();
+    }
+    syncMailIncomeNote();
+    syncPostingPreviews();
+  }
+
+  function updatePostingPreview(target: 'ehf' | 'mail'): void {
+    const node = target === 'ehf' ? ehfPostingPreview : mailPostingPreview;
+    if (catalogue === null) {
+      show(node, false);
+      return;
+    }
+    const isEhf = target === 'ehf';
+    const asAp =
+      el<HTMLSelectElement>(isEhf ? '#book-mode' : '#mail-book-mode').value === 'supplier_invoice';
+    const taxCodeValue = (isEhf ? ehfTaxSelect : mailTaxSelect).value;
+    const taxObj = catalogue.tax_codes.find((c) => c.code === taxCodeValue) ?? null;
+    let accountNumber: string | null = null;
+    let isIncomeAccount = false;
+
+    if (directAccountMode) {
+      const picked = (isEhf ? ehfAccountPicker : mailAccountPicker)?.getSelectedAccount() ?? null;
+      if (picked !== null) {
+        accountNumber = picked.number;
+        isIncomeAccount = picked.account_type === 'inntekt';
+      }
+    } else {
+      const typeCode = (isEhf ? ehfTypeSelect : mailTypeSelect).value;
+      const entry = catalogue.types.find((item) => item.code === typeCode) ?? null;
+      if (entry !== null) {
+        accountNumber = entry.account_number;
+        isIncomeAccount = entry.books_as === 'inn';
+      }
+    }
+
+    const preview = formatPostingPreview({
+      accountNumber,
+      rawAmount: el<HTMLInputElement>(isEhf ? '#book-amount' : '#mail-book-amount').value,
+      taxCode: taxObj,
+      asSupplierInvoice: asAp,
+      paymentMethod: el<HTMLSelectElement>(isEhf ? '#book-method' : '#mail-book-method').value as
+        | 'bank'
+        | 'kontant',
+      isCreditNote: isEhf && selectedEhf?.document_type === 'kreditnota',
+      isIncomeAccount: !isEhf && !asAp && isIncomeAccount,
+    });
+    node.textContent = preview ?? '';
+    show(node, preview !== null);
+    syncMottakCompact(target, false);
+  }
+
+  let ehfCompactCtrl: ReturnType<typeof createMottakCompactController> | null = null;
+  let mailCompactCtrl: ReturnType<typeof createMottakCompactController> | null = null;
+
+  function syncMottakCompact(target: 'ehf' | 'mail', openIfReady: boolean): void {
+    const ctrl = target === 'ehf' ? ehfCompactCtrl : mailCompactCtrl;
+    if (ctrl === null || selskap === null) return;
+    const isEhf = target === 'ehf';
+    const snapshot = buildMottakCompactSnapshot({
+      target,
+      selectedEhf,
+      selectedMail,
+      catalogue,
+      mayWrite: canInCompany(selskap, 'ledger:write'),
+      directAccountMode,
+      accountPicker: isEhf ? ehfAccountPicker : mailAccountPicker,
+      typeSelect: isEhf ? ehfTypeSelect : mailTypeSelect,
+      taxSelect: isEhf ? ehfTaxSelect : mailTaxSelect,
+      mailPartySelect,
+      postingPreviewEl: isEhf ? ehfPostingPreview : mailPostingPreview,
+    });
+    if (openIfReady) {
+      ctrl.openIfReady(snapshot);
+    } else {
+      ctrl.refresh(snapshot);
+    }
+  }
+
+  function syncPostingPreviews(): void {
+    updatePostingPreview('ehf');
+    updatePostingPreview('mail');
+  }
+
+  function syncMoreDetailsBadges(): void {
+    const ehfKid = el<HTMLInputElement>('#book-kid').value.trim();
+    const ehfAsAp = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
+    ehfMoreBadge.textContent = ehfAsAp && ehfKid ? t('KID utfylt', 'KID filled') : '';
+    show(ehfMoreBadge, Boolean(ehfMoreBadge.textContent));
+
+    const mailKid = el<HTMLInputElement>('#mail-book-kid').value.trim();
+    const mailBank = el<HTMLInputElement>('#mail-book-bank-account').value.trim();
+    mailMoreBadge.textContent =
+      mailKid || mailBank ? t('Utfylt', 'Filled') : '';
+    show(mailMoreBadge, Boolean(mailMoreBadge.textContent));
+  }
+
+  function setMailKiPickerOpen(open: boolean): void {
+    show(mailKiPickerPanel, open);
+    mailKiLevelToggle.setAttribute('aria-expanded', String(open));
+  }
+
+  function placeMailKiLevelToggle(analyzed: boolean): void {
+    if (analyzed) {
+      const metaRow = el('#mail-ki-output').querySelector('.mail-ki-meta-row');
+      if (metaRow !== null) {
+        const levelChip = metaRow.querySelector('.mail-ki-chip-level');
+        if (levelChip !== null) {
+          levelChip.after(mailKiLevelToggle);
+          return;
+        }
+        metaRow.append(mailKiLevelToggle);
+        return;
+      }
+    }
+    mailKiHeadLeft.append(mailKiLevelToggle);
+  }
+
+  function syncAccountPickerFromType(target: 'ehf' | 'mail'): void {
+    if (catalogue === null) return;
+    const typeSel = target === 'ehf' ? ehfTypeSelect : mailTypeSelect;
+    const picker = target === 'ehf' ? ehfAccountPicker : mailAccountPicker;
+    const entry = catalogue.types.find((item) => item.code === typeSel.value) ?? null;
+    if (entry !== null && picker !== null) {
+      picker.selectByNumber(entry.account_number, { silent: true });
+    }
+  }
+
+  function toggleDirectAccountMode(source: 'ehf' | 'mail'): void {
+    const next = !directAccountMode;
+    directAccountMode = next;
+    if (catalogue !== null) {
+      if (next) {
+        if (ehfAccountPicker?.getSelectedAccount() === null) syncAccountPickerFromType('ehf');
+        if (mailAccountPicker?.getSelectedAccount() === null) syncAccountPickerFromType('mail');
+      } else {
+        const ehfAcc = ehfAccountPicker?.getSelectedAccount() ?? null;
+        if (ehfAcc !== null) {
+          const match = matchingCategoryForAccount(ehfAcc, catalogue.types, {
+            isCreditNote: selectedEhf?.document_type === 'kreditnota',
+          });
+          if (match !== null && [...ehfTypeSelect.options].some((o) => o.value === match.code)) {
+            ehfTypeSelect.value = match.code;
+          }
+        }
+        const mailAcc = mailAccountPicker?.getSelectedAccount() ?? null;
+        if (mailAcc !== null) {
+          const match = matchingCategoryForAccount(mailAcc, catalogue.types, {
+            isCreditNote: false,
+          });
+          if (match !== null && [...mailTypeSelect.options].some((o) => o.value === match.code)) {
+            mailTypeSelect.value = match.code;
+          }
+        }
+      }
+    }
+    syncDirectAccountModeUi();
+    if (next) {
+      if (source === 'ehf') {
+        applyDirectAccountSelection('ehf', ehfAccountPicker?.getSelectedAccount() ?? null, {
+          preserveTax: true,
+        });
+        ehfAccountPicker?.focus();
+      } else {
+        applyDirectAccountSelection('mail', mailAccountPicker?.getSelectedAccount() ?? null, {
+          preserveTax: true,
+        });
+        mailAccountPicker?.focus();
+      }
+    } else {
+      syncTaxSelect(ehfTypeSelect, ehfTaxSelect);
+      syncTaxSelect(mailTypeSelect, mailTaxSelect);
+    }
+    void saveMottakDirectAccountPreference(currentUser, next).then((saved) => {
+      if (currentUser !== null) {
+        currentUser = { ...currentUser, mottak_direct_account: saved };
+      }
+    });
+  }
+
+  function populateSupplierSelect(selectedId?: number): void {
+    const wanted = selectedId !== undefined ? String(selectedId) : mailPartySelect.value;
     mailPartySelect.replaceChildren();
     const none = document.createElement('option');
     none.value = '';
@@ -2658,6 +2120,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       option.value = String(party.id);
       option.textContent = party.orgnr ? `${party.name} (${orgnummer(party.orgnr)})` : party.name;
       mailPartySelect.append(option);
+    }
+    if (wanted && suppliers.some((p) => String(p.id) === wanted)) {
+      mailPartySelect.value = wanted;
     }
   }
 
@@ -2670,7 +2135,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function syncEhfBookingMode(): void {
     const asAp = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
-    show(el('#book-ap-row'), asAp);
+    show(el('#book-due-date-wrap'), asAp);
+    show(el('#book-kid-wrap'), asAp);
     show(el('#book-method-wrap'), !asAp);
     show(el('#book-supplier-wrap'), !asAp);
     el('#book-date-label').textContent = asAp
@@ -2717,11 +2183,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       amountLabel.textContent = t('Beløp i NOK (inkl. mva)', 'Amount in NOK (incl. VAT)');
       show(currencyHint, false);
     }
+    syncMoreDetailsBadges();
+    updatePostingPreview('ehf');
   }
 
   function syncMailBookingMode(): void {
     const asAp = el<HTMLSelectElement>('#mail-book-mode').value === 'supplier_invoice';
-    show(el('#mail-ap-fields'), asAp);
+    show(el('#mail-due-date-wrap'), asAp);
+    show(el('#mail-invoice-number-wrap'), asAp);
+    show(mailMoreDetails, asAp);
     show(el('#mail-book-method-wrap'), !asAp);
     el('#mail-book-date-label').textContent = asAp
       ? t('Fakturadato', 'Invoice date')
@@ -2737,11 +2207,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#mail-book-pay-now-btn'), showPayNow);
     submitBtn.classList.toggle('btn-primary', !showPayNow);
     submitBtn.classList.toggle('btn-soft', showPayNow);
+    if (catalogue !== null && mailAccountPicker !== null) {
+      const { clearedIncompatible } = mailAccountPicker.setAccounts(
+        eligibleDirectAccounts(catalogue.accounts, { allowIncome: !asAp }),
+      );
+      if (clearedIncompatible && directAccountMode) {
+        narrowTaxSelect(mailTaxSelect, 'ut');
+        syncMailReverseChargeHint();
+        setStatus(
+          mailDetailStatus,
+          t(
+            'Inntektskonto kan ikke brukes på ubetalt leverandørfaktura (konto 2400). Velg en kostnads- eller balansekonto.',
+            'Income accounts cannot be used on an unpaid supplier invoice (account 2400). Choose an expense or balance-sheet account.',
+          ),
+        );
+      }
+    }
+    syncMailIncomeNote();
+    syncMoreDetailsBadges();
+    updatePostingPreview('mail');
   }
 
   function updateDetailTopbar(
     source: 'ehf' | 'epost' | 'opplasting',
-    status: IncomingEhfStatus,
+    status: MailDocumentStatus,
     title: string,
     subtitle: string,
   ): void {
@@ -2803,110 +2292,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#detail-net').textContent = formatMoney(doc.net_amount, doc.currency);
     el('#detail-vat').textContent = formatMoney(doc.vat_amount, doc.currency);
 
-    const meta = el<HTMLDListElement>('#detail-meta');
-    meta.replaceChildren();
-    const addMeta = (label: string, value: string): void => {
-      const wrap = document.createElement('div');
-      const dt = document.createElement('dt');
-      dt.textContent = label;
-      const dd = document.createElement('dd');
-      dd.textContent = value;
-      wrap.append(dt, dd);
-      meta.append(wrap);
-    };
-    addMeta(t('Fakturadato', 'Invoice date'), doc.issue_date ? isoDate(doc.issue_date) : '–');
-    addMeta(t('Forfallsdato', 'Due date'), doc.due_date ? isoDate(doc.due_date) : '–');
-    if (doc.delivery_date) addMeta(t('Leveringsdato', 'Delivery date'), isoDate(doc.delivery_date));
-    addMeta(t('Fakturanummer', 'Invoice number'), doc.invoice_number);
-    if (doc.credited_invoice_number) {
-      addMeta(t('Krediterer faktura', 'Credits invoice'), doc.credited_invoice_number);
-    }
-    if (doc.payment_reference) addMeta('KID', doc.payment_reference);
-    if (doc.seller_bank_account) {
-      addMeta(t('Kontonummer', 'Account number'), kontonummer(doc.seller_bank_account));
-    }
-    if (doc.buyer_reference) addMeta(t('Deres referanse', 'Your reference'), doc.buyer_reference);
-    if (doc.order_reference) addMeta(t('Ordrenummer', 'Order number'), doc.order_reference);
-
-    const linesBody = el<HTMLTableSectionElement>('#detail-lines');
-    linesBody.replaceChildren();
-    const allowances = doc.allowances_charges ?? [];
-    show(el('#detail-lines-wrap'), doc.lines.length > 0 || allowances.length > 0);
-    for (const line of doc.lines) {
-      const tr = document.createElement('tr');
-      const d = document.createElement('td');
-      d.textContent = line.description;
-      const q = document.createElement('td');
-      q.className = 'num';
-      const unitText = unitLabelForCode(line.unit_code);
-      q.textContent = unitText ? `${line.quantity} ${translateText(unitText)}` : String(line.quantity);
-      const v = document.createElement('td');
-      v.className = 'num';
-      v.textContent = line.vat_percent !== null ? `${line.vat_percent} %` : '–';
-      const a = document.createElement('td');
-      a.className = 'num';
-      a.textContent = formatMoney(line.net_amount, doc.currency);
-      tr.append(d, q, v, a);
-      linesBody.append(tr);
-    }
-    for (const ac of allowances) {
-      const tr = document.createElement('tr');
-      const d = document.createElement('td');
-      const prefix = ac.is_charge ? t('Tillegg', 'Charge') : t('Rabatt', 'Discount');
-      d.textContent = ac.reason ? `${prefix}: ${ac.reason}` : prefix;
-      const q = document.createElement('td');
-      q.className = 'num';
-      q.textContent = '–';
-      const v = document.createElement('td');
-      v.className = 'num';
-      v.textContent = ac.vat_percent !== null ? `${ac.vat_percent} %` : '–';
-      const a = document.createElement('td');
-      a.className = 'num';
-      const signed = ac.is_charge ? ac.amount : `-${ac.amount.replace(/^-/, '')}`;
-      a.textContent = formatMoney(signed, doc.currency);
-      tr.append(d, q, v, a);
-      linesBody.append(tr);
-    }
-
-    const noteEl = el('#detail-note');
-    noteEl.textContent = doc.note ?? '';
-    show(noteEl, Boolean(doc.note));
-
-    const attList = el<HTMLUListElement>('#detail-attachments');
-    attList.replaceChildren();
-    const ehfAttachments = doc.attachments ?? [];
-    show(el('#detail-attachments-wrap'), ehfAttachments.length > 0);
-    for (const att of ehfAttachments) {
-      const li = document.createElement('li');
-      const info = document.createElement('div');
-      info.className = 'ehf-att-info';
-      const head = document.createElement('div');
-      head.className = 'ehf-att-head';
-      const nameEl = document.createElement('strong');
-      nameEl.textContent = att.filename;
-      head.append(nameEl);
-      if (att.is_invoice_pdf) {
-        const pdfBadge = document.createElement('span');
-        pdfBadge.className = 'badge';
-        pdfBadge.textContent = t('Faktura-PDF', 'Invoice PDF');
-        head.append(pdfBadge);
-      }
-      const metaEl = document.createElement('span');
-      metaEl.className = 'ehf-att-meta';
-      const metaParts = [formatByteSize(att.size_bytes)];
-      if (att.description) metaParts.push(att.description);
-      metaEl.textContent = metaParts.join(' · ');
-      info.append(head, metaEl);
-
-      const dlLink = document.createElement('a');
-      dlLink.className = 'btn btn-ghost btn-small';
-      dlLink.href = incomingEhfAttachmentUrl(company.id, doc.id, att.index);
-      dlLink.target = '_blank';
-      dlLink.rel = 'noopener';
-      dlLink.textContent = t('Last ned', 'Download');
-      li.append(info, dlLink);
-      attList.append(li);
-    }
+    renderEhfDocumentSheet(company.id, doc);
 
     const mayWrite = canInCompany(company, 'ledger:write');
     show(el('#detail-booked-box'), doc.status === 'bokfort');
@@ -2932,10 +2318,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#book-form'), doc.status === 'ny' && mayWrite);
 
     if (doc.status === 'ny' && mayWrite && catalogue !== null) {
+      ehfTaxUserPicked = false;
       const ehfMode = el<HTMLSelectElement>('#book-mode');
       ehfMode.value = 'supplier_invoice';
       syncEhfBookingMode();
       populateTypeSelect(ehfTypeSelect, doc.document_type);
+      ehfAccountPicker?.setAccounts(
+        eligibleDirectAccounts(catalogue.accounts, { allowIncome: false }),
+      );
+      syncAccountPickerFromType('ehf');
+      syncDirectAccountModeUi();
       fillTaxSelect(ehfTaxSelect, catalogue.tax_codes);
       syncTaxSelect(ehfTypeSelect, ehfTaxSelect);
       ehfTaxSelect.value = doc.suggested_tax_code;
@@ -2952,9 +2344,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       } else {
         amountInput.value = '';
       }
+      ehfMoreDetails.open = false;
       syncEhfBookingMode();
       const descPrefix = doc.document_type === 'kreditnota' ? 'kreditnota' : 'faktura';
       el<HTMLInputElement>('#book-desc').value = `${doc.seller_name}, ${descPrefix} ${doc.invoice_number}`;
+      syncMottakCompact('ehf', true);
+    } else {
+      ehfCompactCtrl?.hide();
     }
 
     updateUnreadNavigation();
@@ -2972,14 +2368,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const blob = await fetchIncomingMailBlob(companyId, mailId);
     // Ignore stale preview if user clicked another document while fetching.
     if (blob === null || selectedMail === null || selectedMail.id !== mailId) return;
-    currentPreviewBlob = blob;
     currentPreviewUrl = URL.createObjectURL(blob);
     const safeType = blob.type.toLowerCase();
     if (safeType === 'application/pdf') {
       const frame = el<HTMLIFrameElement>('#mail-preview-pdf');
       const fallback = el<HTMLParagraphElement>('#mail-preview-pdf-fallback');
       if (canPreviewPdfInline()) {
-        frame.src = currentPreviewUrl;
+        frame.src = `${currentPreviewUrl}#navpanes=0`;
         show(frame, true);
         show(fallback, false);
       } else {
@@ -3021,98 +2416,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     clearAllMailStatuses();
 
     const company = activeCompany();
-    el('#mail-detail-file-meta').textContent = fileMeta;
+    activeMailThinking = clearMailKiThinking(activeMailThinking);
     el<HTMLAnchorElement>('#mail-download-link').href = incomingMailFileUrl(company.id, doc.id);
-
-    // --- Sender & security panel ---
-    const trust = trustBadge(doc.sender_trust);
-    const secBox = el('#mail-security-box');
-    secBox.dataset.tone = trust.tone;
-    const badgeEl = el('#mail-trust-badge');
-    badgeEl.textContent = translateText(trust.label);
-    badgeEl.dataset.tone = trust.tone;
-
-    const secMeta = el<HTMLDListElement>('#mail-security-meta');
-    secMeta.replaceChildren();
-    const addSec = (label: string, value: string): void => {
-      const wrap = document.createElement('div');
-      const dt = document.createElement('dt');
-      dt.textContent = label;
-      const dd = document.createElement('dd');
-      dd.textContent = value;
-      wrap.append(dt, dd);
-      secMeta.append(wrap);
-    };
-    const authRow = el('#mail-auth-row');
-    authRow.replaceChildren();
-    if (isUpload) {
-      addSec(t('Lastet opp av', 'Uploaded by'), formatSenderDisplay(doc));
-      addSec(t('Mottatt', 'Received'), isoDate(doc.received_at.slice(0, 10)));
-      show(authRow, false);
-    } else {
-      addSec(t('Sendt av (From)', 'Sent by (From)'), formatSenderDisplay(doc));
-      addSec(t('Teknisk avsender (SMTP)', 'Technical sender (SMTP)'), doc.envelope_from);
-      if (doc.reply_to) addSec(t('Svaradresse (Reply-To)', 'Reply-To address'), doc.reply_to);
-      addSec(t('Mottatt på', 'Received at'), doc.recipient_address);
-
-      const checks: [string, string | null][] = [
-        ['SPF', doc.spf_result],
-        ['DKIM', doc.dkim_result],
-        ['DMARC', doc.dmarc_result],
-      ];
-      for (const [label, value] of checks) {
-        const info = authResultBadge(value);
-        const pill = document.createElement('span');
-        pill.className = 'badge';
-        pill.dataset.tone = info.tone;
-        pill.textContent = `${label}: ${translateText(info.label)}`;
-        authRow.append(pill);
-      }
-      show(authRow, true);
-    }
-
-    const warningsEl = el<HTMLUListElement>('#mail-warnings');
-    warningsEl.replaceChildren();
-    for (const warning of doc.security_warnings) {
-      const li = document.createElement('li');
-      li.textContent = translateText(warning);
-      warningsEl.append(li);
-    }
-    show(warningsEl, doc.security_warnings.length > 0);
+    const emlLink = el<HTMLAnchorElement>('#mail-download-eml-link');
+    emlLink.href = incomingMailEmlUrl(company.id, doc.id);
+    show(emlLink, doc.has_raw_eml === true);
 
     const mayManage = canInCompany(company, 'organization:manage');
-    const alreadyApproved =
-      emailSettings !== null &&
-      (emailSettings.member_emails.includes(doc.sender_email.toLowerCase()) ||
-        emailSettings.allowed_senders.includes(doc.sender_email.toLowerCase()));
-    const domainRule = extractSenderDomainRule(doc.sender_email);
-    const domainAlreadyApproved =
-      domainRule !== null &&
-      emailSettings !== null &&
-      emailSettings.allowed_senders.includes(domainRule);
-    const showApprove = !isUpload && mayManage && !alreadyApproved;
-    show(el('#mail-approve-row'), showApprove);
-    if (showApprove) {
-      el('#approve-sender-btn').textContent = t(
-        `Godkjenn ${doc.sender_email}`,
-        `Approve ${doc.sender_email}`,
-      );
-      const domainBtn = el<HTMLButtonElement>('#approve-domain-btn');
-      if (domainRule !== null && !domainAlreadyApproved) {
-        domainBtn.textContent = t(`Godkjenn hele ${domainRule}`, `Approve entire ${domainRule}`);
-        show(domainBtn, true);
-      } else {
-        show(domainBtn, false);
-      }
-    }
+    const mayWrite = canInCompany(company, 'ledger:write');
+    const { alreadyApproved } = renderMailSecurityPanel(doc, emailSettings, mayManage);
+
+    show(el('#mail-body-pdf-note'), doc.rendered_from_body === true);
+    renderDuplicateBanner(doc, mayWrite);
 
     const excerptWrap = el('#mail-excerpt-wrap');
     el('#mail-excerpt').textContent = doc.body_excerpt ?? '';
-    show(excerptWrap, Boolean(doc.body_excerpt));
+    show(excerptWrap, Boolean(doc.body_excerpt) && doc.rendered_from_body !== true);
 
     void loadMailPreview(company.id, doc.id, doc.content_type);
 
-    const mayWrite = canInCompany(company, 'ledger:write');
     show(el('#mail-booked-box'), doc.status === 'bokfort');
     show(el('#mail-ap-link'), doc.status === 'bokfort' && doc.supplier_invoice_id !== null);
     show(
@@ -3129,13 +2451,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           : baseText;
     }
     show(el('#mail-reopen-box'), doc.status === 'avvist' && mayWrite);
-    show(el('#mail-readonly-box'), doc.status === 'ny' && !mayWrite);
+    show(el('#mail-spam-box'), doc.status === 'spam' && mayWrite);
+    show(el('#mail-readonly-box'), (doc.status === 'ny' || doc.status === 'spam') && !mayWrite);
     show(el('#mail-book-form'), doc.status === 'ny' && mayWrite);
 
+    if (doc.status === 'spam' && mayWrite) {
+      const countdown = formatSpamCountdown(doc.spam_expires_at);
+      el('#mail-spam-expiry').textContent = doc.spam_expires_at
+        ? `${countdown} (${isoDate(doc.spam_expires_at.slice(0, 10))})`
+        : countdown;
+      const canApproveHere = !isUpload && mayManage && !alreadyApproved;
+      const spamApproveBtn = el<HTMLButtonElement>('#mail-spam-approve-btn');
+      const spamRescueBtn = el<HTMLButtonElement>('#mail-spam-rescue-btn');
+      show(spamApproveBtn, canApproveHere);
+      spamApproveBtn.textContent = t(
+        'Godkjenn avsender og flytt til Innboks',
+        'Approve sender and move to Inbox',
+      );
+      spamRescueBtn.classList.toggle('btn-primary', !canApproveHere);
+      spamRescueBtn.classList.toggle('btn-soft', canApproveHere);
+      spamRescueBtn.textContent = canApproveHere
+        ? t('Flytt til Innboks uten å godkjenne', 'Move to Inbox without approving')
+        : t('Flytt til Innboks', 'Move to Inbox');
+    }
+
     if (doc.status === 'ny' && mayWrite && catalogue !== null) {
+      mailTaxUserPicked = false;
+      mailQuickSupplier?.reset();
       el<HTMLSelectElement>('#mail-book-mode').value = 'paid';
       syncMailBookingMode();
       populateTypeSelect(mailTypeSelect, 'faktura');
+      mailAccountPicker?.setAccounts(
+        eligibleDirectAccounts(catalogue.accounts, { allowIncome: true }),
+      );
+      syncAccountPickerFromType('mail');
+      syncDirectAccountModeUi();
       fillTaxSelect(mailTaxSelect, catalogue.tax_codes);
       syncTaxSelect(mailTypeSelect, mailTaxSelect);
       syncMailReverseChargeHint();
@@ -3146,6 +2496,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el<HTMLInputElement>('#mail-book-invoice-number').value = doc.hint_invoice_number ?? '';
       el<HTMLInputElement>('#mail-book-kid').value = doc.hint_kid ?? '';
       el<HTMLInputElement>('#mail-book-bank-account').value = '';
+      mailMoreDetails.open = Boolean(doc.hint_kid);
+      setMailKiPickerOpen(false);
       el<HTMLInputElement>('#mail-book-amount').value = doc.hint_gross_amount ?? '';
       const baseDesc = doc.subject || doc.filename;
       const hintedDesc =
@@ -3153,8 +2505,44 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           ? `${doc.hint_vendor}, ${baseDesc}`
           : baseDesc;
       el<HTMLInputElement>('#mail-book-desc').value = hintedDesc.slice(0, 255);
-      show(el('#mail-ki-btn'), company.ki_enabled);
-      show(el('#mail-ki-hint'), false);
+      show(el('#mail-ki-section'), company.ki_enabled);
+      const kiBtn = el<HTMLButtonElement>('#mail-ki-btn');
+      const kiOutput = el('#mail-ki-output');
+      show(el('#mail-ki-thinking'), false);
+      if (doc.ai_suggestion) {
+        kiBtn.textContent = t('Les på nytt med KI', 'Re-read with AI');
+        kiBtn.dataset.analyzed = 'true';
+        applyMailAiSuggestion(doc.ai_suggestion, {
+          mailTypeSelect,
+          mailTaxSelect,
+          mailPartySelect,
+          syncTax: () => {
+            if (directAccountMode) {
+              applyDirectAccountSelection('mail', mailAccountPicker?.getSelectedAccount() ?? null, {
+                preserveTax: true,
+              });
+            } else {
+              syncTaxSelect(mailTypeSelect, mailTaxSelect);
+            }
+          },
+          syncReverseCharge: syncMailReverseChargeHint,
+          onTypeSuggested: () => syncAccountPickerFromType('mail'),
+          automatic: true,
+          analyzedLevel: doc.ai_analyzed_level,
+        });
+        placeMailKiLevelToggle(true);
+      } else {
+        kiBtn.textContent = t('Les vedlegg med KI', 'Read attachment with AI');
+        kiBtn.dataset.analyzed = 'false';
+        placeMailKiLevelToggle(false);
+        kiOutput.replaceChildren();
+        show(kiOutput, false);
+      }
+      syncMoreDetailsBadges();
+      updatePostingPreview('mail');
+      syncMottakCompact('mail', true);
+    } else {
+      mailCompactCtrl?.hide();
     }
 
     updateUnreadNavigation();
@@ -3229,7 +2617,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function refreshList(append = false): Promise<void> {
     const company = activeCompany();
-    const statusParam = activeFilter === 'alle' ? undefined : activeFilter;
+    const isSpamView = activeFilter === 'spam';
+    const ehfStatusParam: IncomingEhfStatus | undefined =
+      activeFilter === 'alle' || activeFilter === 'spam' ? undefined : activeFilter;
+    const mailStatusParam: MailDocumentStatus | undefined =
+      activeFilter === 'alle' ? undefined : activeFilter;
     const sok = inboxSearchInput.value.trim() || null;
     const fra = inboxFromInput.value || null;
     const til = inboxToInput.value || null;
@@ -3244,12 +2636,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     try {
       if (append) {
-        const loadMoreEhf = (activeSource === 'alle' || activeSource === 'ehf') && ehfHasMore;
-        const loadMoreMail = (activeSource === 'alle' || activeSource === 'epost') && mailHasMore;
+        const loadMoreEhf = !isSpamView && (activeSource === 'alle' || activeSource === 'ehf') && ehfHasMore;
+        const loadMoreMail = (isSpamView || activeSource === 'alle' || activeSource === 'epost') && mailHasMore;
         const [moreEhfs, moreMails] = await Promise.all([
           loadMoreEhf
             ? listIncomingEhf(company.id, {
-                status: statusParam,
+                status: ehfStatusParam,
                 sok,
                 fra,
                 til,
@@ -3259,7 +2651,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             : Promise.resolve<IncomingEhfSummary[] | null>(null),
           loadMoreMail
             ? listIncomingMail(company.id, {
-                status: statusParam,
+                status: mailStatusParam,
                 sok,
                 fra,
                 til,
@@ -3285,7 +2677,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
       } else {
         // Bare når vi ser ufiltrerte «Nye» kan vi gjenbruke listen som kø for
-        // ubehandlede; for «Alle» eller ved søk/datofilter hentes «ny» separat
+        // ubehandlede; for «Alle», «Søppelpost» eller ved søk/datofilter hentes «ny» separat
         // så ubehandlede dokumenter bak rad 100 aldri blir kuttet bort.
         const reuseAsUnread = activeFilter === 'ny' && !filtered;
         if (reuseAsUnread) {
@@ -3302,16 +2694,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           unreadCounts = counts;
         } else {
           const [ehfs, mails, unreadEhfs, unreadMails, counts] = await Promise.all([
-            listIncomingEhf(company.id, {
-              status: statusParam,
-              sok,
-              fra,
-              til,
-              limit: PAGE_SIZE,
-              offset: 0,
-            }),
+            isSpamView
+              ? Promise.resolve<IncomingEhfSummary[]>([])
+              : listIncomingEhf(company.id, {
+                  status: ehfStatusParam,
+                  sok,
+                  fra,
+                  til,
+                  limit: PAGE_SIZE,
+                  offset: 0,
+                }),
             listIncomingMail(company.id, {
-              status: statusParam,
+              status: mailStatusParam,
               sok,
               fra,
               til,
@@ -3331,10 +2725,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
         ehfOffset = ehfItems.length;
         mailOffset = mailItems.length;
-        ehfHasMore = ehfItems.length === PAGE_SIZE;
+        ehfHasMore = !isSpamView && ehfItems.length === PAGE_SIZE;
         mailHasMore = mailItems.length === PAGE_SIZE;
+        if (isSpamView && !filtered && !mailHasMore && emailSettings !== null) {
+          emailSettings = { ...emailSettings, spam_count: mailItems.length };
+          updateSpamTabCount();
+        }
 
-        // Hold den røde telleren ved «Mottatt» i toppmenyen i takt med ubehandlede.
+        // Hold den røde telleren ved «Innboks» i toppmenyen i takt med ubehandlede.
         showIncomingCount(
           unreadCounts !== null
             ? unreadCounts.total
@@ -3363,23 +2761,43 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function approveSenderEntry(entry: string): Promise<void> {
     if (emailSettings === null || selectedMail === null) return;
     const mailId = selectedMail.id;
+    const approveBtn = el<HTMLButtonElement>('#approve-sender-btn');
+    const domainBtn = el<HTMLButtonElement>('#approve-domain-btn');
+    const spamApproveBtn = el<HTMLButtonElement>('#mail-spam-approve-btn');
+    const spamRescueBtn = el<HTMLButtonElement>('#mail-spam-rescue-btn');
+    approveBtn.disabled = true;
+    domainBtn.disabled = true;
+    spamApproveBtn.disabled = true;
+    spamRescueBtn.disabled = true;
     clearStatus(mailSecurityStatus);
-    const nextList = Array.from(new Set([...emailSettings.allowed_senders, entry.toLowerCase()]));
+    clearStatus(mailSpamStatus);
     try {
-      emailSettings = await updateInboundEmailSettings(activeCompany().id, {
-        allowed_senders: nextList,
+      const res = await addApprovedEmailSender(activeCompany().id, {
+        sender: entry,
+        move_spam_to_inbox: true,
       });
+      emailSettings = res.settings;
       drawChannelCards();
       await refreshList();
       if (selectedMail === null || selectedMail.id !== mailId) return;
       const refreshed = await getIncomingMail(activeCompany().id, mailId);
       if (selectedMail === null || selectedMail.id !== mailId) return;
       drawMailDetail(refreshed);
-      setStatus(
-        mailSecurityStatus,
-        t(`La til ${entry} i godkjente avsendere.`, `Added ${entry} to approved senders.`),
-        'ok',
-      );
+      const message =
+        res.rescued_from_spam > 0
+          ? res.rescued_from_spam === 1
+            ? t(
+                `La til ${res.sender} i godkjente avsendere og flyttet 1 e-post fra Søppelpost til Innboks.`,
+                `Added ${res.sender} to approved senders and moved 1 email from Spam to Inbox.`,
+              )
+            : t(
+                `La til ${res.sender} i godkjente avsendere og flyttet ${res.rescued_from_spam} e-poster fra Søppelpost til Innboks.`,
+                `Added ${res.sender} to approved senders and moved ${res.rescued_from_spam} emails from Spam to Inbox.`,
+              )
+          : res.already_approved
+            ? t(`${res.sender} var allerede godkjent.`, `${res.sender} was already approved.`)
+            : t(`La til ${res.sender} i godkjente avsendere.`, `Added ${res.sender} to approved senders.`);
+      setStatus(mailSecurityStatus, message, 'ok');
     } catch (error) {
       if (selectedMail === null || selectedMail.id !== mailId) return;
       setStatus(
@@ -3388,6 +2806,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           ? error.message
           : t('Fikk ikke lagret godkjent avsender.', 'Could not save approved sender.'),
       );
+    } finally {
+      approveBtn.disabled = false;
+      domainBtn.disabled = false;
+      spamApproveBtn.disabled = false;
+      spamRescueBtn.disabled = false;
     }
   }
 
@@ -3398,97 +2821,85 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (first !== null) openQueueItem(first, 'push');
     });
 
-    // Direct receipt/invoice upload into Mottatt
-    const uploadBar = el('#mottak-upload-bar');
-    const uploadInput = el<HTMLInputElement>('#mottak-upload-input');
-    const uploadBtn = el<HTMLButtonElement>('#mottak-upload-btn');
-    const uploadStatus = el<HTMLParagraphElement>('#mottak-upload-status');
+    // Direct upload bar, @myntos.no copy, and collapsible email security settings
+    wireMottakInboxControls({
+      mailSettingsStatus,
+      getCompany: activeCompany,
+      getEmailSettings: () => emailSettings,
+      setEmailSettings: (next) => {
+        emailSettings = next;
+      },
+      getDraftAllowlist: () => draftAllowlist,
+      setDraftAllowlist: (next) => {
+        draftAllowlist = next;
+      },
+      drawAllowlistChips,
+      drawChannelCards,
+      refreshList,
+      getSelectedMail: () => selectedMail,
+      drawMailDetail,
+    });
 
-    const runDirectUpload = async (fileList: FileList | File[]): Promise<void> => {
-      const files = Array.from(fileList);
-      if (files.length === 0) return;
-      if (files.length > 10) {
+    // Direct NS 4102 account pickers (EHF + E-post/Opplastet)
+    ehfAccountPicker = mountMottakAccountPicker({
+      container: ehfAccountWrap,
+      input: el<HTMLInputElement>('#book-account-input'),
+      toggleBtn: el<HTMLButtonElement>('#book-account-toggle'),
+      listbox: el<HTMLUListElement>('#book-account-list'),
+      getRecentAccountNumbers: () => (selskap !== null ? readRecentDirectAccounts(selskap.id) : []),
+      onSelect: (account) => {
+        applyDirectAccountSelection('ehf', account);
+        updatePostingPreview('ehf');
+      },
+    });
+    mailAccountPicker = mountMottakAccountPicker({
+      container: mailAccountWrap,
+      input: el<HTMLInputElement>('#mail-book-account-input'),
+      toggleBtn: el<HTMLButtonElement>('#mail-book-account-toggle'),
+      listbox: el<HTMLUListElement>('#mail-book-account-list'),
+      getRecentAccountNumbers: () => (selskap !== null ? readRecentDirectAccounts(selskap.id) : []),
+      onSelect: (account) => {
+        applyDirectAccountSelection('mail', account);
+        updatePostingPreview('mail');
+      },
+    });
+    ehfAccountModeBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleDirectAccountMode('ehf');
+    });
+    mailAccountModeBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleDirectAccountMode('mail');
+    });
+
+    // Inline supplier creation inside the email/upload booking form
+    mailQuickSupplier = mountMottakQuickSupplier({
+      ...queryQuickSupplierRefs('mail-'),
+      getCompanyId: () => activeCompany().id,
+      getSuppliers: () => suppliers,
+      getHints: () => ({
+        name: selectedMail?.ai_suggestion?.counterparty_name ?? selectedMail?.hint_vendor ?? null,
+        orgnr: selectedMail?.ai_suggestion?.counterparty_orgnr ?? null,
+      }),
+      onCreatedOrMatched: (party, mode) => {
+        if (mode === 'created') {
+          suppliers = [...suppliers, party].sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+        }
+        populateSupplierSelect(party.id);
         setStatus(
-          uploadStatus,
-          t(
-            'Du kan laste opp høyst 10 filer samtidig.',
-            'You can upload at most 10 files at a time.',
-          ),
-        );
-        return;
-      }
-      uploadBtn.disabled = true;
-      setStatus(
-        uploadStatus,
-        files.length === 1
-          ? t('Laster opp 1 fil …', 'Uploading 1 file …')
-          : t(`Laster opp ${files.length} filer …`, `Uploading ${files.length} files …`),
-        'ok',
-      );
-      let uploaded: IncomingMailSummary[];
-      try {
-        uploaded = await uploadMottakFiles(activeCompany().id, files);
-        uploadInput.value = '';
-      } catch (error: unknown) {
-        uploadBtn.disabled = false;
-        setStatus(
-          uploadStatus,
-          error instanceof ApiError
-            ? error.message
+          mailDetailStatus,
+          mode === 'created'
+            ? t(
+                `Opprettet og valgt leverandør «${party.name}».`,
+                `Created and selected supplier "${party.name}".`,
+              )
             : t(
-                'Fikk ikke lastet opp filene. Kontroller at filene er PDF eller bilde (maks 25 MB per fil).',
-                'Could not upload the files. Check that the files are PDF or images (max 25 MB per file).',
+                `Leverandøren «${party.name}» finnes allerede og er nå valgt.`,
+                `Supplier "${party.name}" already exists and is now selected.`,
               ),
+          'ok',
         );
-        return;
-      }
-      uploadBtn.disabled = false;
-      setStatus(
-        uploadStatus,
-        uploaded.length === 1
-          ? t(
-              'Lastet opp 1 bilag til Mottatt. Det er klart for bankavstemming eller bokføring.',
-              'Uploaded 1 document to Inbox. It is ready for bank reconciliation or booking.',
-            )
-          : t(
-              `Lastet opp ${uploaded.length} bilag til Mottatt. De er klare for bankavstemming eller bokføring.`,
-              `Uploaded ${uploaded.length} documents to Inbox. They are ready for bank reconciliation or booking.`,
-            ),
-        'ok',
-      );
-      await refreshList(false).catch(() => undefined);
-    };
-
-    uploadBtn.addEventListener('click', () => {
-      uploadInput.click();
-    });
-    uploadInput.addEventListener('change', () => {
-      if (uploadInput.files && uploadInput.files.length > 0) {
-        void runDirectUpload(uploadInput.files);
-      }
-    });
-    let uploadDragDepth = 0;
-    uploadBar.addEventListener('dragenter', (event) => {
-      event.preventDefault();
-      uploadDragDepth += 1;
-      uploadBar.dataset.dragging = 'true';
-    });
-    uploadBar.addEventListener('dragover', (event) => {
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-    });
-    uploadBar.addEventListener('dragleave', () => {
-      uploadDragDepth = Math.max(0, uploadDragDepth - 1);
-      if (uploadDragDepth === 0) delete uploadBar.dataset.dragging;
-    });
-    uploadBar.addEventListener('drop', (event) => {
-      event.preventDefault();
-      uploadDragDepth = 0;
-      delete uploadBar.dataset.dragging;
-      const dropped = event.dataTransfer?.files;
-      if (dropped && dropped.length > 0) {
-        void runDirectUpload(dropped);
-      }
+      },
     });
 
     // Fullscreen top-right navigation: Back & Next Unread
@@ -3509,10 +2920,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       btn.addEventListener('click', () => closeDetail('replace'));
     }
 
-    // Escape returns to inbox list (unless a modal dialog like Quicknav/Help is open)
+    // Escape returns to inbox list (unless a modal dialog or inline picker is open)
     window.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' || !isDetailOpen()) return;
       if (document.querySelector('dialog[open]') !== null) return;
+      if (ehfAccountPicker?.isOpen() || mailAccountPicker?.isOpen() || mailQuickSupplier?.isOpen()) {
+        return;
+      }
       event.preventDefault();
       closeDetail('replace');
     });
@@ -3546,7 +2960,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // Status filter tabs
     for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-filter]')) {
       btn.addEventListener('click', () => {
-        activeFilter = (btn.dataset.filter as IncomingEhfStatus | 'alle') || 'ny';
+        activeFilter = parseInboxFilter(btn.dataset.filter);
+        const url = new URL(window.location.href);
+        if (activeFilter === 'ny') url.searchParams.delete('status');
+        else url.searchParams.set('status', activeFilter);
+        window.history.replaceState({}, '', url.toString());
         drawSwitchAndFilterButtons();
         void refreshList(false);
       });
@@ -3580,94 +2998,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     });
     inboxMoreBtn.addEventListener('click', () => void refreshList(true));
 
-    // Copy @myntos.no address
-    const copyBtn = el<HTMLButtonElement>('#copy-address-btn');
-    copyBtn.addEventListener('click', () => {
-      const addr = emailSettings?.address;
-      if (!addr) return;
-      void navigator.clipboard.writeText(addr).then(() => {
-        copyBtn.textContent = t('Kopiert!', 'Copied!');
-        window.setTimeout(() => {
-          copyBtn.textContent = t('Kopier', 'Copy');
-        }, 1800);
-      });
+    ehfTypeSelect.addEventListener('change', () => {
+      syncTaxSelect(ehfTypeSelect, ehfTaxSelect);
+      syncAccountPickerFromType('ehf');
+      updatePostingPreview('ehf');
     });
-
-    // Collapsible email security settings
-    const toggleBtn = el<HTMLButtonElement>('#mail-settings-toggle');
-    const settingsPanel = el<HTMLFormElement>('#mail-settings-panel');
-    toggleBtn.addEventListener('click', () => {
-      const open = settingsPanel.hidden;
-      show(settingsPanel, open);
-      toggleBtn.setAttribute('aria-expanded', String(open));
+    ehfTaxSelect.addEventListener('change', () => {
+      ehfTaxUserPicked = true;
+      syncEhfReverseChargeHint();
+      updatePostingPreview('ehf');
     });
-
-    const allowlistInput = el<HTMLInputElement>('#allowlist-input');
-    const addAllowlistEntry = (): void => {
-      const value = allowlistInput.value.trim().toLowerCase();
-      if (!value) return;
-      if (!draftAllowlist.includes(value)) {
-        draftAllowlist.push(value);
-        drawAllowlistChips();
-      }
-      allowlistInput.value = '';
-    };
-    el<HTMLButtonElement>('#allowlist-add-btn').addEventListener('click', addAllowlistEntry);
-    allowlistInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        addAllowlistEntry();
-      }
+    mailTypeSelect.addEventListener('change', () => {
+      syncTaxSelect(mailTypeSelect, mailTaxSelect);
+      syncAccountPickerFromType('mail');
+      updatePostingPreview('mail');
     });
-
-    const saveSettingsBtn = el<HTMLButtonElement>('#mail-settings-save');
-    settingsPanel.addEventListener('submit', (event) => {
-      event.preventDefault();
-      addAllowlistEntry();
-      saveSettingsBtn.disabled = true;
-      clearStatus(mailSettingsStatus);
-      const checkedPolicy = document.querySelector<HTMLInputElement>(
-        'input[name="sender-policy"]:checked',
-      )?.value as SenderPolicy | undefined;
-      void updateInboundEmailSettings(activeCompany().id, {
-        enabled: el<HTMLInputElement>('#mail-enabled').checked,
-        sender_policy: checkedPolicy ?? 'alle_med_varsel',
-        allowed_senders: draftAllowlist,
-      })
-        .then(async (updated) => {
-          emailSettings = updated;
-          drawChannelCards();
-          await refreshList();
-          if (selectedMail !== null) {
-            const refreshed = await getIncomingMail(activeCompany().id, selectedMail.id);
-            drawMailDetail(refreshed);
-          }
-          setStatus(
-            mailSettingsStatus,
-            t(
-              `Lagret (${senderPolicyLabel(updated.sender_policy)}).`,
-              `Saved (${translateText(senderPolicyLabel(updated.sender_policy))}).`,
-            ),
-            'ok',
-          );
-        })
-        .catch((error: unknown) => {
-          setStatus(
-            mailSettingsStatus,
-            error instanceof ApiError
-              ? error.message
-              : t('Fikk ikke lagret innstillingene.', 'Could not save the settings.'),
-          );
-        })
-        .finally(() => {
-          saveSettingsBtn.disabled = false;
-        });
+    mailTaxSelect.addEventListener('change', () => {
+      mailTaxUserPicked = true;
+      syncMailReverseChargeHint();
+      updatePostingPreview('mail');
     });
-
-    ehfTypeSelect.addEventListener('change', () => syncTaxSelect(ehfTypeSelect, ehfTaxSelect));
-    ehfTaxSelect.addEventListener('change', syncEhfReverseChargeHint);
-    mailTypeSelect.addEventListener('change', () => syncTaxSelect(mailTypeSelect, mailTaxSelect));
-    mailTaxSelect.addEventListener('change', syncMailReverseChargeHint);
+    el<HTMLInputElement>('#book-amount').addEventListener('input', () => updatePostingPreview('ehf'));
+    el<HTMLSelectElement>('#book-method').addEventListener('change', () => updatePostingPreview('ehf'));
+    el<HTMLInputElement>('#book-kid').addEventListener('input', syncMoreDetailsBadges);
+    el<HTMLInputElement>('#mail-book-amount').addEventListener('input', () => updatePostingPreview('mail'));
+    el<HTMLSelectElement>('#mail-book-method').addEventListener('change', () => updatePostingPreview('mail'));
+    el<HTMLInputElement>('#mail-book-kid').addEventListener('input', syncMoreDetailsBadges);
+    el<HTMLInputElement>('#mail-book-bank-account').addEventListener('input', syncMoreDetailsBadges);
     el<HTMLSelectElement>('#book-mode').addEventListener('change', syncEhfBookingMode);
     el<HTMLSelectElement>('#mail-book-mode').addEventListener('change', syncMailBookingMode);
 
@@ -3676,285 +3033,64 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       drawChannelCards();
       drawList();
       updateUnreadNavigation();
+      syncDirectAccountModeUi();
+      ehfAccountPicker?.refreshLabels();
+      mailAccountPicker?.refreshLabels();
       syncEhfReverseChargeHint();
       syncMailReverseChargeHint();
+      syncMoreDetailsBadges();
+      syncPostingPreviews();
+    });
+
+    // --- EHF & e-post kompakte bokføringskort ---
+    ehfCompactCtrl = createMottakCompactController('ehf', {
+      splitContainer: el('#ehf-detail-card'),
+      actionCard: el('#ehf-action-card'),
+      form: el<HTMLFormElement>('#book-form'),
+      sourceStatusEl: detailStatus,
+      sourceSubmitBtn: el<HTMLButtonElement>('#book-submit'),
+      returnRow: el('#ehf-compact-return-row'),
+      returnBtn: el<HTMLButtonElement>('#ehf-compact-return'),
+      onViewAttachment: () => {
+        el('#ehf-detail-card .detail-doc-col').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+      onDismiss: () => el<HTMLButtonElement>('#dismiss-btn').click(),
+      onSubmit: () => el<HTMLFormElement>('#book-form').requestSubmit(),
+      onPayNow: () => el<HTMLButtonElement>('#book-pay-now-btn').click(),
+    });
+
+    mailCompactCtrl = createMottakCompactController('mail', {
+      splitContainer: el('#mail-detail-card'),
+      actionCard: el('#mail-action-card'),
+      form: el<HTMLFormElement>('#mail-book-form'),
+      sourceStatusEl: mailDetailStatus,
+      sourceSubmitBtn: el<HTMLButtonElement>('#mail-book-submit'),
+      returnRow: el('#mail-compact-return-row'),
+      returnBtn: el<HTMLButtonElement>('#mail-compact-return'),
+      onViewAttachment: () => {
+        el('#mail-detail-card .detail-doc-col').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+      onDismiss: () => el<HTMLButtonElement>('#mail-dismiss-btn').click(),
+      onSubmit: () => el<HTMLFormElement>('#mail-book-form').requestSubmit(),
+      onPayNow: () => el<HTMLButtonElement>('#mail-book-pay-now-btn').click(),
     });
 
     // --- EHF actions ---
-    const bookForm = el<HTMLFormElement>('#book-form');
-    const bookSubmit = el<HTMLButtonElement>('#book-submit');
-    bookForm.addEventListener('submit', (event) => {
-      event.preventDefault();
-      if (selectedEhf === null) return;
-      const ehfId = selectedEhf.id;
-      bookSubmit.disabled = true;
-      clearAllEhfStatuses();
-      const rawAmount = el<HTMLInputElement>('#book-amount').value.trim().replace(',', '.');
-      const asSupplierInvoice = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
-      const isForeignAp = asSupplierInvoice && selectedEhf.currency !== 'NOK';
-      const rawRate = isForeignAp
-        ? el<HTMLInputElement>('#book-exchange-rate').value.trim().replace(',', '.')
-        : '';
-      const rawRateDate = isForeignAp
-        ? el<HTMLInputElement>('#book-exchange-rate-date').value || null
-        : null;
-      void bookIncomingEhf(activeCompany().id, ehfId, {
-        type_code: ehfTypeSelect.value,
-        occurred_on: el<HTMLInputElement>('#book-date').value || null,
-        gross_amount: rawAmount || null,
-        tax_code: ehfTaxSelect.value || null,
-        payment_method: el<HTMLSelectElement>('#book-method').value as 'bank' | 'kontant',
-        description: el<HTMLInputElement>('#book-desc').value.trim() || null,
-        create_supplier: asSupplierInvoice ? true : el<HTMLInputElement>('#book-supplier').checked,
-        as_supplier_invoice: asSupplierInvoice,
-        due_date: asSupplierInvoice ? el<HTMLInputElement>('#book-due-date').value || null : null,
-        payment_reference: asSupplierInvoice
-          ? el<HTMLInputElement>('#book-kid').value.trim() || null
-          : null,
-        exchange_rate: rawRate || null,
-        exchange_rate_date: rawRateDate,
-      })
-        .then(async (updated) => {
-          if (selectedEhf !== null && selectedEhf.id === ehfId) {
-            drawEhfDetail(updated);
-          }
-          await refreshList();
-        })
-        .catch((error: unknown) => {
-          if (selectedEhf === null || selectedEhf.id !== ehfId) return;
-          setStatus(
-            detailStatus,
-            error instanceof ApiError
-              ? error.message
-              : t('Fikk ikke bokført e-fakturaen.', 'Could not post the e-invoice.'),
-          );
-        })
-        .finally(() => {
-          bookSubmit.disabled = false;
-        });
-    });
-
-    const bookPayNowBtn = el<HTMLButtonElement>('#book-pay-now-btn');
-    bookPayNowBtn.addEventListener('click', () => {
-      if (selectedEhf === null || !canPayViaPsd2()) return;
-      const doc = selectedEhf;
-      const ehfId = doc.id;
-      clearAllEhfStatuses();
-      const rawAmount = el<HTMLInputElement>('#book-amount').value.trim().replace(',', '.');
-      const occurredOn = el<HTMLInputElement>('#book-date').value;
-      const desc = el<HTMLInputElement>('#book-desc').value.trim();
-      const isForeign = doc.currency !== 'NOK';
-      if (!occurredOn || !desc || (!isForeign && !rawAmount)) {
-        setStatus(
-          detailStatus,
-          t(
-            'Oppgi dato, beløp og beskrivelse før du godkjenner og betaler.',
-            'Enter date, amount, and description before approving and paying.',
-          ),
-        );
-        return;
-      }
-
-      const payCurrency = doc.currency.toUpperCase();
-      const cleanedAmount = rawAmount.replace(/\s+/g, '');
-      const payAmount = isForeign ? doc.gross_amount.replace(/^-/, '') : cleanedAmount;
-      const feeEst = estimatePsd2TargetFee(
-        {
-          kind: 'supplier_invoices',
-          companyId: activeCompany().id,
-          invoices: [
-            {
-              id: 0,
-              invoice_number: doc.invoice_number,
-              supplier_name: doc.seller_name,
-              amount: payAmount,
-              currency: payCurrency,
-              due_date: el<HTMLInputElement>('#book-due-date').value || doc.due_date || occurredOn,
-              payment_reference: el<HTMLInputElement>('#book-kid').value.trim() || doc.payment_reference,
-              supplier_bank_account: doc.seller_bank_account,
-              country: payCurrency === 'NOK' ? 'NO' : null,
-            },
-          ],
-        },
-        psd2Readiness.feeStatus,
-      );
-
-      void (async () => {
-        const confirmed = await confirmPsd2PaymentEntry({
-          amountDisplay: formatMoneyWithCurrency(payAmount, payCurrency),
-          feeExclVat: feeEst.totalExclVat,
-          feeExclVatOre: feeEst.totalExclVatOre,
-          readiness: psd2Readiness,
-        });
-        if (!confirmed || selectedEhf === null || selectedEhf.id !== ehfId) return;
-
-        bookPayNowBtn.disabled = true;
-        bookSubmit.disabled = true;
-        bookPayNowBtn.textContent = t('Bokfører …', 'Posting …');
-        try {
-          const isForeignAp = doc.currency !== 'NOK';
-          const rawRate = isForeignAp
-            ? el<HTMLInputElement>('#book-exchange-rate').value.trim().replace(',', '.')
-            : '';
-          const rawRateDate = isForeignAp
-            ? el<HTMLInputElement>('#book-exchange-rate-date').value || null
-            : null;
-          const companyId = activeCompany().id;
-          const updated = await bookIncomingEhf(companyId, ehfId, {
-            type_code: ehfTypeSelect.value,
-            occurred_on: occurredOn,
-            gross_amount: rawAmount || null,
-            tax_code: ehfTaxSelect.value || null,
-            payment_method: el<HTMLSelectElement>('#book-method').value as 'bank' | 'kontant',
-            description: desc,
-            create_supplier: true,
-            as_supplier_invoice: true,
-            due_date: el<HTMLInputElement>('#book-due-date').value || null,
-            payment_reference: el<HTMLInputElement>('#book-kid').value.trim() || null,
-            exchange_rate: rawRate || null,
-            exchange_rate_date: rawRateDate,
-          });
-          if (selectedEhf !== null && selectedEhf.id === ehfId) {
-            drawEhfDetail(updated);
-          }
-          await refreshList();
-
-          if (updated.supplier_invoice_id !== null) {
-            let summary: Psd2SupplierInvoiceSummary;
-            try {
-              const supplierInv = await getSupplierInvoice(companyId, updated.supplier_invoice_id);
-              summary = supplierInvoiceToPsd2Summary(supplierInv);
-            } catch {
-              summary = {
-                id: updated.supplier_invoice_id,
-                invoice_number: updated.invoice_number,
-                supplier_name: updated.seller_name,
-                amount: payAmount,
-                currency: payCurrency,
-                due_date: updated.due_date ?? occurredOn,
-                payment_reference: updated.payment_reference,
-                supplier_bank_account: updated.seller_bank_account,
-                country: payCurrency === 'NOK' ? 'NO' : null,
-              };
-            }
-            openPsd2PayDialog(
-              {
-                kind: 'supplier_invoices',
-                companyId,
-                invoices: [summary],
-              },
-              psd2Readiness,
-              { skipEntryGate: true },
-            );
-          }
-        } catch (error: unknown) {
-          if (selectedEhf === null || selectedEhf.id !== ehfId) return;
-          setStatus(
-            detailStatus,
-            error instanceof ApiError
-              ? error.message
-              : t('Fikk ikke bokført e-fakturaen.', 'Could not post the e-invoice.'),
-          );
-        } finally {
-          bookPayNowBtn.disabled = false;
-          bookSubmit.disabled = false;
-          bookPayNowBtn.textContent = t('Godkjenn og betal nå', 'Approve and pay now');
-        }
-      })();
-    });
-
-    const detailPayPsd2Btn = el<HTMLButtonElement>('#detail-pay-psd2-btn');
-    detailPayPsd2Btn.addEventListener('click', () => {
-      if (selectedEhf === null || selectedEhf.supplier_invoice_id === null || !canPayViaPsd2()) {
-        return;
-      }
-      const companyId = activeCompany().id;
-      const supplierInvId = selectedEhf.supplier_invoice_id;
-      detailPayPsd2Btn.disabled = true;
-      clearStatus(detailBookedStatus);
-      void getSupplierInvoice(companyId, supplierInvId)
-        .then((invoice) => {
-          if (invoice.is_credit_note || invoice.payment_state === 'betalt' || parseOre(invoice.outstanding) <= 0n) {
-            setStatus(
-              detailBookedStatus,
-              t('Leverandørfakturaen er allerede betalt.', 'The supplier invoice is already paid.'),
-            );
-            return;
-          }
-          openPsd2PayDialog(
-            {
-              kind: 'supplier_invoices',
-              companyId,
-              invoices: [supplierInvoiceToPsd2Summary(invoice)],
-            },
-            psd2Readiness,
-          );
-        })
-        .catch((error: unknown) => {
-          setStatus(
-            detailBookedStatus,
-            error instanceof ApiError
-              ? error.message
-              : t('Fikk ikke hentet leverandørfakturaen.', 'Could not load the supplier invoice.'),
-          );
-        })
-        .finally(() => {
-          detailPayPsd2Btn.disabled = false;
-        });
-    });
-
-    const dismissBtn = el<HTMLButtonElement>('#dismiss-btn');
-    dismissBtn.addEventListener('click', () => {
-      if (selectedEhf === null) return;
-      const ehfId = selectedEhf.id;
-      dismissBtn.disabled = true;
-      clearAllEhfStatuses();
-      void dismissIncomingEhf(activeCompany().id, ehfId)
-        .then(async (updated) => {
-          if (selectedEhf !== null && selectedEhf.id === ehfId) {
-            drawEhfDetail(updated);
-          }
-          await refreshList();
-        })
-        .catch((error: unknown) => {
-          if (selectedEhf === null || selectedEhf.id !== ehfId) return;
-          setStatus(
-            detailStatus,
-            error instanceof ApiError
-              ? error.message
-              : t('Fikk ikke avvist e-fakturaen.', 'Could not dismiss the e-invoice.'),
-          );
-        })
-        .finally(() => {
-          dismissBtn.disabled = false;
-        });
-    });
-
-    const reopenBtn = el<HTMLButtonElement>('#reopen-btn');
-    reopenBtn.addEventListener('click', () => {
-      if (selectedEhf === null) return;
-      const ehfId = selectedEhf.id;
-      reopenBtn.disabled = true;
-      clearAllEhfStatuses();
-      void reopenIncomingEhf(activeCompany().id, ehfId)
-        .then(async (updated) => {
-          if (selectedEhf !== null && selectedEhf.id === ehfId) {
-            drawEhfDetail(updated);
-          }
-          await refreshList();
-        })
-        .catch((error: unknown) => {
-          if (selectedEhf === null || selectedEhf.id !== ehfId) return;
-          setStatus(
-            detailReopenStatus,
-            error instanceof ApiError
-              ? error.message
-              : t('Fikk ikke åpnet e-fakturaen på nytt.', 'Could not reopen the e-invoice.'),
-          );
-        })
-        .finally(() => {
-          reopenBtn.disabled = false;
-        });
+    wireEhfDetailActions({
+      detailStatus,
+      detailBookedStatus,
+      detailReopenStatus,
+      ehfTypeSelect,
+      ehfTaxSelect,
+      getCompany: activeCompany,
+      getSelectedEhf: () => selectedEhf,
+      isDirectAccountMode: () => directAccountMode,
+      getAccountPicker: () => ehfAccountPicker,
+      canPayViaPsd2,
+      getPsd2Readiness: () => psd2Readiness,
+      clearAllEhfStatuses,
+      drawEhfDetail,
+      refreshList,
     });
 
     // --- Email invoice actions ---
@@ -3981,77 +3117,71 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (rule !== null) void approveSenderEntry(rule);
     });
 
+    mailKiLevelToggle.addEventListener('click', () => {
+      setMailKiPickerOpen(mailKiPickerPanel.hidden);
+    });
+
     const mailKiBtn = el<HTMLButtonElement>('#mail-ki-btn');
     mailKiBtn.addEventListener('click', () => {
       if (selectedMail === null) return;
-      const doc = selectedMail;
-      mailKiBtn.disabled = true;
-      clearStatus(mailDetailStatus);
-      const hint = el('#mail-ki-hint');
-      hint.textContent = t('Leser vedlegget med KI (Løynd) …', 'Reading the attachment with AI (Løynd) …');
-      show(hint, true);
-      void (async () => {
-        const blob =
-          currentPreviewBlob ?? (await fetchIncomingMailBlob(activeCompany().id, doc.id));
-        if (blob === null) {
-          throw new Error(t('Fikk ikke hentet vedlegget.', 'Could not fetch the attachment.'));
-        }
-        const file = new File([blob], doc.filename, { type: doc.content_type });
-        const niva = ki.level('innkommende-vedlegg');
-        const suggestion = await interpretDocument(
-          activeCompany().id,
-          [file],
-          doc.subject || undefined,
-          'ut',
-          niva,
-        );
-        ki.answered(niva, suggestion.ki_level);
-        if (selectedMail === null || selectedMail.id !== doc.id) return;
-        if (suggestion.type_code) {
-          mailTypeSelect.value = suggestion.type_code;
-          syncTaxSelect(mailTypeSelect, mailTaxSelect);
-        }
-        if (suggestion.tax_code) {
-          mailTaxSelect.value = suggestion.tax_code;
-          syncMailReverseChargeHint();
-        }
-        if (suggestion.occurred_on) {
-          el<HTMLInputElement>('#mail-book-date').value = suggestion.occurred_on;
-        }
-        if (suggestion.gross_amount) {
-          el<HTMLInputElement>('#mail-book-amount').value = suggestion.gross_amount;
-        }
-        if (suggestion.description) {
-          el<HTMLInputElement>('#mail-book-desc').value = suggestion.description;
-        }
-        if (suggestion.party_id !== null) {
-          mailPartySelect.value = String(suggestion.party_id);
-        }
-        if (suggestion.invoice_number) {
-          el<HTMLInputElement>('#mail-book-invoice-number').value = suggestion.invoice_number;
-        }
-        hint.textContent =
-          suggestion.warnings.length > 0
-            ? suggestion.warnings.join(' ')
-            : t(
-                'Forslaget er fylt ut fra vedlegget. Kontroller beløp, dato og mva-kode før bokføring.',
-                'The suggestion has been filled from the attachment. Check amount, date, and VAT code before posting.',
-              );
-      })()
-        .catch((error: unknown) => {
-          if (selectedMail === null || selectedMail.id !== doc.id) return;
-          show(hint, false);
-          setStatus(
-            mailDetailStatus,
-            error instanceof ApiError
-              ? error.message
-              : t('Fikk ikke lest vedlegget med KI.', 'Could not read the attachment with AI.'),
-          );
-        })
-        .finally(() => {
-          mailKiBtn.disabled = false;
-        });
+      placeMailKiLevelToggle(false);
+      runMailKiAnalysis({
+        companyId: activeCompany().id,
+        doc: selectedMail,
+        level: ki.level('innkommende-vedlegg'),
+        hasPsd2: psd2Readiness.ready || psd2Readiness.accounts.length > 0,
+        mailKiBtn,
+        mailDetailStatus,
+        mailTypeSelect,
+        mailTaxSelect,
+        mailPartySelect,
+        syncTax: () => {
+          if (directAccountMode) {
+            applyDirectAccountSelection('mail', mailAccountPicker?.getSelectedAccount() ?? null, {
+              preserveTax: true,
+            });
+          } else {
+            syncTaxSelect(mailTypeSelect, mailTaxSelect);
+          }
+        },
+        syncReverseCharge: syncMailReverseChargeHint,
+        onTypeSuggested: () => syncAccountPickerFromType('mail'),
+        isStillSelected: (docId) => selectedMail !== null && selectedMail.id === docId,
+        onAnswered: (requested, actual) => ki.answered(requested, actual),
+        onSuggestionApplied: (suggestion, actualLevel) => {
+          if (selectedMail === null) return;
+          selectedMail = { ...selectedMail, ai_suggestion: suggestion, ai_analyzed_level: actualLevel };
+          mailKiBtn.dataset.analyzed = 'true';
+          setMailKiPickerOpen(false);
+          queueMicrotask(() => placeMailKiLevelToggle(true));
+          updatePostingPreview('mail');
+          syncMottakCompact('mail', true);
+        },
+        onActiveThinkingChange: (ctrl) => {
+          activeMailThinking = ctrl;
+        },
+        previousThinking: activeMailThinking,
+      });
     });
+
+    const resolveMailBookingTarget = (): { type_code: string | null; account_number: string | null } | null => {
+      if (!directAccountMode) {
+        return { type_code: mailTypeSelect.value, account_number: null };
+      }
+      const picked = mailAccountPicker?.getSelectedAccount() ?? null;
+      if (picked === null) {
+        setStatus(
+          mailDetailStatus,
+          t(
+            'Velg en gyldig konto fra selskapets kontoplan før du bokfører.',
+            'Select a valid account from the company chart of accounts before posting.',
+          ),
+        );
+        mailAccountPicker?.focus();
+        return null;
+      }
+      return { type_code: null, account_number: picked.number };
+    };
 
     const mailBookForm = el<HTMLFormElement>('#mail-book-form');
     const mailBookSubmit = el<HTMLButtonElement>('#mail-book-submit');
@@ -4065,6 +3195,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         .replace(',', '.');
       const occurredOn = el<HTMLInputElement>('#mail-book-date').value;
       const asSupplierInvoice = el<HTMLSelectElement>('#mail-book-mode').value === 'supplier_invoice';
+      clearAllMailStatuses();
+      const target = resolveMailBookingTarget();
+      if (target === null) return;
       if (!occurredOn || !rawAmount) {
         setStatus(
           mailDetailStatus,
@@ -4088,9 +3221,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return;
       }
       mailBookSubmit.disabled = true;
-      clearAllMailStatuses();
       void bookIncomingMail(activeCompany().id, mailId, {
-        type_code: mailTypeSelect.value,
+        type_code: target.type_code,
+        account_number: target.account_number,
         occurred_on: occurredOn,
         gross_amount: rawAmount,
         tax_code: mailTaxSelect.value || null,
@@ -4110,6 +3243,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           : null,
       })
         .then(async (updated) => {
+          if (target.account_number !== null) {
+            rememberRecentDirectAccount(activeCompany().id, target.account_number);
+          }
           if (selectedMail !== null && selectedMail.id === mailId) {
             drawMailDetail(updated);
           }
@@ -4141,6 +3277,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const rawParty = mailPartySelect.value;
       const invoiceNumber = el<HTMLInputElement>('#mail-book-invoice-number').value.trim();
       clearAllMailStatuses();
+      const target = resolveMailBookingTarget();
+      if (target === null) return;
       if (!occurredOn || !rawAmount) {
         setStatus(
           mailDetailStatus,
@@ -4199,7 +3337,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         try {
           const companyId = activeCompany().id;
           const updated = await bookIncomingMail(companyId, mailId, {
-            type_code: mailTypeSelect.value,
+            type_code: target.type_code,
+            account_number: target.account_number,
             occurred_on: occurredOn,
             gross_amount: rawAmount,
             tax_code: mailTaxSelect.value || null,
@@ -4213,6 +3352,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             supplier_bank_account:
               el<HTMLInputElement>('#mail-book-bank-account').value.trim() || null,
           });
+          if (target.account_number !== null) {
+            rememberRecentDirectAccount(companyId, target.account_number);
+          }
           if (selectedMail !== null && selectedMail.id === mailId) {
             drawMailDetail(updated);
           }
@@ -4297,10 +3439,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     });
 
     const mailDismissBtn = el<HTMLButtonElement>('#mail-dismiss-btn');
-    mailDismissBtn.addEventListener('click', () => {
+    const mailDupDismissBtn = el<HTMLButtonElement>('#mail-duplicate-dismiss-btn');
+    const runDismissSelectedMail = (): void => {
       if (selectedMail === null) return;
       const mailId = selectedMail.id;
       mailDismissBtn.disabled = true;
+      mailDupDismissBtn.disabled = true;
       clearAllMailStatuses();
       void dismissIncomingMail(activeCompany().id, mailId)
         .then(async (updated) => {
@@ -4320,112 +3464,74 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         })
         .finally(() => {
           mailDismissBtn.disabled = false;
+          mailDupDismissBtn.disabled = false;
         });
+    };
+    mailDismissBtn.addEventListener('click', runDismissSelectedMail);
+    mailDupDismissBtn.addEventListener('click', runDismissSelectedMail);
+
+    const mailDupOpenBtn = el<HTMLButtonElement>('#mail-duplicate-open-mail-btn');
+    mailDupOpenBtn.addEventListener('click', () => {
+      const targetId = Number(mailDupOpenBtn.dataset.mailId || '0');
+      if (Number.isSafeInteger(targetId) && targetId > 0) {
+        void openMailDetail(targetId, 'push');
+      }
     });
 
-    const ehfReceivingEnableBtn = el<HTMLButtonElement>('#ehf-receiving-enable');
-    const ehfReceivingSendOnlyBtn = el<HTMLButtonElement>('#ehf-receiving-send-only');
-    const ehfReceivingStatus = el<HTMLParagraphElement>('#ehf-receiving-status');
-    const ehfReceivingAddress = el<HTMLAnchorElement>('#ehf-receiving-address');
+    wireEhfReceivingActivation({
+      pageStatus,
+      getCompany: activeCompany,
+      setCompany: (saved) => {
+        selskap = saved;
+      },
+      getPeppolStanding: () => peppolStanding,
+      setPeppolStanding: (standing) => {
+        peppolStanding = standing;
+      },
+      setExternalReceiving: (state) => {
+        externalReceiving = state;
+      },
+      drawChannelCards,
+    });
 
-    const runReceivingActivation = (button: HTMLButtonElement, mode: EhfSetupMode): void => {
-      const company = activeCompany();
-      const needsConfirm = peppolStanding?.company_confirmed !== true;
-      button.disabled = true;
-      show(ehfReceivingAddress, false);
-      setStatus(
-        ehfReceivingStatus,
-        needsConfirm
-          ? t(
-              'Bekrefter selskapet i Altinn og aktiverer e-faktura …',
-              'Confirming company in Altinn and enabling e-invoicing …',
-            )
-          : t('Aktiverer e-faktura …', 'Enabling e-invoicing …'),
-        'ok',
-      );
-      const execute = async (): Promise<void> => {
-        const fallbackToSendOnly = mode === 'send_and_receive' && peppolStanding?.can_send !== true;
-        if (needsConfirm) {
-          const result = await startConfirmAndActivateEhf(company, mode, '/innkommende/', {
-            fallbackToSendOnly,
-            onCompanyConfirmed: (saved) => {
-              selskap = saved;
-              setActiveCompany(saved);
-              if (peppolStanding !== null) {
-                peppolStanding = { ...peppolStanding, company_confirmed: true };
-              }
-            },
-          });
-          if (result.status === 'redirecting') return;
-          if (result.status === 'cancelled') {
-            setStatus(
-              ehfReceivingStatus,
-              t(
-                'Eierskapet ble ikke bekreftet. Du kan prøve igjen eller bekrefte under «Innstillinger for selskapet».',
-                'Ownership was not confirmed. You can try again or confirm under "Company settings".',
-              ),
-            );
-            return;
-          }
-          const activation = result.activation!;
-          peppolStanding = activation.standing;
-          if (activation.receivingConflictFallback) externalReceiving = 'taken';
+    const mailSpamApproveBtn = el<HTMLButtonElement>('#mail-spam-approve-btn');
+    mailSpamApproveBtn.addEventListener('click', () => {
+      if (selectedMail === null) return;
+      void approveSenderEntry(selectedMail.sender_email);
+    });
+
+    const mailSpamRescueBtn = el<HTMLButtonElement>('#mail-spam-rescue-btn');
+    mailSpamRescueBtn.addEventListener('click', () => {
+      if (selectedMail === null) return;
+      const mailId = selectedMail.id;
+      mailSpamRescueBtn.disabled = true;
+      mailSpamApproveBtn.disabled = true;
+      clearAllMailStatuses();
+      void reopenIncomingMail(activeCompany().id, mailId)
+        .then(async (updated) => {
+          emailSettings = await getInboundEmailSettings(activeCompany().id).catch(() => emailSettings);
           drawChannelCards();
-          setStatus(
-            pageStatus,
-            translateText(
-              setupOutcomeSentence({
-                canReceive: activation.standing.can_receive,
-                receivingConflictFallback: activation.receivingConflictFallback,
-                confirmedNow: true,
-              }),
-            ),
-            'ok',
-          );
-          return;
-        }
-        const activation = await activateCompanyEhf(company.id, mode, { fallbackToSendOnly });
-        peppolStanding = activation.standing;
-        if (activation.receivingConflictFallback) externalReceiving = 'taken';
-        drawChannelCards();
-        setStatus(
-          pageStatus,
-          translateText(
-            setupOutcomeSentence({
-              canReceive: activation.standing.can_receive,
-              receivingConflictFallback: activation.receivingConflictFallback,
-              confirmedNow: false,
-            }),
-          ),
-          'ok',
-        );
-      };
-      void execute()
+          if (selectedMail !== null && selectedMail.id === mailId) {
+            drawMailDetail(updated);
+          }
+          await refreshList();
+        })
         .catch((error: unknown) => {
-          if (error instanceof ApiError && error.code === 'company_address_missing') {
-            show(ehfReceivingAddress, true);
-          }
-          drawChannelCards();
+          if (selectedMail === null || selectedMail.id !== mailId) return;
           setStatus(
-            ehfReceivingStatus,
+            mailSpamStatus,
             error instanceof ApiError
               ? error.message
               : t(
-                  'Fikk ikke aktivert mottak av e-faktura akkurat nå. Prøv igjen.',
-                  'Could not enable e-invoice receiving right now. Please try again.',
+                  'Fikk ikke flyttet e-posten fra Søppelpost til Innboks.',
+                  'Could not move the email from Spam to Inbox.',
                 ),
           );
         })
         .finally(() => {
-          button.disabled = false;
+          mailSpamRescueBtn.disabled = false;
+          mailSpamApproveBtn.disabled = false;
         });
-    };
-
-    ehfReceivingEnableBtn.addEventListener('click', () => {
-      runReceivingActivation(ehfReceivingEnableBtn, 'send_and_receive');
-    });
-    ehfReceivingSendOnlyBtn.addEventListener('click', () => {
-      runReceivingActivation(ehfReceivingSendOnlyBtn, 'send_only');
     });
 
     const mailReopenBtn = el<HTMLButtonElement>('#mail-reopen-btn');
@@ -4475,6 +3581,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       redirectToLogin();
       return;
     }
+    currentUser = session.user;
+    directAccountMode = isMottakDirectAccountEnabled(session.user);
     try {
       const companies = await loadCompanies();
       const company = currentCompany(companies);

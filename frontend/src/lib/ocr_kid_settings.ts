@@ -20,6 +20,7 @@ import {
   type OcrKidFormat,
   type OcrKidModulus,
 } from './api';
+import { bankAccountKindOf } from './bank_account_kinds';
 import { clearStatus, setStatus, show } from './dom';
 import { kontonummer, todayIso } from './format';
 import { t } from './i18n';
@@ -33,6 +34,7 @@ import {
   normalizeKidModulus,
   ocrBankFormSpec,
 } from './kid';
+import { createExistingKidDetector } from './ocr_kid_detector';
 import { canInCompany, setActiveCompany } from './session';
 
 const DIALOG_ID = 'myntos-kid-settings-dialog';
@@ -76,12 +78,15 @@ export function resolveInitialBankAccount(
   company: Company,
   preferredId?: number | null,
 ): BankAccount | null {
-  if (company.bank_accounts.length === 0) return null;
+  const accounts = company.bank_accounts.filter(
+    (konto) => bankAccountKindOf(konto) === 'norsk_bank',
+  );
+  if (accounts.length === 0) return null;
   if (preferredId !== null && preferredId !== undefined) {
-    const exact = company.bank_accounts.find((konto) => konto.id === preferredId);
+    const exact = accounts.find((konto) => konto.id === preferredId);
     if (exact !== undefined) return exact;
   }
-  return company.bank_accounts.find((konto) => konto.is_primary) ?? company.bank_accounts[0] ?? null;
+  return accounts.find((konto) => konto.is_primary) ?? accounts[0] ?? null;
 }
 
 /**
@@ -378,7 +383,7 @@ export function mountKidSettingsEditor(
     const guideLink = document.createElement('a');
     guideLink.href = '/kid-og-ocr/';
     guideLink.target = '_blank';
-    guideLink.rel = 'noopener';
+    guideLink.rel = 'noopener noreferrer';
     guideLink.textContent = t('Slik setter du opp OCR/KID i banken', 'How to set up OCR/KID with your bank');
     footerLinks.append(guideLink);
   }
@@ -391,10 +396,23 @@ export function mountKidSettingsEditor(
 
   footer.append(actions, footerLinks);
 
+  const existingKidDetector = createExistingKidDetector({
+    getCurrentFormat: () => normalizeKidFormat(formatSelect.value),
+    isEditable: mayManage,
+    onApply: (suggested) => {
+      formatSelect.value = suggested.format;
+      modulusSelect.value = suggested.modulus;
+      rebuildLengthOptions(suggested.length);
+      clearStatus(statusEl);
+      syncDerivedUi();
+    },
+  });
+
   form.append(
     topBox,
     controlsGrid,
     panelsGrid,
+    existingKidDetector.element,
     warnBox,
     readOnlyNote,
     statusEl,
@@ -463,12 +481,12 @@ export function mountKidSettingsEditor(
 
     ocrCheckHint.textContent = enabled
       ? t(
-          'Nye fakturaer til denne kontoen får KID automatisk. Kontroller at banken har bekreftet at OCR-avtalen er aktiv.',
-          'New invoices to this account receive a KID automatically. Make sure your bank has confirmed that the OCR agreement is active.',
+          'Nye norske NOK-fakturaer til denne kontoen får KID automatisk. Kontroller at banken har aktivert OCR-avtalen, og at KID-lengde og modulus under stemmer med avtalen i banken.',
+          'New domestic NOK invoices to this account receive a KID automatically. Verify that your bank has activated the OCR agreement and that the KID length and modulus below match your bank contract.',
         )
       : t(
-          'KID er slått av inntil du krysser av her. Du kan likevel velge og lagre oppsettet mens du bestiller OCR i banken.',
-          'KID stays off until you check this box. You can still configure and save your setup while ordering OCR from your bank.',
+          'KID er slått av inntil du krysser av her. Du kan likevel velge og lagre oppsettet mens du bestiller OCR i banken eller tilpasser en eksisterende avtale.',
+          'KID stays off until you check this box. You can still configure and save your setup while ordering OCR from your bank or matching an existing agreement.',
         );
 
     const previewRows = buildKidPreviewRows({
@@ -517,12 +535,16 @@ export function mountKidSettingsEditor(
     formatSelect.value = normalizeKidFormat(account.ocr_kid_format);
     modulusSelect.value = normalizeKidModulus(account.ocr_kid_modulus);
     rebuildLengthOptions(account.ocr_kid_length ?? null);
+    existingKidDetector.reset();
+    existingKidDetector.syncEditable();
     clearStatus(statusEl);
     syncDerivedUi();
   };
 
   const syncCompanyUi = (): void => {
-    const accounts = activeCompany.bank_accounts;
+    const accounts = activeCompany.bank_accounts.filter(
+      (konto) => bankAccountKindOf(konto) === 'norsk_bank',
+    );
     const hasAccounts = accounts.length > 0;
     show(emptyBox, !hasAccounts);
     show(form, hasAccounts);
@@ -650,7 +672,11 @@ export function mountKidSettingsEditor(
     },
     setNextDocumentNumber(next: string | null) {
       nextDocNumber = next;
-      if (activeCompany.bank_accounts.length > 0) syncDerivedUi();
+      if (
+        activeCompany.bank_accounts.some((konto) => bankAccountKindOf(konto) === 'norsk_bank')
+      ) {
+        syncDerivedUi();
+      }
     },
   };
 }

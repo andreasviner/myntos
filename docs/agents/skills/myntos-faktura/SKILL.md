@@ -124,16 +124,19 @@ All paths are on `https://api.myntos.no`.
    - `vat_registered: false`: the company may not charge VAT
      (merverdiavgiftsloven § 15-14), so every line uses `tax_code` `"0"`.
    - `available: true` and `can_send: false`: for a **business with an orgnr**
-     (`is_private: false`), **no business invoice (`buyer_is_business: true`)
-     can be issued** until an «Administrator» or «Eier» sets up e-invoicing
-     (EHF) first, either right on `/faktura/` («Aktiver e-faktura (EHF)») or
-     under «Innstillinger for selskapet» → «E-faktura» (and confirms the
-     company through Altinn if `company_confirmed` is false). Private-consumer
-     invoices (`buyer_is_business: false`) and all invoices issued by a
+     (`is_private: false`), **no domestic Norwegian business invoice
+     (`buyer_is_business: true` and `buyer_country: "NO"`) can be issued** until
+     an «Administrator» or «Eier» sets up e-invoicing (EHF) first, either right
+     on `/faktura/` («Aktiver e-faktura (EHF)») or under «Innstillinger for
+     selskapet» → «E-faktura» (and confirms the company through Altinn if
+     `company_confirmed` is false). Foreign business customers
+     (`buyer_country != "NO"`, such as `"GB"` or `"DE"`), private-consumer
+     invoices (`buyer_is_business: false`), and all invoices issued by a
      **private individual without an orgnr** (`is_private: true`) bypass this
-     gate; private-person invoices are issued as PDFs with 0 % VAT (`tax_code`
-     `"0"`), no EHF XML, and no `Org.nr.` line on the PDF. Tell the person now
-     if a business is billing another business without EHF active.
+     domestic Norwegian EHF gate. Private-person invoices are issued as PDFs
+     with 0 % VAT (`tax_code` `"0"`), no EHF XML, and no `Org.nr.` line on the
+     PDF. Tell the person now if a business is billing a Norwegian business
+     without EHF active.
 
 2. **Know what a line may say.** `GET /api/v1/faktura/katalog` (no company in
    the path) gives `tax_options`, `units`, `default_unit` (`EA`),
@@ -146,10 +149,10 @@ All paths are on `https://api.myntos.no`.
    | `3` | «25 % (alminnelig sats)» | Ordinary goods and services |
    | `31` | «15 % (næringsmidler)» | Food and drink |
    | `33` | «12 % (persontransport, overnatting)» | Passenger transport, hotels, cinema, museums, sports events |
-   | `5` | «0 % (avgiftsfritt salg)» | Zero-rated sales, such as books and newspapers |
-   | `6` | «Unntatt merverdiavgift» | Outside the VAT act: health care, education, financial services. Cannot share an invoice with lines that carry VAT |
-   | `52` | «Utførsel til utlandet» | Export |
-   | `0` | «Ikke mva-registrert» | The only code for a company outside Merverdiavgiftsregisteret |
+   | `5` | «0 % (avgiftsfritt salg)» | Zero-rated sales under kap. 6 (account `3100`), such as books and newspapers; counts toward the 50 000 kr threshold |
+   | `6` | «Unntatt merverdiavgift» | Outside the VAT act under kap. 3 (account `3200`): health care, education, culture, financial services. May share an invoice with taxable lines (`E` category) and does not count toward the 50 000 kr threshold |
+   | `52` | «Utførsel til utlandet» | Export (account `3120`); counts toward the 50 000 kr threshold |
+   | `0` | «Ikke mva-registrert» | The code for a company outside Merverdiavgiftsregisteret (defaults to `3100`, counting toward 50 000 kr; set `income_account_number: "3200"` for kap. 3 exempt lines so they stay excluded from the 50 000 kr threshold) |
 
    If you cannot tell which treatment a sale falls under, ask the person. Do
    not guess between 25 % and 0 %: VAT charged wrongly is still owed.
@@ -198,23 +201,30 @@ All paths are on `https://api.myntos.no`.
    a sentence about the sale, the customer's e-mail, or both, at most
    `ai_max_chars` (2 000) characters. It stores nothing, so it runs at once
    for a key with `write`, even when your other writes wait for approval.
+   `POST /api/v1/companies/{company_id}/faktura/forslag/strom` is the SSE
+   streaming variant with live progress events and the same final `forslag`.
 
    Add `"level": "medium"` or `"level": "thinking"` for a larger model, when
    the company has a KI plan with weekly quota left (myntos-ki); leave it out
    for `"free"`. The answer's `ki_level` says which level answered, and a paid
    level the company has no quota left for is answered at `free` with a warning,
-   never refused. If the person gave you a screenshot rather than text,
-   `POST /api/v1/companies/{company_id}/ki/les` reads it into text first
+   never refused. You can also pass optional `"attachments"` (up to 5 files with
+   `filename` and either extracted `text` or an inline `image_data_uri` data URI,
+   even with `"text": ""`); images are read natively by the chosen KI level. If
+   you prefer to extract a file to text separately first,
+   `POST /api/v1/companies/{company_id}/ki/les` still reads it into text
    (myntos-ki).
 
    The answer is named field for field as the draft in step 6: `party_id`,
    `buyer_name`, `buyer_orgnr`, `buyer_address_line`, `buyer_postal_code`,
    `buyer_city`, `buyer_is_business`, `delivery_date`, `delivery_place`,
-   `due_date`, `buyer_reference` and `lines`. A field the text does not state
-   is `null`; leave it out of the draft, or ask. Nothing in it is made up:
-   names, addresses and references are only kept if the same words are in the
-   text, dates only if the text names that day, and the orgnr is read from the
-   text by its check digit. One exception, and it is the register's answer,
+   `due_date`, `buyer_reference`, `order_reference`, `note` and `lines`. A field
+   the text does not state is `null`; leave it out of the draft, or ask. Nothing
+   in it is made up: names, addresses and references are only kept if the same
+   words are in the text, dates only if the text names that day, free text
+   (`note`) only if stated in the text or explicitly requested, and the orgnr is
+   read from the text by its check digit. One exception, and it is the
+   register's answer,
    not the model's: when the text names a company with its legal form («Hapro
    AS») and gives no orgnr, and no customer of this company fits, the name is
    searched in Enhetsregisteret, and the orgnr is proposed when exactly one
@@ -252,7 +262,9 @@ All paths are on `https://api.myntos.no`.
    yourself, or ask for them with
    `POST /api/v1/companies/{company_id}/faktura/linjeforslag`, which takes the
    same `{"text": "10 timer rådgivning i mars til 1 500 kroner timen"}` and
-   answers `lines`, `warnings` and `ki_level`, and takes `level` the same way.
+   answers `lines`, `warnings` and `ki_level`, and takes `level` the same way
+   (`POST /api/v1/companies/{company_id}/faktura/linjeforslag/strom` is its SSE
+   streaming variant).
    Empty answers from either, with a
    warning, mean the company has switched KI off, the installation has no
    model, or the model did not answer: fill it in yourself. A proposal is a
@@ -284,9 +296,12 @@ All paths are on `https://api.myntos.no`.
      wants the buyer identified by an address or an orgnr; a name alone is not
      enough.
    - `buyer_is_business` («Kjøperen er bokføringspliktig (næringsdrivende)»),
-     default `true`. Send `false` for a private person. A business buyer needs
-     an orgnr, because the EHF file is addressed by it; from 1 January 2027 an
-     invoice to a business without one cannot be issued.
+     default `true`. Send `false` for a private person. A Norwegian business
+     buyer (`buyer_country: "NO"`) needs a 9-digit orgnr because the EHF file is
+     addressed by it, and from 1 January 2027 an invoice to a Norwegian business
+     without one cannot be issued. Foreign business buyers
+     (`buyer_country != "NO"`, such as `"GB"`) are exempt from the Norwegian
+     EHF / 9-digit orgnr mandate and are identified by name and foreign address.
 
    Delivery and payment («Levering og betaling»):
    - `delivery_date` («Leveringsdato»), `YYYY-MM-DD`: when the goods or the
@@ -455,12 +470,12 @@ All paths are on `https://api.myntos.no`.
    | Blocking `field` | Fix |
    | --- | --- |
    | `seller_bank_account` | The company has no kontonummer. Only a person can add one (last section). Issuing re-reads the company, so once it is added, issue again |
-   | `peppol_registration` | The company is not set up for e-faktura (EHF) yet. Only an «Administrator» or «Eier» can activate it (on `/faktura/` or under «Innstillinger for selskapet» → «E-faktura», after confirming the company through Altinn). Private-consumer invoices (`buyer_is_business: false`) are unaffected |
+   | `peppol_registration` | The company is not set up for e-faktura (EHF) yet. Only an «Administrator» or «Eier» can activate it (on `/faktura/` or under «Innstillinger for selskapet» → «E-faktura», after confirming the company through Altinn). Private-consumer invoices (`buyer_is_business: false`) and foreign business buyers (`buyer_country != "NO"`) are unaffected |
    | `buyer_name`, `buyer_address_line` | Name missing, or neither address nor orgnr. PATCH the buyer, or correct the customer (myntos-parter) and PATCH with its `party_id` |
    | `delivery_date`, `delivery_place` | PATCH them |
    | `lines` | No lines, nothing to pay, or «Unntatt merverdiavgift» mixed with lines that carry VAT: split it into two invoices |
    | `seller_vat_registered` | VAT on a line, but the company is not VAT registered: use `tax_code` `"0"` |
-   | `buyer_orgnr` | A business buyer without an orgnr, blocking from 2027: add it, or `buyer_is_business: false` if it really is a private person |
+   | `buyer_orgnr` | A Norwegian business buyer (`buyer_country: "NO"`) without a 9-digit orgnr, blocking from 2027: add it, set the buyer's foreign `buyer_country`, or set `buyer_is_business: false` if it really is a private person |
    | `currency_code` | Unsupported currency code: pick a valid ISO 4217 code (e.g. `NOK`, `EUR`, `USD`, `GBP`, `SEK`, `DKK`) |
    | `exchange_rate` | Foreign-currency invoice has no positive NOK rate (Norges Bank unavailable or rate missing): look up with `GET .../faktura/valutakurs` or supply `exchange_rate` via PATCH so VAT can be restated in NOK (§ 5-1-1 nr. 6) |
    | `seller_address_line`, `seller_in_foretaksregisteret` | The company's own details. The person corrects them in Myntos, under the company's settings |
@@ -607,10 +622,10 @@ balance) and wait for a yes. The answer, 201, is the kreditnota. If the
 invoice went as EHF, send the kreditnota as EHF too (step 10); otherwise the
 person sends the PDF.
 
-**Company logo on invoice PDFs and in the company selector.** Upload a PNG, JPEG
+**Company logo on invoice PDFs, outgoing emails and in the company selector.** Upload a PNG, JPEG
 or WebP logo (max 2 MB, normalised automatically and embedded in newly rendered
 and archived invoice, credit note, quote, packing slip and payment reminder PDFs,
-and shown in the web company selector):
+embedded inline in outgoing document emails via CID, and shown in the web company selector):
 - `GET /api/v1/companies/{company_id}/faktura/logo` returns the stored JPEG
   bytes (or 404 `logo_not_found` if none is uploaded). `Company.has_logo`,
   `Company.logo_version` and `Company.logo_layout` say whether one is set, its
@@ -649,32 +664,108 @@ style for newly created sales invoice PDFs (also overridable per draft via
   `"minimalistisk"` («Minimalistisk»), or `"kontrast"` («Kontrast»). Existing
   issued invoices keep the style they were issued with.
 
-**Recurring invoice templates (faste fakturaer / abonnement).** Save templates
-for subscriptions or retainers billed `maanedlig`, `kvartalsvis`,
-`halvaarlig` or `aarlig`. Generating from a template **always creates a normal
-draft (`utkast`)** and advances `next_issue_date` by one interval (pausing
-automatically once `next_issue_date` passes `end_date`). It **never** issues
-or sends over Peppol silently: review and issue each draft with steps 8 to 10.
+**Default outbound email look and logo placement (epost-utseende).** Choose or
+preview the visual theme and header logo placement used in outgoing invoice,
+credit note, quote, and reminder emails (embedded directly as a CID inline
+attachment, with zero external tracking pixels):
+- `GET /api/v1/companies/{company_id}/faktura/epost-utseende/eksempel` (needs
+  `read`; optional query parameters
+  `stil=standard|moderne|klassisk|minimalistisk|kontrast`,
+  `logo_utforming=side_by_side|stacked|compact_name|top_right|none`,
+  `spraak=nb|en`) returns an unsaved sample HTML and plain-text email preview
+  (`subject`, `html_body`, `text_body`, `style`, `logo_layout`, `reply_to`,
+  `has_logo`) rendered with the company's real details, uploaded logo, bank
+  account, and KID setup.
+- `PATCH /api/v1/companies/{company_id}/faktura/epost-utseende`
+  (`{"invoice_email_style": ..., "email_logo_layout": ...}`, at least one field
+  required, needs `write`; may answer 202 `approval_pending`) updates
+  `Company.invoice_email_style` and/or `Company.email_logo_layout` (`side_by_side`,
+  `stacked`, `compact_name`, `top_right` for same text header as `none` with the
+  logo in the top-right corner, or `none`) independently from PDF defaults. When
+  either column is unset (`null` on existing companies), outgoing emails inherit
+  `Company.invoice_pdf_style` and `Company.logo_layout`.
+
+**Recurring invoice templates and automatic sending (faste fakturaer / abonnement).**
+Save customizable templates for subscriptions, retainers, or rent billed
+`maanedlig`, `kvartalsvis`, `halvaarlig` or `aarlig`. Templates default to
+`automation_mode: "manuell"` (draft-only on explicit click), and can opt into
+`"auto_utkast"` (background sweep creates an editable draft on `next_issue_date`)
+or `"auto_send"` (background sweep issues the § 5-1 invoice, archives its PDF,
+posts the `SALG` voucher, and sends via EHF over Peppol and/or EEA document
+email according to `delivery_channel`: `"auto"`, `"ehf"`, `"epost"`,
+`"ehf_og_epost"`, or `"ingen"`). Templates also support custom-invoice fields
+(`pdf_style`, `currency_code`, `bank_account_id`, `payment_reference_auto`,
+`buyer_is_business`, `reverse_charge`, `project_reference`, document discounts)
+and dynamic period placeholders (`{periode}`, `{måned}`, `{år}`, `{kvartal}`,
+`{forfall}`) in lines, notes, references, and email subject/body.
+- `GET /api/v1/companies/{company_id}/faste-fakturaer/oppsett` checks whether
+  company prerequisites for recurring invoices are complete (`ready`,
+  `has_bank_account`, `email` / «Svar til», `invoice_bcc_email`,
+  `recurring_default_channel`, `can_complete`, `missing_requirements`). Always
+  check this before creating a company's first recurring invoice template.
+- `PUT /api/v1/companies/{company_id}/faste-fakturaer/oppsett` saves the
+  company's reply-to email (`email`), optional default blind copy
+  (`invoice_bcc_email`), and default delivery channel
+  (`recurring_default_channel`: `auto`, `ehf`, `epost`, `ehf_og_epost`, or
+  `ingen`) and marks recurring setup complete (`complete_recurring_setup: true`,
+  needs `write` + owner/admin `organization:manage`; may answer 202
+  `approval_pending`). Ask the user for any missing reply-to email, default
+  delivery preference, and optional blind copy first. If `has_bank_account` is
+  `false`, tell the user to add a bank account under `/organisasjon/#selskap`
+  first (agents cannot set bank accounts).
 - `GET /api/v1/companies/{company_id}/faste-fakturaer` lists templates
   (optional `?active_only=true`).
+- `POST /api/v1/companies/{company_id}/faste-fakturaer/forslag` drafts an
+  unsaved recurring invoice setup from free text or uploaded contract/PDF/image
+  files (`KEY_PREVIEW`, stores and sends nothing; requires the optional KI
+  plugin). Matches customers against the company's register, pulls primary CRM
+  contact emails, enforces allowed VAT codes, and returns explicit
+  `missing_fields` for anything the user still needs to fill in or confirm.
+  `POST /api/v1/companies/{company_id}/faste-fakturaer/forslag/strom` is its
+  SSE streaming variant with live progress and the same final `forslag`.
 - `POST /api/v1/companies/{company_id}/faste-fakturaer` creates a template
-  (needs `write`; may answer 202 `approval_pending`): `party_id`, `title`,
-  `interval`, `next_issue_date`, optional `end_date`, `payment_terms_days`
-  (default 14), `language` (`"nb"` or `"en"`), optional `delivery_place`,
-  `buyer_reference`, `note`, `active` (default `true`), and `lines` (same line
-  fields as step 6).
+  (needs `write`; may answer 202 `approval_pending`). Requires recurring setup
+  to be complete first (422 `invalid_recurring_setup` otherwise; complete via
+  `PUT …/faste-fakturaer/oppsett`). API keys cannot set
+  `automation_mode: "auto_send"` here; create the template first, then call
+  `PUT …/automatisering` (below) so the human approves external auto-sending.
+- `POST /api/v1/companies/{company_id}/faste-fakturaer/forhandsvis` previews an
+  unsaved template payload (`KEY_PREVIEW`, stores nothing): returns expanded
+  placeholders, totals, § 5-1 compliance findings, live Peppol/EEA email
+  delivery prediction, exact email text preview, and the next four scheduled
+  billing dates.
+- `POST /api/v1/companies/{company_id}/faste-fakturaer/forhandsvis-pdf` renders
+  a live A4 preview PDF (`KEY_PREVIEW`, stores nothing, takes no invoice number)
+  for an unsaved template payload.
+- `GET /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/forhandsvis`
+  returns the same live preview for a saved template (`read`).
+- `GET /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/forhandsvis-pdf`
+  streams the live A4 preview PDF for a saved template (`read`; pass `?inline=1`
+  for inline viewing).
+- `GET /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/historikk`
+  lists manual and scheduled execution history (`read`), including invoice ids,
+  delivery summaries, and any failure messages.
 - `PATCH /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}` updates
-  any fields (or pauses/resumes via `"active": false/true`). Needs `write`.
+  template fields (or pauses/resumes via `"active": false/true`). Needs `write`.
+  API keys cannot enable `"auto_send"` or mutate active `"auto_send"` templates
+  here; use `PUT …/automatisering`.
+- `PUT /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/automatisering`
+  configures `automation_mode`, `delivery_channel`, `recipient_email`,
+  `email_subject`, `email_message`, and `include_share_link` (`key_send`:
+  always waits for the person's approval on `/godkjenning/`).
 - `DELETE /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}` deletes
   the template (204; previously generated drafts/invoices stay untouched). Needs
   `write`.
 - `POST /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/generer`
-  creates one draft invoice from the template and advances `next_issue_date`.
-  Needs `write`; may answer 202 `approval_pending`.
+  creates one editable draft invoice from the template and advances
+  `next_issue_date`. Needs `write`; may answer 202 `approval_pending`.
 - `POST /api/v1/companies/{company_id}/faste-fakturaer/generer-forfalte`
   creates drafts for all active templates whose `next_issue_date` is on or
-  before today (`as_of` optional). Needs `write`; may answer 202
-  `approval_pending`.
+  before today. Needs `write`; may answer 202 `approval_pending`.
+- `POST /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/kjor`
+  executes one template immediately according to its `automation_mode` (issues
+  and sends when `"auto_send"`, otherwise creates a draft). Declared `key_send`:
+  always waits for the person's approval on `/godkjenning/`.
 
 **Refund an issued credit note (utbetaling / refusjon).** When a customer has
 already paid an invoice that is later credited (in full or in part) and the
@@ -780,7 +871,7 @@ as having paid.
 The payment is a voucher of its own in «Inn- og utbetalinger»: the bank (or
 cash) debited, 1500 credited with the customer, no VAT, since the VAT was the
 invoice's. It counts in the overview's money in for the year. **If the payment
-is already in the books another way**, as a sale under «Betaling» or as a
+is already in the books another way**, as a sale under «Bokfør» or as a
 manual voucher crediting 1500, reverse that first
 ([myntos-kontantstrom](https://myntos.no/llms/skills/myntos-kontantstrom.md),
 [myntos-manuelt-bilag](https://myntos.no/llms/skills/myntos-manuelt-bilag.md)),
@@ -810,7 +901,7 @@ with recomputed `payment_state`, `outstanding`, `overdue`, and `payments`:
 - Payments reallocated during an invoice date change (`payment_account: "1500"`)
   cannot be reversed directly on the replacement invoice (409
   `cannot_reverse_here`); reverse the original bank/cash payment voucher under
-  «Betaling» instead.
+  «Bokfør» instead.
 
 ## Refusals, and what to do about each
 
@@ -836,13 +927,14 @@ with recomputed `payment_state`, `outstanding`, `overdue`, and `payments`:
 | 422 `invalid_number_series` | `next_number`, `sequence_digits`, `year_separator`, or `year` out of bounds, or `year`/`year_separator` supplied with `"sequential"` format | Fix the bounds (`sequence_digits` 2–6 for `year_sequence`, 1–6 for `sequential`; `year_separator` `"-"` or `""`) or omit `year`/`year_separator` for `"sequential"` |
 | 404 `recurring_invoice_not_found` | Not one of this company's recurring templates | List templates and use the right `id` |
 | 422 `invalid_recurring_invoice` | Invalid interval, end date before next issue date, missing lines, or non-customer party | Read `detail`, fix the template and retry |
+| 422 `invalid_recurring_setup` | Recurring invoice prerequisites (bank account, reply-to email, and setup confirmation) are not completed yet | Check `GET …/faste-fakturaer/oppsett`, ask the user for reply-to email, default delivery channel, and optional blind copy, then complete setup with `PUT …/faste-fakturaer/oppsett` before retrying (if bank account is missing, ask the user to add it under `/organisasjon/#selskap`) |
 | 409 `not_creditable` | A draft, or a kreditnota | Delete a draft instead; a kreditnota cannot be credited |
 | 409 `invoice_date_change_not_allowed` | Draft, credit note, already credited, written off, or has posted reminder fees | Edit drafts directly; reverse write-off or reminder vouchers first, or credit manually |
 | 422 `invalid_invoice_date` | Date outside valid range (2000 to 2100) or identical to the invoice's existing `issue_date` | Supply a different valid ISO date |
 | 409 `not_payable` | Registering a payment on a draft, a kreditnota or a credited invoice, or marking an invoice unpaid when no standing payments exist | Nothing is owed or nothing to reverse. A payment for a credited invoice belongs to the corrected invoice issued after it |
 | 404 `payment_not_found` | `voucher_id` is not a payment voucher belonging to this invoice and company | Read `payments` on `GET …/faktura/{document_id}` and use the right `voucher_id` |
 | 409 `already_reversed` | That payment voucher has already been reversed | Nothing to undo again; inspect `GET …/faktura/{document_id}` |
-| 409 `cannot_reverse_here` | Payment was reallocated via an invoice date change (`payment_account: "1500"`) | Reverse the original bank/cash payment voucher in «Betaling» instead |
+| 409 `cannot_reverse_here` | Payment was reallocated via an invoice date change (`payment_account: "1500"`) | Reverse the original bank/cash payment voucher in «Bokfør» instead |
 | 409 `closed_financial_year` | The payment's date is in a closed year | Tell the person; the year has to be reopened (myntos-arsavslutning) |
 | 422 `payment_exceeds_outstanding` | More than is left on the invoice and `allow_overpayment` is false (or invoice is already paid); `detail` says how much is left | Register what is owed, or ask the person whether to pass `allow_overpayment: true` so the excess goes to `2900 Forskudd fra kunder` |
 | 409 `not_refundable` | Refund requested on a draft or sales invoice rather than an issued credit note | Issue a credit note first, then refund against the credit note's `id` |

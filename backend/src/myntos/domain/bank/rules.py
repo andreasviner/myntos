@@ -45,7 +45,8 @@ from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.ledger import cashflow, dimensions, landbruk, parties
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES, CashFlowDirection
-from myntos.domain.ledger.models import Company, Transaction
+from myntos.domain.ledger.chart import NO_VAT_CODE, PAYABLES_ACCOUNT, RECEIVABLES_ACCOUNT
+from myntos.domain.ledger.models import Company, PartyType, Transaction
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.service import PaymentMethod
 
@@ -326,9 +327,30 @@ async def _validate_rule_fields(
     cleaned_tax = _clean_optional_text(tax_code, max_length=32, label="mva-koden")
     if cleaned_tax is not None:
         await ledger_service._resolve_tax_code(db, company, cleaned_tax)
+        if cashflow.is_subledger_settlement(entry_type) and cleaned_tax != NO_VAT_CODE:
+            raise InvalidBankRuleError(
+                "oppgjør mot kundefordringer (1500) eller leverandørgjeld (2400) føres alltid "
+                "uten mva (kode 0)"
+            )
 
     if party_pk is not None:
-        await parties.get_party(db, company=company, party_pk=party_pk)
+        party = await parties.get_party(db, company=company, party_pk=party_pk)
+        if (
+            entry_type.account_number == RECEIVABLES_ACCOUNT
+            and party.party_type is not PartyType.KUNDE
+        ):
+            raise InvalidBankRuleError(
+                f"{party.name} er ikke en kunde på konto {RECEIVABLES_ACCOUNT}. "
+                "Velg en kunde for å gjøre opp en kundefordring"
+            )
+        if (
+            entry_type.account_number == PAYABLES_ACCOUNT
+            and party.party_type is not PartyType.LEVERANDOR
+        ):
+            raise InvalidBankRuleError(
+                f"{party.name} er ikke en leverandør på konto {PAYABLES_ACCOUNT}. "
+                "Velg en leverandør for å gjøre opp leverandørgjeld"
+            )
 
     deduped_dims = _dedupe_ids(dimension_value_ids)
     if len(deduped_dims) > 9:
@@ -589,8 +611,11 @@ def _has_stronger_match(
     supplier_suggestions: Mapping[int, Sequence[matching.SupplierInvoiceSuggestion]],
     ehf_suggestions: Mapping[int, Sequence[matching.IncomingEhfSuggestion]] | None = None,
     mail_suggestions: Mapping[int, Sequence[matching.IncomingMailSuggestion]] | None = None,
+    transfer_line_ids: set[int] | frozenset[int] | None = None,
 ) -> bool:
-    """True when an existing voucher, open invoice, or strong Mottatt match outranks bank rules."""
+    """True when a voucher, open invoice, transfer, or Mottatt match outranks bank rules."""
+    if transfer_line_ids and line.id in transfer_line_ids:
+        return True
     if voucher_suggestions.get(line.id):
         return True
     if supplier_suggestions.get(line.id):
@@ -616,6 +641,7 @@ async def suggest_rules(
     supplier_suggestions: Mapping[int, Sequence[matching.SupplierInvoiceSuggestion]],
     ehf_suggestions: Mapping[int, Sequence[matching.IncomingEhfSuggestion]] | None = None,
     mail_suggestions: Mapping[int, Sequence[matching.IncomingMailSuggestion]] | None = None,
+    transfer_line_ids: set[int] | frozenset[int] | None = None,
 ) -> dict[int, RuleSuggestion]:
     """Evaluate active rules for unmatched lines with no existing voucher/invoice/Mottatt match."""
     eligible = [
@@ -629,6 +655,7 @@ async def suggest_rules(
             supplier_suggestions=supplier_suggestions,
             ehf_suggestions=ehf_suggestions,
             mail_suggestions=mail_suggestions,
+            transfer_line_ids=transfer_line_ids,
         )
     ]
     if not eligible:
@@ -700,6 +727,7 @@ async def apply_rule_to_line(
     )
     final_tax_code = tax_code if tax_code is not None else chosen_rule.tax_code
 
+    payment_account_number = await bank_service._payment_account_for_line(db, line)
     transaction = await ledger_service.record_cash_flow(
         db,
         company=company,
@@ -709,6 +737,7 @@ async def apply_rule_to_line(
         description=final_description[:_DESCRIPTION_LENGTH],
         tax_code=final_tax_code,
         payment_method=PaymentMethod.BANK,
+        payment_account_number=payment_account_number,
         party_pk=chosen_rule.party_id,
         dimension_value_ids=tuple(int(v) for v in (chosen_rule.dimension_value_ids or ())),
         created_by_user_id=created_by_user_id,

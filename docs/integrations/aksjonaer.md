@@ -82,6 +82,19 @@ Base URL: `{SKATTEETATEN_API_BASE_URL}/api/aksjonaerregister/v1`
   D-nummer (accepts real numbers and Tenor synthetic numbers), mod-11 check on
   9-digit orgnr, `^UTL[0-9]{9}$` check on foreign ID (or name + ISO-2 country
   code). Only one identifier element is ever emitted per RF-1086-U.
+- **Opening-year anchor & historical events (`compute.py`):**
+  `ShareClass.opening_year` marks the prior year whose 31.12 closing balance is
+  used as the 01.01 opening balance of `opening_year + 1` (for example `2025`
+  for 01.01.2026). For forward years (`year > opening_year`) with populated
+  opening holdings, events on or before `31.12.{opening_year}` are skipped so
+  they are not double-counted on top of the snapshot. For earlier years
+  (`year < opening_year`), all-zero opening snapshots, `year == opening_year`
+  with earlier events or a `stiftelse`, and forward years where no shareholder
+  opening holdings were ever entered (`opening_holdings` empty, such as after
+  automatic Brønnøysund class creation in a later year) while a `stiftelse`
+  exists on or before `31.12.{opening_year}`, `compute_year` replays from zero
+  so saved historical events are never hidden. `PATCH /aksjonaer/aksjeklasser/{id}`
+  also clears `opening_year` / `isin` when explicitly sent as `null`.
 - **Reconciliation:**
   - Opening and closing shareholder share sums must equal share class totals.
   - Post 1 (`AksjekapitalForHeleSelskapet`) sums share capital across all share

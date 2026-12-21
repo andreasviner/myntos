@@ -14,11 +14,41 @@ const EXACT: TranslationDict = {
     'Norway (Sandefjord, Norwegian-owned data centre)',
   'Neon (PostgreSQL)': 'Neon (PostgreSQL)',
   'EØS (Frankfurt, Tyskland, eu-central-1)': 'EEA (Frankfurt, Germany, eu-central-1)',
-  'KI-forslag, «Analyse», «KI-revisor» og KI-chat: bilag som lastes opp (PDF-er til tekstuthenting, bilder leses av modellen), offentlige opplysninger fra Enhetsregisteret, frivillige bilags- og fakturabeskrivelser, bilder i KI-boks, bilagsopplysninger for «Analyse» (uten bilagsfilene), sammenstilte periodesammendrag og kontrollfunn for «Dyp KI-analyse» og «KI-revisor», samt regnskapssammendrag og relevante bokførte bilag ved spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se punkt 6 og /ki/about/':
-    'AI proposals, "Analysis", "AI auditor", and AI chat: uploaded receipts and invoices (PDFs for text extraction, images read by the model), public company information from Enhetsregisteret, voluntary voucher and invoice descriptions, images in AI boxes, voucher metadata for "Analysis" (without the attachment files), compiled period summaries and deterministic check findings for "Deep AI analysis" and "AI auditor", and accounting summaries plus relevant posted vouchers when asking questions in AI chat. Can be turned completely off per company under Settings. See section 6 and /ki/about/',
+  'Scaleway SAS (Transactional Email)': 'Scaleway SAS (Transactional Email)',
+  'Utgående dokument-e-post når et selskap selv velger å sende fakturaer, faste fakturaer, tilbud, purringer eller kreditnotaer på e-post til kunder (mottakeradresse, emne, meldingstekst og vedlagt PDF). Brukes bare når selskapet velger e-postutsending':
+    'Outbound document email when a company chooses to email invoices, recurring invoices, quotes, payment reminders, or credit notes to customers (recipient address, subject, message body, and attached PDF). Used only when the company chooses email delivery',
+  'EØS (Paris, Frankrike, fr-par)': 'EEA (Paris, France, fr-par)',
+  'KI-forslag, «Analyse», «KI-revisor» og KI-chat på «Lite», «Medium» og «Smart»: bilag som lastes opp (digitale PDF-er leses lokalt hos Myntos, bilder uten EXIF-stedsdata og skannede PDF-er leses direkte av valgt modell), offentlige opplysninger fra Enhetsregisteret, frivillige bilags- og fakturabeskrivelser, bilder i KI-boks eller KI-chat, bilagsopplysninger for «Analyse» (uten bilagsfilene), sammenstilte periodesammendrag og kontrollfunn for «Dyp KI-analyse» og «KI-revisor», samt regnskapssammendrag og relevante bokførte bilag ved spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se punkt 6 og /ki/about/':
+    'AI proposals, "Analysis", "AI auditor", and AI chat on "Lite", "Medium", and "Smart": uploaded receipts and invoices (digital PDFs are extracted locally in Myntos, while EXIF-stripped images and scanned PDFs are read directly by the chosen model), public company information from Enhetsregisteret, voluntary voucher and invoice descriptions, images in AI boxes or AI chat, voucher metadata for "Analysis" (without the attachment files), compiled period summaries and deterministic check findings for "Deep AI analysis" and "AI auditor", and accounting summaries plus relevant posted vouchers when asking questions in AI chat. Can be turned completely off per company under Settings. See section 6 and /ki/about/',
 
   // --- Updates in /personvern/ and /vilkar/ ---
   'Sist oppdatert 10. desember 2026.': 'Last updated 10 December 2026.',
+  'Sist oppdatert 18. desember 2026.': 'Last updated 18 December 2026.',
+  'Sist oppdatert 21. desember 2026.': 'Last updated 21 December 2026.',
+  '3f4. Tredjepartskoblinger mot nettbutikk, betaling og kasse':
+    '3f4. Third-party webshop, payment, and POS connections',
+  'Kun aggregerte regnskapstall (ingen sluttkundedata); krypterte nøkler':
+    'Aggregated accounting totals only (zero shopper PII); encrypted keys',
+  'En eier eller administrator kan valgfritt koble selskapet til egne nettbutikker, betalingsformidlere eller kassasystemer (for eksempel Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp eller et eget kassasystem via signert webhook) under':
+    'An owner or administrator may optionally connect the company to external webshops, payment gateways, or POS systems (such as Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, or a custom POS via signed webhook) under',
+  'Innstillinger for selskapet → Tilkoblinger': 'Company settings → Connections',
+  '. Disse tjenestene velges og avtales direkte av selskapet, og er':
+    '. These services are chosen and contracted directly by the company, and are',
+  'underdatabehandlere av Lindeman Technologies AS. Selskapet er selv behandlingsansvarlig for avtalen med leverandøren det kobler til, inkludert eventuell behandling utenfor EØS hos leverandøren.':
+    'sub-processors of Lindeman Technologies AS. The company is independently the data controller for its agreement with the connected provider, including any processing outside the EEA at that provider.',
+  'Myntos bruker kun lesetilgang der leverandøren støtter det, og lagrer utelukkende':
+    'Myntos uses read-only access where supported by the provider, and stores exclusively',
+  'aggregerte regnskapstall': 'aggregated accounting totals',
+  '(dagssalg og oppgjør fordelt på mva-satser, refusjoner, gebyrer, netto utbetaling og referanse) i databasen vår i EØS. Myntos lagrer':
+    '(daily sales and settlements split by VAT rate, refunds, fees, net payout, and reference) in our EEA database. Myntos stores',
+  'navn, e-postadresser, telefonnumre, adresser eller kortnumre til sluttkundene i nettbutikken eller kassen.':
+    'no names, email addresses, phone numbers, addresses, or card numbers of end-customers from the webshop or POS.',
+  'API-nøkler, OAuth-tokens og signeringshemmeligheter for webhooks krypteres på applikasjonsnivå med AES-256-GCM (med kolonnebundet AAD) og slettes umiddelbart når tilkoblingen fjernes eller når selskapet slettes. Synkroniserte oppgjør havner i':
+    'API keys, OAuth tokens, and webhook signing secrets are encrypted at the application layer with AES-256-GCM (using column-bound AAD) and deleted immediately when the connection is removed or the company is deleted. Synced settlements land in',
+  'for gjennomsyn som standard. Selv om automatisk bokføring slås på for entydige oppgjør i NOK, ligger bokførings- og dokumentasjonsansvaret (inkludert oppbevaring av Z-rapporter fra godkjent kassasystem etter kassasystemlova og bokføringsloven § 13) alltid hos selskapet.':
+    'for review by default. Even when automatic booking is enabled for unambiguous NOK settlements, bookkeeping and documentation responsibility (including retaining Z-reports from a cash register compliant with the Cash Register Systems Act and Bookkeeping Act § 13) always remains with the company.',
+  'Tredjepartsnøkler, OAuth-tokens og webhook-hemmeligheter for tilkoblede nettbutikker, betalingsformidlere og kassasystemer krypteres på applikasjonsnivå med AES-256-GCM og slettes umiddelbart ved frakobling eller sletting av selskapet.':
+    'Third-party API keys, OAuth tokens, and webhook secrets for connected webshops, payment gateways, and POS systems are encrypted at the application layer with AES-256-GCM and deleted immediately on disconnect or company deletion.',
   'Vilkårene for vår rolle som databehandler står i':
     'The terms governing our role as data processor are set out in the',
   'databehandleravtalen (GDPR art. 28)': 'data processing agreement (GDPR Art. 28)',
@@ -44,6 +74,8 @@ const EXACT: TranslationDict = {
   'GDPR artikkel 28': 'GDPR Article 28',
   Versjonsdato: 'Version date',
   '10. desember 2026 (2026-12-10)': '10 December 2026 (2026-12-10)',
+  '18. desember 2026 (2026-12-18)': '18 December 2026 (2026-12-18)',
+  '21. desember 2026 (2026-12-21)': '21 December 2026 (2026-12-21)',
   Kontakt: 'Contact',
 
   // --- Table of contents ---
@@ -90,6 +122,8 @@ const EXACT: TranslationDict = {
     '. In the event of conflict between the terms of use and this data processing agreement regarding the processing of personal data, this data processing agreement prevails.',
   'Gjeldende versjon er datert': 'The current version is dated',
   '10. desember 2026': '10 December 2026',
+  '18. desember 2026': '18 December 2026',
+  '21. desember 2026': '21 December 2026',
   '). Vesentlige endringer varsles registrerte brukere på e-post før de trer i kraft, og tidligere versjoner kan ettergås i den offentlige kildekoden.':
     '). Material changes are notified to registered users by email before taking effect, and previous versions can be reviewed in the public source code.',
 
@@ -156,8 +190,8 @@ const EXACT: TranslationDict = {
   'Databehandler iverksetter og vedlikeholder egnede tekniske og organisatoriske tiltak for å oppnå et sikkerhetsnivå som står i forhold til risikoen ved behandling av regnskaps- og lønnsdata:':
     'The Data Processor implements and maintains appropriate technical and organisational measures to ensure a level of security appropriate to the risk of processing accounting and payroll data:',
   'Kryptering i transitt og ved lagring:': 'Encryption in transit and at rest:',
-  'All trafikk mellom nettleser, API, database og dokumentlager krypteres med HTTPS/TLS. Databasen og dokumentlageret krypteres ved lagring hos infrastrukturleverandørene. Særlig beskyttelsesverdige verdier, blant annet ansattes fødselsnummer, tofaktorhemmeligheter (TOTP), signeringshemmeligheter for webhooks og tilkoblede e-postpålogginger, krypteres i tillegg på applikasjonsnivå med Fernet-kryptering. Passord lagres kun som Argon2id-hash, og økt-, invitasjons- og API-nøkler lagres utelukkende som SHA-256-hash.':
-    'All traffic between browser, API, database, and document storage is encrypted using HTTPS/TLS. The database and document archive are encrypted at rest by the infrastructure providers. Particularly sensitive fields, including employee national identity numbers, TOTP two-factor secrets, webhook signing secrets, and connected mailbox credentials, are additionally encrypted at the application layer with Fernet encryption. Passwords are stored exclusively as Argon2id hashes, and session, invitation, and API keys solely as SHA-256 hashes.',
+  'All trafikk mellom nettleser, API, database og dokumentlager krypteres med HTTPS/TLS. Databasen og dokumentlageret krypteres ved lagring hos infrastrukturleverandørene. Særlig beskyttelsesverdige verdier, blant annet ansattes fødselsnummer, tofaktorhemmeligheter (TOTP), signeringshemmeligheter for webhooks, tilkoblede e-postpålogginger og tilgangsnøkler for tredjepartstilkoblinger (nettbutikk, betaling og kasse), krypteres i tillegg på applikasjonsnivå med Fernet- og AES-256-GCM-kryptering. Passord lagres kun som Argon2id-hash, og økt-, invitasjons- og API-nøkler lagres utelukkende som SHA-256-hash.':
+    'All traffic between browser, API, database, and document storage is encrypted using HTTPS/TLS. The database and document archive are encrypted at rest by the infrastructure providers. Particularly sensitive fields, including employee national identity numbers, TOTP two-factor secrets, webhook signing secrets, connected mailbox credentials, and third-party connector keys (webshop, payment, and POS), are additionally encrypted at the application layer with Fernet and AES-256-GCM encryption. Passwords are stored exclusively as Argon2id hashes, and session, invitation, and API keys solely as SHA-256 hashes.',
   'Per-selskap-isolasjon:': 'Per-company isolation:',
   'Tilgang gis per bruker per selskap. Alle oppslag i API, database og dokumentlager avgrenses eksplisitt mot aktivt selskap, slik at data fra ulike virksomheter ikke kan blandes eller leses på tvers.':
     'Access is granted per user per company. Every lookup in the API, database, and document storage is explicitly scoped to the active company so data from different companies cannot be mixed or read across boundaries.',
@@ -168,8 +202,8 @@ const EXACT: TranslationDict = {
   'Bokførte bilag kan ikke endres eller slettes, men korrigeres gjennom koblede reverseringer i samsvar med bokføringsloven. Bilagsarkivet er append-only, og hver opplastet fil får beregnet og lagret kryptografisk SHA-256-sjekksum slik at integriteten kan kontrolleres.':
     'Posted vouchers cannot be altered or deleted and are corrected exclusively through linked reversals in accordance with the Norwegian Bookkeeping Act. The voucher archive is append-only, and every uploaded file has a cryptographic SHA-256 checksum calculated and stored so integrity can be verified.',
   'Minimal logging uten regnskapsdata:': 'Minimal logging without accounting data:',
-  'Tekniske feillogger lagrer kun hvor i koden en feil oppsto, rute uten identifiserende parametere og tidspunkt, aldri navn, fødselsnummer, regnskapstall eller bilagsinnhold. Innloggede regnskapssider laster ingen tredjeparts sporings- eller annonseskript.':
-    'Technical error logs record only where in the code a failure occurred, the route without identifying parameters, and the timestamp, never names, national identity numbers, accounting figures, or voucher contents. Signed-in accounting pages load zero third-party tracking or advertising scripts.',
+  'Tekniske feillogger lagrer kun hvor i koden en feil oppsto, rute uten identifiserende parametere og tidspunkt, aldri navn, fødselsnummer, regnskapstall eller bilagsinnhold. Myntos laster ingen tredjeparts sporings- eller annonseskript.':
+    'Technical error logs record only where in the code a failure occurred, the route without identifying parameters, and the timestamp, never names, national identity numbers, accounting figures, or voucher contents. Myntos loads zero third-party tracking or advertising scripts.',
   'Kontroll på API-nøkler og myndighetsinnsending:': 'API key controls and authority filings:',
   'Nøkler for KI-agenter og integrasjoner er avslått som standard, gjelder bare ett selskap, kan aldri endre bankkontonummer, administrere tilganger eller godkjenne egne forespørsler, og innsending til Skatteetaten eller Brønnøysundregistrene skjer alltid med brukerens egen ID-porten eller selskapets godkjente Altinn-systembruker.':
     'Keys for AI agents and integrations are disabled by default, scoped to a single company, can never alter bank account numbers, manage access, or approve their own requests, and submissions to Skatteetaten or the Brønnøysund Register Centre always require the user\'s own ID-porten login or the company\'s approved Altinn system user.',
@@ -195,14 +229,13 @@ const EXACT: TranslationDict = {
   'Formål og behandling': 'Purpose and processing',
   'Forholdet til andre parter som ikke er underdatabehandlere etter denne avtalen:':
     'Relationship to other parties that are not sub-processors under this agreement:',
-  'Skatteetaten, Altinn og Digitaliseringsdirektoratet (ID-porten) er selvstendig behandlingsansvarlige i Norge for lovpålagte meldinger som sendes inn av virksomheten. Innlogging med Google eller Microsoft velges eventuelt av den enkelte bruker, og Mollie B.V. benyttes kun dersom en eier betaler en KI-plan med kort (uten tilgang til regnskapet, som selvstendig behandlingsansvarlig for kortopplysninger). Google Ads-måling kjører aldri på innloggede regnskapssider og mottar aldri regnskaps- eller personopplysninger (se':
-    'Skatteetaten, Altinn, and Digdir (ID-porten) act as independent data controllers in Norway for statutory filings submitted by the company. Sign-in with Google or Microsoft is optionally chosen by each user, and Mollie B.V. is used only if an owner pays for an AI plan by card (with zero access to the books, acting as independent controller for payment card details). Google Ads measurement never runs on signed-in accounting pages and never receives accounting or personal data (see',
-  '). Dersom Behandlingsansvarlig selv aktiverer API-nøkler for egne KI-agenter, kobler til egen KI-backend (':
-    '). If the Data Controller enables API keys for its own AI agents, connects a custom AI backend (',
-  '), kobler til en ekstern e-postboks eller oppretter utgående webhooks (':
-    '), connects an external email mailbox, or configures outbound webhooks (',
-  '), er Behandlingsansvarlig selv ansvarlig for valgt mottaker og eventuelle overføringer utenfor EØS.':
-    '), the Data Controller is independently responsible for the chosen recipient and any transfers outside the EEA.',
+  'Skatteetaten, Altinn og Digitaliseringsdirektoratet (ID-porten) er selvstendig behandlingsansvarlige i Norge for lovpålagte meldinger som sendes inn av virksomheten. Innlogging med Google eller Microsoft velges eventuelt av den enkelte bruker, og Mollie B.V. benyttes kun dersom en eier betaler en KI-plan med kort (uten tilgang til regnskapet, som selvstendig behandlingsansvarlig for kortopplysninger). Dersom Behandlingsansvarlig selv aktiverer API-nøkler for egne KI-agenter, kobler til egen KI-backend (':
+    'Skatteetaten, Altinn, and Digdir (ID-porten) act as independent data controllers in Norway for statutory filings submitted by the company. Sign-in with Google or Microsoft is optionally chosen by each user, and Mollie B.V. is used only if an owner pays for an AI plan by card (with zero access to the books, acting as independent controller for payment card details). If the Data Controller enables API keys for its own AI agents, connects a custom AI backend (',
+  '), kobler til en ekstern e-postboks, kobler til nettbutikk-, betalings- eller kassasystemer (':
+    '), connects an external email mailbox, connects webshop, payment, or POS systems (',
+  ') eller oppretter utgående webhooks (': ') or configures outbound webhooks (',
+  '), er Behandlingsansvarlig selv ansvarlig for valgt leverandør eller mottaker og eventuelle overføringer utenfor EØS.':
+    '), the Data Controller is independently responsible for the chosen provider or recipient and any transfers outside the EEA.',
   'Lagring i EØS og bokføringsforskriften § 7-5:':
     'EEA storage and the Bookkeeping Regulation § 7-5:',
   'Alt lagret regnskapsmateriale ligger utelukkende i Norge og EØS (applikasjonsserver i Sandefjord, PostgreSQL-database hos Neon i Frankfurt og bilagsarkiv i Cloudflare R2 med jurisdiksjon «eu»). Etter bokføringsforskriften § 7-5 er oppbevaring av elektronisk regnskapsmateriale i et annet EØS-land tillatt uten søknad om dispensasjon når virksomheten sender skriftlig melding til skattekontoret og holder materialet lesbart og utskrivbart fra terminal i Norge. Myntos lager et ferdig utfylt meldingsbrev etter § 7-5 (PDF og tekst) under':
@@ -213,11 +246,11 @@ const EXACT: TranslationDict = {
   'Innebygde KI-funksjoner i Myntos (bilagslesing, fakturalinjer, «Analyse», «Dyp KI-analyse», «KI-revisor» og KI-chat) behandler data utelukkende i Norge og EU/EØS:':
     'Built-in AI features in Myntos (receipt reading, invoice lines, "Analysis", "Deep AI analysis", "AI auditor", and AI chat) process data strictly inside Norway and the EU/EEA:',
   'Norge og EU/EØS uten lagring:': 'Norway and EU/EEA with no retention:',
-  'Nivået «Lite», all lesing av bilder (OCR) og bakgrunnslesing av bilag for «Analyse» kjører på Løynds egne servere i Norge uten lagring. Nivåene «Medium» og «Smart» (på valgfri KI-plan) kjører på Løynds servere i Norge når de er ledige, og ellers hos Løynds underdatabehandler OVHcloud (AI Endpoints) i Frankrike uten lagring. Toppnivået «Ultra» (kun ved aktivt valg på KI Pro eller KI Ekspert) mottar utelukkende uthentet tekst (aldri bilder eller rå PDF-er) på Google Cloud Vertex AI i EU (multiregion':
-    'The "Lite" level, all image reading (OCR), and background voucher reading for "Analysis" run on Løynd\'s own servers in Norway with no retention. The "Medium" and "Smart" levels (on optional AI plans) run on Løynd\'s servers in Norway when available and otherwise at Løynd\'s sub-processor OVHcloud (AI Endpoints) in France with no retention. The flagship "Ultra" level (only when actively chosen on AI Pro or AI Expert) receives extracted text only (never images or raw PDFs) on Google Cloud Vertex AI in the EU (multi-region',
+  'Digitale PDF-er leses lokalt i Myntos uten KI-kall. Nivået «Lite» og bakgrunnslesing av bilag for «Analyse» kjører på Løynds egne servere i Norge uten lagring. Nivåene «Medium» og «Smart» (på valgfri KI-plan) kjører på Løynds servere i Norge når de er ledige, og ellers hos Løynds underdatabehandler OVHcloud (AI Endpoints) i Frankrike uten lagring. Toppnivået «Ultra» (kun ved aktivt valg på KI Pro eller KI Ekspert) kjører på Google Cloud Vertex AI i EU (multiregion':
+    'Digital PDFs are read locally in Myntos with zero AI calls. The "Lite" level and background voucher reading for "Analysis" run on Løynd\'s own servers in Norway with no retention. The "Medium" and "Smart" levels (on optional AI plans) run on Løynd\'s servers in Norway when available and otherwise at Løynd\'s sub-processor OVHcloud (AI Endpoints) in France with no retention. The flagship "Ultra" level (only when actively chosen on AI Pro or AI Expert) runs on Google Cloud Vertex AI in the EU (multi-region',
   ') med kortvarig minnebuffer i RAM (': ') with short-lived in-memory RAM caching (',
-  ', aldri lagret på disk; automatiske sikkerhetsfiltre hos Google kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager for misbrukskontroll).':
-    ', never written to disk; automated safety filters at Google may in exceptional cases retain a flagged request in the EU for up to 90 days for abuse review).',
+  ', aldri lagret på disk; automatiske sikkerhetsfiltre hos Google kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager for misbrukskontroll). Bilder (uten EXIF-stedsdata) og skannede PDF-er leses direkte av det KI-nivået brukeren velger.':
+    ', never written to disk; automated safety filters at Google may in exceptional cases retain a flagged request in the EU for up to 90 days for abuse review). Images (without EXIF location data) and scanned PDFs are read natively by the AI level chosen by the user.',
   'Null modelltrening:': 'Zero model training:',
   'Verken Databehandler, Løynd, OVHcloud eller Google Cloud (Vertex AI) bruker regnskapsdata, bilag, spørsmål eller analyser til å trene eller videreutvikle KI-modeller.':
     'Neither the Data Processor, Løynd, OVHcloud, nor Google Cloud (Vertex AI) uses accounting data, vouchers, prompts, or analyses to train or fine-tune AI models.',
@@ -281,8 +314,8 @@ const EXACT: TranslationDict = {
     'Deleted immediately and permanently together with all associated data when the owner chooses to delete the company.',
   'Selskap med bokførte bilag eller regnskapsmateriale:':
     'Company with posted vouchers or accounting records:',
-  'Ved sletting låses selskapet umiddelbart: tilganger for øvrige brukere fjernes, ventende invitasjoner, API-nøkler, webhooks, kalenderlenker, tilkoblede e-postbokser og eventuell datadeling stoppes med en gang. Regnskapsmaterialet oppbevares deretter låst frem til':
-    'Upon deletion, the company is locked immediately: access for other users is removed, and pending invitations, API keys, webhooks, calendar feeds, connected mailboxes, and any data sharing are terminated at once. The accounting material is then retained in a locked state until',
+  'Ved sletting låses selskapet umiddelbart: tilganger for øvrige brukere fjernes, ventende invitasjoner, API-nøkler, webhooks, kalenderlenker, tilkoblede e-postbokser, tredjepartstilkoblinger (med tilhørende nøkler) og eventuell datadeling stoppes med en gang. Regnskapsmaterialet oppbevares deretter låst frem til':
+    'Upon deletion, the company is locked immediately: access for other users is removed, and pending invitations, API keys, webhooks, calendar feeds, connected mailboxes, third-party connections (including their stored keys), and any data sharing are terminated at once. The accounting material is then retained in a locked state until',
   '31. desember fem år etter siste regnskapsår med føringer':
     '31 December five years after the last financial year with posted entries',
   ', i samsvar med oppbevaringsplikten i bokføringsloven § 13. I oppbevaringstiden kan en eier gjenåpne arkivet fra':
@@ -329,10 +362,10 @@ const EXACT: TranslationDict = {
   'Adresse og kontakt': 'Address and contact',
   'Trondheim, Norge ·': 'Trondheim, Norway ·',
   'Avtaleversjon og gyldighet': 'Agreement version and validity',
-  'Standardavtale versjon 2026-12-10 (digitalt gjeldende uten fysisk signatur)':
-    'Standard agreement version 2026-12-10 (valid electronically without physical signature)',
-  'Kilde: https://myntos.no/databehandleravtale/ · Versjon 2026-12-10 · Lindeman Technologies AS (org.nr. 938 193 045)':
-    'Source: https://myntos.no/databehandleravtale/ · Version 2026-12-10 · Lindeman Technologies AS (org. no. 938 193 045)',
+  'Standardavtale versjon 2026-12-21 (digitalt gjeldende uten fysisk signatur)':
+    'Standard agreement version 2026-12-21 (valid electronically without physical signature)',
+  'Kilde: https://myntos.no/databehandleravtale/ · Versjon 2026-12-21 · Lindeman Technologies AS (org.nr. 938 193 045)':
+    'Source: https://myntos.no/databehandleravtale/ · Version 2026-12-21 · Lindeman Technologies AS (org. no. 938 193 045)',
   '. Spørsmål om databehandleravtalen sendes til':
     '. Questions about the data processing agreement may be sent to',
 };

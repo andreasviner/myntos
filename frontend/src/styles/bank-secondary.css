@@ -1,0 +1,944 @@
+/* Sekundære stiler for /bank/: filimport (camt.053/CSV), bankregler og dialoger.
+   Importeres fra bank.astro etter BaseLayout og bank.css. */
+
+/* --- Import av kontoutskrift -------------------------------------------- */
+
+.bank-page .dropzone-label {
+  display: block;
+  font-weight: 600;
+  font-size: 0.88rem;
+  margin-bottom: 0.35rem;
+  color: var(--fg);
+}
+.bank-page .dropzone {
+  position: relative;
+  display: grid;
+  gap: 0.25rem;
+  justify-items: center;
+  text-align: center;
+  padding: 1.05rem 1rem;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+.bank-page .dropzone:hover,
+.bank-page .dropzone[data-over='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.bank-page .dropzone[data-has-file='true'] {
+  border-style: solid;
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.bank-page .dropzone:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-color: var(--accent);
+}
+.bank-page .dropzone input[type='file'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.bank-page .dropzone-icon {
+  width: 1.35rem;
+  height: 1.35rem;
+  color: var(--accent);
+}
+.bank-page .dropzone-title {
+  font-size: 0.92rem;
+  font-weight: 620;
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+.bank-page .dropzone-hint {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.bank-page .chosen-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-top: 0.5rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  font-size: 0.86rem;
+}
+.bank-page .chosen-file-name {
+  font-weight: 600;
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+.bank-page .chosen-file-clear {
+  font-size: 0.84rem;
+  color: var(--muted);
+  text-decoration: none;
+}
+.bank-page .chosen-file-clear:hover {
+  color: var(--danger);
+  text-decoration: underline;
+}
+.bank-page .csv-preview:not([hidden]) {
+  margin: 0.85rem 0 0.95rem;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.bank-page .csv-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+.bank-page .csv-preview-title {
+  color: var(--fg-strong);
+  font-size: 0.94rem;
+}
+.bank-page .csv-preview-summary {
+  margin: 0.15rem 0 0;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+.bank-page .csv-balance-pill:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.bank-page .csv-account-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 0.9rem;
+}
+.bank-page .csv-account-field {
+  flex: 1 1 16rem;
+  margin-bottom: 0;
+}
+.bank-page .csv-fx-field {
+  flex: 0 1 15rem;
+  margin-bottom: 0;
+}
+.bank-page .csv-warnings:not([hidden]) {
+  list-style: none;
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+  color: var(--fg);
+}
+.bank-page .csv-overlap-check {
+  margin: 0;
+}
+.bank-page .csv-sample-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+.bank-page .csv-sample-table {
+  margin: 0;
+  font-size: 0.85rem;
+}
+.bank-page #csv-preview-tbody td.num,
+.bank-page #csv-preview-tbody .csv-date-cell {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bank-page #csv-preview-tbody .csv-status-pill {
+  display: inline-block;
+  padding: 0.1rem 0.48rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.bank-page #csv-preview-tbody .csv-status-pill[data-status='ny'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+.bank-page .csv-sample-note {
+  margin: -0.3rem 0 0;
+  font-size: 0.81rem;
+}
+.bank-page .csv-mapping-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  padding: 0.5rem 0.75rem;
+}
+.bank-page .csv-mapping-details summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.bank-page .csv-mapping-body {
+  margin-top: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.bank-page .csv-mapping-hint {
+  margin: 0;
+  font-size: 0.83rem;
+}
+.bank-page .csv-mapping-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.55rem 0.8rem;
+}
+.bank-page .csv-mapping-grid .field {
+  margin-bottom: 0;
+}
+.bank-page .csv-mapping-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+/* --- Bankregler --------------------------------------------------------- */
+
+.bank-page .rules-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.5rem;
+}
+.bank-page .rule-form:not([hidden]) {
+  margin-top: 0.75rem;
+  padding: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+  display: grid;
+  gap: 0.75rem;
+}
+.bank-page .rule-form-title {
+  margin: 0;
+  font-size: 1rem;
+}
+.bank-page .rule-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.7rem;
+}
+.bank-page .check-field {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+}
+.bank-page .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.bank-page .rule-row {
+  border-top: 1px solid var(--border);
+  padding: 0.65rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.45rem 1rem;
+}
+.bank-page .rule-row-paused {
+  opacity: 0.65;
+}
+.bank-page .rule-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.bank-page .rule-pill {
+  font-size: 0.75rem;
+  padding: 0.1rem 0.48rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.bank-page .rule-pill-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+.bank-page .rule-meta {
+  margin-top: 0.2rem;
+  font-size: 0.85rem;
+}
+.bank-page .rule-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+/* --- Dialoger ----------------------------------------------------------- */
+
+.bank-dialog {
+  width: min(44rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.35rem 1.45rem 1.45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  overflow-y: auto;
+  box-shadow: var(--shadow-lifted);
+}
+.bank-dialog-wide {
+  width: min(56rem, calc(100vw - 2rem));
+}
+.bank-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+.bank-dialog .dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.6rem;
+}
+.bank-dialog .dialog-head h3 {
+  margin: 0;
+}
+.bank-dialog .dialog-sub {
+  margin: 0.2rem 0 0;
+  font-size: 0.9rem;
+}
+.bank-dialog .dialog-hint {
+  margin: 0 0 0.85rem;
+}
+.bank-dialog .dialog-close {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.bank-dialog .mode-switch:not([hidden]) {
+  margin-bottom: 0.75rem;
+}
+.bank-dialog .alloc-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+.bank-dialog #multi-match-list .alloc-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 9.5rem;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+.bank-dialog #multi-match-list .alloc-row-selected {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.bank-dialog #multi-match-list .alloc-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bank-dialog #multi-match-list .alloc-meta {
+  font-size: 0.85rem;
+}
+.bank-dialog #multi-match-list .alloc-amount {
+  width: 100%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.bank-dialog .comp-rows {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0.85rem 0;
+}
+.bank-dialog #composite-rows .comp-row {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+  display: grid;
+  gap: 0.6rem;
+}
+.bank-dialog #composite-rows .comp-row-grid {
+  display: grid;
+  grid-template-columns: minmax(13rem, 2fr) minmax(8rem, 1fr) minmax(11rem, 1.5fr);
+  gap: 0.6rem;
+}
+.bank-dialog #composite-rows .comp-row-grid .field {
+  margin-bottom: 0;
+}
+.bank-dialog #composite-rows .comp-row-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.bank-dialog #composite-rows .comp-desc-field {
+  flex: 1 1 14rem;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.bank-dialog .comp-add-row {
+  margin-bottom: 0.75rem;
+}
+.bank-dialog .tally-bar:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1.25rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+  margin: 0.75rem 0;
+  font-variant-numeric: tabular-nums;
+}
+.bank-dialog .tally-ok {
+  color: var(--positive);
+}
+.bank-dialog .tally-err {
+  color: var(--negative);
+}
+.bank-dialog .dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.bank-dialog .entry-details-grid:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(9.5rem, 13rem) minmax(0, 1fr);
+  gap: 0.45rem 1rem;
+  margin: 0.75rem 0 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+}
+.bank-dialog #entry-details-list dt {
+  font-size: 0.84rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+.bank-dialog #entry-details-list dd {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--fg-strong);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.bank-dialog .mottak-preview-stage:not([hidden]) {
+  margin: 0.75rem 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+  overflow: hidden;
+}
+.bank-dialog .mottak-preview-frame {
+  display: block;
+  width: 100%;
+  height: min(68vh, 42rem);
+  border: 0;
+  background: var(--surface);
+}
+.bank-dialog #mottak-preview-img-wrap .mottak-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: min(68vh, 42rem);
+  margin: 0 auto;
+  object-fit: contain;
+}
+.bank-dialog .mottak-preview-fallback {
+  margin: 0;
+  padding: 1.25rem;
+  font-size: 0.92rem;
+}
+
+@media (max-width: 46rem) {
+  .bank-dialog #composite-rows .comp-row-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bank-dialog .entry-details-grid:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+  }
+  .bank-dialog #entry-details-list dd {
+    margin-bottom: 0.45rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .bank-dialog #multi-match-list .alloc-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .bank-dialog #multi-match-list .alloc-amount {
+    grid-column: 1 / -1;
+  }
+}
+
+/* --- Hurtigrydding (triage-filter, interne overføringer, gebyr, KI) ----- */
+
+.bank-page .triage-panel:not([hidden]) {
+  margin-top: 0.7rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.bank-page .triage-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bank-page .triage-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2rem;
+  padding: 0.28rem 0.68rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 560;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.bank-page .triage-chip:hover {
+  background: var(--surface-2);
+  color: var(--fg-strong);
+}
+
+.bank-page .triage-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.bank-page .triage-chip[data-active='true'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 640;
+}
+
+.bank-page .triage-chip-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  padding: 0.05rem 0.38rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-numeric);
+  font-size: 0.74rem;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
+
+.bank-page .triage-chip[data-active='true'] .triage-chip-count {
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.bank-page .triage-actions:not([hidden]) {
+  display: grid;
+  gap: 0.42rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+
+.bank-page .triage-action-block {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.bank-page .triage-action-block + .triage-action-block {
+  padding-top: 0.48rem;
+  border-top: 1px solid var(--border);
+}
+
+.bank-page .triage-action-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.85rem;
+  font-size: 0.86rem;
+  color: var(--fg);
+}
+
+.bank-page .triage-action-buttons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bank-page .triage-action-text {
+  font-variant-numeric: tabular-nums;
+}
+
+.bank-page .triage-review-drawer {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+
+.bank-page .triage-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.85rem;
+}
+
+.bank-page .triage-review-note {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.bank-page .triage-review-tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.bank-page .triage-review-link {
+  font-size: 0.8rem;
+  font-weight: 580;
+}
+
+.bank-page .triage-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: min(30rem, 60vh);
+  overflow-y: auto;
+  padding-right: 0.15rem;
+}
+
+.bank-page .triage-review-list > * {
+  flex: none;
+}
+
+.bank-page .triage-review-group {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.bank-page .triage-review-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 0.75rem;
+  padding: 0.44rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+
+.bank-page .triage-review-group-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.5rem;
+}
+
+.bank-page .triage-review-group-cat {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+
+.bank-page .triage-review-group-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.06rem 0.44rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 620;
+  white-space: nowrap;
+}
+
+.bank-page .triage-review-row {
+  display: grid;
+  grid-template-columns: auto 6.6rem minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.25rem 0.65rem;
+  padding: 0.48rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.bank-page .triage-review-row:hover {
+  background: var(--surface-2);
+}
+
+.bank-page .triage-review-row[data-unchecked='true'] {
+  opacity: 0.58;
+}
+
+.bank-page .triage-review-row-grouped {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+}
+
+.bank-page .triage-review-row-grouped + .triage-review-row-grouped {
+  border-top: 1px solid var(--border);
+}
+
+.bank-page .triage-review-check {
+  margin-top: 0.16rem;
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.bank-page .triage-review-check:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.bank-page .triage-review-date {
+  font-family: var(--font-numeric);
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding-top: 0.04rem;
+}
+
+.bank-page .triage-review-body {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.bank-page .triage-review-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.28rem 0.45rem;
+}
+
+.bank-page .triage-review-title {
+  color: var(--fg-strong);
+  font-size: 0.84rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.bank-page .triage-review-meta {
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.bank-page .triage-review-amount {
+  font-family: var(--font-numeric);
+  font-size: 0.84rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--fg-strong);
+}
+
+.bank-page .triage-review-amount.amount-out {
+  color: var(--danger);
+}
+
+.bank-page .triage-review-amount.amount-in {
+  color: var(--accent);
+}
+
+.bank-page .triage-review-foot {
+  padding-top: 0.38rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bank-page .bank-acct-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.09rem 0.46rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bank-page .refund-hint-note {
+  margin-top: 0.12rem;
+  color: var(--gold-ink);
+}
+
+.bank-page .transfer-proposal,
+.bank-page .smart-proposal,
+.bank-page .ki-proposal-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.85rem;
+  padding: 0.5rem 0.72rem;
+  border-radius: var(--radius-small);
+  font-size: 0.84rem;
+}
+
+.bank-page .transfer-proposal {
+  border: 1px solid var(--teal-line);
+  background: var(--teal-soft);
+}
+
+.bank-page .smart-proposal {
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.bank-page .ki-proposal-card {
+  border: 1px solid var(--violet-line);
+  background: var(--violet-soft);
+}
+
+.bank-page .proposal-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.42rem;
+  color: var(--fg-strong);
+}
+
+.bank-page .transfer-badge,
+.bank-page .smart-badge,
+.bank-page .ki-badge,
+.bank-page .ki-receipt-pill,
+.bank-page .ki-noreceipt-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 640;
+  line-height: 1.25;
+  padding: 0.1rem 0.46rem;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.bank-page .transfer-badge {
+  border: 1px solid var(--teal-line);
+  background: var(--surface);
+  color: var(--teal-ink);
+}
+
+.bank-page .smart-badge {
+  border: 1px solid var(--accent-line);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.bank-page .ki-badge {
+  border: 1px solid var(--violet-line);
+  background: var(--surface);
+  color: var(--violet-ink);
+}
+
+.bank-page .ki-receipt-pill {
+  border: 1px solid var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+
+.bank-page .ki-noreceipt-pill {
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .bank-page .triage-chip {
+    min-height: 2.35rem;
+  }
+  .bank-page .triage-review-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    min-height: 2.75rem;
+  }
+  .bank-page .triage-review-row:not(.triage-review-row-grouped) > .triage-review-body {
+    grid-column: 2 / -1;
+    grid-row: 2;
+  }
+  .bank-page .triage-review-row:not(.triage-review-row-grouped) > .triage-review-amount {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}

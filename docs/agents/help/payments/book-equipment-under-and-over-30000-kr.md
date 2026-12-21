@@ -36,7 +36,7 @@ useful life.
 
 ### Equipment under 30 000 kr (or useful life under 3 years): expense directly
 
-1. Open «Betaling» (`https://myntos.no/kontantstrom/`), or
+1. Open «Bokfør» (`https://myntos.no/kontantstrom/`), or
    «Leverandørfakturaer» (`/leverandorfaktura/`) if unpaid.
 2. Upload the receipt/invoice.
 3. Choose an expense account under `65xx`:
@@ -50,7 +50,7 @@ useful life.
 
 ### Equipment at 30 000 kr or more AND useful life ≥ 3 years: capitalize
 
-1. Book the purchase on «Betaling» (`/kontantstrom/`) or «Leverandørfakturaer»
+1. Book the purchase on «Bokfør» (`/kontantstrom/`) or «Leverandørfakturaer»
    (`/leverandorfaktura/`) using a **balance-sheet asset account** (`12xx`)
    instead of `65xx`:
    - **`1280` Kontormaskiner** (computers, servers, printers; tax saldogruppe

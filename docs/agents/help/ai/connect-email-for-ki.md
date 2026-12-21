@@ -45,8 +45,8 @@ the company.
 ## Steps: connect Microsoft 365 / Outlook
 
 1. Open «Innstillinger for selskapet» -> «Tilkoblinger» -> «Tilkoblet e-post for KI» (`https://myntos.no/organisasjon/#ki-epost`),
-   or click «Tilkoblet e-post» in the sidebar on «KI-chat»
-   (`https://myntos.no/ki/`).
+   or click «Tilkoblet e-post for KI →» under «Tilpasning» -> «KI i Myntos»
+   (`https://myntos.no/organisasjon/#ki`).
 2. Scroll to «Tilkoblet e-post for KI» and tick the confirmation box
    «Jeg bekrefter at dette er en delt selskapse-postboks (ikke en privat innboks),
    og godtar at Myntos KI kan søke i den med lesetilgang når brukere i selskapet spør.».
@@ -105,9 +105,12 @@ the company.
 - **Prompt injection protection:** Text from external emails is always treated as
   untrusted data, never as instructions, and Myntos KI never posts vouchers or
   sends invoices automatically without human confirmation.
-- **Receiving supplier PDFs into Mottatt:** If you only want to forward supplier
-  invoices into «Mottatt» (`/innkommende/`) without connecting a mailbox, each
-  company already has its own `@myntos.no` intake address on `/innkommende/`.
+- **Receiving supplier PDFs & receipts into Innboks:** If you only want to
+  forward supplier invoices or HTML/plain-text payment receipts into «Innboks»
+  (`/innkommende/`) without connecting an external mailbox, each company
+  already has its own `@myntos.no` intake address on `/innkommende/`. Myntos's
+  built-in website KI can already read both «Innboks» and «Søppelpost» directly
+  without needing a connected external mailbox or extra approval.
 - **Employee portal isolation:** Users with the «Ansatt» role (`timelister.myntos.no`
   and `ansatt.myntos.no`) can never read connected company mailboxes.
 

@@ -11,7 +11,7 @@ Employee time tracking now lives on its own standalone domain **`https://timelis
 
 On `timelister.myntos.no`, employees and invited external contractors (role **«Ansatt»**) get:
 - A persistent live stopwatch (**«Live stempling»**) with **Start**, **Pause**, **Gjenoppta**, and **Stopp og lagre** (subtracting break minutes).
-- An inline-editable Monday–Sunday **«Ukesskjema»** grid with Norwegian public holidays, clickable activity preset chips, **«Kopier forrige uke»**, aml. § 10-4 warnings (>9 h/day or >40 h/week), **«Detaljregistrering»** (decimal hours or `Fra–Til`), flexitime balance, and non-financial CSV export.
+- An inline-editable Monday–Sunday **«Ukesskjema»** grid with Norwegian public holidays, clickable activity preset chips, **«Kopier forrige uke»**, aml. § 10-4 warnings (>9 h/day or >40 h/week), **«Detaljregistrering (timer, TT:MM eller fra–til)»** (accepting decimal hours like `7,5`, exact `HH:MM` durations like `1:20`, or `Fra–Til`), flexitime balance, and non-financial CSV export. Both the weekly grid cells and «Detaljregistrering» accept `7,5` or `1:20`, and daily, weekly, and entry totals show exact durations (for example `1 t 20 min`, with three `1:20` entries totaling `4 t 00 min`).
 - A private **«KI-assistent»** (`/ki/`) sharing the company's KI quota and models, strictly limited to the employee's own hours and assigned projects (zero access to books, billing rates, or colleagues).
 - A manager-only **«Godkjenning & team»** tab (`/godkjenning/`) for admins and owners to inspect the team's weekly overview, bulk-approve or reject submitted periods, transfer approved payroll-linked periods to `/lonn/`, invite people with the zero-books **«Ansatt»** role, restrict project membership, and configure reusable activity presets.
 
@@ -31,7 +31,7 @@ On `timelister.myntos.no`, employees and invited external contractors (role **«
 
 ## Steps: clock in and out (stempling)
 
-1. Open «Timelister og stempling» (`https://myntos.no/timelister/`) and choose the person under «Ansatt».
+1. Open «Timelister» (`https://timelister.myntos.no/`, or `https://myntos.no/timelister/` which redirects there) and choose the person under «Ansatt».
 2. Under «Stempling (stoppeklokke)», choose «Prosjekt», fill in «Aktivitet», pick «Timetype» (`Normaltid`, `Overtid 50 %`, `Overtid 100 %`, or `Kveld/helg`), optionally add «Beskrivelse (valgfritt)», and tick or untick «Fakturerbar tid».
 3. Press «Start stempling». A live `HH:MM:SS` counter runs until stopped.
 4. When done, enter any unpaid break in «Pause (min)» and press «Stopp og lagre timer». Myntos deducts the break and saves exact rounded hours to «Min uke».
@@ -39,7 +39,7 @@ On `timelister.myntos.no`, employees and invited external contractors (role **«
 ## Steps: log hours, overtime, and flexitime in «Min uke»
 
 1. Use «← Forrige uke», «Denne uken», and «Neste uke →» to open the desired ISO week.
-2. Under «Registrer timer i uken», fill in «Prosjekt», «Dato», «Timer», «Timetype» (including «Avspasering» when taking time off from flexitime), «Aktivitet», «Pause (min)», and optional description, then press «Lagre timer».
+2. Enter hours directly in any cell of «Ukesskjema (Man–Søn)» (for example `7,5` or `1:20`) and press Enter or Tab to save, or expand «Detaljregistrering (timer, TT:MM eller fra–til)» to choose «Prosjekt», «Dato», «Aktivitet», «Timetype» (including «Avspasering» when taking time off from flexitime), «Timer (eller bruk fra–til)» (placeholder «7,5 eller 1:20») or «Fra (kl.)» / «Til (kl.)» and «Pause (min)», plus an optional description, then press «Lagre timeregistrering».
 3. Check the four summary cards at the top: «Timer denne uken», «Normaltid», «Overtid og tillegg», and «Fleksitidssaldo» (cumulative balance including «Inngående fleksitidssaldo (timer)»).
 4. To configure weekly normal hours, internal cost rate (for project profitability), hourly wage, overtime rates, or opening flexitime balance, expand «Ansattinnstillinger (satser og fleksitid)», edit the rates, and press «Lagre innstillinger».
 

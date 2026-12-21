@@ -36,7 +36,7 @@ avdelinger (10 Finans, 20 Jordbruk, 30 Skogbruk …), to tick.
    from Skogbruk too. Those already added are ticked and marked «(lagt til)».
 3. Press «Legg til valgte». The page says «Lagt til.», and the box «Sett opp»
    shows the dimension «Driftsgren (DRIFTSGR)» with the codes ticked.
-4. Under «Betaling», a list «Driftsgren» now appears on the form and on each
+4. Under «Bokfør», a list «Driftsgren» now appears on the form and on each
    line of a settlement: put the milk on 6110, the feed deducted on the
    driftsgren that ate it.
 5. «Resultat per driftsgren» at the top of «Avdelinger» shows the result.

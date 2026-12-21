@@ -346,6 +346,27 @@ def test_payment_means_with_a_norwegian_account_and_kid_validates(client: TestCl
     assert_valid(xml)
 
 
+def test_domestic_nok_with_iban_and_kid_emits_bban_and_validates(client: TestClient) -> None:
+    """When a Norwegian account also holds IBAN/BIC, domestic NOK EHF emits BBAN + KID."""
+    company = signed_in_company(client)
+    bank_id = company["bank_accounts"][0]["id"]
+    bank_account = company["bank_accounts"][0]["account"]
+    upd = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{bank_id}",
+        json={"iban": "NO9386011117947", "bic": "DNBANOKK", "ocr_enabled": True},
+    )
+    assert upd.status_code == 200, upd.text
+
+    _, xml = issued_ehf(client, company, payment_reference_auto=True)
+    assert f"<cbc:ID>{bank_account}</cbc:ID>" in xml
+    assert "NO9386011117947" not in xml
+    assert "<cac:FinancialInstitutionBranch>" not in xml
+    assert "<cbc:PaymentID>" in xml
+    assert_valid(xml)
+
+
 def test_payment_means_without_a_kid_validates(client: TestClient) -> None:
     company = signed_in_company(client)
     _, xml = issued_ehf(client, company, payment_reference_auto=False)

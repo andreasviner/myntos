@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -314,6 +315,169 @@ def test_systembruker_lifecycle_permissions_and_agent_keys(
     join_company(client, cid, role="member", email="medlem@example.com")
     member_post = write(client, "POST", f"/api/v1/companies/{cid}/altinn/systembruker")
     assert member_post.status_code == 403
+
+
+def test_systembruker_auto_syncs_missing_systemregister_rights_on_auth_00001(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AUTH-00001 from stale live Systemregister triggers one additive PUT + retry cleanly."""
+    from myntos.domain.server_errors.recorder import RECORDER
+
+    _configure_altinn_and_ske(monkeypatch)
+    company = _as_company(client)
+    cid = company["id"]
+    req_id = str(uuid.uuid4())
+    state: dict[str, Any] = {
+        "registered": list(systembruker_api.DEFAULT_RESOURCES),
+        "post_attempts": 0,
+        "put_count": 0,
+    }
+
+    def user_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and "/systemuser/request/vendor" in str(request.url):
+            state["post_attempts"] += 1
+            body = json.loads(request.content)
+            wanted = [r["resource"][0]["value"] for r in body["rights"]]
+            if any(r not in state["registered"] for r in wanted):
+                return httpx.Response(
+                    400,
+                    json={
+                        "type": "urn:altinn:error:AUTH-00001",
+                        "title": "One or more Right not found or not delegable.",
+                        "status": 400,
+                        "code": "AUTH-00001",
+                    },
+                )
+            return httpx.Response(
+                201,
+                json={
+                    "id": req_id,
+                    "externalRef": body["externalRef"],
+                    "systemId": "938193045_myntos",
+                    "partyOrgNo": ORGNR,
+                    "status": "New",
+                    "confirmUrl": f"https://am.ui.tt02.altinn.no/request?id={req_id}",
+                },
+            )
+        return httpx.Response(404)
+
+    def reg_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "938193045_myntos",
+                    "rights": [
+                        {"resource": [{"id": "urn:altinn:resource", "value": r}]}
+                        for r in state["registered"]
+                    ],
+                    "accessPackages": [{"urn": systemregister.MVA_ACCESS_PACKAGE}],
+                    "clientId": ["f8293b48-86b5-466c-9823-526b1b619434"],
+                    "allowedRedirectUrls": ["https://myntos.no/organisasjon/"],
+                    "isVisible": True,
+                },
+            )
+        if request.method == "PUT":
+            state["put_count"] += 1
+            body = json.loads(request.content)
+            state["registered"] = [r["resource"][0]["value"] for r in body["rights"]]
+            return httpx.Response(200, json={"succeeded": True})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        systemuser,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(user_handler)),
+    )
+    monkeypatch.setattr(
+        systemregister,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(reg_handler)),
+    )
+
+    RECORDER.take()
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/altinn/systembruker",
+        json={
+            "resources": [
+                systemregister.AKSJONAERREGISTER_RESOURCE,
+                systemregister.TOLL_DEKLARASJONSOVERSIKT_RESOURCE,
+                systemregister.NAV_SYKEPENGER_INNTEKTSMELDING_RESOURCE,
+            ]
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert state["post_attempts"] == 2
+    assert state["put_count"] == 1
+    assert systemregister.TOLL_DEKLARASJONSOVERSIKT_RESOURCE in state["registered"]
+    assert systemregister.NAV_SYKEPENGER_INNTEKTSMELDING_RESOURCE in state["registered"]
+    # Self-healed sync must not produce /drift/ error entries.
+    assert RECORDER.take() == []
+
+
+def test_systembruker_auth_00001_still_returns_502_and_records_error_when_register_already_synced(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When live Systemregister already holds every right, AUTH-00001 stays a real 502 error."""
+    from myntos.domain.server_errors.recorder import RECORDER
+
+    _configure_altinn_and_ske(monkeypatch)
+    company = _as_company(client)
+    cid = company["id"]
+    put_called = False
+
+    def user_handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(
+            400,
+            json={
+                "type": "urn:altinn:error:AUTH-00001",
+                "title": "One or more Right not found or not delegable.",
+                "status": 400,
+                "code": "AUTH-00001",
+            },
+        )
+
+    def reg_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal put_called
+        if request.method == "PUT":
+            put_called = True
+        return httpx.Response(
+            200,
+            json={
+                "id": "938193045_myntos",
+                "rights": [
+                    {"resource": [{"id": "urn:altinn:resource", "value": r}]}
+                    for r in systemregister.SYSTEM_RESOURCES
+                ],
+            },
+        )
+
+    monkeypatch.setattr(
+        systemuser,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(user_handler)),
+    )
+    monkeypatch.setattr(
+        systemregister,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(reg_handler)),
+    )
+
+    RECORDER.take()
+    failed = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/altinn/systembruker",
+        json={"resources": [systemregister.AKSJONAERREGISTER_RESOURCE]},
+    )
+    assert failed.status_code == 502
+    assert failed.json()["code"] == "system_user_remote"
+    assert put_called is False
+    recorded = RECORDER.take()
+    assert any(item.logger == "myntos.api.v1.systembruker" for item in recorded)
 
 
 def test_unverified_company_systembruker_rf1086_only_auto_confirms_and_submits(

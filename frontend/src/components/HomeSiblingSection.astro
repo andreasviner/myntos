@@ -1,0 +1,259 @@
+---
+import KronelLogo from './KronelLogo.astro';
+import Logo from './Logo.astro';
+
+/**
+ * Seksjon på den offentlige forsiden som sammenligner Myntos med
+ * søsterprogrammet Kronel (#kronel). Skilt ut i egen komponent for å holde
+ * index.astro kort og oversiktlig.
+ */
+---
+
+<section class="home-section sibling-section" id="kronel">
+  <div class="sibling-card card">
+    <div class="sibling-head">
+      <h2>Vil du heller ha regnskap helt uten KI?</h2>
+      <p class="sibling-lead">
+        Myntos er laget av de samme utviklerne som står bak{' '}
+        <a
+          class="sibling-kronel-link"
+          href="https://kronel.no"
+          target="_blank"
+          rel="noopener noreferrer"
+          >Kronel.no</a>. Velg det som passer deg best, og flytt hele regnskapet mellom dem når du
+        vil.
+      </p>
+    </div>
+
+    <div class="sibling-grid">
+      <div class="brand-pane brand-pane-myntos">
+        <div class="pane-top">
+          <div class="pane-identity">
+            <Logo class="pane-logo" />
+            <div>
+              <h3 class="pane-name">Myntos</h3>
+              <p class="pane-sub">Gratis regnskap med KI og åpent API</p>
+            </div>
+          </div>
+          <span class="pane-tag pane-tag-myntos">Du er her</span>
+        </div>
+        <ul class="pane-list">
+          <li>Innebygd KI i Norge og EU som leser bilag og foreslår føring</li>
+          <li>Åpent REST-API og MCP for egne integrasjoner og agenter</li>
+          <li>Full innlevering til Altinn, lønn, EHF og bankavstemming</li>
+        </ul>
+      </div>
+
+      <div class="brand-pane brand-pane-kronel">
+        <div class="pane-top">
+          <div class="pane-identity">
+            <KronelLogo class="pane-logo" />
+            <div>
+              <h3 class="pane-name">Kronel</h3>
+              <p class="pane-sub">Rolig, manuelt og 100 % uten KI</p>
+            </div>
+          </div>
+          <span class="pane-tag pane-tag-kronel">Også gratis</span>
+        </div>
+        <ul class="pane-list">
+          <li>100 % uten kunstig intelligens og uten åpent API</li>
+          <li>Gratis norsk regnskap med bilag, faktura, mva og årsoppgjør</li>
+          <li>Importerer hele Myntos-regnskapet med alle PDF-er og bilder</li>
+        </ul>
+        <div class="pane-cta">
+          <a
+            class="btn sibling-kronel-btn"
+            href="https://kronel.no"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Se Kronel.no ↗
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .sibling-section {
+    scroll-margin-top: 5.5rem;
+  }
+
+  .sibling-card {
+    padding: clamp(1.5rem, 1.1rem + 1.4vw, 2.3rem);
+    background: var(--surface);
+    border-color: var(--border);
+  }
+
+  .sibling-head h2 {
+    margin-top: 0;
+  }
+
+  .sibling-lead {
+    max-width: 60ch;
+    color: var(--muted);
+    margin: 0.45rem 0 0;
+    font-size: 0.96rem;
+  }
+
+  .sibling-kronel-link {
+    color: var(--kronel-ink);
+    font-weight: 600;
+  }
+
+  .sibling-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0;
+    margin-top: 1.45rem;
+    padding-top: 1.45rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .brand-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    padding: 0.2rem 0;
+  }
+
+  .brand-pane-myntos {
+    padding-right: 1.8rem;
+  }
+
+  .brand-pane-kronel {
+    padding-left: 1.8rem;
+    border-left: 1px solid var(--border);
+  }
+
+  @media (width < 52rem) {
+    .sibling-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .brand-pane-myntos {
+      padding-right: 0;
+      padding-bottom: 1.4rem;
+    }
+
+    .brand-pane-kronel {
+      padding-left: 0;
+      padding-top: 1.4rem;
+      border-left: none;
+      border-top: 1px solid var(--border);
+    }
+  }
+
+  .pane-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .pane-identity {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .pane-identity :global(.pane-logo) {
+    width: 2.35rem;
+    height: 2.35rem;
+    flex-shrink: 0;
+  }
+
+  .pane-name {
+    margin: 0;
+    font-size: 1.1rem;
+  }
+
+  .pane-sub {
+    margin: 0.1rem 0 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+
+  .pane-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.62rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.74rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .pane-tag-myntos {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+  }
+
+  .pane-tag-kronel {
+    background: var(--kronel-soft);
+    color: var(--kronel-ink);
+    border: 1px solid var(--kronel-line);
+  }
+
+  .pane-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.48rem;
+    font-size: 0.91rem;
+    color: var(--fg);
+  }
+
+  .pane-list li {
+    position: relative;
+    padding-left: 1.3rem;
+  }
+
+  .pane-list li::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0.48em;
+    width: 0.56rem;
+    height: 0.3rem;
+    border-left: 2px solid var(--accent);
+    border-bottom: 2px solid var(--accent);
+    transform: rotate(-45deg);
+  }
+
+  .brand-pane-kronel .pane-list li::before {
+    border-color: var(--kronel-indigo);
+  }
+
+  .pane-cta {
+    margin-top: auto;
+    padding-top: 0.35rem;
+  }
+
+  .sibling-kronel-btn {
+    background: var(--kronel-indigo);
+    color: var(--kronel-fg);
+    border-color: var(--kronel-indigo);
+  }
+
+  .sibling-kronel-btn:hover {
+    background: var(--kronel-indigo-hover);
+    border-color: var(--kronel-indigo-hover);
+    color: var(--kronel-fg);
+  }
+
+  @media (max-width: 38rem) {
+    .sibling-card {
+      padding: 1.3rem 1.15rem;
+    }
+
+    .pane-cta .btn {
+      width: 100%;
+      min-height: 2.75rem;
+      justify-content: center;
+    }
+  }
+</style>

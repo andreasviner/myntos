@@ -1,179 +1,245 @@
 /**
- * Recurring invoice templates CRUD, line editor, and single/batch draft generation.
+ * Recurring invoice templates list rendering, save/generate/execute/delete actions,
+ * and top-level event wiring. Form controls live in `recurring_form.ts`, live
+ * PDF/email preview & execution history live in `recurring_preview.ts`.
  */
 import {
   ApiError,
   createRecurringInvoice,
   deleteRecurringInvoice,
+  executeRecurringInvoice,
   generateDueRecurringDrafts,
   generateRecurringDraft,
   listRecurringInvoices,
   updateRecurringInvoice,
-  type InvoiceLanguage,
-  type LinePayload,
-  type RecurringInterval,
   type RecurringInvoice,
+  type RecurringInvoicePayload,
 } from '../api';
+import { invoiceEligibleBankAccounts } from '../bank_account_kinds';
 import { el, setStatus, show } from '../dom';
 import { isoDate, kroner, todayIso } from '../format';
 import { t } from '../i18n';
-import { parseInvoiceLines, productToInvoiceLine } from '../produkter';
-import { DOCUMENT_TEXT_ATTR, documentLanguage } from '../spellcheck';
-import { button, cell, focusLineField, value } from './dom';
-import { localizedIntervalLabel, localizedLanguageLabel } from './labels';
+import { button, cell } from './dom';
+import { localizedIntervalLabel } from './labels';
+import {
+  applyRecurringAiDraft,
+  bindRecurringAiEvents,
+  requestRecurringAiProposal,
+} from './recurring_ai';
+import {
+  bindRecurringFormEvents,
+  buildRecurringPayloads,
+  closeRecurringForm,
+  openNewRecurringForm,
+  openRecurringPart,
+  populateRecurringBankAccounts,
+  populateRecurringParties,
+  resetRecurringForm,
+  setRecurringPdfStyle,
+  startEditRecurring,
+  syncRecurringAutomationUI,
+  updateRecurringDisclosuresSummary,
+} from './recurring_form';
+import { formatTemplateEstimate, recurringDeliveryPillLabel } from './recurring_helpers';
+import {
+  bindRecurringPreviewEvents,
+  clearRecurringPreview,
+  closeRecurringHistory,
+  openRecurringHistory,
+  openRecurringPayloadPreview,
+  openSavedRecurringPreview,
+} from './recurring_preview';
+import {
+  bindRecurringSettingsEvents,
+  isRecurringSetupReady,
+  openRecurringSettingsSection,
+  syncRecurringSettingsUI,
+} from './recurring_settings';
 import type { FakturaContext } from './state';
 
-// --- Faste fakturaer (abonnement) ------------------------------------------------
+export {
+  applyRecurringAiDraft,
+  isRecurringSetupReady,
+  populateRecurringBankAccounts,
+  populateRecurringParties,
+  requestRecurringAiProposal,
+  resetRecurringForm,
+  startEditRecurring,
+  syncRecurringSettingsUI,
+};
 
-export function populateRecurringParties(ctx: FakturaContext): void {
-  ctx.dom.recurringPartySelect.replaceChildren();
-  if (ctx.state.parties.length === 0) {
-    const opt = document.createElement('option');
-    opt.value = '';
-    opt.textContent = t('Ingen registrerte kunder ennå', 'No registered customers yet');
-    ctx.dom.recurringPartySelect.append(opt);
+export function syncRecurringGateUI(ctx: FakturaContext): void {
+  const company = ctx.state.company;
+  const ready = isRecurringSetupReady(company);
+  const gate = document.querySelector<HTMLElement>('#recurring-setup-gate');
+  const gateList = document.querySelector<HTMLUListElement>('#recurring-gate-list');
+  const openSettingsBtn = document.querySelector<HTMLButtonElement>('#recurring-gate-open-settings');
+  const readonlyNote = document.querySelector<HTMLElement>('#recurring-gate-readonly');
+  const handoffNote = document.querySelector<HTMLElement>('#recurring-gate-handoff-note');
+
+  if (gate !== null) show(gate, !ready);
+
+  if (!ready && gateList !== null && company !== undefined) {
+    const hasBank = invoiceEligibleBankAccounts(company.bank_accounts).length > 0;
+    const replyEmail = (company.email ?? '').trim();
+    const hasEmail = replyEmail !== '';
+    const items: { title: string; state: string; done: boolean }[] = [
+      {
+        title: t('Bankkonto for selskapet', 'Company bank account'),
+        state: hasBank ? t('På plass', 'Set up') : t('Mangler', 'Missing'),
+        done: hasBank,
+      },
+      {
+        title: t('Svaradresse (Svar til)', 'Reply-To email'),
+        state: hasEmail ? replyEmail : t('Mangler', 'Missing'),
+        done: hasEmail,
+      },
+      {
+        title: t(
+          'Oppsett for faste fakturaer (standard levering og eventuell blindkopi)',
+          'Recurring invoice settings (default delivery and optional blind copy)',
+        ),
+        state: t('Ikke bekreftet ennå', 'Not confirmed yet'),
+        done: false,
+      },
+    ];
+
+    gateList.replaceChildren();
+    for (const item of items) {
+      const li = document.createElement('li');
+      li.className = 'rec-gate-item';
+      if (item.done) li.dataset.done = 'true';
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'rec-gate-item-title';
+      titleSpan.textContent = item.title;
+      const stateSpan = document.createElement('span');
+      stateSpan.className = 'rec-gate-item-state';
+      stateSpan.textContent = item.state;
+      li.append(titleSpan, stateSpan);
+      gateList.append(li);
+    }
+  }
+
+  if (openSettingsBtn !== null) show(openSettingsBtn, !ready && ctx.state.mayRegister);
+  if (readonlyNote !== null) show(readonlyNote, !ready && !ctx.state.mayRegister);
+  if (handoffNote !== null) {
+    show(handoffNote, !ready && ctx.state.pendingRecurringHandoff !== null);
+  }
+
+  const hasTemplates = ctx.state.recurringTemplates.length > 0;
+  if (!ready) {
+    clearRecurringPreview();
+    show(el('#recurring-form-card'), false);
+    show(el('#recurring-list-card'), hasTemplates);
+    show(el('#recurring-top-actions'), false);
+    show(el('#recurring-empty-actions'), false);
+    show(ctx.dom.recurringGenerateDueBtn, false);
     return;
   }
-  for (const party of ctx.state.parties) {
-    const opt = document.createElement('option');
-    opt.value = String(party.id);
-    opt.textContent = party.orgnr === null ? party.name : `${party.name} (${party.orgnr})`;
-    ctx.dom.recurringPartySelect.append(opt);
-  }
+
+  show(el('#recurring-list-card'), true);
+  show(el('#recurring-top-actions'), ctx.state.mayWrite);
+  show(el('#recurring-empty-actions'), !hasTemplates && ctx.state.mayWrite);
+  show(ctx.dom.recurringGenerateDueBtn, ctx.state.mayWrite && hasTemplates);
 }
 
-export function addRecurringLineRow(ctx: FakturaContext, preset?: LinePayload): void {
-  const tr = document.createElement('tr');
-  if (preset?.income_account_number) {
-    tr.dataset.incomeAccount = preset.income_account_number;
+export function resumePendingRecurringHandoff(ctx: FakturaContext): boolean {
+  const handoff = ctx.state.pendingRecurringHandoff;
+  if (handoff === null || !ctx.state.mayWrite || !isRecurringSetupReady(ctx.state.company)) {
+    return false;
   }
-
-  const desc = document.createElement('input');
-  desc.type = 'text';
-  desc.name = 'description';
-  desc.required = true;
-  desc.maxLength = 500;
-  desc.placeholder = t('Beskrivelse', 'Description');
-  desc.setAttribute(DOCUMENT_TEXT_ATTR, '');
-  desc.spellcheck = true;
-  desc.lang = documentLanguage(value(ctx.dom.recurringForm, 'language'));
-  desc.value = preset?.description ?? '';
-
-  const qty = document.createElement('input');
-  qty.type = 'text';
-  qty.inputMode = 'decimal';
-  qty.name = 'quantity';
-  qty.value = (preset?.quantity ?? '1').replace('.', ',');
-
-  const unit = document.createElement('select');
-  unit.name = 'unit_code';
-  for (const entry of ctx.state.catalogue.units) {
-    const opt = document.createElement('option');
-    opt.value = entry.code;
-    opt.textContent = entry.label;
-    unit.append(opt);
+  ctx.state.pendingRecurringHandoff = null;
+  ctx.actions.activateTab('faste');
+  if (handoff.fast_faktura !== null) {
+    applyRecurringAiDraft(ctx, handoff.fast_faktura, {
+      promptText: handoff.prompt,
+    });
+    return true;
   }
-  unit.value = preset?.unit_code ?? ctx.state.catalogue.default_unit;
-
-  const price = document.createElement('input');
-  price.type = 'text';
-  price.inputMode = 'decimal';
-  price.name = 'unit_price';
-  price.placeholder = '0,00';
-  price.value = (preset?.unit_price ?? '').replace('.', ',');
-
-  const tax = document.createElement('select');
-  tax.name = 'tax_code';
-  for (const option of ctx.actions.sellableTaxOptions(preset?.tax_code)) {
-    const opt = document.createElement('option');
-    opt.value = option.tax_code;
-    opt.textContent = option.label;
-    tax.append(opt);
+  if (handoff.prompt) {
+    show(el('#recurring-form-card'), ctx.state.mayWrite);
+    const recurringFillCard = document.querySelector<HTMLDetailsElement>('#recurring-fill-card');
+    if (recurringFillCard) {
+      show(recurringFillCard, ctx.state.kiOffered);
+      recurringFillCard.open = true;
+    }
+    const fillText = document.querySelector<HTMLTextAreaElement>('#recurring-fill-text');
+    if (fillText) {
+      const limit = fillText.maxLength > 0 ? fillText.maxLength : 2000;
+      fillText.value = handoff.prompt.slice(0, limit);
+    }
+    el('#recurring-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (ctx.state.kiOffered) void requestRecurringAiProposal(ctx, handoff.level);
+    return true;
   }
-  tax.value = preset?.tax_code ?? ctx.actions.defaultTaxCode();
-
-  const disc = document.createElement('input');
-  disc.type = 'text';
-  disc.inputMode = 'decimal';
-  disc.name = 'discount_percent';
-  disc.value = (preset?.discount_percent ?? '0').replace('.', ',');
-
-  const removeBtn = document.createElement('button');
-  removeBtn.type = 'button';
-  removeBtn.className = 'btn-link';
-  removeBtn.textContent = t('Fjern', 'Remove');
-  removeBtn.addEventListener('click', () => tr.remove());
-
-  const tds = [desc, qty, unit, price, tax, disc, removeBtn].map((node) => {
-    const td = document.createElement('td');
-    td.append(node);
-    return td;
-  });
-  tr.append(...tds);
-  ctx.dom.recurringLinesBody.append(tr);
+  return false;
 }
 
-export function readRecurringLines(ctx: FakturaContext) {
-  return parseInvoiceLines(
-    [...ctx.dom.recurringLinesBody.querySelectorAll<HTMLTableRowElement>('tr')].map((tr) => ({
-      description: value(tr, 'description'),
-      quantity: value(tr, 'quantity'),
-      unit_code: value(tr, 'unit_code') || ctx.state.catalogue.default_unit,
-      unit_price: value(tr, 'unit_price'),
-      tax_code: value(tr, 'tax_code') || ctx.actions.defaultTaxCode(),
-      discount_percent: value(tr, 'discount_percent'),
-      income_account_number: tr.dataset.incomeAccount || null,
-    })),
-  );
-}
-
-export function resetRecurringForm(ctx: FakturaContext): void {
-  ctx.state.editingRecurringId = null;
-  ctx.dom.recurringForm.reset();
-  el('#recurring-form-title').textContent = t('Ny fast faktura', 'New recurring invoice');
-  ctx.dom.recurringSubmitBtn.textContent = t('Lagre fast faktura', 'Save recurring invoice');
-  ctx.dom.recurringCancelBtn.hidden = true;
-  const nextInput = ctx.dom.recurringForm.querySelector<HTMLInputElement>('[name="next_issue_date"]');
-  if (nextInput) nextInput.value = todayIso();
-  const termsInput = ctx.dom.recurringForm.querySelector<HTMLInputElement>('[name="payment_terms_days"]');
-  if (termsInput) termsInput.value = String(ctx.state.catalogue.default_payment_term_days);
-  ctx.dom.recurringLinesBody.replaceChildren();
-  addRecurringLineRow(ctx);
-  ctx.widgets.syncRecurringSpellcheck();
+async function saveRecurringForm(ctx: FakturaContext): Promise<void> {
   setStatus(ctx.dom.recurringFormStatus, '');
-}
+  const built = buildRecurringPayloads(ctx, { forPreview: false });
+  if (!built.ok) {
+    clearRecurringPreview();
+    show(el('#recurring-form-card'), ctx.state.mayWrite);
+    openRecurringPart(built.part);
+    setStatus(ctx.dom.recurringFormStatus, built.message);
+    built.focus?.();
+    return;
+  }
 
-export function startEditRecurring(ctx: FakturaContext, tpl: RecurringInvoice): void {
-  ctx.state.editingRecurringId = tpl.id;
-  el('#recurring-form-title').textContent = t(
-    `Rediger fast faktura: ${tpl.title}`,
-    `Edit recurring invoice: ${tpl.title}`,
-  );
-  ctx.dom.recurringSubmitBtn.textContent = t('Oppdater fast faktura', 'Update recurring invoice');
-  ctx.dom.recurringCancelBtn.hidden = false;
-  const setRec = (name: string, val: string): void => {
-    const node = ctx.dom.recurringForm.querySelector<
-      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
-    >(`[name="${name}"]`);
-    if (node) node.value = val;
-  };
-  setRec('title', tpl.title);
-  setRec('party_id', String(tpl.party_id));
-  setRec('interval', tpl.interval);
-  setRec('next_issue_date', tpl.next_issue_date);
-  setRec('end_date', tpl.end_date ?? '');
-  setRec('payment_terms_days', String(tpl.payment_terms_days));
-  setRec('language', tpl.language);
-  ctx.widgets.syncRecurringSpellcheck();
-  setRec('delivery_place', tpl.delivery_place ?? '');
-  setRec('buyer_reference', tpl.buyer_reference ?? '');
-  setRec('order_reference', tpl.order_reference ?? '');
-  setRec('note', tpl.note ?? '');
-  ctx.dom.recurringLinesBody.replaceChildren();
-  for (const line of tpl.lines) addRecurringLineRow(ctx, line);
-  if (tpl.lines.length === 0) addRecurringLineRow(ctx);
-  setStatus(ctx.dom.recurringFormStatus, '');
-  ctx.dom.recurringForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  ctx.dom.recurringSubmitBtn.disabled = true;
+  const editingId = ctx.state.editingRecurringId;
+  try {
+    if (editingId === null) {
+      for (const item of built.items) {
+        await createRecurringInvoice(ctx.state.company.id, item.payload);
+      }
+    } else {
+      await updateRecurringInvoice(
+        ctx.state.company.id,
+        editingId,
+        built.items[0].payload as RecurringInvoicePayload,
+      );
+      for (const extra of built.items.slice(1)) {
+        await createRecurringInvoice(ctx.state.company.id, extra.payload);
+      }
+    }
+    clearRecurringPreview();
+    closeRecurringForm(ctx);
+    await refreshRecurring(ctx);
+    const n = built.items.length;
+    const isAutoSend = built.items[0].payload.automation_mode === 'auto_send';
+    const savedMsg =
+      n > 1
+        ? isAutoSend
+          ? t(
+              `Fast faktura lagret med automatisk utsending for ${n} kunder.`,
+              `Recurring invoice saved with automatic sending for ${n} customers.`,
+            )
+          : t(`Fast faktura lagret for ${n} kunder.`, `Recurring invoice saved for ${n} customers.`)
+        : isAutoSend
+          ? t(
+              'Fast faktura lagret med automatisk utsending. Første utsending skjer på valgt fakturadato.',
+              'Recurring invoice saved with automatic sending. The first send runs on the chosen invoice date.',
+            )
+          : editingId === null
+            ? t('Fast faktura lagret.', 'Recurring invoice saved.')
+            : t('Fast faktura oppdatert.', 'Recurring invoice updated.');
+    setStatus(ctx.dom.recurringStatus, savedMsg, 'ok');
+    el('#recurring-list-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (error: unknown) {
+    const msg =
+      error instanceof ApiError
+        ? error.message
+        : t('Kunne ikke lagre malen.', 'Could not save the template.');
+    if (!el('#recurring-preview-card').hidden) {
+      setStatus(el('#recurring-preview-status'), msg);
+    } else {
+      setStatus(ctx.dom.recurringFormStatus, msg);
+    }
+  } finally {
+    ctx.dom.recurringSubmitBtn.disabled = false;
+  }
 }
 
 export function renderRecurring(ctx: FakturaContext): void {
@@ -188,27 +254,89 @@ export function renderRecurring(ctx: FakturaContext): void {
     const row = document.createElement('tr');
     if (!tpl.active) row.className = 'rec-inactive';
 
+    const titleTd = document.createElement('td');
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'rec-title-cell';
+    const titleStrong = document.createElement('strong');
+    titleStrong.textContent = tpl.title;
+    const titleSub = document.createElement('span');
+    titleSub.className = 'rec-title-sub';
+    const estimate = formatTemplateEstimate(tpl, (code) => ctx.actions.rateFor(code));
+    titleSub.textContent = `${localizedIntervalLabel(tpl.interval)} · ${estimate}`;
+    titleWrap.append(titleStrong, titleSub);
+    titleTd.append(titleWrap);
+
+    const deliveryTd = document.createElement('td');
+    const deliveryBadge = document.createElement('span');
+    deliveryBadge.className = 'badge';
+    deliveryBadge.textContent = recurringDeliveryPillLabel(
+      tpl.automation_mode,
+      tpl.delivery_channel,
+    );
+    deliveryTd.append(deliveryBadge);
+
+    const nextTd = cell(isoDate(tpl.next_issue_date));
+    nextTd.className = 'rec-date-cell';
+
     const statusTd = document.createElement('td');
-    const badge = document.createElement('span');
-    badge.className = 'badge';
-    badge.textContent = !tpl.active
+    const statusBadge = document.createElement('span');
+    statusBadge.className = 'badge';
+    statusBadge.textContent = !tpl.active
       ? t('Pauset', 'Paused')
-      : isDue
-        ? t('Forfalt nå', 'Due now')
-        : t('Aktiv', 'Active');
-    statusTd.append(badge);
+      : tpl.last_run_status === 'feilet' && tpl.failure_count > 0
+        ? t('Feilet', 'Failed')
+        : isDue
+          ? t('Forfalt nå', 'Due now')
+          : t('Aktiv', 'Active');
+    statusTd.append(statusBadge);
+    if (tpl.last_run_error) {
+      const errSpan = document.createElement('span');
+      errSpan.className = 'rec-err-hint';
+      errSpan.textContent = tpl.last_run_error;
+      statusTd.append(errSpan);
+    }
 
     const actTd = document.createElement('td');
-    if (ctx.state.mayWrite) {
-      const wrap = document.createElement('div');
-      wrap.className = 'rec-actions';
-      if (tpl.active) {
+    const wrap = document.createElement('div');
+    wrap.className = 'rec-actions';
+    wrap.append(
+      button(t('Forhåndsvis', 'Preview'), () => {
+        void openSavedRecurringPreview(ctx, tpl, {
+          onEditSaved: (item) => startEditRecurring(ctx, item),
+          onRunSaved: async (item) => {
+            if (item.automation_mode === 'auto_send') {
+              await runExecuteSingle(ctx, item);
+            } else {
+              await runGenerateSingle(ctx, item);
+            }
+          },
+        });
+      }),
+    );
+
+    if (ctx.state.mayWrite && tpl.active) {
+      if (tpl.automation_mode === 'auto_send') {
+        wrap.append(
+          button(t('Kjør nå', 'Run now'), () => {
+            void runExecuteSingle(ctx, tpl);
+          }),
+        );
+      } else {
         wrap.append(
           button(t('Opprett utkast nå', 'Create draft now'), () => {
             void runGenerateSingle(ctx, tpl);
           }),
         );
       }
+    }
+
+    wrap.append(
+      button(t('Historikk', 'History'), () => {
+        void openRecurringHistory(ctx, tpl);
+      }),
+    );
+
+    if (ctx.state.mayWrite) {
       wrap.append(
         button(t('Rediger', 'Edit'), () => startEditRecurring(ctx, tpl)),
         button(tpl.active ? t('Pause', 'Pause') : t('Aktiver', 'Activate'), () => {
@@ -218,27 +346,20 @@ export function renderRecurring(ctx: FakturaContext): void {
           void removeRecurring(ctx, tpl);
         }),
       );
-      actTd.append(wrap);
     }
+    actTd.append(wrap);
 
-    row.append(
-      cell(tpl.title),
-      cell(tpl.party_name),
-      cell(localizedIntervalLabel(tpl.interval)),
-      cell(isoDate(tpl.next_issue_date)),
-      cell(localizedLanguageLabel(tpl.language)),
-      statusTd,
-      actTd,
-    );
+    row.append(titleTd, cell(tpl.party_name), deliveryTd, nextTd, statusTd, actTd);
     ctx.dom.recurringBody.append(row);
   }
 
   const badge = el('#recurring-due-badge');
   badge.textContent = String(dueCount);
   show(badge, dueCount > 0);
-  show(el('#recurring-empty'), ctx.state.recurringTemplates.length === 0);
-  show(el('#recurring-top-actions'), ctx.state.mayWrite && ctx.state.recurringTemplates.length > 0);
-  show(el('#recurring-form-card'), ctx.state.mayWrite);
+  const hasTemplates = ctx.state.recurringTemplates.length > 0;
+  show(el('#recurring-table-wrap'), hasTemplates);
+  show(el('#recurring-empty'), !hasTemplates);
+  syncRecurringGateUI(ctx);
 }
 
 export async function refreshRecurring(ctx: FakturaContext): Promise<void> {
@@ -250,6 +371,7 @@ export async function runGenerateSingle(ctx: FakturaContext, tpl: RecurringInvoi
   setStatus(ctx.dom.recurringStatus, t('Oppretter fakturautkast …', 'Creating invoice draft …'), 'ok');
   try {
     const result = await generateRecurringDraft(ctx.state.company.id, tpl.id);
+    clearRecurringPreview();
     await Promise.all([ctx.actions.refresh(), refreshRecurring(ctx)]);
     setStatus(
       ctx.dom.recurringStatus,
@@ -265,6 +387,41 @@ export async function runGenerateSingle(ctx: FakturaContext, tpl: RecurringInvoi
       error instanceof ApiError
         ? error.message
         : t('Kunne ikke opprette utkast.', 'Could not create draft.'),
+    );
+  }
+}
+
+export async function runExecuteSingle(ctx: FakturaContext, tpl: RecurringInvoice): Promise<void> {
+  const confirmed = window.confirm(
+    t(
+      `Utstede og sende «${tpl.title}» til ${tpl.party_name} nå? Fakturaen får fakturanummer, bokføres og sendes etter malens innstillinger.`,
+      `Issue and send "${tpl.title}" to ${tpl.party_name} now? The invoice will receive a number, be posted to the ledger, and be delivered according to the template settings.`,
+    ),
+  );
+  if (!confirmed) return;
+  const statusTarget = el('#recurring-preview-card').hidden
+    ? ctx.dom.recurringStatus
+    : el('#recurring-preview-status');
+  setStatus(statusTarget, t('Utsteder og sender faktura …', 'Issuing and sending invoice …'), 'ok');
+  try {
+    const result = await executeRecurringInvoice(ctx.state.company.id, tpl.id);
+    clearRecurringPreview();
+    await Promise.all([ctx.actions.refresh(), refreshRecurring(ctx)]);
+    const summary = result.run.delivery_summary ?? t('Utstedt.', 'Issued.');
+    setStatus(
+      ctx.dom.recurringStatus,
+      t(
+        `Faktura ${result.document.document_number ?? ''} for «${tpl.title}»: ${summary}`,
+        `Invoice ${result.document.document_number ?? ''} for "${tpl.title}": ${summary}`,
+      ),
+      result.run.status === 'delvis_sendt' ? 'error' : 'ok',
+    );
+  } catch (error: unknown) {
+    setStatus(
+      statusTarget,
+      error instanceof ApiError
+        ? error.message
+        : t('Kunne ikke kjøre den faste fakturaen.', 'Could not execute the recurring invoice.'),
     );
   }
 }
@@ -292,7 +449,8 @@ export async function removeRecurring(ctx: FakturaContext, tpl: RecurringInvoice
     return;
   try {
     await deleteRecurringInvoice(ctx.state.company.id, tpl.id);
-    if (ctx.state.editingRecurringId === tpl.id) resetRecurringForm(ctx);
+    if (ctx.state.editingRecurringId === tpl.id) closeRecurringForm(ctx);
+    closeRecurringHistory();
     await refreshRecurring(ctx);
   } catch (error: unknown) {
     setStatus(
@@ -305,16 +463,47 @@ export async function removeRecurring(ctx: FakturaContext, tpl: RecurringInvoice
 }
 
 export function bindRecurringEvents(ctx: FakturaContext): void {
-  el('#recurring-add-line').addEventListener('click', () => addRecurringLineRow(ctx));
+  bindRecurringPreviewEvents(ctx);
+  bindRecurringFormEvents(ctx);
+  bindRecurringAiEvents(ctx);
+  bindRecurringSettingsEvents(ctx, {
+    onSettingsSaved: () => {
+      syncRecurringGateUI(ctx);
+      if (el('#recurring-form-card').hidden) {
+        resetRecurringForm(ctx);
+      } else {
+        syncRecurringAutomationUI(ctx);
+      }
+      resumePendingRecurringHandoff(ctx);
+    },
+  });
 
-  ctx.dom.recurringCancelBtn.addEventListener('click', () => resetRecurringForm(ctx));
+  document.querySelector<HTMLButtonElement>('#recurring-gate-open-settings')?.addEventListener(
+    'click',
+    () => openRecurringSettingsSection(ctx, { focusEmail: true }),
+  );
 
-  ctx.dom.recurringProductPicker.addEventListener('change', () => {
-    const id = Number(ctx.dom.recurringProductPicker.value);
-    ctx.dom.recurringProductPicker.value = '';
-    const product = ctx.state.activeProducts.find((p) => p.id === id);
-    if (!product) return;
-    addRecurringLineRow(ctx, productToInvoiceLine(product));
+  el('#recurring-open-new').addEventListener('click', () => openNewRecurringForm(ctx));
+  el('#recurring-empty-new').addEventListener('click', () => openNewRecurringForm(ctx));
+
+  el('#recurring-preview-btn').addEventListener('click', () => {
+    setStatus(ctx.dom.recurringFormStatus, '');
+    const built = buildRecurringPayloads(ctx, { forPreview: true });
+    if (!built.ok) {
+      openRecurringPart(built.part);
+      setStatus(ctx.dom.recurringFormStatus, built.message);
+      built.focus?.();
+      return;
+    }
+    void openRecurringPayloadPreview(
+      ctx,
+      built.items,
+      () => saveRecurringForm(ctx),
+      (style) => {
+        setRecurringPdfStyle(ctx, style);
+        updateRecurringDisclosuresSummary(ctx);
+      },
+    );
   });
 
   ctx.dom.recurringGenerateDueBtn.addEventListener('click', () => {
@@ -364,115 +553,6 @@ export function bindRecurringEvents(ctx: FakturaContext): void {
 
   ctx.dom.recurringForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    setStatus(ctx.dom.recurringFormStatus, '');
-    const partyId = Number(ctx.dom.recurringPartySelect.value);
-    if (!partyId) {
-      setStatus(
-        ctx.dom.recurringFormStatus,
-        t(
-          'Registrer en kunde først før du oppretter en fast faktura.',
-          'Register a customer first before creating a recurring invoice.',
-        ),
-      );
-      return;
-    }
-    const title = value(ctx.dom.recurringForm, 'title');
-    const interval = (value(ctx.dom.recurringForm, 'interval') || 'maanedlig') as RecurringInterval;
-    const nextDate = value(ctx.dom.recurringForm, 'next_issue_date');
-    const endDate = value(ctx.dom.recurringForm, 'end_date') || null;
-    const terms = Number(value(ctx.dom.recurringForm, 'payment_terms_days') || '14');
-    const language = (value(ctx.dom.recurringForm, 'language') === 'en' ? 'en' : 'nb') as InvoiceLanguage;
-    const deliveryPlace = value(ctx.dom.recurringForm, 'delivery_place') || null;
-    const buyerRef = value(ctx.dom.recurringForm, 'buyer_reference') || null;
-    const orderRef = value(ctx.dom.recurringForm, 'order_reference') || null;
-    const noteText = value(ctx.dom.recurringForm, 'note') || null;
-    const parsedRecLines = readRecurringLines(ctx);
-    if (!parsedRecLines.ok) {
-      setStatus(ctx.dom.recurringFormStatus, parsedRecLines.error.message);
-      focusLineField(
-        ctx.dom.recurringLinesBody,
-        'tr',
-        parsedRecLines.error.index,
-        parsedRecLines.error.field,
-      );
-      return;
-    }
-    const recLines = parsedRecLines.lines;
-    if (!title || !nextDate || recLines.length === 0) {
-      setStatus(
-        ctx.dom.recurringFormStatus,
-        t(
-          'Fyll inn tittel, neste fakturadato og minst en linje.',
-          'Fill in title, next invoice date, and at least one line.',
-        ),
-      );
-      return;
-    }
-
-    ctx.dom.recurringSubmitBtn.disabled = true;
-    const action =
-      ctx.state.editingRecurringId === null
-        ? createRecurringInvoice(ctx.state.company.id, {
-            party_id: partyId,
-            title,
-            interval,
-            next_issue_date: nextDate,
-            end_date: endDate,
-            payment_terms_days: terms,
-            language,
-            delivery_place: deliveryPlace,
-            buyer_reference: buyerRef,
-            order_reference: orderRef,
-            note: noteText,
-            lines: recLines,
-          })
-        : updateRecurringInvoice(ctx.state.company.id, ctx.state.editingRecurringId, {
-            party_id: partyId,
-            title,
-            interval,
-            next_issue_date: nextDate,
-            end_date: endDate,
-            payment_terms_days: terms,
-            language,
-            delivery_place: deliveryPlace,
-            buyer_reference: buyerRef,
-            order_reference: orderRef,
-            note: noteText,
-            lines: recLines,
-          });
-
-    void action
-      .then(async (saved) => {
-        const wasEdit = ctx.state.editingRecurringId !== null;
-        resetRecurringForm(ctx);
-        await refreshRecurring(ctx);
-        setStatus(
-          ctx.dom.recurringFormStatus,
-          wasEdit
-            ? t(
-                `Oppdaterte fast faktura «${saved.title}».`,
-                `Updated recurring invoice "${saved.title}".`,
-              )
-            : t(
-                `Lagret fast faktura «${saved.title}».`,
-                `Saved recurring invoice "${saved.title}".`,
-              ),
-          'ok',
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          ctx.dom.recurringFormStatus,
-          error instanceof ApiError
-            ? error.message
-            : t(
-                'Kunne ikke lagre den faste fakturaen.',
-                'Could not save the recurring invoice.',
-              ),
-        );
-      })
-      .finally(() => {
-        ctx.dom.recurringSubmitBtn.disabled = false;
-      });
+    void saveRecurringForm(ctx);
   });
 }

@@ -7,11 +7,14 @@
     "enabled": true
   },
   "triggers": {
-    "crons": ["*/5 * * * *"]
+    // 30-minute cadence coalesces with the backend's aligned sweeps so
+    // serverless Postgres (Neon) can still scale to zero after 5 min idle.
+    // To probe every 5 min without waking the database, point API_STATUS_URL
+    // at /api/v1/health or disable Neon scale-to-zero intentionally.
+    "crons": ["*/30 * * * *"]
   },
   "vars": {
     "API_STATUS_URL": "https://api.myntos.no/api/v1/status",
-    "API_HEALTH_URL": "https://api.myntos.no/api/v1/health",
     "WEB_URL": "https://myntos.no/",
     "CORS_ORIGIN": "https://myntos.no"
   }

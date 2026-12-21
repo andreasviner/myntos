@@ -9,8 +9,8 @@
  * Keeping the opt-in on `/` itself (`/?forside=1`, plus anchors that belong to
  * the public front page such as `/#kronel`) keeps one canonical homepage for
  * search engines, preserves the daily `/` -> «Oversikt» habit for signed-in
- * users, and keeps `html[data-auth="inn"]` intact so SEC-31 (no Google Ads tag
- * or consent banner for signed-in sessions) still holds without exception.
+ * users, and keeps `html[data-auth="inn"]` intact while viewing the public
+ * front page.
  */
 
 export const PUBLIC_HOME_HREF = '/?forside=1';

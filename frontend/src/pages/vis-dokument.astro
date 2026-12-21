@@ -459,7 +459,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type PublicDocument,
   } from '../lib/api_portal';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { fileSize, isoDate, kontonummer, orgnummer } from '../lib/format';
+  import { fileSize, formatDecimalDisplay, isoDate, kontonummer, orgnummer } from '../lib/format';
   import { translateText } from '../lib/i18n';
   import { tokenFromFragment } from '../lib/links';
   import {
@@ -488,11 +488,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let activeToken: string | null = null;
   let currentDoc: PublicDocument | null = null;
 
-  const QUANTITY_FMT = new Intl.NumberFormat('nb-NO', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 4,
-  });
-
   const UNIT_LABELS: Record<string, string> = {
     EA: 'stk',
     C62: 'stk',
@@ -506,11 +501,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     MTK: 'm²',
     KMT: 'km',
   };
-
-  function formatQuantity(raw: string): string {
-    const parsed = Number(raw.replace(',', '.'));
-    return Number.isFinite(parsed) ? QUANTITY_FMT.format(parsed) : raw.replace('.', ',');
-  }
 
   function formatUnitLabel(code: string): string {
     return UNIT_LABELS[code.trim().toUpperCase()] ?? code;
@@ -645,12 +635,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (Number(line.discount_percent) > 0) {
         const disc = document.createElement('span');
         disc.className = 'line-disc';
-        disc.textContent = `Rabatt ${line.discount_percent} %`;
+        disc.textContent = `Rabatt ${formatDecimalDisplay(line.discount_percent)} %`;
         tdDesc.append(disc);
       }
       const tdQty = document.createElement('td');
       tdQty.className = 'num';
-      tdQty.textContent = formatQuantity(line.quantity);
+      tdQty.textContent = formatDecimalDisplay(line.quantity);
       const tdUnit = document.createElement('td');
       tdUnit.textContent = formatUnitLabel(line.unit);
       const tdPrice = document.createElement('td');
@@ -658,7 +648,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       tdPrice.textContent = formatCurrencyAmount(line.unit_price, doc.currency_code);
       const tdVat = document.createElement('td');
       tdVat.className = 'num';
-      tdVat.textContent = `${line.tax_rate_percent} %`;
+      tdVat.textContent = `${formatDecimalDisplay(line.tax_rate_percent)} %`;
       const tdNet = document.createElement('td');
       tdNet.className = 'num';
       tdNet.textContent = formatCurrencyAmount(line.net_amount, doc.currency_code);

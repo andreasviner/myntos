@@ -25,8 +25,8 @@ import logging
 import sys
 import weakref
 from dataclasses import dataclass
-from io import BytesIO
-from typing import Final
+from io import SEEK_END, BytesIO
+from typing import BinaryIO, Final
 
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 MAX_PAGES = 5
 MAX_TEXT_CHARS = 200_000
+_MAX_STDIN_PDF_BYTES: Final = 200 * 1024 * 1024
 _CHILD_ADDRESS_SPACE: Final = 1024 * 1024 * 1024
 _CHILD_TIMEOUT_SECONDS: Final = 15.0
 _CHILD_CONCURRENCY: Final = 2
@@ -74,17 +75,11 @@ class ExtractedText:
         return not self.text.strip()
 
 
-def extract_text(content: bytes, *, max_pages: int = MAX_PAGES) -> ExtractedText:
-    """Read the text layer of ``content``.
-
-    A PDF produced by an accounting system carries its text as text and comes
-    out of here in full. A photographed or scanned receipt carries pixels and
-    comes out empty, which is the honest answer, not an error, since OCR is
-    not something this system does.
-    """
+def extract_text_stream(stream: BinaryIO, *, max_pages: int = MAX_PAGES) -> ExtractedText:
+    """Read the text layer directly from a seekable PDF binary stream."""
     page_limit = max(1, max_pages)
     try:
-        reader = PdfReader(BytesIO(content), strict=False)
+        reader = PdfReader(stream, strict=False)
         # An empty user password is common in invoices that are "protected" only
         # against editing; anything else is genuinely closed to us.
         if reader.is_encrypted and reader.decrypt("") == 0:
@@ -100,6 +95,17 @@ def extract_text(content: bytes, *, max_pages: int = MAX_PAGES) -> ExtractedText
         return ExtractedText(text="", page_count=0, unreadable=True)
 
     return ExtractedText(text="\n".join(parts)[:MAX_TEXT_CHARS], page_count=page_count, title=title)
+
+
+def extract_text(content: bytes, *, max_pages: int = MAX_PAGES) -> ExtractedText:
+    """Read the text layer of ``content``.
+
+    A PDF produced by an accounting system carries its text as text and comes
+    out of here in full. A photographed or scanned receipt carries pixels and
+    comes out empty, which is the honest answer, not an error, since OCR is
+    not something this system does.
+    """
+    return extract_text_stream(BytesIO(content), max_pages=max_pages)
 
 
 # A PDF title is written by whoever produced the file, so it is treated like any
@@ -137,12 +143,15 @@ async def extract_text_isolated(content: bytes, *, max_pages: int = MAX_PAGES) -
     cmd = [sys.executable, "-I", "-m", "myntos.domain.bilag.text"]
     if page_limit != MAX_PAGES:
         cmd.append(str(page_limit))
+    from myntos.core.media_subprocess import safe_media_subprocess_env
+
     async with _limiter():
         process = await asyncio.create_subprocess_exec(
             *cmd,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=safe_media_subprocess_env(),
         )
         try:
             stdout, stderr = await asyncio.wait_for(
@@ -180,7 +189,7 @@ async def extract_text_isolated(content: bytes, *, max_pages: int = MAX_PAGES) -
 
 def _main() -> int:
     """Child-process entry point: read PDF bytes on stdin, write JSON to stdout."""
-    import resource
+    from myntos.core.media_subprocess import apply_media_worker_limits
 
     max_pages = MAX_PAGES
     if len(sys.argv) >= 2:
@@ -188,9 +197,22 @@ def _main() -> int:
             max_pages = max(1, int(sys.argv[1]))
         except ValueError:
             max_pages = MAX_PAGES
-    resource.setrlimit(resource.RLIMIT_AS, (_CHILD_ADDRESS_SPACE, _CHILD_ADDRESS_SPACE))
+    apply_media_worker_limits(_CHILD_ADDRESS_SPACE)
     try:
-        result = extract_text(sys.stdin.buffer.read(), max_pages=max_pages)
+        stdin_buf = sys.stdin.buffer
+        if stdin_buf.seekable():
+            stdin_buf.seek(0, SEEK_END)
+            if stdin_buf.tell() > _MAX_STDIN_PDF_BYTES:
+                result = ExtractedText(text="", page_count=0, unreadable=True)
+            else:
+                stdin_buf.seek(0)
+                result = extract_text_stream(stdin_buf, max_pages=max_pages)
+        else:
+            raw = stdin_buf.read(_MAX_STDIN_PDF_BYTES + 1)
+            if len(raw) > _MAX_STDIN_PDF_BYTES:
+                result = ExtractedText(text="", page_count=0, unreadable=True)
+            else:
+                result = extract_text(raw, max_pages=max_pages)
     except Exception as error:
         print(type(error).__name__, file=sys.stderr)
         return 1

@@ -10,8 +10,10 @@ skill: myntos-ki
 On «Utviklerinnstillinger» (`https://myntos.no/utvikler/#ki-backend`), an owner
 or administrator can connect the company's own OpenAI-compatible AI endpoint for
 «Medium» and «Smart» (and optionally «Lite» under Advanced settings) without
-needing a Myntos KI plan. Image/PDF OCR always remains on Myntos's built-in
-Løynd in Norway.
+needing a Myntos KI plan. Digital PDFs extract locally; images are sent to the
+company's custom endpoint first if it supports vision, and fall back
+automatically to Myntos's built-in Løynd OCR in Norway only when the custom
+model is text-only (and built-in fallback is allowed).
 
 For security, managing «Egen KI-backend» is **human-only** (closed to all AI
 agent keys and server integration keys). API keys and custom HTTP headers are
@@ -95,11 +97,13 @@ encrypted at rest with Fernet and never shown again after saving.
 ## Good to know
 
 - **No Myntos KI plan needed:** Any level configured on an active custom AI
-  backend unlocks «Medium» / «Smart» everywhere in Myntos (KI-chat, «Betaling»,
+  backend unlocks «Medium» / «Smart» everywhere in Myntos (KI-chat, «Bokfør»,
   «Faktura», «Analyse») and never counts against Myntos's weekly KI quota.
 - **Privacy and EEA:** When enabled, the company itself is responsible for data
-  residency and processor terms for the endpoint it configures. Image/PDF OCR
-  stays on Myntos's built-in Løynd in Norway.
+  residency and processor terms for the endpoint it configures, including any
+  images sent to a vision-capable custom model. Digital PDFs extract locally;
+  text-only custom models fall back automatically to Myntos's built-in Løynd
+  OCR in Norway (unless «Lite» is also overridden).
 - **Other developer tools on the same page:** «Utviklerinnstillinger» also links
   to «API-portal og utforsker» (`/api/`), «Utgående webhooks» (`/webhooks/`),
   «Integrasjonsnøkler» (`/organisasjon/#integrasjoner`), «KI-agenter og

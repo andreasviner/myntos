@@ -1,7 +1,5 @@
 ---
-import KronelLogo from '../components/KronelLogo.astro';
 import Loader from '../components/Loader.astro';
-import Logo from '../components/Logo.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { PROGRAMS } from '../lib/programs';
@@ -25,9 +23,9 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
         </div>
       </header>
       <p class="lead">
-        Slipp eksportfilene fra ditt forrige regnskapsprogram her: SAF-T, Tripletex Årsregnskap
-        (ZIP/CSV), SIE4, GBAT10, Excel/CSV eller bilagsarkiv. Myntos gjenkjenner formatet
-        automatisk og viser alt før noe føres.
+        Slipp eksportfilene fra ditt forrige regnskapsprogram her: SAF-T, Kronel- eller
+        Myntos-dump, Tripletex Årsregnskap (ZIP/CSV), SIE4, GBAT10, Excel/CSV eller bilagsarkiv.
+        Myntos gjenkjenner formatet automatisk og viser alt før noe føres.
       </p>
     </div>
     <div class="page-banner-art">
@@ -67,71 +65,6 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     <Loader variant="screen" label="Henter innlesing …" />
   </div>
 
-  {/* Egne kort for portabel regnskapsdump (uten SAF-T): tydelig skilt mellom
-      å flytte fra søsterprogrammet Kronel og å lese inn en Myntos-dump. */}
-  <div class="dump-grid" id="dump-cards" hidden>
-    <section class="card dump-card dump-card-kronel" id="kronel-dump-card" aria-labelledby="kronel-dump-tittel">
-      <div class="dump-card-head">
-        <KronelLogo class="dump-logo" />
-        <div>
-          <p class="dump-eyebrow">Fra søsterprogrammet uten KI</p>
-          <h2 class="card-title" id="kronel-dump-tittel">Flytt fra Kronel</h2>
-        </div>
-      </div>
-      <p class="card-hint">
-        Last opp en regnskapsdump (<code>kronel-dump-….zip</code>) fra Kronel. Kontoplan, parter,
-        produkter, bilag og alle bilagsbilder og PDF-er hentes inn samlet, helt uten SAF-T.
-      </p>
-      <form id="kronel-dump-form" class="dump-form" novalidate>
-        <label class="field">
-          <span>Kronel regnskapsdump (.zip)</span>
-          <input type="file" id="kronel-dump-file" accept=".zip,application/zip" />
-        </label>
-        <div class="actions">
-          <button type="submit" class="btn kronel-btn" id="kronel-dump-button">
-            Les inn fra Kronel
-          </button>
-        </div>
-        <div class="progress" id="kronel-dump-progress" hidden>
-          <div class="bar"><span id="kronel-dump-bar"></span></div>
-          <p class="card-hint" id="kronel-dump-progress-text"></p>
-        </div>
-        <p class="status" id="kronel-dump-status" hidden></p>
-      </form>
-    </section>
-
-    <section class="card dump-card dump-card-myntos" id="myntos-dump-card" aria-labelledby="myntos-dump-tittel">
-      <div class="dump-card-head">
-        <Logo class="dump-logo" />
-        <div>
-          <p class="dump-eyebrow">Gjenopprett eller flytt mellom selskaper</p>
-          <h2 class="card-title" id="myntos-dump-tittel">Importer Myntos-dump</h2>
-        </div>
-      </div>
-      <p class="card-hint">
-        Last opp en regnskapsdump (<code>myntos-dump-….zip</code>) eksportert fra Myntos under
-        SAF-T. Alle bilag, vedlegg (PDF og bilder), produkter og fakturaer leses inn og vises før
-        noe føres.
-      </p>
-      <form id="myntos-dump-form" class="dump-form" novalidate>
-        <label class="field">
-          <span>Myntos regnskapsdump (.zip)</span>
-          <input type="file" id="myntos-dump-file" accept=".zip,application/zip" />
-        </label>
-        <div class="actions">
-          <button type="submit" class="btn btn-primary" id="myntos-dump-button">
-            Les inn Myntos-dump
-          </button>
-        </div>
-        <div class="progress" id="myntos-dump-progress" hidden>
-          <div class="bar"><span id="myntos-dump-bar"></span></div>
-          <p class="card-hint" id="myntos-dump-progress-text"></p>
-        </div>
-        <p class="status" id="myntos-dump-status" hidden></p>
-      </form>
-    </section>
-  </div>
-
   {/* Opplastingen. Filene gjenkjennes automatisk og sendes en gang; regnskapsimporten skjer på serveren. */}
   <section class="card" id="upload-card" hidden>
     <h2 class="card-title">Last opp regnskapsfilene</h2>
@@ -145,8 +78,10 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
         />
         <span class="dropzone-title">Slipp eksportfiler fra det gamle programmet her</span>
         <span class="dropzone-hint">
-          Dra filene hit, eller trykk for å velge. SAF-T (XML/ZIP), Tripletex Årsregnskap (ZIP/CSV),
-          SIE4 (.se/.si), GBAT10, hovedbok/saldobalanse/lister (CSV/Excel) eller bilagsarkiv (ZIP/PDF).
+          Dra filene hit, eller trykk for å velge. SAF-T v1.30/v1.40 (XML/ZIP), Kronel- eller
+          Myntos-dump (ZIP), Tripletex Årsregnskap (ZIP/CSV), SIE4 (.se/.si), GBAT10,
+          hovedbok/saldobalanse/lister (CSV/Excel), bilagsarkiv (ZIP) eller Tripletex
+          bilagsutskrift (PDF).
         </span>
       </label>
       {/* Bare for programmer som har en samlet eksport med SAF-T-filene i
@@ -154,7 +89,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
       <p class="card-hint" id="program-export" hidden></p>
       <p class="card-hint" id="detect-busy" hidden>Gjenkjenner filformat og program …</p>
       <ul class="chosen" id="chosen" hidden></ul>
-      <details class="more">
+      <details class="more" id="upload-more">
         <summary>Flere valg</summary>
         <div class="more-grid">
           <label class="field">
@@ -164,6 +99,24 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
             </select>
             <span class="field-hint">
               Myntos oppdager formatet automatisk. Overstyr bare dersom du vil tvinge et bestemt format.
+            </span>
+          </label>
+          <label class="field">
+            <span>Fra og med år (valgfritt)</span>
+            <input
+              type="number"
+              id="upload-fra-aar"
+              min="1900"
+              max="2100"
+              step="1"
+              inputmode="numeric"
+              placeholder="F.eks. 2022"
+              list="upload-fra-aar-options"
+            />
+            <datalist id="upload-fra-aar-options"></datalist>
+            <span class="field-hint">
+              Tomt for alle år i filene. Hopper over tidligere år, for eksempel i komplett eksport
+              fra Fiken, og henter inngående balanse fra dette året.
             </span>
           </label>
           <label class="field">
@@ -625,6 +578,9 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     max-width: 22rem;
     flex: 1 1 16rem;
   }
+  #upload-fra-aar {
+    font-variant-numeric: tabular-nums;
+  }
   .program-matrix {
     list-style: none;
     padding: 0;
@@ -952,6 +908,257 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     margin-top: 1rem;
   }
 
+  /* --- Kontokobling og bankkontoer før føring ---------------------------- */
+  #import-card :global(.account-mapping) {
+    margin-top: 1.25rem;
+    display: grid;
+    gap: 0.9rem;
+  }
+  #import-card :global(.map-bank-section) {
+    padding: 1rem 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  #import-card :global(.map-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
+  #import-card :global(.map-head h3) {
+    margin: 0;
+  }
+  #import-card :global(.map-intro) {
+    margin: 0.35rem 0 0.75rem;
+    max-width: 65ch;
+  }
+  #import-card :global(.map-table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.91rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #import-card :global(.map-table th),
+  #import-card :global(.map-table td) {
+    text-align: left;
+    padding: 0.5rem 0.6rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  #import-card :global(.map-table th) {
+    font-size: 0.74rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--faint);
+    white-space: nowrap;
+  }
+  #import-card :global(.map-table tbody tr:last-child td) {
+    border-bottom: none;
+  }
+  #import-card :global(.map-table tr[data-edited='true']) {
+    background: var(--gold-soft);
+  }
+  #import-card :global(.map-main) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.45rem;
+  }
+  #import-card :global(.map-code) {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--fg-strong);
+    white-space: nowrap;
+  }
+  #import-card :global(.map-arrow) {
+    color: var(--faint);
+    user-select: none;
+  }
+  #import-card :global(.map-desc) {
+    color: var(--fg);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #import-card :global(.map-sub) {
+    font-size: 0.82rem;
+    color: var(--muted);
+    margin-top: 0.15rem;
+  }
+  #import-card :global(.map-badges) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    margin-top: 0.3rem;
+  }
+  #import-card :global(.map-col-action) {
+    width: 1%;
+    white-space: nowrap;
+    text-align: right;
+  }
+  #import-card :global(.map-editor-row td) {
+    padding: 0.75rem 0.85rem;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+  #import-card :global(.map-editor) {
+    display: grid;
+    gap: 0.65rem;
+    max-width: 44rem;
+  }
+  #import-card :global(.map-editor-fields) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem 1rem;
+    align-items: flex-end;
+  }
+  #import-card :global(.map-editor-fields .field) {
+    margin: 0;
+  }
+  #import-card :global(.map-editor-num) {
+    flex: 0 0 11rem;
+  }
+  #import-card :global(.map-editor-num input) {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+  }
+  #import-card :global(.map-editor-name) {
+    flex: 1 1 16rem;
+  }
+  #import-card :global(.map-existing-note),
+  #import-card :global(.map-loading-note),
+  #import-card :global(.map-editor-error) {
+    margin: 0;
+  }
+  #import-card :global(.map-bank-check) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+    color: var(--fg);
+    cursor: pointer;
+    width: fit-content;
+  }
+  #import-card :global(.map-editor-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  #import-card :global(.map-disclosure) {
+    border-top: 1px solid var(--border);
+    padding-top: 0.65rem;
+  }
+  #import-card :global(.map-disclosure > summary) {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 0.92rem;
+    font-weight: 600;
+    padding: 0.2rem 0;
+  }
+  #import-card :global(.map-disclosure > summary:hover) {
+    color: var(--fg-strong);
+  }
+  #import-card :global(.map-disclosure-body) {
+    margin-top: 0.7rem;
+    display: grid;
+    gap: 0.65rem;
+  }
+  #import-card :global(.map-toolbar) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem 0.9rem;
+  }
+  #import-card :global(input.map-search) {
+    flex: 1 1 15rem;
+    max-width: 24rem;
+    margin: 0;
+  }
+  #import-card :global(.map-filters) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  #import-card :global(.map-filter) {
+    padding: 0.3rem 0.72rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+  #import-card :global(.map-filter:hover) {
+    background: var(--surface-2);
+    color: var(--fg);
+  }
+  #import-card :global(.map-filter[aria-pressed='true']) {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  #import-card :global(.map-filter:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  #import-card :global(.map-all-scroll) {
+    max-height: 28rem;
+    overflow-y: auto;
+  }
+  #import-card :global(.map-empty),
+  #import-card :global(.map-footnote) {
+    margin: 0;
+  }
+  #import-card :global(.map-savebar) {
+    padding: 0.8rem 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--gold-line);
+    background: var(--gold-soft);
+    display: grid;
+    gap: 0.5rem;
+  }
+  #import-card :global(.map-savebar-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem 1rem;
+  }
+  #import-card :global(.map-savebar-text) {
+    margin: 0;
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--gold-ink);
+  }
+  #import-card :global(.map-savebar-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  #import-card :global(.map-unsaved-hint) {
+    margin: 0.4rem 0 0;
+    color: var(--gold-ink);
+    font-weight: 600;
+  }
+  @media (width < 46rem) {
+    #import-card :global(.map-edit-btn),
+    #import-card :global(.map-filter),
+    #import-card :global(.map-head .btn),
+    #import-card :global(.map-editor-actions .btn),
+    #import-card :global(.map-savebar-actions .btn) {
+      min-height: 44px;
+    }
+    #import-card :global(.map-editor-num) {
+      flex: 1 1 100%;
+    }
+  }
+
   .history {
     list-style: none;
     padding: 0;
@@ -972,76 +1179,6 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
   .history :global(.when) {
     color: var(--faint);
     font-variant-numeric: tabular-nums;
-  }
-
-  /* --- Regnskapsdump-kort (Kronel + Myntos) ------------------------------- */
-  .dump-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1rem;
-    margin-bottom: 1rem;
-  }
-  @media (width < 52rem) {
-    .dump-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-  .dump-card {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-    margin: 0;
-  }
-  .dump-card-kronel {
-    border-color: var(--kronel-line);
-    background: linear-gradient(155deg, var(--kronel-soft), var(--surface) 58%);
-  }
-  .dump-card-myntos {
-    border-color: var(--accent-line);
-    background: linear-gradient(155deg, var(--accent-soft), var(--surface) 58%);
-  }
-  .dump-card-head {
-    display: flex;
-    align-items: center;
-    gap: 0.8rem;
-  }
-  .dump-card-head .card-title {
-    margin: 0;
-  }
-  .dump-eyebrow {
-    margin: 0 0 0.15rem;
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-  .dump-card-head :global(.dump-logo) {
-    width: 2.35rem;
-    height: 2.35rem;
-    flex-shrink: 0;
-  }
-  .dump-form {
-    display: flex;
-    flex-direction: column;
-    gap: 0.65rem;
-    margin-top: auto;
-  }
-  .dump-form .field {
-    margin: 0;
-  }
-  .dump-form .actions {
-    margin-top: 0.15rem;
-  }
-  .kronel-btn {
-    background: var(--kronel-indigo);
-    color: var(--kronel-fg);
-    border-color: var(--kronel-indigo);
-  }
-  .kronel-btn:hover {
-    background: var(--kronel-indigo-hover);
-    border-color: var(--kronel-indigo-hover);
-    color: var(--kronel-fg);
   }
 
   /* --- Regneark-import (salgsfakturaer og utgifter) ----------------------- */
@@ -1210,68 +1347,49 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
   import { reportUnexpectedError } from '../lib/clienterrors';
   import {
     ApiError,
-    archiveDocumentImport,
     detectImportFiles,
-    discardDocumentImport,
     discardSaftImport,
     getDocumentImport,
     getSaftImport,
     getOpeningState,
-    getMvaOverview,
     importedDocumentUrl,
     listDocumentImports,
     listImportedDocuments,
     listSaftImports,
-    markMvaFiledElsewhere,
     postSaftImport,
-    readSaldobalanse,
-    uploadPrintouts,
+    updateSaftAccountMappings,
     uploadSaftFiles,
     type Company,
     type DetectedImportFile,
-    type DocumentImport,
-    type DocumentReview,
     type ImportedDocument,
     type ImportedDocumentPage,
     type LedgerFormatOverride,
-    type MvaPeriodRow,
-    type PrintedVoucher,
-    type SaftArchive,
-    type SaftComparisonReview,
+    type SaftAccountMappingUpdateItem,
     type SaftImport,
-    type SaftImportFinding,
-    type SaftMoveReview,
   } from '../lib/api';
+  import { renderComparisonView } from '../lib/tidligere_program/comparison_view';
+  import { mountExtraFiles } from '../lib/tidligere_program/extra_files';
   import {
-    downloadExpensesTemplate,
-    downloadSalesInvoicesTemplate,
-    importBilagZip,
-    importExpensesSpreadsheet,
-    importPartiesCsv,
-    importProductsCsv,
-    importSalesInvoicesSpreadsheet,
-    type ExpenseImportDefaultStatus,
-    type ExpenseSpreadsheetImportResponse,
-    type SalesInvoiceImportMode,
-    type SalesInvoiceSpreadsheetImportResponse,
-  } from '../lib/api_skatt_ekstra';
+    renderFailed,
+    renderPosted,
+    renderReview,
+    renderWorking,
+  } from '../lib/tidligere_program/import_review';
+  import { mountPrintoutsImport } from '../lib/tidligere_program/printouts_import';
+  import { mountSpreadsheetImport } from '../lib/tidligere_program/spreadsheet_import';
+  import {
+    collectDetectedYears,
+    parseStartYear,
+    syncStartYearOptions,
+  } from '../lib/tidligere_program/start_year';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, fileSize, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, fileSize, isoDate } from '../lib/format';
   import {
-    archiveLine,
     currentComparison,
     currentImport,
-    defaultFiledOn,
-    documentsIn,
     isWorking,
-    keepingDocuments,
-    postLabel,
     postedSummary,
-    skipReason,
-    summary,
-    termsToConfirm,
-    yearsToClose,
   } from '../lib/saftimport';
   import {
     documentsNote,
@@ -1280,23 +1398,13 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     initialProgram,
     programBySlug,
     programFromImport,
-    showsPrintouts,
     switchedNote,
     type Program,
   } from '../lib/programs';
-  import { classify, place, routeLabel, type UploadBox } from '../lib/uploadkind';
+  import { classify, place, type UploadBox } from '../lib/uploadkind';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
-  import {
-    archiveLabel,
-    archivedSummary,
-    currentDocumentImport,
-    documentsSummary,
-    documentsYear,
-  } from '../lib/vedlegg';
+  import { currentDocumentImport } from '../lib/vedlegg';
 
-  const MONTHS = [
-    'jan', 'feb', 'mar', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'des',
-  ];
   const POLL_MS = 1500;
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -1306,8 +1414,9 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
   const compareBody = el<HTMLDivElement>('#compare-body');
   const fileInput = el<HTMLInputElement>('#upload-files');
   const formatSelect = el<HTMLSelectElement>('#upload-format');
-  const extraBody = el<HTMLDivElement>('#extra-body');
-  const docsBody = el<HTMLDivElement>('#docs-body');
+  const fraAarInput = el<HTMLInputElement>('#upload-fra-aar');
+  const fraAarOptions = el<HTMLDataListElement>('#upload-fra-aar-options');
+  const uploadMore = el<HTMLDetailsElement>('#upload-more');
   const programSelect = el<HTMLSelectElement>('#program');
   const keptSearch = el<HTMLInputElement>('#kept-search');
 
@@ -1315,27 +1424,13 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
       så nettleseren slipper å laste opp arkivet to ganger. */
   const MAX_SERVER_DETECT_BYTES = 40 * 1024 * 1024;
 
-  interface ExtraQueuedFile {
-    file: File;
-    detected: DetectedImportFile;
-    partyDefault: 'kunde' | 'leverandor';
-    invoiceMode: SalesInvoiceImportMode;
-    expenseStatus: ExpenseImportDefaultStatus;
-    statusText: string;
-    statusTone: 'ok' | 'error' | '';
-    doneLinks: { href: string; label: string }[];
-    busy: boolean;
-  }
-
   let company: Company;
   let chosen: File[] = [];
+  let lastUploadRefusal = '';
   const detectedByKey = new Map<string, DetectedImportFile>();
-  let extraQueue: ExtraQueuedFile[] = [];
   let importJob: SaftImport | null = null;
   let compareJob: SaftImport | null = null;
   let history: SaftImport[] = [];
-  let docsChosen: File[] = [];
-  let docsJob: DocumentImport | null = null;
   let program: Program | null = null;
   // Innlesingen siden sist rettet programvalget etter, så valget bare rettes en gang.
   let correctedFor: number | null = null;
@@ -1372,12 +1467,6 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     return made;
   }
 
-  function tag(text: string, tone?: 'accent' | 'gold'): HTMLSpanElement {
-    const made = node('span', text, 'tag');
-    if (tone) made.dataset.tone = tone;
-    return made;
-  }
-
   function stepper(state: 'upload' | 'review' | 'done'): void {
     const order = ['upload', 'review', 'done'];
     for (const item of el('#stepper').querySelectorAll<HTMLLIElement>('li')) {
@@ -1387,519 +1476,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     }
   }
 
-  function findingItem(finding: SaftImportFinding): HTMLLIElement {
-    const item = node('li');
-    if (finding.year !== null) item.append(node('span', String(finding.year), 'year-tag'));
-    item.append(document.createTextNode(finding.message));
-    return item;
-  }
-
-  /** Feilene synlige, merknadene sammenfoldet: de er verdt å lese, ikke å bla forbi. */
-  function findings(target: HTMLElement, all: SaftImportFinding[]): void {
-    const errors = all.filter((f) => f.severity === 'feil');
-    const notes = all.filter((f) => f.severity === 'merknad');
-    if (errors.length > 0) {
-      const list = node('ul', undefined, 'findings errors');
-      list.append(...errors.map(findingItem));
-      target.append(list);
-    }
-    if (notes.length > 0) {
-      const details = node('details', undefined, 'notes');
-      details.append(node('summary', `${notes.length} ${notes.length === 1 ? 'merknad' : 'merknader'} å lese`));
-      const list = node('ul', undefined, 'findings');
-      list.append(...notes.map(findingItem));
-      details.append(list);
-      target.append(details);
-    }
-  }
-
-  /** En flis med antall og en kort, rullbar liste som kan filtreres når den er lang. */
-  function addTile(count: number, what: string, rows: [string, string][]): HTMLDetailsElement | null {
-    if (count === 0) return null;
-    const details = node('details');
-    const head = node('summary');
-    head.append(node('span', count.toLocaleString('nb-NO'), 'count'), node('span', what, 'what'));
-    details.append(head);
-    const list = node('ul');
-    const items = rows.map(([main, sub]) => {
-      const item = node('li');
-      item.append(node('span', main), node('span', sub, 'sub'));
-      return item;
-    });
-    list.append(...items);
-    if (rows.length > 12) {
-      const filter = node('input', undefined, 'filter');
-      filter.type = 'search';
-      filter.placeholder = 'Søk i listen';
-      filter.setAttribute('aria-label', `Søk i ${what}`);
-      filter.addEventListener('input', () => {
-        const wanted = filter.value.trim().toLowerCase();
-        items.forEach((item, index) => {
-          item.hidden = wanted !== '' && !rows[index]!.join(' ').toLowerCase().includes(wanted);
-        });
-      });
-      details.append(filter);
-    }
-    details.append(list);
-    return details;
-  }
-
   // --- Innlesingen -------------------------------------------------------------
-
-  function renderWorking(job: SaftImport): void {
-    const posting = job.status === 'posting';
-    const documents = keepingDocuments(job);
-    importBody.append(
-      node(
-        'h2',
-        documents ? 'Myntos tar vare på dokumentene' : posting ? 'Myntos fører regnskapet' : 'Myntos leser filene',
-        'card-title',
-      ),
-    );
-    importBody.append(node('p', job.step ?? 'Venter …', 'card-hint'));
-    const progress = node('div', undefined, 'progress');
-    const bar = node('div', undefined, 'bar');
-    const fill = node('span');
-    // Filene leses ett om gangen, og dokumentene i eksporten tas vare på ett om
-    // gangen; føringen av regnskapet er én operasjon uten delsteg å telle.
-    const known = (!posting || documents) && job.total > 0;
-    bar.dataset.indeterminate = String(!known);
-    if (known) fill.style.width = `${Math.max(8, Math.round((job.done / job.total) * 100))}%`;
-    bar.append(fill);
-    progress.append(bar);
-    importBody.append(progress);
-    const note = node(
-      'p',
-      'Arbeidet skjer hos Myntos, ikke i nettleseren. Du kan lukke siden eller gjøre noe annet ' +
-        'imens: når du kommer tilbake, står resultatet her.',
-      'working-note',
-    );
-    importBody.append(note);
-  }
-
-  function renderFailed(job: SaftImport): void {
-    importBody.append(node('h2', 'Filene kunne ikke leses', 'card-title'));
-    importBody.append(node('p', 'Ingenting er ført. Rett det meldingen sier, og last opp på nytt over.', 'card-hint'));
-    const status = node('p', job.error ?? 'Ukjent feil.', 'status');
-    status.dataset.tone = 'error';
-    importBody.append(status);
-    const actions = node('div', undefined, 'links');
-    actions.append(button('Forkast', 'btn btn-ghost', () => void discard(job)));
-    importBody.append(actions);
-  }
-
-  function yearsTable(review: SaftMoveReview): HTMLDivElement {
-    const wrap = node('div', undefined, 'table-scroll');
-    const table = node('table', undefined, 'years');
-    const head = node('tr');
-    for (const [text, numeric] of [
-      ['År', false],
-      ['Periode', false],
-      ['Bilag', true],
-      ['Måneder', false],
-      ['', false],
-    ] as const) {
-      head.append(node('th', text, numeric ? 'num' : undefined));
-    }
-    const thead = node('thead');
-    thead.append(head);
-    const body = node('tbody');
-    for (const year of review.years) {
-      const row = node('tr');
-      const status = node('td');
-      if (year.opened) status.append(tag('Nytt år i Myntos', 'accent'), document.createTextNode(' '));
-      if (!year.complete) status.append(tag('Ikke ferdig', 'gold'), document.createTextNode(' '));
-      if (year.already_imported > 0) status.append(tag(`${year.already_imported} hentet før`));
-      row.append(
-        node('td', String(year.year)),
-        node('td', `${isoDate(year.start_date)} – ${isoDate(year.through)}`),
-        node('td', year.vouchers.toLocaleString('nb-NO'), 'num'),
-        node('td', year.months.map((m) => MONTHS[m.month - 1]).join(' ')),
-        status,
-      );
-      body.append(row);
-    }
-    table.append(thead, body);
-    wrap.append(table);
-    return wrap;
-  }
-
-  function openingLine(review: SaftMoveReview): HTMLParagraphElement | null {
-    const opening = review.opening;
-    if (opening === null) return null;
-    const text =
-      opening.action === 'none'
-        ? `Filen for ${opening.year} har ingen saldoer per 1. januar, så regnskapet starter på null` +
-          (opening.replaces !== null
-            ? `. Inngående balanse for ${opening.replaces_year} (bilag ${opening.replaces}) reverseres.`
-            : '.')
-        : opening.action === 'keep'
-          ? `Inngående balanse per 1. januar ${opening.year} er ført fra før og blir stående.`
-        : opening.action === 'replace'
-          ? `Inngående balanse føres per 1. januar ${opening.year} fra filen for ${opening.year}, ` +
-            `${opening.lines} linjer. Den som er ført for ${opening.replaces_year} (bilag ` +
-            `${opening.replaces}), reverseres.`
-          : `Inngående balanse føres per 1. januar ${opening.year} fra filen for ${opening.year}, ` +
-            `${opening.lines} linjer.`;
-    return node('p', text);
-  }
-
-  function renderReview(job: SaftImport, review: SaftMoveReview): void {
-    importBody.append(node('h2', 'Dette blir ført', 'card-title'));
-    if (job.error !== null) {
-      const status = node('p', job.error, 'status');
-      status.dataset.tone = 'error';
-      importBody.append(status);
-    }
-    importBody.append(node('p', summary(review)));
-    importBody.append(yearsTable(review));
-    const opening = openingLine(review);
-    if (opening !== null) importBody.append(opening);
-
-    const adds = node('div', undefined, 'adds');
-    const tiles = [
-      addTile(
-        review.accounts_to_add.length,
-        'kontoer legges til i kontoplanen',
-        review.accounts_to_add.map((add) => [
-          `${add.number} ${add.description}`,
-          add.source_accounts.join(', '),
-        ]),
-      ),
-      addTile(
-        review.parties_to_add.length,
-        'kunder og leverandører legges til',
-        review.parties_to_add.map((add) => [
-          add.name,
-          `${add.party_type === 'kunde' ? 'kunde' : 'leverandør'}${add.orgnr ? `, ${orgnummer(add.orgnr)}` : ''}`,
-        ]),
-      ),
-      addTile(
-        review.dimensions_to_add.length,
-        'avdelinger og produkter legges til',
-        review.dimensions_to_add.map((add) => [
-          `${add.value} ${add.description}`,
-          add.dimension_description,
-        ]),
-      ),
-    ].filter((tile): tile is HTMLDetailsElement => tile !== null);
-    if (tiles.length > 0) {
-      importBody.append(node('h3', 'Legges til i Myntos'));
-      adds.append(...tiles);
-      importBody.append(adds);
-    }
-    importBody.append(...archivesSection(review.archives));
-    findings(importBody, review.findings);
-
-    const confirm = node('div', undefined, 'confirm');
-    if (review.postable) {
-      confirm.append(
-        node(
-          'p',
-          'Alt føres samlet, og bilagene kan ikke endres etterpå. Rettelser gjøres i det gamle ' +
-            'programmet.',
-          'card-hint',
-        ),
-      );
-    } else if (documentsIn(review) > 0) {
-      confirm.append(
-        node(
-          'p',
-          'Bilagene er hentet fra før, så bare dokumentene tas vare på. Det som tas vare på, kan ' +
-            'ikke slettes: bokføringsloven krever at dokumentasjonen oppbevares i fem år etter ' +
-            'regnskapsåret.',
-          'card-hint',
-        ),
-      );
-    }
-    const actions = node('div', undefined, 'links');
-    const post = button(postLabel(review), 'btn btn-primary', () => void startPosting(job));
-    post.disabled = !job.may_post;
-    actions.append(post, button('Forkast', 'btn btn-ghost', () => void discard(job)));
-    confirm.append(actions);
-    if (
-      review.postable &&
-      !job.may_post &&
-      (review.accounts_to_add.length > 0 || review.dimensions_to_add.length > 0)
-    ) {
-      confirm.append(
-        node(
-          'p',
-          'Bare en administrator eller eier kan legge til kontoer i kontoplanen og avdelinger, og ' +
-            'dermed føre dette.',
-          'card-hint',
-        ),
-      );
-    }
-    if (!job.files_kept) {
-      confirm.append(
-        node('p', 'Filene er slettet etter 14 dager. Forkast og last dem opp på nytt.', 'card-hint'),
-      );
-    }
-    importBody.append(confirm);
-  }
-
-  /** Dokumentene i eksporten: hvor mange, i hvilke mapper, og det som ikke blir med. */
-  function archivesSection(archives: SaftArchive[]): HTMLElement[] {
-    if (archives.length === 0) return [];
-    const parts: HTMLElement[] = [node('h3', 'Dokumentene i eksporten')];
-    const hasDump = archives.some((a) => Boolean(a.dump_source));
-    for (const archive of archives) {
-      parts.push(node('p', archiveLine(archive)));
-      const tiles = [
-        addTile(
-          archive.voucher_attachments ?? 0,
-          'bilagsvedlegg legges rett på bilagene',
-          [['PDF-er og kvitteringsbilder', 'Kobles automatisk til hvert bilag']],
-        ),
-        addTile(
-          archive.products_count ?? 0,
-          'produkter i dumpen',
-          [['Produktregister', 'Nye produkter legges til automatisk']],
-        ),
-        addTile(
-          archive.documents,
-          'dokumenter tas vare på',
-          archive.folders.map((folder) => [
-            folder.name === '' ? 'Øverst i eksporten' : folder.name,
-            `${folder.documents.toLocaleString('nb-NO')} ${folder.documents === 1 ? 'dokument' : 'dokumenter'}`,
-          ]),
-        ),
-        addTile(
-          archive.skipped_count,
-          archive.skipped_count === 1 ? 'fil tas ikke vare på' : 'filer tas ikke vare på',
-          archive.skipped.map((file) => [file.path, skipReason(file.reason)]),
-        ),
-      ].filter((tile): tile is HTMLDetailsElement => tile !== null);
-      if (tiles.length > 0) {
-        const adds = node('div', undefined, 'adds');
-        adds.append(...tiles);
-        parts.push(adds);
-      }
-    }
-    parts.push(
-      node(
-        'p',
-        hasDump
-          ? 'Bilagsvedleggene (PDF og bilder) kobles automatisk rett på hvert bilag i bilagsarkivet. ' +
-            'Øvrige dokumenter som fakturaer, rapporter og vedlegg tas vare på under «Dokumenter fra eksporten» på denne siden.'
-          : 'Dokumentene legges ikke på bilagene, fordi eksporten ikke sier hvilket bilag hvert av dem ' +
-            'hører til. De tas vare på med mappen de lå i, og du finner dem under «Dokumenter fra ' +
-            'eksporten» på denne siden.',
-        'card-hint',
-      ),
-    );
-    return parts;
-  }
-
-  function renderPosted(job: SaftImport, result: SaftMoveReview): void {
-    importBody.append(
-      node('h2', result.postable ? 'Regnskapet er hentet' : 'Dokumentene fra eksporten', 'card-title'),
-    );
-    const said = postedSummary(result);
-    if (said !== '') {
-      const done = node('p', said, 'status');
-      done.dataset.tone = 'ok';
-      importBody.append(done);
-    }
-    if (job.error_code === 'documents_not_kept') {
-      // Regnskapet er ført; det som står igjen, er resten av dokumentene, og
-      // filene er beholdt til det er gjort (backend saft/jobs.py).
-      const stopped = node('p', job.error ?? 'Ikke alle dokumentene ble tatt vare på.', 'status');
-      stopped.dataset.tone = 'error';
-      importBody.append(stopped);
-      if (job.may_post) {
-        const again = node('div', undefined, 'links');
-        again.append(
-          button('Ta vare på resten av dokumentene', 'btn btn-primary', () => void startPosting(job)),
-        );
-        importBody.append(again);
-      }
-    }
-    if (!result.postable) return;
-    importBody.append(
-      node(
-        'p',
-        'Bilagene står i journalen «Bilag fra tidligere regnskapsprogram». De vises under Bilag, ' +
-          'ikke under Betaling, og teller i saldoene, mva-meldingen og årsoppgjøret.',
-        'card-hint',
-      ),
-    );
-    const links = node('div', undefined, 'links');
-    const last = Math.max(...result.years.map((year) => year.year));
-    links.append(link(`/bilag/?aar=${last}&journal=IMPORT`, 'Se bilagene', 'btn btn-primary'));
-    links.append(link(`/bilag/?aar=${last}&konto=1920`, 'Inn og ut av banken'));
-    const toClose = yearsToClose(result);
-    if (toClose.length > 0) links.append(link('/arsavslutning/', `Avslutt ${toClose[0]}`));
-    importBody.append(links);
-    if (toClose.length > 0) {
-      importBody.append(
-        node(
-          'p',
-          `${toClose.join(', ')} er ferdig i det gamle programmet, men åpent i Myntos. Avslutt ` +
-            'årene under Årsavslutning, eldste først.',
-          'card-hint',
-        ),
-      );
-    }
-    const terms = node('div', undefined, 'vat-terms');
-    importBody.append(terms);
-    void renderVatTerms(terms, result.years.map((year) => year.year));
-
-    const ameldingHint = node('div', undefined, 'vat-terms');
-    ameldingHint.append(
-      node('h3', 'Har du hatt lønn i det gamle programmet?'),
-      node(
-        'p',
-        'For å unngå falske varsler på Frister og dobbeltrapportering kan du hente A07 fra Skatteetaten, laste opp a-melding PDF eller merke leverte måneder under A-melding.',
-        'card-hint',
-      ),
-      link('/amelding/', 'Gå til A-melding og avstemming →', 'btn btn-ghost btn-small'),
-    );
-    importBody.append(ameldingHint);
-  }
-
-  // --- Mva-terminene det gamle programmet leverte -------------------------------
-
-  /** En termin å spørre om, med meldingen den hører til for et selskap med to. */
-  interface TermQuestion {
-    row: MvaPeriodRow;
-    naering: string | null;
-    naeringLabel: string | null;
-  }
-
-  /**
-   * Spør hvilke terminer i årene som ble hentet det gamle programmet leverte.
-   *
-   * Her og ikke bare på Mva-siden, fordi det er nå personen vet svaret: de har
-   * akkurat hentet regnskapet fra programmet som leverte dem. Uten svaret står
-   * hver termin som forsinket med «Send» på Mva-siden, og en ny melding for en
-   * termin erstatter den forrige hos Skatteetaten. Det samme spørsmålet står
-   * på Mva-siden termin for termin; dette er alle på én gang.
-   *
-   * Terminene der filene har det gamle programmets mva-oppgjør er krysset av
-   * på forhånd, de andre ikke: oppgjøret er et tegn, men utsagnet er personens.
-   */
-  async function renderVatTerms(box: HTMLDivElement, years: number[]): Promise<void> {
-    box.replaceChildren();
-    if (!canInCompany(company, 'ledger:write')) return;
-    const questions: TermQuestion[] = [];
-    try {
-      for (const year of years) {
-        const main = await getMvaOverview(company.id, year);
-        if (!main.vat_registered) return;
-        const meldinger = [main];
-        for (const other of main.naeringer.filter((n) => !n.is_main)) {
-          meldinger.push(await getMvaOverview(company.id, year, other.category));
-        }
-        const two = main.naeringer.length > 1;
-        for (const overview of meldinger) {
-          const label = main.naeringer.find((n) => n.category === overview.naering)?.label ?? null;
-          for (const row of termsToConfirm(overview.periods)) {
-            questions.push({
-              row,
-              naering: two ? overview.naering : null,
-              naeringLabel: two ? label : null,
-            });
-          }
-        }
-      }
-    } catch {
-      // Spørsmålet er en snarvei; Mva-siden spør om det samme termin for termin.
-      return;
-    }
-    if (questions.length === 0) return;
-
-    box.append(node('h3', 'Mva-meldingene det gamle programmet leverte'));
-    box.append(
-      node(
-        'p',
-        'Kryss av terminene som ble levert fra det gamle programmet. Da står de ikke som ' +
-          'forsinket, og Myntos sender ikke en ny melding for dem: en ny melding for en termin ' +
-          'erstatter den forrige hos Skatteetaten. Terminene der filene har det gamle ' +
-          'programmets mva-oppgjør er krysset av.',
-        'card-hint',
-      ),
-    );
-    const list = node('ul', undefined, 'term-list');
-    const boxes: { box: HTMLInputElement; question: TermQuestion }[] = [];
-    for (const question of questions) {
-      const { row } = question;
-      const item = node('li');
-      const label = node('label');
-      const check = node('input');
-      check.type = 'checkbox';
-      check.checked = row.elsewhere_proposal !== null;
-      const amount = row.fastsatt_merverdiavgift;
-      const proposal = row.elsewhere_proposal;
-      const what =
-        `${kroner(amount.replace(/^-/, ''))} ${amount.startsWith('-') ? 'til gode' : 'å betale'} etter Myntos · ` +
-        (proposal === null
-          ? 'ikke noe mva-oppgjør i filene'
-          : `mva-oppgjør i filene, bilag ${proposal.voucher_no}` +
-            (proposal.matches ? '' : `, som sier ${kroner(proposal.amount)}`));
-      label.append(
-        check,
-        node('span', question.naeringLabel === null ? row.label : `${row.label}, ${question.naeringLabel}`),
-        node('span', what, 'muted'),
-      );
-      item.append(label);
-      list.append(item);
-      boxes.push({ box: check, question });
-    }
-    box.append(list);
-    const button = node('button', 'Merk som levert fra det gamle programmet', 'btn btn-primary');
-    button.type = 'button';
-    const status = node('p', undefined, 'status');
-    status.hidden = true;
-    box.append(button, status);
-
-    button.addEventListener('click', () => {
-      const chosen = boxes.filter((b) => b.box.checked).map((b) => b.question);
-      if (chosen.length === 0) {
-        setStatus(status, 'Kryss av minst en termin.');
-        return;
-      }
-      button.disabled = true;
-      void (async () => {
-        const today = todayIso();
-        let marked = 0;
-        try {
-          for (const { row, naering } of chosen) {
-            button.textContent = `Merker ${marked + 1} av ${chosen.length} …`;
-            const proposal = row.elsewhere_proposal;
-            await markMvaFiledElsewhere(company.id, {
-              aar: row.year,
-              termin: row.termin,
-              naering,
-              filed_on: defaultFiledOn(row, today),
-              amount: proposal?.amount ?? null,
-              voucher_id: proposal?.voucher_id ?? null,
-            });
-            marked += 1;
-          }
-        } catch (error: unknown) {
-          button.disabled = false;
-          button.textContent = 'Merk som levert fra det gamle programmet';
-          setStatus(
-            status,
-            (marked > 0 ? `${marked} av ${chosen.length} er merket. ` : '') +
-              (error instanceof ApiError ? error.message : 'Vi fikk ikke merket terminene.'),
-          );
-          return;
-        }
-        await renderVatTerms(box, years);
-        const done = node(
-          'p',
-          `${marked} ${marked === 1 ? 'termin er merket' : 'terminer er merket'} som sendt fra et ` +
-            'annet program. Du ser dem under Mva-melding, der merkingen også kan angres.',
-          'status',
-        );
-        done.dataset.tone = 'ok';
-        box.append(done);
-      })();
-    });
-  }
 
   function renderImport(): void {
     const job = importJob;
@@ -1909,7 +1486,6 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     // og etter en som ikke kunne leses.
     const settled = job === null || job.status === 'posted' || job.status === 'failed';
     const mayUpload = canInCompany(company, 'ledger:write') && settled;
-    show(el('#dump-cards'), mayUpload);
     show(el('#upload-card'), mayUpload);
     show(el('#spreadsheet-card'), canInCompany(company, 'ledger:write'));
     show(el('#import-card'), job !== null);
@@ -1918,18 +1494,41 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
       return;
     }
     if (isWorking(job)) {
-      renderWorking(job);
+      renderWorking(importBody, job);
       stepper(job.status === 'posting' ? 'done' : 'upload');
     } else if (job.status === 'failed') {
-      renderFailed(job);
+      renderFailed(importBody, job, (target) => void discard(target));
       stepper('upload');
     } else if (job.status === 'ready' && job.review?.kind === 'import') {
-      renderReview(job, job.review);
+      renderReview(importBody, {
+        company,
+        job,
+        review: job.review,
+        onPost: (target) => void startPosting(target),
+        onDiscard: (target) => void discard(target),
+        onSaveMappings: saveAccountMappings,
+      });
       stepper('review');
     } else if (job.status === 'posted' && job.result !== null) {
-      renderPosted(job, job.result);
+      renderPosted(importBody, {
+        company,
+        job,
+        result: job.result,
+        onPost: (target) => void startPosting(target),
+      });
       stepper('done');
     }
+  }
+
+  async function saveAccountMappings(
+    job: SaftImport,
+    mappings: SaftAccountMappingUpdateItem[],
+  ): Promise<void> {
+    const updated = await updateSaftAccountMappings(company.id, job.id, mappings);
+    importJob = updated;
+    history = [updated, ...history.filter((item) => item.id !== updated.id)];
+    renderImport();
+    schedule();
   }
 
   async function discard(job: SaftImport): Promise<void> {
@@ -1957,185 +1556,13 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
 
   // --- Vedleggene fra Tripletex -------------------------------------------------
 
-  function renderDocs(): void {
-    const job = docsJob;
-    docsBody.replaceChildren();
-    // Opplastingen står klar når ingenting venter på å bli sett over eller er
-    // under arbeid, som for SAF-T-filene over.
-    const settled = job === null || job.status === 'posted' || job.status === 'failed';
-    const may = canInCompany(company, 'ledger:write');
-    show(el('#docs-form'), may && settled);
-    // Bare for programmet som skriver ut bilagene (lib/programs.ts).
-    show(el('#docs-card'), showsPrintouts(program) && (may || job !== null));
-    if (job === null) return;
-    if (job.status === 'reading' || job.status === 'posting') {
-      renderDocsWorking(job);
-    } else if (job.status === 'failed') {
-      renderDocsFailed(job);
-    } else if (job.status === 'ready' && job.review !== null) {
-      renderDocsReview(job, job.review);
-    } else if (job.status === 'posted' && job.result !== null) {
-      renderDocsArchived(job.result);
-    }
-  }
-
-  function renderDocsWorking(job: DocumentImport): void {
-    const archiving = job.status === 'posting';
-    docsBody.append(
-      node('h3', archiving ? 'Myntos legger dokumentene i bilagsarkivet' : 'Myntos leser utskriftene'),
-    );
-    docsBody.append(node('p', job.step ?? 'Venter …', 'card-hint'));
-    const progress = node('div', undefined, 'progress');
-    const bar = node('div', undefined, 'bar');
-    const fill = node('span');
-    const known = !archiving && job.total > 0;
-    bar.dataset.indeterminate = String(!known);
-    if (known) fill.style.width = `${Math.max(8, Math.round((job.done / job.total) * 100))}%`;
-    bar.append(fill);
-    progress.append(bar);
-    docsBody.append(progress);
-    docsBody.append(
-      node(
-        'p',
-        'Arbeidet skjer hos Myntos, ikke i nettleseren. Du kan lukke siden imens: når du kommer ' +
-          'tilbake, står resultatet her.',
-        'working-note',
-      ),
-    );
-  }
-
-  function renderDocsFailed(job: DocumentImport): void {
-    docsBody.append(node('h3', 'Utskriftene kunne ikke leses'));
-    const status = node('p', job.error ?? 'Ukjent feil.', 'status');
-    status.dataset.tone = 'error';
-    docsBody.append(status);
-    const actions = node('div', undefined, 'links');
-    actions.append(button('Forkast', 'btn btn-ghost', () => void discardDocs(job)));
-    docsBody.append(actions);
-  }
-
-  function voucherRows(vouchers: PrintedVoucher[], sub: (v: PrintedVoucher) => string): [string, string][] {
-    return vouchers.map((voucher) => [`Bilag ${voucher.number}`, sub(voucher)]);
-  }
-
-  function renderDocsReview(job: DocumentImport, review: DocumentReview): void {
-    docsBody.append(node('h3', 'Dette legges i bilagsarkivet'));
-    if (job.error !== null) {
-      const status = node('p', job.error, 'status');
-      status.dataset.tone = 'error';
-      docsBody.append(status);
-    }
-    docsBody.append(node('p', documentsSummary(review)));
-    const by = (action: PrintedVoucher['action']) => review.vouchers.filter((v) => v.action === action);
-    const tiles = [
-      addTile(
-        review.to_attach,
-        'bilag får vedleggene sine',
-        voucherRows(by('attach'), (v) => v.targets.map((t) => t.voucher_no).join(', ')),
-      ),
-      addTile(
-        review.no_attachments,
-        'bilag har ingen vedlegg',
-        voucherRows(by('no_attachments'), (v) => (v.printed_on === null ? '' : isoDate(v.printed_on))),
-      ),
-      addTile(
-        review.not_in_books,
-        'bilag finnes ikke i Myntos',
-        voucherRows(by('not_in_books'), (v) => (v.printed_on === null ? '' : isoDate(v.printed_on))),
-      ),
-      addTile(
-        review.already_attached,
-        'bilag har dokumentet fra før',
-        voucherRows(by('already_attached'), (v) => v.targets.map((t) => t.voucher_no).join(', ')),
-      ),
-      addTile(
-        review.too_large,
-        'bilag er for store',
-        voucherRows(by('too_large'), (v) => fileSize(v.byte_size ?? 0)),
-      ),
-    ].filter((tile): tile is HTMLDetailsElement => tile !== null);
-    if (tiles.length > 0) {
-      const adds = node('div', undefined, 'adds');
-      adds.append(...tiles);
-      docsBody.append(adds);
-    }
-    findings(docsBody, review.findings);
-
-    const confirm = node('div', undefined, 'confirm');
-    if (review.postable) {
-      confirm.append(
-        node(
-          'p',
-          'Hvert bilag blir en PDF med Tripletex-siden først og vedleggene etter, slik Tripletex ' +
-            'skrev dem ut. Det som legges i bilagsarkivet, kan ikke tas ut igjen: bokføringsloven ' +
-            'krever at dokumentasjonen oppbevares i fem år etter regnskapsåret.',
-          'card-hint',
-        ),
-      );
-    }
-    const actions = node('div', undefined, 'links');
-    const archive = button(archiveLabel(review), 'btn btn-primary', () => void startArchiving(job));
-    archive.disabled = !job.may_post;
-    actions.append(archive, button('Forkast', 'btn btn-ghost', () => void discardDocs(job)));
-    confirm.append(actions);
-    if (!job.files_kept) {
-      confirm.append(
-        node('p', 'Utskriftene er slettet etter 14 dager. Forkast og last dem opp på nytt.', 'card-hint'),
-      );
-    }
-    docsBody.append(confirm);
-  }
-
-  function renderDocsArchived(result: DocumentReview): void {
-    docsBody.append(node('h3', 'Vedleggene er lagt i bilagsarkivet'));
-    const done = node('p', archivedSummary(result), 'status');
-    done.dataset.tone = 'ok';
-    docsBody.append(done);
-    docsBody.append(
-      node(
-        'p',
-        'Du finner dem under Bilag, der «Bare bilag med dokument» viser dem alene: trykk på et ' +
-          'bilagsnummer for å se linjene og dokumentet. Har du flere måneder, laster du opp neste ' +
-          'utskrift over.',
-        'card-hint',
-      ),
-    );
-    const year = documentsYear(result);
-    const links = node('div', undefined, 'links');
-    links.append(
-      // Bare bilagene som fikk dokumenter: et år er hundrevis av bilag fra
-      // januar av, og septembers lå fire «Vis flere» ned (2026-10-22).
-      link(
-        year === null
-          ? '/bilag/?journal=IMPORT&dokument=1'
-          : `/bilag/?aar=${year}&journal=IMPORT&dokument=1`,
-        'Se bilagene med dokument',
-        'btn btn-primary',
-      ),
-    );
-    docsBody.append(links);
-  }
-
-  async function discardDocs(job: DocumentImport): Promise<void> {
-    try {
-      await discardDocumentImport(company.id, job.id);
-    } catch (error: unknown) {
-      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke forkastet utskriftene.');
-      return;
-    }
-    docsJob = currentDocumentImport(await listDocumentImports(company.id).catch(() => []));
-    renderDocs();
-  }
-
-  async function startArchiving(job: DocumentImport): Promise<void> {
-    try {
-      docsJob = await archiveDocumentImport(company.id, job.id);
-      renderDocs();
-      schedule();
-    } catch (error: unknown) {
-      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke lagt vedleggene i bilagsarkivet.');
-    }
-  }
+  const printoutsImport = mountPrintoutsImport({
+    getCompany: () => company,
+    getProgram: () => program,
+    pageStatus,
+    onAddFiles: (files) => void addFiles(files, 'printout'),
+    onSchedule: () => schedule(),
+  });
 
   // --- Dokumentene fra eksporten -------------------------------------------------
 
@@ -2200,7 +1627,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
       anchor.href = guide.href;
       anchor.textContent = guide.text;
     }
-    renderDocs();
+    printoutsImport.render();
   }
 
   function choose(next: Program | null): void {
@@ -2230,112 +1657,8 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
 
   // --- Sammenligningen ---------------------------------------------------------
 
-  function compareTable(headings: string[], rows: string[][], numeric: number[]): HTMLDivElement {
-    const wrap = node('div', undefined, 'table-scroll');
-    const table = node('table');
-    const head = node('tr');
-    headings.forEach((text, index) => head.append(node('th', text, numeric.includes(index) ? 'num' : undefined)));
-    const thead = node('thead');
-    thead.append(head);
-    const body = node('tbody');
-    for (const values of rows) {
-      const row = node('tr');
-      values.forEach((text, index) => row.append(node('td', text, numeric.includes(index) ? 'num' : undefined)));
-      body.append(row);
-    }
-    table.append(thead, body);
-    wrap.append(table);
-    return wrap;
-  }
-
   function renderComparison(): void {
-    compareBody.replaceChildren();
-    const job = compareJob;
-    if (job === null) return;
-    if (isWorking(job)) {
-      compareBody.append(node('p', job.step ?? 'Sammenligner …', 'card-hint'));
-      return;
-    }
-    if (job.status === 'failed') {
-      const status = node('p', job.error ?? 'Filen kunne ikke leses.', 'status');
-      status.dataset.tone = 'error';
-      compareBody.append(status);
-      return;
-    }
-    const result = job.review;
-    if (result === null || result.kind !== 'sammenligning') return;
-    renderComparisonResult(result);
-  }
-
-  function renderComparisonResult(result: SaftComparisonReview): void {
-    const span = `fra ${isoDate(result.start_date)} til ${isoDate(result.through)}`;
-    const verdict = node(
-      'p',
-      result.matches
-        ? `Alt stemmer ${span}: ${result.accounts_compared} kontoer, ${result.parties_compared} ` +
-            `kunder og leverandører og mva for ${result.terms_compared} terminer er likt i begge programmene.`
-        : `De to programmene skiller lag ${span}: ${result.accounts.length} kontoer, ` +
-            `${result.parties.length} kunder og leverandører og ${result.vat.length} mva-linjer er ulike.`,
-      'status',
-    );
-    verdict.dataset.tone = result.matches ? 'ok' : 'error';
-    compareBody.append(verdict);
-    if (result.accounts.length > 0) {
-      compareBody.append(node('h3', 'Kontoer'));
-      compareBody.append(
-        compareTable(
-          ['Konto', 'I filen', 'I Myntos', 'Forskjell', 'Måneder'],
-          result.accounts.map((row) => [
-            `${row.account_number} ${row.description}`,
-            kroner(row.in_file),
-            kroner(row.in_myntos),
-            kroner(row.difference),
-            row.months.map((m) => MONTHS[m - 1]).join(' '),
-          ]),
-          [1, 2, 3],
-        ),
-      );
-    }
-    if (result.parties.length > 0) {
-      compareBody.append(node('h3', 'Kunder og leverandører'));
-      compareBody.append(
-        compareTable(
-          ['Navn', 'I filen', 'I Myntos', 'Forskjell'],
-          result.parties.map((row) => [
-            `${row.name}${row.party_id === null ? ' (ikke i Myntos)' : ''}`,
-            kroner(row.in_file),
-            kroner(row.in_myntos),
-            kroner(row.difference),
-          ]),
-          [1, 2, 3],
-        ),
-      );
-    }
-    if (result.vat.length > 0) {
-      compareBody.append(node('h3', 'Mva per termin'));
-      compareBody.append(
-        compareTable(
-          ['Termin', 'Kode', 'Grunnlag i filen', 'Grunnlag i Myntos', 'Mva i filen', 'Mva i Myntos'],
-          result.vat.map((row) => [
-            row.termin,
-            row.spesifikasjon === null ? row.code : `${row.code} (${row.spesifikasjon})`,
-            kroner(row.base_in_file),
-            kroner(row.base_in_myntos),
-            kroner(row.vat_in_file),
-            kroner(row.vat_in_myntos),
-          ]),
-          [2, 3, 4, 5],
-        ),
-      );
-    }
-    if (result.findings.length > 0) {
-      const details = node('details', undefined, 'notes');
-      details.append(node('summary', 'Hva som ble sammenlignet'));
-      const list = node('ul', undefined, 'findings');
-      list.append(...result.findings.map((f) => node('li', f.message)));
-      details.append(list);
-      compareBody.append(details);
-    }
+    renderComparisonView(compareBody, compareJob);
   }
 
   // --- Historikk og polling ----------------------------------------------------
@@ -2359,7 +1682,8 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     const working = [importJob, compareJob].filter(
       (job): job is SaftImport => job !== null && isWorking(job),
     );
-    const docs = docsJob !== null && isWorking(docsJob) ? docsJob : null;
+    const currentDocs = printoutsImport.getJob();
+    const docs = currentDocs !== null && isWorking(currentDocs) ? currentDocs : null;
     if (working.length === 0 && docs === null) return;
     timer = window.setTimeout(() => {
       void Promise.all([
@@ -2377,12 +1701,12 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
             }
             history = [job, ...history.filter((item) => item.id !== job.id)];
           }
-          if (freshDocs !== null) docsJob = freshDocs;
+          if (freshDocs !== null) printoutsImport.setJob(freshDocs);
           correctProgram(importJob);
           renderImport();
           renderComparison();
           renderHistory();
-          renderDocs();
+          printoutsImport.render();
         })
         .catch((error: unknown) => {
           // Et mistet svar er ikke en feil ved innlesingen: neste runde spør igjen.
@@ -2441,227 +1765,19 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
       }),
     );
     show(list, chosen.length > 0);
+    syncStartYearOptions(fraAarOptions, collectDetectedYears(chosen, detectedByKey, fileKey));
   }
 
-  function renderExtra(): void {
-    const card = el('#extra-card');
-    show(card, extraQueue.length > 0);
-    if (extraQueue.length === 0) {
-      extraBody.replaceChildren();
-      return;
-    }
-    const mayWrite = canInCompany(company, 'ledger:write');
-    extraBody.replaceChildren(
-      ...extraQueue.map((entry, index) => {
-        const route = entry.detected.target_route;
-        const wrap = node('div', undefined, 'extra-item');
-        const head = node('div', undefined, 'extra-head');
-        const title = node('div');
-        const badge = node('span', routeLabel(route), 'detect-badge');
-        title.append(badge, document.createTextNode(' '), node('strong', entry.file.name));
-        title.append(node('span', fileSize(entry.file.size), 'size'));
-        head.append(
-          title,
-          button('Fjern', 'btn btn-ghost btn-small', () => {
-            extraQueue = extraQueue.filter((_, i) => i !== index);
-            renderExtra();
-          }),
-        );
-        wrap.append(head, node('p', entry.detected.summary, 'card-hint'));
+  // --- Gjenkjente tilleggsfiler og regneark-import ----------------------------
 
-        const controls = node('div', undefined, 'extra-controls');
-        if (route === 'parties') {
-          const select = node('select');
-          select.setAttribute('aria-label', 'Standard partstype');
-          const optK = node('option', 'Standard: Kunder');
-          optK.value = 'kunde';
-          const optL = node('option', 'Standard: Leverandører');
-          optL.value = 'leverandor';
-          select.append(optK, optL);
-          select.value = entry.partyDefault;
-          select.addEventListener('change', () => {
-            entry.partyDefault = select.value === 'leverandor' ? 'leverandor' : 'kunde';
-          });
-          controls.append(select);
-        } else if (route === 'invoices_csv') {
-          const select = node('select');
-          select.setAttribute('aria-label', 'Hvordan skal fakturaene importeres?');
-          const optDraft = node('option', 'Opprett som utkast (anbefalt)');
-          optDraft.value = 'utkast';
-          const optIssue = node('option', 'Utsted og bokfør direkte');
-          optIssue.value = 'utstedt';
-          select.append(optDraft, optIssue);
-          select.value = entry.invoiceMode;
-          select.addEventListener('change', () => {
-            entry.invoiceMode = select.value === 'utstedt' ? 'utstedt' : 'utkast';
-          });
-          controls.append(select);
-        } else if (route === 'expenses_csv') {
-          const select = node('select');
-          select.setAttribute('aria-label', 'Standard status når Status-kolonnen er tom');
-          const optPaid = node('option', 'Allerede betalt (bank)');
-          optPaid.value = 'betalt';
-          const optUnpaid = node('option', 'Ubetalt leverandørfaktura (2400)');
-          optUnpaid.value = 'ubetalt';
-          select.append(optPaid, optUnpaid);
-          select.value = entry.expenseStatus;
-          select.addEventListener('change', () => {
-            entry.expenseStatus = select.value === 'ubetalt' ? 'ubetalt' : 'betalt';
-          });
-          controls.append(select);
-        }
-
-        if (route === 'saldobalanse') {
-          const previewBtn = button('Forhåndsvis linjer', 'btn btn-ghost btn-small', () => {
-            void runExtra(entry, true);
-          });
-          previewBtn.disabled = entry.busy || !mayWrite;
-          controls.append(
-            previewBtn,
-            link('/inngaende-balanse/', 'Åpne Inngående balanse', 'btn btn-primary btn-small'),
-          );
-        } else if (
-          route === 'bilag_zip' ||
-          route === 'parties' ||
-          route === 'products' ||
-          route === 'invoices_csv' ||
-          route === 'expenses_csv'
-        ) {
-          const previewBtn = button('Forhåndsvis', 'btn btn-ghost btn-small', () => {
-            void runExtra(entry, true);
-          });
-          previewBtn.disabled = entry.busy || !mayWrite;
-          const importLabel =
-            route === 'bilag_zip'
-              ? 'Importer og koble vedlegg'
-              : route === 'parties'
-                ? 'Importer kontakter'
-                : route === 'products'
-                  ? 'Importer produkter'
-                  : route === 'invoices_csv'
-                    ? 'Importer salgsfakturaer'
-                    : 'Importer utgifter';
-          const importBtn = button(importLabel, 'btn btn-primary btn-small', () => {
-            void runExtra(entry, false);
-          });
-          importBtn.disabled = entry.busy || !mayWrite;
-          controls.append(previewBtn, importBtn);
-          if (route === 'invoices_csv' || route === 'expenses_csv') {
-            const openBtn = button('Åpne i tabellvisning', 'btn btn-ghost btn-small', () => {
-              loadIntoSpreadsheetCard(route === 'invoices_csv' ? 'invoices' : 'expenses', entry.file, {
-                invoiceMode: entry.invoiceMode,
-                expenseStatus: entry.expenseStatus,
-              });
-            });
-            openBtn.disabled = entry.busy || !mayWrite;
-            controls.append(openBtn);
-          }
-        }
-        wrap.append(controls);
-
-        if (entry.statusText) {
-          const st = node('p', entry.statusText, 'status extra-result');
-          if (entry.statusTone) st.dataset.tone = entry.statusTone;
-          wrap.append(st);
-        }
-        if (entry.doneLinks.length > 0) {
-          const linkRow = node('div', undefined, 'extra-links');
-          for (const item of entry.doneLinks) {
-            linkRow.append(link(item.href, item.label, 'btn btn-ghost btn-small'));
-          }
-          wrap.append(linkRow);
-        }
-        return wrap;
-      }),
-    );
-  }
-
-  async function runExtra(entry: ExtraQueuedFile, dryRun: boolean): Promise<void> {
-    if (!canInCompany(company, 'ledger:write')) return;
-    entry.busy = true;
-    entry.statusText = dryRun ? 'Forhåndsviser …' : 'Importerer …';
-    entry.statusTone = '';
-    entry.doneLinks = [];
-    renderExtra();
-    try {
-      const route = entry.detected.target_route;
-      if (route === 'bilag_zip') {
-        const res = await importBilagZip(company.id, entry.file, {
-          software: entry.detected.program_name ?? program?.name ?? undefined,
-          dryRun,
-        });
-        entry.statusText = dryRun
-          ? `Forhåndsvisning (${res.total_files} filer): ${res.matched_count} matcher eksisterende bilag, ` +
-            `${res.archived_unmatched_count} lagres i dokumentarkivet, ${res.skipped_count} hoppes over.`
-          : `Ferdig (${res.total_files} filer): ${res.matched_count} lagt på bilag, ` +
-            `${res.archived_unmatched_count} arkivert i dokumentarkivet, ${res.skipped_count} hoppet over.`;
-        entry.statusTone = 'ok';
-        if (!dryRun && res.archived_unmatched_count > 0) void loadKept();
-      } else if (route === 'parties') {
-        const res = await importPartiesCsv(company.id, entry.file, {
-          defaultType: entry.partyDefault,
-          dryRun,
-        });
-        entry.statusText = dryRun
-          ? `Forhåndsvisning (${res.total_rows} rader): ${res.valid_rows} klare, ${res.skipped_count} duplikater, ${res.error_count} feil.`
-          : `Ferdig (${res.total_rows} rader): ${res.created_count} opprettet, ${res.skipped_count} duplikater, ${res.error_count} feil.`;
-        entry.statusTone = res.error_count > 0 ? 'error' : 'ok';
-      } else if (route === 'products') {
-        const res = await importProductsCsv(company.id, entry.file, dryRun);
-        entry.statusText = dryRun
-          ? `Forhåndsvisning (${res.total_rows} rader): ${res.valid_rows} klare, ${res.skipped_count} duplikater, ${res.error_count} feil.`
-          : `Ferdig (${res.total_rows} rader): ${res.created_count} opprettet, ${res.skipped_count} duplikater, ${res.error_count} feil.`;
-        entry.statusTone = res.error_count > 0 ? 'error' : 'ok';
-      } else if (route === 'invoices_csv') {
-        const res = await importSalesInvoicesSpreadsheet(company.id, entry.file, {
-          mode: entry.invoiceMode,
-          createMissingParties: true,
-          registerPayments: false,
-          dryRun,
-        });
-        entry.statusText = dryRun
-          ? `Forhåndsvisning (${res.total_invoices} fakturaer): ${res.valid_count} klare, ${res.error_count} feil. Samlet beløp ${kroner(res.total_gross)}.`
-          : `Ferdig (${res.total_invoices} fakturaer): ${res.created_count} importert (${res.issued_count} utstedt), ${res.error_count} feil.`;
-        entry.statusTone = res.error_count > 0 ? 'error' : 'ok';
-        if (!dryRun && res.created_count > 0) {
-          entry.doneLinks = [{ href: '/faktura/', label: 'Åpne Faktura' }];
-        }
-      } else if (route === 'expenses_csv') {
-        const res = await importExpensesSpreadsheet(company.id, entry.file, {
-          defaultStatus: entry.expenseStatus,
-          createMissingParties: true,
-          dryRun,
-        });
-        entry.statusText = dryRun
-          ? `Forhåndsvisning (${res.total_rows} rader): ${res.valid_count} klare, ${res.error_count} feil. Samlet beløp ${kroner(res.total_gross)}.`
-          : `Ferdig (${res.total_rows} rader): ${res.booked_paid_count} bokført betalt, ${res.registered_unpaid_count} ubetalt på 2400, ${res.error_count} feil.`;
-        entry.statusTone = res.error_count > 0 ? 'error' : 'ok';
-        if (!dryRun) {
-          const links: { href: string; label: string }[] = [];
-          if (res.booked_paid_count > 0) links.push({ href: '/kontantstrom/', label: 'Åpne Betalinger' });
-          if (res.registered_unpaid_count > 0) {
-            links.push({ href: '/leverandorfaktura/', label: 'Åpne Leverandørfakturaer' });
-          }
-          entry.doneLinks = links;
-        }
-      } else if (route === 'saldobalanse') {
-        const review = await readSaldobalanse(company.id, entry.file);
-        const errors = review.findings.filter((f) => f.severity === 'feil');
-        entry.statusText =
-          `Leste ${review.lines.length} kontoer (debet ${kroner(review.total_debit)}, kredit ${kroner(review.total_credit)}). ` +
-          (errors.length > 0
-            ? `${errors.length} funn å rette før føring: ${errors[0].message}`
-            : 'Balanserer. Åpne Inngående balanse for å kontrollere og føre.');
-        entry.statusTone = errors.length > 0 ? 'error' : 'ok';
-      }
-    } catch (error: unknown) {
-      entry.statusText = error instanceof ApiError ? error.message : 'Handlingen feilet.';
-      entry.statusTone = 'error';
-    } finally {
-      entry.busy = false;
-      renderExtra();
-    }
-  }
+  const spreadsheetImport = mountSpreadsheetImport(() => company);
+  const extraFiles = mountExtraFiles({
+    getCompany: () => company,
+    getProgram: () => program,
+    fileKey,
+    onKeptChanged: () => void loadKept(),
+    onOpenInSpreadsheet: spreadsheetImport.loadFile,
+  });
 
   /**
    * Gjenkjenner og plasserer filer automatisk uansett hvor de slippes.
@@ -2671,6 +1787,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
    */
   async function addFiles(files: File[], droppedOn: UploadBox): Promise<void> {
     if (files.length === 0) return;
+    const prevChosenCount = chosen.length;
     const notes: string[] = [];
     let refused = false;
     const addUnique = (list: File[], file: File): void => {
@@ -2717,7 +1834,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
               choose(ttx);
               notes.push(switchedNote(ttx));
             }
-            addUnique(docsChosen, file);
+            printoutsImport.addChosen(file);
             notes.push(
               `«${file.name}» ble gjenkjent som bilagsutskrift fra Tripletex og lagt i «Vedlegg fra Tripletex» under.`,
             );
@@ -2729,42 +1846,38 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
             route === 'invoices_csv' ||
             route === 'expenses_csv'
           ) {
-            if (!extraQueue.some((e) => fileKey(e.file) === fileKey(file))) {
-              const suggested = det.details.suggested_party_type;
-              extraQueue.push({
-                file,
-                detected: det,
-                partyDefault: suggested === 'leverandor' ? 'leverandor' : 'kunde',
-                invoiceMode: 'utkast',
-                expenseStatus: 'betalt',
-                statusText: '',
-                statusTone: '',
-                doneLinks: [],
-                busy: false,
-              });
-            }
+            const suggested = det.details.suggested_party_type;
+            extraFiles.enqueue({
+              file,
+              detected: det,
+              partyDefault: suggested === 'leverandor' ? 'leverandor' : 'kunde',
+              invoiceMode: 'utkast',
+              expenseStatus: 'betalt',
+              statusText: '',
+              statusTone: '',
+              doneLinks: [],
+              busy: false,
+            });
             notes.push(`«${file.name}» ble gjenkjent som ${det.export_type_label.toLowerCase()} (se under).`);
           } else if (route === 'bank' || route === 'ehf' || route === 'mva' || route === 'amelding') {
             const routeTarget: Record<string, { href: string; label: string }> = {
               bank: { href: '/bank/', label: 'Åpne Bankavstemming →' },
-              ehf: { href: '/innkommende/', label: 'Åpne Mottatt →' },
+              ehf: { href: '/innkommende/', label: 'Åpne Innboks →' },
               mva: { href: '/mva/', label: 'Åpne Mva-melding →' },
               amelding: { href: '/amelding/', label: 'Åpne A-melding →' },
             };
             const target = routeTarget[route]!;
-            if (!extraQueue.some((e) => fileKey(e.file) === fileKey(file))) {
-              extraQueue.push({
-                file,
-                detected: det,
-                partyDefault: 'kunde',
-                invoiceMode: 'utkast',
-                expenseStatus: 'betalt',
-                statusText: det.summary,
-                statusTone: 'ok',
-                doneLinks: [target],
-                busy: false,
-              });
-            }
+            extraFiles.enqueue({
+              file,
+              detected: det,
+              partyDefault: 'kunde',
+              invoiceMode: 'utkast',
+              expenseStatus: 'betalt',
+              statusText: det.summary,
+              statusTone: 'ok',
+              doneLinks: [target],
+              busy: false,
+            });
             notes.push(`«${file.name}» hører hjemme på en annen side (lenke under).`);
           } else {
             refused = true;
@@ -2786,16 +1899,24 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
         notes.push(switchedNote(placed.program));
       }
       if (placed.box === 'saft') addUnique(chosen, file);
-      else if (placed.box === 'printout') addUnique(docsChosen, file);
+      else if (placed.box === 'printout') printoutsImport.addChosen(file);
       else refused = true;
       if (placed.note !== null) notes.push(placed.note);
     }
 
     renderChosen();
-    renderDocsChosen();
-    renderExtra();
+    printoutsImport.renderChosen();
+    extraFiles.render();
+    const statusText = notes.join(' ');
+    if (droppedOn === 'saft') {
+      if (refused && chosen.length === 0) {
+        lastUploadRefusal = statusText;
+      } else if (chosen.length > prevChosenCount || !refused) {
+        lastUploadRefusal = '';
+      }
+    }
     const status = droppedOn === 'saft' ? uploadStatus : el<HTMLParagraphElement>('#docs-status');
-    setStatus(status, notes.join(' '), refused ? 'error' : 'ok');
+    setStatus(status, statusText, refused ? 'error' : 'ok');
   }
 
   fileInput.addEventListener('change', () => {
@@ -2819,7 +1940,19 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
   el<HTMLFormElement>('#upload-form').addEventListener('submit', (event) => {
     event.preventDefault();
     if (chosen.length === 0) {
-      setStatus(uploadStatus, 'Velg regnskapsfilene fra det gamle programmet først.');
+      setStatus(
+        uploadStatus,
+        lastUploadRefusal || 'Velg regnskapsfilene fra det gamle programmet først.',
+        'error',
+      );
+      return;
+    }
+    const tilValue = el<HTMLInputElement>('#upload-til').value || null;
+    const parsedStart = parseStartYear(fraAarInput.value, tilValue);
+    if (!parsedStart.ok) {
+      uploadMore.open = true;
+      fraAarInput.focus();
+      setStatus(uploadStatus, parsedStart.error, 'error');
       return;
     }
     const submit = el<HTMLButtonElement>('#upload-button');
@@ -2834,7 +1967,8 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
       company.id,
       chosen,
       {
-        til: el<HTMLInputElement>('#upload-til').value || null,
+        fraAar: parsedStart.year,
+        til: tilValue,
         format: chosenFormat,
         program: program?.slug ?? null,
       },
@@ -2862,651 +1996,6 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
         submit.disabled = false;
         show(progress, false);
         el<HTMLSpanElement>('#upload-bar').style.width = '0';
-      });
-  });
-
-  // --- Enkel regneark-import (salgsfakturaer og utgifter) ---------------------
-
-  type SpreadsheetKind = 'invoices' | 'expenses';
-
-  const sheetFileInput = el<HTMLInputElement>('#spreadsheet-file');
-  const sheetFileHint = el<HTMLSpanElement>('#spreadsheet-file-hint');
-  const sheetPicked = el<HTMLParagraphElement>('#spreadsheet-picked');
-  const sheetTemplateBtn = el<HTMLButtonElement>('#spreadsheet-template-btn');
-  const sheetInvoiceOpts = el<HTMLDivElement>('#spreadsheet-invoice-opts');
-  const sheetExpenseOpts = el<HTMLDivElement>('#spreadsheet-expense-opts');
-  const sheetInvoiceMode = el<HTMLSelectElement>('#spreadsheet-invoice-mode');
-  const sheetInvoiceCreateParties = el<HTMLInputElement>('#spreadsheet-invoice-create-parties');
-  const sheetInvoicePayWrap = el<HTMLLabelElement>('#spreadsheet-invoice-pay-wrap');
-  const sheetInvoiceRegisterPay = el<HTMLInputElement>('#spreadsheet-invoice-register-payments');
-  const sheetExpenseStatus = el<HTMLSelectElement>('#spreadsheet-expense-status');
-  const sheetExpenseCategory = el<HTMLSelectElement>('#spreadsheet-expense-category');
-  const sheetExpenseCreateParties = el<HTMLInputElement>('#spreadsheet-expense-create-parties');
-  const sheetPreviewBtn = el<HTMLButtonElement>('#spreadsheet-preview-btn');
-  const sheetImportBtn = el<HTMLButtonElement>('#spreadsheet-import-btn');
-  const sheetStatus = el<HTMLParagraphElement>('#spreadsheet-status');
-  const sheetResult = el<HTMLDivElement>('#spreadsheet-result');
-
-  let spreadsheetKind: SpreadsheetKind = 'invoices';
-  let spreadsheetFile: File | null = null;
-  let spreadsheetPreviewReady = false;
-
-  function formatMoney(amount: string, currency: string): string {
-    if (currency === 'NOK') return kroner(amount);
-    const num = Number(amount);
-    if (!Number.isFinite(num)) return `${amount} ${currency}`;
-    return `${num.toLocaleString('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
-  }
-
-  function invalidateSpreadsheetPreview(): void {
-    spreadsheetPreviewReady = false;
-    show(sheetImportBtn, false);
-    sheetResult.replaceChildren();
-    setStatus(sheetStatus, '');
-  }
-
-  function syncSpreadsheetKindUI(): void {
-    const isInvoices = spreadsheetKind === 'invoices';
-    for (const tab of document.querySelectorAll<HTMLLabelElement>('#spreadsheet-card .sheet-tab')) {
-      const radio = tab.querySelector<HTMLInputElement>('input[type="radio"]');
-      const active = radio?.value === spreadsheetKind;
-      tab.dataset.active = String(active);
-      if (radio !== null) radio.checked = active;
-    }
-    show(sheetInvoiceOpts, isInvoices);
-    show(sheetExpenseOpts, !isInvoices);
-    show(sheetInvoicePayWrap, isInvoices && sheetInvoiceMode.value === 'utstedt');
-    sheetTemplateBtn.textContent = isInvoices
-      ? 'Last ned mal for salgsfakturaer (.csv)'
-      : 'Last ned mal for utgifter (.csv)';
-    sheetFileHint.textContent = isInvoices
-      ? 'Støtter kolonner som Fakturanr, Kunde, Orgnr, Fakturadato, Forfallsdato, Beskrivelse, ' +
-        'Antall, Enhetspris eller Beløp inkl. mva, MVA og Betalt_dato. Rader med samme fakturanr ' +
-        'samles på samme faktura.'
-      : 'Støtter kolonner som Dato, Forfallsdato, Fakturanr, Leverandør, Kategori (eller kontonr), ' +
-        'Beskrivelse, Beløp, MVA og Status (betalt/ubetalt).';
-    if (spreadsheetFile !== null) {
-      sheetPicked.textContent = `Valgt fil: ${spreadsheetFile.name} (${fileSize(spreadsheetFile.size)})`;
-      show(sheetPicked, true);
-    } else {
-      sheetPicked.textContent = '';
-      show(sheetPicked, false);
-    }
-  }
-
-  function loadIntoSpreadsheetCard(
-    kind: SpreadsheetKind,
-    file: File,
-    opts?: { invoiceMode?: SalesInvoiceImportMode; expenseStatus?: ExpenseImportDefaultStatus },
-  ): void {
-    spreadsheetKind = kind;
-    spreadsheetFile = file;
-    sheetFileInput.value = '';
-    if (opts?.invoiceMode) sheetInvoiceMode.value = opts.invoiceMode;
-    if (opts?.expenseStatus) sheetExpenseStatus.value = opts.expenseStatus;
-    syncSpreadsheetKindUI();
-    invalidateSpreadsheetPreview();
-    el('#spreadsheet-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    void runSpreadsheetImport(true);
-  }
-
-  function triggerBlobDownload(blob: Blob, filename: string): void {
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  function renderInvoiceSpreadsheetResult(res: SalesInvoiceSpreadsheetImportResponse): void {
-    sheetResult.replaceChildren();
-    const summaryBar = node('div', undefined, 'sheet-summary');
-    summaryBar.append(
-      node('span', `Fakturaer: ${res.total_invoices} (${res.valid_count} klare, ${res.error_count} feil)`),
-      node('span', `Netto: ${kroner(res.total_net)}`),
-      node('span', `MVA: ${kroner(res.total_vat)}`),
-      node('span', `Totalt: ${kroner(res.total_gross)}`),
-    );
-    sheetResult.append(summaryBar);
-
-    const wrap = node('div', undefined, 'table-scroll');
-    const table = node('table', undefined, 'sheet-table');
-    const thead = node('thead');
-    const headRow = node('tr');
-    for (const [label, numeric] of [
-      ['Ref', false],
-      ['Kunde', false],
-      ['Dato', false],
-      ['Linjer', true],
-      ['Netto', true],
-      ['MVA', true],
-      ['Totalt', true],
-      ['Status', false],
-    ] as const) {
-      headRow.append(node('th', label, numeric ? 'num' : undefined));
-    }
-    thead.append(headRow);
-
-    const tbody = node('tbody');
-    for (const inv of res.invoices) {
-      const tr = node('tr');
-      if (inv.status === 'error') tr.dataset.error = 'true';
-      const custCell = node('td', inv.customer_name || '–');
-      if (inv.party_action === 'will_create' || inv.party_action === 'created') {
-        custCell.append(node('span', 'Ny kunde', 'sheet-badge'));
-      }
-      const statusCell = node('td');
-      const statusBadge = node(
-        'span',
-        inv.status === 'error'
-          ? 'Feil'
-          : inv.status === 'issued_and_paid'
-            ? 'Utstedt og betalt'
-            : inv.status === 'issued'
-              ? 'Utstedt'
-              : inv.status === 'draft_created'
-                ? 'Utkast opprettet'
-                : 'Klar',
-        'sheet-badge sheet-badge-lead',
-      );
-      if (inv.status === 'error') statusBadge.dataset.tone = 'error';
-      statusCell.append(statusBadge, document.createTextNode(inv.message));
-
-      tr.append(
-        node('td', inv.document_number ?? inv.invoice_ref),
-        custCell,
-        node('td', inv.invoice_date ? isoDate(inv.invoice_date) : '–'),
-        node('td', String(inv.line_count), 'num'),
-        node('td', formatMoney(inv.net_total, inv.currency), 'num'),
-        node('td', formatMoney(inv.vat_total, inv.currency), 'num'),
-        node('td', formatMoney(inv.gross_total, inv.currency), 'num'),
-        statusCell,
-      );
-      tbody.append(tr);
-    }
-
-    const tfoot = node('tfoot');
-    const footRow = node('tr');
-    footRow.append(
-      node('td', 'Sum'),
-      node('td', ''),
-      node('td', ''),
-      node('td', ''),
-      node('td', kroner(res.total_net), 'num'),
-      node('td', kroner(res.total_vat), 'num'),
-      node('td', kroner(res.total_gross), 'num'),
-      node('td', ''),
-    );
-    tfoot.append(footRow);
-
-    table.append(thead, tbody, tfoot);
-    wrap.append(table);
-    sheetResult.append(wrap);
-
-    if (!res.dry_run && res.created_count > 0) {
-      const links = node('div', undefined, 'links');
-      links.append(link('/faktura/', 'Åpne Faktura', 'btn btn-primary'));
-      if (res.payments_recorded_count > 0) {
-        links.append(link('/kontantstrom/', 'Åpne Betalinger', 'btn btn-ghost'));
-      }
-      sheetResult.append(links);
-    }
-  }
-
-  function renderExpenseSpreadsheetResult(res: ExpenseSpreadsheetImportResponse): void {
-    sheetResult.replaceChildren();
-    const summaryBar = node('div', undefined, 'sheet-summary');
-    summaryBar.append(
-      node('span', `Rader: ${res.total_rows} (${res.valid_count} klare, ${res.error_count} feil)`),
-      node('span', `Netto: ${kroner(res.total_net)}`),
-      node('span', `MVA: ${kroner(res.total_vat)}`),
-      node('span', `Brutto: ${kroner(res.total_gross)}`),
-    );
-    sheetResult.append(summaryBar);
-
-    const wrap = node('div', undefined, 'table-scroll');
-    const table = node('table', undefined, 'sheet-table');
-    const thead = node('thead');
-    const headRow = node('tr');
-    for (const [label, numeric] of [
-      ['Rad', true],
-      ['Dato', false],
-      ['Leverandør', false],
-      ['Beskrivelse', false],
-      ['Kategori', false],
-      ['MVA-kode', false],
-      ['Netto', true],
-      ['MVA', true],
-      ['Brutto', true],
-      ['Type', false],
-      ['Status', false],
-    ] as const) {
-      headRow.append(node('th', label, numeric ? 'num' : undefined));
-    }
-    thead.append(headRow);
-
-    const tbody = node('tbody');
-    for (const row of res.rows) {
-      const tr = node('tr');
-      if (row.status === 'error') tr.dataset.error = 'true';
-      const suppCell = node('td', row.supplier_name || '–');
-      if (row.party_action === 'will_create' || row.party_action === 'created') {
-        suppCell.append(node('span', 'Ny leverandør', 'sheet-badge'));
-      }
-      const modeCell = node('td');
-      const modeBadge = node(
-        'span',
-        row.payment_mode === 'betalt' ? 'Betalt' : 'Ubetalt (2400)',
-        'sheet-badge sheet-badge-lead',
-      );
-      if (row.payment_mode === 'ubetalt') modeBadge.dataset.tone = 'warn';
-      modeCell.append(modeBadge);
-
-      const statusCell = node('td');
-      const statusBadge = node(
-        'span',
-        row.status === 'error'
-          ? 'Feil'
-          : row.status === 'booked_paid'
-            ? 'Bokført'
-            : row.status === 'registered_unpaid'
-              ? 'Registrert (2400)'
-              : 'Klar',
-        'sheet-badge sheet-badge-lead',
-      );
-      if (row.status === 'error') statusBadge.dataset.tone = 'error';
-      statusCell.append(statusBadge, document.createTextNode(row.message));
-
-      tr.append(
-        node('td', String(row.row_number), 'num'),
-        node('td', row.expense_date ? isoDate(row.expense_date) : '–'),
-        suppCell,
-        node('td', row.description || '–'),
-        node('td', `${row.category_label} (${row.account_number})`),
-        node('td', row.tax_code),
-        node('td', formatMoney(row.net_amount, row.currency), 'num'),
-        node('td', formatMoney(row.vat_amount, row.currency), 'num'),
-        node('td', formatMoney(row.gross_amount, row.currency), 'num'),
-        modeCell,
-        statusCell,
-      );
-      tbody.append(tr);
-    }
-
-    const tfoot = node('tfoot');
-    const footRow = node('tr');
-    footRow.append(
-      node('td', 'Sum'),
-      node('td', ''),
-      node('td', ''),
-      node('td', ''),
-      node('td', ''),
-      node('td', ''),
-      node('td', kroner(res.total_net), 'num'),
-      node('td', kroner(res.total_vat), 'num'),
-      node('td', kroner(res.total_gross), 'num'),
-      node('td', ''),
-      node('td', ''),
-    );
-    tfoot.append(footRow);
-
-    table.append(thead, tbody, tfoot);
-    wrap.append(table);
-    sheetResult.append(wrap);
-
-    if (!res.dry_run && (res.booked_paid_count > 0 || res.registered_unpaid_count > 0)) {
-      const links = node('div', undefined, 'links');
-      if (res.booked_paid_count > 0) {
-        links.append(link('/kontantstrom/', 'Åpne Betalinger', 'btn btn-primary'));
-      }
-      if (res.registered_unpaid_count > 0) {
-        links.append(
-          link(
-            '/leverandorfaktura/',
-            'Åpne Leverandørfakturaer',
-            res.booked_paid_count > 0 ? 'btn btn-ghost' : 'btn btn-primary',
-          ),
-        );
-      }
-      sheetResult.append(links);
-    }
-  }
-
-  async function runSpreadsheetImport(dryRun: boolean): Promise<void> {
-    if (!canInCompany(company, 'ledger:write')) return;
-    if (spreadsheetFile === null) {
-      setStatus(sheetStatus, 'Velg en Excel- eller CSV-fil først.');
-      return;
-    }
-    sheetPreviewBtn.disabled = true;
-    sheetImportBtn.disabled = true;
-    setStatus(sheetStatus, dryRun ? 'Forhåndsviser …' : 'Importerer …');
-    try {
-      if (spreadsheetKind === 'invoices') {
-        const mode = sheetInvoiceMode.value === 'utstedt' ? 'utstedt' : 'utkast';
-        const res = await importSalesInvoicesSpreadsheet(company.id, spreadsheetFile, {
-          mode,
-          createMissingParties: sheetInvoiceCreateParties.checked,
-          registerPayments: mode === 'utstedt' && sheetInvoiceRegisterPay.checked,
-          dryRun,
-        });
-        renderInvoiceSpreadsheetResult(res);
-        if (dryRun) {
-          spreadsheetPreviewReady = res.valid_count > 0;
-          show(sheetImportBtn, spreadsheetPreviewReady);
-          sheetImportBtn.textContent =
-            mode === 'utstedt'
-              ? `Utsted og bokfør ${res.valid_count} ${res.valid_count === 1 ? 'faktura' : 'fakturaer'}`
-              : `Importer ${res.valid_count} fakturautkast`;
-          setStatus(
-            sheetStatus,
-            res.valid_count > 0
-              ? `Forhåndsvisning klar: ${res.valid_count} av ${res.total_invoices} fakturaer kan importeres (${res.error_count} feil).`
-              : `Ingen fakturaer kunne importeres (${res.error_count} feil). Rett feilene i filen og prøv igjen.`,
-            res.error_count > 0 ? 'error' : 'ok',
-          );
-        } else {
-          spreadsheetPreviewReady = false;
-          show(sheetImportBtn, false);
-          setStatus(
-            sheetStatus,
-            mode === 'utstedt'
-              ? `Importert ${res.issued_count} utstedte fakturaer (${res.payments_recorded_count} innbetalinger registrert, ${res.error_count} feil).`
-              : `Opprettet ${res.created_count} fakturautkast (${res.error_count} feil).`,
-            res.error_count > 0 ? 'error' : 'ok',
-          );
-        }
-      } else {
-        const defaultStatus = sheetExpenseStatus.value === 'ubetalt' ? 'ubetalt' : 'betalt';
-        const res = await importExpensesSpreadsheet(company.id, spreadsheetFile, {
-          defaultStatus,
-          defaultCategory: sheetExpenseCategory.value || 'annen_kostnad',
-          createMissingParties: sheetExpenseCreateParties.checked,
-          dryRun,
-        });
-        renderExpenseSpreadsheetResult(res);
-        if (dryRun) {
-          spreadsheetPreviewReady = res.valid_count > 0;
-          show(sheetImportBtn, spreadsheetPreviewReady);
-          sheetImportBtn.textContent = `Importer ${res.valid_count} ${res.valid_count === 1 ? 'utgift' : 'utgifter'}`;
-          setStatus(
-            sheetStatus,
-            res.valid_count > 0
-              ? `Forhåndsvisning klar: ${res.valid_count} av ${res.total_rows} rader kan importeres (${res.error_count} feil).`
-              : `Ingen utgifter kunne importeres (${res.error_count} feil). Rett feilene i filen og prøv igjen.`,
-            res.error_count > 0 ? 'error' : 'ok',
-          );
-        } else {
-          spreadsheetPreviewReady = false;
-          show(sheetImportBtn, false);
-          setStatus(
-            sheetStatus,
-            `Importert ${res.booked_paid_count} betalte utgifter og ${res.registered_unpaid_count} ubetalte leverandørfakturaer (${res.error_count} feil).`,
-            res.error_count > 0 ? 'error' : 'ok',
-          );
-        }
-      }
-    } catch (error: unknown) {
-      spreadsheetPreviewReady = false;
-      show(sheetImportBtn, false);
-      sheetResult.replaceChildren();
-      setStatus(sheetStatus, error instanceof ApiError ? error.message : 'Kunne ikke lese regnearket.');
-    } finally {
-      sheetPreviewBtn.disabled = false;
-      sheetImportBtn.disabled = !spreadsheetPreviewReady;
-    }
-  }
-
-  for (const radio of document.querySelectorAll<HTMLInputElement>(
-    '#spreadsheet-card input[name="spreadsheet-kind"]',
-  )) {
-    radio.addEventListener('change', () => {
-      if (!radio.checked) return;
-      spreadsheetKind = radio.value === 'expenses' ? 'expenses' : 'invoices';
-      spreadsheetFile = null;
-      sheetFileInput.value = '';
-      syncSpreadsheetKindUI();
-      invalidateSpreadsheetPreview();
-    });
-  }
-
-  sheetFileInput.addEventListener('change', () => {
-    spreadsheetFile = sheetFileInput.files?.[0] ?? null;
-    syncSpreadsheetKindUI();
-    invalidateSpreadsheetPreview();
-  });
-
-  for (const control of [
-    sheetInvoiceMode,
-    sheetInvoiceCreateParties,
-    sheetInvoiceRegisterPay,
-    sheetExpenseStatus,
-    sheetExpenseCategory,
-    sheetExpenseCreateParties,
-  ]) {
-    control.addEventListener('change', () => {
-      syncSpreadsheetKindUI();
-      invalidateSpreadsheetPreview();
-    });
-  }
-
-  sheetTemplateBtn.addEventListener('click', () => {
-    sheetTemplateBtn.disabled = true;
-    const isInvoices = spreadsheetKind === 'invoices';
-    void (isInvoices
-      ? downloadSalesInvoicesTemplate(company.id)
-      : downloadExpensesTemplate(company.id)
-    )
-      .then((blob) => {
-        triggerBlobDownload(
-          blob,
-          isInvoices ? 'myntos-mal-salgsfakturaer.csv' : 'myntos-mal-utgifter.csv',
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          sheetStatus,
-          error instanceof ApiError ? error.message : 'Kunne ikke laste ned malen.',
-        );
-      })
-      .finally(() => {
-        sheetTemplateBtn.disabled = false;
-      });
-  });
-
-  el<HTMLFormElement>('#spreadsheet-form').addEventListener('submit', (event) => {
-    event.preventDefault();
-    void runSpreadsheetImport(true);
-  });
-
-  sheetImportBtn.addEventListener('click', () => {
-    if (!spreadsheetPreviewReady) return;
-    void runSpreadsheetImport(false);
-  });
-
-  syncSpreadsheetKindUI();
-
-  // --- Egne regnskapsdump-skjemaer (Kronel og Myntos) -------------------------
-
-  function wireDumpForm(options: {
-    formId: string;
-    fileId: string;
-    buttonId: string;
-    progressId: string;
-    barId: string;
-    progressTextId: string;
-    statusId: string;
-    format: 'kronel_dump' | 'myntos_dump';
-    programSlug: 'kronel' | 'myntos-dump';
-    missingMessage: string;
-  }): void {
-    const form = el<HTMLFormElement>(options.formId);
-    const input = el<HTMLInputElement>(options.fileId);
-    const submit = el<HTMLButtonElement>(options.buttonId);
-    const progress = el(options.progressId);
-    const bar = el<HTMLSpanElement>(options.barId);
-    const progressText = el(options.progressTextId);
-    const status = el<HTMLParagraphElement>(options.statusId);
-
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const file = input.files?.[0];
-      if (file === undefined) {
-        setStatus(status, options.missingMessage);
-        return;
-      }
-      if (!/\.zip$/i.test(file.name)) {
-        setStatus(status, 'Velg en regnskapsdump som ZIP-fil (.zip).');
-        return;
-      }
-      submit.disabled = true;
-      setStatus(status, '');
-      show(progress, true);
-      progressText.textContent = 'Laster opp …';
-      const targetProgram = programBySlug(options.programSlug);
-      if (targetProgram !== null) choose(targetProgram);
-      uploadSaftFiles(
-        company.id,
-        [file],
-        {
-          til: null,
-          format: options.format,
-          program: options.programSlug,
-        },
-        (sent, total) => {
-          bar.style.width = `${Math.round((sent / total) * 100)}%`;
-          progressText.textContent =
-            sent < total
-              ? `Laster opp … ${fileSize(sent)} av ${fileSize(total)}. Hold siden åpen til filen er oppe.`
-              : 'Lastet opp. Myntos leser regnskapsdumpen nå.';
-        },
-      )
-        .then((job) => {
-          input.value = '';
-          importJob = job;
-          history = [job, ...history];
-          renderImport();
-          schedule();
-          el('#import-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
-        })
-        .catch((error: unknown) => {
-          setStatus(
-            status,
-            error instanceof ApiError ? error.message : 'Vi fikk ikke lastet opp regnskapsdumpen.',
-          );
-        })
-        .finally(() => {
-          submit.disabled = false;
-          show(progress, false);
-          bar.style.width = '0';
-        });
-    });
-  }
-
-  wireDumpForm({
-    formId: '#kronel-dump-form',
-    fileId: '#kronel-dump-file',
-    buttonId: '#kronel-dump-button',
-    progressId: '#kronel-dump-progress',
-    barId: '#kronel-dump-bar',
-    progressTextId: '#kronel-dump-progress-text',
-    statusId: '#kronel-dump-status',
-    format: 'kronel_dump',
-    programSlug: 'kronel',
-    missingMessage: 'Velg en Kronel regnskapsdump (.zip) først.',
-  });
-
-  wireDumpForm({
-    formId: '#myntos-dump-form',
-    fileId: '#myntos-dump-file',
-    buttonId: '#myntos-dump-button',
-    progressId: '#myntos-dump-progress',
-    barId: '#myntos-dump-bar',
-    progressTextId: '#myntos-dump-progress-text',
-    statusId: '#myntos-dump-status',
-    format: 'myntos_dump',
-    programSlug: 'myntos-dump',
-    missingMessage: 'Velg en Myntos regnskapsdump (.zip) først.',
-  });
-
-  // --- Opplasting av utskriftene ----------------------------------------------
-
-  function renderDocsChosen(): void {
-    const list = el<HTMLUListElement>('#docs-chosen');
-    list.replaceChildren(
-      ...docsChosen.map((file, index) => {
-        const item = node('li');
-        const name = node('span', file.name);
-        name.append(node('span', fileSize(file.size), 'size'));
-        item.append(
-          name,
-          button('Fjern', 'btn btn-ghost btn-small', () => {
-            docsChosen = docsChosen.filter((_, i) => i !== index);
-            renderDocsChosen();
-          }),
-        );
-        return item;
-      }),
-    );
-    show(list, docsChosen.length > 0);
-  }
-
-  const docsInput = el<HTMLInputElement>('#docs-files');
-  docsInput.addEventListener('change', () => {
-    const files = Array.from(docsInput.files ?? []);
-    docsInput.value = '';
-    void addFiles(files, 'printout');
-  });
-  const docsDropzone = el<HTMLLabelElement>('#docs-dropzone');
-  docsDropzone.addEventListener('dragover', (event) => {
-    event.preventDefault();
-    docsDropzone.dataset.over = 'true';
-  });
-  docsDropzone.addEventListener('dragleave', () => delete docsDropzone.dataset.over);
-  docsDropzone.addEventListener('drop', (event) => {
-    event.preventDefault();
-    delete docsDropzone.dataset.over;
-    void addFiles(Array.from(event.dataTransfer?.files ?? []), 'printout');
-  });
-
-  el<HTMLFormElement>('#docs-form').addEventListener('submit', (event) => {
-    event.preventDefault();
-    const status = el<HTMLParagraphElement>('#docs-status');
-    if (docsChosen.length === 0) {
-      setStatus(status, 'Velg utskriften fra Tripletex først.');
-      return;
-    }
-    const submit = el<HTMLButtonElement>('#docs-button');
-    submit.disabled = true;
-    setStatus(status, '');
-    const progress = el('#docs-progress');
-    show(progress, true);
-    const text = el('#docs-progress-text');
-    text.textContent = 'Laster opp …';
-    uploadPrintouts(company.id, docsChosen, (sent, total) => {
-      el<HTMLSpanElement>('#docs-bar').style.width = `${Math.round((sent / total) * 100)}%`;
-      text.textContent =
-        sent < total
-          ? `Laster opp … ${fileSize(sent)} av ${fileSize(total)}. Hold siden åpen til utskriftene er oppe.`
-          : 'Lastet opp. Myntos leser utskriftene nå.';
-    })
-      .then((job) => {
-        docsChosen = [];
-        renderDocsChosen();
-        docsJob = job;
-        renderDocs();
-        schedule();
-      })
-      .catch((error: unknown) => {
-        setStatus(status, error instanceof ApiError ? error.message : 'Vi fikk ikke lastet opp utskriftene.');
-      })
-      .finally(() => {
-        submit.disabled = false;
-        show(progress, false);
-        el<HTMLSpanElement>('#docs-bar').style.width = '0';
       });
   });
 
@@ -3560,7 +2049,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     importJob = currentImport(history);
     compareJob = currentComparison(history);
     const printouts = await listDocumentImports(company.id);
-    docsJob = currentDocumentImport(printouts);
+    printoutsImport.setJob(currentDocumentImport(printouts));
     program = initialProgram({
       requested: new URLSearchParams(window.location.search).get('fra'),
       printouts,

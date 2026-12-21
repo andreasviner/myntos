@@ -52,6 +52,7 @@ __all__ = [
     "PeriodLockEvent",
     "PeriodLockEventView",
     "PeriodLockOverview",
+    "check_date_postable_readonly",
     "is_period_locked",
     "lock_month",
     "lock_up_to",
@@ -137,6 +138,44 @@ async def require_period_open(db: AsyncSession, *, company: Company, on: date) -
     """
     if await is_period_locked(db, company=company, year=on.year, month=on.month):
         raise PeriodLockedError(_locked_message(on.year, on.month))
+
+
+async def check_date_postable_readonly(db: AsyncSession, company: Company, on: date) -> str | None:
+    """Read-only posting-date guard for import ``dry_run`` previews.
+
+    Mirrors the dissolution, closed-year, earliest-year, and monthly period-lock
+    checks performed during actual booking without creating any financial year.
+    """
+    wound_up = company.wound_up_on
+    if wound_up is not None and (on.year > wound_up.year or on > wound_up):
+        return (
+            f"selskapet er oppløst, og regnskapet sluttet {wound_up:%d.%m.%Y}; "
+            "det går ikke an å føre etter det"
+        )
+    existing = await db.scalar(
+        select(FinancialYear).where(
+            FinancialYear.company_id == company.id,
+            FinancialYear.year == on.year,
+        )
+    )
+    if existing is not None:
+        if existing.closed_at is not None:
+            return f"regnskapsåret {on.year} er avsluttet"
+    else:
+        earliest = await db.scalar(
+            select(func.min(FinancialYear.year)).where(FinancialYear.company_id == company.id)
+        )
+        if earliest is not None and on.year < int(earliest):
+            return (
+                f"selskapets første regnskapsår i Myntos er {int(earliest)}; "
+                f"det går ikke an å føre på {on.year}"
+            )
+    if await is_period_locked(db, company=company, year=on.year, month=on.month):
+        return (
+            f"perioden {on.year:04d}-{on.month:02d} er låst. Lås den opp under Periodelås "
+            "før du bokfører i denne måneden"
+        )
+    return None
 
 
 async def _require_open_financial_year(

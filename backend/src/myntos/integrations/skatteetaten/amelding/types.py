@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import sys
 from dataclasses import dataclass
@@ -19,9 +20,10 @@ from myntos.domain.ledger.posting import ZERO
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten._common import parse_error_payload
 
+logger = logging.getLogger("myntos.integrations.skatteetaten.amelding")
+
 SCOPE = "skatteetaten:innrapporteringamelding"
 RESOURCE = systemregister.AMELDING_RESOURCE
-AVSTEMMING_RESOURCE = systemregister.AMELDING_AVSTEMMING_RESOURCE
 MAX_A07_FILE_BYTES = 25 * 1024 * 1024
 _BASE_PATH = "/api/amelding/v1"
 _AVSTEMMING_PROD_BASE_URL = "https://ameldingavstemmingsrapport.api.skatteetaten.no/v1"
@@ -105,11 +107,15 @@ class SkatteetatenAmeldingError(Exception):
         *,
         status_code: int | None = None,
         code: str | None = None,
+        correlation_id: str | None = None,
+        detail_keys: tuple[str, ...] = (),
     ) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.code = code
+        self.correlation_id = correlation_id
+        self.detail_keys = detail_keys
 
 
 class SkatteetatenAmeldingNotConfiguredError(SkatteetatenAmeldingError):
@@ -283,13 +289,33 @@ def _parse_json_decimal(response: httpx.Response) -> Any:
     return json.loads(response.text, parse_float=Decimal)
 
 
-def _parse_error(response: httpx.Response) -> SkatteetatenAmeldingError:
+def _parse_error(
+    response: httpx.Response,
+    *,
+    method: str = "",
+    endpoint_template: str = "",
+) -> SkatteetatenAmeldingError:
     parsed = parse_error_payload(
         response,
         default_message=f"Skatteetaten A-melding API svarte HTTP {response.status_code}.",
     )
+    if method and endpoint_template:
+        keys_str = ",".join(parsed.detail_keys) if parsed.detail_keys else "-"
+        logger.warning(
+            "Skatteetaten A-melding %s %s failed: HTTP %d code=%s correlation_id=%s detail_keys=%s",
+            method,
+            endpoint_template,
+            response.status_code,
+            parsed.code or "-",
+            parsed.correlation_id or "-",
+            keys_str,
+        )
     return SkatteetatenAmeldingError(
-        parsed.message, status_code=response.status_code, code=parsed.code
+        parsed.message,
+        status_code=response.status_code,
+        code=parsed.code,
+        correlation_id=parsed.correlation_id,
+        detail_keys=parsed.detail_keys,
     )
 
 

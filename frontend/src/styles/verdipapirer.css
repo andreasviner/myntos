@@ -1,0 +1,314 @@
+/* Page styles for /verdipapirer/ (brokerage 1960 accounts, ledger events, reconciliation, formue). */
+
+.verd-page .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.verd-page .page-head h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+}
+.verd-page .orgnr {
+  margin: 0.2rem 0 0;
+}
+.verd-page .head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+.verd-page .year-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.verd-page .year {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  min-width: 3.5rem;
+  text-align: center;
+}
+.verd-page .card + .card {
+  margin-top: 1.25rem;
+}
+.verd-page .summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
+  gap: 1rem 1.25rem;
+}
+.verd-page .metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+.verd-page .metric-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
+}
+.verd-page .metric-value {
+  font-size: 1.22rem;
+  font-weight: 700;
+  color: var(--fg-strong);
+  font-variant-numeric: tabular-nums;
+}
+.verd-page .metric-hint {
+  font-size: 0.84rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.verd-page .section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.6rem;
+}
+.verd-page .section-head-meta {
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.verd-page .broker-tip {
+  margin: 0.85rem 0 0;
+  padding: 0.75rem 0.95rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.verd-page .form-details {
+  margin-top: 1rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.9rem;
+}
+.verd-page .form-details summary {
+  font-weight: 600;
+  cursor: pointer;
+  margin-bottom: 0.65rem;
+}
+.verd-page .grid-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.85rem 1rem;
+  margin-top: 0.65rem;
+}
+.verd-page .grid-form .field {
+  margin-bottom: 0;
+}
+.verd-page .full-width {
+  grid-column: 1 / -1;
+}
+.verd-page .check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.verd-page .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+.verd-page .posting-preview {
+  margin: 0;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+  line-height: 1.45;
+}
+.verd-page .konto-pill {
+  display: inline-block;
+  padding: 0.14rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  color: var(--fg-strong);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.82rem;
+  font-weight: 650;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+.verd-page .konto-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.verd-page .recon-desc {
+  margin-left: 0.35rem;
+}
+.verd-page .small-sub {
+  font-size: 0.82rem;
+  margin-top: 0.15rem;
+}
+.verd-page .pill {
+  display: inline-block;
+  padding: 0.14rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.verd-page .pill-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+}
+.verd-page .pill-muted {
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.verd-page .pill-ok {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+}
+.verd-page .pill-warn {
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  border: 1px solid var(--gold-line);
+}
+.verd-page .voucher-link {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.84rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.verd-page .row-reversed {
+  opacity: 0.68;
+}
+.verd-page .rev-badge {
+  margin-left: 0.25rem;
+}
+.verd-page table.data td.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.6rem;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+.verd-page table.data td.row-actions .action-key {
+  font-weight: 650;
+}
+.verd-page .field-inline-action {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+.verd-page .field-inline-action input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Modal dialog for booking events & viewing VERD history */
+dialog.verd-dialog {
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.4rem 1.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  overflow-y: auto;
+  box-shadow:
+    0 4px 12px rgb(10 26 22 / 8%),
+    0 24px 48px -20px rgb(10 26 22 / 24%);
+}
+dialog.verd-dialog::backdrop {
+  background: rgb(6 19 16 / 0.45);
+}
+.verd-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.4rem;
+}
+.verd-dialog-head h3 {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+}
+.verd-dialog-sub {
+  margin: 0 0 1rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.verd-dialog .tx-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.verd-dialog .tx-item {
+  padding: 0.85rem 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.verd-dialog .tx-reversed {
+  opacity: 0.7;
+}
+.verd-dialog .tx-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+.verd-dialog .tx-date {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.verd-dialog .tx-voucher-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.verd-dialog .tx-meta {
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+.verd-dialog .tx-rev-details {
+  margin-top: 0.55rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}
+.verd-dialog .tx-rev-details summary {
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.verd-dialog .tx-rev-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.verd-dialog .tx-rev-form input {
+  flex: 1 1 15rem;
+}
+@media (max-width: 640px) {
+  dialog.verd-dialog {
+    padding: 1.1rem;
+  }
+}

@@ -170,7 +170,7 @@ function openSamplePdfDialog<T extends string>(variant: ExampleDialogVariant<T>)
   const downloadLink = document.createElement('a');
   downloadLink.className = 'btn btn-ghost btn-small';
   downloadLink.target = '_blank';
-  downloadLink.rel = 'noopener';
+  downloadLink.rel = 'noopener noreferrer';
   downloadLink.textContent = t('Last ned eksempel-PDF', 'Download sample PDF');
 
   const applyBtn = document.createElement('button');

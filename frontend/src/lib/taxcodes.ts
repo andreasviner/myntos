@@ -104,13 +104,19 @@ export function fillTaxSelect(select: HTMLSelectElement, codes: readonly TaxCode
 }
 
 /**
- * Show only the groups for `side`, or all of them for null. On the options as
- * well as their group, because a browser that draws its own list may skip a
- * hidden group's label and still list what is in it.
+ * Show only the groups for `side`, or all of them for null. When `noVatOnly`
+ * is true (for example balance-sheet settlements on 1500/2400 that never carry
+ * VAT), hide every grouped VAT section so only code 0 remains selectable. On
+ * the options as well as their group, because a browser that draws its own list
+ * may skip a hidden group's label and still list what is in it.
  */
-export function narrowTaxSelect(select: HTMLSelectElement, side: Direction | null): void {
+export function narrowTaxSelect(
+  select: HTMLSelectElement,
+  side: Direction | null,
+  noVatOnly = false,
+): void {
   for (const group of select.querySelectorAll<HTMLOptGroupElement>('optgroup[data-kind]')) {
-    const visible = fitsSide(group.dataset.kind as TaxCodeKind, side);
+    const visible = !noVatOnly && fitsSide(group.dataset.kind as TaxCodeKind, side);
     group.hidden = !visible;
     for (const node of group.querySelectorAll('option')) node.hidden = !visible;
   }

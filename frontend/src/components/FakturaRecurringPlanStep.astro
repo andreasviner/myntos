@@ -1,0 +1,615 @@
+---
+/**
+ * Part 1 of recurring invoice setup (collapsible accordion item):
+ * setup name, interval, next invoice date, optional end date, and 2-mode delivery.
+ */
+---
+
+<details class="rec-acc" id="recurring-part-1">
+  <summary class="rec-acc-summary">
+    <span class="rec-acc-lead">
+      <span class="rec-part-num" aria-hidden="true">1</span>
+      <span class="rec-acc-title">Plan og utsending</span>
+    </span>
+    <span class="rec-acc-right">
+      <span class="rec-acc-missing" id="recurring-part-1-missing" hidden></span>
+      <span class="rec-acc-meta" id="recurring-part-1-summary">Navn, intervall og utsending</span>
+      <svg
+        class="rec-acc-chevron"
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M4 6L8 10L12 6"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </svg>
+    </span>
+  </summary>
+
+  <div class="rec-acc-body">
+    <label class="field">
+      <span>Navn på oppsettet</span>
+      <input
+        type="text"
+        name="title"
+        required
+        maxlength="255"
+        placeholder="F.eks. Månedlig driftsavtale eller medlemskontingent"
+      />
+    </label>
+
+    <div class="rec-schedule-grid">
+      <label class="field">
+        <span>Intervall</span>
+        <select name="interval">
+          <option value="maanedlig">Månedlig</option>
+          <option value="kvartalsvis">Kvartalsvis</option>
+          <option value="halvaarlig">Halvårlig</option>
+          <option value="aarlig">Årlig</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Neste fakturadato</span>
+        <input type="date" name="next_issue_date" required />
+      </label>
+      <label class="field">
+        <span>Sluttdato <span class="muted">(valgfritt)</span></span>
+        <input type="date" name="end_date" />
+      </label>
+    </div>
+
+    <fieldset class="rec-auto-fieldset" id="recurring-mode-fieldset">
+      <legend class="rec-auto-legend">
+        <span>Utsending</span>
+        <span class="rec-inline-tag" id="recurring-mode-tag" hidden></span>
+      </legend>
+      <div class="rec-mode-grid">
+        <label class="rec-mode-option">
+          <input type="radio" name="automation_mode" value="auto_utkast" checked />
+          <span class="rec-mode-body">
+            <strong>Godkjenn først</strong>
+            <span>
+              Myntos lager ferdig utkast på fakturadatoen som du ser over og godkjenner før
+              utstedelse.
+            </span>
+          </span>
+        </label>
+        <label class="rec-mode-option">
+          <input type="radio" name="automation_mode" value="auto_send" />
+          <span class="rec-mode-body">
+            <strong>Send automatisk</strong>
+            <span>
+              Utsteder, bokfører og sender fakturaen automatisk fra kl. 07:00 på fakturadatoen.
+            </span>
+          </span>
+        </label>
+      </div>
+
+      <div class="rec-auto-send-panel" id="recurring-auto-send-panel" hidden>
+        <label class="field">
+          <span>Leveringsmåte</span>
+          <select name="delivery_channel" id="recurring-delivery-channel">
+            <option value="auto">Automatisk (EHF hvis kunden kan ta imot, ellers e-post)</option>
+            <option value="ehf">Kun e-faktura (EHF over Peppol)</option>
+            <option value="epost">Kun e-post (PDF-vedlegg fra EØS-posttjener)</option>
+            <option value="ehf_og_epost">Både EHF og e-post (sende kopi på e-post)</option>
+            <option value="ingen">Kun utsted og bokfør (sendes ikke ut)</option>
+          </select>
+        </label>
+
+        <div class="rec-settings-strip" id="recurring-email-settings-strip" hidden>
+          <span class="rec-settings-strip-text" id="recurring-email-settings-summary"></span>
+          <button
+            type="button"
+            class="btn-link rec-settings-strip-btn"
+            id="recurring-open-email-settings"
+          >
+            Endre i Innstillinger
+          </button>
+        </div>
+
+        <details class="form-disclosure" id="recurring-email-custom-details">
+          <summary class="disclosure-summary">
+            <span class="disclosure-lead">
+              <svg
+                class="disclosure-chevron"
+                width="14"
+                height="14"
+                viewBox="0 0 14 14"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M3.5 5.25L7 8.75L10.5 5.25"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                ></path>
+              </svg>
+              <span class="disclosure-title">Tilpass e-postmelding</span>
+            </span>
+            <span class="disclosure-meta" id="recurring-email-custom-summary">Standardmelding</span>
+          </summary>
+          <div class="disclosure-body rec-email-custom-body">
+            <label class="field">
+              <span>Emne på e-post <span class="muted">(valgfritt)</span></span>
+              <input
+                type="text"
+                name="email_subject"
+                maxlength="200"
+                placeholder="La stå tomt for standardemne (Faktura … fra …)"
+              />
+            </label>
+            <label class="field">
+              <span>Melding i e-posten <span class="muted">(valgfritt)</span></span>
+              <textarea
+                name="email_message"
+                rows="3"
+                maxlength="4000"
+                spellcheck="true"
+                lang="nb"
+                data-doc-text
+                placeholder="Valgfri melding over fakturadetaljene. Du kan bruke plassholdere som {periode} og {forfall}."
+              ></textarea>
+            </label>
+            <div class="rec-token-row">
+              <span class="rec-token-label">Sett inn plassholder:</span>
+              <button type="button" class="rec-token-chip" data-rec-target="email_message">
+                &#123;periode&#125;
+              </button>
+              <button type="button" class="rec-token-chip" data-rec-target="email_message">
+                &#123;måned&#125;
+              </button>
+              <button type="button" class="rec-token-chip" data-rec-target="email_message">
+                &#123;år&#125;
+              </button>
+              <button type="button" class="rec-token-chip" data-rec-target="email_message">
+                &#123;kvartal&#125;
+              </button>
+              <button type="button" class="rec-token-chip" data-rec-target="email_message">
+                &#123;forfall&#125;
+              </button>
+            </div>
+            <label class="field">
+              <span>Overstyr blindkopi (BCC) for denne malen <span class="muted">(valgfritt)</span></span>
+              <input
+                type="email"
+                name="bcc_email"
+                id="recurring-bcc-email"
+                maxlength="255"
+                autocomplete="email"
+                placeholder="La stå tomt for å bruke standard fra Innstillinger"
+              />
+            </label>
+            <label class="check">
+              <input type="checkbox" name="include_share_link" checked />
+              <span>Inkluder sikker kundelenke for visning i nettleser (med lesebekreftelse)</span>
+            </label>
+          </div>
+        </details>
+      </div>
+    </fieldset>
+
+    <div class="rec-acc-foot">
+      <button type="button" class="btn btn-soft btn-small" id="recurring-goto-part-2">
+        Fortsett til kunder →
+      </button>
+    </div>
+  </div>
+</details>
+
+<style>
+  .rec-acc {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    transition: border-color 140ms ease;
+  }
+  .rec-acc[open] {
+    border-color: var(--border-strong);
+  }
+  .rec-acc-summary {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.85rem 1rem;
+    cursor: pointer;
+    border-radius: var(--radius-small);
+    transition: background-color 140ms ease;
+  }
+  .rec-acc-summary::-webkit-details-marker {
+    display: none;
+  }
+  .rec-acc-summary:hover {
+    background: var(--surface-2);
+  }
+  .rec-acc-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .rec-acc-lead {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+  .rec-part-num {
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .rec-acc[open] > .rec-acc-summary .rec-part-num {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+  .rec-acc[data-done='true']:not([open]) > .rec-acc-summary .rec-part-num {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .rec-acc[data-missing='true']:not([open]) {
+    border-color: var(--gold-line);
+  }
+  .rec-acc[data-missing='true']:not([open]) > .rec-acc-summary .rec-part-num {
+    background: var(--gold-soft);
+    border-color: var(--gold-line);
+    color: var(--gold-ink);
+  }
+  .rec-acc-missing {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.74rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .rec-acc-missing[hidden] {
+    display: none;
+  }
+  .rec-acc-title {
+    font-size: 0.96rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .rec-acc-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .rec-acc-meta {
+    font-size: 0.84rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: min(32rem, 60vw);
+  }
+  .rec-acc-chevron {
+    color: var(--muted);
+    flex-shrink: 0;
+    transition: transform 180ms ease;
+  }
+  .rec-acc[open] > .rec-acc-summary .rec-acc-chevron {
+    transform: rotate(180deg);
+  }
+  .rec-acc-body {
+    padding: 1rem 1.05rem 1.1rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+  .rec-acc-body > .field {
+    margin-bottom: 0;
+  }
+  .rec-acc-foot {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 0.35rem;
+  }
+  .rec-schedule-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.75rem 1rem;
+  }
+  .rec-schedule-grid .field {
+    margin-bottom: 0;
+  }
+  .rec-auto-fieldset {
+    border: 1px solid transparent;
+    border-radius: var(--radius-small);
+    margin: 0;
+    padding: 0;
+    transition:
+      border-color 140ms ease,
+      background-color 140ms ease;
+  }
+  .rec-auto-fieldset[data-missing='true'],
+  .rec-auto-fieldset[data-check='true'] {
+    border-color: var(--gold-line);
+    background: color-mix(in srgb, var(--gold-soft) 55%, var(--surface));
+    padding: 0.7rem 0.8rem;
+  }
+  .rec-auto-legend {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+    margin-bottom: 0.5rem;
+    padding: 0;
+  }
+  .rec-inline-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.06rem 0.44rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+  .rec-inline-tag[hidden] {
+    display: none;
+  }
+  .field[data-source='ki'] > :is(input, select, textarea) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+  .field[data-source='ki'] > span:first-child::after {
+    content: attr(data-source-tag);
+    margin-left: 0.4rem;
+    font-size: 0.62rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 700;
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-pill);
+    padding: 0 0.3rem;
+    vertical-align: 0.1em;
+  }
+  .field[data-missing='true'] > :is(input, select, textarea) {
+    background: var(--gold-soft);
+    border-color: var(--gold-line);
+  }
+  .field[data-missing='true'] > span:first-child::after {
+    content: attr(data-missing-tag);
+    margin-left: 0.4rem;
+    font-size: 0.65rem;
+    letter-spacing: 0.03em;
+    font-weight: 700;
+    color: var(--gold-ink);
+    background: var(--gold-soft);
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-pill);
+    padding: 0.02rem 0.4rem;
+    vertical-align: 0.08em;
+  }
+  .rec-mode-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.7rem;
+  }
+  @media (max-width: 44rem) {
+    .rec-mode-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .rec-mode-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    min-height: 2.75rem;
+    padding: 0.8rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .rec-mode-option:hover {
+    border-color: var(--border-strong);
+  }
+  .rec-mode-option:has(input:checked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .rec-mode-option:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .rec-mode-option input[type='radio'] {
+    margin-top: 0.2rem;
+    accent-color: var(--accent);
+    flex-shrink: 0;
+  }
+  .rec-mode-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+  }
+  .rec-mode-body strong {
+    font-size: 0.92rem;
+    color: var(--fg-strong);
+  }
+  .rec-mode-body span {
+    font-size: 0.83rem;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .rec-auto-send-panel {
+    margin-top: 0.85rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .rec-auto-send-panel[hidden] {
+    display: none;
+  }
+  .rec-auto-send-panel .field {
+    margin-bottom: 0;
+  }
+  .rec-settings-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    font-size: 0.82rem;
+  }
+  .rec-settings-strip[hidden] {
+    display: none;
+  }
+  .rec-settings-strip-text {
+    color: var(--muted);
+    min-width: 0;
+    word-break: break-word;
+  }
+  .rec-settings-strip-btn {
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+  .form-disclosure {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+  .disclosure-summary {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem 0.8rem;
+    padding: 0.65rem 0.85rem;
+    cursor: pointer;
+    border-radius: var(--radius-small);
+    transition: background-color 140ms ease;
+  }
+  .disclosure-summary::-webkit-details-marker {
+    display: none;
+  }
+  .disclosure-summary:hover {
+    background: var(--surface-2);
+  }
+  .disclosure-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .disclosure-lead {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.55rem;
+    min-width: 0;
+  }
+  .disclosure-chevron {
+    color: var(--muted);
+    flex-shrink: 0;
+    transition: transform 180ms ease;
+  }
+  details[open] > summary .disclosure-chevron {
+    transform: rotate(180deg);
+  }
+  .disclosure-title {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .disclosure-meta {
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .disclosure-body {
+    padding: 0.9rem;
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
+    border-radius: 0 0 calc(var(--radius-small) - 1px) calc(var(--radius-small) - 1px);
+  }
+  .rec-email-custom-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .rec-token-label {
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .rec-token-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .rec-token-chip {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg-strong);
+    border-radius: var(--radius-pill);
+    padding: 0.2rem 0.58rem;
+    font-family: var(--font-numeric);
+    font-size: 0.78rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .rec-token-chip:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  @media (pointer: coarse) {
+    .rec-token-chip {
+      min-height: 2.5rem;
+    }
+  }
+</style>

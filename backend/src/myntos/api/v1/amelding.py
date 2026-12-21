@@ -32,15 +32,13 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
-from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, File, Query, Response, UploadFile, status
-from pydantic import BaseModel, Field
 
 from myntos.amelding import a07_import, service
 from myntos.amelding.a07_import import A07ImportResult
+from myntos.amelding.errors import InvalidAmeldingDataError
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
 from myntos.amelding.reconcile import ReconciliationResult
 from myntos.api.deps import (
@@ -58,263 +56,63 @@ from myntos.core.error_messages_en import localize_list, localize_text
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.lonn import aga
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten.amelding import MAX_A07_FILE_BYTES
 
+from .amelding_schemas import (
+    A07ImportEmploymentResponse,
+    A07ImportRecipientResponse,
+    A07ImportResponse,
+    AmeldingAgaLineResponse,
+    AmeldingArbeidsforholdResponse,
+    AmeldingFindingResponse,
+    AmeldingInntektResponse,
+    AmeldingOverviewResponse,
+    AmeldingPreviewResponse,
+    AmeldingRecipientResponse,
+    AmeldingSubmissionResponse,
+    FetchA07Request,
+    ImportA07FetchRequest,
+    ReconciliationResponse,
+    RecordAmeldingElsewhereRequest,
+    SammenstillingEmployeeResponse,
+    SammenstillingListResponse,
+    SubmitAmeldingRequest,
+)
+from .lonn_helpers import (
+    _AMOUNT_ERROR,
+    _MONTH_ERROR,
+    _YEAR_ERROR,
+    _parse_employment_date,
+    _parse_int_in_range,
+    _parse_optional_decimal,
+)
+
 router = APIRouter(tags=["amelding"])
 
-
-# --- Response & Request Schemas ---------------------------------------------------------
-
-
-class AmeldingSubmissionResponse(BaseModel):
-    id: int
-    year: int
-    month: int
-    period: str
-    status: str
-    idempotency_key: str
-    forsendelses_id: str | None
-    dialog_id: str | None
-    is_replacement: bool
-    opplysningspliktig_orgnr: str
-    virksomhet_orgnr: str
-    total_gross: Decimal
-    total_forskuddstrekk: Decimal
-    total_aga: Decimal
-    total_aga_basis: Decimal
-    employee_count: int
-    a03_status_code: str | None
-    a03_messages: list[dict[str, Any]] | None
-    betaling_kontonummer: str | None
-    forskuddstrekk_kid: str | None
-    forskuddstrekk_forfall: date | None
-    aga_kid: str | None
-    aga_forfall: date | None
-    error_message: str | None
-    filed_elsewhere_on: date | None = None
-    filed_elsewhere_source: str | None = None
-    filed_elsewhere_note: str | None = None
-    withdrawn_at: datetime | None = None
-    created_at: datetime
-    submitted_at: datetime | None
-    confirmed_at: datetime | None
+_FILED_ON_DATE_ERROR = "oppgi en gyldig innsendingsdato (ÅÅÅÅ-MM-DD)"
 
 
-class AmeldingOverviewResponse(BaseModel):
-    company_id: int
-    amelding_available: bool
-    systembruker_amelding_klar: bool
-    systembruker_avstemming_klar: bool
-    skatteetaten_payment_account: str
-    submissions: list[AmeldingSubmissionResponse]
-
-
-class AmeldingFindingResponse(BaseModel):
-    code: str
-    blocking: bool
-    message: str
-
-
-class AmeldingArbeidsforholdResponse(BaseModel):
-    arbeidsforhold_id: str
-    employment_type: str
-    start_date: date
-    end_date: date | None
-    end_reason: str | None
-    occupation_code: str
-    fte_percent: Decimal
-    hours_per_week: Decimal
-    remuneration_type: str
-    working_time_scheme: str
-
-
-class AmeldingInntektResponse(BaseModel):
-    beskrivelse: str
-    beloep: Decimal
-    utloeser_arbeidsgiveravgift: bool
-    inngaar_i_feriepengegrunnlag: bool
-    trekkpliktig: bool
-    fordel: str = "kontantytelse"
-    antall: Decimal | None = None
-
-
-class AmeldingRecipientResponse(BaseModel):
-    employee_id: int
-    full_name: str
-    fnr_masked: str
-    arbeidsforhold: list[AmeldingArbeidsforholdResponse]
-    inntekter: list[AmeldingInntektResponse]
-    forskuddstrekk: Decimal
-    gross_total: Decimal
-    holiday_pay_payout: Decimal
-    otp_amount: Decimal
-
-
-class AmeldingAgaLineResponse(BaseModel):
-    sone: str
-    beregningsregel: str
-    sats: Decimal
-    avgiftsgrunnlag: Decimal
-    beregnet_avgift: Decimal
-
-
-class AmeldingPreviewResponse(BaseModel):
-    company_id: int
-    company_name: str
-    year: int
-    month: int
-    period: str
-    opplysningspliktig_orgnr: str | None
-    virksomhet_orgnr: str | None
-    run_ids: list[int]
-    submittable: bool
-    inntektsmottakere: list[AmeldingRecipientResponse]
-    arbeidsgiveravgift: list[AmeldingAgaLineResponse]
-    nav_refund_aga_basis: Decimal
-    nav_refund_aga_amount: Decimal
-    total_gross: Decimal
-    total_forskuddstrekk: Decimal
-    total_aga_basis: Decimal
-    total_aga: Decimal
-    total_otp: Decimal
-    expected_forskuddstrekk_due_date: date | None
-    expected_aga_due_date: date
-    payment_account: str
-    findings: list[AmeldingFindingResponse]
-
-
-class SubmitAmeldingRequest(BaseModel):
-    year: int = Field(ge=2020, le=2100)
-    month: int = Field(ge=1, le=12)
-
-
-class RecordAmeldingElsewhereRequest(BaseModel):
-    year: int = Field(ge=2020, le=2100)
-    month: int = Field(ge=1, le=12)
-    filed_on: date
-    total_gross: Decimal | None = Field(default=None, ge=0, max_digits=17, decimal_places=2)
-    total_forskuddstrekk: Decimal | None = Field(
-        default=None, ge=0, max_digits=17, decimal_places=2
+def _parse_year(raw: int | str) -> int:
+    return _parse_int_in_range(
+        raw,
+        min_value=2020,
+        max_value=2100,
+        error_message=_YEAR_ERROR,
+        error_cls=InvalidAmeldingDataError,
     )
-    total_aga: Decimal | None = Field(default=None, ge=0, max_digits=17, decimal_places=2)
-    note: str | None = Field(default=None, max_length=500)
 
 
-class FetchA07Request(BaseModel):
-    year: int = Field(ge=2020, le=2100)
-    month_from: int = Field(default=1, ge=1, le=12)
-    month_to: int = Field(default=12, ge=1, le=12)
-
-
-class ImportA07FetchRequest(BaseModel):
-    year: int = Field(ge=2020, le=2100)
-    month_from: int = Field(default=1, ge=1, le=12)
-    month_to: int = Field(default=12, ge=1, le=12)
-    save_reconciliation: bool = True
-    import_ytd_payroll: bool = False
-    dry_run: bool = True
-
-
-class A07ImportEmploymentResponse(BaseModel):
-    arbeidsforhold_id: str
-    employment_type: str
-    start_date: date
-    end_date: date | None
-    occupation_code: str
-    fte_percent: Decimal
-    hours_per_week: Decimal
-    action: str
-
-
-class A07ImportRecipientResponse(BaseModel):
-    fnr_masked: str
-    full_name: str
-    action: str
-    employee_id: int | None
-    employments: list[A07ImportEmploymentResponse]
-    new_employments_count: int
-    gross_total: Decimal
-    feriepenger_basis: Decimal
-    forskuddstrekk: Decimal
-    otp_amount: Decimal
-
-
-class A07ImportResponse(BaseModel):
-    company_id: int
-    source: str
-    dry_run: bool
-    a07_reference: str | None
-    opplysningspliktig_orgnr: str | None
-    virksomhet_orgnr: str | None
-    aga_zone: str | None
-    year: int | None
-    month_from: int | None
-    month_to: int | None
-    will_update_settings: bool
-    settings_updated: bool
-    employees_created: int
-    employees_existing: int
-    employments_created: int
-    employments_existing: int
-    invalid_recipients_skipped: int
-    sum_gross: Decimal
-    sum_forskuddstrekk: Decimal
-    sum_aga: Decimal
-    sum_aga_basis: Decimal
-    existing_salary_in_ledger: Decimal
-    ledger_already_has_salary: bool
-    ytd_payroll_imported: bool
-    payroll_run_id: int | None
-    voucher_number: str | None
-    reconciliation_id: int | None
-    warnings: list[str]
-    recipients: list[A07ImportRecipientResponse]
-
-
-class ReconciliationResponse(BaseModel):
-    year: int
-    month_from: int
-    month_to: int
-    source: str
-    a07_reference: str | None
-    fetched_at: datetime | None
-    reported_gross: Decimal
-    reported_forskuddstrekk: Decimal
-    reported_aga: Decimal
-    reported_aga_basis: Decimal
-    ledger_5000: Decimal
-    ledger_2600: Decimal
-    ledger_2770: Decimal
-    diff_gross: Decimal
-    diff_forskuddstrekk: Decimal
-    diff_aga: Decimal
-    is_balanced: bool
-    discrepancies: list[str]
-    confirmed_months: list[str] = Field(default_factory=list)
-    synced_external_count: int = 0
-
-
-class SammenstillingEmployeeResponse(BaseModel):
-    employee_id: int
-    employee_name: str
-    employee_number: str | None
-    fnr_masked: str
-    total_gross: Decimal
-    total_holiday_pay_payout: Decimal
-    total_vacation_deduction: Decimal
-    total_forskuddstrekk: Decimal
-    total_feriepenger_basis: Decimal
-    total_feriepenger_accrued: Decimal
-    total_otp: Decimal
-    months_paid: int
-
-
-class SammenstillingListResponse(BaseModel):
-    company_id: int
-    year: int
-    employees: list[SammenstillingEmployeeResponse]
+def _parse_month(raw: int | str) -> int:
+    return _parse_int_in_range(
+        raw,
+        min_value=1,
+        max_value=12,
+        error_message=_MONTH_ERROR,
+        error_cls=InvalidAmeldingDataError,
+    )
 
 
 # --- Serializers ------------------------------------------------------------------------
@@ -641,12 +439,13 @@ async def submit_amelding(
     with an agent key (``key_send``). Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Innsending av A-melding til Skatteetaten")
     row = await service.submit(
         db,
         storage,
         company=context.company,
-        year=payload.year,
-        month=payload.month,
+        year=_parse_year(payload.year),
+        month=_parse_month(payload.month),
         user_id=user.id,
     )
     return _submission_response(row)
@@ -682,15 +481,26 @@ async def record_amelding_filed_elsewhere(
     negative amount.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    filed_on = _parse_employment_date(
+        payload.filed_on, error_message=_FILED_ON_DATE_ERROR, error_cls=InvalidAmeldingDataError
+    )
     row = await service.record_filed_elsewhere(
         db,
         company=context.company,
-        year=payload.year,
-        month=payload.month,
-        filed_on=payload.filed_on,
-        total_gross=payload.total_gross,
-        total_forskuddstrekk=payload.total_forskuddstrekk,
-        total_aga=payload.total_aga,
+        year=_parse_year(payload.year),
+        month=_parse_month(payload.month),
+        filed_on=filed_on,
+        total_gross=_parse_optional_decimal(
+            payload.total_gross, error_message=_AMOUNT_ERROR, error_cls=InvalidAmeldingDataError
+        ),
+        total_forskuddstrekk=_parse_optional_decimal(
+            payload.total_forskuddstrekk,
+            error_message=_AMOUNT_ERROR,
+            error_cls=InvalidAmeldingDataError,
+        ),
+        total_aga=_parse_optional_decimal(
+            payload.total_aga, error_message=_AMOUNT_ERROR, error_cls=InvalidAmeldingDataError
+        ),
         source="manuell",
         note=payload.note,
         user_id=user.id,
@@ -759,6 +569,9 @@ async def poll_amelding_a03(
     ``/godkjenning/`` (``key_send``). Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(
+        context.company, feature="Henting av tilbakemelding (A03) fra Skatteetaten"
+    )
     row = await service.poll_a03_feedback(
         db, storage, company=context.company, amelding_id=amelding_id
     )
@@ -834,12 +647,15 @@ async def fetch_a07_reconciliation(
     ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(
+        context.company, feature="Henting av avstemmingsrapport (A07) fra Skatteetaten"
+    )
     result, row, synced = await service.fetch_and_reconcile_a07(
         db,
         company=context.company,
-        year=payload.year,
-        month_from=payload.month_from,
-        month_to=payload.month_to,
+        year=_parse_year(payload.year),
+        month_from=_parse_month(payload.month_from),
+        month_to=_parse_month(payload.month_to),
         user_id=user.id,
     )
     return _reconciliation_response(result, row, synced_external_count=len(synced))
@@ -876,12 +692,13 @@ async def import_a07_from_skatteetaten(
     ``amelding_not_available`` or ``payroll_pii_not_available``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Henting av A07 fra Skatteetaten")
     result = await a07_import.import_a07_from_skatteetaten(
         db,
         company=context.company,
-        year=payload.year,
-        month_from=payload.month_from,
-        month_to=payload.month_to,
+        year=_parse_year(payload.year),
+        month_from=_parse_month(payload.month_from),
+        month_to=_parse_month(payload.month_to),
         save_reconciliation=payload.save_reconciliation,
         import_ytd_payroll=payload.import_ytd_payroll,
         dry_run=payload.dry_run,

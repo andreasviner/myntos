@@ -1,6 +1,6 @@
 ---
 title: Reverse a payment
-description: How a person undoes a payment that should never have been registered (it did not happen, or it was entered twice) with «Reverser» on the Betaling page in Myntos, what the confirmation says, and how the reversed payment looks afterwards. Use when someone asks how to undo, cancel or remove a duplicate payment, or what «Motpostert» means.
+description: How a person undoes a payment that should never have been registered (it did not happen, or it was entered twice) with «Reverser» on the Bokfør page in Myntos, what the confirmation says, and how the reversed payment looks afterwards. Use when someone asks how to undo, cancel or remove a duplicate payment, or what «Motpostert» means.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -30,7 +30,7 @@ registered again.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`).
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
 2. Find the payment in the register and click «Reverser» at the end of its
    row.
 3. The browser asks: «Betalingen på bilag 2026-0007 skjedde ikke, og skal ut

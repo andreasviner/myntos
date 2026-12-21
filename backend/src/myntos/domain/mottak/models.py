@@ -53,6 +53,10 @@ class MailDocumentStatus(enum.StrEnum):
     # Dismissed (spam, duplicate, or not a bilag). Retained for auditability
     # until the company's books are purged after statutory retention.
     AVVIST = "avvist"
+    # Unconfirmed HTML/text-only email converted to PDF and quarantined in
+    # Søppelpost. Automatically deleted (row + stored PDF) after 30 days unless
+    # moved to Mottatt (ny) or approved via sender allowlist.
+    SPAM = "spam"
 
 
 class CompanyInboxAddress(Base):
@@ -85,6 +89,21 @@ class CompanyInboxAddress(Base):
     # JSON array of normalised lowercase entries: either full addresses
     # ("faktura@leverandor.no") or domain rules ("@leverandor.no").
     allowed_senders_json: Mapped[str] = mapped_column(Text, default="[]")
+    # When set to a future UTC timestamp, temporarily disables the hourly email
+    # rate limit for bulk forwarding bursts (e.g. before MVA or year-end deadlines).
+    bulk_import_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # When true (default) and the company has KI enabled, newly received Mottatt
+    # documents (status == "ny", never Søppelpost) are automatically analysed in
+    # the background at ``auto_analyze_level`` (default "free" = Løynd Lite) to
+    # prefill amount, date, category, VAT, and description before the user opens them.
+    auto_analyze_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    auto_analyze_level: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="free", server_default="free"
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
@@ -118,6 +137,9 @@ class IncomingMailDocument(Base):
         ),
         Index("ix_incoming_mail_company_status", "company_id", "status"),
         Index("ix_incoming_mail_company_received", "company_id", "received_at"),
+        Index("ix_incoming_mail_spam_expires", "status", "spam_expires_at"),
+        Index("ix_incoming_mail_company_sha256", "company_id", "sha256"),
+        Index("ix_incoming_mail_company_body_fp", "company_id", "body_fingerprint"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -145,6 +167,22 @@ class IncomingMailDocument(Base):
     byte_size: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64))
     storage_key: Mapped[str] = mapped_column(String(512), unique=True)
+    # True when the stored PDF was rendered from an email body (HTML/plain text)
+    # because the email carried no validated PDF/image attachment.
+    rendered_from_body: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # Original RFC 5322 ``Date:`` header from the email when present.
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Raw RFC 5322 ``.eml`` archive retained alongside body-rendered PDFs so
+    # auditors can cryptographically verify the SHA-256 hash printed in the PDF footer.
+    raw_eml_storage_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    raw_eml_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Cached KI booking proposal (JSON matching SuggestionResponse) computed
+    # automatically on Mottatt intake (never Søppelpost) or refreshed manually.
+    ai_suggestion_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ai_analyzed_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # Deterministic local metadata hints extracted on ingest (zero AI, zero network)
     # to rank unhandled Mottatt receipts against bank statement lines. Always nullable:
     # scanned photos or foreign-currency bills leave uncertain fields as NULL.
@@ -173,3 +211,31 @@ class IncomingMailDocument(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     booked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set to received_at + retention (default 30 days) while status == "spam";
+    # cleared to NULL once rescued into Mottatt so retained records are never purged.
+    spam_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Deterministic SHA-256 fingerprint of normalised sender + stripped subject +
+    # readable email body for attachment-less emails so manual double-forwards and
+    # duplicate spam blasts are detected even when Message-ID and PDF timestamps differ.
+    body_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Non-null when deterministic duplicate checks on ingest matched an existing
+    # Mottatt item or non-reversed booked voucher (flagged as "Mulig duplikat",
+    # never silently dropped for legitimate Mottatt forwards).
+    possible_duplicate_of_mail_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "incoming_mail_document.id",
+            name="fk_incoming_mail_dup_mail",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
+    possible_duplicate_of_voucher_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "gl_transaction.id",
+            name="fk_incoming_mail_dup_voucher",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
+    # Machine code: "same_file" | "same_email_body" | "same_invoice_number" | "same_amount_and_date"
+    possible_duplicate_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)

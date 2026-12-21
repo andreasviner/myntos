@@ -1,6 +1,6 @@
 ---
 title: Split a payment into several lines
-description: How a person registers one payment that is several things at once - a settlement with deductions, a Vipps or Stripe payout less fees, a receipt with both 15 % and 25 % VAT, a loan instalment that is interest and repayment - with «Del opp i flere linjer» on the Betaling page in Myntos. Use when someone asks how to split a payment, book a settlement or oppgjør, or register two VAT rates on one receipt.
+description: How a person registers one payment that is several things at once - a settlement with deductions, a Vipps or Stripe payout less fees, a receipt with both 15 % and 25 % VAT, a loan instalment that is interest and repayment - with «Del opp i flere linjer» on the Bokfør page in Myntos. Use when someone asks how to split a payment, book a settlement or oppgjør, or register two VAT rates on one receipt.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -32,7 +32,7 @@ It is for every business, not only farms.
 
 ## Steps
 
-1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`).
+1. Open «Bokfør» in the top menu (`https://myntos.no/kontantstrom/`).
 2. Upload the bilag as usual and let Myntos read it, or click «Ingen bilag?
    Fyll inn manuelt». The date, «Motpart» and «Beskrivelse» apply to the whole
    payment.
@@ -55,7 +55,7 @@ It is for every business, not only farms.
 7. Press «Registrer betaling» (or «Registrer inntekt» when the net movement is
    money in). The payment is posted at once as one bilag, and cannot be deleted
    afterwards.
-8. To go back to one type and one amount before posting, click «Tilbake til én
+8. To go back to one type and one amount before posting, click «Tilbake til en
    linje».
 
 In the register the payment is one row with the amount that moved. «Vis info»

@@ -37,6 +37,7 @@ from myntos.domain.ledger.chart import (
     REMINDER_VOUCHER_TYPE,
     SUPPLIER_PAYMENT_VOUCHER_TYPE,
     TAX_CODES_BY_CODE,
+    VERDIPAPIR_JOURNAL_ID,
     Z_REPORT_VOUCHER_TYPE,
 )
 from myntos.domain.ledger.chart import PAYMENT_ACCOUNTS as PAYMENT_ACCOUNTS
@@ -569,6 +570,7 @@ async def list_cash_flows(
                 REISE_JOURNAL_ID,
                 PAYROLL_JOURNAL_ID,
                 LAAN_JOURNAL_ID,
+                VERDIPAPIR_JOURNAL_ID,
                 OPPGJOR_JOURNAL_ID,
                 # Corporate card vouchers booked under /firmakort/ live on that
                 # page and are reversed there with a written reason; cash-flow

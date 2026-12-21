@@ -7,10 +7,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
  * Offentlig funksjonsoversikt (/funksjoner/).
  *
  * Ankrene her lenkes direkte fra Funksjoner-menyen i BaseLayout og fra forsiden,
- * så hold alle id-er i sync med begge. Det som ikke er bygget står samlet i
- * `notYet` nederst, likt BaseLayout og docs/agents/llms.txt.
+ * så hold alle id-er i sync med begge.
  */
-const sections = [
+interface FeatureSection {
+  id: string;
+  kicker: string;
+  title: string;
+  body: string;
+  points: string[];
+  note?: string;
+  link?: { href: string; text: string };
+}
+
+const sections: FeatureSection[] = [
   {
     id: 'kontantstrom',
     kicker: 'Føring',
@@ -32,6 +41,7 @@ const sections = [
       'Betal leverandørfakturaer, lønn, forskuddstrekk, MVA og skattekrav rett med BankID og bokfør med ett klikk',
       'Manuell camt.053, OCR/camt.054 og pain.001/pain.002 er alltid 0 kr, med fullt duplikatvern mellom fil og PSD2',
     ],
+    note: 'Direkte PSD2-bankkobling krever et aktivt betalt abonnement fra 49 kr/md eks. mva (ikke prøveperiode). Utgående PSD2-betalinger koster 2,50 kr innenlands, 5,00 kr per innenlands lønnstransaksjon og 0 kr for utland (eks. mva), fakturert månedlig når samlet beløp når 100 kr.',
     link: { href: '/bankpriser/', text: 'Se bankpriser for bedrift' },
   },
   {
@@ -61,12 +71,13 @@ const sections = [
     id: 'faktura',
     kicker: 'Salg',
     title: 'Faktura og e-faktura (EHF)',
-    body: 'Fakturaer kontrolleres mot bokføringsforskriften § 5-1 før nummer tildeles, med EHF 3.0 over Peppol, KID og PDF-arkiv i ett trykk. Motta leverandørfakturaer på EHF eller egen @myntos.no-adresse under Mottatt.',
+    body: 'Fakturaer kontrolleres mot bokføringsforskriften § 5-1 før nummer tildeles, med EHF 3.0 over Peppol, KID og PDF-arkiv i ett trykk. Motta leverandørfakturaer og e-postkvitteringer (PDF, bilde eller ren HTML-kvittering konvertert til PDF) på EHF eller egen @myntos.no-adresse under Innboks, med 30 dagers Søppelpost og duplikatvarsel.',
     points: [
       'Kjøper hentes fra Enhetsregisteret; KID og EHF 3.0 inkludert',
       'Innbetalinger matches mot faktura manuelt eller fra bank på KID',
       'Leverandørreskontro (konto 2400), kreditnota (§ 5-2-7) og purring',
     ],
+    note: 'EHF 3.0 dekker B2B e-faktura over Peppol (lovpålagt fra 1. januar 2027). Privat B2C eFaktura og AvtaleGiro er planlagt tidlig i 2027, og fysisk brevpost i løpet av 2027.',
   },
   {
     id: 'mva',
@@ -78,6 +89,7 @@ const sections = [
       'Egen flyt for uttak, tap på krav, justering og tilbakeføring',
       'Kan også lastes ned som XML; alle beløp i eksakte desimaler',
     ],
+    link: { href: '/voec-og-importmva/', text: 'Les guiden om VOEC og import-mva' },
   },
   {
     id: 'lonn',
@@ -105,12 +117,13 @@ const sections = [
     id: 'arsoppgjor',
     kicker: 'Årsoppgjør',
     title: 'Inngående balanse, årsavslutning og anlegg',
-    body: 'Start midt i et selskaps liv med inngående balanse, før driftsmidler med saldoavskrivning i anleggsregisteret, og avslutt og lås året med skatt og disponering.',
+    body: 'Start midt i et selskaps liv med inngående balanse, før driftsmidler med saldoavskrivning i anleggsregisteret, og avslutt og lås året med skatt og disponering. Kan også brukes gratis som frittstående årsoppgjørsprogram via SAF-T.',
     points: [
       'Resultat, balanse, saldobalanse, hovedbok og reskontro i PDF og Excel/CSV',
       'Avsluttet år åpnes bare igjen med lagret begrunnelse',
       'Avskrivningssatser per år med utledet saldo rett fra bøkene',
     ],
+    link: { href: '/regnskapsprogram/as/', text: 'Les mer om regnskap og årsoppgjør for AS' },
   },
   {
     id: 'aksjonaer',
@@ -158,13 +171,24 @@ const sections = [
     link: { href: '/ki/about/#analyse', text: 'Slik bruker Myntos KI i Analyse' },
   },
   {
+    id: 'koblinger',
+    kicker: 'Tilkoblinger',
+    title: 'Nettbutikk, betaling og kassasystem',
+    body: 'Koble Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp eller egne kassasystemer via signert webhook direkte under Tilkoblinger (0 kr). Alle data oversettes til ett felles oppgjørsformat.',
+    points: [
+      'Automatisk oppsamling av salg med flere mva-satser, refusjoner, gavekort og mva-frie gebyrer (7770)',
+      'Gjennomsynskø under Oppgjør som standard, eller valgfri automatisk bokføring når alt stemmer',
+      'CSV-oppgjør og manuell Z-rapport finnes fortsatt side om side til 0 kr',
+    ],
+  },
+  {
     id: 'ki-agenter',
     kicker: 'API',
     title: 'Åpent API og din egen KI-assistent',
     body: 'Hele Myntos er et offentlig REST-API til 0 kr. Koble på egne skript, nettbutikk eller din egen KI-assistent (ChatGPT, Claude eller lokal modell) med finkornet godkjenning.',
     points: [
       'OpenAPI 3.1, interaktiv utforsker, Idempotency-Key og signerte webhooks',
-      'Engangs tilkoblingsnøkkel og over 60 ferdige agent-skills i llms.txt',
+      'Remote MCP, engangs tilkoblingsnøkkel og test-verifisert LLM-dokumentasjon i llms.txt',
       'Alt som skal til Skatteetaten venter alltid på deg under Godkjenning',
     ],
     link: { href: '/api/', text: 'Åpne API-dokumentasjon og utforsker' },
@@ -204,9 +228,9 @@ const categories = [
   },
   {
     id: 'kat-ki-api',
-    label: 'Analyse, KI og API',
-    summary: 'Tall over tid, KI-revisor, offentlig REST-API og kildekode.',
-    sectionIds: ['analyse', 'ki-agenter', 'apen-kildekode'],
+    label: 'Analyse, tilkoblinger, KI og API',
+    summary: 'Tall over tid, nettbutikk- og kassasystemkoblinger, KI-revisor, API og kildekode.',
+    sectionIds: ['analyse', 'koblinger', 'ki-agenter', 'apen-kildekode'],
   },
 ] as const;
 
@@ -216,23 +240,9 @@ const groupedCategories = categories.map((category) => ({
   ...category,
   items: category.sectionIds
     .map((id) => sectionsById.get(id))
-    .filter((section): section is (typeof sections)[number] => section !== undefined),
+    .filter((section): section is FeatureSection => section !== undefined),
 }));
 
-/*
-  Det som ikke er bygget, for den som skal flytte et helt regnskap hit og må vite
-  det på forhånd. Holdes lik BaseLayout og docs/agents/llms.txt.
-*/
-const notYet = [
-  {
-    title: 'B2C eFaktura 2.0, AvtaleGiro og brevpost',
-    text: 'EHF 3.0 til bedrifter (Peppol) og delbare fakturalenker på e-post er inkludert, men utsendelse av privat B2C eFaktura, AvtaleGiro og fysisk brevpost er ikke bygget ennå.',
-  },
-  {
-    title: 'Ferdige nettbutikk- og kassasystemkoblinger',
-    text: 'Oppgjør fra Vipps, Stripe, Klarna, Zettle, SumUp og Shopify importeres som CSV-fil, og det åpne REST-API-et støtter egne integrasjoner, men ferdige klikk-og-koble-apper mot nettbutikker og sertifisert kassasystem er ikke bygget ennå.',
-  },
-];
 const schema = [
   {
     '@type': 'BreadcrumbList',
@@ -258,16 +268,17 @@ const schema = [
 
 <BaseLayout
   title="Funksjoner: bilag, faktura, mva og skattemelding | Myntos"
-  description="Hva Myntos gjør: bilag med KI, faktura og EHF, lønn og a-melding, mva, skattemelding for AS og ENK, bankavstemming, SAF-T og roller. Og det som ikke er bygget ennå."
+  description="Hva Myntos gjør til 0 kr: bilag med KI, faktura og EHF, nettbutikk- og kassekoblinger, lønn, mva, skattemelding (AS/ENK), PSD2-bank, SAF-T og åpent API."
   width="wide"
   schema={schema}
+  dateModified="2026-12-18"
 >
   <header class="page-banner head">
     <div class="page-banner-copy">
       <h1>Bygget rundt norske regler</h1>
       <p class="lead">
-        Alt Myntos gjør i produksjon i dag, del for del. Nederst står det som ikke er bygget ennå,
-        så du vet hva du får før du flytter regnskapet hit.
+        Alt Myntos gjør i produksjon i dag, del for del. Hele regnskapsprogrammet koster 0 kr for
+        alltid, uten prøveperiode og uten bilagsgrense.
       </p>
     </div>
     <div class="page-banner-art">
@@ -284,9 +295,6 @@ const schema = [
           </a>
         ))
       }
-      <a class="category-bar-muted" href="#ikke-enna" data-cat-link="ikke-enna">
-        Ikke bygget ennå
-      </a>
     </div>
   </nav>
 
@@ -313,6 +321,7 @@ const schema = [
                     <li>{point}</li>
                   ))}
                 </ul>
+                {section.note && <p class="feature-note">{section.note}</p>}
                 {section.link && (
                   <p class="feature-link">
                     <a
@@ -330,27 +339,6 @@ const schema = [
       ))
     }
   </div>
-
-  <section
-    class="card not-yet"
-    id="ikke-enna"
-    data-cat-section="ikke-enna"
-    aria-labelledby="ikke-enna-tittel"
-  >
-    <h2 class="card-title" id="ikke-enna-tittel">Det Myntos ikke gjør ennå</h2>
-    <p class="card-hint">
-      Når dette bygges, er det med i prisen på 0 kr, som resten av regnskapsprogrammet.
-    </p>
-    <ul>
-      {
-        notYet.map((item) => (
-          <li>
-            <strong>{item.title}.</strong> {item.text}
-          </li>
-        ))
-      }
-    </ul>
-  </section>
 
   <KronelBanner />
 
@@ -436,11 +424,6 @@ const schema = [
     border-color: var(--accent-line);
     background: var(--accent-soft);
     color: var(--accent);
-  }
-
-  .category-bar .category-bar-muted {
-    margin-left: auto;
-    color: var(--faint);
   }
 
   .category-groups {
@@ -529,6 +512,7 @@ const schema = [
     padding: 0;
     margin: 0.7rem 0 0;
     display: grid;
+    align-content: start;
     gap: 0.42rem;
     flex: 1;
   }
@@ -552,6 +536,22 @@ const schema = [
     transform: rotate(-45deg);
   }
 
+  .feature-note {
+    margin: 0.75rem 0 0;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+
+  .feature-note + .feature-link {
+    margin-top: 0.45rem;
+    padding-top: 0;
+    border-top: 0;
+  }
+
   .feature-link {
     margin: 0.85rem 0 0;
     padding-top: 0.7rem;
@@ -566,25 +566,6 @@ const schema = [
 
   .feature-link a:hover {
     text-decoration: underline;
-  }
-
-  .not-yet {
-    margin-top: 2.5rem;
-    border-color: var(--gold-line);
-    background: color-mix(in srgb, var(--gold-soft) 50%, var(--surface));
-    scroll-margin-top: 8.25rem;
-  }
-
-  .not-yet ul {
-    margin: 0.85rem 0 0;
-    padding-left: 1.2rem;
-    display: grid;
-    gap: 0.5rem;
-    max-width: 65ch;
-  }
-
-  .not-yet li {
-    font-size: 0.94rem;
   }
 
   .cta {

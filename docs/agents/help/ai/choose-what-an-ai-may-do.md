@@ -12,8 +12,9 @@ much the AI or program may do without them:
 
 | Right | Covers | Can it be undone? |
 | --- | --- | --- |
-| «Lese» | Seeing the books (excluding PSD2 bank details until approved) | Always on, for every key |
-| «Bankdata fra PSD2» | Reading or syncing Open Banking (PSD2) balances, accounts, synced transactions, and payment statuses | Held on «Godkjenning» first («Godkjenning»); you can approve once or choose «Godkjenn og tillat fremover» and later disable with «Slå av banktilgang» |
+| «Lese» | Seeing the books (excluding PSD2 bank details and Innboks e-mail / Søppelpost contents until approved; total inbox counts on `mottak/antall` always work) | Always on, for every key |
+| «Bankdata fra PSD2» | Reading or syncing Open Banking (PSD2) balances, accounts, synced transactions, and payment statuses | Held on «Godkjenning» first; you can approve once or choose «Godkjenn og tillat fremover» and later disable with «Slå av banktilgang» |
+| «E-post i Innboks og Søppelpost» | Reading received e-mail invoices, receipts, attachments, and «Søppelpost» items in «Innboks» (`GET …/mottak/epost*`; total counts via `GET …/mottak/antall` need no approval) | Held on «Godkjenning» first; you can approve once or choose «Godkjenn og tillat fremover» and later disable with «Slå av e-postlesing» (Myntos's built-in website KI reads Innboks & Søppelpost directly without approval) |
 | «Forberede» | Draft invoices, customers and suppliers, matching bank lines, the chart of accounts | Yes: changed or deleted again |
 | «Bokføre» | Posting payments, issuing invoices and credit notes, importing bank statements, closing a year | No: only corrected with a new entry |
 | «Sende til Skatteetaten» | Checking and sending the MVA-melding and the skattemelding | Never by a key on its own («Aldri selv»): a key that may post («Selv» or «Spør meg først» for «Bokføre») can ask, and each one waits for the person on «Godkjenning», with their ID-porten login |
@@ -30,6 +31,7 @@ For «Forberede» and «Bokføre» the choices are:
 
 - «Kan KI-en bokføre uten at jeg godkjenner det?»
 - «Hvordan bestemmer jeg hva agenten får lov til?»
+- «Kan agenten lese e-postene i Innboks og Søppelpost uten godkjenning?»
 - «Kan agenten sende mva-meldingen for meg?»
 
 ## Which to choose

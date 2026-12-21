@@ -55,9 +55,16 @@ from .voucher_plan import (
 
 
 async def _ytd_totals_for_year(
-    db: AsyncSession, company: Company, year: int
+    db: AsyncSession, company: Company, year: int, *, max_month: int | None = None
 ) -> tuple[dict[int, dict[str, Decimal]], Decimal]:
     """Return per-employee YTD figures and company-wide YTD AGA basis for posted runs."""
+    run_filters = [
+        PayrollRun.company_id == company.id,
+        PayrollRun.year == year,
+        PayrollRun.status == PayrollRunStatus.BOKFORT.value,
+    ]
+    if max_month is not None:
+        run_filters.append(PayrollRun.month <= max_month)
     rows = (
         await db.execute(
             select(
@@ -71,11 +78,7 @@ async def _ytd_totals_for_year(
                 func.coalesce(func.sum(PayrollRunLine.aga_basis), ZERO),
             )
             .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
-            .where(
-                PayrollRun.company_id == company.id,
-                PayrollRun.year == year,
-                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
-            )
+            .where(*run_filters)
             .group_by(PayrollRunLine.employee_id)
         )
     ).all()
@@ -94,7 +97,14 @@ async def _ytd_totals_for_year(
         }
         company_aga_basis += Decimal(str(aga_basis))
 
-    fp_adjustments = await standing_feriepenger_adjustments_by_employee(db, company, year=year)
+    adj_up_to = (
+        date(year, max_month, calendar.monthrange(year, max_month)[1])
+        if max_month is not None
+        else None
+    )
+    fp_adjustments = await standing_feriepenger_adjustments_by_employee(
+        db, company, year=year, up_to=adj_up_to
+    )
     for emp_id, (fp_delta, _aga_delta) in fp_adjustments.items():
         if emp_id in by_emp:
             by_emp[emp_id]["feriepenger_accrued"] = quantize_money(
@@ -443,12 +453,21 @@ async def _compute_payroll_preview(
                 stored_monthly_value=ben.monthly_taxable_value,
                 car_list_price=ben.car_list_price,
                 car_first_reg_year=ben.car_first_reg_year,
+                car_fuel_type=ben.car_fuel_type,
                 start_year=ben.start_date.year,
                 year=year,
                 reference_year=today_year,
             )
             if resolved_ben.provisional_rates:
                 used_provisional_benefit_rates = True
+            if resolved_ben.missing_car_fuel_type:
+                warnings.append(
+                    f"{emp.full_name} har firmabil («{ben.description}») uten registrert "
+                    f"drivlinje: tidligere lagret månedlig verdi "
+                    f"({resolved_ben.monthly_taxable_value:.2f} kr) er beholdt for {year}. "
+                    f"Velg drivlinje (elbil, ladbar hybrid, diesel eller bensin) under "
+                    f"Naturalytelser for riktig {year}-beregning."
+                )
             if resolved_ben.monthly_taxable_value > ZERO:
                 computed_benefits.append(
                     ComputedBenefitLine(
@@ -651,9 +670,20 @@ async def _compute_payroll_preview(
             ),
             ZERO,
         )
+        non_aga_var_gross_deductions = sum(
+            (
+                vl.amount
+                for vl in emp_vars
+                if vl.kind == PayrollVariableKind.TREKK.value
+                and not vl.is_net_deduction
+                and not vl.aga_liable
+            ),
+            ZERO,
+        )
         aga_basis = (
             gross_salary
             - non_aga_var_earnings
+            + non_aga_var_gross_deductions
             + holiday_pay_payout
             + otp_amount
             + travel_taxable

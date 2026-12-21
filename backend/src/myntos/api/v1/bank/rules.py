@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
 
 from myntos.api.deps import (
     KEY_READ,
     CurrentCompany,
     CurrentUser,
     DbSession,
+    can_see_mottak_mail,
     key_post,
     key_write,
 )
@@ -147,6 +148,7 @@ async def install_starter_rules(
 
 @router.get("/companies/{company_id}/bank/regler/forslag", openapi_extra=KEY_READ)
 async def list_rule_proposals(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     limit: int = Query(default=200, ge=1, le=500),
@@ -176,7 +178,10 @@ async def list_rule_proposals(
         db, company=context.company, lines=lines
     )
     mail_suggestions = await bank_service.suggest_incoming_mails(
-        db, company=context.company, lines=lines
+        db,
+        company=context.company,
+        lines=lines,
+        include_email=can_see_mottak_mail(request, context),
     )
     rule_suggestions = await bank_rules.suggest_rules(
         db,

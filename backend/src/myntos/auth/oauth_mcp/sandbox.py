@@ -2,24 +2,32 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Final
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
 from myntos.auth import agent_keys
-from myntos.auth.oauth_models import OAuthAuthCode, SandboxCompany
+from myntos.auth.oauth_models import SandboxCompany
 from myntos.core.clock import as_utc, utc_now
+from myntos.domain.avtaler.models import PropertyLease
+from myntos.domain.bank.payment_models import PaymentBatch
+from myntos.domain.bilag.models import Attachment
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.models import (
     DocumentSeries,
     DocumentYearSeries,
+    InvoiceReminder,
+    RecurringInvoice,
     SalesDocument,
     SalesDocumentLine,
 )
+from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.identity.errors import PermissionDeniedError
 from myntos.domain.identity.models import (
@@ -29,9 +37,9 @@ from myntos.domain.identity.models import (
     OrganizationMembership,
     User,
 )
+from myntos.domain.lager.models import PurchaseOrder
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.errors import InvalidOrgnrError
 from myntos.domain.ledger.models import (
     Company,
     CompanyBankAccount,
@@ -42,9 +50,27 @@ from myntos.domain.ledger.models import (
     TransactionLine,
     TransactionLineAnalysis,
 )
-from myntos.domain.ledger.orgnr import validate_orgnr
+from myntos.domain.ledger.test_company import TEST_BANK_ACCOUNT, next_synthetic_orgnr
+from myntos.domain.leverandor.models import (
+    SupplierInvoice,
+    SupplierPrepayment,
+    SupplierPrepaymentApplication,
+)
+from myntos.domain.lonn.models import (
+    Employee,
+    Employment,
+    FeriepengerAdjustment,
+    NavRefundClaim,
+    PayrollRun,
+    PayrollRunBenefitLine,
+    PayrollRunDeductionLine,
+    PayrollRunLine,
+    PayrollVariableLine,
+)
 from myntos.domain.produkter import service as produkter_service
 from myntos.domain.produkter.models import Product
+from myntos.storage.base import DocumentStorage
+from myntos.storage.keys import KEY_PATTERN, thumbnail_key
 
 from .errors import (
     InvalidSandboxRequestError,
@@ -53,7 +79,7 @@ from .errors import (
 )
 
 MAX_SANDBOX_COMPANIES_PER_USER: Final[int] = 5
-SANDBOX_BANK_ACCOUNT: Final[str] = "12345678903"
+SANDBOX_BANK_ACCOUNT: Final[str] = TEST_BANK_ACCOUNT
 
 
 @dataclass(frozen=True)
@@ -71,15 +97,7 @@ class SandboxSummary:
 
 def _next_synthetic_orgnr(taken: set[str]) -> str:
     """Return a unique, Mod-11-valid synthetic Norwegian orgnr in the 999xxxxxx test range."""
-    for candidate in range(999000010, 999999999):
-        raw = str(candidate)
-        if raw in taken:
-            continue
-        try:
-            return validate_orgnr(raw)
-        except InvalidOrgnrError:
-            continue
-    raise RuntimeError("fant ikke ledig syntetisk sandkasse-orgnr")
+    return next_synthetic_orgnr(taken)
 
 
 async def _find_user_organization(db: AsyncSession, user: User) -> Organization:
@@ -343,6 +361,8 @@ async def create_sandbox_company(
         in_foretaksregisteret=True,
         organisation_form="AS",
         bank_account=SANDBOX_BANK_ACCOUNT,
+        is_test=True,
+        allow_over_test_cap=True,
     )
     now = utc_now()
     sb = SandboxCompany(
@@ -391,20 +411,146 @@ async def _load_owned_sandbox(
     return sb, company, membership
 
 
-async def _clear_sandbox_transactional_data(db: AsyncSession, company_id: int) -> None:
-    """Remove seeded & user-created transactional rows in a sandbox before re-seeding."""
-    doc_ids = list(
-        await db.scalars(select(SalesDocument.id).where(SalesDocument.company_id == company_id))
+async def _collect_reset_storage_keys(db: AsyncSession, company_id: int) -> list[str]:
+    """Collect storage blob keys for transactional rows about to be wiped on sandbox reset."""
+    keys: list[str] = []
+    keys += await db.scalars(
+        select(Attachment.storage_key).where(Attachment.company_id == company_id)
     )
+    keys += await db.scalars(
+        select(InvoiceReminder.pdf_storage_key).where(InvoiceReminder.company_id == company_id)
+    )
+    keys += await db.scalars(
+        select(InvoiceExtraAttachment.storage_key).where(
+            InvoiceExtraAttachment.company_id == company_id
+        )
+    )
+    keys += [
+        k
+        for k in await db.scalars(
+            select(PayrollRunLine.payslip_storage_key).where(
+                PayrollRunLine.company_id == company_id,
+                PayrollRunLine.payslip_storage_key.is_not(None),
+            )
+        )
+        if k
+    ]
+    keys += [
+        k
+        for k in await db.scalars(
+            select(AmeldingSubmission.a02_xml_storage_key).where(
+                AmeldingSubmission.company_id == company_id,
+                AmeldingSubmission.a02_xml_storage_key.is_not(None),
+            )
+        )
+        if k
+    ]
+    keys += [
+        k
+        for k in await db.scalars(
+            select(AmeldingSubmission.a03_storage_key).where(
+                AmeldingSubmission.company_id == company_id,
+                AmeldingSubmission.a03_storage_key.is_not(None),
+            )
+        )
+        if k
+    ]
+    from myntos.domain.mottak.models import IncomingMailDocument
+
+    keys += [
+        k
+        for k in await db.scalars(
+            select(IncomingMailDocument.storage_key).where(
+                IncomingMailDocument.company_id == company_id,
+                IncomingMailDocument.storage_key.is_not(None),
+            )
+        )
+        if k
+    ]
+    keys += [
+        k
+        for k in await db.scalars(
+            select(IncomingMailDocument.raw_eml_storage_key).where(
+                IncomingMailDocument.company_id == company_id,
+                IncomingMailDocument.raw_eml_storage_key.is_not(None),
+            )
+        )
+        if k
+    ]
+    unique = list(dict.fromkeys(keys))
+    thumbnails = [thumbnail_key(key) for key in unique if KEY_PATTERN.match(key)]
+    return unique + thumbnails
+
+
+async def _clear_sandbox_transactional_data(db: AsyncSession, company_id: int) -> list[str]:
+    """Remove seeded & user-created transactional rows in referrer-first RESTRICT order."""
+    storage_keys = await _collect_reset_storage_keys(db, company_id)
+
+    # 1. Invoice reminders and sales documents (credit notes before credited invoices).
+    await db.execute(delete(InvoiceReminder).where(InvoiceReminder.company_id == company_id))
+    documents = SalesDocument.company_id == company_id
+    await db.execute(
+        update(TransactionLine)
+        .where(TransactionLine.settles_document_pk.in_(select(SalesDocument.id).where(documents)))
+        .values(settles_document_pk=None)
+    )
+    doc_ids = list(await db.scalars(select(SalesDocument.id).where(documents)))
     if doc_ids:
         await db.execute(
             delete(SalesDocumentLine).where(SalesDocumentLine.document_pk.in_(doc_ids))
         )
-        await db.execute(delete(SalesDocument).where(SalesDocument.id.in_(doc_ids)))
+        await db.execute(
+            delete(SalesDocument).where(documents, SalesDocument.credits_document_pk.is_not(None))
+        )
+        await db.execute(delete(SalesDocument).where(documents))
     await db.execute(delete(DocumentYearSeries).where(DocumentYearSeries.company_id == company_id))
     await db.execute(delete(DocumentSeries).where(DocumentSeries.company_id == company_id))
     await db.execute(delete(Product).where(Product.company_id == company_id))
 
+    # 2. Supplier prepayments & supplier invoices (clear 2400 settlement RESTRICT link first).
+    await db.execute(
+        delete(SupplierPrepaymentApplication).where(
+            SupplierPrepaymentApplication.company_id == company_id
+        )
+    )
+    await db.execute(delete(SupplierPrepayment).where(SupplierPrepayment.company_id == company_id))
+    supplier_invoices = SupplierInvoice.company_id == company_id
+    await db.execute(
+        update(TransactionLine)
+        .where(
+            TransactionLine.settles_supplier_invoice_pk.in_(
+                select(SupplierInvoice.id).where(supplier_invoices)
+            )
+        )
+        .values(settles_supplier_invoice_pk=None)
+    )
+    await db.execute(delete(SupplierInvoice).where(supplier_invoices))
+
+    # 3. Payroll & A-melding tables referencing LONN vouchers and employees via RESTRICT.
+    await db.execute(
+        delete(AmeldingReconciliation).where(AmeldingReconciliation.company_id == company_id)
+    )
+    await db.execute(delete(AmeldingSubmission).where(AmeldingSubmission.company_id == company_id))
+    await db.execute(delete(NavRefundClaim).where(NavRefundClaim.company_id == company_id))
+    await db.execute(
+        delete(FeriepengerAdjustment).where(FeriepengerAdjustment.company_id == company_id)
+    )
+    await db.execute(
+        delete(PayrollVariableLine).where(PayrollVariableLine.company_id == company_id)
+    )
+    await db.execute(
+        delete(PayrollRunBenefitLine).where(PayrollRunBenefitLine.company_id == company_id)
+    )
+    await db.execute(
+        delete(PayrollRunDeductionLine).where(PayrollRunDeductionLine.company_id == company_id)
+    )
+    await db.execute(delete(PayrollRunLine).where(PayrollRunLine.company_id == company_id))
+    await db.execute(delete(PayrollRun).where(PayrollRun.company_id == company_id))
+    await db.execute(delete(Employment).where(Employment.company_id == company_id))
+    await db.execute(delete(Employee).where(Employee.company_id == company_id))
+
+    # 4. Payment batches and ledger vouchers.
+    await db.execute(delete(PaymentBatch).where(PaymentBatch.company_id == company_id))
     journal_ids = list(await db.scalars(select(Journal.id).where(Journal.company_id == company_id)))
     if journal_ids:
         tx_ids = list(
@@ -425,19 +571,56 @@ async def _clear_sandbox_transactional_data(db: AsyncSession, company_id: int) -
             await db.execute(
                 delete(TransactionLine).where(TransactionLine.transaction_pk.in_(tx_ids))
             )
+            await db.execute(
+                delete(Transaction).where(
+                    Transaction.id.in_(tx_ids), Transaction.reverses_transaction_pk.is_not(None)
+                )
+            )
             await db.execute(delete(Transaction).where(Transaction.id.in_(tx_ids)))
+
+    # 5. Mottatt rows, quotes, bank statements, timers, idempotency, and templates.
+    from myntos.domain.bank.models import BankStatement, BankStatementFile, BankStatementLine
+    from myntos.domain.faktura.portal_models import DocumentEmailLog
+    from myntos.domain.identity.models import IdempotencyRecord
+    from myntos.domain.mottak.models import IncomingMailDocument
+    from myntos.domain.tilbud.models import Quote, QuoteLine
+    from myntos.domain.timer.models import Project, TimeEntry
+
+    await db.execute(
+        delete(IncomingMailDocument).where(IncomingMailDocument.company_id == company_id)
+    )
+    await db.execute(delete(DocumentEmailLog).where(DocumentEmailLog.company_id == company_id))
+    await db.execute(delete(IdempotencyRecord).where(IdempotencyRecord.company_scope == company_id))
+    await db.execute(delete(BankStatementLine).where(BankStatementLine.company_id == company_id))
+    await db.execute(delete(BankStatement).where(BankStatement.company_id == company_id))
+    await db.execute(delete(BankStatementFile).where(BankStatementFile.company_id == company_id))
+    quote_ids = list(await db.scalars(select(Quote.id).where(Quote.company_id == company_id)))
+    if quote_ids:
+        await db.execute(delete(QuoteLine).where(QuoteLine.quote_id.in_(quote_ids)))
+        await db.execute(delete(Quote).where(Quote.id.in_(quote_ids)))
+    await db.execute(delete(TimeEntry).where(TimeEntry.company_id == company_id))
+    await db.execute(delete(Project).where(Project.company_id == company_id))
+    await db.execute(delete(RecurringInvoice).where(RecurringInvoice.company_id == company_id))
+    await db.execute(delete(PurchaseOrder).where(PurchaseOrder.company_id == company_id))
+    await db.execute(delete(PropertyLease).where(PropertyLease.company_id == company_id))
     await db.execute(delete(Party).where(Party.company_id == company_id))
     await db.flush()
+    return storage_keys
 
 
-async def reset_sandbox_company(db: AsyncSession, user: User, *, company_id: int) -> SandboxSummary:
+async def reset_sandbox_company(
+    db: AsyncSession,
+    user: User,
+    *,
+    company_id: int,
+    storage: DocumentStorage | None = None,
+) -> SandboxSummary:
     """Wipe transactional data in a sandbox company and re-seed fresh deterministic demo data."""
     sb, company, _ = await _load_owned_sandbox(db, user, company_id)
-    await _clear_sandbox_transactional_data(db, company.id)
+    removed_keys = await _clear_sandbox_transactional_data(db, company.id)
     await _seed_sandbox_data(db, company=company, user=user)
     sb.last_reset_at = utc_now()
-    await db.flush()
-    return SandboxSummary(
+    summary = SandboxSummary(
         company_id=company.id,
         name=company.name,
         orgnr=company.orgnr,
@@ -446,20 +629,47 @@ async def reset_sandbox_company(db: AsyncSession, user: User, *, company_id: int
         created_at=as_utc(sb.created_at),
         last_reset_at=as_utc(sb.last_reset_at),
     )
+    await db.commit()
+    if storage is not None:
+        from myntos.storage.base import StorageError
+
+        _log = logging.getLogger(__name__)
+        for key in removed_keys:
+            try:
+                await storage.delete(key)
+            except StorageError:
+                _log.warning("Could not delete sandbox blob during reset")
+    return summary
 
 
-async def delete_sandbox_company(db: AsyncSession, user: User, *, company_id: int) -> None:
-    """Permanently delete a synthetic sandbox company and all of its demo data."""
+async def delete_sandbox_company(
+    db: AsyncSession,
+    user: User,
+    *,
+    company_id: int,
+    storage: DocumentStorage | None = None,
+) -> None:
+    """Permanently delete a synthetic sandbox company and all of its demo data and blobs."""
     sb, company, membership = await _load_owned_sandbox(db, user, company_id)
     require_permission(membership.role, Permission.ORGANIZATION_DELETE)
+    target_company_id = company.id
 
-    await agent_keys.stop_keys(db, reason=AgentKeyStop.COMPANY_CLOSED, company_id=company.id)
-    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.company_id == company.id))
-    await db.execute(delete(SandboxCompany).where(SandboxCompany.id == sb.id))
+    await agent_keys.stop_keys(db, reason=AgentKeyStop.COMPANY_CLOSED, company_id=target_company_id)
     await db.flush()
-    # Reuse closure's authoritative RESTRICT-ordered company purge so sandbox
-    # deletion succeeds even after payroll, HR, supplier, webhook, or approval rows exist.
+    # Delegate to closure's authoritative purge so all RESTRICT tables, OAuth
+    # codes, sandbox rows, idempotency cache, plugin hooks, and storage blobs go cleanly.
     from myntos.domain.identity import closure as closure_service
 
-    await closure_service._delete_books(db, company.id)
-    await db.flush()
+    storage_keys = await closure_service.purge_company_now(db, target_company_id)
+    db.expunge(sb)
+    db.expunge(company)
+    await db.commit()
+    if storage is not None:
+        from myntos.storage.base import StorageError
+
+        _log = logging.getLogger(__name__)
+        for key in storage_keys:
+            try:
+                await storage.delete(key)
+            except StorageError:
+                _log.warning("Could not delete sandbox blob during delete")

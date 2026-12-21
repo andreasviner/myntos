@@ -104,8 +104,9 @@ const description = isKronel
       {
         isKronel ? (
           <>
-            <strong>Har du regnskapsdumpen fra Kronel?</strong> Last den opp under «Flytt fra
-            Kronel», så får du med bilag, PDF-er og bilder.
+            <strong>Har du regnskapsdumpen fra Kronel?</strong> Slipp ZIP-filen rett i
+            opplastingsfeltet, så gjenkjenner Myntos den automatisk og får med bilag, PDF-er og
+            bilder.
           </>
         ) : (
           <>
@@ -184,7 +185,7 @@ const description = isKronel
     {
       guide.kilder.map((kilde) => (
         <li>
-          <a href={kilde.href} rel="noopener nofollow" target="_blank">
+          <a href={kilde.href} rel="noopener noreferrer nofollow" target="_blank">
             {kilde.tekst}
           </a>
         </li>
@@ -197,7 +198,7 @@ const description = isKronel
       <p class="muted">
         Usikker på om Myntos passer? Se{' '}
         <a href={`/sammenlign/${sammenligning.slug}/`}>Myntos og {sammenligning.navn} sammenlignet</a>,
-        med pris og det Myntos ikke gjør ennå.
+        med priser, funksjoner og forskjeller.
       </p>
     )
   }
@@ -238,7 +239,7 @@ const description = isKronel
         <p class="card-hint">
           {
             isKronel
-              ? 'Last opp regnskapsdumpen (ZIP) fra Kronel under «Flytt fra Kronel». Myntos viser alt før noe føres, og kobler PDF-er og kvitteringsbilder rett på bilagene.'
+              ? 'Slipp regnskapsdumpen (ZIP) fra Kronel rett i opplastingsfeltet. Myntos gjenkjenner den automatisk, viser alt før noe føres, og kobler PDF-er og kvitteringsbilder rett på bilagene.'
               : 'Last opp SAF-T-filene, en per år. Myntos leser dem på serveren, viser hva som blir ført, og fører alt på en gang når du sier ja. Du kan lukke siden mens filene leses.'
           }
         </p>

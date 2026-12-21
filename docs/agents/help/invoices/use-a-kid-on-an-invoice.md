@@ -15,14 +15,17 @@ the customer's bank rejects KID payments.
 
 When your bank account has «Kontoen har OCR-avtale (KID) i banken» enabled under
 «Innstillinger for selskapet» → «Tilpasning» → «KID og OCR på faktura» (`/organisasjon/#kid`, or on the bank account row under `/organisasjon/#selskap`), Myntos turns KID on by
-default for new invoices and generates one at issue. On new bank accounts the
+default for new domestic Norwegian NOK invoices and generates one at issue (foreign-currency and cross-border invoices default KID off because IBAN/international payments cannot carry a Norwegian KID). On new bank accounts the
 default is «Unik KID (uten mønster)» with a fixed 10-digit length and Modulus 10
 (no leading zeros, e.g. «5200546959»), so each invoice gets a unique reference
 that never reveals invoice numbers or volume. You can also choose «Dato +
 fakturanummer», «År + fakturanummer», or «Kun fakturanummer» with fixed or
-variable length and Modulus 10 or 11. When the bank account does not have an OCR
-agreement enabled, «Bruk KID på fakturaen» starts unticked so customers can pay
-with a regular payment message instead.
+variable length and Modulus 10 or 11. If you are switching from another
+invoicing program with an existing OCR agreement, use «Bytter du fra et annet
+fakturaprogram? Sjekk gammel KID» inside «KID-innstillinger» to paste one or two
+old KIDs and detect your bank agreement's length and modulus automatically. When
+the bank account does not have an OCR agreement enabled, «Bruk KID på fakturaen»
+starts unticked so customers can pay with a regular payment message instead.
 
 ## They might ask
 
@@ -43,11 +46,12 @@ with a regular payment message instead.
 ## Steps
 
 1. If the bank account has an active OCR agreement with your bank (or while you
-   are setting it up), press **«KID-innstillinger»** right beside «Bruk KID på
-   fakturaen» under «Faktura» → «Avansert» (or under «Faktura» → «Innstillinger»,
-   «Betalinger» → «OCR og camt.054», the signed-in editor on
-   `https://myntos.no/kid-og-ocr/`, or under «Innstillinger for selskapet» →
-   «Tilpasning» → «KID og OCR på faktura» (`/organisasjon/#kid`). Tick «Kontoen har
+   are setting it up), expand **«KID og OCR på faktura»** under «Faktura» →
+   «Innstillinger» (`/faktura/#kid`) or «Innstillinger for selskapet» →
+   «Tilpasning» (`/organisasjon/#kid`), or press **«KID-innstillinger»** right
+   beside «Bruk KID på fakturaen» under «Faktura» → «Avansert» (or under
+   «Betalinger» → «OCR og camt.054» or the signed-in editor on
+   `https://myntos.no/kid-og-ocr/`). Tick «Kontoen har
    OCR-avtale (KID) i banken» once your bank confirms activation, match
    «KID-stil» («Dato + fakturanummer», «År + fakturanummer», «Kun
    fakturanummer» or «Unik KID (uten mønster)»), «KID-lengde» (variable or fixed
@@ -71,6 +75,7 @@ with a regular payment message instead.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «KID på faktura krever en aktiv OCR-avtale på mottakerkontoen i banken. …» in the review | «Bruk KID på fakturaen» is ticked while the chosen receiving bank account does not have «Kontoen har OCR-avtale (KID) i banken» enabled | Untick «Bruk KID på fakturaen» if the account has no OCR agreement, or enable «Kontoen har OCR-avtale (KID) i banken» under `/organisasjon/#selskap` if it does |
+| «KID fungerer bare ved innenlandske NOK-betalinger til norsk kontonummer, og er ikke kompatibelt med IBAN eller utenlandsbetaling. …» in the review | «Bruk KID på fakturaen» is ticked on a foreign-currency or foreign-buyer invoice | Untick «Bruk KID på fakturaen» so the international customer pays via IBAN/BIC using the invoice number as reference |
 | «kontrollsifferet i KID-en … går ikke opp, verken etter mod10 eller mod11. …» in the review | The typed KID's check digit is wrong | Check the number, or press «Bruk automatisk KID». It is a warning, not a stop, but the customer's bank will probably refuse it |
 | The preview number changes | Another invoice was issued first, or the date rolled over to a new day | Nothing to do; the number is only fixed at issue |
 

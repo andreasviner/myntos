@@ -37,5 +37,9 @@ class MailDocumentDismissedError(MottakError):
     """The incoming email document was dismissed and must be reopened before booking."""
 
 
+class MailDocumentInSpamError(MottakError):
+    """The incoming email sits in Søppelpost and must be moved to Mottatt before booking."""
+
+
 class MailDocumentInvalidError(MottakError):
     """The booking parameters for an incoming email document were invalid."""

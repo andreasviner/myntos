@@ -10,7 +10,6 @@ containing zero internal company secrets, user identifiers, or unrelated records
 from __future__ import annotations
 
 import hashlib
-import html
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -23,20 +22,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.auth.tokens import generate_token, hash_token
-from myntos.core import doc_mail
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
-from myntos.core.doc_mail import (
-    DocumentAttachment,
-    DocumentMailNotConfiguredError,
-    is_eea_doc_mail_configured,
-)
-from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.faktura import ehf as faktura_ehf
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import payments as payment_service
 from myntos.domain.faktura import pdf as faktura_pdf
-from myntos.domain.faktura import reminders_pdf
+from myntos.domain.faktura import portal_delivery
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.catalogue import unit_label
 from myntos.domain.faktura.ehf import (
@@ -45,10 +37,8 @@ from myntos.domain.faktura.ehf import (
     XLSX_CONTENT_TYPE,
     sniff_ehf_attachment_type,
 )
-from myntos.domain.faktura.errors import ReminderNotFoundError
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
-    InvoiceReminder,
     SalesDocument,
 )
 from myntos.domain.faktura.portal_errors import (
@@ -68,10 +58,10 @@ from myntos.domain.faktura.portal_models import (
     ShareDocumentKind,
 )
 from myntos.domain.faktura.totals import totals as invoice_totals
-from myntos.domain.faktura.vat import percent
-from myntos.domain.ledger.bankkonto import format_iban
+from myntos.domain.faktura.vat import clean_decimal, percent
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.tilbud import pdf as tilbud_pdf
 from myntos.domain.tilbud import service as tilbud_service
 from myntos.domain.tilbud.models import Quote, QuoteKind, QuoteStatus
@@ -218,13 +208,6 @@ def portal_url_for_token(raw_token: str) -> str:
     return f"{base}/vis-dokument/#token={raw_token}"
 
 
-def _format_nok(value: Decimal, currency_code: str = "NOK", *, language: str = "nb") -> str:
-    formatted = f"{value.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
-    if currency_code == "NOK":
-        return f"NOK {formatted}" if language == "en" else f"{formatted} kr"
-    return f"{currency_code} {formatted}"
-
-
 # --- Share Links (company-scoped) -------------------------------------------------------
 
 
@@ -243,6 +226,7 @@ async def create_share_link(
     The raw 256-bit token is returned once and never stored; only its SHA-256
     digest lives in ``document_share_link.token_hash``.
     """
+    require_non_test_company(company, feature="Delingslenker til kunder")
     if expires_in_days is not None and not (1 <= expires_in_days <= MAX_SHARE_LINK_EXPIRY_DAYS):
         raise InvalidPortalRequestError(
             f"gyldighetstid må være mellom 1 og {MAX_SHARE_LINK_EXPIRY_DAYS} dager"
@@ -445,7 +429,7 @@ async def _build_public_view(
                 PublicLineItem(
                     line_no=line.line_no,
                     description=line.description,
-                    quantity=line.quantity,
+                    quantity=clean_decimal(line.quantity),
                     unit=unit_label(
                         line.unit_code,
                         lang=document.language or DEFAULT_LANGUAGE,
@@ -557,10 +541,10 @@ async def _build_public_view(
             PublicLineItem(
                 line_no=line.line_no,
                 description=line.description,
-                quantity=line.quantity,
+                quantity=clean_decimal(line.quantity),
                 unit=line.unit,
                 unit_price=line.unit_price,
-                discount_percent=line.discount_percent,
+                discount_percent=clean_decimal(line.discount_percent),
                 tax_rate_percent=percent(line.tax_rate),
                 net_amount=line.net_amount,
                 vat_amount=line.vat_amount,
@@ -657,8 +641,10 @@ async def get_public_extra_attachment(
 ) -> tuple[bytes, str, str]:
     """Download one supplementary attachment belonging to a shared invoice."""
     link = await _resolve_active_link(db, raw_token)
-    company = await db.get(Company, link.company_id)
-    if company is None or company.closed_at is not None:
+    company = await db.scalar(
+        select(Company).where(Company.id == link.company_id, Company.closed_at.is_(None))
+    )
+    if company is None:
         raise InvoiceExtraAttachmentNotFoundError("finner ikke vedlegget")
     if link.document_kind is not ShareDocumentKind.FAKTURA or link.sales_document_id is None:
         raise InvoiceExtraAttachmentNotFoundError("finner ikke vedlegget")
@@ -933,59 +919,6 @@ async def delete_extra_attachment(
 # --- Outbound EEA Document Email --------------------------------------------------------
 
 
-def _compose_email_bodies(
-    *,
-    heading: str,
-    seller_name: str,
-    summary_lines: list[str],
-    custom_message: str | None,
-    portal_url: str | None,
-    language: str = "nb",
-) -> tuple[str, str]:
-    is_en = language == "en"
-    portal_prefix = (
-        "View and download the document here:" if is_en else "Se og last ned dokumentet her:"
-    )
-    cta_label = "Open document" if is_en else "Åpne dokumentet"
-    sign_off = "Best regards," if is_en else "Med vennlig hilsen,"
-    html_lang = "en" if is_en else "nb"
-
-    text_parts = [heading, "", *summary_lines]
-    if custom_message:
-        text_parts.extend(["", custom_message.strip()])
-    if portal_url:
-        text_parts.extend(["", f"{portal_prefix} {portal_url}"])
-    text_parts.extend(["", f"{sign_off}\n{seller_name}"])
-    text_body = "\n".join(text_parts)
-
-    html_summary = "".join(
-        f"<li style='margin:0 0 4px'>{html.escape(item)}</li>" for item in summary_lines
-    )
-    html_custom = (
-        f"<p style='white-space:pre-line'>{html.escape(custom_message.strip())}</p>"
-        if custom_message and custom_message.strip()
-        else ""
-    )
-    html_cta = (
-        f"<p style='margin:20px 0'><a href='{html.escape(portal_url)}' "
-        "style='display:inline-block;padding:10px 18px;background:#0b7a61;color:#ffffff;"
-        "text-decoration:none;border-radius:8px;font-weight:600'>"
-        f"{cta_label}</a></p>"
-        if portal_url
-        else ""
-    )
-    html_body = (
-        f"<!doctype html><html lang='{html_lang}'><body style='font-family:system-ui,sans-serif;"
-        "color:#10201c;line-height:1.5'>"
-        f"<h2 style='margin:0 0 12px'>{html.escape(heading)}</h2>"
-        f"<ul style='padding-left:18px;margin:0 0 12px'>{html_summary}</ul>"
-        f"{html_custom}{html_cta}"
-        f"<p style='color:#52645d;margin-top:20px'>{sign_off}<br>"
-        f"{html.escape(seller_name)}</p></body></html>"
-    )
-    return text_body, html_body
-
-
 async def send_company_document_email(
     db: AsyncSession,
     storage: DocumentStorage,
@@ -994,6 +927,7 @@ async def send_company_document_email(
     document_kind: DocumentEmailKind,
     document_ref_id: int,
     recipient_email: str,
+    bcc_email: str | None = None,
     subject: str | None = None,
     message: str | None = None,
     include_share_link: bool = True,
@@ -1001,270 +935,24 @@ async def send_company_document_email(
     include_extra_attachments: bool = True,
     sent_by_user_id: int | None = None,
 ) -> tuple[DocumentEmailLog, str | None]:
-    """Send an invoice, quote, or reminder via the EEA document email transport.
-
-    Fails closed with :class:`DocumentMailNotConfiguredError` (HTTP 503) before
-    creating any share link when no EEA provider is configured.
-    """
-    if not is_eea_doc_mail_configured():
-        raise DocumentMailNotConfiguredError
-
-    attachments: list[DocumentAttachment] = []
-    portal_url: str | None = None
-    summary_lines: list[str] = []
-    default_subject = ""
-    heading = ""
-    email_language = "nb"
-    pending_quote_send: Quote | None = None
-
-    if document_kind is DocumentEmailKind.FAKTURA:
-        document = await faktura_service.get_document(
-            db, company=company, document_pk=document_ref_id
-        )
-        if not document.is_issued:
-            raise InvalidPortalRequestError(
-                "fakturaen er et utkast og må utstedes før den kan sendes på e-post"
-            )
-        computed = invoice_totals(document)
-        email_language = "en" if (document.language or DEFAULT_LANGUAGE) == "en" else "nb"
-        currency_code = (document.currency_code or "NOK").upper()
-        doc_no = document.document_number or str(document.id)
-        if email_language == "en":
-            doc_label = "Credit note" if document.is_credit_note else "Invoice"
-            default_subject = f"{doc_label} {doc_no} from {company.name}"
-            heading = f"{doc_label} {doc_no} from {company.name}"
-            summary_lines.append(
-                f"Amount: {_format_nok(computed.payable, currency_code, language='en')}"
-            )
-            if document.due_date is not None and not document.is_credit_note:
-                summary_lines.append(f"Due date: {document.due_date.isoformat()}")
-            if document.seller_bank_account and not document.is_credit_note:
-                summary_lines.append(f"Account number: {document.seller_bank_account}")
-            if document.seller_iban and not document.is_credit_note:
-                summary_lines.append(f"IBAN: {format_iban(document.seller_iban)}")
-            if document.seller_bic and not document.is_credit_note:
-                summary_lines.append(f"BIC/SWIFT: {document.seller_bic}")
-            if document.payment_reference and not document.is_credit_note:
-                summary_lines.append(f"KID: {document.payment_reference}")
-        else:
-            doc_label = "Kreditnota" if document.is_credit_note else "Faktura"
-            default_subject = f"{doc_label} {doc_no} fra {company.name}"
-            heading = f"{doc_label} {doc_no} fra {company.name}"
-            summary_lines.append(f"Beløp: {_format_nok(computed.payable, currency_code)}")
-            if document.due_date is not None and not document.is_credit_note:
-                summary_lines.append(f"Forfallsdato: {document.due_date.isoformat()}")
-            if document.seller_bank_account and not document.is_credit_note:
-                summary_lines.append(f"Kontonummer: {document.seller_bank_account}")
-            if currency_code != "NOK" and not document.is_credit_note:
-                if document.seller_iban:
-                    summary_lines.append(f"IBAN: {format_iban(document.seller_iban)}")
-                if document.seller_bic:
-                    summary_lines.append(f"BIC/SWIFT: {document.seller_bic}")
-            if document.payment_reference and not document.is_credit_note:
-                summary_lines.append(f"KID: {document.payment_reference}")
-
-        extras = await list_extra_attachments(db, company=company, document_pk=document.id)
-        if include_pdf:
-            logo = await logo_service.load_logo(storage, company=company)
-            pdf_bytes = faktura_pdf.render(
-                document,
-                logo=logo,
-                attachment_names=[item.filename for item in extras],
-            )
-            attachments.append(
-                DocumentAttachment(
-                    filename=faktura_pdf.filename_for(document),
-                    data=pdf_bytes,
-                    content_type=PDF_CONTENT_TYPE,
-                )
-            )
-        if include_extra_attachments:
-            for item in extras:
-                try:
-                    raw = await storage.load(item.storage_key)
-                except ObjectNotFoundError:
-                    logger.exception(
-                        "Missing invoice attachment blob %s during email send", item.id
-                    )
-                    continue
-                attachments.append(
-                    DocumentAttachment(
-                        filename=item.filename,
-                        data=raw,
-                        content_type=item.content_type,
-                    )
-                )
-        if include_share_link:
-            _, _, portal_url = await create_share_link(
-                db,
-                company=company,
-                document_kind=ShareDocumentKind.FAKTURA,
-                sales_document_id=document.id,
-                created_by_user_id=sent_by_user_id,
-            )
-
-    elif document_kind is DocumentEmailKind.TILBUD:
-        quote = await tilbud_service.get_quote(db, company=company, quote_id=document_ref_id)
-        computed = tilbud_service.quote_totals(quote)
-        email_language = "en" if (quote.language or DEFAULT_LANGUAGE) == "en" else "nb"
-        if email_language == "en":
-            kind_label = (
-                "Order confirmation" if quote.kind is QuoteKind.ORDREBEKREFTELSE else "Quote"
-            )
-            default_subject = f"{kind_label} {quote.quote_number} from {company.name}"
-            heading = f"{kind_label} {quote.quote_number} from {company.name}"
-            summary_lines.append(f"Total incl. VAT: {_format_nok(computed.payable, language='en')}")
-            if quote.valid_until is not None and quote.kind is QuoteKind.TILBUD:
-                summary_lines.append(f"Valid until: {quote.valid_until.isoformat()}")
-            if quote.delivery_date is not None:
-                summary_lines.append(f"Delivery date: {quote.delivery_date.isoformat()}")
-        else:
-            kind_label = (
-                "Ordrebekreftelse" if quote.kind is QuoteKind.ORDREBEKREFTELSE else "Tilbud"
-            )
-            default_subject = f"{kind_label} {quote.quote_number} fra {company.name}"
-            heading = f"{kind_label} {quote.quote_number} fra {company.name}"
-            summary_lines.append(f"Totalt inkl. mva: {_format_nok(computed.payable)}")
-            if quote.valid_until is not None and quote.kind is QuoteKind.TILBUD:
-                summary_lines.append(f"Svarfrist: {quote.valid_until.isoformat()}")
-            if quote.delivery_date is not None:
-                summary_lines.append(f"Leveringsdato: {quote.delivery_date.isoformat()}")
-
-        if include_pdf:
-            logo = await logo_service.load_logo(storage, company=company)
-            pdf_bytes = tilbud_pdf.render(quote, company, logo=logo)
-            attachments.append(
-                DocumentAttachment(
-                    filename=tilbud_pdf.filename_for(quote),
-                    data=pdf_bytes,
-                    content_type=PDF_CONTENT_TYPE,
-                )
-            )
-        if include_share_link:
-            _, _, portal_url = await create_share_link(
-                db,
-                company=company,
-                document_kind=ShareDocumentKind.TILBUD,
-                quote_id=quote.id,
-                created_by_user_id=sent_by_user_id,
-            )
-        # Defer QuoteStatus.UTKAST -> SENDT until doc_mail confirms delivery below.
-        if quote.status is QuoteStatus.UTKAST:
-            pending_quote_send = quote
-
-    elif document_kind is DocumentEmailKind.PURRING:
-        reminder = await db.scalar(
-            select(InvoiceReminder).where(
-                InvoiceReminder.id == document_ref_id,
-                InvoiceReminder.company_id == company.id,
-            )
-        )
-        if reminder is None:
-            raise ReminderNotFoundError("finner ikke purringen")
-        document = await faktura_service.get_document(
-            db, company=company, document_pk=reminder.sales_document_id
-        )
-        email_language = "en" if (document.language or DEFAULT_LANGUAGE) == "en" else "nb"
-        doc_no = document.document_number or str(document.id)
-        if email_language == "en":
-            kind_titles_en = {
-                "betalingspaminnelse": "Payment reminder",
-                "purring": "Overdue notice",
-                "inkassovarsel": "Debt collection notice",
-            }
-            kind_title = kind_titles_en.get(reminder.kind.value, "Payment reminder")
-            default_subject = f"{kind_title} for invoice {doc_no} from {company.name}"
-            heading = f"{kind_title} #{reminder.sequence_no} for invoice {doc_no}"
-            summary_lines.append(f"Total due: {_format_nok(reminder.total_amount, language='en')}")
-            summary_lines.append(f"New due date: {reminder.new_due_date.isoformat()}")
-            if document.seller_bank_account:
-                summary_lines.append(f"Account number: {document.seller_bank_account}")
-            if document.payment_reference:
-                summary_lines.append(f"KID: {document.payment_reference}")
-        else:
-            kind_titles = {
-                "betalingspaminnelse": "Betalingspåminnelse",
-                "purring": "Purring",
-                "inkassovarsel": "Inkassovarsel",
-            }
-            kind_title = kind_titles.get(reminder.kind.value, "Purring")
-            default_subject = f"{kind_title} på faktura {doc_no} fra {company.name}"
-            heading = f"{kind_title} nr. {reminder.sequence_no} for faktura {doc_no}"
-            summary_lines.append(f"Totalt å betale: {_format_nok(reminder.total_amount)}")
-            summary_lines.append(f"Ny forfallsdato: {reminder.new_due_date.isoformat()}")
-            if document.seller_bank_account:
-                summary_lines.append(f"Kontonummer: {document.seller_bank_account}")
-            if document.payment_reference:
-                summary_lines.append(f"KID: {document.payment_reference}")
-        if include_pdf:
-            pdf_bytes = await storage.load(reminder.pdf_storage_key)
-            attachments.append(
-                DocumentAttachment(
-                    filename=reminders_pdf.filename_for_reminder(
-                        document, reminder.kind, reminder.sequence_no
-                    ),
-                    data=pdf_bytes,
-                    content_type=PDF_CONTENT_TYPE,
-                )
-            )
-        if include_share_link:
-            _, _, portal_url = await create_share_link(
-                db,
-                company=company,
-                document_kind=ShareDocumentKind.FAKTURA,
-                sales_document_id=document.id,
-                created_by_user_id=sent_by_user_id,
-            )
-
-    else:
-        raise InvalidPortalRequestError(
-            "e-postutsendelse fra utsendelsesportalen støtter faktura, tilbud og purring"
-        )
-
-    final_subject = (subject or "").strip() or default_subject
-    text_body, html_body = _compose_email_bodies(
-        heading=heading,
-        seller_name=company.name,
-        summary_lines=summary_lines,
-        custom_message=message,
-        portal_url=portal_url,
-        language=email_language,
-    )
-    result = await doc_mail.send_document_email(
+    """Send an invoice, quote, or reminder via the EEA document email transport."""
+    return await portal_delivery.send_company_document_email(
         db,
-        company_id=company.id,
+        storage,
+        company=company,
         document_kind=document_kind,
         document_ref_id=document_ref_id,
         recipient_email=recipient_email,
-        subject=final_subject,
-        text_body=text_body,
-        html_body=html_body,
-        attachments=attachments,
-        reply_to=company.email,
-        sender_name=company.name,
+        bcc_email=bcc_email,
+        subject=subject,
+        message=message,
+        include_share_link=include_share_link,
+        include_pdf=include_pdf,
+        include_extra_attachments=include_extra_attachments,
         sent_by_user_id=sent_by_user_id,
+        create_share_link=create_share_link,
+        list_extra_attachments=list_extra_attachments,
     )
-    if pending_quote_send is not None and result.sent:
-        now = utc_now()
-        pending_quote_send.status = QuoteStatus.SENDT
-        pending_quote_send.sent_at = now
-        pending_quote_send.updated_at = now
-        await db.flush()
-    return result.log, portal_url
 
 
-async def list_document_email_logs(
-    db: AsyncSession,
-    *,
-    company: Company,
-    document_kind: DocumentEmailKind | None = None,
-    limit: int = 100,
-) -> list[DocumentEmailLog]:
-    """List outbound document email logs strictly scoped to ``company``."""
-    query = select(DocumentEmailLog).where(DocumentEmailLog.company_id == company.id)
-    if document_kind is not None:
-        query = query.where(DocumentEmailLog.document_kind == document_kind)
-    rows = await db.scalars(
-        query.order_by(DocumentEmailLog.sent_at.desc(), DocumentEmailLog.id.desc()).limit(limit)
-    )
-    return list(rows)
+list_document_email_logs = portal_delivery.list_document_email_logs

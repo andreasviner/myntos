@@ -10,6 +10,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from myntos.aksjonaer.compute import ComputedShareClass
+from myntos.core.xml_safe import strip_illegal_xml_chars
 
 _ZERO = Decimal("0")
 _TWO = Decimal("0.01")
@@ -100,7 +101,7 @@ def _int_d(d: dict[str, Any], key: str) -> int | None:
 
 def _add(parent: ET.Element, tag: str, *, orid: str, text: str) -> ET.Element:
     elem = ET.SubElement(parent, tag, {"orid": orid})
-    elem.text = text
+    elem.text = strip_illegal_xml_chars(text)
     return elem
 
 

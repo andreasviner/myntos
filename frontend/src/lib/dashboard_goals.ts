@@ -134,11 +134,15 @@ export function describeMvaGoal(data: MvaRegistrationOverview): MvaGoalPresentat
   };
 }
 
+export function shouldShowMvaGoalCard(data: MvaRegistrationOverview): boolean {
+  return data.show_on_home && !data.vat_registered && data.status !== 'ikke_aktuelt';
+}
+
 export function renderMvaGoalCard(company: Company, data: MvaRegistrationOverview): void {
   const card = maybe<HTMLElement>('#mva-goal-card');
   if (card === null) return;
 
-  if (!data.show_on_home || data.status === 'ikke_aktuelt') {
+  if (!shouldShowMvaGoalCard(data)) {
     show(card, false);
     return;
   }
@@ -220,7 +224,9 @@ export function loadDashboardMvaGoal(
   const card = maybe<HTMLElement>('#mva-goal-card');
   if (card === null) return;
   show(card, false);
-  if (company.orgnr === null) return;
+  // Registered companies and private individuals never show the "become VAT-registered" goal
+  // on the overview, so skip the extra /mva/registrering round-trip completely.
+  if (company.orgnr === null || company.vat_registered) return;
   const targetId = company.id;
   void getMvaRegistration(targetId)
     .then((data) => {

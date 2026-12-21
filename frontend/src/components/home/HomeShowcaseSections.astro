@@ -1,0 +1,368 @@
+---
+import Logo from '../Logo.astro';
+import Mascot from '../Mascot.astro';
+
+/**
+ * Interaktive produktsmakinger på den offentlige forsiden:
+ * 1) Faktura og gratis Peppol EHF (#faktura-ehf)
+ * 2) Alle lovpålagte innleveringer til 0 kr (#innleveringer)
+ * 3) Lokal innebygd KI på norske regler (#lokal-ki)
+ * 4) Lett stripe om offentlig kildekode og tilbakemeldinger (#offentlig-kildekode)
+ */
+---
+
+<section class="home-section" id="faktura-ehf" aria-labelledby="invoice-ehf-heading">
+  <div class="ai-split-grid">
+    <div class="local-ki-stage">
+      <div class="inv-window" id="inv-window" aria-label="Eksempel på faktura og EHF-sending i Myntos">
+        <div class="inv-head">
+          <span class="inv-head-id">
+            <Logo class="inv-head-logo" />
+            <span>
+              <strong>Faktura 1042</strong>
+              <small id="inv-status-sub">Klar til utsending</small>
+            </span>
+          </span>
+          <span class="inv-ehf-pill">Peppol EHF · 0 kr</span>
+        </div>
+
+        <div class="inv-meta">
+          <div>
+            <span class="inv-meta-label">Mottaker</span>
+            <strong class="inv-meta-value" data-no-translate>Nordlys Design AS</strong>
+            <span class="inv-meta-sub">Org.nr 928 410 212 · Mottar EHF</span>
+          </div>
+          <div class="inv-meta-right">
+            <span class="inv-meta-label">Betaling</span>
+            <strong class="inv-meta-value inv-num" data-no-translate>KID 104284</strong>
+            <span class="inv-meta-sub">Forfall om 14 dager</span>
+          </div>
+        </div>
+
+        <div class="inv-lines">
+          <div class="inv-line">
+            <div>
+              <span class="inv-line-title">Rådgivning og oppsett</span>
+              <span class="inv-line-sub">10 timer · 25 % mva</span>
+            </div>
+            <span class="inv-num">12 500,00 kr</span>
+          </div>
+          <div class="inv-line inv-line--muted">
+            <span>Merverdiavgift (25 %)</span>
+            <span class="inv-num">3 125,00 kr</span>
+          </div>
+          <div class="inv-line inv-line--total">
+            <strong>Sum å betale</strong>
+            <strong class="inv-num">15 625,00 kr</strong>
+          </div>
+        </div>
+
+        <div class="inv-action-bar">
+          <span class="inv-check-note" id="inv-check-note">
+            <svg
+              viewBox="0 0 16 16"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m3.5 8.5 3 3 6-6.5"></path>
+            </svg>
+            <span id="inv-check-text">Kontrollert etter norske fakturaregler</span>
+          </span>
+          <button type="button" class="btn btn-primary ki-confirm-btn" id="inv-send-btn">
+            Send som EHF
+          </button>
+          <button type="button" class="ki-confirmed-pill" id="inv-sent-pill" hidden>
+            ✓ Sendt og bokført
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="ai-copy">
+      <h2 id="invoice-ehf-heading">Send faktura og EHF. Helt gratis.</h2>
+      <p class="ai-lead">
+        Velg kunden, så hentes organisasjonsnummer og EHF-mottak automatisk fra Enhetsregisteret. Du
+        sender med KID over Peppol uten stykkpris, og fakturaen bokføres i regnskapet idet den
+        sendes.
+      </p>
+      <p class="ai-link-row">
+        <a class="text-action-link" href="/funksjoner/#faktura">Les mer om faktura og EHF</a>
+      </p>
+    </div>
+  </div>
+</section>
+
+<section class="home-section" id="innleveringer" aria-labelledby="filings-heading">
+  <div class="ai-split-grid ai-split-grid--flipped">
+    <div class="ai-copy">
+      <h2 id="filings-heading">Alle lovpålagte innleveringer. 0 kr.</h2>
+      <p class="ai-lead">
+        Der andre regnskapsprogrammer tar ekstra betalt for årsoppgjør, skattemelding og
+        aksjonærregisteroppgave, er alt inkludert i Myntos. Du kontrollerer tallene og sender rett
+        til Altinn med ID-porten.
+      </p>
+    </div>
+
+    <div class="local-ki-stage">
+      <div class="inv-window" aria-label="Oversikt over lovpålagte innleveringer inkludert til 0 kr">
+        <div class="inv-head">
+          <span class="inv-head-id">
+            <Logo class="inv-head-logo" />
+            <span>
+              <strong>Innleveringer til Altinn</strong>
+              <small>For AS, ENK og foreninger</small>
+            </span>
+          </span>
+          <span class="inv-ehf-pill">Alt inkludert · 0 kr</span>
+        </div>
+
+        <ul class="filing-list">
+          <li class="filing-row">
+            <div class="filing-name">
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m3.5 8.5 3 3 6-6.5"></path>
+              </svg>
+              <span>
+                <strong>Mva-melding</strong>
+                <small>Skatteetaten · hver termin</small>
+              </span>
+            </div>
+            <span class="filing-price">0 kr</span>
+          </li>
+
+          <li class="filing-row">
+            <div class="filing-name">
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m3.5 8.5 3 3 6-6.5"></path>
+              </svg>
+              <span>
+                <strong>A-melding</strong>
+                <small>Lønn, skattekort og arbeidsgiveravgift</small>
+              </span>
+            </div>
+            <span class="filing-price">0 kr</span>
+          </li>
+
+          <li class="filing-row">
+            <div class="filing-name">
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m3.5 8.5 3 3 6-6.5"></path>
+              </svg>
+              <span>
+                <strong>Skattemelding og næringsspesifikasjon</strong>
+                <small>Både aksjeselskap og enkeltpersonforetak</small>
+              </span>
+            </div>
+            <span class="filing-price">0 kr</span>
+          </li>
+
+          <li class="filing-row">
+            <div class="filing-name">
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m3.5 8.5 3 3 6-6.5"></path>
+              </svg>
+              <span>
+                <strong>Aksjonærregisteroppgaven (RF&#8209;1086)</strong>
+                <small>Skatteetaten · inkludert aksjeeierbok</small>
+              </span>
+            </div>
+            <span class="filing-price">0 kr</span>
+          </li>
+
+          <li class="filing-row">
+            <div class="filing-name">
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m3.5 8.5 3 3 6-6.5"></path>
+              </svg>
+              <span>
+                <strong>Årsregnskap (RR&#8209;0002)</strong>
+                <small>Regnskapsregisteret · med noter for små foretak</small>
+              </span>
+            </div>
+            <span class="filing-price">0 kr</span>
+          </li>
+        </ul>
+
+        <div class="inv-action-bar inv-action-bar--summary">
+          <span class="inv-check-note">
+            <svg
+              viewBox="0 0 16 16"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m3.5 8.5 3 3 6-6.5"></path>
+            </svg>
+            <span>Ingen tilleggspakker for årsoppgjør</span>
+          </span>
+          <strong class="filing-total">Sum: 0 kr</strong>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="home-section" id="lokal-ki" aria-labelledby="local-ai-heading">
+  <div class="ai-split-grid">
+    <div class="local-ki-stage">
+      <div class="ki-convo-window" aria-label="Eksempelsamtale med Myntos KI">
+        <div class="ki-convo-head">
+          <span class="ki-convo-brand">
+            <span id="ki-convo-mascot-default" class="ki-convo-mascot">
+              <Mascot pose="ki" width={54} />
+            </span>
+            <span id="ki-convo-mascot-done" class="ki-convo-mascot" hidden>
+              <Mascot pose="levert" width={54} />
+            </span>
+            <span>
+              <strong>Myntos KI</strong>
+              <small>Norge &amp; EU · 0 kr</small>
+            </span>
+          </span>
+          <span class="ki-convo-tag">Eksempel</span>
+        </div>
+
+        <div class="ki-thread">
+          <p class="ki-msg ki-msg--user">
+            Kjøpte ny Mac til 32 500 kr inkl. mva. Må den avskrives?
+          </p>
+
+          <p class="ki-msg ki-msg--ai">
+            Grensen for direkte utgiftsføring er 30 000 kr eks. mva når du er mva-registrert. Denne
+            koster <strong>26 000 kr</strong> eks. mva, så du kan kostnadsføre hele beløpet med en
+            gang.
+          </p>
+
+          <p class="ki-msg ki-msg--user">Flott, kan du gjøre klar føringen?</p>
+
+          <div class="ki-msg ki-msg--ai ki-msg--action">
+            <div class="ki-proposal-line">
+              <strong>6551 Datautstyr</strong>
+              <span>26 000 kr + 6 500 kr mva (25 %)</span>
+            </div>
+            <button type="button" class="btn btn-primary ki-confirm-btn" id="ki-confirm-btn">
+              Bekreft føring
+            </button>
+            <button type="button" class="ki-confirmed-pill" id="ki-confirmed-pill" hidden>
+              ✓ Bokført på 6551
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ai-copy">
+      <h2 id="local-ai-heading">KI som kan norske regler.</h2>
+      <p class="ai-lead">
+        Innebygd KI som kjører i Norge og EU, uten at tallene dine brukes til trening. Spør på
+        vanlig norsk om bilag, mva eller fradrag, og godkjenn forslaget med ett klikk.
+      </p>
+      <p class="ai-link-row">
+        <a
+          class="text-action-link"
+          href="#faq-ki-personvern"
+          data-open-faq="faq-ki-personvern"
+        >
+          Slik beskyttes dataene dine
+        </a>
+      </p>
+    </div>
+  </div>
+</section>
+
+<section
+  class="home-section open-code-band"
+  id="offentlig-kildekode"
+  aria-labelledby="public-code-heading"
+>
+  <div class="open-code-lead">
+    <span class="open-code-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
+        <path
+          fill-rule="evenodd"
+          clip-rule="evenodd"
+          d="M12 2C6.477 2 2 6.59 2 12.253c0 4.53 2.865 8.372 6.839 9.728.5.095.682-.222.682-.493 0-.243-.009-.888-.014-1.743-2.782.619-3.369-1.374-3.369-1.374-.454-1.183-1.11-1.498-1.11-1.498-.908-.637.069-.624.069-.624 1.003.072 1.531 1.056 1.531 1.056.892 1.567 2.341 1.114 2.91.852.091-.663.349-1.115.635-1.371-2.22-.259-4.555-1.138-4.555-5.066 0-1.119.389-2.033 1.029-2.75-.103-.259-.446-1.303.098-2.715 0 0 .84-.275 2.75 1.05A9.35 9.35 0 0 1 12 6.968c.85.004 1.705.118 2.504.345 1.909-1.325 2.747-1.05 2.747-1.05.546 1.412.203 2.456.1 2.715.64.717 1.028 1.631 1.028 2.75 0 3.938-2.339 4.804-4.566 5.058.359.317.678.943.678 1.9 0 1.372-.012 2.478-.012 2.815 0 .274.18.593.688.492C19.138 20.621 22 16.78 22 12.253 22 6.59 17.523 2 12 2Z"
+        ></path>
+      </svg>
+    </span>
+    <div class="open-code-copy">
+      <h2 id="public-code-heading">Offentlig kildekode, formet av over 100 tilbakemeldinger.</h2>
+      <p class="open-code-text">
+        Kildekoden er offentlig på GitHub under Elastic License 2.0, og programmet forbedres løpende
+        ut fra tilbakemeldinger fra norske bedrifter og regnskapsførere.
+      </p>
+    </div>
+  </div>
+  <div class="open-code-actions">
+    <a
+      class="btn btn-soft"
+      href="https://github.com/andreasviner/myntos"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      Se koden på GitHub ↗
+    </a>
+    <a class="text-action-link" href="/tilbakemelding/">Send tilbakemelding</a>
+  </div>
+</section>

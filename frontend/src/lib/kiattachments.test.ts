@@ -75,6 +75,8 @@ describe('kiattachments helpers', () => {
     expect(isSupportedKiAttachmentFile({ name: 'program.exe', type: 'application/octet-stream' })).toBe(
       false,
     );
+    expect(isSupportedKiAttachmentFile({ name: 'vector.svg', type: 'image/svg+xml' })).toBe(false);
+    expect(isVoucherAttachmentFile({ name: 'vector.svg', type: 'image/svg+xml' })).toBe(false);
     expect(isTextAttachmentFile({ name: 'export.csv', type: '' })).toBe(true);
     expect(isTextAttachmentFile({ name: 'avtale.pdf', type: 'application/pdf' })).toBe(false);
   });

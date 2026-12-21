@@ -25,7 +25,6 @@ from typing import Any
 import httpx
 
 from myntos.core.config import Settings, get_settings
-from myntos.integrations.altinn import systemregister
 from myntos.integrations.nav.errors import (
     NavAinntektResponse,
     NavLpsError,
@@ -49,8 +48,6 @@ from myntos.integrations.nav.errors import (
 logger = logging.getLogger(__name__)
 
 SCOPE = "nav:helseytelser/sykepenger"
-RESOURCE_INNTEKTSMELDING = systemregister.NAV_SYKEPENGER_INNTEKTSMELDING_RESOURCE
-RESOURCE_SYKMELDING = systemregister.NAV_SYKEPENGER_SYKMELDING_RESOURCE
 
 MAX_SYKMELDING_PDF_BYTES = 10 * 1024 * 1024  # 10 MB ceiling
 _HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)

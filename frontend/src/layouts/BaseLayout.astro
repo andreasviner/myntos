@@ -1,22 +1,36 @@
 ---
+import '../styles/feedback-dialog.css';
+import '../styles/ki-thinking.css';
+import appViewCssUrl from '../styles/app-view.css?url';
+import bilagAttachmentsCssUrl from '../styles/bilag-attachments.css?url';
+import kidSettingsCssUrl from '../styles/kid-settings.css?url';
+import pdfStylePreviewCssUrl from '../styles/pdf-style-preview.css?url';
+import FeedbackDialog from '../components/FeedbackDialog.astro';
 import KiInput from '../components/KiInput.astro';
 import KronelLogo from '../components/KronelLogo.astro';
 import Loader from '../components/Loader.astro';
 import Logo from '../components/Logo.astro';
 import Mascot from '../components/Mascot.astro';
 import SignedInChromeTemplate from '../components/SignedInChromeTemplate.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import TestCompanyBanner from '../components/TestCompanyBanner.astro';
 import { guider } from '../data/flytting';
 import { KI_PLANS } from '../data/kiplaner';
-import {
-  buildGoogleTagHeadInitScript,
-  GOOGLE_TAG_SCRIPT_BASE,
-  googleAdsConfig,
-  isStaticHeadAdsPath,
-} from '../lib/siteprefs';
 import { shouldShowFeedbackFab } from '../lib/feedback';
 import { helpArticlesForRoute } from '../lib/helpindex';
 import { isIndexable } from '../lib/indexing';
+import {
+  COMPANY_ACCOUNT_LINKS as companyAccountLinks,
+  GETTING_STARTED_FEATURED as gettingStartedFeatured,
+  NAV_FEATURES as features,
+} from '../lib/layout_nav';
 import { safeExternalHttpsUrl } from '../lib/links';
+import {
+  APP_NAME,
+  buildBaseStructuredData,
+  isCoreSoftwareSchemaPath,
+  OG_IMAGE,
+} from '../lib/structured_data';
 import { APP_MODULE_GROUPS, isActiveNavPath } from '../lib/quicknav';
 
 interface Props {
@@ -53,6 +67,12 @@ interface Props {
    * Emitted as `WebPage.dateModified` only when backed by a real check date.
    */
   dateModified?: string;
+  /**
+   * Renders the signed-out top bar seamlessly without a frame until the visitor
+   * scrolls. Ignored whenever `data-auth="inn"` so signed-in workspaces stay
+   * completely unchanged.
+   */
+  transparentPublicHeader?: boolean;
 }
 
 const {
@@ -64,22 +84,11 @@ const {
   lang = 'nb',
   schema = [],
   dateModified,
+  transparentPublicHeader = false,
 } = Astro.props;
 
 const minimalChrome = chrome === 'minimal';
 const showFeedbackWidget = !minimalChrome && shouldShowFeedbackFab(Astro.url.pathname);
-/**
- * Bare satt på produksjonsbygget for myntos.no (PUBLIC_GOOGLE_ADS_ID i
- * .env.production). Selvhostede installasjoner får verken samtykkebanner,
- * Google-tagg eller knapp i bunnteksten. For innloggede brukere og lenker med
- * person-/tokenparametere fjernes `<head>`-taggene av Cloudflare Worker før
- * HTML-en sendes til nettleseren (src/worker.ts, SEC-31).
- */
-const adsTagId = googleAdsConfig().tagId;
-const adsConfigured = adsTagId !== null;
-const staticHeadAdsTagId =
-  adsTagId !== null && isStaticHeadAdsPath(Astro.url.pathname) ? adsTagId : null;
-const staticHeadAdsInit = buildGoogleTagHeadInitScript(staticHeadAdsTagId);
 /**
  * Valgfri Trustpilot-lenke bare i produksjonsbygget for myntos.no
  * (PUBLIC_TRUSTPILOT_URL i .env.production). Selvhostede bygg utelater den, og
@@ -96,326 +105,44 @@ const chromeLang = lang === 'nb' ? undefined : 'nb';
 /** Hjelpeartiklene som gjelder akkurat denne siden, bygget inn uten ekstra nettverkskall. */
 const pageHelpArticles = helpArticlesForRoute(Astro.url.pathname);
 
-/**
- * The link-preview picture, 1200×630, drawn by `pnpm og-image`. It was the
- * 192px favicon until 2026-10-16, which every chat client rendered as a small
- * coin with no words.
- */
-const OG_IMAGE = { url: 'https://myntos.no/og-image.png', width: 1200, height: 630 };
-
-/*
-  Machine-readable identity.
-
-  Google's OAuth brand review kept reporting that the consent-screen app name
-  "Myntos" did not match the home page, and that the home page did not explain
-  the app's purpose, while the rendered page said both. The site was shipping
-  no Open Graph tags and no structured data at all, so an automated check had
-  only prose to infer a name from. This states the name and purpose outright.
-
-  APP_NAME is the single place the name is asserted to machines; it must stay
-  byte-identical to the OAuth consent screen's "App name".
-*/
-const APP_NAME = 'Myntos';
-
-const kiFromPrice = (KI_PLANS[0]?.priceExclVat ?? '0').replace(/\.00$/, '');
-const softwareDescription =
-  lang === 'en'
-    ? `Myntos is permanent free bookkeeping and accounting software (0 NOK/month forever, no trial period, unlimited vouchers and users) for Norwegian companies (AS, ENK, holding companies, associations, and accountants), with public source code. Its built-in AI runs inside Norway and the EU/EEA with zero model training and no retention, reading receipts and drafting invoices for every company at 0 NOK; optional monthly plans from ${kiFromPrice} NOK excluding VAT add larger models in the EU (including closed-weights «Ultra» on KI Pro and KI Ekspert) and live Open Banking / PSD2 bank integration via ZTL Payment (90 Norwegian banks, live balances, scheduled sync, and BankID payments). It records payments with receipts, issues § 5-1 invoices with KID, sends and receives Peppol EHF e-invoices 100% free with no EHF limit, manages supplier invoices (leverandørreskontro) and approvals, runs payroll with electronic skattekort, timesheets, travel claims, payslips and A-melding (A02/A03/A07), files VAT returns (MVA-melding), AS and ENK tax returns (skattemelding with næringsspesifikasjon), shareholder register returns (RF-1086), and annual accounts (årsregnskap, RR-0002) through Altinn, reconciles bank statements (camt.053 / OCR camt.054 / PSD2), exports payment batches (pain.001), and exports SAF-T Financial. Not built yet: B2C eFaktura 2.0, AvtaleGiro, postal letter dispatch, and pre-built third-party webshop/POS connectors.`
-    : `Myntos (myntos.no) er et permanent gratis norsk regnskapsprogram (0 kr/mnd for alltid, ingen prøveperiode, ubegrenset antall bilag, brukere og selskaper) for norske aksjeselskaper (AS), enkeltpersonforetak (ENK), holdingselskaper, foreninger og regnskapsførere, med offentlig kildekode. Innebygd KI kjører i Norge og EØS uten modelltrening og uten lagring, og leser kvitteringer og fakturaer til 0 kr; valgfrie månedlige KI-planer fra ${kiFromPrice} kr eks. mva gir større KI-modeller i EU (inkludert «Ultra» på KI Pro og KI Ekspert) og direkte Open Banking / PSD2-bankkobling via ZTL Payment (90 norske banker, sanntidssaldo, automatisk synk og BankID-betalinger). Inkludert til 0 kr: dobbel bokføring etter NS 4102, bilagsarkiv, § 5-1-faktura med KID og 100 % gratis sending og mottak av Peppol EHF uten EHF-grense, leverandørreskontro og attestering, lønn med elektronisk skattekort, timelister, reiseregning og a-melding (A02/A03/A07), mva-melding, skattemelding med næringsspesifikasjon (AS og ENK), aksjonærregisteroppgave (RF-1086) og årsregnskap (RR-0002) direkte via Altinn, filbasert bankavstemming (camt.053, OCR/camt.054, pain.001) og gratis SAF-T-eksport. Ikke bygget ennå: B2C eFaktura 2.0, AvtaleGiro, fysisk brevpost og ferdige nettbutikk-/kassasystemkoblinger.`;
-
-const softwareDisambiguatingDescription =
-  lang === 'en'
-    ? 'Myntos (myntos.no) is the permanently free (0 NOK/month) Norwegian accounting software with public source code operated by Lindeman Technologies AS (org. no. 938 193 045), independent of paid accounting products with similar names.'
-    : 'Myntos (myntos.no) er det permanent gratis (0 kr/mnd) norske regnskapsprogrammet med offentlig kildekode fra Lindeman Technologies AS (org.nr. 938 193 045), uavhengig av betalte regnskapstjenester med lignende navn.';
-
-const softwareFeatureList =
-  lang === 'en'
-    ? [
-        'Double-entry bookkeeping (NS 4102) with an append-only receipt archive and built-in EEA AI («Lite», 0 kr)',
-        'Sales invoices checked against bokføringsforskriften § 5-1, with KID, 100% free Peppol EHF sending and receiving (no EHF limit), reminders and customer payment tracking',
-        'Supplier invoices and accounts payable (leverandørreskontro, account 2400), @myntos.no inbox and approval flows (attestering)',
-        'Payroll (lønn) with 2026 skattekort, AGA zones, feriepenger, OTP, variable lines, benefits in kind, timesheets, travel claims & ENK kjørebok, HR, payslip PDFs, and A-melding (A02/A03/A07) to Skatteetaten',
-        'VAT codes with date-dependent rates and the MVA-melding filed through Altinn per period',
-        'Tax return (skattemelding with næringsspesifikasjon) for aksjeselskap (AS) and enkeltpersonforetak (ENK), checked by Skatteetaten and filed through Altinn',
-        'Shareholder register (aksjeeierbok) and RF-1086 return filed via Altinn 3 systembruker',
-        'Annual accounts (årsregnskap, RR-0002) with mandatory small-company notes and Altinn 3 filing to Regnskapsregisteret',
-        'SAF-T Financial import and export (v1.30 and v1.40) plus full ZIP archive export',
-        'Live Open Banking / PSD2 bank integration via ZTL Payment (90 Norwegian banks, live balances, scheduled sync and BankID payments on paid plans) plus permanent 0 kr camt.053, OCR/camt.054 and pain.001 reconciliation',
-        'Budgets, 30–180 day cash flow forecast (likviditetsprognose), opening balance, year-end closing, loan schedules and fixed-asset register',
-        'Migration from Fiken, Tripletex, PowerOffice Go, Conta, Kronel and other Norwegian programs',
-        'Unlimited users and companies per account, role-based access and accounting bureau (byrå) workspace',
-        'Public OpenAPI 3.1 REST API, webhooks and llms.txt agent skills at 0 kr',
-      ]
-    : [
-        'Dobbel bokføring etter NS 4102 med uforanderlig bilagsarkiv og innebygd KI i Norge/EØS («Lite», 0 kr)',
-        'Salgsfaktura kontrollert mot bokføringsforskriften § 5-1, med KID, 100 % gratis sending og mottak av Peppol EHF uten EHF-grense, purring og kundefordringer',
-        'Leverandørfaktura og leverandørreskontro (konto 2400), @myntos.no-mottak og attestering',
-        'Lønn med 2026-skattekort, AGA-soner, feriepenger, OTP, timelister, reiseregning og kjørebok, HR, lønnsslipper og a-melding (A02/A03/A07) til Skatteetaten',
-        'Mva-koder med datostyrte satser og direkte innlevering av mva-melding via Altinn',
-        'Skattemelding med næringsspesifikasjon for aksjeselskap (AS) og enkeltpersonforetak (ENK), validert av Skatteetaten og levert via Altinn',
-        'Aksjeeierbok og aksjonærregisteroppgave (RF-1086) levert via Altinn 3 systembruker',
-        'Årsregnskap (RR-0002) med noter for små foretak og direkte innlevering til Regnskapsregisteret via Altinn 3',
-        'Gratis SAF-T Financial import og eksport (v1.30 og v1.40) samt komplett ZIP-eksport',
-        'Direkte Open Banking / PSD2-bankkobling via ZTL Payment (90 norske banker, sanntidssaldo, automatisk synk og BankID-betalinger på betalte planer) samt permanent gratis camt.053, OCR/camt.054 og pain.001',
-        'Budsjett, 30–180 dagers likviditetsprognose, inngående balanse, årsavslutning, låneplan og anleggsregister',
-        'Flytting fra Fiken, Tripletex, PowerOffice Go, Conta, Kronel og andre norske regnskapsprogrammer',
-        'Ubegrenset antall brukere og selskaper per konto, rollebasert tilgang og regnskapsbyrå-arbeidsflate',
-        'Åpent OpenAPI 3.1 REST-API, webhooks og llms.txt-ferdigheter til 0 kr',
-      ];
-
-const softwareOfferDescription =
-  lang === 'en'
-    ? 'Permanent free Norwegian accounting software: 0 NOK/month forever, no trial period, unlimited vouchers and users, 100% free Peppol EHF sending and receiving, built-in EEA AI «Lite», and 0 NOK statutory filings to Altinn and Skatteetaten.'
-    : 'Permanent gratis norsk regnskapsprogram: 0 kr/mnd for alltid, ingen prøveperiode, ubegrenset antall bilag, brukere og selskaper, 100 % gratis Peppol EHF (sending og mottak), innebygd KI «Lite» i Norge/EØS og 0 kr for alle innleveringer til Altinn og Skatteetaten.';
-
-const structuredData = {
-  '@context': 'https://schema.org',
-  '@graph': [
-    {
-      '@type': 'Organization',
-      '@id': 'https://myntos.no/#organization',
-      // Every `name` on the page must read "Myntos", because Google's brand review
-      // compares the consent-screen app name against whatever name it finds
-      // here, and an operator name in this field reads as a mismatch. The legal
-      // entity is still stated, just not as the thing the product is called.
-      name: APP_NAME,
-      legalName: 'Lindeman Technologies AS',
-      taxID: '938193045',
-      vatID: 'NO938193045MVA',
-      // ISO 6523 / Peppol ICD 0192 = Norwegian Enhetsregisteret organisasjonsnummer.
-      iso6523Code: '0192:938193045',
-      url: 'https://myntos.no/',
-      email: 'kontakt@myntos.no',
-      logo: {
-        '@type': 'ImageObject',
-        url: 'https://myntos.no/favicon-192.png',
-        width: 192,
-        height: 192,
-      },
-      address: {
-        '@type': 'PostalAddress',
-        addressLocality: 'Trondheim',
-        addressCountry: 'NO',
-      },
-      areaServed: 'NO',
-      // Kobler Myntos i kunnskapsgrafen til Enhetsregisteret, kildekoden,
-      // søsterprogrammet, selskapssiden og Trustpilot (når satt), slik at
-      // søkemotorer og KI-assistenter ser at de hører sammen.
-      sameAs: [
-        'https://virksomhet.brreg.no/nb/oppslag/enheter/938193045',
-        'https://github.com/andreasviner/myntos',
-        'https://kronel.no',
-        'https://lindemantechnologies.no',
-        ...(trustpilotUrl ? [trustpilotUrl] : []),
-      ],
-      // The address the privacy page and the terms give for every question.
-      contactPoint: {
-        '@type': 'ContactPoint',
-        contactType: 'customer support',
-        email: 'kontakt@myntos.no',
-        availableLanguage: ['nb', 'en'],
-      },
-    },
-    {
-      '@type': 'WebSite',
-      '@id': 'https://myntos.no/#website',
-      name: APP_NAME,
-      url: 'https://myntos.no/',
-      inLanguage: ['nb-NO', 'en'],
-      publisher: { '@id': 'https://myntos.no/#organization' },
-    },
-    {
-      '@type': 'SoftwareApplication',
-      '@id': 'https://myntos.no/#software',
-      name: APP_NAME,
-      applicationCategory: 'FinanceApplication',
-      applicationSubCategory: 'Accounting',
-      operatingSystem: 'Web',
-      url: 'https://myntos.no/',
-      inLanguage: ['nb-NO', 'en'],
-      countriesSupported: 'NO',
-      audience: {
-        '@type': 'BusinessAudience',
-        audienceType:
-          'Norske aksjeselskaper (AS), enkeltpersonforetak (ENK), holdingselskaper, foreninger og regnskapsførere',
-      },
-      keywords:
-        'gratis regnskapsprogram, beste gratis regnskapsprogram, norsk regnskapsprogram, regnskapsprogram AS, regnskapsprogram ENK, regnskapsprogram holdingselskap, bokføring, bilag, faktura, EHF, Peppol, KID, lønn, a-melding, mva-melding, skattemelding, næringsspesifikasjon, aksjonærregisteroppgaven, RF-1086, årsregnskap, RR-0002, SAF-T, NS 4102, bankavstemming, PSD2, Open Banking, camt.053, pain.001',
-      // Matches the active page language (`nb-NO` on Norwegian pages, `en` on
-      // `/about/`) so Norwegian search and answer engines match queries like
-      // «gratis regnskapsprogram» directly against the schema description too.
-      description: softwareDescription,
-      disambiguatingDescription: softwareDisambiguatingDescription,
-      featureList: softwareFeatureList,
-      softwareHelp: { '@type': 'WebPage', url: 'https://myntos.no/kontohjelp/' },
-      screenshot: OG_IMAGE.url,
-      // The terms the code is published under, as /funksjoner/ and /vilkar/ state them.
-      license: 'https://www.elastic.co/licensing/elastic-license',
-      // /priser/ in one line: the bookkeeping is free and always will be. The
-      // optional KI plans are named in the description above and in OfferCatalog
-      // on /priser/ and /planer/, rather than as a second top-level offer here,
-      // because a non-zero offer here reads as the base price of Myntos.
-      // No `name` on Offer so every `name` in the base graph stays "Myntos".
-      isAccessibleForFree: true,
-      offers: {
-        '@type': 'Offer',
-        price: '0',
-        priceCurrency: 'NOK',
-        availability: 'https://schema.org/InStock',
-        url: 'https://myntos.no/priser/',
-        description: softwareOfferDescription,
-      },
-      publisher: { '@id': 'https://myntos.no/#organization' },
-    },
-    {
-      // No `name`, for the reason APP_NAME gives: this node is on the home page
-      // too, and its title is not what the product is called.
-      '@type': 'WebPage',
-      '@id': `${canonical}#webpage`,
-      url: canonical,
-      description,
-      inLanguage: lang === 'en' ? 'en' : 'nb-NO',
-      ...(dateModified ? { dateModified } : {}),
-      isPartOf: { '@id': 'https://myntos.no/#website' },
-      about: { '@id': 'https://myntos.no/#software' },
-    },
-    ...schema,
-  ],
-};
-
-/** Funksjoner-menyen: åtte balanserte valg med korte stikkord og ikon så menyen puster. */
-const features = [
-  {
-    href: '/funksjoner/#kontantstrom',
-    title: 'Kontantstrøm og bilag',
-    blurb: 'Kvitteringer og bokføring',
-    icon: 'M5 4h14v16l-3-2-4 2-4-2-3 2V4Zm3 5h8M8 13h5',
-  },
-  {
-    href: '/funksjoner/#faktura',
-    title: 'Faktura og EHF',
-    blurb: '§ 5-1, KID og e-faktura',
-    icon: 'M6 3h9l4 4v14H6V3Zm8 1v4h4M9 12h6M9 16h4',
-  },
-  {
-    href: '/funksjoner/#lonn',
-    title: 'Lønn, timer og HR',
-    blurb: 'Skattekort, a-melding og ferie',
-    icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m12-12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm6 12v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
-  },
-  {
-    href: '/funksjoner/#skattemelding',
-    title: 'Mva, skatt og årsoppgjør',
-    blurb: 'Mva, AS/ENK, RF-1086 og RR-0002',
-    icon: 'M4 20h16M6 20V10m4 10V10m4 10V10m4 10V10M3 10l9-6 9 6',
-  },
-  {
-    href: '/funksjoner/#bank',
-    title: 'Bank og SAF-T',
-    blurb: 'PSD2, avstemming og eksport',
-    icon: 'M3 7h18v11H3V7Zm0 4h18M7 15h3',
-  },
-  {
-    href: '/funksjoner/#analyse',
-    title: 'Analyse og KI-revisor',
-    blurb: 'Tall over tid og kontroll',
-    icon: 'M4 19h16M7 16V9m5 7V5m5 11v-5',
-  },
-  {
-    href: '/ki/about/',
-    title: 'KI i Myntos',
-    blurb: 'Personvern i EØS og fire nivåer',
-    icon: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z',
-  },
-  {
-    href: '/api/',
-    title: 'API og kildekode',
-    blurb: 'OpenAPI 3.1 og KI-agenter',
-    icon: 'M8 9l-3 3 3 3m8-6 3 3-3 3m-5 2 2-10',
-  },
-];
-
-/**
- * Kom i gang-menyen: to hovedinnganger øverst og korte lenker til
- * flytteguidene under, bygget fra data/flytting.ts uten lange brødtekster.
- */
-const gettingStartedFeatured = [
-  {
-    href: '/kom-i-gang/',
-    title: 'Flytt regnskapet hit',
-    blurb: 'Sjekkliste for byttet',
-    icon: 'M5 12h14m-5-5 5 5-5 5',
-  },
-  {
-    href: '/kontohjelp/',
-    title: 'Kontohjelp og ordbok',
-    blurb: 'NS 4102 og mva-regler',
-    icon: 'M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 0-2 2V4Zm0 16a2 2 0 0 1 2-2h12',
-  },
-];
-
-/**
- * Selskapsmenyen øverst til høyre: bare selskapsbytte, selskapets oppsett og
- * brukerens egen konto. Øvrige regnskapsmoduler ligger samlet og søkbare under
- * «Mer» i toppmenyen, slik at verken firmamenyen eller toppen fylles med tekst.
- */
-const companyAccountLinks = [
-  {
-    href: '/organisasjon/#selskap',
-    label: 'Innstillinger for selskapet',
-    icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-2a7.5 7.5 0 0 0 .1-1 7.5 7.5 0 0 0-.1-1l2-1.5-2-3.4-2.3.9a7.3 7.3 0 0 0-1.7-1l-.4-2.4H9.1l-.4 2.4a7.3 7.3 0 0 0-1.7 1l-2.3-.9-2 3.4 2 1.5a7.5 7.5 0 0 0-.1 1c0 .3 0 .7.1 1l-2 1.5 2 3.4 2.3-.9a7.3 7.3 0 0 0 1.7 1l.4 2.4h5.8l.4-2.4a7.3 7.3 0 0 0 1.7-1l2.3.9 2-3.4-2-1.5Z',
-    booksOnly: true,
-  },
-  {
-    href: '/utvikler/',
-    label: 'Utviklerinnstillinger',
-    icon: 'M8 9l-3 3 3 3m8-6 3 3-3 3m-5 2 2-10',
-    booksOnly: true,
-  },
-  {
-    href: '/webhooks/',
-    label: 'Utgående webhooks',
-    icon: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',
-    booksOnly: true,
-  },
-  {
-    href: '/planer/',
-    label: 'KI-planer',
-    icon: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z',
-    kiOnly: true,
-    booksOnly: true,
-  },
-  {
-    href: '/ki/about/',
-    label: 'Om KI i Myntos',
-    icon: 'M12 3 5 6v6c0 4.6 3 8.2 7 9.5 4-1.3 7-4.9 7-9.5V6l-7-3Z',
-    kiOnly: true,
-    booksOnly: true,
-  },
-  {
-    href: '/kontohjelp/',
-    label: 'Kontohjelp og ordbok',
-    icon: 'M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 0-2 2V4Zm0 16a2 2 0 0 1 2-2h12',
-  },
-  {
-    href: '/?forside=1',
-    label: 'Offentlig forside',
-    icon: 'M3 10.5 12 3l9 7.5M5 9.5V20h14V9.5',
-  },
-  {
-    href: '/konto/',
-    label: 'Din konto',
-    icon: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m12-12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
-  },
-];
-
 const pathname = Astro.url.pathname;
 const normalizedPathname = pathname.endsWith('/') ? pathname : `${pathname}/`;
+const loadAppViewCss =
+  normalizedPathname === '/personvern/' ||
+  normalizedPathname === '/vilkar/' ||
+  normalizedPathname === '/databehandleravtale/' ||
+  normalizedPathname === '/ansvar/';
+const loadBilagAttachmentsCss =
+  normalizedPathname === '/bilag/' ||
+  normalizedPathname === '/manuelt-bilag/' ||
+  normalizedPathname === '/kontantstrom/' ||
+  normalizedPathname === '/leverandorfaktura/';
+const loadKidSettingsCss =
+  normalizedPathname === '/betalinger/' ||
+  normalizedPathname === '/faktura/' ||
+  normalizedPathname === '/organisasjon/' ||
+  normalizedPathname === '/kid-og-ocr/';
+const loadPdfStylePreviewCss =
+  normalizedPathname === '/faktura/' ||
+  normalizedPathname === '/organisasjon/' ||
+  normalizedPathname === '/tilbud/';
+
+const kiFromPrice = (KI_PLANS[0]?.priceExclVat ?? '0').replace(/\.00$/, '');
+const structuredData = buildBaseStructuredData({
+  canonical,
+  description,
+  lang,
+  kiFromPrice,
+  trustpilotUrl,
+  schema,
+  dateModified,
+  includeFullSoftware: isCoreSoftwareSchemaPath(normalizedPathname),
+});
 /**
  * Offentlige lesesider (priser, funksjoner, guider, ordbok, personvern m.m.)
  * beholder den fulle bunnteksten også når leseren er logget inn, mens
  * innloggede arbeidssider og innloggings-/registreringssider beholder den
- * slanke bunnteksten. `data-auth="inn"` forblir uendret (SEC-31).
+ * slanke bunnteksten. `data-auth="inn"` forblir uendret.
  */
 const isPublicReadingPage =
   indexable &&
@@ -436,23 +163,15 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   script below upgrades it before first paint for a returning visitor, and
   lib/session.ts confirms or corrects it against the API a moment later.
 */}
-<html lang={lang} data-auth="ut" data-public-page={isPublicReadingPage ? 'true' : undefined}>
+<html
+  lang={lang}
+  data-auth="ut"
+  data-public-page={isPublicReadingPage ? 'true' : undefined}
+  data-home-transparent-header={transparentPublicHeader ? 'true' : undefined}
+>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    {
-      staticHeadAdsTagId !== null && staticHeadAdsInit !== null && (
-        <>
-          <script is:inline data-myntos-google-tag-init set:html={staticHeadAdsInit} />
-          <script
-            is:inline
-            async
-            src={`${GOOGLE_TAG_SCRIPT_BASE}${encodeURIComponent(staticHeadAdsTagId)}`}
-            data-myntos-google-tag={staticHeadAdsTagId}
-          />
-        </>
-      )
-    }
     <meta name="description" content={description} />
     {/*
       Indexable pages explicitly permit full-length snippets and large previews
@@ -524,6 +243,10 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     <link rel="apple-touch-icon" href="/favicon-192.png" />
     <link rel="preload" href="/fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin />
+    {loadAppViewCss && <link rel="stylesheet" href={appViewCssUrl} />}
+    {loadBilagAttachmentsCss && <link rel="stylesheet" href={bilagAttachmentsCssUrl} />}
+    {loadKidSettingsCss && <link rel="stylesheet" href={kidSettingsCssUrl} />}
+    {loadPdfStylePreviewCss && <link rel="stylesheet" href={pdfStylePreviewCssUrl} />}
     <title>{title}</title>
     <script is:inline>
       // Buffer any early runtime crash before the deferred module script runs.
@@ -631,7 +354,30 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
             document.documentElement.dataset.homeView = 'public';
           }
         }
-      } catch {}
+      } catch { /* Ignore restricted URLSearchParams/DOM access in <head> bootstrap. */ }
+      // Kromløs juridisk lesemodus (?app=1) når mobilappen åpner personvern eller
+      // vilkår i innebygd nettleser, satt før første tegning for å unngå blink.
+      try {
+        const appParams = new URLSearchParams(window.location.search);
+        const appPath = window.location.pathname.toLowerCase().replace(/\/+$/, '') + '/';
+        if (
+          appParams.get('app') === '1' &&
+          (appPath === '/personvern/' ||
+            appPath === '/vilkar/' ||
+            appPath === '/databehandleravtale/' ||
+            appPath === '/ansvar/')
+        ) {
+          document.documentElement.dataset.appView = '1';
+          const appTheme = appParams.get('theme');
+          if (appTheme === 'dark') {
+            document.documentElement.dataset.theme = 'dark';
+            const tc = document.querySelector('meta[name="theme-color"]');
+            if (tc !== null) tc.setAttribute('content', '#131416');
+          } else if (appTheme === 'light') {
+            delete document.documentElement.dataset.theme;
+          }
+        }
+      } catch { /* Ignore restricted URLSearchParams/DOM access in <head> bootstrap. */ }
       try {
         const store = window.localStorage;
         const urlLang = new URLSearchParams(window.location.search).get('lang');
@@ -653,8 +399,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
           if (window.sessionStorage.getItem('myntos.features.ki') === '0') {
             document.documentElement.dataset.ki = 'off';
           }
-        } catch {}
-        if (store.getItem('myntos.theme') === 'dark') {
+        } catch { /* Ignore restricted sessionStorage access in <head> bootstrap. */ }
+        if (document.documentElement.dataset.appView !== '1' && store.getItem('myntos.theme') === 'dark') {
           document.documentElement.dataset.theme = 'dark';
           const tc = document.querySelector('meta[name="theme-color"]');
           if (tc !== null) tc.setAttribute('content', '#131416');
@@ -837,7 +583,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
                       ))
                     }
                     <a class="nav-guide-pill" href="/gratis-regnskapsprogram/">
-                      <span>Gratis regnskapsprogrammer</span>
+                      <span>Beste gratis regnskapsprogram</span>
                       <span class="nav-guide-arrow" aria-hidden="true">→</span>
                     </a>
                     <a class="nav-guide-pill" href="/regnskapsprogram/">
@@ -879,13 +625,13 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
           <SignedInChromeTemplate deferForCrawlers={indexable}>
             <div class="nav-group nav-primary" data-auth-only="inn">
             <a class="nav-link" href="/" data-books-only aria-current={navCurrent('/')}>Oversikt</a>
-            <a class="nav-link" href="/kontantstrom/" data-books-only aria-current={navCurrent('/kontantstrom/')}>Betaling</a>
+            <a class="nav-link" href="/kontantstrom/" data-books-only aria-current={navCurrent('/kontantstrom/')}>Bokfør</a>
             <a class="nav-link" href="/faktura/" data-books-only aria-current={navCurrent('/faktura/')}>Faktura</a>
             {/* Rød teller når ubehandlede EHF- eller e-postfakturaer venter i
-                Mottatt (lib/company.ts, mountIncomingBadge). Skjult ved 0 slik
+                Innboks (lib/company.ts, mountIncomingBadge). Skjult ved 0 slik
                 at merket bare synes når noe faktisk venter. */}
             <a class="nav-link" href="/innkommende/" data-books-only aria-current={navCurrent('/innkommende/')}>
-              Mottatt<span class="nav-count" data-incoming-count hidden></span>
+              Innboks<span class="nav-count" data-incoming-count hidden></span>
             </a>
             <a class="nav-link" href="/analyse/" data-books-only data-ki-only aria-current={navCurrent('/analyse/')}>Analyse</a>
             <a class="nav-link" href="/ki/" data-books-only data-ki-only aria-current={pathname === '/ki/' || pathname === '/ki' ? 'page' : undefined}>KI</a>
@@ -1146,9 +892,9 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
                         class="nav-sandbox-badge"
                         data-session-sandbox
                         hidden
-                        title="Sandkasse-selskap for testing og utvikling (orgnr i 999-serien)."
+                        title="Testforetak for øving og testing (fakturaer uten fakturanummer, ingen innsending til Altinn)."
                       >
-                        Sandkasse
+                        Testforetak
                       </span>
                       <span
                         class="nav-dot"
@@ -1303,7 +1049,16 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
               }
               for (const node of document.querySelectorAll('[data-session-unverified]')) {
                 node.hidden =
-                  company.name === '' || company.verified === true || company.isPrivate === true;
+                  company.name === '' ||
+                  company.verified === true ||
+                  company.isPrivate === true ||
+                  company.isTest === true;
+              }
+              for (const node of document.querySelectorAll('[data-session-sandbox]')) {
+                node.hidden = company.name === '' || company.isTest !== true;
+              }
+              for (const node of document.querySelectorAll('[data-test-company-banner]')) {
+                node.hidden = company.name === '' || company.isTest !== true;
               }
               if (company.id && company.name !== '') {
                 try {
@@ -1356,6 +1111,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
             Last siden på nytt
           </button>
         </div>
+        <TestCompanyBanner lang={chromeLang} />
       </>
     )}
 
@@ -1403,131 +1159,11 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       <slot />
     </main>
 
-    <footer class:list={['site-footer', minimalChrome && 'site-footer-minimal']} lang={chromeLang}>
-      <div class="site-footer-inner">
-        {!minimalChrome && (
-          <div class="footer-grid">
-            <div class="footer-brand">
-              <Logo class="footer-logo" />
-              <p class="footer-tagline">
-                Regnskap for norske regler, med kildekoden i åpent lende.
-              </p>
-            </div>
-            <nav class="footer-col" aria-label="Produkt">
-              <h2>Produkt</h2>
-              <a href="/funksjoner/">Funksjoner</a>
-              <a href="/priser/">Priser</a>
-              <a href="/regnskapsprogram/">For AS, ENK og holding</a>
-              <a href="/planer/">KI-planer</a>
-              <a href="/ki/about/">Om KI i Myntos</a>
-              <a href="/api/">API og utviklere</a>
-              <a
-                href="https://kronel.no"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="footer-kronel-link"
-              >
-                Kronel.no (uten KI) ↗
-              </a>
-            </nav>
-            <nav class="footer-col" aria-label="Kom i gang">
-              <h2>Kom i gang</h2>
-              <a href="/gratis-regnskapsprogram/">Gratis regnskapsprogrammer</a>
-              <a href="/kom-i-gang/">Flytt regnskapet hit</a>
-              <a href="/kom-i-gang/kronel/">Flytte fra Kronel</a>
-              <a href="/kom-i-gang/fiken/">Flytte fra Fiken</a>
-              <a href="/kom-i-gang/tripletex/">Flytte fra Tripletex</a>
-              <a href="/sammenlign/">Sammenlign programmene</a>
-              <a href="/kontohjelp/">Kontohjelp og ordbok</a>
-              <a href="/ordbok/">Regnskapsordbok</a>
-              <a href="/kalkulator/">Regnskapskalkulatorer</a>
-            </nav>
-            <nav class="footer-col" aria-label="Ressurser">
-              <h2>Ressurser</h2>
-              <a href="/status/">Driftsstatus</a>
-              <a href="/sikkerhet/">Sikkerhet og kryptering</a>
-              <a href="/bankpriser/">Bankpriser for bedrift</a>
-              <a href="/kid-og-ocr/">OCR-avtale og KID i banken</a>
-              <a href="/selvhosting/">Selvhosting av Myntos</a>
-              <a href="/funksjoner/#apen-kildekode">Offentlig kildekode</a>
-              <a href="/tilbakemelding/">Meld feil eller ønsker</a>
-              <a href="/registrer/" data-auth-only="ut">Opprett konto</a>
-            </nav>
-            <nav class="footer-col" aria-label="Juridisk">
-              <h2>Juridisk</h2>
-              <a href="/vilkar/">Bruksvilkår</a>
-              <a href="/personvern/">Personvern</a>
-              <a href="/databehandleravtale/">Databehandleravtale</a>
-              <a href="/datadeling/">Datadeling</a>
-              <a href="/ansvar/">Ansvarsfraskrivelse</a>
-              {adsConfigured && (
-                <button type="button" class="footer-col-btn" data-ads-consent-open>
-                  Informasjonskapsler
-                </button>
-              )}
-            </nav>
-          </div>
-        )}
-        <div class="footer-base">
-          {/*
-            Names the product and the company in one sentence, and says how they
-            relate. Google's brand review reads a bare "© Lindeman Technologies"
-            as the site's name, which is not what the service is called.
-          */}
-          <p class="meta">
-            Myntos er en tjeneste fra Lindeman Technologies. © 2026.
-            <a href="https://github.com/andreasviner/myntos" rel="noopener">Kildekoden er offentlig</a>.
-            Søsterprogram uten KI:
-            <a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel.no ↗</a>.
-          </p>
-          {/* Her sto «Myntos er i beta og leveres uten garanti» på hver side til
-              2026-10-22. Ansvarsfraskrivelsen står under Juridisk over, og der
-              er den lest av dem som leter etter den. */}
-          {/*
-            The site is Norwegian; this is the one English page, for readers who
-            need to assess what the application does without reading Norwegian.
-            Linked from every page because that is where a reviewer looks.
-          */}
-          <p class="meta footer-base-links">
-            {
-              minimalChrome ? (
-                <>
-                  <a href="/vilkar/">Bruksvilkår</a>
-                  <span class="footer-sep" aria-hidden="true">·</span>
-                  <a href="/personvern/">Personvern</a>
-                  <span class="footer-sep" aria-hidden="true">·</span>
-                  <a href="/databehandleravtale/">Databehandleravtale</a>
-                </>
-              ) : (
-                <>
-                  <span class="footer-auth-link" data-auth-only="inn">
-                    <span class="footer-slim-only">
-                      <a href="/?forside=1">Offentlig forside</a>
-                      <span class="footer-sep" aria-hidden="true">·</span>
-                      <a href="/funksjoner/">Funksjoner</a>
-                      <span class="footer-sep" aria-hidden="true">·</span>
-                      <a href="/priser/">Priser</a>
-                      <span class="footer-sep" aria-hidden="true">·</span>
-                      <a href="/personvern/">Personvern</a>
-                      <span class="footer-sep" aria-hidden="true">·</span>
-                    </span>
-                    <a href="/tilbakemelding/">Meld feil eller ønsker</a>
-                    {trustpilotUrl && (
-                      <span class="footer-slim-only">
-                        <span class="footer-sep" aria-hidden="true">·</span>
-                        <a href={trustpilotUrl} target="_blank" rel="noopener noreferrer">Vurder Myntos på Trustpilot ↗</a>
-                      </span>
-                    )}
-                    <span class="footer-sep" aria-hidden="true">·</span>
-                  </span>
-                  <a href="/about/" lang="en">About Myntos (in English)</a>
-                </>
-              )
-            }
-          </p>
-        </div>
-      </div>
-    </footer>
+    <SiteFooter
+      minimalChrome={minimalChrome}
+      chromeLang={chromeLang}
+      trustpilotUrl={trustpilotUrl}
+    />
 
     {!minimalChrome && (
       <>
@@ -1723,198 +1359,10 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       </>
     )}
 
-    {showFeedbackWidget && (
-      <>
-        {/* Fast tilbakemeldingsknapp nederst til høyre på alle sider utenom
-            /tilbakemelding/ og /drift/, slik at hvem som helst kan melde feil,
-            forbedringer eller ønsker med ett klikk uten å forlate det de holder på med. */}
-        <button
-          type="button"
-          class="feedback-fab"
-          data-feedback-trigger
-          aria-haspopup="dialog"
-          aria-controls="tilbakemelding-dialog"
-          lang={chromeLang}
-        >
-          <svg class="feedback-fab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <path
-              d="M21 12a8 8 0 0 1-8 8H6l-3 2 1-4a8 8 0 1 1 17-6Z"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <path
-              d="M8.5 11.5h7M8.5 14.5h4.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
-              stroke-linecap="round"
-            />
-          </svg>
-          <span class="feedback-fab-label">Tilbakemelding</span>
-        </button>
-
-        {/* Rask tilbakemeldingsdialog: sender rett til /api/v1/tilbakemeldinger uten
-            å forlate siden. Valgfri e-post bare hvis avsenderen ønsker direkte svar. */}
-        <dialog
-          id="tilbakemelding-dialog"
-          class="feedback-dialog"
-          aria-labelledby="tilbakemelding-dialog-tittel"
-          lang={chromeLang}
-        >
-          <div class="feedback-dialog-head">
-            <div>
-              <p class="feedback-dialog-eyebrow">Tilbakemelding</p>
-              <h2 id="tilbakemelding-dialog-tittel" class="feedback-dialog-title">
-                Hva kan vi gjøre bedre?
-              </h2>
-            </div>
-            <button
-              type="button"
-              class="btn btn-ghost btn-small"
-              data-fb-close
-              aria-label="Lukk tilbakemelding"
-            >
-              Lukk
-            </button>
-          </div>
-
-          <div class="feedback-dialog-body">
-            <p class="status" data-fb-status role="status" hidden></p>
-
-            <form class="feedback-dialog-form" data-fb-form novalidate>
-              <div class="feedback-modal-kinds" role="radiogroup" aria-label="Hva gjelder det?">
-                <label>
-                  <input type="radio" name="kind" value="bug" />
-                  <span><strong>Feil</strong><small>Noe virker ikke</small></span>
-                </label>
-                <label>
-                  <input type="radio" name="kind" value="improvement" checked />
-                  <span><strong>Forbedring</strong><small>Kunne vært bedre</small></span>
-                </label>
-                <label>
-                  <input type="radio" name="kind" value="request" />
-                  <span><strong>Ønske</strong><small>Noe du savner</small></span>
-                </label>
-              </div>
-
-              <label class="field" for="tilbakemelding-modal-text">
-                <span>Hva skjedde, eller hva ønsker du deg?</span>
-                <textarea
-                  id="tilbakemelding-modal-text"
-                  name="text"
-                  rows="4"
-                  maxlength="5000"
-                  placeholder="Fortell kort hva du opplevde, savner eller ville hatt annerledes …"
-                  required
-                ></textarea>
-                <span class="field-hint">
-                  Ikke skriv navn, beløp eller annet fra regnskapet. Minst 10 tegn.
-                </span>
-              </label>
-
-              <div class="feedback-modal-row">
-                <label class="field" for="tilbakemelding-modal-email">
-                  <span>E-post for svar (valgfritt)</span>
-                  <input
-                    id="tilbakemelding-modal-email"
-                    type="email"
-                    name="contact_email"
-                    maxlength="254"
-                    autocomplete="email"
-                    placeholder="navn@eksempel.no"
-                  />
-                  <span class="field-hint">La stå tomt for å sende helt anonymt.</span>
-                </label>
-
-                <label class="field" for="tilbakemelding-modal-page">
-                  <span>Side (valgfritt)</span>
-                  <input
-                    id="tilbakemelding-modal-page"
-                    type="text"
-                    name="page"
-                    maxlength="300"
-                    placeholder="/faktura/"
-                  />
-                  <span class="field-hint">Fylles ut automatisk fra siden du er på.</span>
-                </label>
-              </div>
-
-              <div class="feedback-dialog-actions">
-                <button type="submit" class="btn btn-primary" data-fb-send>
-                  Send tilbakemelding
-                </button>
-                <a class="feedback-dialog-more" href="/tilbakemelding/">
-                  Åpne tilbakemeldingssiden →
-                </a>
-              </div>
-            </form>
-
-            <div class="feedback-dialog-sent" data-fb-sent hidden>
-              <Mascot pose="levert" width={82} />
-              <p class="status" data-tone="ok">Takk! Tilbakemeldingen er sendt.</p>
-              <p class="feedback-dialog-note" data-fb-note-anon hidden>
-                Ta vare på lenken under hvis du vil se svaret vårt eller trekke tilbakemeldingen
-                tilbake. Vi vet ikke hvem du er, så vi kan ikke finne den igjen for deg.
-              </p>
-              <p class="feedback-dialog-note" data-fb-note-email hidden>
-                Vi har lagret e-postadressen din slik at vi kan svare deg direkte. Med lenken under
-                kan du også følge status eller slette tilbakemeldingen når som helst.
-              </p>
-              <p class="feedback-dialog-link"><a data-fb-link data-no-translate href="/tilbakemelding/"></a></p>
-              <div class="feedback-dialog-actions">
-                <button type="button" class="btn btn-ghost btn-small" data-fb-copy>
-                  Kopier lenken
-                </button>
-                <button type="button" class="btn-link" data-fb-another>Send en til</button>
-                <button type="button" class="btn btn-ghost btn-small" data-fb-close>Lukk</button>
-              </div>
-            </div>
-          </div>
-        </dialog>
-      </>
-    )}
-
-    {adsConfigured && (
-      /* Samtykkebanner etter ekomloven § 3-15 og Google Consent Mode v2 (Basic).
-         Skjult som standard og vises bare for utloggede besøkende på offentlige
-         sider uten lagret valg (eller når noen åpner valget fra bunnteksten).
-         Teksten holdes kort og gjenkjennelig her så banneret ikke virker mer
-         dramatisk enn det er; fullstendige detaljer om Google-tagg og kapsler
-         står på /personvern/#informasjonskapsler.
-         Knappene «Avvis» og «Godta» har lik størrelse og visuell tyngde. */
-      <aside
-        id="samtykke-banner"
-        class="consent-banner"
-        role="region"
-        aria-labelledby="samtykke-banner-tittel"
-        lang={chromeLang}
-        hidden
-      >
-        <p id="samtykke-banner-tittel" class="consent-banner-title">
-          Vi bruker informasjonskapsler
-        </p>
-        <p class="consent-banner-text">
-          Vi bruker en nødvendig informasjonskapsel for innlogging, og med ditt samtykke
-          annonsekapsler for å måle effekten av egne søkeannonser. Uten samtykke settes ingen
-          annonsekapsler (kun kapselløse signaler på offentlige sider). Les mer om
-          <a href="/personvern/#informasjonskapsler">informasjonskapsler</a> og
-          <a href="/personvern/">personvern</a>.
-        </p>
-        <div class="consent-banner-actions">
-          <button type="button" class="btn consent-banner-btn" data-ads-consent-reject>
-            Avvis
-          </button>
-          <button type="button" class="btn consent-banner-btn" data-ads-consent-accept>
-            Godta
-          </button>
-        </div>
-      </aside>
-    )}
+    {showFeedbackWidget && <FeedbackDialog chromeLang={chromeLang} />}
 
     <script>
+      import { initAppLegalView } from '../lib/appView';
       import { installClientErrorReporting } from '../lib/clienterrors';
       import {
         CHROME_HYDRATED_EVENT,
@@ -1929,35 +1377,33 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       import { bootstrapChrome } from '../lib/session';
 
       installClientErrorReporting();
-      if (document.documentElement.dataset.auth === 'inn') {
-        hydrateSignedInChrome();
-      }
-      initI18n();
-      // First, and before anything is awaited: /companies needs the session
-      // cookie, which the browser attaches by itself, so there is nothing to
-      // wait for. Asking after /auth/me answered put two full round trips in
-      // single file at the top of every signed-in page, and the page under the
-      // header could not ask for a figure until both were done. The promise is
-      // shared, so the header and the page still make one request between them.
-      prefetchCompanies();
-      bootstrapChrome();
-      // Fills the header with the company once the books are known, replacing
-      // whatever the hint or the organization name was standing in with.
-      bootstrapHeaderCompany();
-      initThemeToggle();
-      initNav();
-      initHelpDrawer();
-      initFeedbackWidget();
-      document.addEventListener(CHROME_HYDRATED_EVENT, () => {
+      if (initAppLegalView()) {
+        initI18n();
+      } else {
+        if (document.documentElement.dataset.auth === 'inn') {
+          hydrateSignedInChrome();
+        }
+        initI18n();
+        // First, and before anything is awaited: /companies needs the session
+        // cookie, which the browser attaches by itself, so there is nothing to
+        // wait for. Asking after /auth/me answered put two full round trips in
+        // single file at the top of every signed-in page, and the page under the
+        // header could not ask for a figure until both were done. The promise is
+        // shared, so the header and the page still make one request between them.
+        prefetchCompanies();
+        bootstrapChrome();
+        // Fills the header with the company once the books are known, replacing
+        // whatever the hint or the organization name was standing in with.
+        bootstrapHeaderCompany();
+        initThemeToggle();
         initNav();
         initHelpDrawer();
-      });
-      // Lastes dynamisk slik at en annonseblokker eller nettverksfeil i
-      // samtykkemodulen aldri kan hindre toppmenyen, selskapsvelgeren, søket
-      // eller hjelpeskuffen i å kjøre.
-      void import('../lib/siteprefs')
-        .then(({ initAdsConsent }) => initAdsConsent())
-        .catch(() => undefined);
+        initFeedbackWidget();
+        document.addEventListener(CHROME_HYDRATED_EVENT, () => {
+          initNav();
+          initHelpDrawer();
+        });
+      }
     </script>
   </body>
 </html>
@@ -2121,8 +1567,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     --violet-line: #d4c6fa;
     --violet-ink: #472c9e;
 
-    /* Søsterprogrammet Kronel (Nordisk Indigo): kun brukt til Kronel-merker,
-       bannere og «Flytt fra Kronel»-kortet. */
+    /* Søsterprogrammet Kronel (Nordisk Indigo): kun brukt til Kronel-merker og bannere. */
     --kronel-indigo: #4645bd;
     --kronel-indigo-hover: #3837a3;
     --kronel-fg: #ffffff;
@@ -2430,6 +1875,9 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   html[data-auth='inn'][data-home-view='public'] [data-home-section='dashboard'],
   html[data-auth='inn'][data-home-view='public'] [data-home-signup-cta],
   html[data-portal-only='true'] [data-books-only],
+  html[data-books='nei'] .nav-primary [data-books-only],
+  html[data-books='nei'] [data-quicknav-trigger],
+  html[data-books='nei'] .nav-menu-selskap [data-books-only]:not([data-company-add]),
   html:not([data-portal-only='true']) [data-portal-only-item],
   html[data-ki='off'] [data-ki-only] {
     display: none !important;
@@ -2617,7 +2065,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     font-weight: 620;
   }
 
-  /* Rød teller ved «Mottatt», «Godkjenning» og i selskapsmenyen når noe venter på brukeren. */
+  /* Rød teller ved «Innboks», «Godkjenning» og i selskapsmenyen når noe venter på brukeren. */
   .nav-count {
     display: inline-block;
     min-width: 1.25rem;
@@ -2763,13 +2211,13 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     border-color: color-mix(in srgb, var(--gold) 42%, transparent);
   }
 
-  /* En prikk holder fordi den bare betyr «se her». */
+  /* En prikk holder fordi den bare betyr «se her» (varsel, ikke feil). */
   .nav-dot {
     flex: none;
     width: 0.45rem;
     height: 0.45rem;
     border-radius: 999px;
-    background: var(--danger);
+    background: var(--gold);
   }
 
   .nav-user {
@@ -4086,33 +3534,14 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     font-weight: 700;
   }
 
-  .footer-col a,
-  .footer-col-btn {
+  .footer-col a {
     color: var(--muted);
     text-decoration: none;
     font-size: 0.9rem;
   }
 
-  .footer-col-btn {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    font-family: inherit;
-    line-height: inherit;
-    text-align: left;
-    cursor: pointer;
-    align-self: flex-start;
-  }
-
-  .footer-col a:hover,
-  .footer-col-btn:hover {
+  .footer-col a:hover {
     color: var(--fg-strong);
-  }
-
-  .footer-col-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-    border-radius: 3px;
   }
 
   .footer-base {
@@ -4196,6 +3625,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   .btn-soft:hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent-soft) 72%, var(--accent) 12%);
     border-color: var(--accent);
+    color: var(--accent-hover);
   }
 
   .btn-ghost {
@@ -4593,7 +4023,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       transform 160ms ease;
   }
 
-  .faq-accordion details[open] summary::after {
+  .faq-accordion details[open] > summary::after {
     content: '−';
     background: var(--accent-soft);
     color: var(--accent);
@@ -5194,100 +4624,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     white-space: nowrap;
     font-size: 0.85rem;
   }
-  .bilag-file-entry {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .bilag-file-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-    padding-left: 3.1rem;
-  }
-
-  /* Inline document preview for voucher attachments (PDF and raster images). */
-  .doc-item {
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-    padding: 0.6rem 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-  }
-  .doc-item-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem 0.85rem;
-  }
-  .doc-item-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
-    min-width: 0;
-  }
-  .doc-item-name {
-    font-size: 0.9rem;
-    font-weight: 500;
-    word-break: break-word;
-  }
-  .doc-item-size {
-    font-size: 0.82rem;
-  }
-  .doc-item-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem;
-  }
-  .doc-preview {
-    margin-top: 0.25rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    overflow: hidden;
-  }
-  .doc-preview-status {
-    margin: 0;
-    padding: 0.75rem 0.85rem;
-    font-size: 0.84rem;
-    color: var(--muted);
-  }
-  .doc-preview-err {
-    margin: 0;
-    padding: 0.45rem 0.65rem;
-    border-radius: var(--radius-small);
-    background: var(--danger-bg);
-    border: 1px solid var(--danger-line);
-    color: var(--danger);
-    font-size: 0.82rem;
-  }
-  .doc-preview-frame {
-    display: block;
-    width: 100%;
-    height: min(68vh, 38rem);
-    border: 0;
-    background: #ffffff;
-  }
-  .doc-preview--compact .doc-preview-frame {
-    height: min(56vh, 28rem);
-  }
-  .doc-preview-img {
-    display: block;
-    max-width: 100%;
-    max-height: min(68vh, 38rem);
-    margin: 0 auto;
-    object-fit: contain;
-    background: var(--surface-2);
-  }
-  .doc-preview--compact .doc-preview-img {
-    max-height: min(56vh, 28rem);
-  }
-
   /* Merket som åpner detaljlinjen når et bilag har flere filer. En knapp,
      fordi det ikke er én fil å lenke til, men kledd som de andre merkene. */
   button.badge {
@@ -7066,142 +6402,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     }
   }
 
-  /* -----------------------------------------------------------------------
-     KI-tenkeboks med Kjerne-maskot og foldbar tankeprosess (lib/kithinking.ts)
-     Brukes dynamisk på /ki/, forsiden (/), hjelpeskuffen og Kontohjelp.
-     ----------------------------------------------------------------------- */
-
-  .ki-think {
-    display: block;
-    width: fit-content;
-    max-width: 100%;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    color: var(--fg);
-  }
-
-  .ki-think[open] {
-    width: 100%;
-  }
-
-  .ki-think[hidden] {
-    display: none;
-  }
-
-  .ki-think-summary {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55rem;
-    width: 100%;
-    padding: 0.42rem 0.72rem 0.42rem 0.55rem;
-    list-style: none;
-    cursor: pointer;
-    user-select: none;
-    border-radius: var(--radius-small);
-    color: var(--fg-strong);
-    font-size: 0.86rem;
-    font-weight: 600;
-    line-height: 1.3;
-    transition: background-color 140ms ease, color 140ms ease;
-  }
-
-  .ki-think-summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .ki-think-summary:hover {
-    background: var(--surface-3);
-  }
-
-  .ki-think-summary:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-
-  .ki-think[data-active='false'] .ki-think-summary {
-    color: var(--muted);
-    font-weight: 560;
-    padding: 0.36rem 0.68rem;
-  }
-
-  .ki-think[data-active='false'] .ki-think-summary:hover {
-    color: var(--fg-strong);
-  }
-
-  .ki-think-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    color: var(--accent);
-  }
-
-  .ki-think-static-icon {
-    display: block;
-    width: 1.05rem;
-    height: 1.05rem;
-  }
-
-  .ki-think-label {
-    flex: 1 1 auto;
-    min-width: 0;
-    text-align: left;
-  }
-
-  .ki-think-chevron {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    color: var(--muted);
-    transition: transform 150ms ease;
-  }
-
-  .ki-think[open] .ki-think-chevron {
-    transform: rotate(180deg);
-  }
-
-  .ki-think-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-    padding: 0.1rem 0.85rem 0.72rem;
-    border-top: 1px solid var(--border);
-  }
-
-  .ki-think-step {
-    margin: 0.45rem 0 0;
-    font-size: 0.82rem;
-    line-height: 1.45;
-    color: var(--muted);
-  }
-
-  .ki-think-step[hidden] {
-    display: none;
-  }
-
-  .ki-think-content {
-    margin-top: 0.45rem;
-    padding-left: 0.75rem;
-    border-left: 2px solid var(--accent-line);
-    font-size: 0.83rem;
-    line-height: 1.5;
-    color: var(--muted);
-    white-space: pre-wrap;
-    word-break: break-word;
-    max-height: 15rem;
-    overflow-y: auto;
-  }
-
-  .ki-think-step:not([hidden]) + .ki-think-content {
-    margin-top: 0;
-  }
-
-  .ki-think-content[hidden] {
-    display: none;
-  }
-
   /* --------------------------------------------------------------------------
      Filvedlegg i KI-inndata og sendte brukermeldinger (PDF, bilder, tekst).
      Deles på tvers av /ki/, forsiden, Kontohjelp og hjelpeskuffen.
@@ -7534,1352 +6734,4 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     }
   }
 
-  /* --- Flytende tilbakemeldingsknapp og hurtigdialog ----------------------- */
-
-  /* Gir bunnteksten plass nederst slik at den flytende knappen ikke dekker lenkene
-     når man blar helt ned. */
-  body:has(.feedback-fab) .site-footer-inner {
-    padding-bottom: 4.5rem;
-  }
-
-  .feedback-fab {
-    position: fixed;
-    right: 1.2rem;
-    bottom: 1.2rem;
-    z-index: 25;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.48rem;
-    padding: 0.58rem 0.98rem 0.58rem 0.82rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-pill);
-    background: var(--surface);
-    color: var(--fg-strong);
-    font: inherit;
-    font-size: 0.88rem;
-    font-weight: 620;
-    line-height: 1.2;
-    cursor: pointer;
-    box-shadow: var(--shadow-lifted);
-    transition:
-      border-color 140ms ease,
-      background-color 140ms ease,
-      color 140ms ease,
-      transform 140ms ease;
-  }
-
-  .feedback-fab:hover {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent);
-    transform: translateY(-1px);
-  }
-
-  .feedback-fab:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-
-  .feedback-fab-icon {
-    width: 1.12rem;
-    height: 1.12rem;
-    color: var(--accent);
-    flex-shrink: 0;
-  }
-
-  dialog.feedback-dialog {
-    margin: auto;
-    padding: 0;
-    width: min(34rem, calc(100vw - 1.5rem));
-    max-width: 100%;
-    max-height: calc(100dvh - 1.5rem);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--fg);
-    box-shadow: var(--shadow-lifted);
-    overflow: hidden;
-  }
-
-  dialog.feedback-dialog::backdrop {
-    background: rgb(6 19 16 / 42%);
-    backdrop-filter: blur(3px);
-  }
-
-  dialog.feedback-dialog[open] {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .feedback-dialog-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 1rem 1.25rem 0.85rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-tint);
-  }
-
-  .feedback-dialog-eyebrow {
-    margin: 0 0 0.15rem;
-    font-size: 0.75rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--accent);
-  }
-
-  .feedback-dialog-title {
-    margin: 0;
-    font-size: 1.18rem;
-    font-weight: 750;
-  }
-
-  .feedback-dialog-body {
-    padding: 1.1rem 1.25rem 1.25rem;
-    overflow-y: auto;
-    min-height: 0;
-  }
-
-  .feedback-dialog-body > .status {
-    margin-top: 0;
-  }
-
-  .feedback-modal-kinds {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.45rem;
-    margin-bottom: 0.95rem;
-  }
-
-  .feedback-modal-kinds label {
-    position: relative;
-    margin: 0;
-  }
-
-  .feedback-modal-kinds input {
-    position: absolute;
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .feedback-modal-kinds span {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-    height: 100%;
-    padding: 0.55rem 0.68rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    cursor: pointer;
-    transition:
-      border-color 130ms ease,
-      background-color 130ms ease;
-  }
-
-  .feedback-modal-kinds span:hover {
-    border-color: var(--border-strong);
-  }
-
-  .feedback-modal-kinds strong {
-    font-size: 0.9rem;
-    color: var(--fg-strong);
-  }
-
-  .feedback-modal-kinds small {
-    color: var(--muted);
-    font-size: 0.78rem;
-    line-height: 1.3;
-  }
-
-  .feedback-modal-kinds input:checked + span {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-  }
-
-  .feedback-modal-kinds input:checked + span strong {
-    color: var(--accent);
-  }
-
-  .feedback-modal-kinds input:focus-visible + span {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-
-  .feedback-modal-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
-    gap: 0.75rem;
-  }
-
-  .feedback-dialog-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem 1rem;
-    margin-top: 0.35rem;
-  }
-
-  .feedback-dialog-more {
-    font-size: 0.85rem;
-    font-weight: 560;
-    color: var(--muted);
-    text-decoration: none;
-  }
-
-  .feedback-dialog-more:hover {
-    color: var(--accent);
-    text-decoration: underline;
-  }
-
-  .feedback-dialog-sent {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.5rem;
-  }
-
-  .feedback-dialog-sent .feedback-dialog-actions {
-    justify-content: flex-start;
-    margin-top: 0.25rem;
-  }
-
-  .feedback-dialog-note {
-    margin: 0;
-    font-size: 0.92rem;
-    color: var(--fg);
-  }
-
-  .feedback-dialog-link {
-    margin: 0.15rem 0;
-    overflow-wrap: anywhere;
-    font-size: 0.88rem;
-  }
-
-  /* Delt modal for direkte PSD2-betaling fra arbeidsflytsider (/innkommende/, /leverandorfaktura/, /lonn/, /mva/, /meldinger/). */
-  dialog.psd2-pay-dialog {
-    margin: auto;
-    padding: 0;
-    width: min(38rem, calc(100vw - 1.5rem));
-    max-width: 100%;
-    max-height: calc(100dvh - 1.5rem);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--fg);
-    box-shadow: var(--shadow-lifted);
-    overflow: hidden;
-  }
-
-  dialog.psd2-pay-dialog::backdrop {
-    background: rgb(6 19 16 / 42%);
-    backdrop-filter: blur(3px);
-  }
-
-  dialog.psd2-pay-dialog[open] {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .psd2-pay-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 1rem 1.25rem 0.9rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-tint);
-  }
-
-  .psd2-pay-title {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: 1.15rem;
-    font-weight: 740;
-    line-height: 1.25;
-    color: var(--fg-strong);
-  }
-
-  .psd2-pay-subtitle {
-    margin: 0.25rem 0 0;
-    font-size: 0.86rem;
-    color: var(--muted);
-  }
-
-  .psd2-pay-body {
-    padding: 1.1rem 1.25rem 1.25rem;
-    overflow-y: auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.95rem;
-  }
-
-  .psd2-pay-summary {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    padding: 0.75rem 0.9rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-  }
-
-  .psd2-pay-summary-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-    max-height: 13rem;
-    overflow-y: auto;
-  }
-
-  .psd2-pay-summary-item {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.75rem;
-    font-size: 0.88rem;
-    padding-bottom: 0.35rem;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .psd2-pay-summary-item:last-child {
-    padding-bottom: 0;
-    border-bottom: 0;
-  }
-
-  .psd2-pay-summary-main {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-    min-width: 0;
-  }
-
-  .psd2-pay-summary-main strong {
-    color: var(--fg-strong);
-    font-weight: 620;
-    overflow-wrap: anywhere;
-  }
-
-  .psd2-pay-summary-main small {
-    color: var(--muted);
-    font-size: 0.8rem;
-  }
-
-  .psd2-pay-amount {
-    font-variant-numeric: tabular-nums;
-    font-weight: 650;
-    white-space: nowrap;
-    color: var(--fg-strong);
-  }
-
-  .psd2-pay-total {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding-top: 0.55rem;
-    border-top: 1px solid var(--border-strong);
-    font-size: 0.96rem;
-    font-weight: 700;
-    color: var(--fg-strong);
-  }
-
-  .psd2-pay-fee-box {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    padding: 0.7rem 0.9rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-  }
-
-  .psd2-pay-fee-line {
-    margin: 0;
-    font-size: 0.87rem;
-    font-weight: 620;
-    font-variant-numeric: tabular-nums;
-    color: var(--fg-strong);
-  }
-
-  .psd2-pay-fee-sub {
-    margin: 0;
-    font-size: 0.8rem;
-    line-height: 1.42;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-  }
-
-  .psd2-pay-fee-consent {
-    margin-top: 0.25rem;
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--border);
-  }
-
-  .psd2-pay-field-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.75rem;
-  }
-
-  .psd2-pay-field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-    margin: 0;
-  }
-
-  .psd2-pay-field label {
-    font-size: 0.84rem;
-    font-weight: 600;
-    color: var(--fg-strong);
-    margin: 0;
-  }
-
-  .psd2-pay-field small {
-    font-size: 0.79rem;
-    color: var(--muted);
-    line-height: 1.35;
-  }
-
-  .psd2-pay-check {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.55rem;
-    font-size: 0.88rem;
-    line-height: 1.4;
-    color: var(--fg);
-    cursor: pointer;
-    margin: 0;
-  }
-
-  .psd2-pay-check input[type='checkbox'] {
-    margin-top: 0.18rem;
-    width: 1.05rem;
-    height: 1.05rem;
-    flex-shrink: 0;
-    accent-color: var(--accent);
-  }
-
-  .psd2-pay-missing-accts {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--bg-tint);
-    padding: 0.75rem 0.9rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-  }
-
-  .psd2-pay-missing-accts p {
-    margin: 0;
-    font-size: 0.84rem;
-    color: var(--muted);
-  }
-
-  .psd2-pay-notice {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    padding: 0.65rem 0.85rem;
-    font-size: 0.86rem;
-    line-height: 1.45;
-    margin: 0;
-    background: var(--surface-2);
-    color: var(--fg);
-  }
-
-  .psd2-pay-notice--warn {
-    background: var(--gold-soft);
-    border-color: var(--border-strong);
-    color: var(--fg-strong);
-  }
-
-  .psd2-pay-notice--info {
-    background: var(--accent-soft);
-    border-color: var(--border-strong);
-    color: var(--fg-strong);
-  }
-
-  .psd2-pay-notice--err {
-    background: var(--danger-bg);
-    border-color: var(--border-strong);
-    color: var(--danger);
-  }
-
-  .psd2-pay-sca-box {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    padding: 0.85rem 0.95rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.65rem;
-  }
-
-  .psd2-pay-qr {
-    display: block;
-    width: 12.5rem;
-    height: 12.5rem;
-    margin: 0.25rem auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: #fff;
-    padding: 0.4rem;
-    object-fit: contain;
-  }
-
-  dialog.psd2-gate-dialog {
-    width: min(31rem, calc(100vw - 1.5rem));
-  }
-
-  .psd2-gate-lead {
-    margin: 0;
-    font-size: 0.96rem;
-    line-height: 1.55;
-    color: var(--fg-strong);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .psd2-gate-link {
-    color: var(--accent);
-    font-weight: 620;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  .psd2-gate-link:hover {
-    color: var(--accent-hover);
-  }
-
-  .psd2-gate-rates {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-  }
-
-  .psd2-gate-rates li {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.75rem;
-    font-size: 0.87rem;
-    color: var(--fg);
-  }
-
-  .psd2-pay-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.55rem 0.75rem;
-    padding-top: 0.35rem;
-  }
-
-  .psd2-pay-footer-link {
-    margin-right: auto;
-    font-size: 0.85rem;
-    font-weight: 560;
-    color: var(--accent);
-    text-decoration: none;
-  }
-
-  .psd2-pay-footer-link:hover {
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  .psd2-return-item {
-    align-items: flex-start;
-  }
-
-  .psd2-return-item-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem 0.55rem;
-  }
-
-  .psd2-return-pill {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.14rem 0.55rem;
-    border-radius: var(--radius-pill);
-    font-size: 0.74rem;
-    font-weight: 650;
-    line-height: 1.3;
-    white-space: nowrap;
-  }
-
-  .psd2-return-pill--ok {
-    background: var(--accent-soft);
-    color: var(--accent);
-    border: 1px solid var(--accent-line);
-  }
-
-  .psd2-return-pill--warn {
-    background: var(--gold-soft);
-    color: var(--gold-ink);
-    border: 1px solid var(--gold-line);
-  }
-
-  .psd2-return-pill--error {
-    background: var(--danger-bg);
-    color: var(--danger);
-    border: 1px solid var(--danger-line);
-  }
-
-  .psd2-return-pill--neutral {
-    background: var(--surface);
-    color: var(--muted);
-    border: 1px solid var(--border);
-  }
-
-  .psd2-return-booked-link {
-    text-decoration: none;
-  }
-
-  .psd2-return-booked-link:hover {
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  .psd2-return-reason {
-    display: block;
-    color: var(--fg);
-    font-size: 0.8rem;
-    line-height: 1.4;
-  }
-
-  .psd2-return-item-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
-    margin-top: 0.35rem;
-  }
-
-  .psd2-selection-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem 1rem;
-    padding: 0.7rem 0.95rem;
-    margin: 0 0 0.85rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-small);
-    background: var(--bg-tint);
-  }
-
-  .psd2-selection-summary {
-    font-size: 0.9rem;
-    font-weight: 600;
-    color: var(--fg-strong);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .psd2-selection-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  @media (max-width: 36rem) {
-    .psd2-pay-field-grid {
-      grid-template-columns: 1fr;
-    }
-
-    dialog.psd2-gate-dialog {
-    width: min(31rem, calc(100vw - 1.5rem));
-  }
-
-  .psd2-gate-lead {
-    margin: 0;
-    font-size: 0.96rem;
-    line-height: 1.55;
-    color: var(--fg-strong);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .psd2-gate-link {
-    color: var(--accent);
-    font-weight: 620;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  .psd2-gate-link:hover {
-    color: var(--accent-hover);
-  }
-
-  .psd2-gate-rates {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-  }
-
-  .psd2-gate-rates li {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.75rem;
-    font-size: 0.87rem;
-    color: var(--fg);
-  }
-
-  .psd2-pay-actions {
-      justify-content: stretch;
-    }
-
-    .psd2-pay-actions button,
-    .psd2-pay-actions a.btn {
-      min-height: 2.75rem;
-      flex: 1 1 auto;
-      justify-content: center;
-    }
-  }
-
-  /* Samtykkebanner for valgfri annonsemåling (ekomloven § 3-15 + Consent Mode v2).
-     Kompakt bunnlinje som holder innholdet over synlig, skjuler flytende
-     tilbakemeldingsknapp mens banneret står oppe, og gir «Avvis» og «Godta»
-     identisk størrelse og visuell tyngde: ingen fremhevet godta-knapp. */
-  body:has(#samtykke-banner:not([hidden])) {
-    padding-bottom: 6.5rem;
-  }
-
-  body:has(#samtykke-banner:not([hidden])) .feedback-fab {
-    display: none;
-  }
-
-  .consent-banner {
-    position: fixed;
-    left: 1rem;
-    right: 1rem;
-    bottom: 1rem;
-    z-index: 30;
-    max-width: 60rem;
-    margin-inline: auto;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.25rem 1.25rem;
-    padding: 0.85rem 1.1rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius);
-    background: color-mix(in srgb, var(--surface) 96%, transparent);
-    backdrop-filter: blur(12px);
-    color: var(--fg);
-    box-shadow: var(--shadow-lifted);
-  }
-
-  .consent-banner-title {
-    grid-column: 1;
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: 0.9rem;
-    font-weight: 700;
-    color: var(--fg-strong);
-  }
-
-  .consent-banner-text {
-    grid-column: 1;
-    margin: 0;
-    max-width: 64ch;
-    font-size: 0.82rem;
-    line-height: 1.45;
-    color: var(--muted);
-    text-wrap: pretty;
-  }
-
-  .consent-banner-text a {
-    color: var(--fg-strong);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  .consent-banner-actions {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.5rem;
-    min-width: 12.5rem;
-  }
-
-  .consent-banner-btn {
-    width: 100%;
-    justify-content: center;
-    padding: 0.5rem 0.9rem;
-    border: 1px solid var(--border-strong);
-    background: var(--surface-2);
-    color: var(--fg-strong);
-    font-size: 0.85rem;
-    font-weight: 620;
-  }
-
-  .consent-banner-btn:hover {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .consent-banner-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-
-  @media (max-width: 44rem) {
-    body:has(#samtykke-banner:not([hidden])) {
-      padding-bottom: 10.5rem;
-    }
-
-    .consent-banner {
-      grid-template-columns: 1fr;
-      gap: 0.35rem;
-      left: 0.75rem;
-      right: 0.75rem;
-      bottom: 0.75rem;
-      padding: 0.8rem 0.95rem;
-    }
-
-    .consent-banner-actions {
-      grid-column: 1;
-      grid-row: auto;
-      margin-top: 0.45rem;
-      min-width: 0;
-    }
-  }
-
-  @media (max-width: 34rem) {
-    .feedback-fab {
-      right: 0.85rem;
-      bottom: 0.85rem;
-      padding: 0.5rem 0.82rem 0.5rem 0.72rem;
-      font-size: 0.83rem;
-    }
-
-    .feedback-modal-kinds,
-    .feedback-modal-row {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  /* Delt modal og innebygd redigerer for KID- og OCR-innstillinger (/faktura/, /kid-og-ocr/, /betalinger/). */
-  dialog.kid-settings-dialog {
-    margin: auto;
-    padding: 0;
-    width: min(46rem, calc(100vw - 1.5rem));
-    max-width: 100%;
-    max-height: calc(100dvh - 1.5rem);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--fg);
-    box-shadow: var(--shadow-lifted);
-    overflow: hidden;
-  }
-
-  dialog.kid-settings-dialog::backdrop {
-    background: rgb(6 19 16 / 42%);
-    backdrop-filter: blur(3px);
-  }
-
-  dialog.kid-settings-dialog[open] {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .kid-settings-dialog-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 1.05rem 1.3rem 0.95rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-tint);
-  }
-
-  .kid-settings-dialog-title {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: 1.15rem;
-    font-weight: 740;
-    line-height: 1.25;
-    color: var(--fg-strong);
-  }
-
-  .kid-settings-dialog-sub {
-    margin: 0.25rem 0 0;
-    font-size: 0.87rem;
-    color: var(--muted);
-    max-width: 58ch;
-  }
-
-  .kid-settings-dialog-body {
-    padding: 1.15rem 1.3rem 1.3rem;
-    overflow-y: auto;
-    min-height: 0;
-  }
-
-  .kid-settings-root {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-
-  .kid-settings-empty {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.65rem;
-    padding: 0.85rem 1rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-  }
-
-  .kid-settings-empty p {
-    margin: 0;
-    font-size: 0.9rem;
-    color: var(--fg);
-    max-width: 60ch;
-  }
-
-  .kid-settings-form {
-    display: flex;
-    flex-direction: column;
-    gap: 0.72rem;
-  }
-
-  .kid-settings-top {
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-    padding: 0.68rem 0.85rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-  }
-
-  .kid-settings-account-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem 0.85rem;
-  }
-
-  .kid-settings-account-single {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.3rem 0.55rem;
-  }
-
-  .kid-settings-account-label {
-    font-size: 0.8rem;
-    color: var(--muted);
-  }
-
-  .kid-settings-account-num {
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-    font-size: 0.88rem;
-    font-weight: 600;
-    color: var(--fg-strong);
-  }
-
-  .kid-settings-account-picker {
-    flex: 1 1 14rem;
-  }
-
-  .kid-settings-pill {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.18rem 0.62rem;
-    border-radius: var(--radius-pill);
-    font-size: 0.75rem;
-    font-weight: 650;
-    white-space: nowrap;
-    border: 1px solid var(--border-strong);
-    background: var(--surface);
-    color: var(--muted);
-  }
-
-  .kid-settings-pill[data-state='active'] {
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .kid-settings-ocr-box {
-    display: flex;
-    flex-direction: column;
-    gap: 0.22rem;
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--border);
-  }
-
-  .kid-settings-check {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.9rem;
-    font-weight: 620;
-    color: var(--fg-strong);
-    cursor: pointer;
-  }
-
-  .kid-settings-check input[type='checkbox'] {
-    width: 1.05rem;
-    height: 1.05rem;
-    accent-color: var(--accent);
-    flex-shrink: 0;
-  }
-
-  .kid-settings-hint {
-    margin: 0;
-    font-size: 0.82rem;
-    line-height: 1.45;
-    color: var(--muted);
-    max-width: 68ch;
-  }
-
-  .kid-settings-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
-    gap: 0.6rem 0.75rem;
-  }
-
-  .kid-settings-field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.81rem;
-    font-weight: 600;
-    color: var(--fg-strong);
-  }
-
-  .kid-settings-field select {
-    width: 100%;
-    padding: 0.48rem 0.68rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    color: var(--fg-strong);
-    font-family: var(--font);
-    font-size: 0.86rem;
-  }
-
-  :root[data-theme='dark'] .kid-settings-field select {
-    background: var(--bg);
-  }
-
-  .kid-settings-panels {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(15.5rem, 1fr));
-    gap: 0.65rem;
-  }
-
-  .kid-settings-panel {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    padding: 0.65rem 0.82rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.42rem;
-  }
-
-  .kid-settings-panel-title {
-    margin: 0;
-    font-size: 0.79rem;
-    font-weight: 680;
-    color: var(--fg-strong);
-  }
-
-  .kid-settings-preview-list,
-  .kid-settings-bank-list {
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-  }
-
-  .kid-settings-preview-note {
-    margin: 0.2rem 0 0;
-    padding-top: 0.35rem;
-    border-top: 1px solid var(--border);
-    font-size: 0.78rem;
-    line-height: 1.4;
-    color: var(--muted);
-  }
-
-  .kid-settings-preview-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.55rem;
-    font-size: 0.82rem;
-  }
-
-  .kid-settings-preview-row dt {
-    color: var(--muted);
-    margin: 0;
-  }
-
-  .kid-settings-preview-row dd {
-    margin: 0;
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.4rem;
-  }
-
-  .kid-settings-code {
-    font-family: var(--font-numeric);
-    font-variant-numeric: tabular-nums;
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: var(--fg-strong);
-  }
-
-  .kid-settings-digits {
-    font-size: 0.74rem;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-
-  .kid-settings-bank-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.1rem 0.6rem;
-    font-size: 0.81rem;
-  }
-
-  .kid-settings-bank-row dt {
-    margin: 0;
-    color: var(--muted);
-    font-weight: 500;
-  }
-
-  .kid-settings-bank-row dd {
-    margin: 0;
-    color: var(--fg-strong);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    text-align: right;
-  }
-
-  .kid-settings-warn {
-    margin: 0;
-    padding: 0.58rem 0.8rem;
-    border: 1px solid var(--gold-line);
-    border-radius: var(--radius-small);
-    background: var(--gold-soft);
-    color: var(--gold-ink);
-    font-size: 0.83rem;
-    line-height: 1.45;
-  }
-
-  .kid-settings-footer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem 0.9rem;
-    padding-top: 0.35rem;
-    border-top: 1px solid var(--border);
-  }
-
-  .kid-settings-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.55rem;
-  }
-
-  .kid-settings-links {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 1rem;
-    font-size: 0.84rem;
-  }
-
-  .kid-settings-links a {
-    color: var(--accent);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  /* Delt forhåndsvisningsdialog for faktura-PDF-utseende («Vis eksempel» på /organisasjon/ og /faktura/). */
-  dialog.pdf-style-preview-dialog {
-    margin: auto;
-    padding: 0;
-    width: min(56rem, calc(100vw - 1.5rem));
-    height: min(54rem, calc(100dvh - 1.5rem));
-    max-width: 100%;
-    max-height: calc(100dvh - 1.5rem);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--fg);
-    box-shadow: var(--shadow-lifted);
-    overflow: hidden;
-  }
-
-  dialog.pdf-style-preview-dialog::backdrop {
-    background: rgb(6 19 16 / 45%);
-    backdrop-filter: blur(3px);
-  }
-
-  dialog.pdf-style-preview-dialog[open] {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .pdf-style-preview-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.9rem 1.2rem 0.8rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-tint);
-    flex: 0 0 auto;
-  }
-
-  .pdf-style-preview-title {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: 1.08rem;
-    font-weight: 740;
-    line-height: 1.25;
-    color: var(--fg-strong);
-  }
-
-  .pdf-style-preview-sub {
-    margin: 0.2rem 0 0;
-    font-size: 0.83rem;
-    color: var(--muted);
-    max-width: 62ch;
-  }
-
-  .pdf-style-preview-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.65rem 1.2rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--surface);
-    flex: 0 0 auto;
-  }
-
-  .pdf-style-preview-pill {
-    display: inline-flex;
-    align-items: center;
-    min-height: 2.15rem;
-    padding: 0.28rem 0.78rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-pill);
-    background: var(--surface);
-    color: var(--fg);
-    font-family: var(--font);
-    font-size: 0.83rem;
-    font-weight: 560;
-    cursor: pointer;
-    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
-  }
-
-  .pdf-style-preview-pill:hover,
-  .pdf-style-preview-pill:focus-visible {
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .pdf-style-preview-pill[aria-pressed='true'] {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-weight: 660;
-  }
-
-  .pdf-style-preview-stage {
-    flex: 1 1 auto;
-    min-height: 14rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--surface-2);
-    padding: 0.75rem;
-    overflow: hidden;
-  }
-
-  .pdf-style-preview-state {
-    margin: 0;
-    padding: 1rem 1.25rem;
-    font-size: 0.9rem;
-    color: var(--muted);
-    text-align: center;
-    max-width: 48ch;
-  }
-
-  .pdf-style-preview-frame {
-    width: 100%;
-    height: 100%;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: #ffffff;
-    transition: opacity 150ms ease;
-  }
-
-  .pdf-style-preview-frame.is-reloading {
-    opacity: 0.55;
-  }
-
-  .pdf-style-preview-footer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem 1rem;
-    padding: 0.75rem 1.2rem;
-    border-top: 1px solid var(--border);
-    background: var(--surface);
-    flex: 0 0 auto;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .pdf-style-preview-pill,
-    .pdf-style-preview-frame {
-      transition: none;
-    }
-  }
-
-  @media print {
-    .feedback-fab,
-    .consent-banner,
-    .tilkobling-feil {
-      display: none !important;
-    }
-  }
 </style>

@@ -1,0 +1,513 @@
+---
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/**
+ * Offentlig og etterprøvbar oversikt over kvantesikkerhet (post-quantum
+ * cryptography, PQC) i Myntos (`/kvantesikkerhet/`).
+ *
+ * Forklarer konkret hva som allerede er kvantesikkert i transport og lagring,
+ * hva som står på planen, og hva som fortsatt er klassisk kryptografi og
+ * hvorfor.
+ */
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: 'Sikkerhet og kryptering',
+        item: 'https://myntos.no/sikkerhet/',
+      },
+      {
+        '@type': 'ListItem',
+        position: 3,
+        name: 'Kvantesikkerhet',
+        item: 'https://myntos.no/kvantesikkerhet/',
+      },
+    ],
+  },
+];
+---
+
+<BaseLayout
+  title="Kvantesikkerhet (PQC) i Myntos"
+  description="Ærlig oversikt over kvantesikkerhet i Myntos: TLS 1.3 (X25519MLKEM768), AES-256-GCM på bilag og databasefelt, hva som er planlagt og hva som er klassisk."
+  width="wide"
+  schema={schema}
+  dateModified="2026-12-18"
+>
+  <header class="page-banner pq-hero">
+    <div class="page-banner-copy">
+      <h1>Kvantesikkerhet i Myntos</h1>
+      <p class="lead">
+        Regnskap, bilag og lønn skal oppbevares i fem år eller lenger etter bokføringsloven. Her
+        viser vi helt åpent hva som er kvantesikkert i Myntos i dag, hvordan dataene dine lagres,
+        hva vi jobber med videre, og hva som fortsatt bruker klassisk kryptografi og hvorfor.
+      </p>
+      <p class="actions">
+        <a class="btn btn-primary" href="/sikkerhet/">Sikkerhet og kryptering</a>
+        <a class="btn btn-ghost" href="/status/">Se driftsstatus</a>
+        <a class="btn btn-ghost" href="/personvern/">Personvernerklæring</a>
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="skjold" width={136} />
+    </div>
+  </header>
+
+  <section class="card pq-section" aria-labelledby="why-pq-title">
+    <h2 id="why-pq-title">Hvorfor kvantesikkerhet betyr noe allerede nå</h2>
+    <div class="pq-prose">
+      <p>
+        Ingen har i dag en kvantedatamaskin som kan knekke vanlig internettkryptering i sanntid.
+        Den reelle risikoen i dag heter «lagre nå, dekrypter senere» (harvest now, decrypt later):
+        kryptert trafikk som fanges opp på nettet i dag kan lagres og åpnes om noen år dersom
+        nøkkelutvekslingen kun brukte klassisk elliptisk kurve eller RSA.
+      </p>
+      <p>
+        Derfor er vi nøye med begrepene og unngår upresise påstander om at «alt bruker
+        kvantekryptering». Lagrede data bruker symmetrisk kryptering (<code>AES-256-GCM</code>), som
+        allerede regnes som motstandsdyktig mot kvanteangrep. Ekte post-quantum-kryptografi
+        (<code>ML-KEM-768</code>, NIST FIPS 203) brukes i nøkkelutvekslingen over nettverket. Der
+        eksterne leverandører eller internettstandarder fortsatt er klassiske, sier vi fra rett ut
+        nedenfor.
+      </p>
+    </div>
+  </section>
+
+  <section class="card pq-section" aria-labelledby="active-pq-title">
+    <h2 id="active-pq-title">Hva som er kvantesikkert i dag</h2>
+    <p class="pq-lead">
+      Verifisert direkte mot driftsmiljøet i Norge og EØS. Alle produksjonsservere kjører OpenSSL
+      3.5 og moderne TLS 1.3 som tilbyr hybrid post-quantum nøkkelutveksling som standard.
+    </p>
+    <div class="table-wrap">
+      <table class="pq-table">
+        <thead>
+          <tr>
+            <th scope="col">Forbindelse eller lag</th>
+            <th scope="col">Mekanisme</th>
+            <th scope="col">Status</th>
+            <th scope="col">Hva som er beskyttet</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Nettleser til nettside og API</strong></td>
+            <td><code>TLS 1.3 + X25519MLKEM768</code></td>
+            <td><span class="pq-badge pq-badge-active">Aktiv</span></td>
+            <td>
+              Gjelder både <code>myntos.no</code>, <code>ansatt.myntos.no</code>,
+              <code>timelister.myntos.no</code> og <code>api.myntos.no</code> (direkte til norsk
+              server i Sandefjord uten mellomproxy for API-trafikk).
+            </td>
+          </tr>
+          <tr>
+            <td><strong>API-server til database (PostgreSQL)</strong></td>
+            <td><code>TLS 1.3 + X25519MLKEM768</code> og <code>TLS_AES_256_GCM_SHA384</code></td>
+            <td><span class="pq-badge pq-badge-active">Aktiv</span></td>
+            <td>
+              All trafikk mellom Myntos API-server i Norge og Neon PostgreSQL i Frankfurt (EØS)
+              forhandler hybrid post-quantum nøkkelutveksling.
+            </td>
+          </tr>
+          <tr>
+            <td><strong>API-server til bilagslager (Cloudflare R2 EU)</strong></td>
+            <td><code>TLS 1.3 + X25519MLKEM768</code> og <code>TLS_AES_256_GCM_SHA384</code></td>
+            <td><span class="pq-badge pq-badge-active">Aktiv</span></td>
+            <td>
+              Opplasting og nedlasting av bilag, kvitteringer, logoer og SAF-T-arbeidskopier i EU.
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Innebygd KI (valgfritt)</strong></td>
+            <td><code>X25519MLKEM768</code> (Vertex AI EU) og WireGuard 256-bits <code>PresharedKey</code></td>
+            <td><span class="pq-badge pq-badge-active">Aktiv</span></td>
+            <td>
+              KI kan slås helt av per selskap. Vertex AI i EU forhandler hybrid PQ TLS 1.3, og lokal
+              norsk GPU-trafikk går gjennom en WireGuard-tunnel forsterket med 256-bits symmetrisk
+              PresharedKey.
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Offentlige og eksterne koblinger med PQC i dag</strong></td>
+            <td><code>TLS 1.3 + X25519MLKEM768</code></td>
+            <td><span class="pq-badge pq-badge-active">Aktiv</span></td>
+            <td>
+              ID-porten (<code>idporten.no</code>), Ademico Peppol for EHF-faktura i Belgia (EØS)
+              og utgående e-post (Cloudflare) forhandler allerede hybrid PQ mot serveren vår.
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Drift og administrasjon (SSH)</strong></td>
+            <td><code>OpenSSH 10.2 + mlkem768x25519-sha256</code></td>
+            <td><span class="pq-badge pq-badge-active">Aktiv</span></td>
+            <td>
+              All SSH-tilgang til produksjonsserveren bruker hybrid ML-KEM-768 nøkkelutveksling som
+              standard.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card pq-section" aria-labelledby="storage-pq-title">
+    <h2 id="storage-pq-title">Hvordan dataene dine lagres</h2>
+    <p class="pq-lead">
+      Lagrede data bruker ikke RSA eller elliptiske kurver, men symmetrisk kryptering. Med 256-bits
+      nøkler beholder <code>AES-256-GCM</code> omtrent 128 bits effektiv sikkerhetsmargin selv mot
+      Grovers kvantealgoritme, og regnes av NIST som kvantesikkert i hvile.
+    </p>
+    <div class="table-wrap">
+      <table class="pq-table">
+        <thead>
+          <tr>
+            <th scope="col">Datatype</th>
+            <th scope="col">Lagringskryptering</th>
+            <th scope="col">Vurdering</th>
+            <th scope="col">Detaljer</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Bilag, vedlegg, logoer og SAF-T-filer</strong></td>
+            <td><code>AES-256-GCM</code> konvoluttkryptering</td>
+            <td><span class="pq-badge pq-badge-sym">Kvantesikker symmetrisk</span></td>
+            <td>
+              Krypteres i applikasjonen med egen tilfeldig 256-bits nøkkel per fil før lagring i
+              Cloudflare R2 (EU), i tillegg til R2 sin egen serverkryptering.
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Sensitive databasefelt</strong></td>
+            <td><code>AES-256-GCM</code> med kolonnebundet AAD</td>
+            <td><span class="pq-badge pq-badge-sym">Kvantesikker symmetrisk</span></td>
+            <td>
+              Ansattes kontonumre og adresser, sykefraværsnotater, tredjepartsnøkler og full
+              skatte-, mva- og årsregnskaps-XML krypteres i applikasjonen før skriving til
+              PostgreSQL.
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Passord, økter og API-nøkler</strong></td>
+            <td><code>Argon2id</code> og <code>SHA-256 / HMAC-SHA256</code></td>
+            <td><span class="pq-badge pq-badge-sym">Kvantesikker hash</span></td>
+            <td>
+              Passord lagres kun som Argon2id-hash; økter, API-nøkler og invitasjoner lagres kun som
+              SHA-256-hash.
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Strukturerte regnskapsposter</strong></td>
+            <td>Søkbare SQL-kolonner + Neon diskkryptering</td>
+            <td><span class="pq-badge pq-badge-sym">Leverandørkryptert (AES-256)</span></td>
+            <td>
+              Dato, kontonummer og beløp må kunne summeres i databasen for saldobalanse, mva og
+              SAF-T. Databasen i Frankfurt beskyttes med AES-256 diskkryptering og streng
+              selskapsisolasjon per forespørsel.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card pq-section" aria-labelledby="not-yet-pq-title">
+    <h2 id="not-yet-pq-title">Hva som ikke er kvantesikkert ennå, og hvorfor</h2>
+    <p class="pq-lead">
+      Her er de faktiske begrensningene i dag, både det som står på vår egen plan og det som styres
+      av eksterne parter og globale internettstandarder.
+    </p>
+    <div class="table-wrap">
+      <table class="pq-table">
+        <thead>
+          <tr>
+            <th scope="col">Område</th>
+            <th scope="col">Dagens status</th>
+            <th scope="col">Kategori</th>
+            <th scope="col">Hvorfor, og hva det betyr i praksis</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Enkelte eksterne API-er</strong></td>
+            <td>Klassisk <code>TLS 1.3 (X25519)</code></td>
+            <td><span class="pq-badge pq-badge-ext">Ekstern leverandør</span></td>
+            <td>
+              Serveren vår tilbyr alltid <code>X25519MLKEM768</code>, men Maskinporten, OVHcloud AI
+              Endpoints (brukt på enkelte valgfrie KI-nivåer), Vipps og Stripe svarer fortsatt med
+              klassisk <code>X25519</code>. Forbindelsene oppgraderes automatisk så snart hver
+              leverandør aktiverer ML-KEM.
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Fernet-krypterte felt (128-bits)</strong></td>
+            <td><code>Fernet (AES-128-CBC + HMAC-SHA256)</code></td>
+            <td><span class="pq-badge pq-badge-plan">På planen</span></td>
+            <td>
+              Fødselsnummer i lønn, TOTP-hemmeligheter, ID-porten-tokens og webhook-nøkler bruker i
+              dag 128-bits Fernet. Det regnes fortsatt som praktisk motstandsdyktig mot
+              kvanteangrep, men står på planen vår å samle på 256-bits <code>AES-256-GCM</code> for
+              full CNSA 2.0-margin.
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Digitale signaturer og sertifikater</strong></td>
+            <td><code>ECDSA P-256</code>, <code>Ed25519</code>, <code>RS256</code></td>
+            <td><span class="pq-badge pq-badge-ext">Bransjestandard</span></td>
+            <td>
+              TLS-sertifikater, SSH-nøkler, passnøkler (WebAuthn), biometrisk mobilinnlogging og
+              Maskinporten-JWT bruker klassiske signaturer i hele bransjen. Signaturer er ikke
+              utsatt for «lagre nå, dekrypter senere», fordi forfalskning krever en kvantedatamaskin
+              i selve øyeblikket tilkoblingen skjer.
+            </td>
+          </tr>
+          <tr>
+            <td><strong>TLS 1.3-chiffer på API-opprinnelse</strong></td>
+            <td><code>TLS_AES_128_GCM_SHA256</code></td>
+            <td><span class="pq-badge pq-badge-ext">Go-standard</span></td>
+            <td>
+              Caddy (Go <code>crypto/tls</code>) velger <code>AES-128-GCM</code> sammen med
+              <code>X25519MLKEM768</code> på maskinvare med AES-NI, mens Cloudflare-fronten velger
+              <code>AES-256-GCM</code>. Begge er praktisk motstandsdyktige mot Grover-søk.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card pq-section" aria-labelledby="roadmap-pq-title">
+    <h2 id="roadmap-pq-title">Hva som står på planen, og hvordan du kan sjekke selv</h2>
+    <div class="pq-two-col">
+      <div class="pq-prose">
+        <h3>På planen fremover</h3>
+        <ul class="pq-list">
+          <li>
+            <strong>Fernet til AES-256-GCM:</strong> Flytte gjenværende 128-bits Fernet-kolonner
+            (fødselsnummer, TOTP, ID-porten-tokens og webhook-hemmeligheter) til 256-bits
+            <code>AES-256-GCM</code> uten nedetid.
+          </li>
+          <li>
+            <strong>ML-DSA-signaturer når økosystemet er klart:</strong> Ta i bruk kvantesikre
+            TLS-sertifikater, SSH-nøkler og WebAuthn-algoritmer så snart nettlesere, Let’s Encrypt,
+            Apple/Android og Digdir støtter dem.
+          </li>
+          <li>
+            <strong>Løpende sjekk av eksterne koblinger:</strong> Kontrollere Maskinporten,
+            OVHcloud, Vipps og Stripe jevnlig og oppdatere denne siden etter hvert som flere slår på
+            ML-KEM.
+          </li>
+        </ul>
+      </div>
+
+      <div class="pq-verify-box">
+        <h3>Test selv fra terminalen</h3>
+        <p class="pq-verify-intro">
+          Med OpenSSL 3.5 eller nyere kan du selv bekrefte live at <code>api.myntos.no</code>
+          forhandler hybrid post-quantum nøkkelutveksling:
+        </p>
+        <pre><code>openssl s_client -connect api.myntos.no:443 \
+  -servername api.myntos.no &lt;/dev/null 2&gt;/dev/null \
+  | grep -E "Protocol|Negotiated TLS1.3 group"</code></pre>
+        <p class="pq-verify-result">
+          Forventet svar: <code>Protocol: TLSv1.3</code> og
+          <code>Negotiated TLS1.3 group: X25519MLKEM768</code>.
+        </p>
+        <p class="pq-footer-links">
+          <a href="/sikkerhet/">Sikkerhet og kryptering</a>
+          ·
+          <a href="https://github.com/andreasviner/myntos/blob/main/SECURITY.md" rel="noopener">
+            SECURITY.md på GitHub
+          </a>
+        </p>
+      </div>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .pq-hero,
+  .pq-section {
+    margin-bottom: 1.5rem;
+  }
+
+  .pq-section h2 {
+    margin-top: 0;
+  }
+
+  .pq-lead {
+    color: var(--muted);
+    max-width: 72ch;
+    margin-top: 0.35rem;
+  }
+
+  .pq-prose p {
+    max-width: 72ch;
+  }
+
+  .pq-prose p:last-child {
+    margin-bottom: 0;
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    margin-top: 1rem;
+  }
+
+  .pq-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+  }
+
+  .pq-table th,
+  .pq-table td {
+    text-align: left;
+    padding: 0.75rem 0.8rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+
+  .pq-table th {
+    font-weight: 600;
+    color: var(--muted);
+    font-size: 0.84rem;
+    background: var(--surface-2);
+  }
+
+  .pq-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .pq-badge-active {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+
+  .pq-badge-sym {
+    background: var(--surface);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+
+  .pq-badge-plan {
+    background: var(--gold-soft);
+    border-color: var(--gold-line);
+    color: var(--gold-ink);
+  }
+
+  .pq-badge-ext {
+    background: var(--surface-2);
+    border-color: var(--border);
+    color: var(--muted);
+  }
+
+  .pq-two-col {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 1.5rem 2rem;
+    align-items: start;
+  }
+
+  .pq-two-col h3 {
+    margin-top: 0;
+    margin-bottom: 0.65rem;
+    font-size: 1.05rem;
+  }
+
+  .pq-list {
+    margin: 0;
+    padding-left: 1.2rem;
+    display: grid;
+    gap: 0.65rem;
+  }
+
+  .pq-verify-box {
+    padding: 1.15rem 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+  }
+
+  .pq-verify-intro,
+  .pq-verify-result {
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+
+  .pq-verify-box pre {
+    margin: 0.85rem 0;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    background: var(--fg);
+    color: var(--bg);
+    overflow-x: auto;
+    font-size: 0.8rem;
+    line-height: 1.5;
+  }
+
+  .pq-verify-box pre code {
+    background: transparent;
+    color: inherit;
+    padding: 0;
+  }
+
+  .pq-footer-links {
+    margin-bottom: 0;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+
+  @media (max-width: 46rem) {
+    .pq-two-col {
+      grid-template-columns: 1fr;
+    }
+
+    .pq-table thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .pq-table,
+    .pq-table tbody,
+    .pq-table tr,
+    .pq-table td {
+      display: block;
+      width: 100%;
+    }
+
+    .pq-table tr {
+      padding: 0.8rem 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .pq-table td {
+      border-bottom: 0;
+      padding: 0.2rem 0;
+      overflow-wrap: anywhere;
+    }
+  }
+</style>

@@ -22,7 +22,7 @@ existing addresses keep working unchanged.
    INBOUND_EMAIL_WEBHOOK_SECRET=<the-64-hex-char-secret>
    ```
 
-   Then deploy the backend with `./update.sh`.
+   Then restart the backend service so the new settings take effect.
 
 3. Deploy this worker and set the matching secret in Cloudflare:
 

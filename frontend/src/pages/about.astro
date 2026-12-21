@@ -37,7 +37,15 @@ const capabilities = [
   },
   {
     title: 'Bank & reporting',
-    text: 'Connect Norwegian banks directly via Open Banking / PSD2 (ZTL Payment, included on paid plans) or import camt.053 statements and export pain.001 batches at 0 NOK; track trends in Analyse, maintain fixed assets and close the year.',
+    text: 'Connect ~90 Norwegian banks directly via Open Banking / PSD2 (ZTL Payment, included on active paid plans from 49 NOK/month excl. VAT) or import camt.053/OCR statements and export pain.001 batches at 0 NOK; track trends in Analyse, maintain fixed assets and close the year.',
+  },
+  {
+    title: 'Webshop, payment & POS connectors',
+    text: 'Connect Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle (PayPal), SumUp, or custom POS/webshops via signed JSON webhook at 0 NOK, with multi-VAT splitting, VAT-exempt fee booking, review queue and opt-in auto-posting.',
+  },
+  {
+    title: 'Open API & AI agents',
+    text: 'The entire product is a public OpenAPI 3.1 REST API and Remote MCP server at 0 NOK, with signed webhooks and approval-gated AI agent keys.',
   },
   {
     title: 'Multi-user & accountants',
@@ -61,10 +69,11 @@ const schema = [
 
 <BaseLayout
   title="About Myntos: free Norwegian bookkeeping software"
-  description="Free Norwegian bookkeeping software that will stay free: receipts, EHF invoices, payroll, VAT return, AS and ENK tax returns, RF-1086, annual accounts and SAF-T."
+  description="Free Norwegian accounting software (0 NOK forever): receipts, EHF invoices, webshop/POS connectors, payroll, VAT, AS/ENK tax returns, RF-1086 and SAF-T."
   width="wide"
   lang="en"
   schema={schema}
+  dateModified="2026-12-18"
 >
   <div class="about-prose" data-no-translate>
     <header class="page-banner about-hero">
@@ -97,9 +106,10 @@ const schema = [
         }
       </div>
       <p class="cap-note">
-        Not built yet: B2C eFaktura 2.0, AvtaleGiro, postal letter dispatch, and pre-built
-        third-party webshop/POS connectors. See the full list at the end of
-        <a href="/funksjoner/#ikke-enna" lang="nb">Funksjoner</a>.
+        Peppol EHF 3.0 covers B2B e-invoicing at 0 NOK (mandatory from 1 January 2027). Consumer
+        B2C eFaktura and AvtaleGiro are planned for early 2027, and physical postal mail sometime
+        in 2027. See every feature on
+        <a href="/funksjoner/" lang="nb">Funksjoner</a>.
       </p>
     </section>
 
@@ -120,13 +130,17 @@ const schema = [
         <h2>What it costs</h2>
         <p>
           The bookkeeping software costs nothing and will stay free for good, including 100% free
-          Peppol EHF sending and receiving (no EHF limit), statutory filings to
-          Altinn/Skatteetaten, file-based bank reconciliation (camt.053 / OCR / pain.001), and the
-          built-in AI level «Lite». Optional monthly plans (<a href="/planer/" lang="nb">KI-planer</a>)
-          add larger EU models (including closed-weights «Ultra» on KI Pro and KI Ekspert) and live
-          PSD2 bank integration via ZTL Payment (which carries a recurring aggregator fee per
-          connected company). We never sell or share your books or train models on them. Full
-          details on <a href="/priser/" lang="nb">Priser</a>.
+          Peppol EHF sending and receiving (no EHF limit), direct webshop, payment and POS
+          connectors (Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp and
+          signed webhooks), statutory filings to Altinn/Skatteetaten, file-based bank reconciliation
+          (camt.053 / OCR / pain.001), and the built-in AI level «Lite». Optional monthly plans
+          from 49 NOK/month excl. VAT (<a href="/planer/" lang="nb">KI-planer</a>) add larger EU
+          models (including closed-weights «Ultra» on KI Pro and KI Ekspert) and live PSD2 bank
+          integration via ZTL Payment (active paid plan required, not free trial; executed outgoing
+          PSD2 payments cost 2.50 NOK domestic, 5.00 NOK domestic payroll, and 0 NOK international
+          excl. VAT, billed monthly once accrued fees reach 100 NOK; cancelled or rejected payments
+          cost 0 NOK). We never sell or share your books or train models on them. Full details on{' '}
+          <a href="/priser/" lang="nb">Priser</a>.
         </p>
       </section>
     </div>
@@ -173,7 +187,7 @@ const schema = [
           <a href="https://github.com/andreasviner/myntos" rel="noopener">publicly available</a>
           under the
           <a href="https://github.com/andreasviner/myntos/blob/main/LICENSE" rel="noopener">Elastic License 2.0</a>
-          (source-available, not open source): free to read, modify and self-host, but not offer as
+          (source-available, public source code): free to read, modify and self-host, but not offer as
           a hosted service.
         </p>
       </section>

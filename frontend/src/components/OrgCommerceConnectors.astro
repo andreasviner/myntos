@@ -1,0 +1,285 @@
+---
+import { CATALOG_CATEGORIES, COMMERCE_TAX_CODE_OPTIONS } from '../lib/koblinger';
+---
+
+{/* --- Tredjepartstilkoblinger (Nettbutikk, betaling og kassasystem) --------
+
+    Ligger nederst under Tilkoblinger på /organisasjon/. Katalogradene og
+    oppsettskjemaet i dialogen bygges dynamisk fra backend-registeret
+    (GET /api/v1/companies/{id}/koblinger/katalog), slik at nye leverandører
+    vises automatisk uten ny frontend-kode per leverandør. */}
+
+<section
+  class="org-tilkoblinger-group"
+  id="tredjepart"
+  aria-labelledby="tredjepart-tittel"
+>
+  <h2 class="org-tilpasning-group-title" id="tredjepart-tittel">
+    Nettbutikk, betaling og kassasystem
+  </h2>
+  <p class="org-tilkoblinger-lead">
+    Koble til nettbutikk, betalingsformidler eller kassasystem gratis (0 kr). Oppgjør og dagssalg
+    oversettes automatisk til balanserte bilag med riktig mva og gebyrsplitt i{' '}
+    <a href="/oppgjor/?fane=synkronisert">Oppgjør</a>.
+  </p>
+
+  <p class="status" id="commerce-status" role="status" hidden></p>
+  <p class="card-hint" id="commerce-les" hidden>
+    Bare eiere og administratorer kan koble til eller endre tredjepartstilkoblinger for selskapet.
+  </p>
+
+  {/* Aktive tilkoblinger for selskapet (vises når minst én er satt opp) */}
+  <div id="commerce-active-wrap" hidden>
+    <div class="org-conn-subhead">
+      <h3>Aktive tilkoblinger</h3>
+      <a class="btn-link" href="/oppgjor/?fane=synkronisert" id="commerce-oppgjor-lenke">
+        Åpne synkroniserte oppgjør →
+      </a>
+    </div>
+    <div class="card org-acc-card">
+      <ul class="org-conn-list" id="commerce-active-list"></ul>
+    </div>
+  </div>
+
+  {/* Valgbar katalogliste nederst */}
+  <div class="org-conn-subhead">
+    <h3>Tilgjengelige tilkoblinger</h3>
+  </div>
+  <div class="card org-acc-card" id="commerce-catalog-card">
+    <div class="org-conn-toolbar">
+      <div class="org-conn-filters" role="group" aria-label="Filtrer etter kategori">
+        {
+          CATALOG_CATEGORIES.map((cat, idx) => (
+            <button
+              type="button"
+              class="org-conn-chip"
+              data-commerce-cat={cat.value}
+              aria-pressed={idx === 0 ? 'true' : 'false'}
+            >
+              {cat.labelNb}
+            </button>
+          ))
+        }
+      </div>
+      <input
+        type="search"
+        id="commerce-catalog-search"
+        class="org-conn-search"
+        placeholder="Filtrer leverandører …"
+        aria-label="Filtrer tredjepartstilkoblinger"
+        autocomplete="off"
+        spellcheck="false"
+      />
+    </div>
+    <ul class="org-conn-list" id="commerce-catalog-list"></ul>
+    <p class="org-conn-empty" id="commerce-catalog-empty" hidden>
+      Ingen tilkoblinger passer filteret.
+    </p>
+  </div>
+
+  {/* Dynamisk oppsetts- og redigeringsdialog */}
+  <dialog
+    class="org-dialog org-conn-dialog"
+    id="commerce-dialog"
+    aria-labelledby="commerce-dialog-title"
+  >
+    <div class="org-dialog-head">
+      <div class="org-conn-dialog-head-left">
+        <span class="org-conn-mono" id="commerce-dialog-mono" aria-hidden="true"></span>
+        <h3 id="commerce-dialog-title">Koble til</h3>
+      </div>
+      <button type="button" class="org-dialog-lukk" id="commerce-dialog-close" aria-label="Lukk">
+        ×
+      </button>
+    </div>
+
+    <p class="card-hint" id="commerce-dialog-desc"></p>
+    <p class="status" id="commerce-dialog-status" role="status" hidden></p>
+
+    {/* Engangsvisning av ny webhook-URL og signeringshemmelighet */}
+    <div id="commerce-dialog-secret-view" hidden>
+      <p class="card-hint">
+        <strong>Lagre signeringshemmeligheten nå.</strong> Den vises bare denne ene gangen, og
+        brukes til å signere innkommende hendelser med <code>X-Myntos-Signature</code>.
+      </p>
+      <label class="field">
+        <span>Webhook-URL</span>
+        <div class="org-kopirad">
+          <input type="text" id="commerce-secret-url" readonly />
+          <button type="button" class="btn btn-ghost btn-small" id="commerce-copy-url">
+            Kopier URL
+          </button>
+        </div>
+      </label>
+      <label class="field">
+        <span>Signeringshemmelighet</span>
+        <div class="org-kopirad">
+          <input type="text" id="commerce-secret-val" readonly />
+          <button type="button" class="btn btn-ghost btn-small" id="commerce-copy-secret">
+            Kopier hemmelighet
+          </button>
+        </div>
+      </label>
+      <details class="org-conn-steps" id="commerce-sample-details" hidden>
+        <summary>Eksempel på JSON-format for kassasystem og nettbutikk</summary>
+        <pre class="org-conn-code-sample" id="commerce-sample-json"></pre>
+      </details>
+      <div class="org-knapperad org-conn-space-md">
+        <button type="button" class="btn btn-primary" id="commerce-secret-done">Ferdig</button>
+      </div>
+    </div>
+
+    {/* Hovedskjema (bygges dynamisk fra backend-manifest) */}
+    <form id="commerce-dialog-form" novalidate>
+      <details class="org-conn-steps" id="commerce-dialog-steps" hidden>
+        <summary>Slik finner du nøklene og setter opp tilkoblingen</summary>
+        <ol id="commerce-dialog-steps-list"></ol>
+      </details>
+
+      <div class="org-conn-oauth-box" id="commerce-oauth-box" hidden>
+        <p>Koble til direkte med ett klikk via OAuth 2.0 (eller bruk API-nøkkel under).</p>
+        <button type="button" class="btn btn-primary btn-small" id="commerce-oauth-btn">
+          Koble til med OAuth →
+        </button>
+      </div>
+
+      <div class="org-conn-grid">
+        <label class="field field-wide">
+          <span>Navn på tilkoblingen</span>
+          <input
+            type="text"
+            id="commerce-field-name"
+            maxlength="120"
+            autocomplete="off"
+            placeholder="F.eks. Nettbutikk eller Kasse 1"
+          />
+        </label>
+      </div>
+
+      {/* Dynamiske leverandørspesifikke konfigurasjons- og nøkkelfelter */}
+      <div class="org-conn-grid org-conn-space-sm" id="commerce-dynamic-fields"></div>
+
+      {/* Webhook-oppsett for leverandører med webhook-støtte */}
+      <div class="org-conn-form-section" id="commerce-webhook-section" hidden>
+        <h4>Webhook-mottak</h4>
+        <div id="commerce-webhook-existing" hidden>
+          <label class="field">
+            <span>Webhook-URL</span>
+            <div class="org-kopirad">
+              <input type="text" id="commerce-existing-url" readonly />
+              <button type="button" class="btn btn-ghost btn-small" id="commerce-copy-existing-url">
+                Kopier
+              </button>
+            </div>
+          </label>
+          <p class="field-hint" id="commerce-webhook-prefix-hint"></p>
+          <div class="org-knapperad">
+            <button type="button" class="btn btn-ghost btn-small" id="commerce-rotate-secret">
+              Roter hemmelighet
+            </button>
+          </div>
+        </div>
+        <label class="field org-conn-space-sm" id="commerce-webhook-custom-wrap">
+          <span>Egen webhook-hemmelighet fra leverandøren (valgfritt)</span>
+          <input
+            type="password"
+            id="commerce-webhook-secret-input"
+            maxlength="255"
+            autocomplete="new-password"
+            placeholder="La stå tomt for at Myntos genererer en hemmelighet"
+          />
+          <span class="field-hint">
+            For Stripe, Shopify eller WooCommerce kan du lime inn leverandørens signeringshemmelighet
+            her, eller la Myntos lage en ny.
+          </span>
+        </label>
+      </div>
+
+      {/* Bokføringsinnstillinger */}
+      <div class="org-conn-form-section">
+        <h4>Bokføringsinnstillinger</h4>
+        <div class="org-conn-grid">
+          <label class="field field-wide">
+            <span>Standard mva-kode når leverandøren ikke sender mva-fordeling</span>
+            <select id="commerce-default-tax">
+              {
+                COMMERCE_TAX_CODE_OPTIONS.map((opt) => (
+                  <option value={opt.value}>{opt.labelNb}</option>
+                ))
+              }
+            </select>
+          </label>
+          <label class="field">
+            <span>Motkonto for oppgjør</span>
+            <select id="commerce-payout-mode">
+              <option value="clearing">1580 Oppgjørskonto (anbefalt ved bankavstemming)</option>
+              <option value="bank">1920 Bankinnskudd direkte</option>
+            </select>
+          </label>
+          <label class="field" id="commerce-interval-wrap">
+            <span>Automatisk henting</span>
+            <select id="commerce-sync-interval">
+              <option value="360">Hver 6. time (anbefalt)</option>
+              <option value="60">Hver time</option>
+              <option value="1440">Daglig</option>
+              <option value="0">Kun manuelt / webhook</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="org-agent-check org-conn-space-md">
+          <input type="checkbox" id="commerce-auto-post" />
+          <span>
+            Bokfør automatisk når alt stemmer (kjent mva, NOK, balanse og åpen periode). Oppgjør
+            med usikker mva eller avvik stopper alltid i Oppgjør for godkjenning.
+          </span>
+        </label>
+
+        <label class="org-agent-check" id="commerce-verify-wrap">
+          <input type="checkbox" id="commerce-verify-on-create" checked />
+          <span>Test tilkoblingen mot leverandøren ved lagring</span>
+        </label>
+      </div>
+
+      {/* Slettingsbekreftelse (redigeringsmodus) */}
+      <div class="org-conn-danger-box" id="commerce-delete-confirm" hidden>
+        <p>
+          Fjerner du tilkoblingen, slettes lagrede nøkler og synkroniseringen stopper. Allerede
+          bokførte bilag i regnskapet beholdes uendret.
+        </p>
+        <div class="org-knapperad">
+          <button type="button" class="btn btn-fare btn-small" id="commerce-delete-submit">
+            Bekreft fjerning
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="commerce-delete-cancel">
+            Avbryt
+          </button>
+        </div>
+      </div>
+
+      <div class="org-conn-dialog-footer">
+        <div class="org-knapperad" id="commerce-edit-tools" hidden>
+          <button type="button" class="btn btn-ghost btn-small" id="commerce-test-btn">
+            Test tilkobling
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="commerce-toggle-pause">
+            Pause
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-small org-bank-danger-ghost"
+            id="commerce-delete-open"
+          >
+            Fjern
+          </button>
+        </div>
+        <div class="org-knapperad">
+          <button type="button" class="btn btn-ghost" id="commerce-dialog-cancel">Avbryt</button>
+          <button type="submit" class="btn btn-primary" id="commerce-dialog-save">
+            Lagre tilkobling
+          </button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+</section>

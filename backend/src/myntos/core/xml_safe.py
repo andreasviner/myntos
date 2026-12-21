@@ -11,8 +11,19 @@ parameter entity parsing is disabled unconditionally.
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
+
+# XML 1.0 forbids C0 control characters (except TAB, LF, CR), DEL, lone
+# surrogates, and U+FFFE/U+FFFF; ElementTree serializes them verbatim, which
+# breaks strict XML parsers (lxml, xmllint, Skatteetaten's validator, Peppol).
+_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
+
+
+def strip_illegal_xml_chars(text: str) -> str:
+    """Strip characters forbidden by XML 1.0 so serialized XML is always well-formed."""
+    return _XML_ILLEGAL_RE.sub("", text)
 
 
 class DeclarationRefusedError(Exception):
@@ -57,6 +68,33 @@ def parse_xml_bytes(content: bytes) -> ET.Element:
     parser = make_safe_parser()
     parser.StartElementHandler = builder.start
     parser.EndElementHandler = builder.end
+    parser.CharacterDataHandler = builder.data
+    parser.Parse(content, True)
+    return builder.close()
+
+
+def parse_xml_clark(content: bytes) -> ET.Element:
+    """Parse ``content`` into an ElementTree root with Clark-notation ``{ns}tag`` names.
+
+    Drop-in XXE-hardened replacement for ``xml.etree.ElementTree.fromstring``
+    when callers match ElementTree's ``{namespace}local`` tag/attribute format
+    or re-serialize the parsed tree with ``ET.tostring``. Raises
+    :class:`DeclarationRefusedError` on DTD/entity declarations and
+    :class:`xml.parsers.expat.ExpatError` on malformed XML.
+    """
+    builder = ET.TreeBuilder()
+    parser = make_safe_parser()
+
+    def _start(tag: str, attrs: dict[str, str]) -> None:
+        clark_tag = f"{{{tag}" if "}" in tag else tag
+        clark_attrs = {(f"{{{k}" if "}" in k else k): v for k, v in attrs.items()}
+        builder.start(clark_tag, clark_attrs)
+
+    def _end(tag: str) -> None:
+        builder.end(f"{{{tag}" if "}" in tag else tag)
+
+    parser.StartElementHandler = _start
+    parser.EndElementHandler = _end
     parser.CharacterDataHandler = builder.data
     parser.Parse(content, True)
     return builder.close()

@@ -26,6 +26,7 @@ voucher. That is usually under a krone or two.
 - «Hvorfor står det et beløp på konto 2740?»
 - «Hva er de få kronene på konto 7740 Øreavrunding?»
 - «Hvorfor er mva-meldingen noen øre annerledes enn mva-kontoene?»
+- «Hvorfor har Myntos bare konto 2700 og 2710 for mva, ikke egne kontoer per sats?»
 - "What is the VAT settlement entry Myntos made?"
 
 ## Before they start
@@ -59,6 +60,10 @@ Nothing: it happens on its own when a melding is sent.
 - Do not post anything to 2700, 2710, 2740 or 7740 by hand. An entry on 2700 or 2710
   without a VAT code makes the MVA page say «Meldingen og mva-kontoene 2700 og
   2710 er ikke enige».
+- All VAT rates (25 %, 15 %, 12 %, 11.11 %) post to the two running NS 4102 VAT
+  accounts **2700** (output VAT) and **2710** (input VAT) because every voucher
+  line carries its exact Skatteetaten SAF-T MVA code (`tax_code`). You do not
+  need separate rate sub-accounts like 2701 or 2713.
 
 ## Related
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
@@ -92,7 +92,7 @@ async def _resolve_or_create_supplier_party(
         select(Party.id).where(
             Party.company_id == company.id,
             Party.party_type == PartyType.LEVERANDOR,
-            Party.name.ilike(cleaned_name),
+            func.lower(Party.name) == cleaned_name.lower(),
         )
     )
     if existing_by_name is not None:
@@ -385,6 +385,7 @@ async def run_autopost_batch(
     source_kind: AutopostSourceKind | None = None,
     ehf_ids: Sequence[int] | None = None,
     mail_ids: Sequence[int] | None = None,
+    include_email: bool = True,
     brreg_lookup_fn: parter_warnings.LookupFn | None = None,
     ki_ask_fn: KiAskFn | None = None,
 ) -> AutopostRunResult:
@@ -405,6 +406,7 @@ async def run_autopost_batch(
         storage,
         company=company,
         source_kind=source_kind,
+        include_email=include_email,
         brreg_lookup_fn=brreg_lookup_fn,
         ki_ask_fn=ki_ask_fn,
     )
@@ -562,6 +564,7 @@ async def list_audit_entries(
     company: Company,
     decision: AutopostDecision | None = None,
     source_kind: AutopostSourceKind | None = None,
+    include_email: bool = True,
     limit: int = 100,
     offset: int = 0,
 ) -> list[AutopostAuditEntry]:
@@ -569,6 +572,8 @@ async def list_audit_entries(
     stmt = select(AutopostAuditEntry).where(AutopostAuditEntry.company_id == company.id)
     if decision is not None:
         stmt = stmt.where(AutopostAuditEntry.decision == decision.value)
+    if not include_email:
+        stmt = stmt.where(AutopostAuditEntry.source_kind != AutopostSourceKind.EPOST.value)
     if source_kind is not None:
         stmt = stmt.where(AutopostAuditEntry.source_kind == source_kind.value)
     stmt = (

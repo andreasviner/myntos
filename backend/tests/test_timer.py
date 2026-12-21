@@ -687,3 +687,118 @@ def test_bill_project_to_draft_carries_over_outlay_receipt_attachments(
         f"/api/v1/companies/{cid}/utsendelse/faktura/{billed_no_att.json()['document_id']}/vedlegg"
     ).json()
     assert extra_atts_2 == []
+
+
+def test_bill_project_to_foreign_currency_gbp_draft_and_issue_uk_customer(
+    client: TestClient,
+) -> None:
+    """Billing project hours + travel outlays in GBP converts exact NOK amounts cleanly."""
+    _, company = _setup_company(client)
+    cid = int(company["id"])
+
+    uk_customer = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={
+            "party_type": "kunde",
+            "name": "Thames Advisory Ltd",
+            "address_line": "10 Whitehall",
+            "postal_code": "SW1A 2DY",
+            "city": "London",
+            "country": "GB",
+        },
+    ).json()
+
+    proj = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/timer/prosjekter",
+        json={
+            "code": "P-GBP",
+            "name": "UK Advisory",
+            "party_id": uk_customer["id"],
+            "default_hourly_rate": "1350.00",
+            "default_tax_code": "52",
+        },
+    ).json()
+    pid = proj["id"]
+
+    # 10 hours * 1350 NOK = 13 500 NOK -> 1000.00 GBP at rate 13.50
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/timer/registreringer",
+            json={
+                "project_id": pid,
+                "worked_on": "2026-06-15",
+                "hours": "10.00",
+                "activity": "Advisory",
+            },
+        ).status_code
+        == 201
+    )
+    # 2700 NOK travel outlay -> 200.00 GBP at rate 13.50
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/timer/viderefakturering",
+            json={
+                "project_id": pid,
+                "description": "London flights and hotel",
+                "cost_amount": "2700.00",
+                "markup_percent": "0.00",
+                "tax_code": "52",
+            },
+        ).status_code
+        == 201
+    )
+
+    billed = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/timer/prosjekter/{pid}/fakturer",
+        json={
+            "currency_code": "GBP",
+            "exchange_rate": "13.5000",
+            "language": "en",
+            "delivery_date": "2026-06-15",
+            "include_expenses": True,
+        },
+    )
+    assert billed.status_code == 201, billed.text
+    res = billed.json()
+    assert res["currency_code"] == "GBP"
+    assert res["exchange_rate"] == "13.5000"
+    assert res["net_total"] == "1200.00"
+    assert res["vat_total"] == "0.00"
+    assert res["gross_total"] == "1200.00"
+
+    draft_id = res["document_id"]
+    draft = client.get(f"/api/v1/companies/{cid}/faktura/{draft_id}").json()
+    assert draft["currency_code"] == "GBP"
+    assert draft["language"] == "en"
+    assert draft["buyer_country"] == "GB"
+    assert draft["project_reference"] == "P-GBP"
+
+    # Fill delivery_place (bokføringsforskriften § 5-1-1 nr. 4) then issue to UK customer
+    # without a Norwegian orgnr.
+    patched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faktura/{draft_id}",
+        json={"delivery_place": "London"},
+    )
+    assert patched.status_code == 200, patched.text
+
+    issued = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{draft_id}/utsted",
+        json={"issue_date": "2026-06-15"},
+    )
+    assert issued.status_code == 201, issued.text
+    assert issued.json()["status"] == "utstedt"
+    assert issued.json()["currency_code"] == "GBP"

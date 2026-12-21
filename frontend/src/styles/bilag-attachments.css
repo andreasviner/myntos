@@ -1,0 +1,208 @@
+/* Shared styling for voucher attachments, inline preview, audit-trailed removal & history drawer. */
+
+.bilag-file-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.bilag-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding-left: 3.1rem;
+}
+
+/* Inline document preview for voucher attachments (PDF and raster images). */
+.doc-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+
+.doc-item-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.85rem;
+}
+
+.doc-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.doc-item-name {
+  font-size: 0.9rem;
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.doc-item-size {
+  font-size: 0.82rem;
+}
+
+.doc-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.doc-preview {
+  margin-top: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.doc-preview-status {
+  margin: 0;
+  padding: 0.75rem 0.85rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.doc-preview-err {
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-small);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-line);
+  color: var(--danger);
+  font-size: 0.82rem;
+}
+
+.doc-preview-frame {
+  display: block;
+  width: 100%;
+  height: min(68vh, 38rem);
+  border: 0;
+  background: #ffffff;
+}
+
+.doc-preview--compact .doc-preview-frame {
+  height: min(56vh, 28rem);
+}
+
+.doc-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: min(68vh, 38rem);
+  margin: 0 auto;
+  object-fit: contain;
+  background: var(--surface-2);
+}
+
+.doc-preview--compact .doc-preview-img {
+  max-height: min(56vh, 28rem);
+}
+
+/* Audit-trailed voucher attachment removal & history drawer. */
+.doc-remove-btn {
+  color: var(--muted);
+  transition:
+    color 120ms ease-out,
+    border-color 120ms ease-out,
+    background-color 120ms ease-out;
+}
+
+.doc-remove-btn:hover:not(:disabled),
+.doc-remove-btn:focus-visible:not(:disabled) {
+  color: var(--danger);
+}
+
+.btn.doc-remove-btn:hover:not(:disabled),
+.btn.doc-remove-btn:focus-visible:not(:disabled) {
+  border-color: var(--danger);
+}
+
+.doc-remove-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.btn-link.doc-remove-btn {
+  margin-left: 0.45rem;
+  font-size: 0.8rem;
+}
+
+@media (pointer: coarse) {
+  .btn-link.doc-remove-btn {
+    min-height: 2.75rem;
+    padding: 0.45rem 0.5rem;
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+.removed-docs {
+  margin-top: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.removed-docs > summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--muted);
+  padding: 0.15rem 0;
+}
+
+.removed-docs > summary:hover,
+.removed-docs > summary:focus-visible {
+  color: var(--fg);
+}
+
+.removed-docs > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.removed-docs-list {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.removed-docs-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+}
+
+.removed-docs-list a {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-underline-offset: 2px;
+  word-break: break-word;
+}
+
+.removed-docs-list a:hover,
+.removed-docs-list a:focus-visible {
+  color: var(--fg);
+  text-decoration: underline;
+}
+
+.removed-docs-size,
+.removed-docs-meta {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}

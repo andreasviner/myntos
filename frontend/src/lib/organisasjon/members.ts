@@ -6,6 +6,7 @@ import { ApiError, changeMemberRole, governmentLoginStartUrl, type Invitation, i
 import { el, setStatus, show } from '../dom';
 import { isoDate } from '../format';
 import { t } from '../i18n';
+import { isTestCompany } from '../session';
 import { ROLES, cell, roleLabel, type OrgContext } from './state';
 
 export function createMembers(ctx: OrgContext) {
@@ -234,15 +235,22 @@ export function createMembers(ctx: OrgContext) {
   }
 
   async function refresh(): Promise<void> {
+    const isTest = isTestCompany(ctx.state.selskap);
     renderMembers(await listMembers(ctx.bokene().id));
-    if (ctx.mayManage()) renderInvitations(await listInvitations(ctx.bokene().id));
+    if (ctx.mayManage() && !isTest) renderInvitations(await listInvitations(ctx.bokene().id));
     else show(el('#invitations-card'), false);
-    // The board list downstairs answers a question about the member list, so it
-    // goes stale for the same reasons. Inviting somebody, changing a role or
-    // removing a colleague all move a mark down there, and the register has
-    // said nothing new, which is exactly why the marks are resolved on read
-    // rather than stored. Re-read, quietly: this is a stored answer, not a
-    // round trip to Brønnøysund.
+    if (isTest) {
+      show(el('#invite-vis'), false);
+      show(el('#invite'), false);
+      setStatus(
+        inviteStatus,
+        t(
+          'Invitasjoner er deaktivert for testforetak. Testforetak er personlige øvingsregnskap og kan slettes med en gang.',
+          'Invitations are disabled for test companies. Test companies are personal practice books and can be deleted immediately.',
+        ),
+        'ok',
+      );
+    }
     if (ctx.state.selskap !== null) await ctx.actions.loadStoredRegister(ctx.state.selskap);
   }
 
@@ -327,7 +335,7 @@ export function createMembers(ctx: OrgContext) {
       show(el('#invite-for'), false);
       setStatus(inviteStatus, '');
       show(panel, false);
-      show(open, ctx.mayManage());
+      show(open, ctx.mayManage() && !isTestCompany(ctx.state.selskap));
     });
 
     el<HTMLButtonElement>('#copy-link').addEventListener('click', () => {

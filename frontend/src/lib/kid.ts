@@ -35,6 +35,22 @@ export interface OcrBankFormSpec {
   warning: string | null;
 }
 
+export interface ExistingKidAnalysis {
+  samples: string[];
+  invalidTokens: string[];
+  lengths: number[];
+  mod10MatchesAll: boolean;
+  mod11MatchesAll: boolean;
+  detectedModulus: OcrKidModulus | null;
+  suggested: {
+    format: OcrKidFormat;
+    length: number | null;
+    modulus: OcrKidModulus;
+  } | null;
+  status: 'empty' | 'invalid' | 'ambiguous' | 'matched';
+  summary: string;
+}
+
 export function normalizeKidFormat(raw?: string | null): OcrKidFormat {
   if (raw === 'dato_faktura') return 'dato_faktura';
   if (raw === 'faktura') return 'faktura';
@@ -430,4 +446,159 @@ export function ocrBankGuide(opts: {
 }): { hint: string; warning: string | null } {
   const spec = ocrBankFormSpec(opts);
   return { hint: spec.hint, warning: spec.warning };
+}
+
+/**
+ * Inspect one or more existing KID numbers from a previous invoicing program
+ * (e.g. Fiken, Tripletex, Conta, PowerOffice) to infer the bank OCR agreement's
+ * digit length(s) and check-digit modulus (MOD10 vs MOD11).
+ *
+ * Never guesses between MOD10 and MOD11 when every supplied sample satisfies
+ * both algorithms: instead asks for one additional old KID so the user does
+ * not configure the wrong modulus against an active bank OCR contract.
+ */
+export function analyzeExistingKids(
+  rawInput: string,
+  currentFormat: OcrKidFormat = 'unik',
+): ExistingKidAnalysis {
+  const tokens = rawInput
+    .split(/[\s,;]+/)
+    .map((part) => part.replace(/^["'«»()[\]]+|["'«»()[\].,:]+$/g, '').trim())
+    .filter((part) => part !== '');
+
+  if (tokens.length === 0) {
+    return {
+      samples: [],
+      invalidTokens: [],
+      lengths: [],
+      mod10MatchesAll: false,
+      mod11MatchesAll: false,
+      detectedModulus: null,
+      suggested: null,
+      status: 'empty',
+      summary: '',
+    };
+  }
+
+  const samples: string[] = [];
+  const invalidTokens: string[] = [];
+  for (const token of tokens) {
+    if (/^\d+$/.test(token) && token.length >= KID_MIN_FIXED_LENGTH && token.length <= KID_MAX_LENGTH) {
+      samples.push(token);
+    } else {
+      invalidTokens.push(token);
+    }
+  }
+
+  if (samples.length === 0) {
+    return {
+      samples: [],
+      invalidTokens,
+      lengths: [],
+      mod10MatchesAll: false,
+      mod11MatchesAll: false,
+      detectedModulus: null,
+      suggested: null,
+      status: 'invalid',
+      summary: t(
+        'Skriv inn en gyldig KID på 4–25 siffer (kun tall).',
+        'Enter a valid KID of 4–25 digits (numbers only).',
+      ),
+    };
+  }
+
+  const lengths = Array.from(new Set(samples.map((k) => k.length))).sort((a, b) => a - b);
+  const fixedLen = lengths.length === 1 ? lengths[0]! : null;
+  const mod10MatchesAll = samples.every((k) => mod10CheckDigit(k.slice(0, -1)) === k.slice(-1));
+  const mod11MatchesAll = samples.every((k) => mod11CheckDigit(k.slice(0, -1)) === k.slice(-1));
+
+  if (!mod10MatchesAll && !mod11MatchesAll) {
+    return {
+      samples,
+      invalidTokens,
+      lengths,
+      mod10MatchesAll,
+      mod11MatchesAll,
+      detectedModulus: null,
+      suggested: null,
+      status: 'invalid',
+      summary: t(
+        'Kontrollsifferet stemmer ikke med verken Modulus 10 eller Modulus 11. Sjekk at hele KID-nummeret ble limt inn uten skrivefeil.',
+        'The check digit does not match either Modulus 10 or Modulus 11. Check that the entire KID number was pasted without typos.',
+      ),
+    };
+  }
+
+  if (mod10MatchesAll && mod11MatchesAll) {
+    const lenDescNb =
+      fixedLen !== null ? `${fixedLen} siffer` : `lengde ${lengths.join(' / ')} siffer`;
+    const lenDescEn =
+      fixedLen !== null ? `${fixedLen} digits` : `lengths ${lengths.join(' / ')} digits`;
+    return {
+      samples,
+      invalidTokens,
+      lengths,
+      mod10MatchesAll,
+      mod11MatchesAll,
+      detectedModulus: null,
+      suggested: null,
+      status: 'ambiguous',
+      summary: t(
+        `${lenDescNb}, men kontrollsifferet passer både Modulus 10 og Modulus 11. Lim inn en gammel KID til for å skille dem sikkert, eller sjekk OCR-avtalen i nettbanken.`,
+        `${lenDescEn}, but the check digit matches both Modulus 10 and Modulus 11. Paste one more old KID to tell them apart reliably, or check your bank OCR agreement.`,
+      ),
+    };
+  }
+
+  const detectedModulus: OcrKidModulus = mod10MatchesAll ? 'mod10' : 'mod11';
+  const modLabel = detectedModulus === 'mod11' ? 'Modulus 11' : 'Modulus 10';
+  const normalizedCurrent = normalizeKidFormat(currentFormat);
+
+  let suggestedFormat: OcrKidFormat;
+  if (fixedLen === null) {
+    suggestedFormat = normalizedCurrent === 'unik' ? 'faktura' : normalizedCurrent;
+  } else if (fixedLen >= minKidLengthForFormat(normalizedCurrent)) {
+    suggestedFormat = normalizedCurrent;
+  } else if (fixedLen >= KID_MIN_OPAQUE_LENGTH) {
+    suggestedFormat = 'unik';
+  } else {
+    suggestedFormat = 'faktura';
+  }
+
+  let summary: string;
+  if (fixedLen !== null) {
+    const shortNote =
+      fixedLen < KID_MIN_OPAQUE_LENGTH && suggestedFormat === 'faktura'
+        ? t(
+            ' KID-stil settes til «Kun fakturanummer» fordi avtalen bruker færre enn 8 siffer.',
+            ' KID style is set to "Invoice number only" because the agreement uses fewer than 8 digits.',
+          )
+        : '';
+    summary =
+      t(
+        `Gjenkjent fra tidligere KID: fast ${fixedLen} siffer og ${modLabel}.`,
+        `Detected from previous KID: fixed ${fixedLen} digits and ${modLabel}.`,
+      ) + shortNote;
+  } else {
+    summary = t(
+      `Gjenkjent fra tidligere KID: flere lengder (${lengths.join(', ')} siffer) og ${modLabel}. Kontroller i nettbanken hvilke lengder OCR-avtalen godtar.`,
+      `Detected from previous KID: multiple lengths (${lengths.join(', ')} digits) and ${modLabel}. Verify in your online bank which lengths your OCR agreement allows.`,
+    );
+  }
+
+  return {
+    samples,
+    invalidTokens,
+    lengths,
+    mod10MatchesAll,
+    mod11MatchesAll,
+    detectedModulus,
+    suggested: {
+      format: suggestedFormat,
+      length: fixedLen,
+      modulus: detectedModulus,
+    },
+    status: 'matched',
+    summary,
+  };
 }

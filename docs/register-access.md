@@ -142,5 +142,5 @@ and the `IDPORTEN_SCOPES` comment in `.env.example`.
 | The rule's tests | [`test_register_match.py`](../backend/tests/test_register_match.py) |
 | Resolving it against the membership tables | `_with_access` in [`api/v1/companies.py`](../backend/src/myntos/api/v1/companies.py) |
 | End-to-end, including the snapshot and the viewer boundary | [`test_register_access_api.py`](../backend/tests/test_register_access_api.py) |
-| The durable ID-porten link | `UserGovernmentIdentity` in [`domain/identity/models.py`](../backend/src/myntos/domain/identity/models.py) |
+| The durable ID-porten link | `UserGovernmentIdentity` in [`domain/identity/models/users.py`](../backend/src/myntos/domain/identity/models/users.py) |
 | The pill and the Inviter button | [`organisasjon.astro`](../frontend/src/pages/organisasjon.astro) |

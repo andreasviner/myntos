@@ -68,9 +68,12 @@ export interface AmeldingPreview {
       employment_type: string;
       start_date: string;
       end_date: string | null;
+      end_reason?: string | null;
       occupation_code: string;
       fte_percent: string;
       hours_per_week: string;
+      remuneration_type?: string;
+      working_time_scheme?: string;
     }>;
     inntekter: Array<{
       beskrivelse: string;

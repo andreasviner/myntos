@@ -50,19 +50,105 @@ under ``/api/v1/drift`` and nowhere else. Those routes read no session and no
 agent key, so neither can open them.
 """
 
-import hmac
 from dataclasses import dataclass
-from datetime import timedelta
-from typing import Annotated, Any, Literal, NoReturn
+from typing import Annotated, NoReturn
 
-from fastapi import Depends, HTTPException, Request, Response, status
+from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.api import key_scopes as _key_scopes
+from myntos.api.deps_cookies import (
+    _flow_cookie as _flow_cookie,
+)
+from myntos.api.deps_cookies import (
+    bind_flow as bind_flow,
+)
+from myntos.api.deps_cookies import (
+    clear_session_cookie as clear_session_cookie,
+)
+from myntos.api.deps_cookies import (
+    set_session_cookie as set_session_cookie,
+)
+from myntos.api.deps_cookies import (
+    started_here as started_here,
+)
+from myntos.api.key_scopes import (
+    ATTACH_TO_VOUCHER as ATTACH_TO_VOUCHER,
+)
+from myntos.api.key_scopes import (
+    FAKTURA_INTEGRATION as FAKTURA_INTEGRATION,
+)
+from myntos.api.key_scopes import (
+    INTEGRATION_EXTENSION as INTEGRATION_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_ALWAYS_APPROVE_EXTENSION as KEY_ALWAYS_APPROVE_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_APPROVAL_ATTACHMENTS_EXTENSION as KEY_APPROVAL_ATTACHMENTS_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_APPROVAL_LABEL_EXTENSION as KEY_APPROVAL_LABEL_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_ID_PORTEN_EXTENSION as KEY_ID_PORTEN_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_ID_PORTEN_PURPOSE_EXTENSION as KEY_ID_PORTEN_PURPOSE_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_MOTTAK_MAIL_EXTENSION as KEY_MOTTAK_MAIL_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_PREVIEW as KEY_PREVIEW,
+)
+from myntos.api.key_scopes import (
+    KEY_PREVIEW_EXTENSION as KEY_PREVIEW_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_PSD2_EXTENSION as KEY_PSD2_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_READ as KEY_READ,
+)
+from myntos.api.key_scopes import (
+    KEY_SCOPE_EXTENSION as KEY_SCOPE_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_SEND_EXTENSION as KEY_SEND_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    NO_KEY_NEEDED as NO_KEY_NEEDED,
+)
+from myntos.api.key_scopes import (
+    approval_label_of as approval_label_of,
+)
+from myntos.api.key_scopes import (
+    integration_purpose_of as integration_purpose_of,
+)
+from myntos.api.key_scopes import (
+    key_mottak_mail_read as key_mottak_mail_read,
+)
+from myntos.api.key_scopes import (
+    key_post as key_post,
+)
+from myntos.api.key_scopes import (
+    key_psd2_read as key_psd2_read,
+)
+from myntos.api.key_scopes import (
+    key_scope_of as key_scope_of,
+)
+from myntos.api.key_scopes import (
+    key_send as key_send,
+)
+from myntos.api.key_scopes import (
+    key_write as key_write,
+)
+from myntos.api.psd2_gate import dynamic_psd2_label as _dynamic_psd2_label
 from myntos.auth import agent_keys, approvals, idempotency, integration_keys
 from myntos.auth.agent_keys import KeyAccess
 from myntos.auth.operator import NotTheOperatorError, OperatorPageOffError, is_operator_key
 from myntos.auth.sessions import resolve_session
-from myntos.auth.tokens import hash_token
 from myntos.core.config import get_settings
 from myntos.core.i18n import current_language, set_language_from_user
 from myntos.core.mail import Mailer, build_mailer
@@ -80,7 +166,6 @@ from myntos.domain.identity.errors import (
 )
 from myntos.domain.identity.models import (
     AgentKey,
-    AgentKeyScope,
     AgentKeyStop,
     CompanyMembership,
     OrganizationMembership,
@@ -97,174 +182,6 @@ from myntos.storage import DocumentStorage, WorkingStore, get_storage, get_worki
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
 
 DbSession = Annotated[AsyncSession, Depends(get_session)]
-
-# The OpenAPI extension a route uses to say a key may call it, and with what.
-# Published in /api/v1/openapi.json, so a developer reads the scope a route
-# needs in the same place they read the route.
-KEY_SCOPE_EXTENSION = "x-myntos-key-scope"
-
-
-# What a person is asked to approve when a key's request waits for them, as
-# the end of the sentence «Claude vil …» on /godkjenning/. Bokmål, because a
-# person reads it; required on every route that writes, because a request
-# nobody can describe is a request nobody can judge (docs/agents-and-api.md
-# rule 13).
-KEY_APPROVAL_LABEL_EXTENSION = "x-myntos-approval-label"
-
-# A write that stores nothing: a proposal read off a bilag, the review of an
-# opening balance before it is posted. A key whose writes wait for approval
-# runs these at once, because there is nothing to approve, and an answer that
-# arrives after a person has pressed a button is not an answer to the question.
-KEY_PREVIEW_EXTENSION = "x-myntos-key-preview"
-
-# For a write whose result is a voucher that bilag can be attached to: the
-# route, with ``{id}`` for the voucher's id, that a file an agent adds to the
-# waiting request is sent to once the request has run. It is how a receipt
-# reaches the person in the same approval as the payment it documents, instead
-# of in a second one that cannot be made until the first has run.
-KEY_APPROVAL_ATTACHMENTS_EXTENSION = "x-myntos-approval-attachments"
-ATTACH_TO_VOUCHER = "/api/v1/companies/{company_id}/cashflow/{id}/dokument"
-
-# A route that sends something out of Myntos: to Skatteetaten and Altinn now,
-# to a Peppol access point or a bank when those are built. An agent key's
-# request to one always waits for its person on /godkjenning/, whatever the
-# key may do on its own: the owner's rule (2026-10-22) is that an agent may do
-# everything, and that nothing leaves the program without a person's yes,
-# because what has been sent cannot be called back (docs/agents-and-api.md
-# rule 5). The one exception is the owner's decision of 2026-11-26 (rule 15):
-# a server's integration key, made by an owner, bound to IP addresses and
-# limited to invoicing, sends an invoice as EHF on its own. Nothing else may.
-KEY_SEND_EXTENSION = "x-myntos-key-send"
-
-# A send that goes as the person, with their own ID-porten login, which is
-# Skatteetaten's condition for an end-user system: the person has to hold one
-# when they approve (409 ``id_porten_login_required`` until they do), and the
-# request then runs with it.
-KEY_ID_PORTEN_EXTENSION = "x-myntos-key-id-porten"
-
-# Which purpose-scoped ID-porten login a ``key_send(..., id_porten=True)``
-# route requires (for example ``mva``, ``skattemelding``, ``aarsregnskap``).
-# Echoed on ``ApprovalResponse`` so ``/godkjenning/`` requests only the scopes
-# that action needs and refuses a login for an unrelated purpose.
-KEY_ID_PORTEN_PURPOSE_EXTENSION = "x-myntos-key-id-porten-purpose"
-
-# A route that exposes or syncs Open Banking / PSD2 bank details. Even when a
-# key holds ``read`` (or ``write``/``post``), calls to these routes wait on
-# /godkjenning/ until the key's person either approves the single request or
-# grants ongoing PSD2 bank access on the key (``AgentKey.psd2_read_allowed``).
-# A ``key_send(..., psd2=True)`` route still waits every time regardless.
-KEY_PSD2_EXTENSION = "x-myntos-key-psd2"
-
-# The purpose a route serves for a server's integration key (rule 15), and the
-# only thing such a key may call: a route without it is closed to every
-# integration key, whatever else it declares. ``faktura`` is the one purpose
-# there is, on the routes that make, issue and send an invoice and read back
-# what became of it. Never on a payment, a credit note, access or anything
-# sent with ID-porten (test_no_id_porten_route_is_open_to_integrations).
-INTEGRATION_EXTENSION = "x-myntos-integration"
-FAKTURA_INTEGRATION: dict[str, Any] = {INTEGRATION_EXTENSION: "faktura"}
-
-
-def _for_keys(scope: AgentKeyScope) -> dict[str, Any]:
-    return {KEY_SCOPE_EXTENSION: scope.value}
-
-
-def _writing(
-    scope: AgentKeyScope, label: str, attachments: str | None, *, psd2: bool = False
-) -> dict[str, Any]:
-    extra = _for_keys(scope) | {KEY_APPROVAL_LABEL_EXTENSION: label}
-    if attachments is not None:
-        extra[KEY_APPROVAL_ATTACHMENTS_EXTENSION] = attachments
-    if psd2:
-        extra[KEY_PSD2_EXTENSION] = True
-    return extra
-
-
-# Put on a route as ``openapi_extra=KEY_READ`` (or ``key_psd2_read(…)``,
-# ``key_write(…)``, ``key_post(…)``, ``KEY_PREVIEW``) and nowhere else. Which
-# one is a decision about the route, and the scopes are explained on
-# :class:`~myntos.domain.identity.models.AgentKeyScope`: ``post`` is for
-# whatever cannot be undone.
-KEY_READ = _for_keys(AgentKeyScope.READ)
-KEY_PREVIEW = _for_keys(AgentKeyScope.WRITE) | {KEY_PREVIEW_EXTENSION: True}
-
-
-def key_psd2_read(label: str) -> dict[str, Any]:
-    """A read route returning Open Banking / PSD2 bank details.
-
-    Needs ``read``, and waits for approval on /godkjenning/ unless the key's
-    person has enabled ongoing PSD2 bank access on the key. ``label`` finishes
-    the sentence «Agenten vil …» in Norwegian bokmål.
-    """
-    return _for_keys(AgentKeyScope.READ) | {
-        KEY_APPROVAL_LABEL_EXTENSION: label,
-        KEY_PSD2_EXTENSION: True,
-    }
-
-
-def key_write(label: str, *, attachments: str | None = None, psd2: bool = False) -> dict[str, Any]:
-    """A route that changes something that can be changed back, and what to call it.
-
-    ``label`` finishes the sentence «Agenten vil …» for the person who
-    approves it: «lage et utkast til faktura».
-    """
-    return _writing(AgentKeyScope.WRITE, label, attachments, psd2=psd2)
-
-
-def key_post(label: str, *, attachments: str | None = None, psd2: bool = False) -> dict[str, Any]:
-    """A route that does what cannot be undone, and what to call it: «utstede en faktura»."""
-    return _writing(AgentKeyScope.POST, label, attachments, psd2=psd2)
-
-
-def key_send(
-    label: str,
-    *,
-    id_porten: bool = False,
-    id_porten_purpose: str | None = None,
-    psd2: bool = False,
-) -> dict[str, Any]:
-    """A route that sends something out of Myntos, and what to call it.
-
-    «sende skattemeldingen til Skatteetaten». It needs ``post``, on the key's
-    own or by asking, and always waits for the person, never runs on the
-    key's own. ``id_porten`` for a send that goes with the person's ID-porten
-    login, and ``id_porten_purpose`` for the purpose-scoped login it requires.
-    """
-    extra = _writing(AgentKeyScope.POST, label, None, psd2=psd2) | {KEY_SEND_EXTENSION: True}
-    if id_porten:
-        extra[KEY_ID_PORTEN_EXTENSION] = True
-    if id_porten_purpose is not None:
-        extra[KEY_ID_PORTEN_PURPOSE_EXTENSION] = id_porten_purpose
-    return extra
-
-
-# For the few routes an agent is taught that need no credential at all: the
-# token exchange, revocation, the health check. Nothing checks it at runtime,
-# because nothing there asks who is calling; it is said so that the published
-# document answers the question for every route, and so the documentation test
-# can tell a public route a skill may teach from one that is closed to keys.
-NO_KEY_NEEDED: dict[str, Any] = {KEY_SCOPE_EXTENSION: "none"}
-
-
-def integration_purpose_of(route: object) -> str | None:
-    """The integration purpose a route declares, or ``None`` when no integration may call it."""
-    extra = getattr(route, "openapi_extra", None) or {}
-    value = extra.get(INTEGRATION_EXTENSION)
-    return value if isinstance(value, str) else None
-
-
-def key_scope_of(route: object) -> AgentKeyScope | None:
-    """The scope a route asks of a key, or ``None`` when no key may call it.
-
-    "none" is ``None`` here too: a public route that one day starts asking who
-    is calling must not thereby become open to keys without anybody deciding
-    so.
-    """
-    extra = getattr(route, "openapi_extra", None) or {}
-    value = extra.get(KEY_SCOPE_EXTENSION)
-    if value is None or value == NO_KEY_NEEDED[KEY_SCOPE_EXTENSION]:
-        return None
-    return AgentKeyScope(value)
 
 
 def _unauthenticated() -> HTTPException:
@@ -392,149 +309,69 @@ def _frontend_url(path: str) -> str:
     return get_settings().frontend_base_url.rstrip("/") + path
 
 
-def _is_preview(route: object) -> bool:
-    extra = getattr(route, "openapi_extra", None) or {}
-    return extra.get(KEY_PREVIEW_EXTENSION) is True
-
-
-def _is_send(route: object) -> bool:
-    extra = getattr(route, "openapi_extra", None) or {}
-    return extra.get(KEY_SEND_EXTENSION) is True
-
-
-def _is_psd2(route: object) -> bool:
-    extra = getattr(route, "openapi_extra", None) or {}
-    return extra.get(KEY_PSD2_EXTENSION) is True
-
-
-_TRUTHY_QUERY_VALUES = frozenset({"1", "true", "yes", "on", "t", "y"})
-
-
-async def _company_has_psd2_statements(db: AsyncSession, company_id: int) -> bool:
-    """Whether this company has bank statements synced via Open Banking / PSD2."""
-    from sqlalchemy import select
-
-    from myntos.domain.bank.models import BankStatementFile
-
-    found = await db.scalar(
-        select(BankStatementFile.id)
-        .where(
-            BankStatementFile.company_id == company_id,
-            BankStatementFile.camt_version == "ztl-v2",
+def _is_allowed_employee_path(method: str, subpath: str) -> bool:
+    """Whether ``OrganizationRole.EMPLOYEE`` (``ansatt``) may access ``subpath``."""
+    return (
+        (method == "GET" and subpath in ("", "/sikkerhet/2fa-policy"))
+        or subpath in ("/timelister/meg", "/ansatt", "/min-lonn", "/agent-keys", "/godkjenninger")
+        or subpath.startswith(
+            ("/timelister/meg/", "/ansatt/", "/min-lonn/", "/agent-keys/", "/godkjenninger/")
         )
-        .limit(1)
     )
-    return found is not None
 
 
-def _parse_int_path_param(raw_value: object) -> int | None:
-    """Parse a FastAPI integer path parameter identically to Pydantic/Starlette coercion.
+async def _enforce_company_2fa(
+    request: Request,
+    db: AsyncSession,
+    post: Mailer,
+    *,
+    company: Company,
+    user: User,
+    key_access: KeyAccess | None = None,
+) -> None:
+    """Enforce per-company mandatory 2FA policy (SEC-02), preserving policy read exemption."""
+    normalized_path = request.url.path.rstrip("/")
+    policy_path = f"/api/v1/companies/{company.id}/sikkerhet/2fa-policy"
+    if request.method == "GET" and normalized_path == policy_path:
+        return
+    from myntos.auth import passkeys as passkey_auth
+    from myntos.domain.identity.errors import TwoFactorRequiredError
 
-    FastAPI coerces ``+5`` or whitespace-padded integers via ``int(...)``; checking
-    ``.isdigit()`` alone would silently miss non-canonical integer path forms and
-    fail open on dynamic PSD2 gating.
-    """
-    if isinstance(raw_value, bool):
-        return None
-    if isinstance(raw_value, int):
-        return raw_value
-    if isinstance(raw_value, str):
-        try:
-            return int(raw_value.strip())
-        except ValueError:
-            return None
-    return None
+    try:
+        await passkey_auth.assert_company_2fa_satisfied(db, company, user)
+    except TwoFactorRequiredError as refusal:
+        if key_access is not None:
+            await refuse_key(db, post, key_access, refusal)
+        raise
 
 
-async def _statement_is_psd2(db: AsyncSession, company_id: int, raw_statement_id: object) -> bool:
-    """Whether ``raw_statement_id`` belongs to this company and came from PSD2 sync."""
-    stmt_id = _parse_int_path_param(raw_statement_id)
-    if stmt_id is None:
-        return False
-    from sqlalchemy import select
-
-    from myntos.domain.bank.models import BankStatement, BankStatementFile
-
-    found = await db.scalar(
-        select(BankStatement.id)
-        .join(BankStatementFile, BankStatementFile.id == BankStatement.file_id)
-        .where(
-            BankStatement.id == stmt_id,
-            BankStatement.company_id == company_id,
-            BankStatementFile.camt_version == "ztl-v2",
+async def _enforce_company_access_gates(
+    request: Request,
+    db: AsyncSession,
+    post: Mailer,
+    *,
+    company: Company,
+    membership: CompanyMembership,
+    user: User,
+    key_access: KeyAccess | None = None,
+) -> None:
+    """Enforce mandatory company 2FA and the structural ``ansatt`` zero-books wall."""
+    await _enforce_company_2fa(request, db, post, company=company, user=user, key_access=key_access)
+    if membership.role is OrganizationRole.EMPLOYEE:
+        normalized_path = request.url.path.rstrip("/")
+        company_prefix = f"/api/v1/companies/{company.id}"
+        subpath = (
+            normalized_path.removeprefix(company_prefix)
+            if normalized_path.startswith(company_prefix)
+            else normalized_path
         )
-        .limit(1)
-    )
-    return found is not None
+        if not _is_allowed_employee_path(request.method, subpath):
+            from myntos.domain.identity.errors import PermissionDeniedError
 
-
-async def _line_is_psd2(db: AsyncSession, company_id: int, raw_line_id: object) -> bool:
-    """Whether ``raw_line_id`` belongs to a PSD2-synced statement in this company."""
-    line_id = _parse_int_path_param(raw_line_id)
-    if line_id is None:
-        return False
-    from sqlalchemy import select
-
-    from myntos.domain.bank.models import BankStatement, BankStatementFile, BankStatementLine
-
-    found = await db.scalar(
-        select(BankStatementLine.id)
-        .join(BankStatement, BankStatement.id == BankStatementLine.statement_id)
-        .join(BankStatementFile, BankStatementFile.id == BankStatement.file_id)
-        .where(
-            BankStatementLine.id == line_id,
-            BankStatementLine.company_id == company_id,
-            BankStatementFile.camt_version == "ztl-v2",
-        )
-        .limit(1)
-    )
-    return found is not None
-
-
-async def _dynamic_psd2_label(request: Request, db: AsyncSession, company_id: int) -> str | None:
-    """Approval label when a general bank/liquidity route would expose or mutate PSD2 bank data."""
-    route = request.scope.get("route")
-    raw_path = getattr(route, "path", None)
-    if not isinstance(raw_path, str):
-        return None
-    normalized = raw_path.removeprefix("/api/v1")
-    if normalized.startswith("/companies/{company_id}/bank/linjer/{line_id}"):
-        if await _line_is_psd2(db, company_id, request.path_params.get("line_id")):
-            return "behandle banktransaksjon synkronisert fra Open Banking (PSD2)"
-        return None
-    if request.method.upper() != "GET":
-        return None
-    if normalized == "/companies/{company_id}/bank/kontoutskrifter":
-        if await _company_has_psd2_statements(db, company_id):
-            return "se kontoutskrifter synkronisert fra Open Banking (PSD2)"
-        return None
-    if normalized == "/companies/{company_id}/bank/linjer":
-        if await _company_has_psd2_statements(db, company_id):
-            return "se banktransaksjoner synkronisert fra Open Banking (PSD2)"
-        return None
-    if normalized == "/companies/{company_id}/bank/regler/forslag":
-        if await _company_has_psd2_statements(db, company_id):
-            return "se forslag basert på banktransaksjoner fra Open Banking (PSD2)"
-        return None
-    if normalized == "/companies/{company_id}/bank/kontoutskrifter/{statement_id}/fil":
-        if await _statement_is_psd2(db, company_id, request.path_params.get("statement_id")):
-            return "laste ned kontoutskrift fra Open Banking (PSD2)"
-        return None
-    if normalized in (
-        "/companies/{company_id}/likviditet",
-        "/companies/{company_id}/likviditet/csv",
-    ):
-        raw_live = (request.query_params.get("bruk_banksaldo") or "").strip().lower()
-        if raw_live in _TRUTHY_QUERY_VALUES:
-            return "se likviditetsprognose med sanntidssaldo fra banken (PSD2)"
-    return None
-
-
-def approval_label_of(route: object) -> str | None:
-    """What the person is asked to approve when a key's call to ``route`` waits for them."""
-    extra = getattr(route, "openapi_extra", None) or {}
-    label = extra.get(KEY_APPROVAL_LABEL_EXTENSION)
-    return label if isinstance(label, str) else None
+            refusal_err = PermissionDeniedError("role 'ansatt' lacks access to accounting routes")
+            if key_access is not None:
+                await refuse_key(db, post, key_access, refusal_err)
+            raise refusal_err
 
 
 async def _admit_key(request: Request, db: AsyncSession, post: Mailer, access: KeyAccess) -> None:
@@ -580,20 +417,51 @@ async def _admit_key(request: Request, db: AsyncSession, post: Mailer, access: K
     company_id = request.path_params.get("company_id")
     if company_id is not None and str(company_id) != str(key.company_id):
         await refuse_key(db, post, access, CompanyNotFoundError("finner ikke selskapet"))
-    if request.headers.get("idempotency-key") is not None:
-        company, _ = await ledger_service.get_company_for_user(
+    effective_role = access.role
+    if company_id is not None:
+        # Enforce mandatory company 2FA and the structural ``ansatt`` zero-books
+        # wall BEFORE idempotency replay and BEFORE ``approvals.hold()`` so an
+        # employee or non-2FA member can never queue approvals on forbidden routes.
+        company, membership = await ledger_service.get_company_for_user(
             db, company_id=key.company_id, user_id=access.user.id
         )
-        from myntos.auth import passkeys as passkey_auth
+        effective_role = membership.role
+        await _enforce_company_access_gates(
+            request,
+            db,
+            post,
+            company=company,
+            membership=membership,
+            user=access.user,
+            key_access=access,
+        )
+    is_preview = _key_scopes.is_preview_route(route)
+    is_send = _key_scopes.is_send_route(route)
+    can_read_books = has_permission(effective_role, Permission.LEDGER_READ)
+    if (not is_preview and not agent_keys.role_allows_scope(effective_role, needed)) or (
+        is_send and not can_read_books
+    ):
+        from myntos.domain.identity.errors import PermissionDeniedError
 
-        await passkey_auth.assert_company_2fa_satisfied(db, company, access.user)
+        await refuse_key(
+            db,
+            post,
+            access,
+            PermissionDeniedError(
+                f"role '{effective_role.value}' lacks permission for scope '{needed.value}'"
+            ),
+        )
     await idempotency.claim_or_replay(
         request, actor_key=f"key:{key.id}", company_scope=key.company_id
     )
-    is_send = _is_send(route)
-    is_psd2_route = _is_psd2(route)
-    can_read_books = has_permission(access.role, Permission.LEDGER_READ)
+    always_approve = _key_scopes.is_always_approve_route(route)
+    is_psd2_route = _key_scopes.is_psd2_route(route)
+    is_mottak_mail_route = _key_scopes.is_mottak_mail_route(route)
     psd2_hold_needed = is_psd2_route and not key.psd2_read_allowed and can_read_books
+    mottak_mail_hold_needed = (
+        is_mottak_mail_route and not key.mottak_mail_read_allowed and can_read_books
+    )
+    always_approve_hold = always_approve
     dynamic_psd2_label = (
         await _dynamic_psd2_label(request, db, key.company_id)
         if (not is_psd2_route and not key.psd2_read_allowed and can_read_books)
@@ -601,15 +469,17 @@ async def _admit_key(request: Request, db: AsyncSession, post: Mailer, access: K
     )
     if (
         not psd2_hold_needed
+        and not mottak_mail_hold_needed
         and dynamic_psd2_label is None
-        and (_is_preview(route) or (needed in key.scope_set and not is_send))
+        and (is_preview or (needed in key.scope_set and not is_send and not always_approve_hold))
     ):
         return
     label = dynamic_psd2_label or approval_label_of(route)
     if label is None:
-        # A writing or PSD2 route without a label is a test failure
+        # A writing, PSD2, or Mottatt-mail route without a label is a test failure
         # (test_every_writing_route_says_what_it_asks /
-        # test_every_psd2_route_says_what_it_asks), so this is the floor
+        # test_every_psd2_route_says_what_it_asks /
+        # test_every_mottak_mail_route_says_what_it_asks), so this is the floor
         # under it rather than a path anybody takes.
         raise NotForAgentKeysError("denne handlingen kan ikke vente på godkjenning")
     await approvals.hold(
@@ -619,6 +489,7 @@ async def _admit_key(request: Request, db: AsyncSession, post: Mailer, access: K
         scope=needed,
         label=label,
         is_psd2=is_psd2_route or dynamic_psd2_label is not None,
+        is_mottak_mail=is_mottak_mail_route,
     )
 
 
@@ -675,13 +546,19 @@ async def _admit_integration_key(
     company_id = request.path_params.get("company_id")
     if company_id is not None and str(company_id) != str(key.company_id):
         await refuse_key(db, post, access, CompanyNotFoundError("finner ikke selskapet"))
-    if request.headers.get("idempotency-key") is not None:
-        company, _ = await ledger_service.get_company_for_user(
+    if company_id is not None:
+        company, membership = await ledger_service.get_company_for_user(
             db, company_id=key.company_id, user_id=access.user.id
         )
-        from myntos.auth import passkeys as passkey_auth
-
-        await passkey_auth.assert_company_2fa_satisfied(db, company, access.user)
+        await _enforce_company_access_gates(
+            request,
+            db,
+            post,
+            company=company,
+            membership=membership,
+            user=access.user,
+            key_access=access,
+        )
     await idempotency.claim_or_replay(
         request, actor_key=f"key:{key.id}", company_scope=key.company_id
     )
@@ -774,14 +651,12 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
         # Verify active membership, non-closed company, and mandatory 2FA BEFORE
         # idempotency replay so removed members, non-2FA members, or closed
         # companies can never replay cached 2xx bodies.
-        company, _ = await ledger_service.get_company_for_user(
+        company, membership = await ledger_service.get_company_for_user(
             db, company_id=company_scope, user_id=session.user_id
         )
-        policy_path = f"/api/v1/companies/{company_scope}/sikkerhet/2fa-policy"
-        if not (request.method == "GET" and request.url.path.rstrip("/") == policy_path):
-            from myntos.auth import passkeys as passkey_auth
-
-            await passkey_auth.assert_company_2fa_satisfied(db, company, user)
+        await _enforce_company_access_gates(
+            request, db, post, company=company, membership=membership, user=user
+        )
     elif has_idempotency_key and "organization_id" in request.path_params:
         raw_org = request.path_params.get("organization_id")
         org_id = 0
@@ -938,42 +813,15 @@ async def get_company_context(
     company, membership = await ledger_service.get_company_for_user(
         db, company_id=company_id, user_id=user.id
     )
-    # Enforce per-company mandatory 2FA policy (SEC-02). Only GET .../sikkerhet/2fa-policy
-    # stays readable so non-compliant members can see why access is blocked.
-    normalized_path = request.url.path.rstrip("/")
-    company_prefix = f"/api/v1/companies/{company_id}"
-    policy_path = f"{company_prefix}/sikkerhet/2fa-policy"
-    if not (request.method == "GET" and normalized_path == policy_path):
-        from myntos.auth import passkeys as passkey_auth
-        from myntos.domain.identity.errors import TwoFactorRequiredError
-
-        try:
-            await passkey_auth.assert_company_2fa_satisfied(db, company, user)
-        except TwoFactorRequiredError as refusal:
-            if caller.key is not None:
-                await refuse_key(db, post, caller.key, refusal)
-            raise
-
-    # Structural zero-books wall for OrganizationRole.EMPLOYEE (ansatt): refuse
-    # every non-portal company route inside the dependency layer before body
-    # validation so no accounting route can ever leak or fall back to 422.
-    if membership.role is OrganizationRole.EMPLOYEE:
-        subpath = normalized_path.removeprefix(company_prefix)
-        allowed_employee = (
-            (request.method == "GET" and subpath in ("", "/sikkerhet/2fa-policy"))
-            or subpath
-            in ("/timelister/meg", "/ansatt", "/min-lonn", "/agent-keys", "/godkjenninger")
-            or subpath.startswith(
-                ("/timelister/meg/", "/ansatt/", "/min-lonn/", "/agent-keys/", "/godkjenninger/")
-            )
-        )
-        if not allowed_employee:
-            from myntos.domain.identity.errors import PermissionDeniedError
-
-            refusal_err = PermissionDeniedError("role 'ansatt' lacks access to accounting routes")
-            if caller.key is not None:
-                await refuse_key(db, post, caller.key, refusal_err)
-            raise refusal_err
+    await _enforce_company_access_gates(
+        request,
+        db,
+        post,
+        company=company,
+        membership=membership,
+        user=user,
+        key_access=caller.key,
+    )
     return CompanyContext(
         company=company,
         membership=membership,
@@ -1000,6 +848,23 @@ def can_see_psd2(request: Request, context: CompanyContext) -> bool:
     return isinstance(replay, approvals.Replay) and replay.is_psd2
 
 
+def can_see_mottak_mail(request: Request, context: CompanyContext) -> bool:
+    """Whether the current caller may see Mottatt email / Søppelpost details.
+
+    Human sessions (including built-in site KI) always see Mottatt email and
+    Søppelpost details their role permits. External agent keys only see raw
+    email details or external Søppelpost sender addresses once their person
+    enabled ongoing Mottatt email reading (``mottak_mail_read_allowed``) or
+    during a single approved replay (``Replay.is_mottak_mail``).
+    """
+    if context.agent_key is None:
+        return True
+    if context.agent_key.mottak_mail_read_allowed:
+        return True
+    replay = request.scope.get(approvals.REPLAY_SCOPE)
+    return isinstance(replay, approvals.Replay) and replay.is_mottak_mail
+
+
 def get_document_storage() -> DocumentStorage:
     """The bilag storage backend, as a dependency so tests can substitute one."""
     return get_storage()
@@ -1014,93 +879,3 @@ def get_working_files() -> WorkingStore:
 
 
 Working = Annotated[WorkingStore, Depends(get_working_files)]
-
-
-def set_session_cookie(response: Response, token: str) -> None:
-    """Attach a session cookie to ``response``.
-
-    ``httponly`` keeps the token away from any script on the page, which is the
-    single most valuable property here: an XSS bug then cannot exfiltrate a
-    login. ``secure`` is off only in development, where there is no HTTPS.
-    """
-    settings = get_settings()
-    response.set_cookie(
-        key=settings.session_cookie_name,
-        value=token,
-        max_age=settings.session_lifetime_days * 24 * 60 * 60,
-        httponly=True,
-        secure=settings.session_cookie_secure,
-        # "lax", not "strict": the Google callback arrives as a cross-site
-        # top-level redirect, and "strict" would withhold the cookie we just
-        # set, leaving the user looking at a logged-out page.
-        samesite="lax",
-        domain=settings.session_cookie_domain,
-        path="/",
-    )
-
-
-def clear_session_cookie(response: Response) -> None:
-    """Remove the session cookie. Attributes must match the ones it was set with."""
-    settings = get_settings()
-    response.delete_cookie(
-        key=settings.session_cookie_name,
-        httponly=True,
-        secure=settings.session_cookie_secure,
-        samesite="lax",
-        domain=settings.session_cookie_domain,
-        path="/",
-    )
-
-
-# --- Which browser started a sign-in --------------------------------------------
-#
-# A provider's callback URL, code and state included, is an ordinary link, and
-# whoever started the flow can stop short of it and hand it to somebody else.
-# Opened in a stranger's browser, a login callback signed that browser into the
-# starter's account, so whatever the stranger then typed, uploaded or proved
-# with ID-porten landed on an account the starter could open. The state was
-# single-use and unguessable, which is no help when the attacker is the one who
-# was given it. So the browser that starts a flow is handed a cookie naming the
-# state, and only a callback that brings it back is honoured.
-
-
-def _flow_cookie(digest: str) -> str:
-    # One cookie per flow rather than one for all of them: a person who starts
-    # a Google link and then the switch to BankID before finishing the first
-    # must still be able to finish it. Each lapses with its attempt.
-    prefix = "__Host-" if get_settings().session_cookie_secure else ""
-    return f"{prefix}myntos_flow_{digest[:16]}"
-
-
-def bind_flow(
-    response: Response, state: str, lifetime: timedelta, *, cross_site_post: bool = False
-) -> None:
-    """Mark this browser as the one that started the flow with ``state``.
-
-    Host-only on the API. Uses ``SameSite=Lax`` for GET callbacks (Google,
-    Microsoft, BankID) and ``SameSite=None; Secure`` when ``cross_site_post`` is
-    True (Sign in with Apple ``response_mode=form_post``), because browsers do
-    not send ``SameSite=Lax`` cookies on cross-site POST requests. Holds a
-    digest rather than the state itself, which the callback URL already carries
-    in the clear.
-    """
-    digest = hash_token(state)
-    secure = get_settings().session_cookie_secure
-    samesite: Literal["lax", "none"] = "none" if (cross_site_post and secure) else "lax"
-    response.set_cookie(
-        key=_flow_cookie(digest),
-        value=digest,
-        max_age=int(lifetime.total_seconds()),
-        httponly=True,
-        secure=secure,
-        samesite=samesite,
-        # __Host- cookies require Path=/ and no Domain attribute.
-        path="/" if secure else "/api/v1/",
-    )
-
-
-def started_here(request: Request, state: str) -> bool:
-    """Whether this browser is the one that started the flow with ``state``."""
-    digest = hash_token(state)
-    cookie = request.cookies.get(_flow_cookie(digest))
-    return cookie is not None and hmac.compare_digest(cookie, digest)

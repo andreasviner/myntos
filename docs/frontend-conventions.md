@@ -82,6 +82,14 @@ the error it was trying to show. Both paths drew a blank page, with nothing in
 the console and nothing in the markup to suggest why. An id has to be unique
 against the layout, not only against the page.
 
+**Do not name non-cookie legal notices `.consent` / `#*-consent`, and use `maybe()` for blocker-sensitive slots.**
+Cookie-banner and annoyance blockers strip elements matching `.consent` or
+`[id*="consent"]`, and anti-bot blockers can remove `#turnstile-slot`. On
+`/registrer/`, a top-level `el('#register-consent')` crashed the entire script
+before provider buttons or submit handlers mounted. Use neutral names
+(`.terms-note` / `#register-terms`) and `maybe()` for auxiliary or
+blocker-sensitive DOM nodes.
+
 ## A line break in the markup is a space
 
 `astro.config.mjs` sets `compressHTML: true`. Astro 7 changed the default to
@@ -113,8 +121,7 @@ to "use the default".
   `502`) once after 1.2 s before surfacing an error. When `/auth/me` remains
   unreachable, `applyChrome()` keeps `myntos.signed-in`, `myntos.chrome`,
   `myntos.company`, and `data-auth="inn"` intact, withholds `SESSION_EVENT` and
-  `dataset.sessionReady` so `siteprefs.ts` never treats a signed-in user as an
-  anonymous visitor (SEC-31), and reveals `[data-session-unreachable]` with a
+  `dataset.sessionReady`, and reveals `[data-session-unreachable]` with a
   «Prøv igjen» probe. `redirectToLogin()` refuses to navigate to `/logg-inn/`
   while `isSessionUnreachable()` is true (unless `{ force: true }` is passed),
   hiding initial `.loading-box` placeholders inside `main.page` instead. The
@@ -272,6 +279,14 @@ to "use the default".
   has no option for quietly takes none, so with the option removed the form
   would send something other than the code the bilag or the corrected entry
   had, and show nothing wrong.
+- **Never store counterparty addresses in hidden or disabled DOM inputs.** Chrome
+  Autofill still extracts `.value` from `<div hidden>` and `<fieldset disabled>`
+  address fields (even with custom `autocomplete` tokens) when the form card
+  hides after an XHR save, prompting «Save address?» for a customer's billing
+  address. On `/faktura/`, `lib/faktura/buyer_fields.ts` keeps the six manual
+  buyer fields in JS state (`ctx.state.buyerDraft`), uses `data-buyer-field`
+  without `name` attributes, and leaves the DOM controls empty whenever the
+  manual buyer editor is closed.
 
 ## Work the server finishes after answering
 
@@ -438,14 +453,21 @@ deactivated account's category is not offered.
 search bar at the end of the tab bar powered by `lib/orgsearch.ts`. The
 `Tilpasning` tab puts `Firmalogo` (upload/replace/remove + switcher preview) at
 the top, followed by `Fakturering og betaling` (`Fakturanummerering`, `KID og
-OCR på faktura`, `Automatisk purreplan`, and `Utseende på faktura-PDF` — which
-holds both the 5 invoice PDF styles and the 4 company-logo PDF header layouts,
-each with its own dedicated «Vis eksempel» modal and an «Endre logo» jump back
-to `#selskap-logo`) and `Funksjoner og tillegg`. Every row is a
+OCR på faktura`, `Automatisk purreplan`, `Utseende på faktura-PDF` (with 5 styles and 4 PDF logo placements), and
+`Utseende på e-post` (with 5 styles and 5 email logo placements including
+`top_right`, each with dedicated «Vis eksempel» preview modals and an «Endre
+logo» jump back to `#selskap-logo`) and `Funksjoner og tillegg`. Every row is a
 collapsed-by-default `<details class="org-acc">` showing live status pills so
 the tab stays scannable on one viewport; `scrollToOrgSubAnchor()` automatically
 opens the target `<details>` (or closest ancestor `<details>`) whenever a hash
-link, setup step, or search hit jumps directly to a setting.
+link, setup step, or search hit jumps directly to a setting. `/faktura/#innstillinger` mirrors this same collapsed-by-default accordion
+pattern in exactly two unified cards — `Vanlige fakturaer` (`Fakturanummerering`,
+inline `KID og OCR på faktura`, `Firmalogo`, `Utseende på faktura-PDF`) and
+`Faste fakturaer` (`Oppsett for faste fakturaer` `#oppsett-faste`, `Utseende på
+e-post` `#epost-utseende`) — via the shared summary-pill formatters in
+`lib/invoice-settings-summary.ts` and auto-opens targeted rows on
+`#nummerserie`, `#kid`, `#firmalogo`, `#utseende`, `#innstillinger-faste` /
+`#oppsett-faste`, and `#epost-utseende` jumps.
 Keep `tabForOrgHash()` and `subAnchorIdForOrgHash()` backward-compatible for
 legacy fragments (`#ki`, `#efaktura`, `#enhetsregisteret`, `#logo`) and give
 every linked section a real matching `id` so `pnpm check:seo` stays green. Note
@@ -454,15 +476,24 @@ that `BaseLayout.astro` styles generic inputs with
 custom icon/pill inputs inside page stylesheets (such as `.org-search-input`)
 must qualify under a container + tag selector (for example
 `.org .org-search input.org-search-input`) so padding and radius are not
-overridden.
+overridden. When a page moves its global styles into imported CSS modules
+(`src/styles/organisasjon/*.css`), keep `import BaseLayout from
+'../layouts/BaseLayout.astro'` as the **first** frontmatter import ahead of any
+page-local components (such as `OrgBankIntegration.astro`) so Vite emits
+`BaseLayout.*.css` before the page CSS bundle. Likewise, scope horizontal
+inline-edit flex rules (`.org .org-endre > input, .org .org-endre > select`) to
+direct children so `flex-basis` never stretches inputs or selects inside nested
+column/grid forms vertically.
 
 ## Don't warn where you can decide
 
 A banner saying "this company is not VAT-registered" is not a substitute for
-selecting «Ikke mva-registrert» on the line and offering nothing else, which is
-what the line editor does, mirroring the restriction the backend puts on
-model-proposed lines. Reserve the banner for saying what has *already* been
-done. The same rule is why the company-setup form sends
+selecting «Ikke mva-registrert» on the line and offering only 0 % options
+(«Ikke mva-registrert» on `3100`, plus «Unntatt mva (utenfor mva-loven)» on
+`3200` for businesses with mixed activity), which is what the line editor does,
+mirroring the restriction the backend puts on model-proposed lines. Reserve the
+banner for saying what has *already* been done. The same rule is why the
+company-setup form sends
 `vat_registered` / `in_foretaksregisteret` / `organisation_form` straight from
 Enhetsregisteret instead of leaving them false and warning about it afterwards.
 
@@ -648,15 +679,14 @@ only when the visitor actively makes one: writing on every load would turn the
 default into a decision they never made, and make a later change of default
 invisible to everyone who had ever loaded the site.
 
-## Ad measurement (`lib/siteprefs.ts`)
+## Chromeless mobile legal view (`?app=1`)
 
-`PUBLIC_GOOGLE_ADS_ID` (set only in `frontend/.env.production`, unset in `.env.example` and self-hosted builds) enables Google Ads conversion measurement (`gtag/js?id=AW-…`) under Norwegian ekomloven § 3-15 and Google Consent Mode v2 (**Advanced mode**). The module keeps a neutral filename (`lib/siteprefs.ts`, not `adstracking.ts`) and is always loaded via dynamic `import('../lib/siteprefs').catch(() => undefined)` from client `<script>` blocks so an ad blocker can never break the shared header navigation or onboarding forms:
-
-- **Zero ad cookies before «Godta» + edge session stripping (SEC-31).** On production builds (`PUBLIC_GOOGLE_ADS_ID` set), `BaseLayout.astro` emits the official `<head>` `gtag/js` snippet (with `consent default` all `denied` and `ads_data_redaction: true`) on eligible static marketing pages so Google Ads' `Test connection` and crawler detect `AW-…` immediately. For every request carrying the `myntos_session` cookie or sensitive query parameters (`?epost=`, `?token=`, etc.), the edge Worker (`frontend/src/worker.ts`, deployed via `wrangler.deploy.jsonc`) strips both `<script>` tags with `HTMLRewriter` before HTML reaches the browser. `/logg-inn/` (which can carry `#totp_challenge=` in the fragment) skips the static `<head>` tag and falls back to `siteprefs.ts` after checking `window.location.hash`. Pressing «Godta» on `#samtykke-banner` (which gives «Avvis» and «Godta» identical size and visual weight) calls `gtag('consent', 'update', CONSENT_GRANTED_STATE)`. Pressing «Avvis» or revoking later (via «Informasjonskapsler» in the footer or on `/personvern/#informasjonskapsler`) pushes `consent update` to `denied` and expires Google's first-party cookies (`_gcl_*`, `_ga*`) without touching `myntos_session`.
-- **Never on accounting pages or anonymous feedback.** Only signed-out visitors on `PUBLIC_PAGES` / `PUBLIC_SECTIONS` minus `/tilbakemelding/` see the banner or auto-load the tag. Signed-in accounting pages never load Google scripts.
-- **Never on URLs carrying tokens or PII.** `hasSensitiveUrlData()` refuses to load `gtag/js` whenever `search` or `hash` carries `token`, `epost`, `navn`, `ref`, or an invitation `neste=` link, because `gtag/js` reads `window.location.href`. BankID signup removes `#token=…` first and hands off via a single-use `sessionStorage` flag (`myntos.pending-signup`) to `/registrert/`; Google/Microsoft OAuth signups arrive on `/registrert/#ny-konto=…`, which strips the fragment before `gtag/js` loads.
-- **Zero-PII sign-up conversion:** `sign_up` (`{ method }`) plus Google Ads `conversion` (`send_to: "${PUBLIC_GOOGLE_ADS_ID}/${PUBLIC_GOOGLE_ADS_SIGNUP_LABEL}"`, `value: 1.0`, `currency: 'NOK'`). Email signups fire on `/registrer/` right after `registerAccount()` succeeds and **before** `rememberAuth('inn')` while `/registrer/` is still a signed-out public page with no accounting DOM. Google, Microsoft, and BankID signups fire on `/registrert/` (`completeSignUpHandoff()`), a standalone zero-accounting hand-off page without `BaseLayout` or any API calls that immediately redirects to `/`. Under SEC-31, signed-in accounting pages (`/`, `/nytt-selskap/`) never inject `gtag/js`, so `trackFirstCompanyCreated()` remains a no-op.
-- **`dataLayer` must receive real `arguments`.** `ensureGtagStub()` uses a regular function pushing `arguments` (never a rest-parameter array), because Google's `gtag/js` ignores plain arrays pushed to `dataLayer`.
+When the mobile app opens `/personvern/`, `/vilkar/`, `/databehandleravtale/`,
+or `/ansvar/` with `?app=1` (and optional `?theme=light|dark`),
+`BaseLayout.astro`, `appView.ts`, and `app-view.css` hide site chrome and
+promotional banners, skip API/chrome bootstrapping, preserve `?app=1` on
+sibling legal links, and de-link internal commercial/signup/app links into
+non-clickable text.
 
 ## What search engines and AI assistants see
 
@@ -686,8 +716,7 @@ the mount, not when the module loads (`VerifyEmailNotice` is the example).
 Signed-in users can still read the public front page at `/?forside=1` (and
 public anchors like `/#kronel`, decided by `lib/homeview.ts` and applied in
 `BaseLayout`'s head script as `data-home-view="public"`): `data-auth="inn"`
-stays intact so SEC-31 (no Google tag or consent banner for signed-in sessions)
-still holds, and the signed-in return bar («Offentlig forside. … Tilbake til
+stays intact, and the signed-in return bar («Offentlig forside. … Tilbake til
 oversikten →») ships in `<template id="public-home-banner-view">` so crawlers
 never see it in raw HTML. The same rule applies to the signed-in navigation
 menus (`APP_MODULE_GROUPS`), company switcher, and contextual help drawer on
@@ -713,9 +742,9 @@ to a `noindex` application page outside `<template>`; the overview's text in the
 front page's HTML; a `Disallow` in `robots.txt`; and any literal `:global(`
 selector leaked into built `_astro/*.css` bundles.
 
-The front page's title says what Myntos is and costs («Myntos: gratis
-regnskapsprogram for AS og små bedrifter»), with the name first for the brand
-review; once the overview is mounted the tab says «Myntos» again.
+The front page's title says what Myntos is and costs («Myntos: moderne og
+gratis regnskapsprogram»), with the name first for the brand review; once the
+overview is mounted the tab says «Myntos» again.
 
 Nothing is refused in `robots.txt`. Google never reads the noindex of a page it
 may not fetch, and indexes the bare URL from any link to it instead; that is
@@ -723,11 +752,16 @@ what the old `Disallow` lines did for `/kontantstrom/` and three others.
 
 The rest of what a crawler reads lives in `BaseLayout`'s head:
 
-- **Structured data** is one schema.org `@graph`: the organisation (with `sameAs` links to the public repository, Kronel and developer site), the site,
-  the application (localized to `nb-NO` on Norwegian pages and `en` on
-  `/about/`, with `offers` at 0 NOK, `disambiguatingDescription`, and what is
-  not built yet in its description, because answer engines quote it) and a
-  `WebPage` node per page. A page adds its own nodes with the `schema` prop,
+- **Structured data** (`src/lib/structured_data.ts`) is one schema.org `@graph`:
+  the organisation (`sameAs` strictly scoped to its Enhetsregisteret record,
+  Myntos LinkedIn page, and Trustpilot when configured, never sister products
+  or separate sites), the site (`alternateName: "myntos.no"`), the application
+  (localized to `nb-NO` on Norwegian pages and `en` on `/about/`, with `sameAs`
+  anchored to GitHub, LinkedIn, SaaSHub, and Trustpilot, `offers` at 0 NOK,
+  `disambiguatingDescription`, and what is
+  not built yet in its description, because answer engines quote it), a
+  `SoftwareSourceCode` node (`codeRepository` pointing at GitHub and
+  `targetProduct` pointing at `#software`), and a `WebPage` node per page. A page adds its own nodes with the `schema` prop,
   built from the same data it renders: the questions on `/priser/`,
   `/gratis-regnskapsprogram/`, `/regnskapsprogram/*` and `/kalkulator/*` as
   `FAQPage` (plus `WebApplication` on `/kalkulator/*`), each moving guide as `BreadcrumbList` and
@@ -843,7 +877,7 @@ to slip into the English UI untranslated for four concrete reasons:
    strings present in `EN_COMMON` plus the active route's `pages/*.ts` bundle.
    Strings emitted by shared `src/lib/*.ts` modules loaded from `BaseLayout` or
    multiple pages (`helpdrawer.ts`, `kiinput.ts`, `mottak.ts`, `charts.ts`,
-   `siteprefs.ts`, `bank_payments.ts`, `psd2_pay_flow.ts`) leaked Norwegian on
+   `bank_payments.ts`, `psd2_pay_flow.ts`) leaked Norwegian on
    other routes whenever their translations lived only inside one page bundle.
 3. **Async `textContent +=` races:** appending a Norwegian sentence with
    `el.textContent += ' ...'` inside a `.then()` runs after `MutationObserver`
@@ -872,3 +906,25 @@ To prevent regressions:
   bindings, and transitive local helper functions), skips `t(nb, en)` and
   `isEnglish()` branches, and fails CI if any string or Norwegian template
   literal is missing from its target bundle.
+
+## Decimal formatting (PostgreSQL `Numeric` trailing zeros)
+
+In production PostgreSQL (Neon), fixed-scale columns (`Numeric(24, 6)`,
+`Numeric(38, 4)`, `Numeric(14, 3)`, `Numeric(9, 6)`, `Numeric(18, 8)`) return
+decimal strings padded to the full column scale (`"1.000"`, `"10.0000"`,
+`"0.000"`, `"25.000000"`, `"11.42500000"`), whereas SQLite in pytest keeps
+unpadded values (`"1"`, `"10"`, `"25"`). Never render raw API decimal strings
+or bare `.replace('.', ',')` into inputs or labels — always format through the
+zero-float, locale-aware helpers in `src/lib/format.ts`:
+
+- `formatDecimalInput(raw)` for quantities, percentages, discounts, and hours
+  in `<input inputmode="decimal">` fields or inline percentages (`"1.000"` →
+  `"1"`, `"25.000000"` → `"25"`, `"12.5000"` → `"12,5"` / `"12.5"`).
+- `formatPriceInput(raw)` for unit/cost price inputs (`"10.0000"` → `"10"`,
+  `"10.5000"` → `"10,50"`, `"10.5625"` → `"10,5625"`).
+- `formatDecimalDisplay(raw)` for display cells that also want thousands
+  grouping (`"1250.500"` → `"1 250,5"` / `"1,250.5"`).
+- `formatExchangeRateValue(raw)` for FX rates (`"1.00000000"` → `"1"`,
+  `"11.42500000"` → `"11,4250"`).
+- On the backend, use `clean_decimal(...)` and `percent(...)` from
+  `myntos.domain.faktura.vat` when serializing quantities and percentages.

@@ -81,7 +81,11 @@ def test_the_account_given_at_signup_becomes_the_primary(client: TestClient) -> 
         {
             "id": id_of(created.json(), DRIFT),
             "account": DRIFT,
+            "account_kind": "norsk_bank",
+            "currency": "NOK",
+            "ledger_account_number": None,
             "label": None,
+            "bank_name": None,
             "iban": None,
             "bic": None,
             "is_primary": True,
@@ -447,3 +451,204 @@ def test_account_ocr_kid_format_length_and_modulus_validation(client: TestClient
     )
     assert bad_mod.status_code == 422
     assert bad_mod.json()["code"] == "invalid_bank_account"
+
+
+# --- Non-Norwegian, brokerage (1960), and foreign bank accounts ---------------------
+
+
+def test_brokerage_and_foreign_accounts_auto_create_1960_subaccounts(client: TestClient) -> None:
+    """Brokerage (e.g. Nordnet) and foreign accounts provision 1960, 1961... as bank GL accounts."""
+    company = signed_in_company(client)
+    cid = company["id"]
+
+    # Adding a brokerage account first does NOT make it primary for invoicing.
+    nordnet = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/bankkontoer",
+        json={
+            "account": "Nordnet-12345678",
+            "label": "Nordnet AF-konto",
+            "account_kind": "aksjemegler",
+            "currency": "NOK",
+        },
+    )
+    assert nordnet.status_code == 201, nordnet.text
+    nordnet_row = nordnet.json()["bank_accounts"][0]
+    assert nordnet_row["account_kind"] == "aksjemegler"
+    assert nordnet_row["ledger_account_number"] == "1960"
+    assert nordnet_row["is_primary"] is False
+    assert nordnet_row["currency"] == "NOK"
+
+    # A second non-Norwegian account (foreign bank in EUR) automatically gets 1961.
+    wise = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/bankkontoer",
+        json={
+            "account": "BE68539007547034",
+            "label": "Wise EUR",
+            "account_kind": "utenlandsk_bank",
+            "currency": "EUR",
+            "iban": "BE68 5390 0754 7034",
+            "bic": "TRWIBEB1",
+        },
+    )
+    assert wise.status_code == 201, wise.text
+    wise_row = next(a for a in wise.json()["bank_accounts"] if a["label"] == "Wise EUR")
+    assert wise_row["account_kind"] == "utenlandsk_bank"
+    assert wise_row["ledger_account_number"] == "1961"
+    assert wise_row["currency"] == "EUR"
+    assert wise_row["is_primary"] is False
+
+    # A foreign bank account with valid IBAN can explicitly be promoted to primary.
+    promoted_wise = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/bankkontoer/{wise_row['id']}",
+        json={"is_primary": True},
+    )
+    assert promoted_wise.status_code == 200, promoted_wise.text
+    assert (
+        next(a for a in promoted_wise.json()["bank_accounts"] if a["id"] == wise_row["id"])[
+            "is_primary"
+        ]
+        is True
+    )
+
+    # Verify both 1960 and 1961 exist in the chart of accounts as active bank accounts (SAF-T 1920).
+    chart = client.get(f"/api/v1/companies/{cid}/kontoplan")
+    assert chart.status_code == 200, chart.text
+    by_no = {acc["number"]: acc for acc in chart.json()["accounts"]}
+    assert "1960" in by_no
+    assert by_no["1960"]["is_bank_account"] is True
+    assert by_no["1960"]["grouping_code"] == "1920"
+    assert "Nordnet" in by_no["1960"]["description"]
+    assert "1961" in by_no
+    assert by_no["1961"]["is_bank_account"] is True
+
+    # Brokerage account cannot be promoted to primary or enable OCR.
+    bad_primary = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/bankkontoer/{nordnet_row['id']}",
+        json={"is_primary": True},
+    )
+    assert bad_primary.status_code == 422
+    assert bad_primary.json()["code"] == "invalid_bank_account"
+
+    bad_ocr = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/bankkontoer/{nordnet_row['id']}",
+        json={"ocr_enabled": True},
+    )
+    assert bad_ocr.status_code == 422
+    assert bad_ocr.json()["code"] == "invalid_bank_account"
+
+    # Cashflow entries can book directly against 1960 when payment_method is bank.
+    cf = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/cashflow",
+        json={
+            "type_code": "bankgebyr",
+            "occurred_on": f"{THIS_YEAR}-04-10",
+            "gross_amount": "79.00",
+            "description": "Depotgebyr Nordnet",
+            "payment_method": "bank",
+            "payment_account_number": "1960",
+        },
+    )
+    assert cf.status_code == 201, cf.text
+
+    # Passing payment_account_number with non-bank payment_method is refused (no silent override).
+    conflict = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/cashflow",
+        json={
+            "type_code": "bankgebyr",
+            "occurred_on": f"{THIS_YEAR}-04-11",
+            "gross_amount": "79.00",
+            "description": "Konflikt",
+            "payment_method": "kredittkort",
+            "payment_account_number": "1960",
+        },
+    )
+    assert conflict.status_code == 422
+    assert conflict.json()["code"] == "invalid_account_number"
+
+
+def test_brokerage_account_cannot_be_used_on_invoice_or_setup_bank_step(
+    client: TestClient,
+) -> None:
+    """A brokerage-only company still lacks an invoice bank account and refuses invoice drafts."""
+    company = signed_in_company(client)
+    cid = company["id"]
+    added = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/bankkontoer",
+        json={
+            "account": "Nordnet-555555",
+            "label": "Nordnet",
+            "account_kind": "aksjemegler",
+            "currency": "NOK",
+        },
+    )
+    assert added.status_code == 201, added.text
+    broker_id = added.json()["bank_accounts"][0]["id"]
+
+    # Company setup still lists bankkonto as pending when only a brokerage account exists.
+    setup = client.get(f"/api/v1/companies/{cid}/oppsett")
+    assert setup.status_code == 200, setup.text
+    bank_step = next(s for s in setup.json()["steps"] if s["code"] == "bankkonto")
+    assert bank_step["completed"] is False
+
+    # Adding a customer and attempting to draft an invoice targeting the broker account fails.
+    party = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={"name": "Kunde AS", "party_type": "kunde", "orgnr": "915933149"},
+    )
+    assert party.status_code == 201, party.text
+    draft = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura",
+        json={
+            "party_id": party.json()["id"],
+            "issue_date": f"{THIS_YEAR}-05-01",
+            "due_date": f"{THIS_YEAR}-05-15",
+            "bank_account_id": broker_id,
+            "lines": [
+                {
+                    "description": "Konsulenttjenester",
+                    "quantity": "1",
+                    "unit_price": "1000.00",
+                    "tax_code": "0",
+                }
+            ],
+        },
+    )
+    assert draft.status_code == 422
+    assert draft.json()["code"] == "invalid_bank_account"
+
+
+def test_connected_bank_name_resolution_prefers_id_and_falls_back_to_digits(
+    client: TestClient,
+) -> None:
+    """Synced PSD2 account names resolve cleanly by linked id or Norwegian 11-digit account."""
+    from myntos.domain.bank.service import resolve_connected_bank_name
+
+    lookup = ({10: "Firmak"}, {"42146010339": "Sponset"})
+    assert resolve_connected_bank_name(10, "42143341180", lookup) == "Firmak"
+    assert resolve_connected_bank_name(99, "4214.60.10339", lookup) == "Sponset"
+    assert resolve_connected_bank_name(99, "NO9342146010339", lookup) == "Sponset"
+    assert resolve_connected_bank_name(99, "15062033158", lookup) is None
+    assert resolve_connected_bank_name(10, "42143341180", None) is None
+
+    company = a_company_with(client, DRIFT)
+    assert company["bank_accounts"][0]["bank_name"] is None

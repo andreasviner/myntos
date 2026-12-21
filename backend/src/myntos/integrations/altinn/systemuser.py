@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -53,6 +54,7 @@ SCOPE_READ = "altinn:authentication/systemuser.request.read"
 _PATH = "/authentication/api/v1/systemuser/request/vendor"
 
 _HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+_ALTINN_ERROR_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 
 
 def _client() -> httpx.AsyncClient:
@@ -60,8 +62,35 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
 
 
+def _altinn_error_code(response: httpx.Response) -> str | None:
+    """Extract Altinn's short machine error code (e.g. ``AUTH-00001``) without PII."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    raw = payload.get("code")
+    if isinstance(raw, str):
+        code = raw.strip()
+        if _ALTINN_ERROR_CODE_RE.fullmatch(code):
+            return code
+    return None
+
+
 class SystemUserError(Exception):
     """Altinn refused a system-user call."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        error_code: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.error_code = error_code
 
 
 @dataclass(frozen=True)
@@ -126,6 +155,7 @@ async def request_system_user(
     resources: tuple[str, ...],
     access_packages: tuple[str, ...] = (),
     settings: Settings | None = None,
+    suppress_error_codes: frozenset[str] = frozenset(),
 ) -> SystemUserRequest:
     """Ask a customer to approve a system user for this system.
 
@@ -173,10 +203,24 @@ async def request_system_user(
             logger.error("Altinn system-user POST failed: %s", type(error).__name__, exc_info=error)
             raise SystemUserError(f"could not reach Altinn at {base}") from error
     if response.status_code not in (httpx.codes.OK, httpx.codes.CREATED):
-        logger.error("Altinn system-user POST answered HTTP %d", response.status_code)
+        code = _altinn_error_code(response)
+        if code is not None and code in suppress_error_codes:
+            logger.warning(
+                "Altinn system-user POST answered HTTP %d (code=%s)",
+                response.status_code,
+                code,
+            )
+        else:
+            logger.error(
+                "Altinn system-user POST answered HTTP %d (code=%s)",
+                response.status_code,
+                code or "unknown",
+            )
         raise SystemUserError(
             f"Altinn refused the system-user request ({response.status_code}): "
-            f"{response.text[:400]}"
+            f"{response.text[:400]}",
+            status_code=response.status_code,
+            error_code=code,
         )
     try:
         payload = response.json()

@@ -11,6 +11,11 @@ from myntos.domain.mva.codes import MVA_CODES, CodeKind
 from myntos.saft.reader import SourceLine, SourceTax
 from myntos.saft.voucher_import.types import _BASE_ROUNDING, _SPESIFIKASJON_PREFIXES, ZERO
 
+#: SAF-T XSD placeholders for unmapped ``StandardTaxCode`` or empty VAT markers.
+#: Skatteetaten's SAF-T Financial v1.30/v1.40 XSD explicitly prescribes ``NA``
+#: when an internal tax code cannot be mapped to a Norwegian standard code.
+_PLACEHOLDER_TAX_CODES = frozenset({"", "NA", "N/A", "NOTAPPLICABLE", "NOTAVAILABLE", "NONE"})
+
 
 def vat_home(number: str) -> str:
     """2700 for any output VAT sub-account (270x), 2710 for any input one (271x)."""
@@ -23,10 +28,12 @@ def vat_home(number: str) -> str:
 
 def split_code(code: str) -> tuple[str, str | None]:
     """``("3", "uttak")`` for Tripletex's ``UTTAK-3``; the code itself otherwise."""
+    cleaned = code.strip()
+    upper = cleaned.upper()
     for prefix, spesifikasjon in _SPESIFIKASJON_PREFIXES:
-        if code.upper().startswith(prefix):
-            return code[len(prefix) :], spesifikasjon.value
-    return code, None
+        if upper.startswith(prefix):
+            return cleaned[len(prefix) :], spesifikasjon.value
+    return cleaned, None
 
 
 def normalize_standard_tax_code(code: str) -> str:
@@ -35,6 +42,51 @@ def normalize_standard_tax_code(code: str) -> str:
     if cleaned.isdigit() and len(cleaned) > 1:
         return str(int(cleaned))
     return cleaned
+
+
+def is_placeholder_tax_code(code: str | None) -> bool:
+    """Whether ``code`` is empty or an XSD placeholder such as ``NA``."""
+    if code is None:
+        return True
+    return code.strip().upper() in _PLACEHOLDER_TAX_CODES
+
+
+def lookup_file_standard_code(code: str, file_codes: Mapping[str, str]) -> str | None:
+    """Look up ``code`` in ``TaxTable`` (exact match first, then case-insensitive)."""
+    direct = file_codes.get(code)
+    if direct is not None:
+        return direct
+    folded = code.strip().upper()
+    if not folded:
+        return None
+    for key, value in file_codes.items():
+        if key.strip().upper() == folded:
+            return value
+    return None
+
+
+def resolve_tax_code(code: str, file_codes: Mapping[str, str]) -> tuple[str, str | None, bool]:
+    """Resolve a file's ``TaxCode`` to ``(standard_code, spesifikasjon, mapped_to_na)``.
+
+    Per Skatteetaten's SAF-T XSD, ``<StandardTaxCode>NA</StandardTaxCode>``
+    marks an internal code that has no standard mapping. ``NA`` must never
+    shadow a standard code already carried in ``TaxCode`` itself (e.g.
+    ``TaxCode="0"`` or ``"3"`` with ``StandardTaxCode="NA"``), and returning
+    ``mapped_to_na=True`` lets the planner drop unmapped 0 % / 0.00 kr codes
+    cleanly without silently dropping non-zero VAT.
+    """
+    stripped, spesifikasjon = split_code(code)
+    raw_mapped = lookup_file_standard_code(code, file_codes)
+    if raw_mapped is not None:
+        if is_placeholder_tax_code(raw_mapped):
+            return normalize_standard_tax_code(stripped), spesifikasjon, True
+        mapped_stripped, mapped_spec = split_code(raw_mapped)
+        return (
+            normalize_standard_tax_code(mapped_stripped),
+            spesifikasjon or mapped_spec,
+            False,
+        )
+    return normalize_standard_tax_code(stripped), spesifikasjon, False
 
 
 def vat_as_kept(line: SourceLine, file_codes: Mapping[str, str]) -> SourceLine:
@@ -94,8 +146,7 @@ def _ordinary(
     line: SourceLine, tax: SourceTax, file_codes: Mapping[str, str], *, alone: bool
 ) -> SourceTax:
     """An ordinary code's entry, its VAT on its line's side and a base of 0 read off the line."""
-    stripped, spesifikasjon = split_code(tax.code)
-    standard = normalize_standard_tax_code(file_codes.get(tax.code) or stripped)
+    standard, spesifikasjon, _ = resolve_tax_code(tax.code, file_codes)
     known = MVA_CODES.get(standard)
     if spesifikasjon is not None or known is None or known.kind is CodeKind.OMVENDT:
         return tax
@@ -133,8 +184,7 @@ def _reverse_charge_single(
       credit refund); move it onto the line's own side so ``mva.melding``
       computes the output return line identically to locally posted vouchers.
     """
-    stripped, spesifikasjon = split_code(tax.code)
-    standard = normalize_standard_tax_code(file_codes.get(tax.code) or stripped)
+    standard, spesifikasjon, _ = resolve_tax_code(tax.code, file_codes)
     known = MVA_CODES.get(standard)
     if spesifikasjon is not None or known is None or known.kind is not CodeKind.OMVENDT:
         return tax
@@ -183,9 +233,8 @@ def _reverse_charge_merged(line: SourceLine, file_codes: Mapping[str, str]) -> S
         abs(second.base),
     ):
         return None
-    known = MVA_CODES.get(
-        normalize_standard_tax_code(file_codes.get(first.code) or split_code(first.code)[0])
-    )
+    standard, _, _ = resolve_tax_code(first.code, file_codes)
+    known = MVA_CODES.get(standard)
     if known is None or known.kind is not CodeKind.OMVENDT:
         return None
     owed = [tax.credit_tax for tax in line.taxes if tax.credit_tax and not tax.debit_tax]

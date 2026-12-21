@@ -43,7 +43,7 @@ driftsgren set up, with payments on it:
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Ingen avdelinger, prosjekter eller driftsgrener ennå» | Nothing is set up | Set one up, or ask an «Administrator» or «Eier» |
-| Everything is under «Uten avdeling» | The payments were posted without a value | Put new payments on one; an old one is moved by correcting it under «Betaling» |
+| Everything is under «Uten avdeling» | The payments were posted without a value | Put new payments on one; an old one is moved by correcting it under «Bokfør» |
 
 ## Good to know
 

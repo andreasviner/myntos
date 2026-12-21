@@ -18,6 +18,7 @@ year after.
 - «Hvordan leverer jeg skattemeldingen for enkeltpersonforetaket mitt?»
 - «KI-en min ba meg sende skattemeldingen. Hva gjør jeg?»
 - «Hvordan leverer jeg næringsspesifikasjonen?»
+- «Kan Myntos sende inn skattemeldingen automatisk?»
 - "How do I file my AS or ENK tax return from Myntos?"
 
 ## Before they start
@@ -88,6 +89,12 @@ year after.
   Skatteetaten»), or enter fremførbart underskudd, inngående egenkapital, and
   midlertidige forskjeller directly before checking.
 - Paying the tax is separate, after Skatteetaten's tax settlement.
+- **Direct Altinn filing vs. automatic unattended filing:** Myntos builds,
+  validates, and submits the tax return and næringsspesifikasjon directly to
+  Skatteetaten through Altinn from `/skattemelding/` (you do not need to copy
+  figures manually into Altinn). However, Skatteetaten's rules require personal
+  ID-porten confirmation for final tax-return submission, so Myntos cannot file
+  automatically in the background without your approval.
 
 ## Related
 

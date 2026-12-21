@@ -219,10 +219,13 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
   function renderPsd2Accounts(accounts: ConnectedBankAccount[]): void {
     psd2SyncList.replaceChildren();
     if (!mayWrite(ctx) || accounts.length === 0) {
+      ctx.hasPsd2Accounts = false;
       show(psd2SyncAllBtn, false);
       show(psd2SyncCard, false);
+      ctx.actions.syncImportDisclosureDefault();
       return;
     }
+    ctx.hasPsd2Accounts = true;
     show(psd2SyncAllBtn, true);
     for (const acc of accounts) {
       const li = document.createElement('li');
@@ -230,7 +233,11 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
 
       const main = document.createElement('div');
       main.className = 'psd2-acct-main';
-      const title = node('strong', acc.name || acc.bban || acc.iban || acc.external_account_id);
+      const title = node(
+        'strong',
+        acc.name || acc.bban || acc.iban || acc.external_account_id,
+        'psd2-acct-name',
+      );
       const acctNum = acc.bban ? kontonummer(acc.bban) : acc.iban || acc.external_account_id;
       const metaParts = [`${acctNum} · ${acc.currency}`];
       if (acc.booked_balance !== null) {
@@ -266,7 +273,7 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
       const balBtn = node(
         'button',
         t('Oppdater saldo', 'Refresh balance'),
-        'btn btn-ghost btn-small',
+        'btn btn-ghost btn-tiny',
       );
       balBtn.type = 'button';
       balBtn.addEventListener('click', async () => {
@@ -299,7 +306,7 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
       const syncBtn = node(
         'button',
         t('Synkroniser fra bank (PSD2)', 'Sync from bank (PSD2)'),
-        'btn btn-primary btn-small',
+        'btn btn-soft btn-tiny',
       );
       syncBtn.type = 'button';
       syncBtn.addEventListener('click', async () => {
@@ -315,6 +322,7 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
           ]);
         } catch (error: unknown) {
           if (error instanceof ApiError && error.code === UNKNOWN_STATEMENT_ACCOUNT) {
+            ctx.importDetails.open = true;
             el('#unknown-account-text').textContent = `${error.message}.`;
             show(el('#unknown-account'), true);
             return;
@@ -339,6 +347,7 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
       psd2SyncList.append(li);
     }
     show(psd2SyncCard, true);
+    ctx.actions.syncImportDisclosureDefault();
   }
 
   let psd2AutoFetchInFlight = false;

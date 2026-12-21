@@ -1,0 +1,456 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import '../../styles/llms-docs.css';
+import Mascot from '../../components/Mascot.astro';
+import {
+  ALL_AGENT_SKILLS,
+  HELP_AREA_SUMMARIES,
+  LLMS_DOC_STATS,
+  LLMS_DOCS_VERIFIED,
+} from '../../lib/llms_docs';
+
+/**
+ * Offentlig og etterprøvbar oversikt over LLM-dokumentasjon og KI-støtte i
+ * Myntos (`/llms/`).
+ *
+ * Tallene for antall hjelpeartikler, fagområder og API-ferdigheter beregnes
+ * direkte fra `docs/agents/` ved bygging (`lib/llms_docs.ts`), så siden aldri
+ * glir fra det som faktisk publiseres under `/llms.txt`, `/llms/help/` og
+ * `/llms/skills/`.
+ */
+
+const { helpArticleCount, helpAreaCount, skillCount } = LLMS_DOC_STATS;
+
+const pageTitle = 'LLM-dokumentasjon og KI-støtte i Myntos';
+const pageDescription = `Slik forstår ChatGPT, Claude, Gemini og innebygd KI hele Myntos: ${helpArticleCount} test-verifiserte hjelpeartikler, ${skillCount} API-ferdigheter, llms.txt og Remote MCP.`;
+
+const supportLayers = [
+  {
+    layer: 'Innebygd i Myntos',
+    audience: 'Deg som jobber i nettleseren',
+    whatYouGet:
+      'Kontekstuell sidehjelp (?) på hver side, Kontohjelp (NS 4102 og regnskapsordbok) og innebygd KI-chat i Norge og EU som leser regnskapet ditt uten modelltrening.',
+    cost: '0 kr («Lite» ubegrenset)',
+  },
+  {
+    layer: 'Din egen KI som veileder',
+    audience: 'ChatGPT, Claude, Gemini, Perplexity eller lokal modell',
+    whatYouGet: `${helpArticleCount} oppgaveartikler over ${helpAreaCount} fagområder med eksakte norske knappenavn i «», rollekrav og feilmeldinger, samlet i /llms.txt og /llms-full.txt.`,
+    cost: '0 kr, uten innlogging',
+  },
+  {
+    layer: 'Din egen KI-agent i regnskapet',
+    audience: 'Claude, ChatGPT, Cursor, Codex eller egne skript',
+    whatYouGet: `${skillCount} API-ferdigheter, OpenAPI 3.1 og Remote MCP Server (OAuth 2.1 + PKCE) med finkornet tilgang og menneskelig godkjenning før innsending.`,
+    cost: '0 kr, per selskap',
+  },
+] as const;
+
+const machineEndpoints = [
+  {
+    path: '/llms.txt',
+    href: '/llms.txt',
+    format: 'text/plain',
+    purpose: `Hovedindeks for KI-assistenter og agenter: produktfakta, sikkerhetsregler og lenker til alle ${skillCount} ferdigheter og ${helpArticleCount} hjelpeartikler.`,
+  },
+  {
+    path: '/llms-full.txt',
+    href: '/llms-full.txt',
+    format: 'text/plain',
+    purpose:
+      'Samlet produktoversikt generert direkte fra pris-, selskapsform- og sammenligningstabellene på nettsiden, slik at KI-søk får oppdaterte tall i ett kall.',
+  },
+  {
+    path: '/llms/help/index.json',
+    href: '/llms/help/index.json',
+    format: 'application/json',
+    purpose:
+      'Maskinlesbar metadata-indeks over alle hjelpeartiklene med tittel, beskrivelse, tema og hvilke sider hver artikkel hører til.',
+  },
+  {
+    path: '/llms/help/<område>/<tema>.md',
+    href: '/llms/help/invoices/issue-an-invoice.md',
+    format: 'text/markdown',
+    purpose:
+      'En kort steg-for-steg-artikkel per oppgave for en KI uten API-nøkkel som veileder deg i nettleseren.',
+  },
+  {
+    path: '/llms/skills/<navn>.md',
+    href: '/llms/skills/myntos-connect.md',
+    format: 'text/markdown',
+    purpose:
+      'En ferdighet per fagområde i Agent Skills-format med eksakte API-ruter, desimalstrenger og hva som må bekreftes før bokføring.',
+  },
+  {
+    path: 'https://api.myntos.no/api/v1/openapi.json',
+    href: 'https://api.myntos.no/api/v1/openapi.json',
+    format: 'OpenAPI 3.1 JSON',
+    purpose:
+      'Full, live API-spesifikasjon for over 850 endepunkter med tilgangsnivå og godkjenningskrav per rute.',
+  },
+  {
+    path: 'https://api.myntos.no/api/v1/mcp',
+    href: '/api/#sdk',
+    format: 'Streamable HTTP MCP',
+    purpose:
+      'Remote MCP Server med OAuth 2.1 + PKCE og automatisk oppdagelse for ChatGPT, Claude, Gemini og Cursor.',
+  },
+] as const;
+
+const faqs = [
+  {
+    q: 'Koster det noe å bruke ChatGPT, Claude eller MCP sammen med Myntos?',
+    a: 'Nei. Både LLM-dokumentasjonen, hele REST-API-et og Remote MCP Server er inkludert til 0 kr for alle selskaper, uten søknadsprosess eller ekstra integrasjonspakke.',
+  },
+  {
+    q: 'Kan en ekstern KI bokføre eller sende inn noe til Skatteetaten uten at jeg godkjenner?',
+    a: 'Du velger selv rettigheter per nøkkel (lese, skrive utkast eller bokføre) og kan kreve godkjenning for hver handling. Alt som sendes ut av Myntos til Skatteetaten eller Altinn venter alltid på deg under Godkjenning og sendes med din egen ID-porten. Ingen API-nøkkel kan flytte penger, endre kontonummer eller styre brukertilgang.',
+  },
+  {
+    q: 'Hvorfor er hjelpeartiklene under /llms/help/ skrevet på engelsk med norske knappenavn?',
+    a: 'Språkmodeller følger tekniske oppskrifter mest presist på engelsk, mens selve knappene, menyene og feilmeldingene på skjermen står på norsk bokmål i anførselstegn («»). Da kan både norske og engelsktalende brukere spørre sin egen KI på valgfritt språk og likevel få nøyaktig riktig knappenavn.',
+  },
+  {
+    q: 'Må jeg bruke KI for å få hjelp i Myntos?',
+    a: 'Nei. Du kan slå av all innebygd KI i selskapsinnstillingene og fortsatt bruke Kontohjelp, NS 4102-oppslaget, regnskapsordboken, hjelpeartiklene og vanlig e-postkontakt på kontakt@myntos.no. Vil du ha et helt manuelt regnskapsprogram uten KI, finnes også søsterprogrammet Kronel.',
+  },
+] as const;
+
+const promptExample =
+  'Les https://myntos.no/llms.txt og forklar steg for steg hvordan jeg oppretter og sender en EHF-faktura i Myntos.';
+const mcpServerUrl = 'https://api.myntos.no/api/v1/mcp';
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: 'LLM-dokumentasjon og KI-støtte',
+        item: 'https://myntos.no/llms/',
+      },
+    ],
+  },
+  {
+    '@type': 'TechArticle',
+    '@id': 'https://myntos.no/llms/#article',
+    headline: pageTitle,
+    description: pageDescription,
+    inLanguage: 'nb-NO',
+    dateModified: LLMS_DOCS_VERIFIED,
+    author: { '@id': 'https://myntos.no/#organization' },
+    publisher: { '@id': 'https://myntos.no/#organization' },
+    about: { '@id': 'https://myntos.no/#software' },
+    mainEntityOfPage: { '@id': 'https://myntos.no/llms/#webpage' },
+  },
+  {
+    '@type': 'FAQPage',
+    '@id': 'https://myntos.no/llms/#faq',
+    mainEntity: faqs.map((item) => ({
+      '@type': 'Question',
+      name: item.q,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: item.a,
+      },
+    })),
+  },
+];
+---
+
+<BaseLayout
+  title={pageTitle}
+  description={pageDescription}
+  width="wide"
+  schema={schema}
+  dateModified={LLMS_DOCS_VERIFIED}
+>
+  <div class="llm-page">
+    <header class="page-banner llm-hero">
+      <div class="page-banner-copy">
+        <h1>LLM-dokumentasjon og KI-støtte i Myntos</h1>
+        <p class="lead">
+          Mange bruker ChatGPT, Claude, Gemini eller innebygd KI når de lurer på regnskap. Derfor
+          publiserer Myntos en åpen, maskinlesbar dokumentasjon av hele programmet: hver side, hver
+          knapp, hvert mva-unntak og hvert API-kall, holdt oppdatert automatisk av testene våre.
+        </p>
+        <p class="actions">
+          <a class="btn btn-primary" href="/llms.txt">Åpne llms.txt</a>
+          <a class="btn btn-ghost" href="/llms-full.txt">Åpne llms-full.txt</a>
+          <a class="btn btn-ghost" href="/kontohjelp/">Hjelp og Kontohjelp</a>
+          <a class="btn btn-ghost" href="/api/">API og utviklere</a>
+        </p>
+      </div>
+      <div class="page-banner-art">
+        <Mascot pose="ki" width={144} />
+      </div>
+    </header>
+
+    <section class="card llm-section" aria-labelledby="layers-title">
+      <h2 id="layers-title">Tre lag med veiledning og KI-støtte</h2>
+      <p class="llm-lead">
+        Uansett om du ønsker rask hjelp rett inne i regnskapet eller foretrekker din egen
+        KI-assistent, bygger svarene på de samme åpne reglene og dokumentene.
+      </p>
+      <div class="table-wrap">
+        <table class="llm-table">
+          <thead>
+            <tr>
+              <th scope="col">Lag</th>
+              <th scope="col">Hvem det passer for</th>
+              <th scope="col">Hva du får</th>
+              <th scope="col">Pris</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              supportLayers.map((row) => (
+                <tr>
+                  <td data-label="Lag">
+                    <strong>{row.layer}</strong>
+                  </td>
+                  <td data-label="Hvem det passer for">{row.audience}</td>
+                  <td data-label="Hva du får">{row.whatYouGet}</td>
+                  <td data-label="Pris">
+                    <span class="llm-pill">{row.cost}</span>
+                  </td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="llm-section llm-band" aria-labelledby="freshness-title">
+      <div class="llm-two-col">
+        <div class="llm-prose">
+          <h2 id="freshness-title">Hvorfor dokumentasjonen ikke blir utdatert</h2>
+          <p>
+            Vanlige hjelpesentre blir fort hengende etter når knapper flyttes eller nye regler kommer.
+            I Myntos ligger alle {helpArticleCount} hjelpeartiklene og {skillCount} API-ferdighetene
+            rett i kildekoden og leses inn ved hvert bygg.
+          </p>
+          <p>
+            En egen testpakke (<code>test_agent_surface.py</code>) stopper enhver kodeendring dersom
+            en ny side mangler hjelpeartikkel, en ny API-rute mangler en ferdighet, eller en lenke i
+            <code>llms.txt</code> peker på en fil som ikke finnes. Samtidig bygges
+            <code>/llms-full.txt</code> direkte fra de samme datatabellene som viser priser,
+            selskapsformer og sammenligninger på nettsiden.
+          </p>
+          <ul class="llm-list">
+            <li>
+              <strong>Eksakte etiketter:</strong> hjelpeartiklene gjengir de faktiske norske
+              knappenavnene i «», slik at en KI slipper å gjette hvor du skal klikke.
+            </li>
+            <li>
+              <strong>Lovkrav rett i oppskriften:</strong> bokføringsregler, irreversibel utstedelse
+              av faktura, kreditnota og mva-unntak står beskrevet der valgene tas.
+            </li>
+            <li>
+              <strong>Etterprøvbart i offentlig kildekode:</strong> se hele kontrollen i
+              <a
+                href="https://github.com/andreasviner/myntos/blob/main/backend/tests/test_agent_surface.py"
+                rel="noopener"
+              >
+                test_agent_surface.py på GitHub
+              </a>.
+            </li>
+          </ul>
+        </div>
+
+        <aside class="card llm-try-box" aria-labelledby="try-title">
+          <h3 id="try-title">Prøv det selv i din egen KI</h3>
+          <p class="llm-try-intro">
+            Lim inn en av linjene under i ChatGPT, Claude, Gemini eller en lokal modell som kan lese
+            nettsider:
+          </p>
+          <div class="llm-snippet">
+            <div class="llm-snippet-head">
+              <span>Spør om en konkret oppgave</span>
+              <button
+                type="button"
+                class="btn btn-ghost btn-small"
+                data-copy-text={promptExample}
+              >
+                Kopier
+              </button>
+            </div>
+            <pre><code>{promptExample}</code></pre>
+          </div>
+          <div class="llm-snippet">
+            <div class="llm-snippet-head">
+              <span>Remote MCP Server (OAuth 2.1 + PKCE)</span>
+              <button
+                type="button"
+                class="btn btn-ghost btn-small"
+                data-copy-text={mcpServerUrl}
+              >
+                Kopier
+              </button>
+            </div>
+            <pre><code>{mcpServerUrl}</code></pre>
+          </div>
+          <p class="llm-copy-status" id="llm-copy-status" role="status" aria-live="polite"></p>
+          <p class="llm-try-links">
+            <a href="/ki/about/">Om innebygd KI i Myntos</a>
+            ·
+            <a href="/ki/selvhosting/">Selvhoste egen KI-modell</a>
+          </p>
+        </aside>
+      </div>
+    </section>
+
+    <section class="card llm-section" aria-labelledby="endpoints-title">
+      <h2 id="endpoints-title">Maskinlesbare innganger og fagområder</h2>
+      <p class="llm-lead">
+        Alt er åpent tilgjengelig uten konto eller API-nøkkel. Hjelpebiblioteket dekker i dag{' '}
+        <strong class="llm-num">{helpArticleCount}</strong> oppgaver fordelt på{' '}
+        <strong class="llm-num">{helpAreaCount}</strong> fagområder, ved siden av{' '}
+        <strong class="llm-num">{skillCount}</strong> API-ferdigheter.
+      </p>
+
+      <div class="table-wrap">
+        <table class="llm-table">
+          <thead>
+            <tr>
+              <th scope="col">Adresse</th>
+              <th scope="col">Format</th>
+              <th scope="col">Hva den gir</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              machineEndpoints.map((ep) => (
+                <tr>
+                  <td data-label="Adresse">
+                    <a
+                      href={ep.href}
+                      rel={ep.href.startsWith('http') ? 'noopener' : undefined}
+                    >
+                      <code>{ep.path}</code>
+                    </a>
+                  </td>
+                  <td data-label="Format">
+                    <code>{ep.format}</code>
+                  </td>
+                  <td data-label="Hva den gir">{ep.purpose}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <div class="llm-subblock">
+        <div class="llm-subblock-head">
+          <h3>Fagområder i hjelpebiblioteket</h3>
+          <a href="/kontohjelp/#hjelpeartikler">Søk i alle artiklene i Kontohjelp →</a>
+        </div>
+        <ul class="llm-area-grid">
+          {
+            HELP_AREA_SUMMARIES.map((area) => (
+              <li class="llm-area-row">
+                <a href={area.sampleUrl} class="llm-area-link">
+                  <span class="llm-area-name">{area.label}</span>
+                  <span class="llm-area-count llm-num">{area.count}</span>
+                </a>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+
+      <details class="llm-skills-details">
+        <summary>
+          <span>Vis listen over alle {skillCount} API-ferdigheter</span>
+        </summary>
+        <ul class="llm-skills-list">
+          {
+            ALL_AGENT_SKILLS.map((skill) => (
+              <li>
+                <a href={skill.url}>
+                  <code>{skill.name}</code>
+                </a>
+                <span class="llm-skill-desc" lang="en" data-no-translate>{skill.description}</span>
+              </li>
+            ))
+          }
+        </ul>
+      </details>
+    </section>
+
+    <section class="card llm-section" aria-labelledby="limits-title">
+      <h2 id="limits-title">Hva dette ikke erstatter</h2>
+      <div class="llm-prose">
+        <p>
+          God LLM-dokumentasjon gir presise svar døgnet rundt, men vi er åpne om grensene. Myntos har
+          ikke en telefonbasert kundeserviceavdeling, og verken innebygd KI eller eksterne
+          språkmodeller gir autorisert regnskaps- eller skatterådgivning.
+        </p>
+        <p>
+          Ved komplekse skattespørsmål bør du alltid dobbeltsjekke med Skatteetaten eller en
+          statsautorisert regnskapsfører. Oppdager du en feil i programmet eller dokumentasjonen, kan
+          du når som helst skrive til <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a> eller
+          bruke <a href="/tilbakemelding/">tilbakemeldingsskjemaet</a> uten å logge inn.
+        </p>
+      </div>
+    </section>
+
+    <section class="card llm-section" aria-labelledby="faq-title">
+      <h2 id="faq-title">Vanlige spørsmål</h2>
+      <div class="llm-faq-list">
+        {
+          faqs.map((item, index) => (
+            <details open={index === 0}>
+              <summary>{item.q}</summary>
+              <p>{item.a}</p>
+            </details>
+          ))
+        }
+      </div>
+    </section>
+  </div>
+</BaseLayout>
+
+<script>
+  import { t } from '../../lib/i18n';
+
+  const statusNode = document.getElementById('llm-copy-status');
+  const buttons = document.querySelectorAll<HTMLButtonElement>('[data-copy-text]');
+  let statusResetTimer: number | undefined;
+
+  for (const button of buttons) {
+    let buttonResetTimer: number | undefined;
+    button.addEventListener('click', async () => {
+      const value = button.dataset.copyText ?? '';
+      if (!value) return;
+      try {
+        await navigator.clipboard.writeText(value);
+        const original = button.dataset.originalLabel ?? button.textContent ?? '';
+        button.dataset.originalLabel = original;
+        button.textContent = t('Kopiert', 'Copied');
+        if (statusNode) {
+          statusNode.textContent = t('Kopiert til utklippstavlen.', 'Copied to clipboard.');
+        }
+        window.clearTimeout(buttonResetTimer);
+        buttonResetTimer = window.setTimeout(() => {
+          button.textContent = button.dataset.originalLabel ?? t('Kopier', 'Copy');
+        }, 2000);
+        window.clearTimeout(statusResetTimer);
+        statusResetTimer = window.setTimeout(() => {
+          if (statusNode) statusNode.textContent = '';
+        }, 2000);
+      } catch {
+        if (statusNode) {
+          statusNode.textContent = t(
+            'Kunne ikke kopiere automatisk. Marker teksten og kopier manuelt.',
+            'Could not copy automatically. Select the text and copy it manually.',
+          );
+        }
+      }
+    });
+  }
+</script>

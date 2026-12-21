@@ -45,6 +45,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -75,6 +76,7 @@ from myntos.domain.attestering.models import (
 )
 from myntos.domain.avtaler.models import CompanyContract, ControlChecklist
 from myntos.domain.bank.models import (
+    BankLineTransferPair,
     BankLineVoucherMatch,
     BankRule,
     BankStatementFile,
@@ -149,6 +151,11 @@ from myntos.domain.identity.models import (
 )
 from myntos.domain.identity.service import _unique_slug, normalise_email
 from myntos.domain.klima.models import ClimateActivityOverride
+from myntos.domain.koblinger.models import (
+    CommerceConnection,
+    CommerceEvent,
+    CommerceOAuthAttempt,
+)
 from myntos.domain.konsern.models import (
     AdvancedTaxSchedule,
     CompanyGroup,
@@ -190,7 +197,7 @@ from myntos.domain.lonn.models import (
     PayrollSettings,
 )
 from myntos.domain.mottak.autopost_models import AutopostSettings, SupplierCodingRule
-from myntos.domain.mottak.models import IncomingMailDocument
+from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
 from myntos.domain.mva.models import MvaFiling, MvaFilingElsewhere
 from myntos.domain.notifications.models import (
     NotificationCompanyMute,
@@ -222,7 +229,11 @@ from myntos.domain.vaktplan.models import (
     ShiftSwapRequest,
     WorkShift,
 )
-from myntos.domain.verdipapirer.models import FormueValuation, OwnedSecurity
+from myntos.domain.verdipapirer.models import (
+    FormueValuation,
+    OwnedSecurity,
+    SecurityTransaction,
+)
 from myntos.domain.webhooks.models import WebhookEndpoint
 from myntos.saft.models import ImportedDocument, SaftImport
 from myntos.skattemelding.models import (
@@ -317,8 +328,13 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(FinancialYearEvent.company_id == company_id),
         exists().where(PeriodLockEvent.company_id == company_id),
         # Received EHF invoices and emailed bilag are archived primary documentation (§ 13).
+        # Unconfirmed HTML-only emails quarantined in Søppelpost (30-day auto-purge)
+        # are not accounting records and must not lock an empty company into 5-year retention.
         exists().where(PeppolIncomingDocument.company_id == company_id),
-        exists().where(IncomingMailDocument.company_id == company_id),
+        exists().where(
+            IncomingMailDocument.company_id == company_id,
+            IncomingMailDocument.status != MailDocumentStatus.SPAM,
+        ),
         # Aksjeeierbok (aksjeloven § 4-5) and RF-1086 filings are statutory company records.
         exists().where(ShareClass.company_id == company_id),
         exists().where(AksjonaerFiling.company_id == company_id),
@@ -345,6 +361,8 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(CompanyLoanEvent.company_id == company_id),
         exists().where(DividendDecision.company_id == company_id),
         exists().where(DividendPayout.company_id == company_id),
+        # Securities transactions backed by VERD vouchers (§ 13).
+        exists().where(SecurityTransaction.company_id == company_id),
         # Payment batches, OCR/camt.054 files, migrated documents, and tax attachments (§ 13).
         exists().where(PaymentBatch.company_id == company_id),
         exists().where(OcrImportFile.company_id == company_id),
@@ -357,7 +375,12 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
     return False
 
 
-async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
+async def is_named_by_records(
+    db: AsyncSession,
+    user_id: int,
+    *,
+    exclude_company_ids: frozenset[int] = frozenset(),
+) -> bool:
     """Whether anything the books keep still points at this account.
 
     Across every company, not only the ones the person is on today: somebody
@@ -365,119 +388,167 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
     entered, and those still need their name. Shared with
     :mod:`myntos.domain.identity.pruning` so tombstone expiry asks the exact
     same question erasure does.
+
+    When planning account erasure, ``exclude_company_ids`` omits companies that
+    will be deleted outright with the account (e.g. sole-owned test companies)
+    so ``plan_erasure`` predicts the exact ``keeps_name`` outcome that
+    ``erase_account`` will deliver.
     """
+
+    def _for_company(model: Any, *conds: Any) -> Any:
+        if not exclude_company_ids:
+            return exists().where(*conds)
+        return exists().where(*conds, model.company_id.not_in(exclude_company_ids))
+
+    tx_check = (
+        exists().where(
+            Transaction.created_by_user_id == user_id,
+            Journal.id == Transaction.journal_id,
+            Journal.company_id.not_in(exclude_company_ids),
+        )
+        if exclude_company_ids
+        else exists().where(Transaction.created_by_user_id == user_id)
+    )
+    mva_elsewhere_check = (
+        exists().where(
+            MvaFilingElsewhere.withdrawn_by_user_id == user_id,
+            MvaFiling.id == MvaFilingElsewhere.filing_id,
+            MvaFiling.company_id.not_in(exclude_company_ids),
+        )
+        if exclude_company_ids
+        else exists().where(MvaFilingElsewhere.withdrawn_by_user_id == user_id)
+    )
+    company_check = (
+        exists().where(
+            Company.verified_by_user_id == user_id,
+            Company.id.not_in(exclude_company_ids),
+        )
+        if exclude_company_ids
+        else exists().where(Company.verified_by_user_id == user_id)
+    )
+    grouping_check = (
+        exists().where(
+            AccountGrouping.chosen_by_user_id == user_id,
+            Account.id == AccountGrouping.account_id,
+            Account.company_id.not_in(exclude_company_ids),
+        )
+        if exclude_company_ids
+        else exists().where(AccountGrouping.chosen_by_user_id == user_id)
+    )
+
     checks = (
-        exists().where(Transaction.created_by_user_id == user_id),
-        exists().where(SupplierInvoice.created_by_user_id == user_id),
-        exists().where(SupplierPrepayment.created_by_user_id == user_id),
-        exists().where(SupplierPrepaymentApplication.created_by_user_id == user_id),
-        exists().where(Attachment.uploaded_by_user_id == user_id),
-        exists().where(
-            or_(MvaFiling.created_by_user_id == user_id, MvaFiling.submitted_by_user_id == user_id)
+        tx_check,
+        _for_company(SupplierInvoice, SupplierInvoice.created_by_user_id == user_id),
+        _for_company(SupplierPrepayment, SupplierPrepayment.created_by_user_id == user_id),
+        _for_company(
+            SupplierPrepaymentApplication,
+            SupplierPrepaymentApplication.created_by_user_id == user_id,
         ),
-        exists().where(
+        _for_company(
+            Attachment,
+            or_(
+                Attachment.uploaded_by_user_id == user_id,
+                Attachment.removed_by_user_id == user_id,
+            ),
+        ),
+        _for_company(
+            MvaFiling,
+            or_(MvaFiling.created_by_user_id == user_id, MvaFiling.submitted_by_user_id == user_id),
+        ),
+        _for_company(
+            SkattemeldingFiling,
             or_(
                 SkattemeldingFiling.created_by_user_id == user_id,
                 SkattemeldingFiling.submitted_by_user_id == user_id,
-            )
+            ),
         ),
-        # Who took back a «sendt fra et annet program» statement: the term's
-        # history is who said it was filed elsewhere and who changed their mind.
-        exists().where(MvaFilingElsewhere.withdrawn_by_user_id == user_id),
-        # The confirmation of who a company belongs to is what its filings rest
-        # on, so whoever made it is part of that record too.
-        exists().where(Company.verified_by_user_id == user_id),
-        # Who imported a bank statement, who agreed that a voucher explains a
-        # movement, and who closed or reopened a year: each is part of the
-        # audit trail, and SET NULL on deletion would leave it saying nobody.
-        exists().where(BankStatementFile.uploaded_by_user_id == user_id),
-        exists().where(BankStatementLine.matched_by_user_id == user_id),
-        exists().where(BankLineVoucherMatch.matched_by_user_id == user_id),
-        exists().where(FixedAssetAccountingEvent.created_by_user_id == user_id),
-        exists().where(FinancialYearEvent.user_id == user_id),
-        exists().where(PeriodLockEvent.user_id == user_id),
-        exists().where(
+        mva_elsewhere_check,
+        company_check,
+        _for_company(BankStatementFile, BankStatementFile.uploaded_by_user_id == user_id),
+        _for_company(BankStatementLine, BankStatementLine.matched_by_user_id == user_id),
+        _for_company(BankLineVoucherMatch, BankLineVoucherMatch.matched_by_user_id == user_id),
+        _for_company(
+            FixedAssetAccountingEvent, FixedAssetAccountingEvent.created_by_user_id == user_id
+        ),
+        _for_company(FinancialYearEvent, FinancialYearEvent.user_id == user_id),
+        _for_company(PeriodLockEvent, PeriodLockEvent.user_id == user_id),
+        _for_company(
+            PeriodLock,
             or_(
                 PeriodLock.locked_by_user_id == user_id,
                 PeriodLock.unlocked_by_user_id == user_id,
-            )
+            ),
         ),
-        # Who chose a næringsspesifikasjon post: the skattemelding is filed from
-        # it, and an account regrouped by "nobody" is one an auditor cannot ask
-        # about.
-        exists().where(AccountGrouping.chosen_by_user_id == user_id),
-        # Who let Myntos use a company's books: Myntos keeps what it was given
-        # on the strength of that choice, and has to be able to say who made
-        # it. Choosing nothing is not part of that record.
-        exists().where(
+        grouping_check,
+        _for_company(
+            DataSharingChoice,
             DataSharingChoice.chosen_by_user_id == user_id,
             DataSharingChoice.level != DataSharingLevel.NONE.value,
         ),
-        # Who recorded a shareholder event or filed RF-1086 to Skatteetaten.
-        exists().where(ShareEvent.created_by_user_id == user_id),
-        exists().where(AksjonaerFiling.submitted_by_user_id == user_id),
-        # Who updated annual accounts drafts or prepared/signed RR-0002 filings.
-        exists().where(AarsregnskapDraft.updated_by_user_id == user_id),
-        exists().where(SkattemeldingGrunnlag.updated_by_user_id == user_id),
-        exists().where(
+        _for_company(ShareEvent, ShareEvent.created_by_user_id == user_id),
+        _for_company(AksjonaerFiling, AksjonaerFiling.submitted_by_user_id == user_id),
+        _for_company(AarsregnskapDraft, AarsregnskapDraft.updated_by_user_id == user_id),
+        _for_company(SkattemeldingGrunnlag, SkattemeldingGrunnlag.updated_by_user_id == user_id),
+        _for_company(
+            AarsregnskapFiling,
             or_(
                 AarsregnskapFiling.created_by_user_id == user_id,
                 AarsregnskapFiling.signed_by_user_id == user_id,
-            )
+            ),
         ),
-        # Who created an accrual schedule (periodiseringsplan).
-        exists().where(AccrualSchedule.created_by_user_id == user_id),
-        # Who issued a payment reminder, purring, or inkassovarsel (§ 13 archive).
-        exists().where(InvoiceReminder.created_by_user_id == user_id),
-        # Who created or approved a travel claim, outlay report, or ENK kjørebok.
-        exists().where(
+        _for_company(AccrualSchedule, AccrualSchedule.created_by_user_id == user_id),
+        _for_company(InvoiceReminder, InvoiceReminder.created_by_user_id == user_id),
+        _for_company(
+            TravelClaim,
             or_(
                 TravelClaim.created_by_user_id == user_id,
                 TravelClaim.approved_by_user_id == user_id,
-            )
+            ),
         ),
-        # Who submitted, approved, or rejected a purchase/expense approval request (attestering).
-        exists().where(AttesteringRequest.requested_by_user_id == user_id),
-        exists().where(AttesteringStep.actor_user_id == user_id),
-        # Who created, posted, or reversed a payroll run, or submitted an A-melding.
-        exists().where(
+        _for_company(AttesteringRequest, AttesteringRequest.requested_by_user_id == user_id),
+        _for_company(AttesteringStep, AttesteringStep.actor_user_id == user_id),
+        _for_company(
+            PayrollRun,
             or_(
                 PayrollRun.created_by_user_id == user_id,
                 PayrollRun.posted_by_user_id == user_id,
                 PayrollRun.reversed_by_user_id == user_id,
-            )
+            ),
         ),
-        exists().where(NavRefundClaim.created_by_user_id == user_id),
-        exists().where(FeriepengerAdjustment.created_by_user_id == user_id),
-        exists().where(
+        _for_company(NavRefundClaim, NavRefundClaim.created_by_user_id == user_id),
+        _for_company(FeriepengerAdjustment, FeriepengerAdjustment.created_by_user_id == user_id),
+        _for_company(
+            AmeldingSubmission,
             or_(
                 AmeldingSubmission.created_by_user_id == user_id,
                 AmeldingSubmission.submitted_by_user_id == user_id,
                 AmeldingSubmission.withdrawn_by_user_id == user_id,
-            )
+            ),
         ),
-        # Who registered a loan, posted a loan event, or recorded/paid out an AS dividend.
-        exists().where(CompanyLoan.created_by_user_id == user_id),
-        exists().where(CompanyLoanEvent.created_by_user_id == user_id),
-        exists().where(DividendDecision.created_by_user_id == user_id),
-        exists().where(DividendPayout.created_by_user_id == user_id),
-        # Fixed asset register, agricultural tax/count records, securities/wealth valuations,
-        # SAF-T migration records, imported primary documents, and tax attachments (SEC-30).
-        exists().where(FixedAsset.created_by_user_id == user_id),
-        exists().where(FixedAssetOpening.created_by_user_id == user_id),
-        exists().where(FarmCount.created_by_user_id == user_id),
-        exists().where(FarmWithdrawal.created_by_user_id == user_id),
-        exists().where(FarmTaxCard.updated_by_user_id == user_id),
-        exists().where(OwnedSecurity.created_by_user_id == user_id),
-        exists().where(FormueValuation.created_by_user_id == user_id),
-        exists().where(ImportedDocument.kept_by_user_id == user_id),
-        exists().where(
+        _for_company(CompanyLoan, CompanyLoan.created_by_user_id == user_id),
+        _for_company(CompanyLoanEvent, CompanyLoanEvent.created_by_user_id == user_id),
+        _for_company(DividendDecision, DividendDecision.created_by_user_id == user_id),
+        _for_company(DividendPayout, DividendPayout.created_by_user_id == user_id),
+        _for_company(FixedAsset, FixedAsset.created_by_user_id == user_id),
+        _for_company(FixedAssetOpening, FixedAssetOpening.created_by_user_id == user_id),
+        _for_company(FarmCount, FarmCount.created_by_user_id == user_id),
+        _for_company(FarmWithdrawal, FarmWithdrawal.created_by_user_id == user_id),
+        _for_company(FarmTaxCard, FarmTaxCard.updated_by_user_id == user_id),
+        _for_company(OwnedSecurity, OwnedSecurity.created_by_user_id == user_id),
+        _for_company(SecurityTransaction, SecurityTransaction.created_by_user_id == user_id),
+        _for_company(FormueValuation, FormueValuation.created_by_user_id == user_id),
+        _for_company(ImportedDocument, ImportedDocument.kept_by_user_id == user_id),
+        _for_company(
+            SaftImport,
             or_(
                 SaftImport.created_by_user_id == user_id,
                 SaftImport.posted_by_user_id == user_id,
-            )
+            ),
         ),
-        exists().where(SkattemeldingAttachment.created_by_user_id == user_id),
+        _for_company(
+            SkattemeldingAttachment,
+            SkattemeldingAttachment.created_by_user_id == user_id,
+        ),
     )
     for check in checks:
         if await db.scalar(select(check)):
@@ -506,7 +577,10 @@ async def plan_erasure(db: AsyncSession, user: User) -> ErasurePlan:
                 fate=await _fate(db, membership, company),
             )
         )
-    keeps_name = await _is_named_by_records(db, user.id)
+    deleted_company_ids = frozenset(
+        outcome.company_id for outcome in outcomes if outcome.fate is CompanyFate.DELETED
+    )
+    keeps_name = await _is_named_by_records(db, user.id, exclude_company_ids=deleted_company_ids)
     return ErasurePlan(companies=outcomes, keeps_name=keeps_name)
 
 
@@ -527,6 +601,8 @@ async def _fate(db: AsyncSession, membership: CompanyMembership, company: Compan
         return CompanyFate.LEAVES
     if members > 1:
         return CompanyFate.BLOCKS_MEMBERS
+    if getattr(company, "is_test", False):
+        return CompanyFate.DELETED
     if await has_books(db, membership.company_id):
         return CompanyFate.BLOCKS_BOOKS
     return CompanyFate.DELETED
@@ -574,40 +650,24 @@ async def erase_account(
     await db.flush()
     user_id = user.id
 
-    # Books nobody else is on and nothing was entered in. Collect any uploaded
-    # logos or extra attachments before cascade deletion so R2 objects are not
-    # orphaned (SEC-30), and purge any cached idempotency responses.
+    # Books nobody else is on that delete immediately: empty real companies
+    # and practice test companies (exempt from bokføringsloven § 13). Purge
+    # through closure.purge_company_now so RESTRICT FKs on populated test books
+    # and plugin-owned storage blobs are cleaned up without error or orphans.
     empty = [o.company_id for o in plan.companies if o.fate is CompanyFate.DELETED]
     orphan_storage_keys: list[str] = []
     if empty:
-        logo_keys = [
-            k
-            for k in await db.scalars(
-                select(Company.logo_storage_key).where(
-                    Company.id.in_(empty), Company.logo_storage_key.is_not(None)
-                )
-            )
-            if k
-        ]
-        extra_keys = list(
-            await db.scalars(
-                select(InvoiceExtraAttachment.storage_key).where(
-                    InvoiceExtraAttachment.company_id.in_(empty)
-                )
-            )
-        )
-        # The document archive does not make books (has_books): a company with
-        # nothing in it but a few uploaded papers is deleted at once, and so
-        # are the papers' files.
-        archive_keys = list(
-            await db.scalars(
-                select(CompanyDocument.storage_key).where(CompanyDocument.company_id.in_(empty))
-            )
-        )
-        orphan_storage_keys = list(dict.fromkeys(logo_keys + extra_keys + archive_keys))
+        from myntos.domain.identity import closure
+
+        collected: list[str] = []
         for cid in empty:
-            await idempotency.purge_for_company(db, cid)
-        await db.execute(delete(Company).where(Company.id.in_(empty)))
+            collected.extend(await closure.purge_company_now(db, cid))
+        orphan_storage_keys = list(dict.fromkeys(collected))
+        # Re-evaluate tombstone need now that deleted test companies (and any
+        # practice vouchers authored in them) are gone, so users who only tried
+        # a test company get full erasure without a false statutory tombstone.
+        keeps_name = await _is_named_by_records(db, user_id)
+        plan = ErasurePlan(companies=plan.companies, keeps_name=keeps_name)
 
     # Purge cached idempotency responses created by this user across all companies (SEC-30).
     await idempotency.purge_for_user(db, user_id=user_id)
@@ -750,6 +810,7 @@ async def erase_account(
         (OcrImportFile, OcrImportFile.uploaded_by_user_id),
         (OcrImportFile, OcrImportFile.settled_by_user_id),
         (BankVoucherSplitLine, BankVoucherSplitLine.matched_by_user_id),
+        (BankLineTransferPair, BankLineTransferPair.matched_by_user_id),
         (EmployeeTimeSettings, EmployeeTimeSettings.updated_by_user_id),
         (ActiveClockIn, ActiveClockIn.user_id),
         (TimesheetPeriod, TimesheetPeriod.user_id),
@@ -810,6 +871,8 @@ async def erase_account(
         (AgentApproval, AgentApproval.decided_by_user_id),
         (SkattemeldingValidationJob, SkattemeldingValidationJob.created_by_user_id),
         (SkattemeldingGrunnlag, SkattemeldingGrunnlag.updated_by_user_id),
+        (CommerceConnection, CommerceConnection.created_by_user_id),
+        (CommerceEvent, CommerceEvent.booked_by_user_id),
     ):
         await db.execute(update(model_cls).where(fk_col == user_id).values({fk_col.key: None}))
 
@@ -848,6 +911,7 @@ async def erase_account(
         # A link to a provider started from /konto/ and never finished still
         # names the account. Cascades on a deleted row, but not on a tombstone.
         (OAuthLoginAttempt, OAuthLoginAttempt.user_id),
+        (CommerceOAuthAttempt, CommerceOAuthAttempt.user_id),
         (UserGovernmentIdentity, UserGovernmentIdentity.user_id),
         (GovernmentLoginAttempt, GovernmentLoginAttempt.user_id),
         (ProjectMember, ProjectMember.user_id),
@@ -925,4 +989,5 @@ def _leave_tombstone(user: User) -> None:
     user.locked_until = None
     user.hide_agent_invite_warning = False
     user.hide_psd2_payment_fee_confirm = False
+    user.mottak_direct_account = False
     user.deleted_at = utc_now()

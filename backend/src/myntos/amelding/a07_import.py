@@ -238,7 +238,7 @@ async def _save_reconciliation_snapshot(
         year=year,
         month_from=month_from,
         month_to=month_to,
-        a07_reference=report.reference,
+        a07_reference=report.reference[:128] if report.reference else None,
         a07_gross=rec_result.reported_gross,
         a07_forskuddstrekk=rec_result.reported_forskuddstrekk,
         a07_aga=rec_result.reported_aga,
@@ -436,7 +436,7 @@ async def apply_a07_report(
         new_afs_for_emp = 0
 
         for idx, af in enumerate(rec.employments, start=1):
-            af_id = af.arbeidsforhold_id.strip()[:64] or f"A07-{masked[:6]}-{idx}"
+            af_id = af.arbeidsforhold_id.strip()[:64] or f"A07-{digest[:8]}-{idx}"
             emp_type = (
                 af.employment_type
                 if af.employment_type in _VALID_EMPLOYMENT_TYPES
@@ -650,16 +650,16 @@ async def import_a07_from_skatteetaten(
             settings=cfg,
         )
     except MaskinportenError as err:
-        logger.exception("Maskinporten token failed for A07 import (company %s)", company.id)
+        logger.warning("Maskinporten token failed for A07 import (company=%s)", company.id)
         raise AmeldingRemoteError(
             "Klarte ikke å hente tilgangstoken fra Maskinporten for A07-import."
         ) from err
     except ske_amelding.SkatteetatenAmeldingError as err:
-        logger.exception(
-            "Skatteetaten A07 import fetch failed for company %s (status=%s code=%s)",
+        logger.warning(
+            "Skatteetaten A07 import fetch failed (company=%s status=%s code=%s)",
             company.id,
             err.status_code,
-            err.code,
+            err.code or "-",
         )
         raise AmeldingRemoteError(err.message) from err
 

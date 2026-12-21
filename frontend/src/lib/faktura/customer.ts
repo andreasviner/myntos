@@ -9,7 +9,6 @@ import {
   type Party,
   type RegisteredUnit,
 } from '../api';
-import { populateCountrySelect } from '../countries';
 import { el, show } from '../dom';
 import {
   dedupeRegisterHits,
@@ -21,7 +20,14 @@ import {
   type BuyerSnapshot,
 } from '../faktura-buyer';
 import { t } from '../i18n';
-import type { FillableField } from '../invoice-proposal';
+import {
+  blankBuyerField,
+  getBuyerField,
+  isManualBuyerField,
+  setBuyerField,
+  syncManualBuyerDom,
+  type ManualBuyerField,
+} from './buyer_fields';
 import { blank, kidWanted, setChecked, setField, value } from './dom';
 import { syncBuyerContactSuggestions, syncContactChipActiveState } from './buyer_contacts';
 import { ORGNR_HINT, describe, digitsOf } from './labels';
@@ -34,23 +40,30 @@ export function selectedParty(ctx: FakturaContext): Party | null {
 }
 
 export function fillFromRegister(ctx: FakturaContext, unit: RegisteredUnit): void {
-  const fill = (name: FillableField, value: string | null, ours: string | null): void => {
-    if (value === null) return;
-    const node = ctx.dom.form.querySelector<HTMLInputElement>(`[name="${name}"]`);
+  const fill = (
+    name: Exclude<ManualBuyerField, 'buyer_country'>,
+    nextValue: string | null,
+    ours: string | null,
+  ): void => {
+    if (nextValue === null) return;
+    const current = getBuyerField(ctx, name);
     // An empty field, or one still holding what a previous lookup put there,
     // is ours to fill. Anything else the user typed deliberately.
-    if (node !== null && (node.value.trim() === '' || node.value === ours)) {
-      node.value = value;
+    if (current === '' || current === ours) {
+      setBuyerField(ctx, name, nextValue);
       // The form wrote it, so the box at the top may write over it too. Without
       // this, pasting a second text after the register filled the address
       // answered «Kjøperen sto allerede i skjemaet» about an address nobody typed.
-      ctx.state.untouched[name] = value;
+      ctx.state.untouched[name] = nextValue;
     }
   };
   fill('buyer_name', unit.name, ctx.state.registered?.name ?? null);
   fill('buyer_address_line', unit.address_line, ctx.state.registered?.address_line ?? null);
   fill('buyer_postal_code', unit.postal_code, ctx.state.registered?.postal_code ?? null);
   fill('buyer_city', unit.city, ctx.state.registered?.city ?? null);
+  if (unit.country) {
+    setBuyerField(ctx, 'buyer_country', unit.country);
+  }
   // A unit in Enhetsregisteret is bokføringspliktig, and that is the answer
   // that decides whether the e-invoice requirement applies to this document.
   setChecked(ctx.dom, 'buyer_is_business', true);
@@ -64,51 +77,75 @@ export function fillFromRegister(ctx: FakturaContext, unit: RegisteredUnit): voi
  * Peppol participant identifier, so getting it from the register rather than
  * from memory is what keeps the document deliverable from 2027.
  */
-export function wireBuyerLookup(ctx: FakturaContext): void {
-  const field = ctx.dom.form.querySelector<HTMLInputElement>('[name="buyer_orgnr"]');
-  if (field === null) return;
-  let pending: ReturnType<typeof setTimeout> | undefined;
-  // Only the newest lookup may write to the form: typing nine digits, then
-  // correcting one, leaves two requests in flight and no guaranteed order.
-  let latest = 0;
+let buyerLookupTimer: ReturnType<typeof setTimeout> | undefined;
+let buyerLookupTicket = 0;
 
-  field.addEventListener('input', () => {
-    clearTimeout(pending);
-    ctx.actions.updateCopyPrevious();
-    const orgnr = digitsOf(field.value);
-    if (orgnr.length !== 9) {
-      latest += 1;
-      ctx.dom.orgnrHint.textContent = ORGNR_HINT;
-      return;
-    }
+/**
+ * Look up a 9-digit organisasjonsnummer in Enhetsregisteret and fill blank buyer fields.
+ *
+ * Exposed as a direct helper so KI prefill can trigger the same lookup without
+ * dispatching a synthetic DOM `input` event on `buyer_orgnr` (which would tell
+ * Chrome Autofill that the user manually edited the address form).
+ */
+export function lookupBuyerOrgnr(ctx: FakturaContext, rawOrgnr: string, delayMs = 0): void {
+  clearTimeout(buyerLookupTimer);
+  ctx.actions.updateCopyPrevious();
+  const orgnr = digitsOf(rawOrgnr);
+  if (orgnr.length !== 9) {
+    buyerLookupTicket += 1;
+    ctx.dom.orgnrHint.textContent = ORGNR_HINT;
+    return;
+  }
+  const run = (): void => {
+    const ticket = ++buyerLookupTicket;
+    ctx.dom.orgnrHint.textContent = t(
+      'Slår opp i Enhetsregisteret …',
+      'Looking up in Enhetsregisteret …',
+    );
+    void lookupUnit(orgnr)
+      .then((unit) => {
+        if (ticket !== buyerLookupTicket) return;
+        fillFromRegister(ctx, unit);
+        ctx.dom.orgnrHint.textContent = describe(unit);
+        updateBuyerContext(ctx);
+      })
+      .catch((error: unknown) => {
+        if (ticket !== buyerLookupTicket) return;
+        ctx.state.registered = null;
+        ctx.dom.orgnrHint.textContent =
+          error instanceof ApiError
+            ? `${error.message} ${t('Du kan skrive navn og adresse selv.', 'You can enter the name and address manually.')}`
+            : t(
+                'Vi fikk ikke slått opp nummeret. Du kan skrive navn og adresse selv.',
+                'Could not look up the number. You can enter the name and address manually.',
+              );
+        updateBuyerContext(ctx);
+      });
+  };
+  if (delayMs > 0) {
     // A brief pause, so pasting a number costs one request and not nine.
-    pending = setTimeout(() => {
-      const ticket = ++latest;
-      ctx.dom.orgnrHint.textContent = t(
-        'Slår opp i Enhetsregisteret …',
-        'Looking up in Enhetsregisteret …',
-      );
-      void lookupUnit(orgnr)
-        .then((unit) => {
-          if (ticket !== latest) return;
-          fillFromRegister(ctx, unit);
-          ctx.dom.orgnrHint.textContent = describe(unit);
-          updateBuyerContext(ctx);
-        })
-        .catch((error: unknown) => {
-          if (ticket !== latest) return;
-          ctx.state.registered = null;
-          ctx.dom.orgnrHint.textContent =
-            error instanceof ApiError
-              ? `${error.message} ${t('Du kan skrive navn og adresse selv.', 'You can enter the name and address manually.')}`
-              : t(
-                  'Vi fikk ikke slått opp nummeret. Du kan skrive navn og adresse selv.',
-                  'Could not look up the number. You can enter the name and address manually.',
-                );
-          updateBuyerContext(ctx);
-        });
-    }, 250);
-  });
+    buyerLookupTimer = setTimeout(run, delayMs);
+  } else {
+    run();
+  }
+}
+
+export function wireBuyerLookup(ctx: FakturaContext): void {
+  for (const kind of ['input', 'change']) {
+    ctx.dom.manualBuyerFields.addEventListener(kind, (event) => {
+      if (
+        !(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)
+      ) {
+        return;
+      }
+      const fieldName = event.target.getAttribute('data-buyer-field');
+      if (fieldName === null || !isManualBuyerField(fieldName)) return;
+      ctx.state.buyerDraft[fieldName] = event.target.value;
+      if (fieldName === 'buyer_orgnr' && kind === 'input') {
+        lookupBuyerOrgnr(ctx, event.target.value, 250);
+      }
+    });
+  }
 }
 
 export function currentBuyerSnapshot(ctx: FakturaContext): BuyerSnapshot {
@@ -129,12 +166,12 @@ export function currentBuyerSnapshot(ctx: FakturaContext): BuyerSnapshot {
   }
   return {
     partyId: null,
-    name: value(ctx.dom.form, 'buyer_name'),
-    orgnr: value(ctx.dom.form, 'buyer_orgnr'),
-    addressLine: value(ctx.dom.form, 'buyer_address_line'),
-    postalCode: value(ctx.dom.form, 'buyer_postal_code'),
-    city: value(ctx.dom.form, 'buyer_city'),
-    country: value(ctx.dom.form, 'buyer_country') || 'NO',
+    name: getBuyerField(ctx, 'buyer_name'),
+    orgnr: getBuyerField(ctx, 'buyer_orgnr'),
+    addressLine: getBuyerField(ctx, 'buyer_address_line'),
+    postalCode: getBuyerField(ctx, 'buyer_postal_code'),
+    city: getBuyerField(ctx, 'buyer_city'),
+    country: getBuyerField(ctx, 'buyer_country') || 'NO',
     isBusiness,
     deletedOn: ctx.state.registered?.deleted_on ?? null,
     bankrupt: ctx.state.registered?.bankrupt ?? false,
@@ -195,6 +232,7 @@ export function updateBuyerContext(ctx: FakturaContext): void {
   show(ctx.dom.buyerSearchBar, showSearch);
   show(ctx.dom.buyerSummaryCard, showSummary);
   show(el('#manual-buyer'), ctx.state.buyerEditOpen);
+  syncManualBuyerDom(ctx);
   show(ctx.dom.buyerManualNote, ctx.state.buyerEditOpen && ctx.state.buyerEditedFromSaved);
   show(ctx.dom.buyerSaveWrap, party === null && (status.hasAnyData || ctx.state.buyerEditOpen));
 
@@ -262,6 +300,7 @@ export function updateBuyerContext(ctx: FakturaContext): void {
   }
 
   ctx.actions.updateCopyPrevious();
+  ctx.actions.syncAutoKidForPaymentContext();
   updateAdvancedSummary(ctx);
 }
 
@@ -288,12 +327,18 @@ export function applySelectedParty(ctx: FakturaContext, party: Party): void {
 export function applySelectedRegisterUnit(ctx: FakturaContext, unit: RegisteredUnit): void {
   delete ctx.dom.partyNote.dataset.saveError;
   ctx.dom.partySelect.value = '';
-  setField(ctx.dom, 'buyer_orgnr', unit.orgnr);
-  setField(ctx.dom, 'buyer_name', unit.name);
-  setField(ctx.dom, 'buyer_address_line', unit.address_line ?? '');
-  setField(ctx.dom, 'buyer_postal_code', unit.postal_code ?? '');
-  setField(ctx.dom, 'buyer_city', unit.city ?? '');
-  populateCountrySelect(el<HTMLSelectElement>('#buyer-country'), unit.country || 'NO');
+  ctx.state.untouchedPartyId = undefined;
+  delete ctx.state.untouched.buyer_name;
+  delete ctx.state.untouched.buyer_orgnr;
+  delete ctx.state.untouched.buyer_address_line;
+  delete ctx.state.untouched.buyer_postal_code;
+  delete ctx.state.untouched.buyer_city;
+  setBuyerField(ctx, 'buyer_orgnr', unit.orgnr);
+  setBuyerField(ctx, 'buyer_name', unit.name);
+  setBuyerField(ctx, 'buyer_address_line', unit.address_line ?? '');
+  setBuyerField(ctx, 'buyer_postal_code', unit.postal_code ?? '');
+  setBuyerField(ctx, 'buyer_city', unit.city ?? '');
+  setBuyerField(ctx, 'buyer_country', unit.country || 'NO');
   setChecked(ctx.dom, 'buyer_is_business', true);
   ctx.state.registered = unit;
   ctx.dom.orgnrHint.textContent = describe(unit);
@@ -309,12 +354,12 @@ export function openManualBuyerEdit(ctx: FakturaContext): void {
   delete ctx.dom.partyNote.dataset.saveError;
   const party = selectedParty(ctx);
   if (party !== null) {
-    setField(ctx.dom, 'buyer_name', party.name);
-    setField(ctx.dom, 'buyer_orgnr', party.orgnr ?? '');
-    setField(ctx.dom, 'buyer_address_line', party.address_line ?? '');
-    setField(ctx.dom, 'buyer_postal_code', party.postal_code ?? '');
-    setField(ctx.dom, 'buyer_city', party.city ?? '');
-    populateCountrySelect(el<HTMLSelectElement>('#buyer-country'), party.country || 'NO');
+    setBuyerField(ctx, 'buyer_name', party.name);
+    setBuyerField(ctx, 'buyer_orgnr', party.orgnr ?? '');
+    setBuyerField(ctx, 'buyer_address_line', party.address_line ?? '');
+    setBuyerField(ctx, 'buyer_postal_code', party.postal_code ?? '');
+    setBuyerField(ctx, 'buyer_city', party.city ?? '');
+    setBuyerField(ctx, 'buyer_country', party.country || 'NO');
     ctx.dom.partySelect.value = '';
     ctx.state.buyerEditedFromSaved = true;
   }
@@ -322,7 +367,9 @@ export function openManualBuyerEdit(ctx: FakturaContext): void {
   ctx.state.buyerSearchOpen = false;
   closeBuyerResults(ctx);
   updateBuyerContext(ctx);
-  ctx.dom.form.querySelector<HTMLInputElement>('[name="buyer_orgnr"]')?.focus();
+  ctx.dom.manualBuyerFields
+    .querySelector<HTMLInputElement>('[data-buyer-field="buyer_orgnr"]')
+    ?.focus();
 }
 
 export function highlightBuyerOption(ctx: FakturaContext, index: number): void {
@@ -617,18 +664,18 @@ export function addPartyOption(ctx: FakturaContext, party: Party): void {
 export async function registerBuyer(ctx: FakturaContext): Promise<void> {
   const wanted = ctx.dom.form.querySelector<HTMLInputElement>('[name="save_party"]');
   if (wanted === null || !wanted.checked || ctx.dom.partySelect.value !== '') return;
-  const name = value(ctx.dom.form, 'buyer_name');
+  const name = getBuyerField(ctx, 'buyer_name');
   if (name === '') return;
   try {
     const buyerLang = value(ctx.dom.form, 'language') === 'en' ? 'en' : null;
     const party = await createParty(ctx.state.company.id, {
       party_type: 'kunde',
       name,
-      orgnr: blank(ctx.dom, 'buyer_orgnr'),
-      address_line: blank(ctx.dom, 'buyer_address_line'),
-      postal_code: blank(ctx.dom, 'buyer_postal_code'),
-      city: blank(ctx.dom, 'buyer_city'),
-      country: blank(ctx.dom, 'buyer_country') ?? 'NO',
+      orgnr: blankBuyerField(ctx, 'buyer_orgnr'),
+      address_line: blankBuyerField(ctx, 'buyer_address_line'),
+      postal_code: blankBuyerField(ctx, 'buyer_postal_code'),
+      city: blankBuyerField(ctx, 'buyer_city'),
+      country: blankBuyerField(ctx, 'buyer_country') ?? 'NO',
       invoice_language: buyerLang,
     });
     ctx.state.parties.push(party);
@@ -655,6 +702,7 @@ export async function registerBuyer(ctx: FakturaContext): Promise<void> {
 
 export function bindCustomerEvents(ctx: FakturaContext): void {
   ctx.dom.partySelect.addEventListener('change', () => {
+    ctx.state.untouchedPartyId = undefined;
     const party = selectedParty(ctx);
     if (party !== null) {
       setChecked(ctx.dom, 'buyer_is_business', party.orgnr !== null);

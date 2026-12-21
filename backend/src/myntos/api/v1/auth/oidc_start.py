@@ -186,6 +186,7 @@ async def provider_start(
             return _mobile_failed("innlogging_ikke_mulig")
         return _failed("innlogging_ikke_mulig", _FAILURE_PAGE[intent])
     # 303: the browser must follow this with GET regardless of how it arrived.
+    await db.commit()
     response = RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
     bind_flow(
         response,
@@ -247,6 +248,7 @@ async def start_bankid_link(
                 "innloggingen med BankID kunne ikke starte. Det er en feil hos oss, ikke hos deg."
             ),
         ) from error
+    await db.commit()
     bind_flow(response, state, OAUTH_ATTEMPT_LIFETIME)
     return AuthorizationUrlResponse(authorization_url=url)
 
@@ -299,6 +301,7 @@ async def start_provider_link(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="innloggingen kunne ikke starte. Det er en feil hos oss, ikke hos deg.",
         ) from error
+    await db.commit()
     bind_flow(
         response,
         state,

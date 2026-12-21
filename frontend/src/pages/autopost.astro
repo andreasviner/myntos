@@ -22,14 +22,14 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
 >
   <header class="page-head">
     <div>
-      <p class="eyebrow">Mottatt og automatisering</p>
+      <p class="eyebrow">Innboks og automatisering</p>
       {/* Selskapet er hovedoverskriften slik at brukeren alltid vet hvilket regnskap
           regler og automatisk bokføring gjelder før bryteren slås på. */}
       <h1 data-session-company></h1>
       <p class="muted orgnr" id="autopost-orgnr"></p>
     </div>
     <div class="head-actions">
-      <a class="btn btn-ghost" href="/innkommende/">Mottatt</a>
+      <a class="btn btn-ghost" href="/innkommende/">Innboks</a>
       <a class="btn btn-ghost" href="/leverandorfaktura/">Leverandørfakturaer</a>
       <a class="btn btn-ghost" href="/organisasjon/#ki">KI-innstillinger</a>
     </div>
@@ -38,7 +38,7 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
   <p class="lead">
     Styr valgfri automatisk bokføring av mottatte EHF- og e-postfakturaer. Med leverandør- og
     EHF-linjeregler kan ulike varelinjer på samme EHF-faktura konteres på ulike kontoer, mva-koder
-    og avdelinger. Fakturaer som feiler sikkerhetskontrollene holdes alltid tilbake i Mottatt med
+    og avdelinger. Fakturaer som feiler sikkerhetskontrollene holdes alltid tilbake i Innboks med
     tydelig norsk forklaring.
   </p>
 
@@ -161,7 +161,7 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
         <div>
           <h2 id="preview-heading">Forhåndsvis mottatte fakturaer</h2>
           <p class="muted section-sub">
-            Viser nøyaktig hvordan hver ubehandlet faktura i Mottatt vil bli kontert, eller hvorfor
+            Viser nøyaktig hvordan hver ubehandlet faktura i Innboks vil bli kontert, eller hvorfor
             den holdes tilbake for manuell gjennomgang.
           </p>
         </div>
@@ -193,7 +193,7 @@ import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
       <p class="status" id="run-status" role="status" hidden></p>
 
       <p class="muted empty-note" id="preview-empty" hidden>
-        Ingen ubehandlede fakturaer i Mottatt akkurat nå.
+        Ingen ubehandlede fakturaer i Innboks akkurat nå.
       </p>
 
       <div class="table-wrap" id="preview-table-wrap" hidden>

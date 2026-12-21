@@ -102,7 +102,9 @@ async def add_skattemelding_attachment(
     if bilag_attachment_id is not None:
         bilag_row = await db.scalar(
             select(Attachment).where(
-                Attachment.id == bilag_attachment_id, Attachment.company_id == company.id
+                Attachment.id == bilag_attachment_id,
+                Attachment.company_id == company.id,
+                Attachment.removed_at.is_(None),
             )
         )
         if bilag_row is None:

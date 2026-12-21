@@ -1,0 +1,394 @@
+"""Base adapter interface and dynamic UI manifest contract for 3rd-party connectors.
+
+Every external webshop, payment gateway, or POS system implements
+:class:`BaseConnectorAdapter` and declares a frozen :class:`ConnectorManifest`.
+The frontend catalog and connection dialog render directly from this manifest,
+so adding a new provider requires dropping in one adapter file and registering
+it in :mod:`myntos.domain.koblinger.adapters`.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import re
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any, Literal
+from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from myntos.core.config import Settings
+from myntos.domain.koblinger.canonical import (
+    ZERO,
+    AuthMode,
+    CanonicalCommerceEvent,
+    ConnectorCategory,
+    EventKind,
+)
+from myntos.domain.koblinger.errors import (
+    ConnectorAuthError,
+    ConnectorOAuthNotConfiguredError,
+    ConnectorSyncError,
+    InvalidConnectorConfigError,
+)
+from myntos.domain.webhooks.errors import InvalidWebhookUrlError
+from myntos.domain.webhooks.ssrf import (
+    ResponseTooLargeError,
+    read_bounded_response,
+    validate_webhook_url,
+)
+
+OSLO_TZ = ZoneInfo("Europe/Oslo")
+_MAX_CONNECTOR_RESPONSE_BYTES = 10 * 1024 * 1024
+_SHOPIFY_SUBDOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+ALLOWED_ACCOUNTING_CONFIG_KEYS: frozenset[str] = frozenset(
+    {
+        "default_tax_code",
+        "default_income_account",
+        "default_payout_account",
+        "default_fee_account",
+        "use_clearing_account",
+    }
+)
+_OAUTH_INTERNAL_CRED_KEYS: frozenset[str] = frozenset(
+    {
+        "access_token",
+        "refresh_token",
+        "api_key",
+    }
+)
+
+FieldKind = Literal["text", "secret", "url", "select"]
+
+
+@dataclass(frozen=True)
+class FieldOption:
+    """Selectable option for a ``select`` credential or config field."""
+
+    value: str
+    label_nb: str
+    label_en: str
+
+
+@dataclass(frozen=True)
+class ConnectorFieldSpec:
+    """Declarative input field rendered dynamically by the frontend setup dialog."""
+
+    key: str
+    label_nb: str
+    label_en: str
+    kind: FieldKind = "text"
+    required: bool = True
+    placeholder: str = ""
+    default: str | None = None
+    help_nb: str = ""
+    help_en: str = ""
+    options: tuple[FieldOption, ...] = ()
+
+
+@dataclass(frozen=True)
+class ConnectorManifest:
+    """Metadata and dynamic form schema describing one third-party connector."""
+
+    slug: str
+    name: str
+    category: ConnectorCategory
+    monogram: str
+    tagline_nb: str
+    tagline_en: str
+    description_nb: str
+    description_en: str
+    setup_steps_nb: tuple[str, ...]
+    setup_steps_en: tuple[str, ...]
+    auth_modes: tuple[AuthMode, ...]
+    supports_polling: bool
+    supports_webhooks: bool
+    default_event_kind: EventKind
+    credential_fields: tuple[ConnectorFieldSpec, ...] = ()
+    config_fields: tuple[ConnectorFieldSpec, ...] = ()
+
+
+@dataclass(frozen=True)
+class ConnectionTestResult:
+    """Outcome of testing stored or supplied credentials against an external provider."""
+
+    ok: bool
+    message_nb: str
+    message_en: str
+    account_label: str | None = None
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+def require_non_empty(mapping: dict[str, Any], key: str, *, label: str) -> str:
+    """Extract a required trimmed string field or raise :class:`InvalidConnectorConfigError`."""
+    raw = mapping.get(key)
+    cleaned = str(raw).strip() if raw is not None else ""
+    if not cleaned:
+        raise InvalidConnectorConfigError(f"feltet «{label}» må fylles ut")
+    return cleaned
+
+
+def validate_external_https_url(raw_url: str, *, label: str) -> str:
+    """Validate an external merchant URL with Myntos's SSRF guard (HTTPS, no private IPs)."""
+    cleaned = raw_url.strip().rstrip("/")
+    if cleaned and "://" not in cleaned:
+        cleaned = f"https://{cleaned}"
+    try:
+        validated = validate_webhook_url(cleaned)
+    except InvalidWebhookUrlError as err:
+        raise InvalidConnectorConfigError(f"{label}: {err}") from err
+    parsed = urlparse(validated)
+    if parsed.query or parsed.fragment:
+        raise InvalidConnectorConfigError(
+            f"{label}: nettadressen kan ikke inneholde spørrestreng (?...) eller fragment (#...)"
+        )
+    return validated.rstrip("/")
+
+
+def normalize_shopify_domain(raw: str) -> str:
+    """Normalize and strictly validate a Shopify ``*.myshopify.com`` shop domain."""
+    cleaned = raw.strip().lower()
+    if "://" in cleaned:
+        parsed = urlparse(cleaned)
+        cleaned = (parsed.hostname or "").lower()
+    cleaned = cleaned.split("/", 1)[0].strip()
+    if cleaned and "." not in cleaned:
+        cleaned = f"{cleaned}.myshopify.com"
+    if not cleaned.endswith(".myshopify.com") or len(cleaned) <= len(".myshopify.com"):
+        raise InvalidConnectorConfigError(
+            "Shopify-domenet må være på formen «din-butikk.myshopify.com»"
+        )
+    sub = cleaned[: -len(".myshopify.com")]
+    if not _SHOPIFY_SUBDOMAIN_RE.match(sub):
+        raise InvalidConnectorConfigError("ugyldig Shopify-butikknavn")
+    # Pass through SSRF validator as full HTTPS URL for defense in depth.
+    validate_external_https_url(f"https://{cleaned}", label="Shopify-domene")
+    return cleaned
+
+
+def oslo_date_range_to_utc(since: date, until: date) -> tuple[datetime, datetime]:
+    """Convert inclusive Europe/Oslo dates ``[since, until]`` to UTC ``[start, end_excl)``."""
+    start_oslo = datetime(since.year, since.month, since.day, 0, 0, 0, tzinfo=OSLO_TZ)
+    next_day = until + timedelta(days=1)
+    end_oslo = datetime(next_day.year, next_day.month, next_day.day, 0, 0, 0, tzinfo=OSLO_TZ)
+    return start_oslo.astimezone(UTC), end_oslo.astimezone(UTC)
+
+
+async def fetch_bounded_bytes(
+    http_client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    provider_name: str,
+    max_bytes: int = _MAX_CONNECTOR_RESPONSE_BYTES,
+    **kwargs: Any,
+) -> tuple[int, bytes]:
+    """Perform an outbound request with a strict response byte ceiling and 3xx rejection."""
+    try:
+        async with http_client.stream(method, url, **kwargs) as resp:
+            if 300 <= resp.status_code < 400:
+                raise ConnectorSyncError(
+                    f"{provider_name} svarte med omdirigering (HTTP {resp.status_code}). "
+                    "Bruk den endelige HTTPS-adressen uten videresending"
+                )
+            body = await read_bounded_response(resp, max_bytes=max_bytes)
+            return resp.status_code, body
+    except ResponseTooLargeError as err:
+        raise ConnectorSyncError(
+            f"svaret fra {provider_name} er større enn tillatt grense"
+        ) from err
+    except InvalidWebhookUrlError as err:
+        raise ConnectorSyncError(f"blokkerte usikker adresse hos {provider_name}: {err}") from err
+
+
+def _reject_json_constant(constant: str) -> Any:
+    raise ValueError(f"ugyldig JSON-konstant: {constant}")
+
+
+def parse_decimal_json(raw_body: bytes, *, provider_name: str) -> Any:
+    """Decode JSON bytes using ``Decimal`` for floats, rejecting ``NaN``/``Infinity``."""
+    try:
+        return json.loads(
+            raw_body.decode("utf-8"),
+            parse_float=Decimal,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeDecodeError, ValueError) as err:
+        raise ConnectorSyncError(f"{provider_name} returnerte ugyldig JSON") from err
+
+
+def to_oslo_date(raw_iso_or_ts: str | int | float | Decimal) -> date:
+    """Convert an ISO-8601 timestamp or Unix epoch seconds into an Europe/Oslo calendar date."""
+    if isinstance(raw_iso_or_ts, bool):
+        raise InvalidConnectorConfigError("ugyldig datoformat")
+    if isinstance(raw_iso_or_ts, (int, float, Decimal)):
+        if isinstance(raw_iso_or_ts, Decimal) and not raw_iso_or_ts.is_finite():
+            raise InvalidConnectorConfigError("ugyldig datoformat")
+        return datetime.fromtimestamp(float(raw_iso_or_ts), tz=UTC).astimezone(OSLO_TZ).date()
+    text = str(raw_iso_or_ts).strip()
+    if len(text) == 10 and text[4] == "-" and text[7] == "-":
+        return date.fromisoformat(text)
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        return dt.date()
+    return dt.astimezone(OSLO_TZ).date()
+
+
+def verify_hmac_sha256_hex(raw_body: bytes, secret: str, signature_hex: str) -> bool:
+    """Constant-time verification of a lowercase/uppercase hex HMAC-SHA256 digest."""
+    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    cleaned = signature_hex.strip().removeprefix("sha256=").strip().lower()
+    return hmac.compare_digest(expected, cleaned)
+
+
+def verify_hmac_sha256_base64(raw_body: bytes, secret: str, signature_b64: str) -> bool:
+    """Constant-time verification of a base64-encoded HMAC-SHA256 digest (Shopify/Woo)."""
+    digest = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).digest()
+    expected = base64.b64encode(digest).decode("ascii")
+    return hmac.compare_digest(expected, signature_b64.strip())
+
+
+def compute_vat_pct(net_or_subtotal: Decimal, tax_amount: Decimal) -> Decimal:
+    """Infer VAT percentage from net subtotal and tax amount, snapping clean Norwegian rates."""
+    if tax_amount == ZERO or net_or_subtotal == ZERO:
+        return Decimal("0")
+    raw_pct = (abs(tax_amount) / abs(net_or_subtotal)) * Decimal("100")
+    for standard in (Decimal("25"), Decimal("15"), Decimal("12"), Decimal("0")):
+        if abs(raw_pct - standard) <= Decimal("0.35"):
+            return standard
+    return raw_pct.quantize(Decimal("0.01"))
+
+
+class BaseConnectorAdapter(ABC):
+    """Abstract base class implemented by every third-party connector adapter."""
+
+    manifest: ConnectorManifest
+
+    def oauth_configured(self, settings: Settings) -> bool:
+        """Whether optional platform OAuth app credentials are configured in settings."""
+        del settings
+        return False
+
+    def validate_inputs(
+        self,
+        *,
+        auth_mode: AuthMode,
+        credentials: dict[str, Any],
+        config: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Validate & normalize credentials and config before persisting.
+
+        Returns cleaned ``(credentials, config)`` dicts.
+        """
+        if auth_mode not in self.manifest.auth_modes:
+            raise InvalidConnectorConfigError(
+                f"{self.manifest.name} støtter ikke autentiseringsmetoden «{auth_mode.value}»"
+            )
+        allowed_cred_keys = {spec.key for spec in self.manifest.credential_fields}
+        if auth_mode is AuthMode.OAUTH2:
+            allowed_cred_keys |= _OAUTH_INTERNAL_CRED_KEYS
+        clean_creds: dict[str, str] = {}
+        for k, v in credentials.items():
+            if v is None or str(k) not in allowed_cred_keys:
+                continue
+            val = str(v).strip()
+            if val and (not val.isascii() or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in val)):
+                raise InvalidConnectorConfigError(
+                    "tilkoblingsnøkler kan bare inneholde vanlige ASCII-tegn uten linjeskift"
+                )
+            clean_creds[str(k)] = val
+        allowed_config_keys = {
+            spec.key for spec in self.manifest.config_fields
+        } | ALLOWED_ACCOUNTING_CONFIG_KEYS
+        clean_config = {k: v for k, v in config.items() if k in allowed_config_keys}
+        if auth_mode is AuthMode.API_KEY:
+            for spec in self.manifest.credential_fields:
+                if spec.required and not clean_creds.get(spec.key):
+                    raise InvalidConnectorConfigError(f"feltet «{spec.label_nb}» må fylles ut")
+        for spec in self.manifest.config_fields:
+            raw_val = clean_config.get(spec.key)
+            val = str(raw_val).strip() if raw_val is not None else ""
+            if not val and spec.default is not None:
+                val = spec.default
+            if spec.required and not val:
+                raise InvalidConnectorConfigError(f"feltet «{spec.label_nb}» må fylles ut")
+            if spec.options and val:
+                allowed = {opt.value for opt in spec.options}
+                if val not in allowed:
+                    raise InvalidConnectorConfigError(f"ugyldig valg «{val}» for «{spec.label_nb}»")
+            if val:
+                clean_config[spec.key] = val
+        return clean_creds, clean_config
+
+    @abstractmethod
+    async def test_connection(
+        self,
+        *,
+        credentials: dict[str, Any],
+        config: dict[str, Any],
+        http_client: httpx.AsyncClient,
+    ) -> ConnectionTestResult:
+        """Verify live connectivity and credentials against the external provider."""
+
+    @abstractmethod
+    async def fetch_events(
+        self,
+        *,
+        credentials: dict[str, Any],
+        config: dict[str, Any],
+        since: date,
+        until: date,
+        http_client: httpx.AsyncClient,
+    ) -> list[CanonicalCommerceEvent]:
+        """Pull provider payouts/orders in ``[since, until]`` and return canonical events."""
+
+    def verify_and_parse_webhook(
+        self,
+        *,
+        headers: dict[str, str],
+        raw_body: bytes,
+        webhook_secret: str,
+        credentials: dict[str, Any],
+        config: dict[str, Any],
+    ) -> list[CanonicalCommerceEvent]:
+        """Verify an inbound webhook signature and translate its payload into canonical events."""
+        del headers, raw_body, webhook_secret, credentials, config
+        raise ConnectorAuthError(f"{self.manifest.name} støtter ikke innkommende webhooks")
+
+    def build_oauth_authorize_url(
+        self,
+        *,
+        settings: Settings,
+        state: str,
+        redirect_uri: str,
+        config: dict[str, Any],
+    ) -> str:
+        """Build the provider's OAuth 2.0 authorization URL when configured."""
+        del settings, state, redirect_uri, config
+        raise ConnectorOAuthNotConfiguredError(
+            f"OAuth-tilkobling er ikke konfigurert for {self.manifest.name} i denne installasjonen"
+        )
+
+    async def exchange_oauth_code(
+        self,
+        *,
+        settings: Settings,
+        code: str,
+        redirect_uri: str,
+        config: dict[str, Any],
+        http_client: httpx.AsyncClient,
+    ) -> dict[str, Any]:
+        """Exchange an OAuth 2.0 authorization code for credentials to store encrypted."""
+        del settings, code, redirect_uri, config, http_client
+        raise ConnectorOAuthNotConfiguredError(
+            f"OAuth-tilkobling er ikke konfigurert for {self.manifest.name} i denne installasjonen"
+        )

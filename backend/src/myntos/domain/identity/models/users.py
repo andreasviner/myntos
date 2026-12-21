@@ -81,6 +81,12 @@ class User(Base):
     hide_psd2_payment_fee_confirm: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false()
     )
+    # Whether the user prefers picking a ledger account number directly from the
+    # company's kontoplan (instead of the simplified cash-flow category list)
+    # when booking incoming documents under Mottatt (/innkommende/).
+    mottak_direct_account: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     # NULL for accounts that only ever sign in through a provider. A NULL hash
     # must never authenticate (see myntos.auth.passwords.verify_password).
     password_hash: Mapped[str | None] = mapped_column(String(255))

@@ -72,6 +72,10 @@ describe('quicknav module directory and filtering', () => {
     expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'jordbrukskonto').length).toBeGreaterThan(0);
     expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'tilbakemelding')[0]?.href).toBe('/tilbakemelding/');
     expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'feedback').some((i) => i.href === '/tilbakemelding/')).toBe(true);
+    expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'innboks')[0]?.href).toBe('/innkommende/');
+    expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'mottatt').some((i) => i.href === '/innkommende/')).toBe(true);
+    expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'bokfør')[0]?.href).toBe('/kontantstrom/');
+    expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'betaling').some((i) => i.href === '/kontantstrom/')).toBe(true);
   });
 
   it('has unique hrefs inside APP_MODULE_GROUPS and across ALL_QUICK_NAV_ITEMS', () => {

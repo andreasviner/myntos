@@ -51,8 +51,9 @@ and post unrealized FX revaluation across all open foreign customer invoices
    custom rate manually.
 5. Under «Kostnadslinjer», enter the gross amounts in the **invoice currency**
    (for example `Beløp i EUR (inkl. mva)`), pick «Kostnadskategori» and
-   «Mva-kode», and optionally attach PDF/image files under «Vedlegg / bilag
-   (valgfritt, PDF eller bilde)».
+   «Mva-kode», optionally tag each line with an active «Prosjekt» or «Avdeling»
+   dimension (when dimensions exist under «Avdelinger»), and optionally attach
+   PDF/image files under «Vedlegg / bilag (valgfritt, PDF eller bilde)».
 6. Press «Registrer leverandørfaktura» (or «Registrer kreditnota» for a foreign
    supplier credit note). The invoice card shows both the foreign currency
    amount, the applied exchange rate, and the NOK carrying amount on `2400`.

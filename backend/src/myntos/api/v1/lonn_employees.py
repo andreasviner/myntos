@@ -16,20 +16,30 @@ from myntos.api.deps import (
 )
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.lonn import service
 
 from .lonn_helpers import (
+    _BIRTH_DATE_ERROR,
     _END_DATE_ERROR,
     _EXTRA_TAX_AMOUNT_ERROR,
     _EXTRA_TAX_PERCENT_ERROR,
+    _FERIEPENGER_RATE_ERROR,
+    _FRIKORT_ERROR,
     _FTE_PERCENT_ERROR,
     _HOURS_PER_WEEK_ERROR,
     _MONTHLY_SALARY_ERROR,
+    _PAYDAY_DAY_ERROR,
+    _PROSENT_ERROR,
     _START_DATE_ERROR,
+    _YEAR_ERROR,
     _employee_response,
     _employment_response,
     _parse_employment_date,
     _parse_employment_decimal,
+    _parse_int_in_range,
+    _parse_optional_date,
+    _parse_optional_decimal,
     _settings_response,
 )
 from .lonn_schemas import (
@@ -91,7 +101,16 @@ async def update_payroll_settings(
     ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    default_fp_rate = _parse_employment_decimal(
+        payload.default_feriepenger_rate, error_message=_FERIEPENGER_RATE_ERROR
+    )
     otp_rate = _parse_employment_decimal(payload.otp_rate, error_message=_OTP_RATE_ERROR)
+    payday_day = _parse_int_in_range(
+        payload.default_payday_day,
+        min_value=1,
+        max_value=31,
+        error_message=_PAYDAY_DAY_ERROR,
+    )
     row = await service.upsert_settings(
         db,
         company=context.company,
@@ -99,11 +118,11 @@ async def update_payroll_settings(
         underenhet_orgnr=payload.underenhet_orgnr,
         aga_zone=payload.aga_zone,
         aga_beregningsregel=payload.aga_beregningsregel,
-        default_feriepenger_rate=payload.default_feriepenger_rate,
+        default_feriepenger_rate=default_fp_rate,
         otp_rate=otp_rate,
         otp_provider_name=payload.otp_provider_name,
         otp_provider_orgnr=payload.otp_provider_orgnr,
-        default_payday_day=payload.default_payday_day,
+        default_payday_day=payday_day,
         show_manual_tax_withholding=payload.show_manual_tax_withholding,
     )
     return await _settings_response(db, context, row)
@@ -160,17 +179,15 @@ async def create_employee(
             "en API-nøkkel kan ikke sette bankkontonummer for ansatte. Personen må legge inn "
             "kontonummer selv i Myntos."
         )
-    extra_tax_amount = (
-        _parse_employment_decimal(payload.extra_tax_amount, error_message=_EXTRA_TAX_AMOUNT_ERROR)
-        if payload.extra_tax_amount is not None
-        else None
+    birth_date = _parse_optional_date(payload.birth_date, error_message=_BIRTH_DATE_ERROR)
+    feriepenger_rate = _parse_optional_decimal(
+        payload.feriepenger_rate, error_message=_FERIEPENGER_RATE_ERROR
     )
-    extra_tax_min_percent = (
-        _parse_employment_decimal(
-            payload.extra_tax_min_percent, error_message=_EXTRA_TAX_PERCENT_ERROR
-        )
-        if payload.extra_tax_min_percent is not None
-        else None
+    extra_tax_amount = _parse_optional_decimal(
+        payload.extra_tax_amount, error_message=_EXTRA_TAX_AMOUNT_ERROR
+    )
+    extra_tax_min_percent = _parse_optional_decimal(
+        payload.extra_tax_min_percent, error_message=_EXTRA_TAX_PERCENT_ERROR
     )
     emp = await service.create_employee(
         db,
@@ -180,12 +197,12 @@ async def create_employee(
         employee_number=payload.employee_number,
         email=payload.email,
         bank_account=payload.bank_account,
-        birth_date=payload.birth_date,
+        birth_date=birth_date,
         address_line=payload.address_line,
         postal_code=payload.postal_code,
         city=payload.city,
         country_code=payload.country_code,
-        feriepenger_rate=payload.feriepenger_rate,
+        feriepenger_rate=feriepenger_rate,
         extra_tax_amount=extra_tax_amount,
         extra_tax_min_percent=extra_tax_min_percent,
     )
@@ -244,18 +261,32 @@ async def update_employee(
         )
     update_extra_amt = "extra_tax_amount" in payload.model_fields_set
     update_extra_pct = "extra_tax_min_percent" in payload.model_fields_set
-    extra_tax_amount = (
-        _parse_employment_decimal(payload.extra_tax_amount, error_message=_EXTRA_TAX_AMOUNT_ERROR)
-        if payload.extra_tax_amount is not None
-        else None
+    birth_date = _parse_optional_date(payload.birth_date, error_message=_BIRTH_DATE_ERROR)
+    feriepenger_rate = _parse_optional_decimal(
+        payload.feriepenger_rate, error_message=_FERIEPENGER_RATE_ERROR
     )
-    extra_tax_min_percent = (
-        _parse_employment_decimal(
-            payload.extra_tax_min_percent, error_message=_EXTRA_TAX_PERCENT_ERROR
+    extra_tax_amount = _parse_optional_decimal(
+        payload.extra_tax_amount, error_message=_EXTRA_TAX_AMOUNT_ERROR
+    )
+    extra_tax_min_percent = _parse_optional_decimal(
+        payload.extra_tax_min_percent, error_message=_EXTRA_TAX_PERCENT_ERROR
+    )
+    clear_fields = {
+        fname
+        for fname in (
+            "employee_number",
+            "email",
+            "birth_date",
+            "address_line",
+            "postal_code",
+            "city",
         )
-        if payload.extra_tax_min_percent is not None
-        else None
-    )
+        if fname in payload.model_fields_set
+        and (
+            getattr(payload, fname) is None
+            or (isinstance(getattr(payload, fname), str) and not getattr(payload, fname).strip())
+        )
+    }
     emp = await service.update_employee(
         db,
         company=context.company,
@@ -265,12 +296,12 @@ async def update_employee(
         email=payload.email,
         bank_account=payload.bank_account,
         update_bank_account=update_bank,
-        birth_date=payload.birth_date,
+        birth_date=birth_date,
         address_line=payload.address_line,
         postal_code=payload.postal_code,
         city=payload.city,
         country_code=payload.country_code,
-        feriepenger_rate=payload.feriepenger_rate,
+        feriepenger_rate=feriepenger_rate,
         clear_feriepenger_rate=payload.clear_feriepenger_rate,
         extra_tax_amount=extra_tax_amount,
         update_extra_tax_amount=update_extra_amt,
@@ -279,6 +310,7 @@ async def update_employee(
         update_extra_tax_min_percent=update_extra_pct,
         clear_extra_tax_min_percent=payload.clear_extra_tax_min_percent,
         is_active=payload.is_active,
+        clear_fields=clear_fields,
     )
     return _employee_response(emp)
 
@@ -302,16 +334,22 @@ async def set_manual_skattekort(
     keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    year = _parse_int_in_range(
+        payload.year, min_value=2020, max_value=2100, error_message=_YEAR_ERROR
+    )
+    prosent = _parse_optional_decimal(payload.prosent, error_message=_PROSENT_ERROR)
+    frikort_belop = _parse_optional_decimal(payload.frikort_belop, error_message=_FRIKORT_ERROR)
+    frikort_brukt = _parse_optional_decimal(payload.frikort_brukt, error_message=_FRIKORT_ERROR)
     emp = await service.set_manual_skattekort(
         db,
         company=context.company,
         employee_id=employee_id,
         skattekort_type=payload.skattekort_type,
-        year=payload.year,
+        year=year,
         tabellnummer=payload.tabellnummer,
-        prosent=payload.prosent,
-        frikort_belop=payload.frikort_belop,
-        frikort_brukt=payload.frikort_brukt,
+        prosent=prosent,
+        frikort_belop=frikort_belop,
+        frikort_brukt=frikort_brukt,
     )
     return _employee_response(emp)
 
@@ -336,11 +374,7 @@ async def create_employment(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     start_date = _parse_employment_date(payload.start_date, error_message=_START_DATE_ERROR)
-    end_date = (
-        _parse_employment_date(payload.end_date, error_message=_END_DATE_ERROR)
-        if payload.end_date is not None
-        else None
-    )
+    end_date = _parse_optional_date(payload.end_date, error_message=_END_DATE_ERROR)
     monthly_salary = _parse_employment_decimal(
         payload.monthly_salary, error_message=_MONTHLY_SALARY_ERROR
     )
@@ -405,11 +439,7 @@ async def update_employment(
         if payload.hours_per_week is not None
         else None
     )
-    end_date = (
-        _parse_employment_date(payload.end_date, error_message=_END_DATE_ERROR)
-        if payload.end_date is not None
-        else None
-    )
+    end_date = _parse_optional_date(payload.end_date, error_message=_END_DATE_ERROR)
     row = await service.update_employment(
         db,
         company=context.company,
@@ -434,28 +464,35 @@ async def update_employment(
 async def fetch_skattekort(
     payload: FetchSkattekortRequest,
     context: CurrentCompany,
+    user: CurrentUser,
     db: DbSession,
 ) -> FetchSkattekortResponse:
     """Fetch electronic tax cards from Skatteetaten via Maskinporten systembruker.
 
     Orders and downloads tax cards for active employees (or the subset in
-    ``employee_ids``) from Skatteetaten's ``skattekorttilarbeidsgiver`` API
-    using the company's approved Altinn 3 systembruker covering
-    ``ske-skattekort-til-arbeidsgiver``. Contacts an external government API, so
-    agent-key calls always pause for human approval on ``/godkjenning/``.
-    Refusals: 503 ``skattekort_not_available`` when unconfigured or systembruker
-    is missing; 502 ``skattekort_remote`` on upstream errors. Needs
-    ``ledger:write``.
+    ``employee_ids``) from Skatteetaten's ``skattekort-til-arbeidsgiver`` API
+    (``/api/forskudd``) using the company's approved Altinn 3 systembruker
+    covering ``ske-skattekort-til-arbeidsgiver``. Contacts an external
+    government API, so agent-key calls always pause for human approval on
+    ``/godkjenning/``. Refusals: 422 ``invalid_payroll_data`` when no active
+    employees match or Skatteetaten rejects the income year; 503
+    ``skattekort_not_available`` when unconfigured or systembruker is missing;
+    502 ``skattekort_remote`` on upstream errors. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Henting av elektronisk skattekort")
+    year = _parse_int_in_range(
+        payload.year, min_value=2020, max_value=2100, error_message=_YEAR_ERROR
+    )
     employees, updated = await service.fetch_skattekort_from_skatteetaten(
         db,
         company=context.company,
-        year=payload.year,
+        year=year,
         employee_ids=payload.employee_ids,
+        contact_email=user.email,
     )
     return FetchSkattekortResponse(
-        year=payload.year,
+        year=year,
         updated_count=updated,
         employees=[_employee_response(emp) for emp in employees],
     )

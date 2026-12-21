@@ -1,6 +1,6 @@
 ---
 title: Connect OAuth 2.1 clients, Remote MCP Server and developer sandboxes
-description: How developers register public OAuth 2.1 + PKCE (S256) clients, approve company-scoped access on /oauth-godkjenn/, connect MCP assistants to the Streamable HTTP Remote MCP Server (/api/v1/mcp), and create or reset synthetic developer sandbox companies on /utvikler/. Use when someone asks how to connect Claude Desktop, Cursor, MCP, OAuth 2.1, or create a sandbox company in Myntos.
+description: How users and developers connect ChatGPT, Claude, Gemini, Cursor, and custom OAuth 2.1 + PKCE (S256) clients to Myntos via the Streamable HTTP Remote MCP Server (/api/v1/mcp) with inline MCP Apps cards, approve company-scoped access on /oauth-godkjenn/, and manage synthetic developer sandbox companies on /utvikler/.
 pages: /oauth-godkjenn/ /utvikler/
 skill: myntos-connect
 ---
@@ -8,41 +8,47 @@ skill: myntos-connect
 # Connect OAuth 2.1 clients, Remote MCP Server and developer sandboxes
 
 Myntos supports **OAuth 2.1 with mandatory PKCE S256**, a **Streamable HTTP
-Remote MCP Server** (`POST /api/v1/mcp`), and **isolated developer sandbox
-companies** with synthetic demo data. All three are managed from
+Remote MCP Server** (`POST /api/v1/mcp`) with **MCP Apps / OpenAI Apps SDK
+inline cards**, and **isolated developer sandbox companies** with synthetic demo
+data. Quick MCP setup is available right under «Inviter en KI»
+(`https://myntos.no/organisasjon/#tilgang`) as well as under
 «Utviklerinnstillinger» (`https://myntos.no/utvikler/`).
 
 ## They might ask
 
-- «Hvordan kobler jeg Claude Desktop eller Cursor til Myntos sin MCP-server?»
+- «Hvordan kobler jeg ChatGPT, Claude, Gemini eller Cursor til Myntos sin MCP-server?»
+- «Kan jeg sjekke ubetalte fakturaer, leverandørfakturaer og mva rett i ChatGPT eller Claude?»
 - «Støtter Myntos OAuth 2.1 med PKCE for eksterne apper og KI-klienter?»
 - «Hvordan oppretter jeg et sandkasseselskap med demodata for å teste API-et?»
 - «Hvordan nullstiller eller sletter jeg et sandkasseselskap?»
 
 ## Before they start
 
-- Open `https://myntos.no/utvikler/`.
+- Open `https://myntos.no/organisasjon/#tilgang` («Inviter en KI») or
+  `https://myntos.no/utvikler/`.
 - To authorize an OAuth 2.1 client for a company, API/agent access must be
   switched on for that company under «Innstillinger for selskapet → Tilgang»
-  (`https://myntos.no/organisasjon/#tilgang`). Developer sandbox companies turn
-  API access on automatically.
+  (`https://myntos.no/organisasjon/#tilgang`). Owners and administrators can
+  also enable it directly on `/oauth-godkjenn/` after confirming the privacy
+  notice. Developer sandbox companies turn API access on automatically.
 - Registering OAuth clients, approving OAuth consent, and managing sandboxes are
   **human-only browser actions** (never callable with an API key).
 
-## Steps: Connect Claude, Claude Code or Cursor automatically (recommended)
+## Steps: Connect ChatGPT, Claude, Gemini, or Cursor automatically (recommended)
 
-1. Make sure API/agent access is switched on for your company under
-   «Innstillinger for selskapet → Tilgang»
-   (`https://myntos.no/organisasjon/#tilgang`).
-2. In Claude (`Settings → Connectors → Add custom connector`), Claude Code, or
-   Cursor, enter the Remote MCP Server URL: `https://api.myntos.no/api/v1/mcp`.
-3. The client automatically discovers OAuth 2.1 metadata at
-   `https://api.myntos.no/.well-known/oauth-protected-resource` and
-   `https://api.myntos.no/.well-known/oauth-authorization-server`, registers
-   itself via RFC 7591 (`POST /api/v1/oauth/register`), and opens
+1. In ChatGPT (Apps / Connectors), Claude (`Settings → Connectors → Add custom
+   connector`), Gemini (MCP server config), Claude Code, Codex CLI, or Cursor,
+   enter the Remote MCP Server URL: `https://api.myntos.no/api/v1/mcp`.
+2. The client automatically discovers OAuth 2.1 metadata at
+   `https://api.myntos.no/.well-known/oauth-protected-resource`,
+   `https://api.myntos.no/.well-known/oauth-authorization-server`, and
+   `https://api.myntos.no/.well-known/openid-configuration` (advertising
+   `authorization_response_iss_parameter_supported: true` per RFC 9207),
+   registers itself via RFC 7591 (`POST /api/v1/oauth/register`), and opens
    `https://myntos.no/oauth-godkjenn/` in your browser.
-4. Sign in to Myntos if prompted, pick the single company, review the scopes,
-   and press «Godkjenn og send tilbake».
+3. Sign in to Myntos if prompted, pick the single company (enabling KI access
+   inline if you are an owner or administrator), review the scopes, and press
+   «Godkjenn og send tilbake».
 
 ## Steps: Register an OAuth 2.1 + PKCE client manually
 
@@ -72,10 +78,14 @@ companies** with synthetic demo data. All three are managed from
 4. Press «Godkjenn og send tilbake» (or «Avbryt» to decline). Unless you
    previously chose «Fortsett og ikke vis igjen», Myntos shows the external-AI
    privacy notice («Viktig om personvern for eksterne KI-modeller») with
-   «Greit, avbryt», «Fortsett», and «Fortsett og ikke vis igjen». Once you
-   continue, your client exchanges `code` + `code_verifier` at
-   `POST /api/v1/oauth/token` (`application/x-www-form-urlencoded` or
-   `application/json`) for rotating `myntos_at_…` / `myntos_rt_…` tokens.
+   «Greit, avbryt», «Fortsett», and «Fortsett og ikke vis igjen». Both approval
+   (`code`) and cancellation (`error=access_denied`) redirects include the
+   RFC 9207 `iss` parameter matching the authorization server metadata `issuer`
+   (`https://api.myntos.no`), so strict OAuth 2.1 clients (such as Codex CLI)
+   verify the cross-origin consent callback. Once you continue, your client
+   exchanges `code` + `code_verifier` at `POST /api/v1/oauth/token`
+   (`application/x-www-form-urlencoded` or `application/json`) for rotating
+   `myntos_at_…` / `myntos_rt_…` tokens.
 
 ## Steps: Connect to «Ekstern MCP-server (`/api/v1/mcp`)»
 
@@ -84,10 +94,46 @@ companies** with synthetic demo data. All three are managed from
    snippet pointing at `https://api.myntos.no/api/v1/mcp` with
    `Authorization: Bearer myntos_at_…`.
 3. The Remote MCP Server speaks JSON-RPC 2.0 (`initialize`, `ping`,
-   `tools/list`, `tools/call`) and exposes seven strictly company-pinned tools:
-   `get_company_overview`, `list_vouchers`, `get_resultat_balanse`,
-   `list_invoices`, `list_deadlines`, `search_kontohjelp`, and
-   `create_invoice_draft`.
+   `tools/list`, `tools/call`, `resources/list`, `resources/read`), annotates
+   every tool with `readOnlyHint`, `destructiveHint`, `idempotentHint`, and
+   `openWorldHint`, serves brand-themed inline MCP Apps cards (`ui://widget/*.html`,
+   `text/html;profile=mcp-app`), and exposes fourteen strictly company-pinned
+   accounting tools (hidden for the zero-books `ansatt` role, which sees only
+   eight self-scoped employee/timesheet tools):
+   - **Read & inspect:** `get_agent_permissions` (exact scopes, approval gates,
+     and non-overridable Rule 5 guardrails), `get_company_overview`,
+     `list_vouchers`, `get_resultat_balanse`, `list_invoices` (supports
+     `payment_status` such as `unpaid` and `overdue` with live kundereskontro
+     balances), `list_purchases` (supplier bills on account 2400 with unpaid and
+     overdue totals), `get_vat_summary` (Norwegian MVA per termin with output
+     VAT, input VAT, net VAT, deadlines, and filed status), `list_deadlines`,
+     `search_kontohjelp`, `list_projects`, `get_project_report` (project
+     revenue, exact `total_duration_seconds` / `total_duration_display`,
+     unbilled WIP, rebill outlays, GL dimension expenses, and gross margin), and
+     `get_dimension_report` (annual income/costs per SAF-T dimension value such
+     as `PROSJEKT` or `AVDELING`).
+   - **Prepare drafts & queue receipts (never posts to the ledger):**
+     `create_invoice_draft` (creates an editable `utkast` in NOK or foreign
+     currency such as GBP/EUR/USD; never issues, posts to the ledger, or sends
+     invoices) and `upload_to_mottak` (uploads 1 to 10 base64-encoded receipt
+     photos or PDF invoices into **Innboks** with `source_kind: "opplasting"`,
+     `sender_trust: "egen_opplasting"`, `status: "ny"`, magic-byte validation,
+     deterministic matching hints, and duplicate checks so a person can book
+     them later on PC or in the app). Both accept an optional `idempotency_key`
+     so retries return the original result with `idempotency_replayed: true`
+     instead of creating duplicates, or `idempotency_conflict` if the payload
+     changed.
+   - **Self-scoped employee & timesheet tools (available to `ansatt` and higher):**
+     `list_my_projects`, `get_my_week` (includes exact
+     `total_worked_duration_seconds` / `total_worked_duration_display` and
+     per-entry `duration_seconds`, `duration_minutes`, `duration_display`),
+     `log_my_hours` (accepts exact `duration` such as `'1:20'`,
+     `duration_minutes` such as `80`, `hours`, or `started_at`/`ended_at`, plus
+     an optional `idempotency_key` scoped to `(company_id, user_id, tool_name)`
+     for 24 hours so timeout retries replay the original registration cleanly),
+     `start_my_clock`, `stop_my_clock` (returns exact `duration_seconds`,
+     `duration_minutes`, and `duration_display`), `get_my_shifts`,
+     `get_my_vacation_balance`, and `list_my_payslips`.
 
 ## Steps: Create, reset or delete a developer sandbox company
 
@@ -107,7 +153,9 @@ companies** with synthetic demo data. All three are managed from
 
 - **Same security rules as agent keys:** Every OAuth 2.1 access token is backed
   by a real company-pinned Myntos agent key. Rule 5 (no bank changes, no access
-  management), approval gates (`/godkjenning/`), 15-minute access token expiry,
+  management), approval gates (`/godkjenning/`, including default approval on
+  first-time PSD2 bank reads and Innboks e-mail / Søppelpost content reads
+  while `mottak/antall` counts work immediately), 15-minute access token expiry,
   and refresh token reuse detection apply identically to REST and MCP calls.
 - **Stop access anytime:** Revoke any OAuth client on `/utvikler/#oauth-klienter`
   («Tilbakekall») or stop individual minted keys on

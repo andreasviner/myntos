@@ -1,0 +1,745 @@
+---
+/**
+ * Live preview & review card for recurring invoices (A4 PDF + realistic email/EHF preview
+ * + § 5-1 compliance findings + upcoming 4-run schedule).
+ */
+---
+
+<div
+  class="card rec-review-card"
+  id="recurring-preview-card"
+  role="region"
+  aria-label="Forhåndsvisning av fast faktura"
+  hidden
+>
+  <header class="rec-review-topbar">
+    <div class="rec-review-topbar-left">
+      <button class="btn btn-ghost btn-small rec-icon-btn" type="button" id="recurring-preview-back">
+        <svg
+          viewBox="0 0 24 24"
+          width="15"
+          height="15"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <line x1="19" y1="12" x2="5" y2="12"></line>
+          <polyline points="12 19 5 12 12 5"></polyline>
+        </svg>
+        <span id="recurring-preview-back-label">Tilbake og endre</span>
+      </button>
+
+      <div class="rec-view-switch" role="tablist" aria-label="Velg visning i forhåndsvisningen">
+        <button
+          type="button"
+          class="rec-view-tab"
+          role="tab"
+          id="recurring-view-pdf"
+          aria-selected="true"
+          aria-controls="recurring-preview-pdf-pane"
+        >
+          Faktura-PDF
+        </button>
+        <button
+          type="button"
+          class="rec-view-tab"
+          role="tab"
+          id="recurring-view-delivery"
+          aria-selected="false"
+          aria-controls="recurring-preview-delivery-pane"
+        >
+          E-post og utsendelse
+        </button>
+      </div>
+
+      <label class="rec-preview-cust-wrap" id="recurring-preview-customer-wrap" hidden>
+        <span class="rec-preview-cust-label">Kunde:</span>
+        <select id="recurring-preview-customer-select" aria-label="Velg kunde å forhåndsvise"></select>
+      </label>
+    </div>
+
+    <div class="rec-review-topbar-right">
+      <button
+        class="btn btn-ghost btn-small rec-icon-btn"
+        type="button"
+        id="recurring-preview-details-toggle"
+        aria-expanded="false"
+        aria-controls="recurring-preview-details-panel"
+      >
+        <span id="recurring-preview-details-label">Vis detaljer</span>
+        <span class="rec-details-badge" id="recurring-preview-details-badge" hidden></span>
+      </button>
+      <button
+        class="btn btn-ghost btn-small rec-icon-btn"
+        type="button"
+        id="recurring-preview-download"
+      >
+        Last ned eksempel-PDF
+      </button>
+      <button class="btn btn-ghost btn-small" type="button" id="recurring-preview-edit" hidden>
+        Rediger mal
+      </button>
+      <button class="btn btn-primary btn-small" type="button" id="recurring-preview-confirm">
+        Lagre fast faktura
+      </button>
+    </div>
+  </header>
+
+  <p class="status rec-review-status" id="recurring-preview-status" role="status" hidden></p>
+
+  <div class="rec-review-stage">
+    <aside class="rec-details-panel" id="recurring-preview-details-panel" hidden>
+      <div class="rec-details-head">
+        <h2 class="card-title" id="recurring-preview-title">Forhåndsvisning av fast faktura</h2>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small rec-details-close"
+          id="recurring-preview-details-close"
+          aria-label="Skjul detaljer"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <p class="rec-delivery-callout" id="recurring-preview-delivery-callout"></p>
+
+      <div class="rec-findings-box" id="recurring-preview-findings" hidden>
+        <h3 class="findings-title" id="recurring-preview-findings-title"></h3>
+        <ul class="rec-findings-list" id="recurring-preview-findings-list"></ul>
+      </div>
+
+      <dl class="rec-summary" id="recurring-preview-summary"></dl>
+
+      <div class="rec-schedule-box" id="recurring-preview-schedule-wrap" hidden>
+        <h3 class="findings-title">Kommende utsendelser</h3>
+        <ol class="rec-schedule-list" id="recurring-preview-schedule"></ol>
+      </div>
+
+      <p class="card-hint rec-preview-footnote" id="recurring-preview-footnote">
+        Forhåndsvisningen bruker neste fakturanummer som eksempel, uten å reservere nummer eller
+        sende noe.
+      </p>
+    </aside>
+
+    <div class="rec-review-main">
+      <div
+        class="rec-pdf-pane"
+        id="recurring-preview-pdf-pane"
+        role="tabpanel"
+        aria-labelledby="recurring-view-pdf"
+      >
+        <p class="pdf-text" id="recurring-preview-text"></p>
+        <iframe
+          class="rec-pdf-frame"
+          id="recurring-preview-frame"
+          title="Forhåndsvisning av fast faktura som PDF"
+          hidden
+        ></iframe>
+      </div>
+
+      <div
+        class="rec-delivery-pane"
+        id="recurring-preview-delivery-pane"
+        role="tabpanel"
+        aria-labelledby="recurring-view-delivery"
+        hidden
+      >
+        <div class="rec-delivery-grid">
+          <div class="rec-channel-card" id="recurring-preview-ehf-card">
+            <div class="rec-channel-head">
+              <h3 class="rec-channel-title">E-faktura (EHF over Peppol)</h3>
+              <span class="badge" id="recurring-preview-ehf-badge"></span>
+            </div>
+            <p class="card-hint" id="recurring-preview-ehf-text"></p>
+          </div>
+
+          <div class="rec-email-card" id="recurring-preview-email-card">
+            <div class="rec-channel-head">
+              <h3 class="rec-channel-title">E-post til kunden</h3>
+              <span class="badge" id="recurring-preview-email-badge"></span>
+            </div>
+            <p class="card-hint" id="recurring-preview-email-inactive" hidden></p>
+            <div class="rec-email-style-bar" id="recurring-email-style-bar" hidden>
+              <span class="rec-email-style-label">Design på e-post og faktura</span>
+              <div class="rec-email-style-pills" role="group" aria-label="Velg design på e-post og faktura">
+                <button type="button" class="rec-style-pill" data-rec-email-style="standard" aria-pressed="true">Standard</button>
+                <button type="button" class="rec-style-pill" data-rec-email-style="moderne" aria-pressed="false">Moderne</button>
+                <button type="button" class="rec-style-pill" data-rec-email-style="klassisk" aria-pressed="false">Klassisk</button>
+                <button type="button" class="rec-style-pill" data-rec-email-style="minimalistisk" aria-pressed="false">Minimalistisk</button>
+                <button type="button" class="rec-style-pill" data-rec-email-style="kontrast" aria-pressed="false">Kontrast</button>
+              </div>
+            </div>
+            <div class="rec-email-mockup" id="recurring-preview-email-mockup" hidden>
+              <dl class="rec-email-headers">
+                <dt>Fra</dt>
+                <dd id="recurring-email-prev-from"></dd>
+                <dt>Svar til</dt>
+                <dd id="recurring-email-prev-reply"></dd>
+                <dt>Til</dt>
+                <dd id="recurring-email-prev-to"></dd>
+                <dt id="recurring-email-prev-bcc-label" hidden>Blindkopi</dt>
+                <dd id="recurring-email-prev-bcc" hidden></dd>
+                <dt>Emne</dt>
+                <dd class="rec-email-subject" id="recurring-email-prev-subject"></dd>
+              </dl>
+              <div class="rec-preview-reply-notice" id="recurring-preview-reply-notice" hidden>
+                <span>Svaradresse (Svar til) mangler for selskapet.</span>
+                <button
+                  type="button"
+                  class="btn-link"
+                  id="recurring-preview-open-settings"
+                >
+                  Legg inn under Innstillinger →
+                </button>
+              </div>
+              <iframe class="rec-email-frame" id="recurring-email-prev-frame" sandbox="" title="Forhåndsvisning av e-post" hidden></iframe>
+              <div class="rec-email-body" id="recurring-email-prev-body" hidden></div>
+              <div class="rec-email-attachments">
+                <span class="rec-attach-chip" id="recurring-email-prev-pdf"></span>
+                <span class="rec-attach-chip" id="recurring-email-prev-link" hidden>
+                  Kundelenke med lesebekreftelse inkludert
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  .rec-review-card {
+    padding: 0;
+    overflow: hidden;
+    min-width: 0;
+  }
+  .rec-review-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    min-height: 3.25rem;
+    padding: 0.65rem 1rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .rec-review-topbar-left,
+  .rec-review-topbar-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .rec-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .rec-view-switch {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    gap: 0.15rem;
+  }
+  .rec-view-tab {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    padding: 0.32rem 0.7rem;
+    border-radius: calc(var(--radius-small) - 2px);
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .rec-view-tab[aria-selected='true'] {
+    background: var(--surface);
+    color: var(--fg-strong);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+  .rec-preview-cust-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+  }
+  .rec-preview-cust-wrap[hidden] {
+    display: none;
+  }
+  .rec-preview-cust-label {
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .rec-preview-cust-wrap select {
+    width: auto;
+    max-width: 15rem;
+    font-size: 0.84rem;
+    padding: 0.3rem 0.55rem;
+  }
+  .rec-details-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    padding: 0 0.35rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+  }
+  .rec-details-badge[data-tone='error'] {
+    background: var(--danger);
+    color: var(--danger-fg);
+    border-color: var(--danger);
+  }
+  .rec-details-badge[data-tone='warn'] {
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    border-color: var(--gold-line);
+  }
+  .rec-review-status {
+    margin: 0;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-top: 0;
+    padding: 0.55rem 1rem;
+  }
+  .rec-review-stage {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+  }
+  .rec-details-panel {
+    flex: 0 0 auto;
+    width: min(25rem, 42%);
+    max-width: 100%;
+    max-height: clamp(44rem, 84vh, 66rem);
+    overflow-y: auto;
+    padding: 1.2rem 1.35rem 1.5rem;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .rec-details-panel[hidden] {
+    display: none;
+  }
+  .rec-details-panel.is-standalone {
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    border-right: 0;
+  }
+  .rec-details-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .rec-details-head .card-title {
+    margin: 0;
+    font-size: 1.02rem;
+  }
+  .rec-details-close {
+    padding: 0.35rem;
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .rec-delivery-callout {
+    margin: 0;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.88rem;
+    line-height: 1.45;
+    color: var(--fg-strong);
+  }
+  .rec-delivery-callout[data-tone='ok'] {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  .rec-delivery-callout[data-tone='error'] {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  }
+  .findings-title {
+    font-size: 0.92rem;
+    margin: 0;
+  }
+  .rec-findings-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .rec-findings-box[hidden] {
+    display: none;
+  }
+  .rec-findings-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+  .rec-findings-list :global(li) {
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.86rem;
+    line-height: 1.4;
+  }
+  .rec-findings-list :global(li[data-severity='blokkerende']) {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  }
+  .rec-findings-list :global(li[data-severity='advarsel']) {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+  }
+  .rec-findings-list :global(.rule) {
+    display: block;
+    font-size: 0.76rem;
+    color: var(--muted);
+    margin-top: 0.15rem;
+  }
+  .rec-summary {
+    display: grid;
+    grid-template-columns: minmax(6.5rem, auto) minmax(0, 1fr);
+    gap: 0.35rem 0.9rem;
+    margin: 0;
+    font-size: 0.88rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .rec-summary :global(dt) {
+    color: var(--muted);
+  }
+  .rec-summary :global(dd) {
+    margin: 0;
+    color: var(--fg-strong);
+    word-break: break-word;
+  }
+  .rec-summary :global(dd.grand) {
+    font-weight: 700;
+  }
+  .rec-schedule-box {
+    border-top: 1px solid var(--border);
+    padding-top: 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .rec-schedule-box[hidden] {
+    display: none;
+  }
+  .rec-schedule-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .rec-schedule-list :global(li) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 0.6rem;
+    padding: 0.45rem 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.84rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .rec-schedule-list :global(.rec-sched-period) {
+    color: var(--muted);
+    font-size: 0.78rem;
+  }
+  .rec-preview-footnote {
+    margin: 0;
+    font-size: 0.8rem;
+  }
+  .rec-review-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface-2);
+  }
+  .rec-pdf-pane {
+    flex: 1 1 auto;
+    min-height: 28rem;
+    display: grid;
+    place-items: center;
+  }
+  .rec-pdf-pane[hidden] {
+    display: none;
+  }
+  .pdf-text {
+    margin: 0;
+    padding: 1.5rem;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+  .rec-pdf-frame {
+    display: block;
+    width: 100%;
+    height: clamp(44rem, 84vh, 66rem);
+    border: 0;
+    transition: opacity 140ms ease-out;
+  }
+  .rec-pdf-frame.is-reloading {
+    opacity: 0.45;
+  }
+  .rec-delivery-pane {
+    padding: 1.35rem;
+    flex: 1 1 auto;
+  }
+  .rec-delivery-pane[hidden] {
+    display: none;
+  }
+  .rec-delivery-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    max-width: 48rem;
+    margin: 0 auto;
+  }
+  .rec-channel-card,
+  .rec-email-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    padding: 1rem 1.15rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  .rec-channel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .rec-channel-title {
+    margin: 0;
+    font-size: 0.96rem;
+    color: var(--fg-strong);
+  }
+  .rec-email-mockup {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+  .rec-email-mockup[hidden] {
+    display: none;
+  }
+  .rec-email-style-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem 0.75rem;
+  }
+  .rec-email-style-bar[hidden] {
+    display: none;
+  }
+  .rec-email-style-label {
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .rec-email-style-pills {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+  .rec-style-pill {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg-strong);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 500;
+    padding: 0.28rem 0.65rem;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .rec-style-pill:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+  .rec-style-pill[aria-pressed='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .rec-style-pill:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .rec-email-headers {
+    display: grid;
+    grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr);
+    gap: 0.3rem 0.85rem;
+    margin: 0;
+    padding: 0.85rem 1rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.86rem;
+    background: var(--surface);
+  }
+  .rec-email-headers dt {
+    color: var(--muted);
+  }
+  .rec-email-headers dt[hidden],
+  .rec-email-headers dd[hidden] {
+    display: none;
+  }
+  .rec-email-headers dd {
+    margin: 0;
+    color: var(--fg-strong);
+    word-break: break-word;
+  }
+  .rec-email-headers dd[data-tone='warn'] {
+    color: var(--gold-ink);
+    font-weight: 600;
+  }
+  .rec-email-subject {
+    font-weight: 600;
+  }
+  .rec-preview-reply-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+    padding: 0.55rem 1rem;
+    border-bottom: 1px solid var(--gold-line);
+    background: var(--gold-soft);
+    font-size: 0.82rem;
+    color: var(--gold-ink);
+    font-weight: 500;
+  }
+  .rec-preview-reply-notice[hidden] {
+    display: none;
+  }
+  .rec-email-frame {
+    display: block;
+    width: 100%;
+    height: 35rem;
+    border: 0;
+    background: #ffffff;
+    transition: opacity 140ms ease-out;
+  }
+  .rec-email-frame[hidden] {
+    display: none;
+  }
+  .rec-email-frame.is-reloading {
+    opacity: 0.45;
+  }
+  .rec-email-body {
+    padding: 1rem 1.1rem;
+    white-space: pre-wrap;
+    font-size: 0.9rem;
+    line-height: 1.55;
+    color: var(--fg-strong);
+    background: var(--surface);
+  }
+  .rec-email-body[hidden] {
+    display: none;
+  }
+  .rec-email-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    padding: 0.7rem 1rem;
+    border-top: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .rec-attach-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.22rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: var(--fg-strong);
+  }
+  @media (max-width: 56rem) {
+    .rec-review-topbar {
+      padding: 0.55rem 0.75rem;
+    }
+    .rec-review-topbar .btn,
+    .rec-view-tab {
+      min-height: 2.75rem;
+    }
+    .rec-review-stage {
+      flex-direction: column;
+    }
+    .rec-details-panel:not(.is-standalone) {
+      width: 100%;
+      max-height: none;
+      border-right: 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .rec-pdf-frame {
+      height: min(76vh, 46rem);
+    }
+    .rec-email-frame {
+      height: 32rem;
+    }
+    .rec-style-pill {
+      min-height: 2.5rem;
+    }
+  }
+</style>

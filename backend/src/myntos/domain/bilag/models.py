@@ -6,11 +6,15 @@ findable, verifiable and legally usable.
 
 Three decisions:
 
-**Append-only.** Bokføringsloven § 13 requires primary documentation to stay
-available for five years after the financial year ends, so there is no delete
-path in the application: not on the model, not on the API. A document attached
-to the wrong voucher is superseded by attaching the right one, exactly as a
-posted entry is corrected by a reversal rather than an edit.
+**Append-only, with audit-trailed removal.** Bokføringsloven § 13 requires
+primary documentation to stay available for five years after the financial year
+ends, so there is no hard-delete path in the application: not on the model, not
+on the API, and never on object storage. When a wrong file is accidentally
+attached to a voucher, marking it removed sets ``removed_at``,
+``removed_by_user_id`` and an optional ``removed_reason`` while keeping the
+database row, SHA-256 digest and stored bytes untouched for the five-year audit
+trail. Active voucher listings, duplicate checks and AI readers ignore removed
+attachments; audit views and statutory repatriation exports keep them visible.
 
 **The digest is stored.** ``sha256`` is what makes it possible to prove years
 later that the PDF handed to an auditor is the one that was uploaded. It also
@@ -174,6 +178,18 @@ class Attachment(Base):
     uploaded_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL")
     )
+
+    # Audit-trailed soft-unlink for mistakenly uploaded files: the row and the
+    # stored bytes stay untouched in R2/Postgres for the five-year retention
+    # period (bokføringsloven § 13), while active voucher views, duplicate
+    # checks and AI reading exclude rows where ``removed_at`` is set.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # SET NULL + tombstone in erasure.py: deleting the user who marked a file
+    # removed must preserve who recorded that audit-trail event.
+    removed_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True
+    )
+    removed_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     transaction: Mapped[Transaction] = relationship()
 

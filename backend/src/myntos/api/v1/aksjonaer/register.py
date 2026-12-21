@@ -272,19 +272,29 @@ async def update_share_class(
 ) -> ShareClassResponse:
     """Update a share class's name, ISIN, or opening capital figures.
 
+    ``opening_year`` names the prior year whose 31.12 closing balance is used
+    as the 01.01 opening balance of ``opening_year + 1`` (for example ``2025``
+    for 01.01.2026). Pass ``"opening_year": null`` (or ``clear_opening_year:
+    true``) to clear it when recording history from ``stiftelse``; omit the
+    field to leave it unchanged. The same applies to ``isin``.
+
     Refusals: 404 ``share_class_not_found``; 422 ``invalid_aksjonaer_data``.
     Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    clear_isin = body.clear_isin or ("isin" in body.model_fields_set and body.isin is None)
+    clear_opening_year = body.clear_opening_year or (
+        "opening_year" in body.model_fields_set and body.opening_year is None
+    )
     sc = await service.update_share_class(
         db,
         company=context.company,
         share_class_id=share_class_id,
         name=body.name,
         isin=body.isin,
-        clear_isin=body.clear_isin,
+        clear_isin=clear_isin,
         opening_year=body.opening_year,
-        clear_opening_year=body.clear_opening_year,
+        clear_opening_year=clear_opening_year,
         opening_shares=body.opening_shares,
         opening_par_value=body.opening_par_value,
         opening_share_capital=body.opening_share_capital,

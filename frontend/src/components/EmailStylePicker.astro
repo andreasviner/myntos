@@ -1,0 +1,502 @@
+---
+interface Props {
+  idPrefix: string;
+  /** Radio group name (defaults to `<idPrefix>-style`). */
+  groupName?: string;
+  /** Optional heading text above the 5 email theme cards. */
+  heading?: string;
+  /** Optional subtitle beside the heading. */
+  hint?: string;
+}
+
+const {
+  idPrefix,
+  groupName = `${idPrefix}-style`,
+  heading = 'Stil på faktura-e-post',
+  hint = 'Standard utseende for utgående faktura-, tilbuds- og purrings-e-poster.',
+} = Astro.props;
+---
+
+<div class="email-style-picker" id={`${idPrefix}-picker`}>
+  <div class="email-style-head">
+    <div class="email-style-head-copy">
+      <span class="email-style-title">{heading}</span>
+      <span class="email-style-hint">{hint}</span>
+    </div>
+  </div>
+
+  <fieldset class="email-style-fieldset">
+    <legend class="sr-only">{heading}</legend>
+    <div class="email-style-grid">
+      <label class="email-style-option">
+        <div class="em-canvas em-canvas--standard" aria-hidden="true">
+          <div class="em-card">
+            <div class="em-head">
+              <span class="em-seller"></span>
+              <span class="em-title"></span>
+            </div>
+            <div class="em-body">
+              <span class="em-summary"></span>
+              <span class="em-cta em-cta--green"></span>
+            </div>
+          </div>
+        </div>
+        <div class="email-style-choice">
+          <input
+            type="radio"
+            name={groupName}
+            value="standard"
+            id={`${idPrefix}-standard`}
+            data-email-style
+            checked
+          />
+          <span class="email-style-copy">
+            <strong>Standard</strong>
+            <span>Ren og nøytral, slik Myntos er satt opp fra start.</span>
+          </span>
+        </div>
+      </label>
+
+      <label class="email-style-option">
+        <div class="em-canvas em-canvas--moderne" aria-hidden="true">
+          <div class="em-card em-card--moderne">
+            <span class="em-topbar em-topbar--green"></span>
+            <div class="em-head em-head--moderne">
+              <span class="em-seller"></span>
+              <span class="em-title em-title--green"></span>
+            </div>
+            <div class="em-body">
+              <span class="em-summary em-summary--mint"></span>
+              <span class="em-cta em-cta--green"></span>
+            </div>
+          </div>
+        </div>
+        <div class="email-style-choice">
+          <input
+            type="radio"
+            name={groupName}
+            value="moderne"
+            id={`${idPrefix}-moderne`}
+            data-email-style
+          />
+          <span class="email-style-copy">
+            <strong>Moderne</strong>
+            <span>Nordisk grønntone, toppstripe og grønn oppsummeringsboks.</span>
+          </span>
+        </div>
+      </label>
+
+      <label class="email-style-option">
+        <div class="em-canvas em-canvas--klassisk" aria-hidden="true">
+          <div class="em-card em-card--klassisk">
+            <div class="em-head em-head--klassisk">
+              <span class="em-seller"></span>
+              <span class="em-title em-title--serif"></span>
+            </div>
+            <div class="em-body">
+              <span class="em-summary em-summary--lined"></span>
+              <span class="em-cta em-cta--ink"></span>
+            </div>
+          </div>
+        </div>
+        <div class="email-style-choice">
+          <input
+            type="radio"
+            name={groupName}
+            value="klassisk"
+            id={`${idPrefix}-klassisk`}
+            data-email-style
+          />
+          <span class="email-style-copy">
+            <strong>Klassisk</strong>
+            <span>Seriffskrift, varm papirbakgrunn og doble skillelinjer.</span>
+          </span>
+        </div>
+      </label>
+
+      <label class="email-style-option">
+        <div class="em-canvas em-canvas--minimalistisk" aria-hidden="true">
+          <div class="em-card em-card--minimalistisk">
+            <div class="em-head em-head--minimal">
+              <span class="em-seller em-seller--light"></span>
+              <span class="em-title em-title--light"></span>
+            </div>
+            <div class="em-body">
+              <span class="em-summary em-summary--minimal"></span>
+              <span class="em-cta em-cta--ink"></span>
+            </div>
+          </div>
+        </div>
+        <div class="email-style-choice">
+          <input
+            type="radio"
+            name={groupName}
+            value="minimalistisk"
+            id={`${idPrefix}-minimalistisk`}
+            data-email-style
+          />
+          <span class="email-style-copy">
+            <strong>Minimalistisk</strong>
+            <span>Rammeløst hvitt oppsett med lette skillelinjer.</span>
+          </span>
+        </div>
+      </label>
+
+      <label class="email-style-option">
+        <div class="em-canvas em-canvas--kontrast" aria-hidden="true">
+          <div class="em-card em-card--kontrast">
+            <div class="em-head em-head--navy">
+              <span class="em-seller em-seller--white"></span>
+              <span class="em-title em-title--white"></span>
+            </div>
+            <div class="em-body">
+              <span class="em-summary em-summary--navy"></span>
+              <span class="em-cta em-cta--navy"></span>
+            </div>
+          </div>
+        </div>
+        <div class="email-style-choice">
+          <input
+            type="radio"
+            name={groupName}
+            value="kontrast"
+            id={`${idPrefix}-kontrast`}
+            data-email-style
+          />
+          <span class="email-style-copy">
+            <strong>Kontrast</strong>
+            <span>Mørk marineblå e-posttopp, tydelig oppsummering og knapp.</span>
+          </span>
+        </div>
+      </label>
+    </div>
+  </fieldset>
+
+  <div class="email-style-footer">
+    <button
+      type="button"
+      class="btn btn-ghost btn-small"
+      id={`${idPrefix}-preview`}
+      data-email-style-preview
+      hidden
+    >
+      Vis eksempel
+    </button>
+  </div>
+
+  <p class="status email-style-status" data-email-style-status role="status" hidden></p>
+</div>
+
+<style>
+  .email-style-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    min-width: 0;
+    container-type: inline-size;
+  }
+  .email-style-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+  }
+  .email-style-head-copy {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.6rem;
+    min-width: 0;
+  }
+  .email-style-title {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .email-style-hint {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .email-style-fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+  }
+  .email-style-fieldset > .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .email-style-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+  .email-style-option {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    cursor: pointer;
+    min-width: 0;
+    transition:
+      border-color 120ms ease-out,
+      background-color 120ms ease-out;
+  }
+  .email-style-option:hover {
+    border-color: var(--border-strong);
+  }
+  .email-style-option:has(input:checked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .email-style-option:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .email-style-option:has(input:disabled) {
+    cursor: default;
+    opacity: 0.82;
+  }
+  /* E-postene har lys bakgrunn i e-postklienter, så miniatyrene viser lyst tema også i mørk modus. */
+  .em-canvas {
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 0.42rem;
+    min-height: 5.5rem;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .em-canvas--standard {
+    background: #f5f7f6;
+  }
+  .em-canvas--moderne {
+    background: #f2f7f5;
+  }
+  .em-canvas--klassisk {
+    background: #f7f6f2;
+  }
+  .em-canvas--minimalistisk {
+    background: #ffffff;
+  }
+  .em-canvas--kontrast {
+    background: #f2f5f9;
+  }
+  .em-card {
+    position: relative;
+    width: 100%;
+    background: #ffffff;
+    border: 1px solid #e2e8e5;
+    border-radius: 4px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .em-card--moderne {
+    border-color: #d1e2dc;
+  }
+  .em-card--klassisk {
+    border-color: #d8d4cb;
+    border-radius: 2px;
+  }
+  .em-card--minimalistisk {
+    border: 0;
+    border-radius: 0;
+  }
+  .em-card--kontrast {
+    border-color: #c5d1e0;
+  }
+  .em-topbar {
+    display: block;
+    height: 3px;
+    width: 100%;
+  }
+  .em-topbar--green {
+    background: #0b7a61;
+  }
+  .em-head {
+    padding: 0.34rem 0.42rem 0.28rem;
+    border-bottom: 1px solid #e8eeeb;
+    display: flex;
+    flex-direction: column;
+    gap: 0.16rem;
+  }
+  .em-head--moderne {
+    border-bottom-color: #dbe9e4;
+  }
+  .em-head--klassisk {
+    border-bottom: 2px double #2e3030;
+  }
+  .em-head--minimal {
+    padding-left: 0.15rem;
+    padding-right: 0.15rem;
+    border-bottom-color: #e6e8e8;
+  }
+  .em-head--navy {
+    background: #1b2e4b;
+    border-bottom: 0;
+  }
+  .em-seller {
+    display: block;
+    width: 40%;
+    height: 2.5px;
+    border-radius: 999px;
+    background: #8a9b95;
+  }
+  .em-seller--light {
+    width: 34%;
+    height: 2px;
+    background: #a4aaaa;
+  }
+  .em-seller--white {
+    background: #b8c8db;
+  }
+  .em-title {
+    display: block;
+    width: 62%;
+    height: 4px;
+    border-radius: 999px;
+    background: #10201c;
+  }
+  .em-title--green {
+    background: #0b7a61;
+  }
+  .em-title--serif {
+    border-radius: 1px;
+    background: #1c1e1e;
+  }
+  .em-title--light {
+    height: 3.5px;
+    background: #2f3333;
+  }
+  .em-title--white {
+    background: #ffffff;
+  }
+  .em-body {
+    padding: 0.34rem 0.42rem 0.38rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+    flex: 1;
+  }
+  .em-card--minimalistisk .em-body {
+    padding-left: 0.15rem;
+    padding-right: 0.15rem;
+  }
+  .em-summary {
+    display: block;
+    height: 1.3rem;
+    border-radius: 3px;
+    background: #f8faf9;
+    border: 1px solid #e3eae7;
+  }
+  .em-summary--mint {
+    background: #f1f7f5;
+    border-color: #cde0d8;
+  }
+  .em-summary--lined {
+    border-radius: 0;
+    background: transparent;
+    border: 0;
+    border-top: 1px solid #d8d4cb;
+    border-bottom: 1px solid #d8d4cb;
+  }
+  .em-summary--minimal {
+    border-radius: 0;
+    background: transparent;
+    border: 0;
+    border-top: 1px solid #e6e8e8;
+    border-bottom: 1px solid #e6e8e8;
+  }
+  .em-summary--navy {
+    background: #f4f7fb;
+    border-color: #b8c7da;
+  }
+  .em-cta {
+    display: block;
+    width: 44%;
+    height: 0.52rem;
+    border-radius: 2.5px;
+    margin-top: auto;
+  }
+  .em-cta--green {
+    background: #0b7a61;
+  }
+  .em-cta--ink {
+    background: #1c1e1e;
+  }
+  .em-cta--navy {
+    background: #1b2e4b;
+  }
+  .email-style-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.42rem;
+    min-width: 0;
+  }
+  .email-style-choice input[type='radio'] {
+    margin-top: 0.16rem;
+    accent-color: var(--accent);
+    flex-shrink: 0;
+  }
+  .email-style-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+    min-width: 0;
+    flex: 1;
+  }
+  .email-style-copy strong {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+    line-height: 1.25;
+  }
+  .email-style-copy span {
+    font-size: 0.76rem;
+    line-height: 1.32;
+    color: var(--muted);
+  }
+  .email-style-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem 0.85rem;
+    padding-top: 0.1rem;
+  }
+  .email-style-status {
+    margin: 0;
+  }
+  @container (max-width: 54rem) {
+    .email-style-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @container (max-width: 34rem) {
+    .email-style-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container (max-width: 22rem) {
+    .email-style-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .email-style-option {
+      transition: none;
+    }
+  }
+</style>

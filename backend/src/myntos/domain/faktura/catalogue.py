@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from myntos.domain.ledger.chart import ACCOUNTS_BY_NUMBER, TAX_CODES_BY_CODE
+from myntos.domain.ledger.chart import ACCOUNTS_BY_NUMBER, EXEMPT_SALES_ACCOUNT, TAX_CODES_BY_CODE
 
 
 @dataclass(frozen=True)
@@ -67,11 +67,11 @@ SALES_TAX_OPTIONS: tuple[SalesTaxOption, ...] = (
     SalesTaxOption(
         tax_code="6",
         label="Unntatt merverdiavgift",
-        income_account="3100",
+        income_account=EXEMPT_SALES_ACCOUNT,
         note=(
-            "Utenfor merverdiavgiftsloven: helsetjenester, undervisning, "
-            "finansielle tjenester. Kan ikke stå på samme faktura som "
-            "avgiftspliktig salg."
+            "Utenfor merverdiavgiftsloven (kap. 3), for eksempel helsetjenester, "
+            "undervisning, kultur og utleie av fast eiendom. Teller ikke mot "
+            "mva-grensen på 50 000 kr."
         ),
     ),
     SalesTaxOption(
@@ -175,14 +175,6 @@ def unit_label(code: str, *, lang: str = "nb", compact: bool = False) -> str:
     if extra is not None:
         return extra[1] if is_en else extra[0]
     return cleaned
-
-
-def income_account_for(tax_code: str) -> str:
-    """Which income account a line with ``tax_code`` posts to."""
-    option = SALES_TAX_OPTIONS_BY_CODE.get(tax_code)
-    if option is None:
-        raise KeyError(tax_code)
-    return option.income_account
 
 
 def _validate_catalogue() -> None:

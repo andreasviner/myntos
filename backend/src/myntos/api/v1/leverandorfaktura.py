@@ -26,6 +26,16 @@ from myntos.api.deps import (
     Storage,
     key_post,
 )
+from myntos.api.v1.cashflow.helpers import _removed_attachment_response
+from myntos.api.v1.leverandorfaktura_schemas import (
+    CreateSupplierInvoiceRequest,
+    SupplierAttachmentResponse,
+    SupplierInvoiceLineResponse,
+    SupplierInvoiceListResponse,
+    SupplierInvoiceResponse,
+    SupplierPaymentRequest,
+    SupplierPaymentResponse,
+)
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.faktura import service as faktura_service
@@ -33,7 +43,6 @@ from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES
-from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor import prepayments as prepayments_service
 from myntos.domain.leverandor import revaluation as revaluation_service
 from myntos.domain.leverandor import service as leverandor_service
@@ -49,9 +58,7 @@ from myntos.domain.leverandor.revaluation import (
     FxRevaluationPreview,
 )
 from myntos.domain.leverandor.service import (
-    MAX_SUPPLIER_INVOICE_LINES,
     SupplierInvoiceLineInput,
-    SupplierPaymentState,
     SupplierSettlement,
 )
 from myntos.domain.webhooks import service as webhook_service
@@ -61,141 +68,6 @@ router = APIRouter(tags=["leverandørfaktura"])
 ATTACH_TO_SUPPLIER_INVOICE = "/api/v1/companies/{company_id}/leverandorfakturaer/{id}/dokument"
 
 
-class SupplierInvoiceLineRequest(BaseModel):
-    """One cost line of a supplier invoice or supplier credit note."""
-
-    type_code: str = Field(min_length=1, max_length=64)
-    gross_amount: Decimal = Field(gt=0)
-    tax_code: str | None = Field(default=None, max_length=32)
-    account_number: str | None = Field(default=None, max_length=32)
-    description: str | None = Field(default=None, max_length=255)
-    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
-
-
-class CreateSupplierInvoiceRequest(BaseModel):
-    """Register an unpaid supplier invoice or supplier credit note onto 2400.
-
-    Supply either ``lines`` (one or more cost lines) or the single-line
-    shorthand fields ``type_code`` + ``gross_amount`` (with optional
-    ``tax_code``, ``account_number`` and ``dimension_value_ids``).
-    """
-
-    party_id: int
-    invoice_number: str = Field(min_length=1, max_length=128)
-    invoice_date: date
-    due_date: date
-    payment_reference: str | None = Field(default=None, max_length=64)
-    supplier_bank_account: str | None = Field(default=None, max_length=32)
-    currency: str = Field(default="NOK", min_length=3, max_length=3)
-    exchange_rate: Decimal | None = Field(default=None, gt=0)
-    exchange_rate_date: date | None = None
-    is_credit_note: bool = False
-    description: str | None = Field(default=None, max_length=255)
-    # Multi-line payload (preferred for bills spanning several accounts or VAT rates).
-    lines: list[SupplierInvoiceLineRequest] | None = Field(
-        default=None, min_length=1, max_length=MAX_SUPPLIER_INVOICE_LINES
-    )
-    # Single-line shorthand when the whole bill belongs to one category.
-    type_code: str | None = Field(default=None, min_length=1, max_length=64)
-    gross_amount: Decimal | None = Field(default=None, gt=0)
-    tax_code: str | None = Field(default=None, max_length=32)
-    account_number: str | None = Field(default=None, max_length=32)
-    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
-
-
-class SupplierPaymentRequest(BaseModel):
-    """Record a full or partial payment of a supplier invoice (or refund of a credit note)."""
-
-    paid_on: date
-    amount: Decimal = Field(gt=0)
-    payment_method: PaymentMethod = PaymentMethod.BANK
-    nok_paid_amount: Decimal | None = Field(default=None, gt=0)
-    payment_exchange_rate: Decimal | None = Field(default=None, gt=0)
-
-
-class SupplierInvoiceLineResponse(BaseModel):
-    type_code: str | None
-    type_label: str | None
-    gross_amount: Decimal
-    net_amount: Decimal
-    vat_amount: Decimal
-    account_number: str
-    account_description: str
-    tax_code: str | None
-    description: str
-    dimension_value_ids: list[int] = []
-    currency_amount: Decimal | None = None
-
-
-class SupplierPaymentResponse(BaseModel):
-    voucher_id: int
-    voucher_no: str
-    paid_on: date
-    amount: Decimal
-    payment_account: str
-    paid_nok: Decimal = Decimal("0.00")
-    settled_nok: Decimal = Decimal("0.00")
-    fx_gain_loss: Decimal = Decimal("0.00")
-
-
-class SupplierAttachmentResponse(BaseModel):
-    id: int
-    filename: str
-    content_type: str
-    byte_size: int
-    sha256: str
-
-
-class SupplierInvoiceResponse(BaseModel):
-    id: int
-    company_id: int
-    party_id: int
-    supplier_name: str
-    supplier_orgnr: str | None
-    supplier_country: str = "NO"
-    invoice_number: str
-    invoice_date: date
-    due_date: date
-    payment_reference: str | None
-    supplier_bank_account: str | None
-    currency: str
-    exchange_rate: Decimal
-    exchange_rate_date: date | None
-    gross_amount: Decimal
-    net_total: Decimal
-    vat_total: Decimal
-    nok_net_total: Decimal
-    nok_vat_total: Decimal
-    nok_gross_total: Decimal
-    is_credit_note: bool
-    description: str
-    voucher_id: int
-    voucher_no: str
-    created_by_id: int | None
-    created_by_name: str | None
-    created_at: datetime
-    updated_at: datetime
-    paid_amount: Decimal
-    outstanding: Decimal
-    paid_nok: Decimal
-    outstanding_nok: Decimal
-    payment_state: SupplierPaymentState
-    overdue: bool
-    reversed_by_voucher_id: int | None
-    payments: list[SupplierPaymentResponse]
-    lines: list[SupplierInvoiceLineResponse]
-    attachments: list[SupplierAttachmentResponse]
-
-
-class SupplierInvoiceListResponse(BaseModel):
-    company_id: int
-    unpaid_total: Decimal
-    unpaid_count: int
-    overdue_total: Decimal
-    overdue_count: int
-    items: list[SupplierInvoiceResponse]
-
-
 def _label_for(type_code: str | None) -> str | None:
     if type_code is None:
         return None
@@ -203,13 +75,34 @@ def _label_for(type_code: str | None) -> str | None:
     return entry.label if entry is not None else None
 
 
+async def _load_invoice_attachments(
+    db: DbSession, context: CurrentCompany, voucher_pks: list[int]
+) -> tuple[dict[int, list[Attachment]], dict[int, str]]:
+    grouped = await bilag_service.list_attachments(
+        db, company=context.company, voucher_pks=voucher_pks, include_removed=True
+    )
+    removed_names = await bilag_service.actor_names(
+        db,
+        [
+            a.removed_by_user_id
+            for items in grouped.values()
+            for a in items
+            if a.removed_at is not None
+        ],
+    )
+    return grouped, removed_names
+
+
 def _invoice_response(
     invoice: SupplierInvoice,
     settlement: SupplierSettlement,
     *,
     attachments: list[Attachment] | None = None,
+    removed_by_names: dict[int, str] | None = None,
     created_by_name: str | None = None,
 ) -> SupplierInvoiceResponse:
+    active_atts, removed_atts = bilag_service.split_active_and_removed(attachments)
+    names = removed_by_names or {}
     net_total, vat_total, _ = leverandor_service.document_totals_of(invoice)
     nok_gross = leverandor_service.effective_nok_gross(invoice)
     nok_net = (
@@ -295,7 +188,14 @@ def _invoice_response(
                 byte_size=a.byte_size,
                 sha256=a.sha256,
             )
-            for a in attachments or []
+            for a in active_atts
+        ],
+        removed_attachments=[
+            _removed_attachment_response(
+                a,
+                names.get(a.removed_by_user_id) if a.removed_by_user_id is not None else None,
+            )
+            for a in removed_atts
         ],
     )
 
@@ -368,9 +268,7 @@ async def list_supplier_invoices(
         sok=sok,
     )
     voucher_pks = [inv.transaction_pk for inv, _ in rows]
-    attachments = await bilag_service.list_attachments(
-        db, company=context.company, voucher_pks=voucher_pks
-    )
+    attachments, removed_names = await _load_invoice_attachments(db, context, voucher_pks)
     authors = await ledger_service._author_names(db, [inv.created_by_user_id for inv, _ in rows])
     return SupplierInvoiceListResponse(
         company_id=context.company.id,
@@ -383,6 +281,7 @@ async def list_supplier_invoices(
                 inv,
                 settlement,
                 attachments=attachments.get(inv.transaction_pk, []),
+                removed_by_names=removed_names,
                 created_by_name=(
                     authors.get(inv.created_by_user_id)
                     if inv.created_by_user_id is not None
@@ -499,14 +398,15 @@ async def get_supplier_invoice(
     settlement = await leverandor_service.settlement_of(
         db, company=context.company, invoice=invoice
     )
-    attachments = await bilag_service.list_attachments(
-        db, company=context.company, voucher_pks=[invoice.transaction_pk]
+    attachments, removed_names = await _load_invoice_attachments(
+        db, context, [invoice.transaction_pk]
     )
     authors = await ledger_service._author_names(db, [invoice.created_by_user_id])
     return _invoice_response(
         invoice,
         settlement,
         attachments=attachments.get(invoice.transaction_pk, []),
+        removed_by_names=removed_names,
         created_by_name=(
             authors.get(invoice.created_by_user_id)
             if invoice.created_by_user_id is not None
@@ -605,8 +505,8 @@ async def register_supplier_payment(
         payment_exchange_rate=payload.payment_exchange_rate,
         created_by_user_id=user.id,
     )
-    attachments = await bilag_service.list_attachments(
-        db, company=context.company, voucher_pks=[invoice.transaction_pk]
+    attachments, removed_names = await _load_invoice_attachments(
+        db, context, [invoice.transaction_pk]
     )
     authors = await ledger_service._author_names(db, [invoice.created_by_user_id])
     await webhook_service.schedule_event(
@@ -622,6 +522,7 @@ async def register_supplier_payment(
         invoice,
         settlement,
         attachments=attachments.get(invoice.transaction_pk, []),
+        removed_by_names=removed_names,
         created_by_name=(
             authors.get(invoice.created_by_user_id)
             if invoice.created_by_user_id is not None
@@ -655,14 +556,15 @@ async def reverse_supplier_invoice(
         supplier_invoice_id=supplier_invoice_id,
         created_by_user_id=user.id,
     )
-    attachments = await bilag_service.list_attachments(
-        db, company=context.company, voucher_pks=[invoice.transaction_pk]
+    attachments, removed_names = await _load_invoice_attachments(
+        db, context, [invoice.transaction_pk]
     )
     authors = await ledger_service._author_names(db, [invoice.created_by_user_id])
     return _invoice_response(
         invoice,
         settlement,
         attachments=attachments.get(invoice.transaction_pk, []),
+        removed_by_names=removed_names,
         created_by_name=(
             authors.get(invoice.created_by_user_id)
             if invoice.created_by_user_id is not None

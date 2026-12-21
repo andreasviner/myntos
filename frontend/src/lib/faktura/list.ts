@@ -334,8 +334,8 @@ export function render(ctx: FakturaContext, allDocs: Faktura[]): void {
       draftBtn.type = 'button';
       draftBtn.className = 'invoice-open-btn';
       draftBtn.textContent = t('utkast', 'draft');
-      draftBtn.setAttribute('aria-label', t('Endre utkast', 'Edit draft'));
-      draftBtn.addEventListener('click', () => ctx.actions.loadIntoForm(item));
+      draftBtn.setAttribute('aria-label', t('Se over utkast', 'Review draft'));
+      draftBtn.addEventListener('click', () => ctx.actions.openDraftReview(item));
       numCell.append(draftBtn);
     } else {
       numCell.textContent = item.document_number ?? t('utkast', 'draft');
@@ -424,30 +424,54 @@ export function render(ctx: FakturaContext, allDocs: Faktura[]): void {
 
 // --- Actions -----------------------------------------------------------------------
 
+export function syncListLoadingUI(ctx: FakturaContext): void {
+  const loadingEl = document.querySelector<HTMLElement>('#faktura-list-loading');
+  const showLoader = ctx.state.listLoading && !ctx.state.listLoaded;
+  if (loadingEl !== null) show(loadingEl, showLoader);
+  if (showLoader) {
+    show(el('#list-toolbar'), false);
+    show(el('#list-table-wrap'), false);
+    show(el('#list-filter-empty'), false);
+    show(el('#list-empty'), false);
+    show(el('#list-pager'), false);
+  }
+}
+
 export async function refresh(ctx: FakturaContext): Promise<void> {
-  ctx.state.documents = await listFaktura(ctx.state.company.id, { limit: LIST_PAGE_LIMIT, offset: 0 });
-  ctx.state.listHasMore = ctx.state.documents.length >= LIST_PAGE_LIMIT;
-  if (ctx.state.listHasMore && hasActiveFilters(ctx.state.listFilter)) {
-    ctx.state.serverSearchDocs = await listFaktura(
-      ctx.state.company.id,
-      buildServerListQuery(ctx.state.listFilter, LIST_PAGE_LIMIT),
-    );
-    ctx.state.serverSearchHasMore = ctx.state.serverSearchDocs.length >= LIST_PAGE_LIMIT;
-  } else {
-    ctx.state.serverSearchDocs = null;
-    ctx.state.serverSearchHasMore = false;
-  }
-  if (ctx.state.viewing !== null) {
-    const updated = ctx.state.documents.find((doc) => doc.id === ctx.state.viewing?.id) ?? null;
-    if (updated !== null) {
-      ctx.state.viewing = updated;
-      ctx.actions.renderDetail(updated);
+  ctx.state.listLoading = true;
+  syncListLoadingUI(ctx);
+  try {
+    ctx.state.documents = await listFaktura(ctx.state.company.id, { limit: LIST_PAGE_LIMIT, offset: 0 });
+    ctx.state.listHasMore = ctx.state.documents.length >= LIST_PAGE_LIMIT;
+    if (ctx.state.listHasMore && hasActiveFilters(ctx.state.listFilter)) {
+      ctx.state.serverSearchDocs = await listFaktura(
+        ctx.state.company.id,
+        buildServerListQuery(ctx.state.listFilter, LIST_PAGE_LIMIT),
+      );
+      ctx.state.serverSearchHasMore = ctx.state.serverSearchDocs.length >= LIST_PAGE_LIMIT;
     } else {
-      ctx.actions.closeDetail();
+      ctx.state.serverSearchDocs = null;
+      ctx.state.serverSearchHasMore = false;
     }
+    if (ctx.state.viewing !== null) {
+      const updated = ctx.state.documents.find((doc) => doc.id === ctx.state.viewing?.id) ?? null;
+      if (updated !== null) {
+        ctx.state.viewing = updated;
+        ctx.actions.renderDetail(updated);
+      } else {
+        ctx.actions.closeDetail();
+      }
+    }
+    ctx.state.listLoaded = true;
+    ctx.state.listLoading = false;
+    syncListLoadingUI(ctx);
+    render(ctx, ctx.state.documents);
+    ctx.actions.updateCopyPrevious();
+  } catch (error: unknown) {
+    ctx.state.listLoading = false;
+    syncListLoadingUI(ctx);
+    throw error;
   }
-  render(ctx, ctx.state.documents);
-  ctx.actions.updateCopyPrevious();
 }
 
 export function bindListEvents(ctx: FakturaContext): void {

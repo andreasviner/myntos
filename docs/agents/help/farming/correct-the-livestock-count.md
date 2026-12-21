@@ -44,7 +44,7 @@ them, as bokføringsloven asks.
 
 - Next year's opening is this year's count. Correcting this year changes what
   next year starts from.
-- The voucher cannot be reversed from «Bilag» or «Betaling»; this page is its
+- The voucher cannot be reversed from «Bilag» or «Bokfør»; this page is its
   only way out.
 
 ## Related

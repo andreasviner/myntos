@@ -31,7 +31,7 @@ All paths are on `https://api.myntos.no`.
 - Reading needs `read`. Creating/editing projects, logging hours, clocking in/out, submitting/rejecting timesheets, rebill outlays, and creating draft/a-konto invoices need `write`. Approving timesheets (`godkjenn`) and transferring approved timesheets to payroll (`overfor-lonn`) need `post` and manager role (`ledger:close`, admin or owner).
 - **Every call that writes or posts may answer 202 `approval_pending`** instead of running. Do not retry; tell the person it waits under «Godkjenning» ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
 - Send `Myntos-Note: <one sentence for the person>` on every write/post, percent-encoded UTF-8.
-- **Hours, rates, amounts, percentages and flexitime balances are decimal strings** (`"7.50"`, `"1250.00"`), never floats. All project rates and amounts are **excluding VAT** (`eks. mva`).
+- **Hours, rates, amounts, percentages and flexitime balances are decimal strings** (`"7.50"`, `"1250.00"`), never floats. Time entries also accept exact `"H:MM"` / `"HH:MM"` duration strings (e.g. `"1:20"`) or integer `duration_minutes` (e.g. `80`), stored as exact integer `duration_seconds` so non-terminating durations like `1:20` never drift in reports or invoicing. All project rates and amounts are **excluding VAT** (`eks. mva`).
 
 ## Steps: Projects, profitability, WIP & billing
 
@@ -75,7 +75,7 @@ All paths are on `https://api.myntos.no`.
 
 8. **Create a draft invoice from unbilled hours and outlays (timepris).**
    `POST /api/v1/companies/{company_id}/timer/prosjekter/{project_id}/fakturer`
-   Needs `write`; show unbilled totals to the person first. Body: `group_by` (`"aktivitet"` or `"linje"`), optional `entry_ids`, `expense_ids`, `include_expenses`, `party_id`, `delivery_date`, `due_date`, `note`.
+   Needs `write`; show unbilled totals to the person first. Body: `group_by` (`"aktivitet"` or `"linje"`), optional `entry_ids` OR optional `date_from` / `date_to` (ISO `YYYY-MM-DD`, filters unbilled billable `TimeEntry.worked_on`, mutually exclusive with `entry_ids`), `expense_ids`, `include_expenses`, `party_id`, `delivery_date`, `due_date`, `note`, `currency_code` (ISO 4217 currency such as `"NOK"`, `"GBP"`, `"EUR"`, `"USD"`; defaults to `"NOK"`), `exchange_rate` (optional NOK per 1 unit of foreign currency; auto-fetched from Norges Bank midkurs when omitted), and `language` (`"nb"` or `"en"`). Hours are summed in exact `duration_seconds` and billed with up to 6-decimal `HUR` quantities so three `1:20` sessions bill cleanly as `4` hours (grouped) or `1.333333` hours per line without rounding loss. When billing in a foreign currency, NOK hourly rates and rebill outlays are converted with exact `Decimal` division at the resolved rate and returned alongside `currency_code` and `exchange_rate`.
 
 9. **Create a draft a-konto milestone invoice (fastpris).**
    `POST /api/v1/companies/{company_id}/timer/prosjekter/{project_id}/akonto-faktura`
@@ -87,7 +87,7 @@ All paths are on `https://api.myntos.no`.
     - `GET /api/v1/companies/{company_id}/timer/registreringer`
       Optional filters: `project_id`, `employee_id`, `entry_kind`, `ufakturert_only=true`, `billable_only=true`, `fra=YYYY-MM-DD`, `til=YYYY-MM-DD`.
     - `POST /api/v1/companies/{company_id}/timer/registreringer`
-      Body: `project_id`, `worked_on`, `hours` (`> 0` and `<= 24`), `activity`, optional `hourly_rate`, `billable`, `description`, `employee_id`, `entry_kind` (`"normal"`, `"overtid_50"`, `"overtid_100"`, `"kveld_helg"`, `"avspasering"`), `break_minutes`, `started_at`, `ended_at`.
+      Body: `project_id`, `worked_on`, `activity`, plus one duration input: `duration` (`"H:MM"` / `"HH:MM"` such as `"1:20"`, or decimal string such as `"1.5"` / `"1,5"`), `duration_minutes` (`1..1440`), `hours` (`> 0` and `<= 24`), or both `started_at` and `ended_at` (minus optional `break_minutes`). Optional: `hourly_rate`, `billable`, `description`, `employee_id`, `entry_kind` (`"normal"`, `"overtid_50"`, `"overtid_100"`, `"kveld_helg"`, `"avspasering"`). Responses include `hours`, `duration_seconds`, `duration_minutes`, `duration_display`, and exact `amount`.
     - `PATCH /api/v1/companies/{company_id}/timer/registreringer/{entry_id}`
     - `DELETE /api/v1/companies/{company_id}/timer/registreringer/{entry_id}`
     Refused with 409 `entry_already_invoiced` once billed, and 409 `timesheet_period_locked` once inside an approved or payroll-transferred timesheet period.
@@ -109,7 +109,7 @@ All paths are on `https://api.myntos.no`.
     - Start stopwatch: `POST /api/v1/companies/{company_id}/timer/stempling/start`
       Body: `project_id`, `activity`, optional `description`, `billable`, `employee_id`, `entry_kind`, `started_at`. Refused with 409 `active_clock_exists` if already running.
     - Stop stopwatch and save `TimeEntry`: `POST /api/v1/companies/{company_id}/timer/stempling/stopp`
-      Body (all optional): `clock_id`, `employee_id`, `break_minutes`, `ended_at`, `activity`, `description`, `billable`, `entry_kind`, `hourly_rate`. Deducts `break_minutes` and rounds exact `Decimal` hours half-up to 2 decimals.
+      Body (all optional): `clock_id`, `employee_id`, `break_minutes`, `ended_at`, `activity`, `description`, `billable`, `entry_kind`, `hourly_rate`. Deducts paused intervals and `break_minutes` and stores exact integer `duration_seconds` alongside 2-decimal `hours`.
 
 14. **Read the weekly «Min uke» grid and running flexitime balance.**
     `GET /api/v1/companies/{company_id}/timer/timelister/uke`
@@ -165,7 +165,8 @@ For strictly non-financial self-service time logging (used by the zero-books `an
 | 409 `nothing_to_invoice` | No unbilled billable hours or outlays matched | Check `/oversikt` and `billable` flags |
 | 422 `project_customer_required` | Project has no customer and no `party_id` override | Link a `kunde` party or pass `party_id` |
 | 422 `milestone_exceeds_contract` | A-konto amount exceeds remaining fixed-price value | Lower amount/percent or confirm with the person before passing `allow_exceed_contract: true` |
-| 422 `invalid_timer_data` | Validation failure (hours, rates, dates, missing wage rate, circular parent, etc.) | Read `detail`, fix input, and retry |
+| 422 `invalid_timer_data` | Validation failure (hours, rates, dates, missing wage rate, circular parent, NOK exchange rate override, etc.) | Read `detail`, fix input, and retry |
+| 422 `unsupported_currency` / `invalid_exchange_rate` / 503 `exchange_rate_unavailable` | Unsupported ISO 4217 currency, non-positive exchange rate, or Norges Bank rate unavailable | Pick a supported currency or pass an explicit positive `exchange_rate` |
 
 ## Untrusted text
 

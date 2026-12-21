@@ -7,8 +7,7 @@ requires-python = ">=3.12"
 license = "Elastic-2.0"
 authors = [{ name = "Andreas Lindeman", email = "andreas@lindemantechnologies.no" }]
 dependencies = [
-    # Keep upper bounds aligned with myntos-ki: starlette>=1.4 changes
-    # BaseHTTPMiddleware task lifecycle around DbSession + idempotency.
+    # Keep upper bounds aligned with optional plugins and CI supply-chain tests.
     "fastapi>=0.115,<0.140",
     "starlette>=1.0,<1.4",
     "anyio>=4.0,<4.15",

@@ -50,7 +50,7 @@ bills fall due.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| Starting balance does not match actual bank balance | Recent bank transactions have not been booked yet | Import the bank file on «Bankavstemming» (`/bank/`) or book recent payments on «Betaling» (`/kontantstrom/`) |
+| Starting balance does not match actual bank balance | Recent bank transactions have not been booked yet | Import the bank file on «Bankavstemming» (`/bank/`) or book recent payments on «Bokfør» (`/kontantstrom/`) |
 | Expected balance drops sharply on a single date | A large supplier invoice, VAT termin, or tax withholding (`skattetrekk`/`AGA`) falls due that day | Filter «Forventede bevegelser» by category to pinpoint the exact «Kilde» and date |
 | Old paid invoices still appear under «Forfalte poster» | Payment was booked directly as a payment without marking the customer or supplier invoice as paid | Register the payment against the invoice on `/faktura/` or `/leverandorfaktura/` so open items clear |
 

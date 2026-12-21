@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 from sqlalchemy import (
     or_,
     select,
@@ -13,6 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.bank.errors import (
+    BankStatementError,
     InvalidOpenBankingRequestError,
     OpenBankingConflictError,
     OpenBankingNotFoundError,
@@ -259,7 +261,8 @@ async def start_or_resume_onboarding(
             supported_types: tuple[
                 ztl.ZtlSupportedCompanyType, ...
             ] = await client.list_supported_company_types("NO")
-        except Exception:
+        except (BankStatementError, httpx.HTTPError):
+            logger.warning("Could not fetch ZTL supported company types before onboarding")
             supported_types = ()
         if supported_types:
             supported_codes = {item.code.strip().upper() for item in supported_types}
@@ -336,7 +339,7 @@ async def start_or_resume_onboarding(
                     pending_full.last_checked_at = now
                     pending_full.updated_at = now
                     await db.flush()
-                except Exception:
+                except (BankStatementError, httpx.HTTPError):
                     logger.debug(
                         "Could not refresh pending ZTL onboarding before AIS switch for company %s",
                         company.id,
@@ -530,7 +533,7 @@ async def start_or_resume_onboarding(
         ]
         row.last_ztl_request_id = st.ztl_request_id or row.last_ztl_request_id
         row.last_checked_at = utc_now()
-    except Exception:
+    except (BankStatementError, httpx.HTTPError):
         logger.warning("Could not refresh ZTL onboarding status immediately after initiation")
 
     await db.flush()
@@ -594,7 +597,7 @@ async def refresh_onboarding_status(
             )
             if intl_status:
                 row.international_payments_status = intl_status
-        except Exception:
+        except (BankStatementError, httpx.HTTPError):
             logger.debug(
                 "International payments enablement status unavailable for company %s", company.id
             )
@@ -628,7 +631,11 @@ async def cancel_company_onboarding(
         row.status = st.status
         row.signing_status = st.signing_status
         row.last_ztl_request_id = st.ztl_request_id or row.last_ztl_request_id
-    except Exception:
+    except (BankStatementError, httpx.HTTPError):
+        logger.warning(
+            "Could not refresh ZTL onboarding status after cancel for company %s; marking Rejected",
+            company.id,
+        )
         row.status = "Rejected"
     row.last_checked_at = now
     row.updated_at = now

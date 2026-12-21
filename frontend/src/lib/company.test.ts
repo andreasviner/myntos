@@ -65,6 +65,12 @@ describe('timelisterPortalUrl', () => {
     expect(timelisterPortalUrl('nb')).toBe('https://timelister.myntos.no/');
     expect(timelisterPortalUrl('en')).toBe('https://timelister.myntos.no/?lang=en');
   });
+
+  it('returns an empty string instead of throwing when no portal base URL is configured', () => {
+    expect(timelisterPortalUrl('nb', '')).toBe('');
+    expect(timelisterPortalUrl('en', '   ')).toBe('');
+    expect(timelisterPortalUrl('nb', 'javascript:alert(1)')).toBe('');
+  });
 });
 
 describe('applyPortalOnlyChrome', () => {

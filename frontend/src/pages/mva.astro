@@ -1014,7 +1014,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api_mva_import';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, formatDecimalInput, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import {
     elsewhereDiscrepancyBadge,
@@ -1625,7 +1625,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         cell(line.mva_kode),
         what,
         cell(line.grunnlag === null ? '' : kroner(line.grunnlag), 'num'),
-        cell(line.sats_percent === null ? '' : `${line.sats_percent.replace('.', ',').replace(/,00$/, '')} %`, 'num'),
+        cell(line.sats_percent === null ? '' : `${formatDecimalInput(line.sats_percent)} %`, 'num'),
         cell(kroner(line.merverdiavgift), 'num'),
       );
       body.append(tr);

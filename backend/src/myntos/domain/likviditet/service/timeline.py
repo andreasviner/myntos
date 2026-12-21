@@ -7,6 +7,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 
+from myntos.core.i18n import is_english
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.likviditet.service.types import (
     _MONTH_NAMES_NB,
@@ -14,8 +15,10 @@ from myntos.domain.likviditet.service.types import (
     OVERDUE_RECEIVABLES_WARNING_THRESHOLD,
     CashForecastEvent,
     CashForecastPoint,
+    _date_en,
     _kroner,
     _next_month,
+    _nok_en,
 )
 
 
@@ -166,40 +169,80 @@ def _build_warnings(
     pending_psd2_payments_total: Decimal = ZERO,
     missing_live_balance_warning: bool = False,
 ) -> tuple[str, ...]:
-    """Generate plain Norwegian Bokmål liquidity warnings."""
+    """Generate plain liquidity warnings in Norwegian Bokmål or English."""
+    en = is_english()
     warnings: list[str] = []
     if missing_live_balance_warning:
         warnings.append(
-            "Ingen sanntidssaldo i NOK fra bankkobling (PSD2) er tilgjengelig ennå. "
-            "Prognosen starter fra bokført saldo i hovedboken."
+            (
+                "No real-time NOK balance from bank connection (PSD2) is available yet. "
+                "The forecast starts from the posted general ledger balance."
+            )
+            if en
+            else (
+                "Ingen sanntidssaldo i NOK fra bankkobling (PSD2) er tilgjengelig ennå. "
+                "Prognosen starter fra bokført saldo i hovedboken."
+            )
         )
     if goes_negative:
-        date_str = lowest_balance_date.strftime("%d.%m.%Y")
+        date_str = _date_en(lowest_balance_date) if en else lowest_balance_date.strftime("%d.%m.%Y")
         if opening_balance < ZERO:
             warnings.append(
-                f"Nåværende banksaldo er allerede negativ ({_kroner(opening_balance)} kr), og "
-                f"laveste forventede saldo i perioden er {_kroner(lowest_balance)} kr ({date_str})."
+                (
+                    f"Current bank balance is already negative ({_nok_en(opening_balance)}), and "
+                    f"the lowest projected balance in the period is {_nok_en(lowest_balance)} "
+                    f"({date_str})."
+                )
+                if en
+                else (
+                    f"Nåværende banksaldo er allerede negativ ({_kroner(opening_balance)} kr), og "
+                    f"laveste forventede saldo i perioden er {_kroner(lowest_balance)} kr "
+                    f"({date_str})."
+                )
             )
         else:
             warnings.append(
-                f"Forventet banksaldo går under 0 kr og når {_kroner(lowest_balance)} kr den "
-                f"{date_str}. Følg opp utestående kundefordringer eller planlegg likviditetsbuffer "
-                "i god tid."
+                (
+                    f"Projected bank balance drops below NOK 0, reaching {_nok_en(lowest_balance)} "
+                    f"on {date_str}. Follow up on unpaid customer invoices or plan a cash buffer "
+                    "in good time."
+                )
+                if en
+                else (
+                    f"Forventet banksaldo går under 0 kr og når {_kroner(lowest_balance)} kr den "
+                    f"{date_str}. Følg opp utestående kundefordringer eller planlegg "
+                    "likviditetsbuffer i god tid."
+                )
             )
 
     if overdue_receivables_total >= OVERDUE_RECEIVABLES_WARNING_THRESHOLD or (
         overdue_receivables_total > ZERO and goes_negative
     ):
         warnings.append(
-            f"Du har {_kroner(overdue_receivables_total)} kr i forfalte kundefordringer som "
-            "ikke er medregnet i prognosen. Følg opp innbetalingene eller send purring under "
-            "Faktura."
+            (
+                f"You have {_nok_en(overdue_receivables_total)} in overdue customer receivables "
+                "not included in the forecast. Follow up on payments or send a reminder under "
+                "Invoices."
+            )
+            if en
+            else (
+                f"Du har {_kroner(overdue_receivables_total)} kr i forfalte kundefordringer som "
+                "ikke er medregnet i prognosen. Følg opp innbetalingene eller send purring under "
+                "Faktura."
+            )
         )
 
     if overdue_payables_total > ZERO:
         warnings.append(
-            f"Du har {_kroner(overdue_payables_total)} kr i forfalte utbetalinger som ikke er "
-            "registrert betalt ennå. Disse kommer i tillegg til utbetalingene i prognosen."
+            (
+                f"You have {_nok_en(overdue_payables_total)} in overdue outgoing payments not yet "
+                "recorded as paid. These come in addition to the outflows in the forecast."
+            )
+            if en
+            else (
+                f"Du har {_kroner(overdue_payables_total)} kr i forfalte utbetalinger som ikke er "
+                "registrert betalt ennå. Disse kommer i tillegg til utbetalingene i prognosen."
+            )
         )
 
     if (
@@ -208,27 +251,55 @@ def _build_warnings(
         and abs(gl_vs_live_bank_diff) >= LIVE_BANK_DIFF_WARNING_THRESHOLD
     ):
         warnings.append(
-            f"Bokført saldo i banken ({_kroner(live_booked_total)} kr) avviker fra hovedbokens "
-            f"banksaldo ({_kroner(gl_opening_balance)} kr) med {_kroner(gl_vs_live_bank_diff)} kr. "
-            "Kontroller uavstemte bevegelser under Bankavstemming."
+            (
+                f"Booked bank balance ({_nok_en(live_booked_total)}) differs from general ledger "
+                f"bank balance ({_nok_en(gl_opening_balance)}) by "
+                f"{_nok_en(gl_vs_live_bank_diff)}. Check unmatched transactions under Bank "
+                "reconciliation."
+            )
+            if en
+            else (
+                f"Bokført saldo i banken ({_kroner(live_booked_total)} kr) avviker fra "
+                f"hovedbokens banksaldo ({_kroner(gl_opening_balance)} kr) med "
+                f"{_kroner(gl_vs_live_bank_diff)} kr. Kontroller uavstemte bevegelser under "
+                "Bankavstemming."
+            )
         )
 
     if pending_psd2_payments_count > 0:
-        noun = (
-            "ventende PSD2-betaling"
-            if pending_psd2_payments_count == 1
-            else "ventende PSD2-betalinger"
-        )
-        if pending_psd2_payments_total > ZERO:
-            warnings.append(
-                f"Du har {pending_psd2_payments_count} {noun} på til sammen "
-                f"{_kroner(pending_psd2_payments_total)} kr som venter på godkjenning eller "
-                "behandling i banken."
+        if en:
+            noun = (
+                "pending PSD2 payment"
+                if pending_psd2_payments_count == 1
+                else "pending PSD2 payments"
             )
+            if pending_psd2_payments_total > ZERO:
+                warnings.append(
+                    f"You have {pending_psd2_payments_count} {noun} totalling "
+                    f"{_nok_en(pending_psd2_payments_total)} awaiting approval or processing "
+                    "at the bank."
+                )
+            else:
+                warnings.append(
+                    f"You have {pending_psd2_payments_count} {noun} awaiting approval or "
+                    "processing at the bank."
+                )
         else:
-            warnings.append(
-                f"Du har {pending_psd2_payments_count} {noun} som venter på godkjenning eller "
-                "behandling i banken."
+            noun = (
+                "ventende PSD2-betaling"
+                if pending_psd2_payments_count == 1
+                else "ventende PSD2-betalinger"
             )
+            if pending_psd2_payments_total > ZERO:
+                warnings.append(
+                    f"Du har {pending_psd2_payments_count} {noun} på til sammen "
+                    f"{_kroner(pending_psd2_payments_total)} kr som venter på godkjenning eller "
+                    "behandling i banken."
+                )
+            else:
+                warnings.append(
+                    f"Du har {pending_psd2_payments_count} {noun} som venter på godkjenning eller "
+                    "behandling i banken."
+                )
 
     return tuple(warnings)

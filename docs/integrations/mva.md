@@ -315,16 +315,23 @@ Not built: the `kompensasjon` and `eHandel` categories, and a line-level `merkna
 
 `domain/mva/registration.py`, `domain/mva/etterfakturering.py`, `domain/mva/tilbakegaaende.py`,
 `domain/notifications/mva_threshold.py`, `/mva-registrering/`, homescreen card `Mål: Bli mva-registrert`
-on `/` and Myntos Mobil (`/frister/mva-registrering`), and routes under
+on `/` and Myntos Mobil (`/frister/mva-registrering`, shown only while `vat_registered` is `False` and not
+dismissed; already VAT-registered companies still access `/mva-registrering/` directly for
+etterfakturering and § 8-6), and routes under
 `/api/v1/companies/{id}/mva/registrering/*`:
 
 - **Rolling 12-month threshold tracking (mval § 2-1):** sums posted sales on accounts `3000–3199`
-  (excluding VAT code `6` and opening/closing journals) over the rolling 12-month window against
-  `50 000 kr` (or `140 000 kr` for charitable/non-profit organisations via `PATCH …/registrering/maal`).
+  (both taxable turnover and kap. 6 zero-rated/export turnover, excluding VAT code `6`, opening/closing
+  journals, and kap. 3 exempt sales on `3200–3299` / other income on `3300–3999`) over the rolling
+  12-month window against `50 000 kr` (or `140 000 kr` for charitable/non-profit organisations via
+  `PATCH …/registrering/maal`). Unregistered businesses can mark exempt kap. 3 invoice lines directly
+  on `/faktura/` (`tax_code: "0"` + `income_account_number: "3200"`, auto-seeded on demand for older
+  companies) or via cash-flow type `salg_unntatt_mva` (`3200`). Draft projections, non-blocking
+  `vat_threshold` warnings on `GET …/faktura/{id}/kontroll`, and etterfakturering candidate lists
+  filter line-by-line by the same rule so exempt `3200` lines never trigger false crossing alerts.
   Triggers strictly when turnover exceeds (`>`) the threshold, pinpointing `crossed_on` and
-  `crossing_invoice_id`, projecting open draft invoices, appending a non-blocking `vat_threshold`
-  compliance warning on `GET …/faktura/{id}/kontroll`, and firing deduplicated zero-PII mobile push
-  notifications (`mva_threshold`) at 80 % and >100 %.
+  `crossing_invoice_id`, and firing deduplicated zero-PII mobile push notifications (`mva_threshold`)
+  at 80 % and >100 %.
 - **Guided activation (`POST …/registrering/aktiver`):** sets `vat_registered = True` and
   `vat_registered_from`, clears `vat_registered_until`, and switches away from quarterly
   `omvendtAvgiftsplikt` to ordinary `alminnelig` (or `primaernaering`) VAT reporting.
@@ -333,6 +340,9 @@ on `/` and Myntos Mobil (`/frister/mva-registrering`), and routes under
   VAT invoice (`supplements_document_pk` evaluated on `issue_date` per mval § 15-11, frozen EHF XML
   passing UBL 2.1 XSD + EN 16931 + Peppol BIS Billing 3.0 Schematron, archived PDF), and reallocates
   any standing customer payment on account `1500` so already-paid customers only owe the VAT difference.
+  Supports mixed invoices via per-line `line_tax_codes` (`3`, `31`, `33`, `32`, `5`, `52`, `6`):
+  lines originally booked to `3200–3299` default to `6` (0 % exempt), `3120` lines default to `52`
+  (0 % export), and at least one line must carry output VAT.
 - **Tilbakegående avgiftsoppgjør (`POST …/tilbakegaaende` & `…/{id}/reversering`, mval § 8-6):**
   scans pre-registration purchases up to 3 years prior (excluding non-VAT accounts `7500`, `7770`,
   `7740`, `7830`, and already-claimed vouchers), posts a consolidated `MVAJ` voucher debiting `2710`
@@ -669,8 +679,8 @@ and both get this answer, for 4. termin 2026, 3. termin 2025 and 6. termin
 missing is a TT02 company that Skatteetaten's test MVA register holds with an
 alminnelig filing duty. Ask Skatteetaten's SBS support which test
 organisations those are, or to register one, rather than trying more Tenor
-entities at random. The answers are saved under
-`myntos-tt02/mva-validation-2026-10-10*`.
+entities at random. The raw validation responses from that test run were
+archived locally outside this repository.
 
 **2026-11-02: the first melding filed from production.** With the amounts in
 whole kroner (above) the melding validated, and the first `POST /instances`

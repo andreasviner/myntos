@@ -8,6 +8,7 @@ from typing import Any
 
 from myntos.domain.arsoppgjor.findings import Finding
 from myntos.saft import compare, documents, move
+from myntos.saft.mapping import serialize_mappings
 from myntos.saft.models import ImportPurpose
 
 
@@ -94,9 +95,31 @@ def move_review(report: move.MoveReport) -> dict[str, Any]:
                 "grouping_category": add.grouping_category,
                 "grouping_code": add.grouping_code,
                 "source_accounts": list(add.source_accounts),
+                "is_bank_account": add.is_bank_account,
             }
             for add in report.accounts_to_add
         ],
+        "source_accounts": [
+            {
+                "source_id": acct.source_id,
+                "description": acct.description,
+                "opening_balance": _money(acct.opening_balance),
+                "closing_balance": _money(acct.closing_balance),
+                "line_count": acct.line_count,
+                "default_target": acct.default_target,
+                "target_number": acct.target_number,
+                "target_description": acct.target_description,
+                "target_exists": acct.target_exists,
+                "is_bank_account": acct.is_bank_account,
+                "bank_account_number": acct.bank_account_number,
+                "collision_group": acct.collision_group,
+                "auto_split": acct.auto_split,
+                "locked_reason": acct.locked_reason,
+            }
+            for acct in report.source_accounts
+        ],
+        "account_mappings": serialize_mappings(report.account_mappings),
+        "unused_source_accounts": report.unused_source_accounts,
         "parties_to_add": [
             {
                 "party_type": add.party_type.value,

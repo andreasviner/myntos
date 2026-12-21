@@ -323,7 +323,7 @@ def test_every_sales_category_has_a_kreditnota_that_matches_it(client: TestClien
     by_code = {entry["code"]: entry for entry in catalogue["types"]}
 
     notes = {code: entry for code, entry in by_code.items() if code.startswith("kreditnota_")}
-    assert len(notes) == 6
+    assert len(notes) == 7
     for code, entry in notes.items():
         sale = by_code[code.removeprefix("kreditnota_")]
         assert entry["direction"] == "ut"

@@ -51,7 +51,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     <div id="inv-auth-box" hidden style="margin-top:1rem;">
       <div id="inv-oauth" class="stack" style="margin-bottom:0.9rem;"></div>
 
-      <form id="inv-signup-form" class="stack">
+      <form id="inv-signup-form" class="stack" novalidate>
         <h2 style="margin:0; font-size:1rem;">Opprett konto og godta</h2>
         <div class="field">
           <label for="su-name">Fullt navn</label>
@@ -61,7 +61,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
           <label for="su-password">Velg passord (minst 12 tegn)</label>
           <input id="su-password" class="input" type="password" required minlength="12" autocomplete="new-password" />
         </div>
-        <button class="btn btn-primary" type="submit">Opprett konto og bli med</button>
+        <button id="btn-signup-submit" class="btn btn-primary" type="submit">Opprett konto og bli med</button>
       </form>
 
       <div style="margin-top:0.9rem; padding-top:0.9rem; border-top:1px solid var(--border);">
@@ -77,6 +77,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   import { ApiError, api, type AuthProviderInfo, type InvitationLookup } from '../lib/api';
   import { fmtDateNo, roleLabel } from '../lib/format';
   import { LANG_EVENT, syncLanguageFromSession, t } from '../lib/i18n';
+  import { clearPortalSessionState } from '../lib/session';
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const INVITE_STORAGE_KEY = 'myntos.pending-invite';
@@ -238,14 +239,22 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       signedInEmail = session.user.email;
       $('inv-signed-in').hidden = false;
       renderInvitationDetails();
-      $('btn-switch-account').onclick = async () => {
+      const switchBtn = $<HTMLButtonElement>('btn-switch-account');
+      switchBtn.onclick = async () => {
+        switchBtn.disabled = true;
         try {
           await api.logout();
         } finally {
+          clearPortalSessionState({ keepPendingInvite: true });
           window.location.reload();
         }
       };
-      $('btn-accept-now').onclick = async () => {
+      const acceptBtn = $<HTMLButtonElement>('btn-accept-now');
+      acceptBtn.onclick = async () => {
+        if (acceptBtn.disabled) return;
+        const idle = acceptBtn.textContent ?? '';
+        acceptBtn.disabled = true;
+        acceptBtn.textContent = t('Godtar …', 'Accepting …');
         $('inv-action-err').hidden = true;
         try {
           await acceptAndGo();
@@ -255,6 +264,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
               ? err.message
               : t('Kunne ikke godta invitasjonen.', 'Could not accept the invitation.'),
           );
+          acceptBtn.disabled = false;
+          acceptBtn.textContent = idle;
         }
       };
     } catch {
@@ -271,6 +282,11 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       $('inv-signup-form').onsubmit = async (ev) => {
         ev.preventDefault();
         if (!lookup) return;
+        const submitBtn = $<HTMLButtonElement>('btn-signup-submit');
+        if (submitBtn.disabled) return;
+        const idle = submitBtn.textContent ?? '';
+        submitBtn.disabled = true;
+        submitBtn.textContent = t('Oppretter konto …', 'Creating account …');
         $('inv-action-err').hidden = true;
         const fullName = $<HTMLInputElement>('su-name').value.trim();
         const password = $<HTMLInputElement>('su-password').value;
@@ -289,6 +305,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
               ? err.message
               : t('Kunne ikke opprette konto.', 'Could not create account.'),
           );
+          submitBtn.disabled = false;
+          submitBtn.textContent = idle;
         }
       };
     }
